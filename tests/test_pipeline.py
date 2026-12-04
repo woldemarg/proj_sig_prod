@@ -10,42 +10,17 @@ import random
 import threading
 import time
 import uuid
-from collections.abc import Iterator
 from typing import Any
 
 import psycopg
 import pytest
 from contracts import validator
-from pgtest import connect, migrated, needs_database
+from pgtest import connect, needs_database
+from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-PROFILE = "growth:test@" + hashlib.sha256(b"{}").hexdigest()[:12]
-GROW = "graph.grow_latent"
-CORRELATION = str(uuid.uuid4())
-
-
-@pytest.fixture
-def url() -> Iterator[str]:
-    with migrated() as url, connect(url, "coordinator") as conn:
-        conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('c', 'test')")
-        assert conn.execute("SELECT pipeline.register_profile('growth', 'test', '{}')").fetchone() == (PROFILE,)
-        yield url
-
-
-def job(seq: int, key: str | None = "grow|c", kind: str = "batch", scope_id: str = "") -> dict[str, Any]:
-    return {
-        "job_type": GROW,
-        "corpus_id": "c",
-        "scope": {"kind": kind, "id": scope_id or str(seq)},
-        "profile_id": PROFILE,
-        "ordering_key": key,
-        "sequence": seq if key else None,
-        "input": {"batch_id": str(uuid.uuid4()), "batch_seq": seq},
-        "correlation_id": CORRELATION,
-        "causation_id": CORRELATION,
-    }
 
 
 def event(seq: int, event_id: str = "", **changes: Any) -> dict[str, Any]:
@@ -63,10 +38,6 @@ def event(seq: int, event_id: str = "", **changes: Any) -> dict[str, Any]:
         "causation_id": CORRELATION,
         "payload": payload,
     } | changes
-
-
-def enqueue(conn: psycopg.Connection, *jobs: dict[str, Any]) -> list[str]:
-    return [str(conn.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(j),)).fetchone()[0]) for j in jobs]
 
 
 def claim(conn: psycopg.Connection, worker: str, lease: int | None = 60) -> dict[str, Any] | None:
@@ -87,15 +58,6 @@ def complete(conn: psycopg.Connection, job_id: str, worker: str, events: tuple[d
 def fail(conn: psycopg.Connection, job_id: str, worker: str, retryable: bool) -> str:
     error = {"code": "internal_error", "message": "test", "retryable": retryable, "correlation_id": CORRELATION}
     return conn.execute("SELECT pipeline.fail_job(%s, %s, %s)", (job_id, worker, Jsonb(error))).fetchone()[0]
-
-
-def logged_events(url: str) -> list[dict[str, Any]]:
-    """The corpus's event log as a consumer reads it, each event validated against the event contract."""
-    with connect(url, "navigation") as conn:
-        rows = [r for (r,) in conn.execute("SELECT to_jsonb(e) FROM pipeline_api.events_v1 e ORDER BY event_seq")]
-    for row in rows:
-        validator("events").validate(row)
-    return rows
 
 
 def run(workers: int, target: Any) -> None:
