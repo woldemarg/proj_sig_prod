@@ -258,7 +258,7 @@ rows through the producer's read contract (section 8). Schema: [`events.schema.j
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `event_id` | UUID | yes | for an event emitted by a job: UUIDv5 over `job_id|event_type|ordinal`, so a repeated completion yields the same id |
+| `event_id` | UUID | yes | for an event emitted by a job: UUIDv5 with the `job_id` as namespace and `<event_type>|<ordinal>` as name, the ordinal being the event's position among the job's completion events from 0, so a repeated completion yields the same id |
 | `event_type` | string | yes | `<service>.<resource>.<past participle>.v<N>` |
 | `event_seq` | bigint | assigned by the log | gapless in commit order per corpus |
 | `occurred_at` | RFC 3339 timestamp, UTC | yes | |
@@ -452,7 +452,7 @@ Consumers MUST ignore fields they do not know. Producers MUST NOT change the mea
 
 | Check | Where |
 |---|---|
-| Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the payload before it calls `complete_job` or `publish_event`, outside production; contract tests in CI for every producer |
+| Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the claimed job and the events it emits before it calls `complete_job`, when it is given a validator (tests and CI); contract tests in CI for every producer |
 | Every job input validates against `jobs.schema.json`; a job result validates as the payload of its completion event in `events.schema.json` | contract tests in CI for the owner of the job type |
 | Every `*_api` view exists with the listed columns | a schema contract test run against the migrated database in CI |
 | HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml` is committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far; a later stage's operations are listed as not yet implemented until that stage |

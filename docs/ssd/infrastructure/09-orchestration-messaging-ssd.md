@@ -78,8 +78,8 @@ They run with the rights of the coordinator's migration role, and no other role 
 
 - **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
   value (such as an invalid uuid) or a broken table constraint (such as an unknown corpus) raises PostgreSQL's own
-  error. The functions check what they act on; the full contract is checked by the worker library outside production
-  (section 5). A call by a worker that does not hold the job's lease raises `object_not_in_prerequisite_state`.
+  error. The functions check what they act on; the full contract is checked by the worker library when it is given a
+  validator (section 5). A call by a worker that does not hold the job's lease raises `object_not_in_prerequisite_state`.
 - **Leases.** A `lease_seconds` of null means the job type's configured lease (section 9).
 - **Isolation.** `publish_event` (and so `complete_job` and `fail_job`) and `claim_job` take a lock, then read under a
   snapshot that must be newer than the lock, so they run only in `READ COMMITTED` transactions; in any other isolation
@@ -188,7 +188,7 @@ are start-up values, not performance claims; heartbeats, not the lease length, k
 | Consumers | each consumer (the scheduler; the event stream endpoint) stores its position in `pipeline.consumer_cursors` (`consumer`, `corpus_id`, `event_seq`). No other service consumes events: `navigation` derives its HTTP cache validators from the basis it reads ([07 §6.1](../services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)). |
 | Notification | after commit a `NOTIFY` on a per-corpus channel wakes consumers; consumers also poll on a timer, so a lost notification only delays them |
 | Delivery | at-least-once: a consumer advances its cursor after handling an event |
-| Validation | `publish_event` checks the envelope in every environment; the worker library validates the payload against `events.schema.json` outside production; CI validates every event produced in tests |
+| Validation | `publish_event` checks the envelope in every environment; the worker library validates the claimed job and every event it emits against the contract files when it is given a validator, which tests and CI give it (images carry no contract files); CI validates every event produced in tests |
 | Retention | open (C-3); the scheduler needs only events above its cursor, so retention is an audit decision |
 
 The append lock serialises the tail of every event-producing transaction of a corpus. Events are coarse (one per
