@@ -23,7 +23,7 @@ Run pytest in one process (no parallel workers).
 
 ## Rules
 
-- English for code, comments, documentation and commits; Ukrainian for issue and PR text.
+- English for code, comments, documentation, commits and pull requests; Ukrainian for issue text.
 - One issue, one branch (`m1/<id>-<slug>`), one PR into `develop`. The owner merges.
 - Names of jobs, events, read contracts and identifiers are defined only in
   `docs/ssd/infrastructure/10-contracts-and-data-models.md`. A deviation from a specification found while coding is

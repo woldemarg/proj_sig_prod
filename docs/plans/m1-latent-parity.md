@@ -229,7 +229,7 @@ Order: Step 0 → Step A → 0.1 → 0.2 beside 0.3 → 0.4 (after the 0.3 repor
   each merge; no stacked PR bases.
 - Local gate before a PR: ruff, mypy, pytest (in one process, no parallel workers), the contract-name check, and a
   scan of the branch diff for machine paths and for wording that is not data-agnostic.
-- Documents, code and commits in English; PR and issue titles and bodies in Ukrainian.
+- Documents, code, commits and pull requests in English; issue titles and bodies in Ukrainian.
 - The prototype repository is read-only. Its location reaches tools through an environment variable and never appears
   in the repo. No `.env` is read or printed. M1 calls no model.
 - A deviation from an SSD found while coding is fixed in the SSD in the same PR and recorded in the traceability
