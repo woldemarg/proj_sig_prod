@@ -72,7 +72,7 @@ ever fails.
 | Image | Linux image | 1 / Haswell | `pinned.json` | equal after all 8 batches |
 | Image on four cores | Linux image, 4 cores | 1 / Haswell | `pinned.json` | equal after all 8 batches |
 | Workspace | Windows, the locked wheels | 1 / Haswell | `pinned.json` | equal after all 8 batches |
-| CI | GitHub-hosted runner, the image | 1 / Haswell | `pinned.json` | the parity workflow of this change |
+| CI | GitHub-hosted runner, the image | 1 / Haswell | `pinned.json` | equal after all 8 batches (first run on another machine; batch 1 took 68.9 s there) |
 
 A check of the check: with one constant of the copy's centroid update changed (the floor of the decayed step, 0.01 to
 0.0101), the replay at the pinned settings fails at batch 2 on the centroid and relation digests while all three
@@ -117,8 +117,8 @@ are in-memory times; the service adds loading and writing the state (Stage 2 mea
 ## What this does not show
 
 - Machines with AVX-512 or another CPU family. The kernel pin covers AVX-512 in principle; no such machine was run.
-  A machine without AVX2 cannot run the Haswell kernels at all. The parity workflow on the hosted runner is the first
-  run on another machine.
+  A machine without AVX2 cannot run the Haswell kernels at all. The hosted runner is one other machine, and it
+  agreed; its CPU model is not recorded.
 - The service path. Layer (a), the service path against an in-memory replay in the same container, is Stage 2's.
 - Other library versions. A change to the lock runs the parity workflow.
 - Whether one membership or relation more or less matters to anything downstream.
