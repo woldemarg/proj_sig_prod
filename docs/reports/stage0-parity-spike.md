@@ -14,8 +14,8 @@ How long is the first batch, which sets the lease of `graph.grow_latent`?
   The low bits differ from the first batch on. Concept counts stay equal in every batch; membership and relation
   counts differ by one in some batches; after batch 8 the image has 387 concepts, 6,400 memberships and **730**
   relations against the documented 731.
-- **On the wheels the result also depends on the BLAS thread count.** One thread with the Haswell kernels gives the
-  same result on Windows and on Linux, and in a container limited to four cores. The image pins it.
+- **On the wheels the result also depends on the BLAS thread count and kernel.** One thread with the Haswell kernels
+  gives the same result on Windows and on Linux, and in a container limited to four cores. The image pins both.
 - **As plan decision 6 provides:** CI replays the copy in the image against the image reference
   (`fixtures/reference/pinned.json`); the documented numbers are checked on the reference environment
   (`prototype.json`). No tolerance is set. The plan's M1 verification now reads the counts the same way (last
@@ -29,7 +29,7 @@ How long is the first batch, which sets the lease of `graph.grow_latent`?
 | Digest after a batch | the three counts and the SHA-256 of the centroids, of the memberships (chunk, concept, weight) and of the relations (source, target, weight), as stored |
 | Equal | all six fields equal after every batch |
 | Tool | `tools/parity/parity.py`: `capture`, `reference <name>`, `replay [<name>]` |
-| Machine | one x86-64 workstation (16 threads, AVX2, no AVX-512); the Linux image under Docker on the same machine; one run at a time |
+| Machine | one x86-64 workstation (16 threads, AVX2, no AVX-512); the Linux image under Docker on the same machine; the timings come from image runs made alone |
 
 ## Results
 
@@ -53,7 +53,16 @@ The prototype column equals the documented per-batch counts.
 How the cause was found: at batch 1, the prototype's engine in the workspace interpreter differs from the reference,
 and the copy in the prototype's interpreter equals it, so the difference is the environment, not the code. The
 installed binaries then showed the same numpy and the same numpy OpenBLAS in both, and different scipy and
-scikit-learn builds. Dictionary learning and orthogonal matching pursuit call scipy's BLAS and LAPACK.
+scikit-learn builds.
+
+The first function that differs: batch 1 was run once more in both environments with the copy, recording a digest of
+the inputs and outputs of every engine function in call order (the dictionary learner's fit and its sparse coding
+separately). Both environments made the same calls in the same order: the K sweep from 20 to 180, the extraction, the
+repair, the topology. The first output that differs is the **dictionary learner's fit at K = 20**, on equal input;
+every later function differs because its input does. That fit starts from an SVD and codes each mini-batch with
+least-angle regression, both through scipy's LAPACK and BLAS. The references store
+per-batch digests only; this per-function run was done once for this report and is repeated the same way if a replay
+ever fails.
 
 ### Replays of the copy
 
@@ -77,9 +86,19 @@ counts are still equal. Counts alone would have missed it.
 | 4 | 386 / 6,396 / 727 | 386 / 6,396 / 727 | 101 / 972 / 173 |
 | 1 | equals the image | 387 / 6,400 / 730 | 102 / 975 / 176 |
 
-At one thread count Windows and Linux were equal bit for bit, and a repeated Linux run equalled itself. OpenBLAS caps
+At each thread count tried (16, 4, 1) Windows and Linux were equal bit for bit, and a repeated Linux run equalled itself. OpenBLAS caps
 the thread count at the cores present (16 requested on four cores ran as four), so only one thread gives the same
 result on every machine. It was also the fastest: batch 1 took 80 to 85 s at one thread and about 111 s at 16.
+
+### Kernel at one thread (Linux image)
+
+| `OPENBLAS_CORETYPE` | Batch 1 | After batch 8 | Against `pinned.json` |
+|---|---|---|---|
+| Haswell (pinned; this workstation's own) | 102 / 975 / 176 | 387 / 6,400 / 730 | equal |
+| Sandybridge | 102 / 975 / 175 | 387 / 6,400 / 730 | digests differ from batch 1; relation counts after batches 1, 6 and 7 |
+| Prescott (reported as Katmai) | 101 / 972 / 173 | 386 / 6,396 / 728 | every field differs from batch 1 |
+
+The kernel changes the result as much as the thread count does, so both are pinned.
 
 ## Pinned in the image
 
@@ -98,7 +117,8 @@ are in-memory times; the service adds loading and writing the state (Stage 2 mea
 ## What this does not show
 
 - Machines with AVX-512 or another CPU family. The kernel pin covers AVX-512 in principle; no such machine was run.
-  The parity workflow on the hosted runner is the first run on another machine.
+  A machine without AVX2 cannot run the Haswell kernels at all. The parity workflow on the hosted runner is the first
+  run on another machine.
 - The service path. Layer (a), the service path against an in-memory replay in the same container, is Stage 2's.
 - Other library versions. A change to the lock runs the parity workflow.
 - Whether one membership or relation more or less matters to anything downstream.
