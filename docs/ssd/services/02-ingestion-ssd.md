@@ -1,0 +1,410 @@
+# 02. Document Ingestion and Chunking Service Specification
+
+| | |
+|---|---|
+| **Status** | Proposed |
+| **Service id** | `ingestion` |
+| **Deployables** | `ingestion-api` (HTTP), `ingestion-worker` (jobs) |
+| **Schema** | `ingestion`; read contracts in `ingestion_api` |
+| **Follows** | [01 Target Architecture](../01-target-architecture.md), [10 Contracts](../infrastructure/10-contracts-and-data-models.md) |
+
+Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
+
+---
+
+## 1. Purpose and scope
+
+**Why it exists.** Everything downstream works on chunks: a stable piece of text with an identity, a vector and a place
+in an ordered batch. This service is the only producer of chunks and the only component that touches source files.
+
+**Responsible for**
+
+- Accepting, registering and versioning source documents; detecting exact duplicates.
+- Fetching, parsing and normalising content and metadata.
+- Chunking under the corpus's `chunking` profile; assigning stable section and chunk identifiers and `text_hash`.
+- Detecting the language of each chunk.
+- Embedding chunks under the corpus's `embedding` profile, through the LLM gateway.
+- Persisting documents, versions, sections, chunks, vectors; maintaining the lexical and vector indexes.
+- Sealing ready chunks, and retirements, into ordered batches.
+- Tracking the state of every document version.
+
+**Not responsible for**
+
+- Entity mentions, concepts, any graph structure, descriptions.
+- Deciding when downstream stages run (the coordinator does).
+- Tracking how far downstream a chunk has got. That is derived: a chunk's batch and the job states of that batch
+  ([section 7.5](#75-how-the-states-of-the-brief-are-distinguished)).
+- Access control decisions beyond the corpus (open: C-1).
+
+---
+
+## 2. Context and architectural position
+
+```mermaid
+flowchart LR
+    CL(["Curator or source system"]) -->|"POST documents"| API["ingestion-api"]
+    API -->|"store upload"| BLOB[("Blob store")]
+    API -->|"enqueue process_document"| Q[("pipeline.jobs")]
+    Q --> W["ingestion-worker"]
+    W -->|"read source"| BLOB
+    W -->|"embeddings (passage)"| GW["llm-gateway"]
+    W --> DB[("schema ingestion")]
+    W -->|"events: document.ready / failed, batch.sealed"| EV[("pipeline.events")]
+    DB -.->|"ingestion_api.*"| DOWN["entity, graph, description, navigation"]
+```
+
+Upstream: clients; the blob store; the gateway. Downstream: every other service, through read contracts only.
+
+---
+
+## 3. Functional requirements
+
+| # | Requirement | Tag |
+|---|---|---|
+| ING-1 | Register a document in a corpus from an upload or a URI, with `external_id`, title and free metadata. Registration is idempotent on (`corpus_id`, `external_id`, `content_hash`). | Proposed |
+| ING-2 | A registration whose `content_hash` equals that of another current document in the corpus is recorded as `duplicate`, pointing at the first one, and is not processed. | Proposed |
+| ING-3 | A registration with a known `external_id` and a new `content_hash` creates the next version. When the new version is `ready`, the previous one becomes `superseded`. | Proposed |
+| ING-4 | Parse supported media types into normalised structured text: an ordered list of blocks (heading with level, paragraph, list, table, code) with the document title kept apart as metadata. The first version supports `text/plain` and `text/markdown`; further formats follow I-1. | Intended (proposal §6: "structural parser") |
+| ING-5 | Chunk under the bound `chunking` profile. Two profile types are required: `recursive_char` (the prototype's splitter) and `adaptive_parent_child`. | Existing / Intended |
+| ING-6 | Every chunk gets a `chunk_id` that is stable under re-execution of the same job, a `text_hash`, its ordinal, its character range in the normalised text, its parent `section_id`, and a detected language. | Proposed |
+| ING-7 | The title is never part of the chunk text. | Existing (K6) |
+| ING-8 | Embed every chunk under the bound `embedding` profile; store one vector per (chunk, profile). | Existing (in-process) / Proposed (through the gateway) |
+| ING-9 | Refuse to embed if the gateway's route does not report the model label and dimension the profile expects. | Proposed |
+| ING-10 | Seal batches: assign a gapless `batch_seq` per corpus; list the chunks added and the chunks retired, with a deterministic position for each added chunk. | Proposed (the prototype's batches are slices of the journal: `v3_combined_graph/main.py`, `batch_ends`) |
+| ING-11 | Delete a document: mark it `deleted` and retire its chunks in the next batch. | Proposed |
+| ING-12 | Expose lexical search (BM25 in the proposal; see section 6.4) and dense search over the current chunks of a corpus as read-contract functions. | Intended (proposal §2) |
+| ING-13 | Import the prototype's journal as a corpus, preserving chunk order, text, vectors and batch boundaries (the parity fixture). | Proposed |
+| ING-14 | Report per-document and per-submission progress. | Proposed |
+
+### 3.1 Chunking profiles
+
+| Profile type | Parameters | Behaviour | Source |
+|---|---|---|---|
+| `recursive_char` | `chunk_size` (characters), `chunk_overlap` | recursive character splitting; one section per document | [Existing] `corpus/wikipedia.py`, `chunk`: 1,024 / 128 |
+| `adaptive_parent_child` | `l_embed`, `l_extractor`, `llm_budget`, `k_ctx`, `l_min`, `l_base`, `parent_max_tokens`, `tokenizer` | see below | [Intended] proposal §6 |
+
+`adaptive_parent_child`, as the proposal defines it:
+
+1. Upper bound: `l_max = min(0.9 · l_embed, 0.9 · l_extractor, floor(llm_budget / k_ctx))`, where `l_embed` and
+   `l_extractor` are the token windows of the embedding and extraction models, `llm_budget` the input-token budget of a
+   summary or answer, and `k_ctx` the number of chunks placed in one prompt.
+2. Target length of a span `s`: `l_target(s) = clip(l_base · ρ_mean / ρ(s), l_min, l_max)`, where `ρ(s)` is the local
+   information density (the share of distinct content words, numbers, abbreviations and capitalised names) and
+   `ρ_mean` its corpus mean. Dense text closes a chunk earlier. [Proposed] `ρ_mean` is a constant of the profile,
+   estimated once on a sample and frozen: a running corpus mean would make a document's chunks depend on the
+   documents registered before it, which breaks ING-6 (the same defect as running-mean centring, section 3.2).
+3. Chunk boundaries respect block boundaries (headings, paragraphs, lists, tables).
+4. Overlap is zero. The single exception is one sentence when a forced split falls inside a paragraph.
+5. Each chunk has a parent section (bounded by `parent_max_tokens`) stored once; generation contexts may use the
+   parent, retrieval and the graph use the child.
+
+The values the proposal mentions (`l_min` 120–150 tokens; `l_max` at most 450 tokens for the multilingual extractor and
+512–600 for the English one; parents of 1,500–2,000 tokens) are the proposal's starting points, not validated
+settings. They go into the first `adaptive_parent_child` profile and are tuned in Stage 5.
+
+### 3.2 Embedding profile
+
+| Parameter | Meaning |
+|---|---|
+| `route` | the gateway route key for embeddings |
+| `expected_model` | the `provider/model` label the route must report |
+| `dimensions` | vector dimension |
+| `normalise` | unit length (always true) |
+| `query_prefix`, `passage_prefix` | the text the model expects before a question and before a passage; the gateway applies them, and the start-up check compares them with the route ([08 §8](08-llm-gateway-ssd.md#8-integration-requirements)) |
+| `centring` | `none`, or `running_mean` for the journal import only |
+| `storage` | full or half precision |
+
+[Existing] The prototype centres vectors on a running global mean before normalising
+(`v2_orchestrator/storage.py`, `update_global_mean`): each batch is centred on the mean of the batches before it, so
+the same text embeds differently depending on when it arrived. The evaluation suites use uncentred vectors
+(`evalkit/embedder.py`). [Proposed, pending O-2] New profiles use `centring = none`. The recommended profile is the
+suites' own: Qwen3-Embedding-0.6B, 1,024 dimensions, `query_prefix` = `"Instruct: Given a web search query, retrieve
+relevant passages that answer the query
+Query:"`, no `passage_prefix` (lac: `eval_singlehop/config.yaml`; model
+revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
+
+---
+
+## 4. Non-functional requirements
+
+| Area | Requirement |
+|---|---|
+| Scalability | Document processing is independent per document version; `ingestion-worker` scales horizontally. Embedding throughput is bounded by the model endpoint, not by this service. |
+| Reliability | Every step is idempotent on natural keys. A document version is processed at-least-once and stored exactly once. A failed document does not block others or the sealing of a batch. |
+| Performance | No target is set. To measure: documents and chunks per minute per worker by media type; embedding requests per second and texts per request; index build and insert cost per batch. |
+| Security | Uploads are size-limited and restricted to an allow-list of media types; file names are never used as paths; document text does not appear in logs, metrics or error messages. |
+| Observability | Metrics: documents by state; stage durations; chunks per document; embedding call latency and failures; open-batch size and age; sealed batches. Every log line carries `corpus_id`, `document_id`, `job_id`, `correlation_id`. |
+| Maintainability | Parsers and chunkers are plug-ins selected by media type and profile type. A new parser changes no contract. |
+
+---
+
+## 5. Data model and persistence
+
+| Table | Key | Main columns |
+|---|---|---|
+| `documents` | `document_id`; unique (`corpus_id`, `external_id`) | `title`, `source_uri`, `media_type`, `metadata` (jsonb), `current_version`, `state`, `duplicate_of`, `submission_id`, `registered_at` |
+| `document_versions` | (`document_id`, `document_version`) | `content_hash`, `byte_size`, `state`, `stage`, `error` (jsonb), `chunking_profile`, `embedding_profile`, `registered_seq`, `ready_at`, `sealed_batch_seq`, `retired_batch_seq` |
+| `sections` | `section_id`; unique (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) | `heading_path` (text[]), `text`, `token_count`, `char_start`, `char_end` |
+| `chunks` | `chunk_id`; unique (`document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
+| `chunk_vectors` | (`chunk_id`, `embedding_profile`) | `vector` |
+| `batches` | `batch_id`; unique (`corpus_id`, `batch_seq`) | `state` (`open`, `sealed`), `sealed_at`, `chunks_added`, `chunks_retired`, `documents` |
+| `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
+| `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at` |
+| `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
+
+Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to current chunks
+(`retired_batch_seq IS NULL`) of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`).
+
+**Identifiers.** `chunk_id` and `section_id` come from sequences; the unique natural keys make their creation
+idempotent ([10 §2](../infrastructure/10-contracts-and-data-models.md#2-core-identifiers)).
+
+**Relationships.** document 1—n version 1—n section 1—n chunk 1—n vector (one per embedding profile); batch n—n chunk
+through `batch_chunks`.
+
+**Lifecycle.** Rows are never deleted by normal operation. Retired chunks keep their text and vectors until a
+retention job removes them (open: section 12, I-6). Source files in the blob store are kept for as long as the
+document is not `deleted`; they are the input of a `rebuild_corpus` campaign.
+
+**Position of added chunks in a batch.** `position` orders by (`registered_seq` of the document version, `ordinal`).
+The latent growth depends on the order of rows within a batch (K5), so the order is part of the contract.
+
+**Provenance and versioning.** Every section, chunk and vector names the profile that produced it. A chunk's
+`char_start` and `char_end` locate it in the normalised text of its version.
+
+---
+
+## 6. Interfaces and contracts
+
+### 6.1 HTTP API (`ingestion-api`)
+
+Conventions: [10 §9](../infrastructure/10-contracts-and-data-models.md#9-http-api-conventions). Roles: `curator` for
+writes, `reader` for reads.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /v1/corpora/{corpus_id}/documents` | JSON `{external_id, title, source_uri, content_hash, media_type?, metadata?, submission_id?}` or multipart with the same fields (without `source_uri` and `content_hash`) and a `file` part | `202` `{document_id, document_version, state}`; `200` with the same body when the same content is already registered |
+| `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
+| `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
+| `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
+| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the `failed` version returns to `registered` and its dead job is retried (`pipeline.retry_job`, same job and key) |
+| `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
+| `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
+| `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
+| `GET /v1/corpora/{corpus_id}/batches` | `cursor?`, `limit?` | page of batches |
+
+Validation: `external_id` 1–256 characters; `title` up to 1,000; `media_type` in the allow-list; exactly one of
+`source_uri` and `file`; upload size within the configured limit; `metadata` a JSON object within a size limit.
+
+`content_hash`. For an upload the API computes it from the bytes. For `source_uri` the caller supplies it (hex
+SHA-256 of the source bytes), because the API does not read the source synchronously and ING-1 to ING-3 are decided
+at registration. The fetch step verifies it; a mismatch fails the version as not retryable.
+
+Errors: `invalid_request`, `payload_too_large`, `unsupported_media_type`, `not_found`, `conflict` (retry of a document
+that is not `failed`; idempotency key reused with another body).
+
+### 6.2 Consumed APIs
+
+| API | Use | Failure handling |
+|---|---|---|
+| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; `profile_mismatch` when the reported model differs: fail without retry |
+| `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes | not ready until it succeeds |
+| blob store | read source files; write uploads | retryable |
+
+### 6.3 Jobs and events
+
+| Direction | Name | Notes |
+|---|---|---|
+| consumes job | `ingestion.process_document` | input: `document_id`, `document_version`, `chunking_profile`, `embedding_profile`; the job's `profile_id` is the chunking profile (an embedding profile change is a new corpus, [09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
+| consumes job | `ingestion.copy_documents` | `rebuild_corpus` campaign; scope: the new corpus; input `{from_corpus_id}`; registers the current version of every document of the old corpus that is not `deleted`, from its stored source file, as at `POST documents`, and enqueues its `ingestion.process_document`; resumable by the natural key (`corpus_id`, `external_id`) |
+| emits | `ingestion.document.ready.v1` | on completion of `ingestion.process_document` |
+| emits | `ingestion.document.failed.v1` | on a final failure of `ingestion.process_document` (section 7.2) |
+| emits | `ingestion.batch.sealed.v1` | by the sealing step (section 7.3) |
+
+### 6.4 Read contracts
+
+`ingestion_api.documents_v1`, `chunks_v1`, `sections_v1`, `chunk_vectors_v1`, `batches_v1`, `batch_chunks_v1`
+(columns in [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts); `batch_chunks_v1` also
+exposes `position`), and two functions:
+
+| Function | Semantics |
+|---|---|
+| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
+| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. |
+
+### 6.5 Corpus loader (tool)
+
+[Proposed] A command-line tool, not a service, for development and acceptance corpora. It reads a list of article
+titles, fetches each article with the prototype's fetch (lac: `corpus/wikipedia.py`, `fetch`: request delay, retries
+with back-off, a user agent; a title that fails every retry is reported and skipped), and registers each as a
+`text/plain` upload through `POST /v1/corpora/{corpus_id}/documents` with `external_id` = the title, under one
+submission. It then waits for the submission to finish and calls `batches:seal`. It holds no state: running it twice
+registers nothing new (ING-1). Other sources get their own loader on the same API.
+
+---
+
+## 7. Processing logic and state transitions
+
+### 7.1 Document version states
+
+```mermaid
+stateDiagram-v2
+    [*] --> registered: POST documents
+    registered --> duplicate: content hash already current in corpus
+    registered --> processing: job claimed
+    processing --> ready: all chunks stored and embedded
+    processing --> failed: error not retryable, or last attempt
+    failed --> registered: retry
+    ready --> superseded: a newer version became ready
+    ready --> deleted: DELETE
+    registered --> deleted: DELETE (job cancelled)
+    processing --> deleted: DELETE (job cancelled)
+    failed --> deleted: DELETE
+    superseded --> [*]
+    duplicate --> [*]
+    deleted --> [*]
+```
+
+While `processing`, the `stage` column moves through `fetch` → `parse` → `chunk` → `embed`.
+
+### 7.2 `ingestion.process_document`
+
+| Step | Precondition | Action | Postcondition | Idempotency |
+|---|---|---|---|---|
+| fetch | version `registered` or `processing` | read the source; verify `content_hash` | bytes available | read-only |
+| parse | bytes available | parse to normalised blocks; extract title and metadata | normalised text stored (blob store) | overwrite by key (`document_id`, `document_version`) |
+| chunk | normalised text | apply the chunking profile; insert sections and chunks | all chunks of the version exist | natural keys; `ON CONFLICT DO NOTHING` |
+| embed | chunks exist | for chunks without a vector under the profile: call the gateway in batches; insert vectors | every chunk has a vector | key (`chunk_id`, `embedding_profile`) |
+| finish | every chunk has a vector | set `ready`; supersede the previous version; complete the job with `ingestion.document.ready.v1` | version `ready` | state check |
+
+A version with zero chunks (an empty document) becomes `ready` with `chunk_count = 0`.
+
+**Failure.** On an error that is not retryable, or on the job's last attempt, the worker sets the version `failed`
+(with `stage` and `error`) and appends `ingestion.document.failed.v1` in one transaction, then calls `fail_job`. A
+version whose job died by lease loss stays `processing`: a worker timer sets `failed`, with the same event, every
+version still `processing` whose job is `dead` in `pipeline_api.jobs_v1`.
+
+**Earlier content again.** Content equal to the current version is a no-op (`200`). Content equal to an older,
+superseded version gets a new version number; chunk texts and mentions are reused by `text_hash`.
+
+### 7.3 Sealing
+
+Sealing is evaluated by the worker after any version reaches `ready`, `superseded` or `deleted`, and on a timer. It
+runs under a per-corpus transaction lock.
+
+A batch is sealed when at least one change is pending and one of these holds: the pending added chunks reach
+`seal.max_chunks`; the oldest pending change is older than `seal.max_open_age`; a submission has no document left in
+`registered` or `processing`; an operator calls `batches:seal`.
+
+The sealing transaction:
+
+1. takes the next `batch_seq`;
+2. adds the chunks of versions that became `ready` since the previous seal, in `position` order, cutting at
+   `seal.max_chunks` on a document boundary;
+3. adds as `retire` the current chunks of versions that became `superseded` or `deleted`. A supersession is sealed
+   whole: the additions of the new version and the retirements of the old one are in the same batch;
+4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
+5. publishes `ingestion.batch.sealed.v1`.
+
+`seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
+latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range
+of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
+regrow replays them as they were sealed; no other service's profile is read here. [Proposed] `dev` and `ci` start
+with `seal.max_chunks = 400`, the size of the prototype's batches (3,115 chunks in eight batches on the reference
+corpus; lac: `docs/v4-entity-bridges/health-markers.md`); `seal.max_open_age` has no default, and the end of a
+submission or an operator seals the rest.
+
+### 7.4 Deletion
+
+`DELETE` sets the document `deleted`; its current chunks are retired by the next seal. A version not yet `ready` is
+set `deleted` too, and its job is cancelled (a running worker stops at its next heartbeat). Text and vectors remain
+until retention removes them.
+
+### 7.5 How the states of the brief are distinguished
+
+| Situation | How it is recognised |
+|---|---|
+| Newly ingested document | version `registered` or `processing` |
+| Previously ingested document requiring reprocessing | a new version of an existing `document_id`; or a campaign under a new profile |
+| Chunk not yet processed downstream | `batch_seq IS NULL` (not sealed), or `batch_seq` greater than the newest epoch's `through_batch_seq` |
+| Chunk already represented in the graph | `batch_seq` at or below the newest epoch's `through_batch_seq`, and `retired_batch_seq IS NULL` |
+| Failed or incomplete attempt | version `failed` (with `stage` and `error`); or `pipeline_api.batch_progress_v1` shows a stage of the chunk's batch as `failed` or `dead`; item-level failures are in the owning service's failure table |
+
+---
+
+## 8. Integration requirements
+
+| With | Interaction | Failure scenario and behaviour |
+|---|---|---|
+| `coordinator` | enqueues `process_document`; claims and completes jobs; publishes events | database unavailable: the API returns `dependency_unavailable`; nothing is half-registered because registration and enqueue are one transaction |
+| `llm-gateway` | embeddings | down or rate-limited: jobs retry with back-off; documents stay `processing`; other documents are unaffected |
+| blob store | source files | unavailable: fetch fails retryably |
+| `entity`, `graph` | they read sealed batches | none at run time; ingestion does not know its consumers |
+
+Sequence: registration to sealed batch is steps 1–7 of the diagram in
+[01 §9.1](../01-target-architecture.md#91-normal-flow-one-document-to-an-explorable-graph).
+
+---
+
+## 9. Deployment and configuration
+
+| Aspect | Requirement |
+|---|---|
+| Runtime | stateless containers; `ingestion-api` behind the proxy; `ingestion-worker` scaled by CPU |
+| External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
+| Configuration | `IG_INGESTION_MAX_UPLOAD_BYTES`, `IG_INGESTION_ALLOWED_MEDIA_TYPES`, `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request), `IG_INGESTION_EMBED_DEADLINE_SECONDS`, `IG_INGESTION_SEAL_MAX_CHUNKS`, `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL` |
+| Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
+| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway |
+
+Common variables and conventions: [11 §4](../infrastructure/11-deployment-operations-ssd.md#4-configuration).
+
+---
+
+## 10. Testing and acceptance criteria
+
+| Level | Expectation |
+|---|---|
+| Unit | chunkers: boundaries, zero overlap, title exclusion, the `l_max` formula; hashing; language detection; the sealing predicate |
+| Integration | registration idempotency; duplicate detection; a `source_uri` whose bytes do not match `content_hash` fails at fetch; versioning and supersession in one batch; job retry after a crash at each step leaves one set of chunks; gapless `batch_seq` under concurrent sealing attempts |
+| Contract | events and job results validate; every `ingestion_api` view has its columns; the embeddings request matches the gateway's OpenAPI |
+| End-to-end | upload → `ready` → sealed batch visible to a consumer reading `batch_chunks_v1` |
+
+Acceptance criteria:
+
+1. **Parity import.** Importing the prototype's journal for the reference corpus yields 40 documents, 3,115 chunks
+   and 8 sealed batches whose cumulative chunk counts are 382, 668, 1,034, 1,584, 2,083, 2,435, 2,802 and 3,115
+   (lac: `docs/v4-entity-bridges/data-flow.md`), with chunk order and vectors identical to the journal.
+2. Re-running any `process_document` job changes no row.
+3. Registering identical content twice creates one document and one set of chunks.
+4. Replacing a document produces exactly one batch that both adds the new chunks and retires the old ones.
+5. The same `recursive_char` profile applied to the same text produces the chunks of the prototype's splitter.
+6. A worker started against a gateway route with another model label does not become ready.
+
+---
+
+## 11. Implementation considerations
+
+| Topic | Note |
+|---|---|
+| Reusable | the splitter configuration of `corpus/wikipedia.py`, `chunk`; the retry-with-back-off fetch of `fetch`; the in-process embedder of `v2_orchestrator/ingest.py`, `embed_chunks_raw`, as a local adapter of the embedding port for development and for the parity path |
+| Not carried over | the running-mean centring; the JSONL journal and the memory-mapped matrix; position-as-identifier; the per-article secondary label |
+| New | the document registry and state machine; parsers; the adaptive chunker (the proposal's `chunker.py`); language detection; sealing; the two search functions; the journal import tool |
+| Refactoring of the prototype | none: it is read as a fixture |
+| Risk | parser quality on scanned or complex files dominates extraction quality and is unmeasured |
+| Risk | tokeniser mismatch between the chunker, the embedder and the extractor; the 0.9 factor of the `l_max` formula is the proposal's margin for it |
+| Risk | bulk embedding through HTTP may cost more than in-process inference; measured in Stage 1, with the local adapter as the fallback |
+
+---
+
+## 12. Open questions and decisions
+
+| # | Topic | Status |
+|---|---|---|
+| I-1 | **Parser** for PDF, DOCX and similar formats. The proposal requires one and names none. | Open; choose in Stage 5 by a comparison on sample documents |
+| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Open; needed before the first non-fixture corpus |
+| I-3 | **BM25 extension** (O-3) and whether it supports phrase queries. | Open; built-in full-text search until the Stage 4 retrieval gate shows whether an extension is needed |
+| I-4 | **Vector index type and precision.** The proposal suggests a graph index in memory up to about 2 million chunks and a disk-based index above. | Open; decide from the Stage 5 benchmark |
+| I-5 | **Overlay mode**: the customer already holds chunks and vectors in a vector database [Intended, proposal §2]. `chunk_vectors_v1` and `dense_search_v1` would be backed by that store. | Deferred; not in the initial scope |
+| I-6 | **Retention** of retired chunks and superseded versions. | Open |
+| I-7 | **Near-duplicate documents** (same text, different bytes). Only exact duplicates are detected. | Deferred |
+| I-8 | **Malware scanning and content policy** for uploads. | Open; depends on the deployment |
+| I-9 | **Language detector.** Needed by the extractor's routing. | Open; any detector that labels a chunk in microseconds is acceptable |

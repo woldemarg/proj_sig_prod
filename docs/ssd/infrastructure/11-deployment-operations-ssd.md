@@ -1,0 +1,334 @@
+# 11. Deployment, Operations and Observability Specification
+
+| | |
+|---|---|
+| **Status** | Proposed |
+| **Scope** | every deployable of [01](../01-target-architecture.md) and the infrastructure they share |
+
+Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
+
+---
+
+## 1. Purpose and scope
+
+This document states how the target system is packaged, configured, secured, observed and operated. It defines
+requirements and conventions. It does not contain deployment files: none exist for the prototype ([Existing] the
+`lac` repository has no container, Compose or cluster manifests; its only infrastructure is a Neo4j instance addressed
+from `.env`), and writing them belongs to the implementation stages of the [roadmap](../12-implementation-roadmap.md).
+
+Nothing in this document changes a running system.
+
+---
+
+## 2. Deployment topology
+
+```mermaid
+flowchart TB
+    U["Users and operators<br/>(browser)"] --> RP
+    EXT["Source systems<br/>(document upload)"] --> RP
+
+    subgraph edge["Edge"]
+        RP["Reverse proxy<br/>TLS, OIDC, routing, static web app"]
+    end
+
+    subgraph online["Online services (stateless, replicated)"]
+        NAV["navigation-api"]
+        INGA["ingestion-api"]
+        COORD["coordinator"]
+        DESA["description-api"]
+        GW["llm-gateway"]
+    end
+
+    subgraph workers["Workers (claim jobs from the queue)"]
+        INGW["ingestion-worker"]
+        ENTR["entity-resolver"]
+        GRL["graph-latent"]
+        GRS["graph-structural"]
+        ANW["analytics-worker"]
+        DESW["description-worker"]
+        NAVL["navigation-layout"]
+    end
+
+    subgraph gpu["GPU nodes"]
+        ENTX["entity-extractor"]
+        MS1["embedding model server"]
+        MS2["chat model server"]
+    end
+
+    subgraph data["Data"]
+        PG[("PostgreSQL<br/>schemas: ingestion, entity, graph,<br/>analytics, description, navigation, pipeline")]
+        BLOB[("Blob store<br/>source files, parsed text")]
+    end
+
+    subgraph obs["Observability"]
+        OT["Telemetry collector"] --> BACK["Metrics, logs and traces back ends"]
+    end
+
+    RP --> NAV
+    RP --> INGA
+    RP --> COORD
+    NAV --> DESA
+    NAV --> GW
+    DESA --> GW
+    INGW --> GW
+    DESW --> GW
+    GW --> MS1
+    GW --> MS2
+    online --> PG
+    workers --> PG
+    ENTX --> PG
+    INGA --> BLOB
+    INGW --> BLOB
+    online -.-> OT
+    workers -.-> OT
+    gpu -.-> OT
+```
+
+| Deployable | Kind | State | Scaling unit | Needs GPU |
+|---|---|---|---|---|
+| `ingestion-api`, `navigation-api`, `description-api`, `coordinator`, `llm-gateway` | online | none | replicas | no |
+| `ingestion-worker`, `description-worker` | worker | none | replicas | no |
+| `entity-extractor` | worker | none (model weights in a cache volume) | one replica per GPU | yes |
+| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory) | replicas only help with several corpora | no |
+| `analytics-worker`, `navigation-layout` | worker, memory-bound | none between jobs | one | no |
+| Model servers | external to this repository | model weights | by the server's own means | yes |
+| PostgreSQL | data | all durable state | vertical first; read replica for `navigation-api` when measured load asks for it | no |
+| Blob store | data | source files | — | no |
+
+Only the reverse proxy is reachable from outside. `description-api` and `llm-gateway` are internal.
+
+### 2.1 Reference packaging
+
+| Stage of the roadmap | Packaging | Why |
+|---|---|---|
+| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
+| Stage 5 onwards | `entity-extractor` on GPU nodes of its own | the extractor is the longest GPU job |
+| Stage 8 onwards | `llm-gateway` and model servers deployed and scaled separately | provider independence |
+| Stage 10 | the production platform chosen by the operator (O-4) | — |
+
+[Proposed] Single-node reference: one container per service, not per deployable. Schemas, roles, contracts and jobs
+are unchanged; splitting a container later is a change of entry point, not of code.
+
+| Container | Runs | Notes |
+|---|---|---|
+| `proxy` | reverse proxy; the static web application | in `dev`, a fixed token instead of an identity provider (O-5) |
+| `postgres` | PostgreSQL with the vector extension | lexical search on the built-in full-text search until O-3 says otherwise; no other extension |
+| `coordinator` | scheduler and operations API | |
+| `llm-gateway` | the gateway | routes to a model server on the node or to an endpoint allowed by L-5 |
+| `ingestion` | `ingestion-api`, `ingestion-worker` | blob store: a named volume |
+| `entity` | `entity-extractor`, `entity-resolver` | `IG_ENTITY_DEVICE` = `cuda` or `cpu` |
+| `graph` | `graph-latent`, `graph-structural` | |
+| `analytics` | `analytics-worker` | its own memory limit |
+| `description` | `description-worker`, `description-api` | from Stage 7 |
+| `navigation` | `navigation-api`, `navigation-layout` | two database roles ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)) |
+| model server | embeddings; chat from Stage 8 | external to this repository; optional when the gateway routes to an existing endpoint |
+
+Telemetry on a single node: JSON logs to standard output and `/metrics` on every process; the collector and its back
+ends (section 7) are added where the environment has them.
+
+The single-node reference is a Compose project; the cluster form is a chart per deployable. ADS, the
+reference project, ships both forms for its services, with the gateway hardened in each (read-only root file system,
+dropped capabilities, a network policy, secrets by reference); the same conventions apply here.
+
+---
+
+## 3. Environments
+
+| Environment | Purpose | Data | Models |
+|---|---|---|---|
+| `dev` | a developer's machine; unit, integration and contract tests | fixtures; the reference corpus | stubbed gateway; imported mentions (no GPU needed) |
+| `ci` | every change: tests, contract checks, migrations against an empty and a populated database | fixtures | stubs |
+| `staging` | parity runs, benchmarks, end-to-end tests, rehearsal of campaigns and upgrades | the reference corpus; a scale corpus (section 8) | real model servers |
+| `prod` | the operated system | customer corpora | real model servers |
+
+Rules: an image is built once and promoted unchanged; configuration differs by environment, images do not. Production
+data is not copied to other environments.
+
+---
+
+## 4. Configuration
+
+Three kinds of settings exist, and they must not be mixed:
+
+| Kind | Examples | Where it lives | Changed by | Effect of a change |
+|---|---|---|---|---|
+| **Profile** | chunk sizes, the embedding model, extractor labels and threshold, growth parameters, degree caps, analytics resolution, prompts | `pipeline.profiles`, immutable, bound per corpus | an operator, through the coordinator's API | new work uses it; existing data is reprocessed only by a campaign ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
+| **Deployment configuration** | URLs, pool sizes, concurrency, timeouts, limits, log level | environment variables and mounted files | a deployment | behaviour of the process, never the content of derived data |
+| **Secret** | database credentials, service tokens, provider keys | the platform's secret store, injected as environment variables or files | a rotation | none on data |
+
+The test that separates the first two: *would two runs with different values produce different rows?* If yes, it is a
+profile parameter.
+
+One exception passes the test and stays configuration: `ingestion`'s seal thresholds decide batch boundaries, and
+boundaries shape the latent layer. The boundaries are recorded with each batch and every replay uses the recorded
+ones, so a changed threshold affects only batches sealed after the change
+([ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md),
+[04 §9](../services/04-graph-ssd.md#9-deployment-and-configuration)). Timer schedules are rows of `pipeline.timers`
+([09 §9](09-orchestration-messaging-ssd.md#9-data-model)).
+
+Conventions:
+
+- Environment variables are prefixed `IG_`. Shared: `IG_DATABASE_URL`, `IG_LLM_GATEWAY_URL`, `IG_BLOB_STORE_URL`,
+  `IG_OTLP_ENDPOINT`, `IG_LOG_LEVEL`, `IG_SERVICE_TOKEN`. Service-specific variables are prefixed with the service
+  (`IG_INGESTION_...`, `IG_ENTITY_...`) and listed in section 9 of each service specification.
+- A process validates its configuration at start-up and refuses to start on an invalid or missing value.
+- A process reports its effective non-secret configuration and its build version on a diagnostics endpoint for
+  operators.
+- [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
+  keys become profile parameters, not environment variables: they decide the content of the graph.
+
+---
+
+## 5. Data stores
+
+### 5.1 PostgreSQL
+
+| Topic | Requirement |
+|---|---|
+| Version and extensions | [Intended] the proposal targets PostgreSQL 16 to 18 with a vector extension and a BM25 extension. The vector extension must offer exact search and an approximate index. The BM25 extension is an open choice with licence implications (O-3 in [01 §16](../01-target-architecture.md#16-open-questions)); until the Stage 4 retrieval gate shows it is needed, lexical search uses the built-in full-text search. The start therefore needs the vector extension only. |
+| Schemas and roles | one schema and one runtime role per service; the role owns its schema and its `*_api` schema, has `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions. A separate migration role per service holds DDL rights. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. |
+| Migrations | each service ships versioned, forward-only migrations for its own schema, applied by its migration role before the new version starts. A change to an `*_api` view follows the compatibility rules of [10 §10](10-contracts-and-data-models.md#10-versioning-and-compatibility). |
+| Partitioning | the tables that grow with the corpus are partitioned by corpus; per-run tables by run. A corpus or a run is dropped as a partition, not deleted row by row. |
+| Connections | each process has a bounded pool. If a connection pooler is introduced, it must run in transaction mode; the design is compatible with it because every lock it uses is transaction-scoped ([09 §5](09-orchestration-messaging-ssd.md#5-event-log)). |
+| Backup and recovery | continuous archiving with point-in-time recovery. Because jobs, events and data share the cluster, a restore returns every schema to one consistent moment and workers resume from the ledger ([01 §9.4](../01-target-architecture.md#94-alternative-flow-failure-and-recovery)). Recovery objectives are set by the operator (section 11, P-2). |
+| What is costly to lose | in order: source registrations and chunk text; chunk vectors and mentions (GPU time to recompute); summaries (LLM time); identities of communities and lineage. The latent layer, the structural layer, analytics runs, passports and layouts are recomputable from those. |
+
+### 5.2 Blob store
+
+Raw source files and parsed text, addressed by content hash. A mounted volume on a single node; an S3-compatible
+store when workers run on several nodes. Versioning or backup of the store is required: a `rebuild_corpus` campaign
+starts from these files.
+
+### 5.3 What is deliberately absent
+
+No message broker, workflow engine, graph database, separate vector database or cache server
+([01 §10](../01-target-architecture.md#10-infrastructure-components) gives the reason for each and the condition that
+would change it).
+
+---
+
+## 6. Security
+
+| Layer | Requirement |
+|---|---|
+| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. |
+| Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. |
+| Document-level access | not designed. Whether it is needed is open (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions)); if it is, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
+| Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |
+| Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
+| Network | only the proxy is exposed. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache. No component needs general outbound internet access at run time. |
+| Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses. It must not appear in logs, metrics, traces, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
+| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Model weights are pulled once into a verified cache; workers do not download at run time. |
+| Untrusted content | uploaded files are parsed in the worker with size and type limits; parsed text is data, never instructions: it is delimited in prompts ([06 §4](../services/06-description-reconciliation-ssd.md#4-non-functional-requirements)) and rendered as plain text by the web application. |
+| Supply chain | pinned dependencies and base images; images scanned in CI; containers run as non-root with a read-only root file system where the process allows it. |
+| Audit | the event log records every pipeline action with its correlation id; operator actions through the operations API are recorded with the acting identity. |
+
+---
+
+## 7. Observability
+
+| Signal | Convention |
+|---|---|
+| Logs | JSON, one event per line, in the common schema ADS uses for its services (ECS field names), with `service`, `corpus_id`, `job_id`, `correlation_id`, `trace_id` where they apply. No document text, prompts, completions or credentials. |
+| Metrics | every process exposes `/metrics` in the Prometheus text format. Each service's own metrics are listed in section 4 of its specification. |
+| Traces | W3C trace context, when tracing is on (it is optional in every contract). It crosses HTTP in `traceparent` and crosses the queue because jobs and events store it ([10 §5](10-contracts-and-data-models.md#5-job-contract), [10 §6.1](10-contracts-and-data-models.md#61-envelope)). A trace therefore follows a document from upload to the epoch that contains it. Export over OTLP to the collector. |
+| Health | `/health` (the process is alive) and `/ready` (it can do its work) on every process. |
+
+System-level indicators to put on the first dashboard:
+
+| Indicator | Source | Why |
+|---|---|---|
+| Pipeline lag: newest sealed batch minus newest epoch's batch | coordinator | the single number that says whether the graph keeps up with ingestion |
+| Oldest queued job per job type | coordinator | finds the stuck stage |
+| Dead jobs | coordinator (`pipeline.job.dead.v1`) | needs a person |
+| Documents by state | ingestion | failed or stuck documents |
+| Extraction throughput, items failed | entity | GPU health |
+| Link-change backlog | entity and graph | the structural branch is behind |
+| Batch growth statistics (threshold, orphans, minted concepts, clamped centroids) | graph | the latent layer's health, as the prototype reports it |
+| Age of the current analytics run and layout | analytics, navigation | how stale the map is |
+| Summaries by state; generation failures | description | LLM health |
+| Gateway errors by code; tokens by route and caller | llm-gateway | provider health and consumption |
+| API latency and error rate by endpoint | navigation, ingestion | what users experience |
+
+Alerts start from: a dead job; pipeline lag growing over a configured window; an ordered stage with no completed job
+while its queue is non-empty; the gateway not ready; database storage and connection saturation. Thresholds are set
+from the first weeks of measurement, not in advance.
+
+---
+
+## 8. Capacity and benchmarks
+
+**This document sets no throughput, latency or capacity target.** The source material contains two kinds of numbers,
+and they must be kept apart:
+
+| Kind | Examples | Standing |
+|---|---|---|
+| Measured on the prototype | 3,115 chunks; about 20 chunks per second of extraction on a laptop GPU; 0.3 ms in-process and 9 ms graph-database expansion; about 6 ms per bridge query (lac: `docs/v4-entity-bridges/`) | [Existing] facts about a 40-document corpus on one machine; not a basis for sizing |
+| Estimated in the proposal | one PostgreSQL node for 10 to 50 million chunks; supergraph memory; GPU hours; the gates of its four phases | [Intended] model estimates and goals; each must be confirmed by measurement before anything is sized on it |
+
+The proposal's phase gates are the only acceptance figures in this specification set; they are quoted in the
+[roadmap](../12-implementation-roadmap.md) with their source.
+
+What must be measured, and when:
+
+| Stage | Benchmark | Decides |
+|---|---|---|
+| 1 | embedding throughput through the gateway at several batch sizes; chunk insert rate | ingestion worker count; whether a binary vector encoding is needed |
+| 2 | `graph.grow_latent` duration and memory against the number of concepts, in `exact` mode | when the `ann` and `sampled` modes become necessary |
+| 3 | extraction throughput per GPU by text length and language; resolver time per batch against corpus size; retro-projection time per new form | GPU count; the retro-projection mode |
+| 4 | search latency by phase; one- and two-hop expansion latency on relational joins | the candidate count `n`; whether any read model is needed |
+| 5 | all of the above on the scale corpus; vector index build time and recall; storage per million chunks | the node size; the vector index type; partitioning |
+| 6 | supergraph export time, edge count, peak memory, detection time | the analytics worker's memory limit; the run policy |
+| 7–8 | passport refresh time per changed node; tokens and time per summary; pre-warm duration; time to first token under concurrent load | pre-warm scope; model server sizing |
+| 9 | map response time by level; layout build time | bounds and layout parameters |
+
+**The scale corpus.** A corpus large enough to exercise growth is a prerequisite of Stage 5 and does not exist yet
+(P-1). The proposal's target range is 100 GB and more of source text; the reference corpus is 40 documents. Parity is
+proven on the latter and scale on the former; neither replaces the other.
+
+---
+
+## 9. Operations
+
+| Procedure | Outline |
+|---|---|
+| Deploy or upgrade | apply migrations per service (forward-only); start the new version of producers before consumers when a contract gains a field, consumers before producers when a field is dropped after its deprecation period; workers drain: they finish or release their job on shutdown and the lease covers a crash |
+| Roll back | images roll back; migrations do not. A migration must keep the previous version working (expand, then contract in a later release). |
+| Restore | point-in-time recovery of the cluster; restart workers; the coordinator's reconciliation re-derives missing jobs. Files written to the blob store after the recovery point are orphans and are harmless. |
+| A dead job | inspect the error; fix the cause; retry through the operations API. For an ordered stage, later batches of that corpus wait behind it. |
+| Reprocessing | campaigns only ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); each is rehearsed in staging on a copy of the reference corpus |
+| Removing a corpus | set its registry row `removed` (the row stays) and cancel its jobs; drop its partitions in every schema; delete a blob only when no document version of another corpus has its content hash; mentions are shared across corpora by `text_hash` and are kept |
+| Rotating secrets | service tokens and database credentials are rotated without downtime by accepting the old and the new value for an overlap period |
+
+---
+
+## 10. Testing and acceptance criteria
+
+| Level | Expectation |
+|---|---|
+| Configuration | every process refuses an invalid configuration at start-up, with a message naming the variable |
+| Database grants | an automated test connects as each service role and verifies that it cannot read a table outside `*_api` schemas or write outside its own |
+| Migration | every migration runs on an empty database and on the previous release's populated database; the previous release's tests still pass against the migrated schema |
+| Resilience | stopping each process abruptly, once, during a three-batch run still ends with the same final counts ([09 §11](09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria)) |
+| Restore | a restore to a moment in the middle of a run completes the run after restart |
+| Observability | one trace links an upload to its epoch; no log line of a full run contains fixture text |
+| Security | unauthenticated requests are refused at every API; a `reader` cannot register a document; a service token of one service is refused for another's routes |
+
+Acceptance criteria for the deployment as a whole:
+
+1. A new environment can be brought up from the repository and its documented configuration alone.
+2. The single-node reference runs the reference corpus from upload to a served map.
+3. Every indicator of section 7 is visible for that run.
+
+---
+
+## 11. Open questions and prerequisites
+
+| # | Topic | Status |
+|---|---|---|
+| P-1 | A scale corpus for Stage 5 benchmarks: what data, how large, who provides it. | Open; a prerequisite of Stage 5 |
+| P-2 | Recovery objectives (how much loss, how long an outage). | Open; the operator |
+| P-3 | Production platform (O-4), identity provider (O-5), secret store. | Open; the operator |
+| P-4 | GPU inventory: how many, what memory. It bounds extraction throughput and the choice of chat model. | Open; the operator |
+| P-5 | Retention: events and jobs, closed summaries, analytics runs, retired chunks' text. | Open; each has a setting, none has a value |
+| P-6 | Whether corpora of different customers share a deployment (C-2 in [10 §12](10-contracts-and-data-models.md#12-open-questions)). | Open; decides isolation requirements |

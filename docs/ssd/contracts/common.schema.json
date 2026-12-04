@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://insightgraph.invalid/contracts/v1/common.schema.json",
+  "title": "InsightGraph shared definitions",
+  "description": "Identifiers, references and the error object shared by jobs, events and HTTP APIs. Semantics: docs/ssd/infrastructure/10-contracts-and-data-models.md.",
+  "$defs": {
+    "uuid": { "type": "string", "format": "uuid" },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "bigint_id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "sequence": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "count": { "type": "integer", "minimum": 0 },
+    "corpus_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
+    "service_id": {
+      "enum": ["ingestion", "entity", "graph", "analytics", "description", "navigation", "llm-gateway", "coordinator"]
+    },
+    "sha256_hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "profile_kind": {
+      "enum": ["chunking", "embedding", "extractor", "resolution", "growth", "structural", "analytics", "passport", "summary", "layout"]
+    },
+    "profile_id": {
+      "type": "string",
+      "pattern": "^(chunking|embedding|extractor|resolution|growth|structural|analytics|passport|summary|layout):[a-z0-9][a-z0-9_-]{0,39}@[0-9a-f]{12}$"
+    },
+    "node_ref": { "type": "string", "pattern": "^(document:[0-9a-f-]{36}|(chunk|entity|concept|community):[1-9][0-9]*)$" },
+    "subject": { "type": "string", "pattern": "^(document|batch|epoch|run|corpus|job|campaign|node):.+$" },
+    "traceparent": { "type": "string", "pattern": "^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$" },
+    "node_status": { "enum": ["active", "merged", "split", "dormant", "retired"] },
+    "job_status": { "enum": ["queued", "running", "succeeded", "failed", "dead", "cancelled"] },
+    "document_state": { "enum": ["registered", "processing", "ready", "duplicate", "failed", "superseded", "deleted"] },
+    "summary_state": { "enum": ["absent", "fresh", "stale", "generating", "failed", "closed"] },
+    "epoch_cause": { "enum": ["batch", "consolidation", "rebuild", "reresolve", "threshold_sweep"] },
+    "growth_run_state": { "enum": ["building", "active", "retired"] },
+    "degree_status": { "enum": ["singleton", "bridging", "hub"] },
+    "layout_status": { "enum": ["building", "ready", "failed"] },
+    "run_status": { "enum": ["running", "succeeded", "failed", "superseded"] },
+    "batch_state": { "enum": ["open", "sealed"] },
+    "error_code": {
+      "enum": [
+        "invalid_request", "unauthenticated", "forbidden", "not_found", "conflict", "payload_too_large",
+        "unsupported_media_type", "rate_limited", "dependency_unavailable", "upstream_error", "upstream_timeout",
+        "content_rejected", "profile_mismatch", "lease_lost", "internal_error"
+      ]
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message", "retryable", "correlation_id"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/error_code" },
+        "message": { "type": "string", "maxLength": 2000 },
+        "retryable": { "type": "boolean" },
+        "details": { "type": "object" },
+        "correlation_id": { "$ref": "#/$defs/uuid" },
+        "trace_id": { "type": "string" }
+      }
+    },
+    "error_response": {
+      "type": "object",
+      "required": ["error"],
+      "additionalProperties": false,
+      "properties": { "error": { "$ref": "#/$defs/error" } }
+    },
+    "basis": {
+      "description": "The derived state a read response was computed from.",
+      "type": "object",
+      "required": ["epoch"],
+      "properties": {
+        "epoch": { "$ref": "#/$defs/sequence" },
+        "run_id": { "oneOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }] }
+      }
+    }
+  }
+}

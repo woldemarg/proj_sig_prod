@@ -1,0 +1,231 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://insightgraph.invalid/contracts/v1/events.schema.json",
+  "title": "InsightGraph event",
+  "description": "Envelope and payloads of every event in the pipeline event log. Semantics: docs/ssd/infrastructure/10-contracts-and-data-models.md section 6. Consumers ignore unknown payload fields.",
+  "type": "object",
+  "required": ["event_id", "event_type", "occurred_at", "producer", "corpus_id", "subject", "correlation_id", "causation_id", "payload"],
+  "properties": {
+    "event_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "event_type": { "enum": [
+      "ingestion.document.ready.v1",
+      "ingestion.document.failed.v1",
+      "ingestion.batch.sealed.v1",
+      "entity.batch.extracted.v1",
+      "entity.batch.resolved.v1",
+      "graph.latent.grown.v1",
+      "graph.structural.built.v1",
+      "graph.epoch.published.v1",
+      "analytics.run.completed.v1",
+      "description.passports.updated.v1",
+      "description.summaries.generated.v1",
+      "navigation.layout.built.v1",
+      "pipeline.job.dead.v1",
+      "pipeline.campaign.completed.v1"
+    ] },
+    "event_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+    "occurred_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "producer": { "$ref": "common.schema.json#/$defs/service_id" },
+    "corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" },
+    "subject": { "$ref": "common.schema.json#/$defs/subject" },
+    "correlation_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "causation_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "traceparent": { "$ref": "common.schema.json#/$defs/traceparent" },
+    "payload": { "type": "object" }
+  },
+  "allOf": [
+    { "if": { "properties": { "event_type": { "const": "ingestion.document.ready.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.document.ready.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "ingestion.document.failed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.document.failed.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "ingestion.batch.sealed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.batch.sealed.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "entity.batch.extracted.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/entity.batch.extracted.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "entity.batch.resolved.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/entity.batch.resolved.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "graph.latent.grown.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/graph.latent.grown.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "graph.structural.built.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/graph.structural.built.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "graph.epoch.published.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/graph.epoch.published.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "analytics.run.completed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/analytics.run.completed.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "description.passports.updated.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/description.passports.updated.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "description.summaries.generated.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/description.summaries.generated.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "navigation.layout.built.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/navigation.layout.built.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "pipeline.job.dead.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/pipeline.job.dead.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "pipeline.campaign.completed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/pipeline.campaign.completed.v1" } } } }
+  ],
+  "$defs": {
+    "nullable_seq": { "oneOf": [{ "$ref": "common.schema.json#/$defs/sequence" }, { "type": "null" }] },
+    "payloads": {
+      "ingestion.document.ready.v1": {
+        "type": "object",
+        "required": ["document_id", "document_version", "chunk_count", "chunking_profile", "embedding_profile"],
+        "properties": {
+          "document_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "document_version": { "type": "integer", "minimum": 1 },
+          "chunk_count": { "$ref": "common.schema.json#/$defs/count" },
+          "chunking_profile": { "$ref": "common.schema.json#/$defs/profile_id" },
+          "embedding_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "ingestion.document.failed.v1": {
+        "type": "object",
+        "required": ["document_id", "document_version", "stage", "error"],
+        "properties": {
+          "document_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "document_version": { "type": "integer", "minimum": 1 },
+          "stage": { "enum": ["fetch", "parse", "chunk", "embed"] },
+          "error": { "$ref": "common.schema.json#/$defs/error" }
+        }
+      },
+      "ingestion.batch.sealed.v1": {
+        "type": "object",
+        "required": ["batch_id", "batch_seq", "chunks_added", "chunks_retired", "documents", "chunking_profile", "embedding_profile"],
+        "properties": {
+          "batch_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "batch_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "chunks_added": { "$ref": "common.schema.json#/$defs/count" },
+          "chunks_retired": { "$ref": "common.schema.json#/$defs/count" },
+          "documents": { "$ref": "common.schema.json#/$defs/count" },
+          "chunking_profile": { "$ref": "common.schema.json#/$defs/profile_id" },
+          "embedding_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "entity.batch.extracted.v1": {
+        "type": "object",
+        "required": ["batch_id", "batch_seq", "texts_extracted", "texts_cached", "items_failed", "extractor_profile"],
+        "properties": {
+          "batch_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "batch_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "texts_extracted": { "$ref": "common.schema.json#/$defs/count" },
+          "texts_cached": { "$ref": "common.schema.json#/$defs/count" },
+          "items_failed": { "$ref": "common.schema.json#/$defs/count" },
+          "extractor_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "entity.batch.resolved.v1": {
+        "type": "object",
+        "required": ["batch_seq", "cause", "through_change_seq", "entities_created", "entities_merged", "links_added", "links_removed", "resolution_profile"],
+        "properties": {
+          "batch_seq": { "$ref": "#/$defs/nullable_seq" },
+          "cause": { "enum": ["batch", "consolidation"] },
+          "through_change_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "entities_created": { "$ref": "common.schema.json#/$defs/count" },
+          "entities_merged": { "$ref": "common.schema.json#/$defs/count" },
+          "links_added": { "$ref": "common.schema.json#/$defs/count" },
+          "links_removed": { "$ref": "common.schema.json#/$defs/count" },
+          "resolution_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "graph.latent.grown.v1": {
+        "type": "object",
+        "required": ["batch_seq", "cause", "growth_run", "concepts_total", "concepts_minted", "concepts_merged", "related_edges", "growth_profile"],
+        "properties": {
+          "batch_seq": { "$ref": "#/$defs/nullable_seq" },
+          "cause": { "enum": ["batch", "consolidation", "rebuild"] },
+          "growth_run": { "type": "integer", "minimum": 1 },
+          "concepts_total": { "$ref": "common.schema.json#/$defs/count" },
+          "concepts_minted": { "$ref": "common.schema.json#/$defs/count" },
+          "concepts_merged": { "$ref": "common.schema.json#/$defs/count" },
+          "related_edges": { "$ref": "common.schema.json#/$defs/count" },
+          "growth_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "graph.structural.built.v1": {
+        "type": "object",
+        "required": ["batch_seq", "cause", "through_change_seq", "anchors_bridging", "names_bridging", "comention_edges", "structural_profile"],
+        "properties": {
+          "batch_seq": { "$ref": "#/$defs/nullable_seq" },
+          "cause": { "enum": ["batch", "consolidation", "threshold_sweep"] },
+          "through_change_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "anchors_bridging": { "$ref": "common.schema.json#/$defs/count" },
+          "names_bridging": { "$ref": "common.schema.json#/$defs/count" },
+          "comention_edges": { "$ref": "common.schema.json#/$defs/count" },
+          "structural_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "graph.epoch.published.v1": {
+        "type": "object",
+        "required": ["epoch", "cause", "through_batch_seq", "growth_run", "counts", "changed_concepts", "changed_entities"],
+        "properties": {
+          "epoch": { "$ref": "common.schema.json#/$defs/sequence" },
+          "cause": { "$ref": "common.schema.json#/$defs/epoch_cause" },
+          "through_batch_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "growth_run": { "type": "integer", "minimum": 1 },
+          "counts": { "type": "object", "additionalProperties": { "type": "number" } },
+          "changed_concepts": { "$ref": "common.schema.json#/$defs/count" },
+          "changed_entities": { "$ref": "common.schema.json#/$defs/count" }
+        }
+      },
+      "analytics.run.completed.v1": {
+        "type": "object",
+        "required": ["run_id", "based_on_epoch", "levels", "communities_by_level", "lineage", "analytics_profile"],
+        "properties": {
+          "run_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "based_on_epoch": { "$ref": "common.schema.json#/$defs/sequence" },
+          "levels": { "type": "integer", "minimum": 1 },
+          "communities_by_level": { "type": "object", "additionalProperties": { "$ref": "common.schema.json#/$defs/count" } },
+          "lineage": {
+            "type": "object",
+            "properties": {
+              "continuation": { "$ref": "common.schema.json#/$defs/count" },
+              "birth": { "$ref": "common.schema.json#/$defs/count" },
+              "expansion": { "$ref": "common.schema.json#/$defs/count" },
+              "contraction": { "$ref": "common.schema.json#/$defs/count" },
+              "merge": { "$ref": "common.schema.json#/$defs/count" },
+              "split": { "$ref": "common.schema.json#/$defs/count" },
+              "death": { "$ref": "common.schema.json#/$defs/count" }
+            }
+          },
+          "analytics_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "description.passports.updated.v1": {
+        "type": "object",
+        "required": ["scope", "basis", "nodes_updated", "summaries_staled", "passport_profile"],
+        "properties": {
+          "scope": { "enum": ["concepts", "communities"] },
+          "basis": { "$ref": "common.schema.json#/$defs/basis" },
+          "nodes_updated": { "$ref": "common.schema.json#/$defs/count" },
+          "summaries_staled": { "$ref": "common.schema.json#/$defs/count" },
+          "passport_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "description.summaries.generated.v1": {
+        "type": "object",
+        "required": ["origin", "count", "summary_profile"],
+        "properties": {
+          "origin": { "enum": ["prewarm", "on_demand"] },
+          "count": { "$ref": "common.schema.json#/$defs/count" },
+          "node_refs": { "type": "array", "maxItems": 100, "items": { "$ref": "common.schema.json#/$defs/node_ref" } },
+          "summary_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "navigation.layout.built.v1": {
+        "type": "object",
+        "required": ["run_id", "levels", "nodes", "layout_profile"],
+        "properties": {
+          "run_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "levels": { "type": "integer", "minimum": 1 },
+          "nodes": { "$ref": "common.schema.json#/$defs/count" },
+          "layout_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "pipeline.job.dead.v1": {
+        "type": "object",
+        "required": ["job_id", "job_type", "scope", "error"],
+        "properties": {
+          "job_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "job_type": { "$ref": "jobs.schema.json#/$defs/job_type" },
+          "scope": { "$ref": "jobs.schema.json#/$defs/scope" },
+          "error": { "$ref": "common.schema.json#/$defs/error" }
+        }
+      },
+      "pipeline.campaign.completed.v1": {
+        "type": "object",
+        "required": ["campaign_id", "kind", "jobs_succeeded", "jobs_dead"],
+        "properties": {
+          "campaign_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "kind": { "type": "string" },
+          "jobs_succeeded": { "$ref": "common.schema.json#/$defs/count" },
+          "jobs_dead": { "$ref": "common.schema.json#/$defs/count" }
+        }
+      }
+    }
+  }
+}

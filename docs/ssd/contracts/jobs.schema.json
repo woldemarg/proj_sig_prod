@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://insightgraph.invalid/contracts/v1/jobs.schema.json",
+  "title": "InsightGraph job",
+  "description": "One unit of asynchronous work in the pipeline job queue. Semantics: docs/ssd/infrastructure/10-contracts-and-data-models.md section 5 and 09-orchestration-messaging-ssd.md section 4.",
+  "type": "object",
+  "required": [
+    "job_id", "job_type", "corpus_id", "scope", "profile_id", "idempotency_key", "ordering_key", "status",
+    "attempt", "max_attempts", "available_at", "input", "correlation_id", "causation_id", "created_at"
+  ],
+  "properties": {
+    "job_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "job_type": { "$ref": "#/$defs/job_type" },
+    "corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" },
+    "scope": { "$ref": "#/$defs/scope" },
+    "profile_id": { "$ref": "common.schema.json#/$defs/profile_id" },
+    "idempotency_key": { "type": "string", "maxLength": 300 },
+    "ordering_key": { "type": ["string", "null"] },
+    "sequence": { "oneOf": [{ "$ref": "common.schema.json#/$defs/sequence" }, { "type": "null" }] },
+    "status": { "$ref": "common.schema.json#/$defs/job_status" },
+    "attempt": { "type": "integer", "minimum": 0 },
+    "max_attempts": { "type": "integer", "minimum": 1 },
+    "available_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "lease_owner": { "type": ["string", "null"] },
+    "lease_expires_at": { "oneOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] },
+    "input": { "type": "object" },
+    "result": { "description": "The payload of the completion event of the job type; validated by events.schema.json.", "type": ["object", "null"] },
+    "error": { "oneOf": [{ "$ref": "common.schema.json#/$defs/error" }, { "type": "null" }] },
+    "correlation_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "causation_id": { "$ref": "common.schema.json#/$defs/uuid" },
+    "traceparent": { "oneOf": [{ "$ref": "common.schema.json#/$defs/traceparent" }, { "type": "null" }] },
+    "campaign_id": { "oneOf": [{ "$ref": "common.schema.json#/$defs/uuid" }, { "type": "null" }] },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "started_at": { "oneOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] },
+    "finished_at": { "oneOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] }
+  },
+  "allOf": [
+    { "if": { "properties": { "job_type": { "const": "ingestion.process_document" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/ingestion.process_document" } } } },
+    { "if": { "properties": { "job_type": { "enum": ["entity.extract", "entity.resolve"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/batch" } } } },
+    { "if": { "properties": { "job_type": { "const": "ingestion.copy_documents" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/ingestion.copy_documents" } } } },
+    { "if": { "properties": { "job_type": { "const": "graph.grow_latent" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/graph.grow_latent" } } } },
+    { "if": { "properties": { "job_type": { "enum": ["entity.consolidate", "graph.consolidate_concepts"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/corpus" } } } },
+    { "if": { "properties": { "job_type": { "const": "graph.publish_epoch" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/graph.publish_epoch" } } } },
+    { "if": { "properties": { "job_type": { "const": "graph.build_structural" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/graph.build_structural" } } } },
+    { "if": { "properties": { "job_type": { "enum": ["analytics.detect_communities", "description.refresh_concepts"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/epoch" } } } },
+    { "if": { "properties": { "job_type": { "enum": ["description.refresh_communities", "description.prewarm", "navigation.build_layout"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/run" } } } }
+  ],
+  "$defs": {
+    "job_type": {
+      "enum": [
+        "ingestion.process_document",
+        "ingestion.copy_documents",
+        "entity.extract",
+        "entity.resolve",
+        "entity.consolidate",
+        "graph.grow_latent",
+        "graph.build_structural",
+        "graph.consolidate_concepts",
+        "graph.publish_epoch",
+        "analytics.detect_communities",
+        "description.refresh_concepts",
+        "description.refresh_communities",
+        "description.prewarm",
+        "navigation.build_layout"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "required": ["kind", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["document_version", "batch", "epoch", "run", "corpus"] },
+        "id": { "type": "string" },
+        "seq": { "$ref": "common.schema.json#/$defs/sequence" }
+      }
+    },
+    "inputs": {
+      "ingestion.process_document": {
+        "type": "object",
+        "required": ["document_id", "document_version", "chunking_profile", "embedding_profile"],
+        "properties": {
+          "document_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "document_version": { "type": "integer", "minimum": 1 },
+          "chunking_profile": { "$ref": "common.schema.json#/$defs/profile_id" },
+          "embedding_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "batch": {
+        "type": "object",
+        "required": ["batch_id", "batch_seq"],
+        "properties": {
+          "batch_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "batch_seq": { "$ref": "common.schema.json#/$defs/sequence" }
+        }
+      },
+      "ingestion.copy_documents": {
+        "type": "object",
+        "required": ["from_corpus_id"],
+        "properties": { "from_corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" } }
+      },
+      "graph.grow_latent": {
+        "description": "A regrow replay job adds growth_run; the job of its last batch also has switch = true.",
+        "type": "object",
+        "required": ["batch_id", "batch_seq"],
+        "properties": {
+          "batch_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "batch_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "growth_run": { "type": "integer", "minimum": 1 },
+          "switch": { "type": "boolean" }
+        }
+      },
+      "corpus": { "type": "object", "maxProperties": 0 },
+      "graph.publish_epoch": {
+        "description": "through_batch_seq is null for a cause other than batch: the job takes the lower of the two applied markers.",
+        "type": "object",
+        "required": ["cause"],
+        "properties": {
+          "through_batch_seq": { "oneOf": [{ "$ref": "common.schema.json#/$defs/sequence" }, { "type": "null" }] },
+          "cause": { "$ref": "common.schema.json#/$defs/epoch_cause" }
+        }
+      },
+      "graph.build_structural": {
+        "type": "object",
+        "required": ["through_change_seq", "cause"],
+        "properties": {
+          "batch_seq": { "oneOf": [{ "$ref": "common.schema.json#/$defs/sequence" }, { "type": "null" }] },
+          "through_change_seq": { "$ref": "common.schema.json#/$defs/sequence" },
+          "cause": { "enum": ["batch", "consolidation", "threshold_sweep"] }
+        }
+      },
+      "epoch": {
+        "type": "object",
+        "required": ["epoch"],
+        "properties": { "epoch": { "$ref": "common.schema.json#/$defs/sequence" } }
+      },
+      "run": {
+        "type": "object",
+        "required": ["run_id", "based_on_epoch"],
+        "properties": {
+          "run_id": { "$ref": "common.schema.json#/$defs/uuid" },
+          "based_on_epoch": { "$ref": "common.schema.json#/$defs/sequence" }
+        }
+      }
+    }
+  }
+}
