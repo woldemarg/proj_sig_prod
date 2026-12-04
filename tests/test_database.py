@@ -5,25 +5,21 @@ drops it at the end; the roles it creates belong to the server and stay. Each ro
 `SET ROLE`, so every check is the server's own privilege check for that role.
 """
 
-import contextlib
-import os
 import re
-import uuid
 from collections.abc import Iterator
 from pathlib import Path
 
 import psycopg
 import pytest
 from ig_common.migrate import apply
+from pgtest import MIGRATIONS, connect, database, needs_database
 from psycopg import errors, sql
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATIONS = ROOT / "deploy" / "postgres" / "migrations"
 CATALOGUE = ROOT / "docs" / "ssd" / "infrastructure" / "10-contracts-and-data-models.md"
-ADMIN_URL = os.environ.get("IG_TEST_DATABASE_URL", "")
 USER_SCHEMAS = "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'"
 
-pytestmark = pytest.mark.skipif(not ADMIN_URL, reason="IG_TEST_DATABASE_URL is not set")
+pytestmark = needs_database
 
 
 def catalogue() -> list[tuple[str, str, list[str], set[str]]]:
@@ -61,23 +57,9 @@ for contract, _, _, consumers in ROWS:
     READERS[contract.split(".")[0]] |= consumers
 
 
-@contextlib.contextmanager
-def database() -> Iterator[psycopg.Connection]:
-    """A new empty database on the server, dropped on exit."""
-    name = f"ig_test_{uuid.uuid4().hex[:12]}"
-    with psycopg.connect(ADMIN_URL, autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-        try:
-            with psycopg.connect(psycopg.conninfo.make_conninfo(ADMIN_URL, dbname=name), autocommit=True) as conn:
-                yield conn
-        finally:
-            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
-
-
 @pytest.fixture(scope="module")
-def db() -> Iterator[psycopg.Connection]:
-    with database() as conn:
-        apply(conn, MIGRATIONS)
+def db(db_url: str) -> Iterator[psycopg.Connection]:
+    with connect(db_url) as conn:
         yield conn
 
 
@@ -124,7 +106,7 @@ def test_every_migration_applies_to_an_empty_database_the_same_way_twice_and_a_r
 ) -> None:
     ledger = [name for (name,) in db.execute("SELECT name FROM public.schema_migrations ORDER BY version")]
     assert ledger == sorted(path.name for path in MIGRATIONS.glob("*.sql"))
-    with database() as second:  # the roles exist on the server by now
+    with database() as url, connect(url) as second:  # the roles exist on the server by now
         assert apply(second, MIGRATIONS) == ledger
         assert snapshot(second) == snapshot(db)
     assert apply(db, MIGRATIONS) == []
@@ -133,7 +115,7 @@ def test_every_migration_applies_to_an_empty_database_the_same_way_twice_and_a_r
 def test_a_failing_migration_leaves_neither_its_objects_nor_its_ledger_row(tmp_path: Path) -> None:
     (tmp_path / "0001_admin_first.sql").write_text("CREATE TABLE public.first (x int);")
     (tmp_path / "0002_admin_second.sql").write_text("CREATE TABLE public.second (x int); SELECT 1 / 0;")
-    with database() as conn:
+    with database() as url, connect(url) as conn:
         with pytest.raises(errors.DivisionByZero):
             apply(conn, tmp_path)
         assert conn.execute("SELECT name FROM public.schema_migrations").fetchall() == [("0001_admin_first.sql",)]
@@ -193,7 +175,7 @@ def test_a_runtime_role_cannot_change_its_schemas_and_its_migration_role_can(db:
         "CREATE TABLE ingestion.probe (x int)",
         "ALTER TABLE ingestion.batches ADD COLUMN probe int",
         "CREATE OR REPLACE VIEW ingestion_api.batches_v1 AS SELECT * FROM ingestion.batches",
-        "DROP VIEW ingestion_api.batches_v1",
+        "ALTER VIEW ingestion_api.batches_v1 RENAME TO probe",
     ]
     for statement in changes:
         assert not allowed(db, "ingestion", statement), statement
