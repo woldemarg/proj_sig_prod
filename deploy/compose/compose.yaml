@@ -1,0 +1,22 @@
+# Single-node reference deployment (11 §2.1): docker compose -f deploy/compose/compose.yaml up --wait
+# Development only. Ports are published on the loopback interface; the default password is not a secret.
+name: insightgraph
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    environment:
+      POSTGRES_DB: insightgraph
+      POSTGRES_PASSWORD: ${IG_POSTGRES_PASSWORD:-postgres}
+    ports:
+      - "127.0.0.1:${IG_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "insightgraph"]  # TCP: not up during init
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

@@ -1,0 +1,35 @@
+name: ci
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.10"
+      - run: uv sync --all-packages --locked
+      - run: uv run --no-sync python scripts/check.py
+
+  images:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: build the shared library image and import it on a read-only root file system
+        run: |
+          docker build --build-arg PACKAGE=ig-common -t ig-common .
+          docker run --rm --read-only ig-common python -c "import ig_common.logs, ig_common.settings"
+      - name: start the Compose project
+        run: |
+          docker compose -f deploy/compose/compose.yaml up --wait
+          docker compose -f deploy/compose/compose.yaml down -v
