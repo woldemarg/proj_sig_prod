@@ -153,7 +153,10 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to current chunks
-(`retired_batch_seq IS NULL`) of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`).
+(`retired_batch_seq IS NULL`) of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`). The vector
+index is one per corpus and embedding profile: a partial expression index that casts to the profile's dimension. The
+column has no dimension, and one index over a partition that several corpora share would refuse rows of another
+dimension and starve a filtered search ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)).
 
 `chunks` and `chunk_vectors` grow with the corpus and are list-partitioned by `corpus_id`, so their keys include it;
 until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
@@ -232,7 +235,7 @@ exposes `position`), and two functions:
 | Function | Semantics |
 |---|---|
 | `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
-| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. |
+| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). |
 
 ### 6.5 Corpus loader (tool)
 
