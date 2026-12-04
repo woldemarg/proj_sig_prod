@@ -1,0 +1,11 @@
+[project]
+name = "ig-graph"
+version = "0.1.0"
+description = "The graph service: the latent growth engine"
+requires-python = "==3.12.*"
+# the numeric stack of the reference run, exactly: parity depends on it (plan WP0.2)
+dependencies = ["numpy==2.4.6", "scipy==1.18.0", "scikit-learn==1.9.0"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

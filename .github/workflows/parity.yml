@@ -1,0 +1,31 @@
+name: parity
+
+# The latent engine against the prototype's reference run, batch by batch (tools/parity, 04 §10). It takes minutes,
+# so it runs when the engine, the fixture, the tool or the numeric stack changes, and nightly.
+on:
+  push:
+    branches: [main, develop]
+    paths: &engine
+      - "services/graph/**"
+      - "tools/parity/**"
+      - "fixtures/reference/**"
+      - "uv.lock"
+      - "Dockerfile"
+      - ".github/workflows/parity.yml"
+  pull_request:
+    branches: [main, develop]
+    paths: *engine
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --build-arg PACKAGE=ig-graph -t ig-graph .
+      - run: docker run --rm --read-only -v "$PWD:/repo:ro" -w /repo ig-graph python tools/parity/parity.py replay

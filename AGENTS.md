@@ -16,10 +16,12 @@ Run pytest in one process (no parallel workers).
 | Path | Holds |
 |---|---|
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
+| `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype |
+| `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
 | `scripts` | the gate |
 | `deploy/compose` | the single-node Compose project |
 | `docs/ssd` | specifications, decision records, contracts |
-| `docs/plans` | milestone plans |
+| `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
 
 ## Rules
 
@@ -33,4 +35,5 @@ Run pytest in one process (no parallel workers).
 - Wording is data-agnostic: no example-topic words in code, tests, documents or PR text; test data is synthetic.
 - No machine paths, folders outside the repository or environment names in the repository. Local inputs (the
   prototype, the reference journal) are reached through environment variables.
-- No module grows past 1,000 lines.
+- No module grows past 1,000 lines. The growth engine stays its own module and its arithmetic does not change: a change
+  to `services/graph`, `tools/parity`, the fixture or `uv.lock` runs the parity workflow, which must stay green.

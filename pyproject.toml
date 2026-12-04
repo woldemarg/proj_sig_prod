@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["libs/*"]
+members = ["libs/*", "services/*"]
 
 [dependency-groups]
 dev = ["mypy", "pytest", "ruff"]
@@ -15,8 +15,13 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["libs/ig_common/src", "scripts"]
+files = ["libs/ig_common/src", "services/graph/src", "scripts", "tools"]
 
 [tool.pytest.ini_options]
-testpaths = ["libs"]
+testpaths = ["libs", "services", "tools"]
 addopts = "--import-mode=importlib -p no:cacheprovider"
+pythonpath = ["tools/parity"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "threadpoolctl"]  # ship no type information
+ignore_missing_imports = true

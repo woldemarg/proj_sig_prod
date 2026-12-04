@@ -14,5 +14,8 @@ FROM python:3.12.16-slim-trixie
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# The latent engine's results depend on the BLAS thread count and kernel: one thread (OpenBLAS caps any larger count
+# at the cores present) and the Haswell kernels (also on AVX-512 machines). docs/reports/stage0-parity-spike.md
+ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_CORETYPE=Haswell
 USER app
 WORKDIR /app
