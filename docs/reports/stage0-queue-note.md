@@ -32,9 +32,10 @@ source on 2026-12-04.
 
 ## What the hand-written queue costs
 
-The claim rules are three `NOT EXISTS` subqueries over one index on (`ordering_key`, `sequence`, `enqueue_seq`). The
-event append takes a transaction-level advisory lock per corpus, so `event_seq` has no gaps and commit order is sequence
-order (09 §5). The integration tests of 09 §11 run against a real PostgreSQL in CI (`tests/test_pipeline.py`): no
+The claim rules are three subqueries over one index on (`ordering_key`, `sequence`, `enqueue_seq`); claims take one
+transaction-level advisory lock, so each sees the claims before it. The event append takes a transaction-level advisory
+lock per corpus, so `event_seq` has no gaps and commit order is sequence order (09 §5). Both need `READ COMMITTED`,
+where each statement's snapshot is newer than the lock, and refuse any other isolation level. The integration tests of 09 §11 run against a real PostgreSQL in CI (`tests/test_pipeline.py`): no
 double claim under four workers, one running job per key with ties in enqueue order, lease reclaim, a stale owner
 refused, a gapless `event_seq` seen by a concurrent reader, back-off to its cap, and a dead ordered job that stops its
 key only.

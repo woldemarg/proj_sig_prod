@@ -2,7 +2,7 @@ import uuid
 
 import jsonschema
 import pytest
-from ig_common.contracts import validator
+from contracts import validator
 
 ID = str(uuid.uuid4())
 EVENT = {

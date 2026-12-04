@@ -1,8 +1,8 @@
 -- The job queue and the event log (09 §3.1, §4, §5). Every service role may call these functions; they run with the
 -- rights of their owner, the coordinator's migration role, because no other service has a right on the tables.
--- Input that breaks a rule of these functions raises invalid_parameter_value (a value of the wrong type, such as a
--- malformed uuid, raises PostgreSQL's own error); a call by a worker that does not hold the job's lease raises
--- object_not_in_prerequisite_state.
+-- An envelope, job or error object the functions cannot act on raises invalid_parameter_value; a malformed value and
+-- a broken table constraint raise PostgreSQL's own error; a call by a worker that does not hold the job's lease raises
+-- object_not_in_prerequisite_state; an append or a claim outside READ COMMITTED raises invalid_transaction_state.
 
 -- Validates the envelope, appends under the per-corpus lock held until commit (so commit order is sequence order and
 -- event_seq has no gaps), and wakes consumers after commit. A repeated event_id returns its sequence and adds nothing.
@@ -22,8 +22,12 @@ BEGIN
     THEN
         RAISE EXCEPTION 'invalid event envelope' USING ERRCODE = 'invalid_parameter_value';
     END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN  -- the next statement's snapshot must follow the lock
+        RAISE EXCEPTION 'publish_event needs READ COMMITTED' USING ERRCODE = 'invalid_transaction_state';
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtext('pipeline.events'), hashtext(event->>'corpus_id'));
-    SELECT e.event_seq INTO seq FROM pipeline.events e WHERE e.event_id = (event->>'event_id')::uuid;
+    SELECT e.event_seq INTO seq FROM pipeline.events e
+    WHERE e.event_id = (event->>'event_id')::uuid AND e.corpus_id = event->>'corpus_id';
     IF FOUND THEN
         RETURN seq;
     END IF;
@@ -41,11 +45,12 @@ END $$;
 CREATE FUNCTION pipeline.enqueue_job(job jsonb) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
-    key text := concat_ws('|', job->>'job_type', job->>'corpus_id',
-                          (job->'scope'->>'kind') || ':' || (job->'scope'->>'id'), job->>'profile_id', job->>'campaign_id');
+    key text := concat_ws('|', job->>'job_type', job->>'corpus_id', (job->'scope'->>'kind') || ':' || (job->'scope'->>'id'),
+                          job->>'profile_id', (job->>'campaign_id')::uuid::text);
     id uuid;
 BEGIN
-    IF (job->'scope'->>'kind' IN ('document_version', 'batch', 'epoch', 'run', 'corpus') AND job->'scope' ? 'id'
+    IF (job->'scope'->>'kind' IN ('document_version', 'batch', 'epoch', 'run', 'corpus')
+        AND jsonb_typeof(job->'scope'->'id') = 'string'
         AND (job->'scope'->>'kind' <> 'batch' OR job->'scope'->>'id' ~ '^[1-9][0-9]*$')  -- a batch_seq: rule 3
         AND jsonb_typeof(job->'input') = 'object') IS NOT TRUE
        OR job->>'idempotency_key' <> key
@@ -79,9 +84,12 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     claimed pipeline.jobs;
 BEGIN
-    -- Claims run one at a time, and the candidate query takes its snapshot after the lock, so it sees every claim
-    -- before it: rule 1 cannot miss a job that another claim has just made running. Workers claim outside a long
-    -- transaction. ponytail: one lock for all claims; per-key locks if claim throughput ever matters.
+    -- Claims run one at a time, and the candidate query takes its snapshot after the lock (READ COMMITTED), so it sees
+    -- every claim before it: rule 1 cannot miss a job that another claim has just made running. Workers claim outside
+    -- a long transaction. ponytail: one lock for all claims; per-key locks if claim throughput ever matters.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'claim_job needs READ COMMITTED' USING ERRCODE = 'invalid_transaction_state';
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtext('pipeline.claim_job'));
     UPDATE pipeline.jobs j
     SET status = 'running', attempt = j.attempt + 1, lease_owner = claim_job.worker_id, started_at = now(),
@@ -175,7 +183,7 @@ BEGIN
     IF (fail_job.error->>'retryable')::boolean AND job.attempt < job.max_attempts THEN
         UPDATE pipeline.jobs j
         SET status = 'queued', error = fail_job.error, lease_owner = NULL, lease_expires_at = NULL,
-            available_at = now() + least(config.backoff_cap, config.backoff_base * 2 ^ (job.attempt - 1))
+            available_at = now() + least(config.backoff_cap, config.backoff_base * 2 ^ least(job.attempt - 1, 30))
                                    * (0.5 + random() / 2)  -- jitter: between half and all of the delay
         WHERE j.job_id = fail_job.job_id;
         RETURN 'queued';
@@ -235,3 +243,9 @@ BEGIN
     ON CONFLICT (profile_id) DO NOTHING;
     RETURN id;
 END $$;
+
+-- A function is executable by PUBLIC unless revoked; these run with their owner's rights, so only the service roles
+-- may call them (a later migration that adds a function here repeats this; the pipeline tests check it).
+REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA pipeline FROM PUBLIC;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pipeline TO coordinator, ingestion, entity, graph, analytics, description,
+    navigation;

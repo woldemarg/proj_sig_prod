@@ -15,7 +15,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from ig_common.contracts import validator
+from contracts import validator
 from pgtest import connect, migrated, needs_database
 from psycopg import errors
 from psycopg.types.json import Jsonb
@@ -99,11 +99,21 @@ def logged_events(url: str) -> list[dict[str, Any]]:
 
 
 def run(workers: int, target: Any) -> None:
-    threads = [threading.Thread(target=target, args=(f"w{i}",)) for i in range(workers)]
+    """Runs `target(worker)` on threads; an exception in any of them fails the test."""
+    failures: list[BaseException] = []
+
+    def guarded(worker: str) -> None:
+        try:
+            target(worker)
+        except BaseException as failure:
+            failures.append(failure)
+
+    threads = [threading.Thread(target=guarded, args=(f"w{i}",)) for i in range(workers)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    assert failures == []
 
 
 def test_two_workers_never_claim_the_same_job(url: str) -> None:
@@ -134,10 +144,11 @@ def test_jobs_on_one_key_run_one_at_a_time_in_sequence_order_with_ties_in_enqueu
     order: list[tuple[int, str]] = []
     running: list[int] = []
     done = threading.Event()
+    deadline = time.monotonic() + 30  # a worker that dies leaves its job running: the others stop here, not never
 
     def work(worker: str) -> None:
         with connect(url, "graph") as conn, connect(url) as admin:
-            while not done.is_set():
+            while not done.is_set() and time.monotonic() < deadline:
                 got = claim(conn, worker)
                 if got is None:
                     time.sleep(0.005)
@@ -314,9 +325,8 @@ def test_a_failed_job_backs_off_exponentially_to_its_cap_then_dies(url: str) -> 
             ).fetchone()
             assert full / 2 - 5 < wait <= full, (attempt, wait)  # jitter: between half and all of the delay
             waits.append(full - wait)
-        assert (
-            max(waits) > 1
-        )  # without jitter every wait is its full delay; with it, all three are that close at p~1e-5
+        # Without jitter every wait is its full delay; with it, all three are within 1 s of it at p ~ 1e-5.
+        assert max(waits) > 1
         admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (job_id,))
         assert claim(worker, "w")["attempt"] == 4
         assert fail(worker, job_id, "w", retryable=True) == "dead"
@@ -330,6 +340,11 @@ def test_a_failed_job_backs_off_exponentially_to_its_cap_then_dies(url: str) -> 
             "SELECT extract(epoch FROM available_at - clock_timestamp()) FROM pipeline.jobs WHERE job_id = %s", (late,)
         ).fetchone()
         assert 150 - 5 < wait <= 300  # attempt 5 would wait 8 to 16 min; the cap is 5 min
+        admin.execute(
+            "UPDATE pipeline.jobs SET attempt = 60, max_attempts = 100, available_at = now() WHERE job_id = %s", (late,)
+        )
+        claim(worker, "w")
+        assert fail(worker, late, "w", retryable=True) == "queued"  # the base times 2^60 is past any interval
 
 
 def test_enqueue_is_idempotent_on_its_key_and_refuses_a_key_it_did_not_derive(url: str) -> None:
@@ -342,6 +357,8 @@ def test_enqueue_is_idempotent_on_its_key_and_refuses_a_key_it_did_not_derive(ur
             job(2) | {"idempotency_key": "made-up"},
             job(2, kind="nonsense"),
             job(2, scope_id="two"),  # a batch scope's id is its batch number
+            job(2) | {"scope": {"kind": "corpus", "id": 2}},  # an id is a string
+            job(2) | {"scope": {"kind": "corpus", "id": None}},
             job(2) | {"input": []},
             job(2) | {"job_type": "graph.unknown"},
         ]
@@ -353,7 +370,8 @@ def test_enqueue_is_idempotent_on_its_key_and_refuses_a_key_it_did_not_derive(ur
         with pytest.raises(errors.CheckViolation):
             enqueue(conn, job(2) | {"sequence": None})  # an ordered job needs a sequence
         campaign = str(uuid.uuid4())
-        enqueue(conn, job(1) | {"campaign_id": campaign})
+        in_campaign = enqueue(conn, job(1) | {"campaign_id": campaign})
+        assert enqueue(conn, job(1) | {"campaign_id": campaign.upper()}) == in_campaign  # one uuid, one key
         assert admin.execute("SELECT count(*) FROM pipeline.jobs").fetchone() == (2,)
 
 
@@ -372,6 +390,10 @@ def test_publish_event_checks_the_envelope_and_a_repeated_event_is_a_no_op(url: 
         for wrong in bad:
             with pytest.raises(errors.InvalidParameterValue):
                 conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(wrong),))
+        with connect(url) as admin:
+            admin.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 'test')")
+        with pytest.raises(errors.UniqueViolation):  # an event id is global: not a repeat in another corpus
+            conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(once | {"corpus_id": "d"}),))
     assert len(logged_events(url)) == 1
 
 
@@ -431,8 +453,31 @@ def test_register_profile_is_content_addressed_over_the_jsonb_text(url: str) -> 
         assert conn.execute("SELECT count(*) FROM pipeline_api.profiles_v1 WHERE name = 'x'").fetchone() == (2,)
 
 
+def test_the_append_and_the_claim_refuse_a_snapshot_taken_before_their_lock(url: str) -> None:
+    # In REPEATABLE READ the snapshot predates the lock: the append would reuse a sequence and a claim would miss one.
+    calls = [("ingestion", "SELECT pipeline.publish_event(%s)", (Jsonb(event(1)),))]
+    calls.append(("graph", "SELECT pipeline.claim_job(%s, 'w', 60)", ([GROW],)))
+    for role, call, args in calls:
+        with connect(url, role) as conn:
+            conn.execute("BEGIN ISOLATION LEVEL REPEATABLE READ")
+            with pytest.raises(errors.InvalidTransactionState):
+                conn.execute(call, args)
+            conn.execute("ROLLBACK")
+
+
 def test_every_service_role_calls_the_functions_and_no_other_reads_the_queue(url: str) -> None:
     services = ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation"]
+    with connect(url) as admin:
+        functions = "SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'pipeline'::regnamespace"
+        executable = (
+            f"SELECT bool_and(has_function_privilege(r, f.oid, 'EXECUTE')) FROM ({functions}) f, unnest(%s::text[]) r"
+        )
+        assert admin.execute(executable.encode(), (services,)).fetchone() == (True,)
+        public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"
+        public += " WHERE p.oid = f.oid AND a.grantee = 0"  # an explicit list: no grant to PUBLIC, no default ACL
+        assert admin.execute(public.encode()).fetchone() == (0,)
+        explicit = f"SELECT count(*) FROM ({functions}) f JOIN pg_proc p USING (oid) WHERE p.proacl IS NULL"
+        assert admin.execute(explicit.encode()).fetchone() == (0,)
     with connect(url, "coordinator") as conn:
         enqueue(conn, job(1))  # claimable, but not of the type claimed below
     for role in services:

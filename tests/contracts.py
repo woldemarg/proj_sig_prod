@@ -1,7 +1,8 @@
 """Validation of jobs and events against the contract files, read in place from `docs/ssd/contracts` (10 §11).
 
-`validator("jobs")` or `validator("events")` checks types, patterns and the formats `uuid` and `date-time`. It is used
-outside production, from a checkout: tests, CI and development workers.
+`validator("jobs")` or `validator("events")` checks types, patterns and the formats `uuid` and `date-time`. The tests
+validate every job and event they produce with it. The worker library takes it over when it needs it (WP0.6), with a
+decision on how an image carries the contract files.
 """
 
 import functools
@@ -11,7 +12,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 
-CONTRACTS = Path(__file__).resolve().parents[4] / "docs" / "ssd" / "contracts"
+CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 
 
 @functools.cache

@@ -74,12 +74,17 @@ being appended; only the creation of new jobs waits. When it restarts it continu
 ### 3.1 Database functions (used by every service)
 
 All functions are in schema `pipeline`; every service role may execute them and has no other privilege on the schema.
-They run with the rights of the coordinator's migration role. Input that breaks a rule of this section raises
-`invalid_parameter_value` (a value of the wrong type, such as a malformed uuid, raises PostgreSQL's own error); a call
-by a worker that does not hold the job's lease raises `object_not_in_prerequisite_state`. A `lease_seconds` of null
-means the job type's configured lease (section 9). Claims run one at a time, each seeing the claims committed before
-it, so rule 1 below cannot miss a job another claim has just started; workers therefore claim outside long
-transactions.
+They run with the rights of the coordinator's migration role, and no other role may execute them.
+
+- **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
+  value (such as an invalid uuid) or a broken table constraint (such as an unknown corpus) raises PostgreSQL's own
+  error. The functions check what they act on; the full contract is checked by the worker library outside production
+  (section 5). A call by a worker that does not hold the job's lease raises `object_not_in_prerequisite_state`.
+- **Leases.** A `lease_seconds` of null means the job type's configured lease (section 9).
+- **Isolation.** `publish_event` (and so `complete_job` and `fail_job`) and `claim_job` take a lock, then read under a
+  snapshot that must be newer than the lock, so they run only in `READ COMMITTED` transactions; in any other isolation
+  level they raise `invalid_transaction_state`. Claims run one at a time, each seeing the claims committed before it, so
+  rule 1 below cannot miss a job another claim has just started; workers therefore claim outside long transactions.
 
 | Function | Caller | Effect | Idempotency |
 |---|---|---|---|
@@ -157,7 +162,8 @@ stateDiagram-v2
 | Aspect | Rule |
 |---|---|
 | Lease | set by `claim_job`; the worker heartbeats at one third of the lease length; a worker whose heartbeat returns false stops and discards uncommitted work |
-| Lease expiry | the scheduler loop calls `reclaim_expired_leases()`, which moves expired `running` jobs to `failed` with `error.code = lease_lost` (retryable) |
+| Lease expiry | the scheduler loop calls `reclaim_expired_leases()`, which fails expired `running` jobs with `error.code = lease_lost` (retryable) |
+| `failed` | the moment of the retry decision inside `fail_job`; the job leaves it in the same statement, to `queued` or `dead`, so no job is stored as `failed` |
 | Back-off | exponential with jitter from a base delay to a cap; base, cap and `max_attempts` are configured per job type |
 | Non-retryable errors | `retryable = false` goes straight to `dead` |
 | Dead jobs | emit `pipeline.job.dead.v1`; stay until an operator retries or cancels them |

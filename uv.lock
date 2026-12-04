@@ -10,11 +10,12 @@ members = [
 
 [manifest.dependency-groups]
 dev = [
+    { name = "jsonschema", specifier = ">=4.25" },
     { name = "mypy" },
     { name = "pgvector", specifier = ">=0.5.1" },
     { name = "pytest" },
+    { name = "rfc3339-validator", specifier = ">=0.1.4" },
     { name = "ruff" },
-    { name = "types-jsonschema" },
 ]
 
 [[package]]
@@ -93,17 +94,11 @@ name = "ig-common"
 version = "0.1.0"
 source = { editable = "libs/ig_common" }
 dependencies = [
-    { name = "jsonschema" },
     { name = "psycopg", extra = ["binary"] },
-    { name = "rfc3339-validator" },
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "jsonschema", specifier = ">=4.25" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
-    { name = "rfc3339-validator", specifier = ">=0.1.4" },
-]
+requires-dist = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" }]
 
 [[package]]
 name = "ig-graph"
@@ -496,18 +491,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/56/97/b4748951a683e369513691c8eea33d100298d556308dcb0ab66b132a67f0/threadpoolctl-3.8.0.tar.gz", hash = "sha256:01080674ad7ac6182429c918a79de92da789bb448acc02fc0b620b1abd6b6137", size = 39424, upload-time = "2026-11-05T11:08:51.112Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/54/1b/831f2de4840a25db1dd7b1afea433ccafe6bb10aca07e13264f2079462d0/threadpoolctl-3.8.0-py3-none-any.whl", hash = "sha256:f1b49c82704d50f13ffae019c727b0fa4f6791a58f48f06a09c45face1be66da", size = 32091, upload-time = "2026-11-05T11:08:49.773Z" },
-]
-
-[[package]]
-name = "types-jsonschema"
-version = "4.26.0.20261006"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "referencing" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/29/d2/1f742605f5a6d39f993134885b8de41c98af606871d3ebddaf3e776bd1eb/types_jsonschema-4.26.0.20261006.tar.gz", hash = "sha256:3eb7db61b6819d40addfdaac7173e749071a7d4a9a4394f0c844598ec84b2500", size = 16843, upload-time = "2026-10-06T08:16:07.318Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8b/a0/4f2e3c0dc3d5cad958006f2e0307065cc8fe4fbf0393ff0b69d55ee9bbe5/types_jsonschema-4.26.0.20261006-py3-none-any.whl", hash = "sha256:29301f4e65e3928540cdf5e23ad716e38bb0c0b416a48dada213edd3d70206ec", size = 16113, upload-time = "2026-10-06T08:16:06.355Z" },
 ]
 
 [[package]]
