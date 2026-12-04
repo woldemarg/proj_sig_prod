@@ -1,0 +1,94 @@
+{
+ "environment": {
+  "python": "3.12.13",
+  "system": "Windows AMD64",
+  "numpy": "2.4.6",
+  "scipy": "1.18.0",
+  "sklearn": "1.9.0",
+  "threadpools": [
+   {
+    "internal_api": "openblas",
+    "version": "0.3.31.188.0",
+    "num_threads": 16,
+    "architecture": "Haswell"
+   },
+   {
+    "internal_api": "openmp",
+    "version": null,
+    "num_threads": 16,
+    "architecture": null
+   }
+  ],
+  "variables": {
+   "OPENBLAS_NUM_THREADS": null,
+   "OMP_NUM_THREADS": null,
+   "OPENBLAS_CORETYPE": null
+  }
+ },
+ "batches": [
+  {
+   "concepts": 102,
+   "memberships": 975,
+   "relations": 175,
+   "centroids_sha256": "891e3b62d8f09b58042896cd6f6552214928bf565875d7044d9fedb222e6ca4b",
+   "memberships_sha256": "033652420986794c72d88d537485e0e1e2491e849d0432822007a8f878d53da3",
+   "relations_sha256": "275130602e69f46dca5aefb7ef542acca7f3b5895cbee5cc2e7305c9b97106f1"
+  },
+  {
+   "concepts": 172,
+   "memberships": 1515,
+   "relations": 319,
+   "centroids_sha256": "7f90b1a72836431b7527bd318042f68fbec025e13d0a69c5f3f9c58a2041434b",
+   "memberships_sha256": "7112971cb6bf6bf69bdad12aa2ac4500485b3d90a335c2b69658a9b30dff604b",
+   "relations_sha256": "ee3c4d719808ce48ed05e605dbfd8a0ed8a3178798ef2ead7ee23cfc1724a200"
+  },
+  {
+   "concepts": 237,
+   "memberships": 2177,
+   "relations": 460,
+   "centroids_sha256": "43f10ca58ddc8fc54f5561e529ac4ba7369077e781df6bcacf29c2c84c1b0ff5",
+   "memberships_sha256": "9597430bfed91635f2ea6be87e5785b238428307c85a64ead6dee43192a6e726",
+   "relations_sha256": "0c0bf8a7cf3ca2e7e70b983df464c2a49581641b73e007fd381dd38e9aaab366"
+  },
+  {
+   "concepts": 307,
+   "memberships": 3265,
+   "relations": 590,
+   "centroids_sha256": "6a62a8fde831a24bf77908c404dd00851b6033d901810e566965de8f464cc255",
+   "memberships_sha256": "3296a76315f41e2db9070abd730d59bb9258fa8dd29632d7964af4570f30422b",
+   "relations_sha256": "6545cd6e10c74f06081292c2068439e30aae7044be11aeb3a0a6d5fe20a6379f"
+  },
+  {
+   "concepts": 347,
+   "memberships": 4351,
+   "relations": 649,
+   "centroids_sha256": "6e1b85ad5bc977fb07fac4fe8bb3b5aa2e4243704532b5b076de4464f32c1d4a",
+   "memberships_sha256": "b6a285708e4de04528a1a36fd3c7fe3c98365b46d80e8e5c81b1f74352e7505d",
+   "relations_sha256": "d6b9506b1822229feaf082e47ebe949ca401f1e1df375210ab45a7bf8c3f244a"
+  },
+  {
+   "concepts": 358,
+   "memberships": 4998,
+   "relations": 675,
+   "centroids_sha256": "11e1e07f2e86a931379e8346b1b618e685e2ce77b60b4ba6f130c5bed58d6ff5",
+   "memberships_sha256": "5d9faf7daf7c4013568a8a20dfe769926050a2795d51b3968783f8fe63835ec6",
+   "relations_sha256": "07d6e982bf10d9a94412c3e2ce23a7f8a52d5236bc0795e8909f3fbbfe219f40"
+  },
+  {
+   "concepts": 375,
+   "memberships": 5717,
+   "relations": 713,
+   "centroids_sha256": "26e5a683ca9ad81b1098f136408c0b757f2f64ef418486245e3ae86d236b01cc",
+   "memberships_sha256": "063fec10c778e512718d50275fe75989838f3387af6bd20e19f296b8b78cc982",
+   "relations_sha256": "f60639b6c368be1b8ec17b3544aaef806c72af66faedbe9725a06b986c661703"
+  },
+  {
+   "concepts": 387,
+   "memberships": 6400,
+   "relations": 731,
+   "centroids_sha256": "3b56ba54f66d04e28c1592f3d9a2fc71139cb877c245dcda515e388a11b5ae7a",
+   "memberships_sha256": "ebd709e7ef79cf96a2cea0664942255f6b8ac864e1fa5eb8c0c47c7f4cec5667",
+   "relations_sha256": "95cf512e0f328167529c484cc41f8ed6275c68598510bddbe28481322ac6d1cb"
+  }
+ ]
+}
