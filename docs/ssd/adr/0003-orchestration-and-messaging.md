@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [09](../infrastructure/09-orchestration-messaging-ssd.md), [01 §8](../01-target-architecture.md#8-orchestration-strategy) |
 
@@ -73,4 +73,4 @@ moving them to a broker later without changing any producer's logic.
 
 ## Status
 
-Proposed. Needs the owner's review.
+Accepted by the owner on 2026-12-04.

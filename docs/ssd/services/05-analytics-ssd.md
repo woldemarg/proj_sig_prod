@@ -341,7 +341,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| A-1 | Community detection runs on an in-memory projection in a separate worker, not in the database. | Proposed: [ADR 0006](../adr/0006-community-detection-on-analytical-projection.md) |
+| A-1 | Community detection runs on an in-memory projection in a separate worker, not in the database. | Accepted (2026-12-04): [ADR 0006](../adr/0006-community-detection-on-analytical-projection.md) |
 | A-2 | Values of `lambda_sem`, `lambda_ent`, the resolutions, `lineage.size_change`, `lineage.containment`. | Open; needs a calibration study on the evaluation corpora and a decision on the wanted level sizes. Until then M-demo uses the uncalibrated demo profile (section 3.1) |
 | A-3 | Library choice. | Open; candidates are named by the proposal; the criteria are connected communities, resolution parameter, warm start, deterministic seeding, licence |
 | A-4 | **Local selectivity.** [Intended] The proposal (§3) lets an entity that is a hub in the whole corpus keep a bridging role inside one community where it is selective. Applying it in the structural build would make the graph depend on analytics, and analytics on the graph. If adopted, this service computes it as an additional edge set (`local_bridges`: entity, community, chunks) that navigation reads; `anchor_status` in `graph` does not change. | Open; not in the first version. Needed: evidence that hubs carry useful bridges inside communities. |

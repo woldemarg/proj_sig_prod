@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [10 §2–§3](../infrastructure/10-contracts-and-data-models.md#2-core-identifiers), [09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns) |
 
@@ -81,5 +81,5 @@ operational tuning free and content changes deliberate.
 
 ## Status
 
-Proposed. Needs the owner's review. The embedding model and its centring rule for production (open question O-2) is
+Accepted by the owner on 2026-12-04. The embedding model and its centring rule for production (open question O-2) is
 the first profile decision to make.

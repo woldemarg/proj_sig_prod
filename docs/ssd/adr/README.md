@@ -11,25 +11,24 @@ weighed, the reasoning, the consequences, and its status.
 | **Accepted** | approved by the owner. |
 | **Superseded** | replaced by a later record, which it names. |
 
-**Every record below is Proposed.** This specification set was prepared without a review round with the owner, so
-nothing in it is marked Accepted. A record that rests on an unresolved assumption says so in its Status section and
-names what is needed to resolve it.
+The owner accepted ten records on 2026-12-04. ADR 0009 stays Proposed: it rests on an interpretation that only the owner
+can confirm, and it blocks Stage 7 only. A record's Status section names any condition that still applies.
 
 ## Index
 
-| # | Decision | Status | Blocks | Needs before acceptance |
+| # | Decision | Status | Blocks | Still needed |
 |---|---|---|---|---|
-| [0001](0001-service-decomposition.md) | Eight components; worker roles inside services | Proposed | Stage 0 | owner review |
-| [0002](0002-postgresql-single-system-of-record.md) | One PostgreSQL cluster, schema per service, read contracts as views | Proposed | Stage 0 | owner review (the extension spike is a Stage 0 exit check that can reopen it) |
-| [0003](0003-orchestration-and-messaging.md) | Coordinator, job queue and event log in PostgreSQL; no broker, no workflow engine | Proposed | Stage 0 | owner review |
-| [0004](0004-entity-service-boundary.md) | Extraction and resolution in one service; graph persistence elsewhere | Proposed | Stage 3 | owner review |
-| [0005](0005-dual-graph-ownership-and-incremental-construction.md) | One owner of both graph layers; ordered batches, change feed, epochs | Proposed | Stage 2 | owner review |
-| [0006](0006-community-detection-on-analytical-projection.md) | Community detection on an in-memory projection of the attractor supergraph | Proposed | Stage 6 | owner review; library check |
-| [0007](0007-data-synchronisation.md) | Epochs, change feeds, basis stamps, staleness flags, redirects | Proposed | Stage 2 | owner review |
-| [0008](0008-llm-gateway.md) | One gateway for chat and embeddings on the ADS pattern; extraction in-process | Proposed | Stage 1 | owner review |
+| [0001](0001-service-decomposition.md) | Eight components; worker roles inside services | Accepted (2026-12-04) | Stage 0 | — |
+| [0002](0002-postgresql-single-system-of-record.md) | One PostgreSQL cluster, schema per service, read contracts as views | Accepted (2026-12-04) | Stage 0 | the extension spike, a Stage 0 exit check that can reopen it |
+| [0003](0003-orchestration-and-messaging.md) | Coordinator, job queue and event log in PostgreSQL; no broker, no workflow engine | Accepted (2026-12-04) | Stage 0 | — |
+| [0004](0004-entity-service-boundary.md) | Extraction and resolution in one service; graph persistence elsewhere | Accepted (2026-12-04) | Stage 3 | — |
+| [0005](0005-dual-graph-ownership-and-incremental-construction.md) | One owner of both graph layers; ordered batches, change feed, epochs | Accepted (2026-12-04) | Stage 2 | — |
+| [0006](0006-community-detection-on-analytical-projection.md) | Community detection on an in-memory projection of the attractor supergraph | Accepted (2026-12-04) | Stage 6 | the library check |
+| [0007](0007-data-synchronisation.md) | Epochs, change feeds, basis stamps, staleness flags, redirects | Accepted (2026-12-04) | Stage 2 | — |
+| [0008](0008-llm-gateway.md) | One gateway for chat and embeddings on the ADS pattern; extraction in-process | Accepted (2026-12-04) | Stage 1 | — |
 | [0009](0009-model-relationship-and-reconciliation-scope.md) | "Model Relationship and Reconciliation" is the node description service | Proposed, **rests on an unresolved interpretation** | Stage 7 | the owner's confirmation of the intended meaning |
-| [0010](0010-graph-navigation-and-visualisation.md) | Read-only backend plus web application; relational traversal first | Proposed | Stage 4 | owner review |
-| [0011](0011-identifiers-profiles-and-reprocessing.md) | Stable identifiers, immutable profiles, reprocessing by campaigns | Proposed | Stage 0 | owner review |
+| [0010](0010-graph-navigation-and-visualisation.md) | Read-only backend plus web application; relational traversal first | Accepted (2026-12-04) | Stage 4 | — |
+| [0011](0011-identifiers-profiles-and-reprocessing.md) | Stable identifiers, immutable profiles, reprocessing by campaigns | Accepted (2026-12-04) | Stage 0 | — |
 
 ## Decisions inherited from the prototype
 

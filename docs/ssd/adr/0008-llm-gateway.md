@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [08](../services/08-llm-gateway-ssd.md), [`llm-gateway.openapi.yaml`](../contracts/llm-gateway.openapi.yaml) |
 
@@ -75,5 +75,5 @@ code keeps their route sets and releases independent.
 
 ## Status
 
-Proposed. Needs the owner's review. Whether hosted providers may receive corpus text is a separate, open decision
+Accepted by the owner on 2026-12-04. Whether hosted providers may receive corpus text is a separate, open decision
 ([08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions), L-5).

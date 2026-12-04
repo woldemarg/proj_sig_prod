@@ -99,13 +99,12 @@
         "properties": { "from_corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" } }
       },
       "graph.grow_latent": {
-        "description": "A regrow replay job adds growth_run; the job of its last batch also has switch = true.",
+        "description": "A regrow replay job carries its campaign in the job's campaign_id; the job of its last batch has switch = true.",
         "type": "object",
         "required": ["batch_id", "batch_seq"],
         "properties": {
           "batch_id": { "$ref": "common.schema.json#/$defs/uuid" },
           "batch_seq": { "$ref": "common.schema.json#/$defs/sequence" },
-          "growth_run": { "type": "integer", "minimum": 1 },
           "switch": { "type": "boolean" }
         }
       },

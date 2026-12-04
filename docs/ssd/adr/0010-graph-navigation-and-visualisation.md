@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [07](../services/07-navigation-ssd.md) |
 
@@ -72,4 +72,4 @@ query here gives the one confirmed retrieval method a home without inventing a q
 
 ## Status
 
-Proposed. Needs the owner's review.
+Accepted by the owner on 2026-12-04.

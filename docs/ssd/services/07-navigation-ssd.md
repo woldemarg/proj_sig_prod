@@ -333,7 +333,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| N-1 | A read-only backend and a separate web application; relational traversal first. | Proposed: [ADR 0010](../adr/0010-graph-navigation-and-visualisation.md) |
+| N-1 | A read-only backend and a separate web application; relational traversal first. | Accepted (2026-12-04): [ADR 0010](../adr/0010-graph-navigation-and-visualisation.md) |
 | N-2 | Layout algorithm and renderer. | Open; decided by a prototype on real data in Stage 9 |
 | N-3 | Is the search endpoint a product feature of the map (a search box) or an API for other systems as well? It decides rate limits and whether results need access filtering per document (C-1 in [10 §12](../infrastructure/10-contracts-and-data-models.md#12-open-questions)). | Open; the product owner |
 | N-4 | Path finding between two nodes. | Not in the first version; bounded bidirectional search can be added on the same contracts |
