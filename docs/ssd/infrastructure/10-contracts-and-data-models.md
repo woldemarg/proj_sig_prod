@@ -349,7 +349,7 @@ Services read each other's data through **versioned database views**, not throug
 publishes views and functions in schema `x_api`; other services hold `SELECT` on `x_api` only. The rationale is in
 [ADR 0002](../adr/0002-postgresql-single-system-of-record.md) and [ADR 0007](../adr/0007-data-synchronisation.md).
 
-| Contract | Owner | Columns (key first) | Main consumers |
+| Contract | Owner | Columns (key first) | Consumers |
 |---|---|---|---|
 | `ingestion_api.documents_v1` | `ingestion` | `document_id`, `corpus_id`, `external_id`, `title`, `source_uri`, `current_version`, `state`, `metadata` | `navigation` |
 | `ingestion_api.chunks_v1` | `ingestion` | `chunk_id`, `corpus_id`, `document_id`, `document_version`, `section_id`, `ordinal`, `char_start`, `char_end`, `text`, `text_hash`, `lang`, `token_count`, `batch_seq`, `retired_batch_seq`, `chunking_profile` | `entity`, `graph`, `description`, `navigation` |
@@ -361,7 +361,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `ingestion_api.dense_search_v1(corpus_id, vector, k)` | `ingestion` | → `chunk_id`, `cosine` | `navigation` (search) |
 | `entity_api.entities_v1` | `entity` | `entity_id`, `corpus_id`, `canonical_form`, `label`, `status`, `redirect_to`, `resolution_profile` | `graph`, `description`, `navigation` |
 | `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (question names) |
-| `entity_api.link_changes_v1` | `entity` | `change_seq`, `corpus_id`, `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type`, `label`, `score`, `resolution_profile`; for `merge`: `from_entity_id`, `to_entity_id` | `graph` |
+| `entity_api.link_changes_v1` | `entity` | `change_seq`, `corpus_id`, `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type`, `label`, `score`, `resolution_profile`, `from_entity_id`, `to_entity_id` (both for `merge` only) | `graph` |
 | `graph_api.concepts_v1` | `graph` | `concept_id`, `corpus_id`, `centroid`, `member_count`, `status`, `redirect_to`, `created_batch_seq`, `updated_batch_seq` (active growth run only) | `analytics`, `description`, `navigation` |
 | `graph_api.chunk_concepts_v1` | `graph` | `chunk_id`, `concept_id`, `corpus_id`, `weight`, `activation`, `assigned_batch_seq` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_related_v1` | `graph` | `concept_lo`, `concept_hi`, `corpus_id`, `weight` | `analytics`, `description`, `navigation` |
@@ -372,7 +372,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `graph_api.epochs_v1` | `graph` | `epoch`, `corpus_id`, `cause`, `through_batch_seq`, `growth_run`, `structural_profile`, `published_at`, `counts`, `thresholds` | all downstream |
 | `graph_api.epoch_changes_v1` | `graph` | `corpus_id`, `epoch`, `node_ref`, `change` (`created`, `members_changed`, `merged`, `split`, `status_changed`) | `description`, `analytics` |
 | `analytics_api.runs_v1` | `analytics` | `run_id`, `corpus_id`, `based_on_epoch`, `status`, `current` (boolean), `analytics_profile`, `metrics`, `finished_at` | `description`, `navigation` |
-| `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size`, `status`, `born_run`, `last_run`; a community with no kept run appears once, with `run_id`, `parent_id` and `size` null | `description`, `navigation` |
+| `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size`, `status`, `born_run`, `last_run` (`run_id`, `parent_id` and `size` are null for a community with no kept run) | `description`, `navigation` |
 | `analytics_api.community_members_v1` | `analytics` | `run_id`, `concept_id`, `corpus_id`, `community_id` (level 1) | `description`, `navigation` |
 | `analytics_api.community_edges_v1` | `analytics` | `run_id`, `level`, `community_lo`, `community_hi`, `corpus_id`, `weight` | `description`, `navigation` |
 | `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `navigation` |
@@ -401,6 +401,10 @@ Rules:
    `communities_v1` also returns, once, each community whose runs were all pruned, so an old id still resolves. A
    consumer names the run it reads: the run of its job, or the run `navigation` serves. Nothing reads "the current
    run" implicitly, because that pointer can move while a job runs; `runs_v1.current` is for display.
+6. [Proposed] The consumers column is complete: a service reads an `*_api` schema only if a contract in it names
+   the service, and the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means
+   every service; "all workers" every service but the coordinator; "all downstream" `analytics`, `description` and
+   `navigation`.
 
 ---
 

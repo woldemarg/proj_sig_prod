@@ -23,6 +23,13 @@ def test_files_are_read_in_version_order_with_their_owner(tmp_path: Path) -> Non
     assert found[1].sha256 == hashlib.sha256(found[1].sql).hexdigest()
 
 
+def test_line_endings_do_not_change_the_digest(tmp_path: Path) -> None:
+    (tmp_path / "0001_admin_a.sql").write_bytes(b"SELECT 1;\r\nSELECT 2;\r\n")
+    (tmp_path / "0002_admin_b.sql").write_bytes(b"SELECT 1;\nSELECT 2;\n")
+    first, second = read(tmp_path)
+    assert first.sha256 == second.sha256 == hashlib.sha256(b"SELECT 1;\nSELECT 2;\n").hexdigest()
+
+
 @pytest.mark.parametrize(
     "name", ["1_admin_roles.sql", "0001-admin-roles.sql", "0001_Admin_roles.sql", "0001_admin.sql"]
 )

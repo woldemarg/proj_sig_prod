@@ -9,7 +9,8 @@ CREATE TABLE ingestion.batches (
     chunks_added integer NOT NULL CHECK (chunks_added >= 0),
     chunks_retired integer NOT NULL CHECK (chunks_retired >= 0),
     documents integer NOT NULL CHECK (documents >= 0),
-    UNIQUE (corpus_id, batch_seq)
+    UNIQUE (corpus_id, batch_seq),
+    CHECK ((state = 'sealed') = (sealed_at IS NOT NULL))
 );
 
 CREATE VIEW ingestion_api.batches_v1 AS

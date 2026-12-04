@@ -23,7 +23,7 @@ leave the service roles on the server. Without it they are skipped; CI sets it.
 | `tools/extension_spike.py` | the Stage 0 extension spike against the Compose PostgreSQL |
 | `scripts` | the gate |
 | `deploy/compose` | the single-node Compose project |
-| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_DATABASE_URL`: an administrator) |
+| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
 | `docs/ssd` | specifications, decision records, contracts |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
 

@@ -1,4 +1,4 @@
-"""Forward-only migrations in one global order (11 §5.1): `python -m ig_common.migrate`.
+"""Forward-only migrations in one global order (11 §5.1): `IG_ADMIN_DATABASE_URL=... python -m ig_common.migrate`.
 
 The files are `NNNN_<owner>_<slug>.sql` in one directory, applied in version order. An `admin` file runs as the
 connecting role, a cluster administrator: it creates roles and schemas. Any other file runs as `<owner>_migrator`, the
@@ -36,22 +36,26 @@ class Migration:
 
 @dataclasses.dataclass(frozen=True)
 class Settings:
-    database_url: str
+    admin_database_url: str  # not the services' IG_DATABASE_URL: no service runs as the administrator (11 §6)
     migrations: str = "deploy/postgres/migrations"
 
 
 def read(directory: Path) -> list[Migration]:
-    """The directory's `.sql` files in version order; refuses a file outside the naming rule or a repeated version."""
-    found: dict[int, Migration] = {}
-    for path in sorted(directory.glob("*.sql")):
+    """The directory's `.sql` files in version order; refuses a file outside the naming rule or a repeated version.
+
+    The digest ignores line endings, so checkouts with CRLF and LF files agree on what was applied.
+    """
+    found: list[Migration] = []
+    for path in sorted(directory.glob("*.sql")):  # four-digit versions: name order is version order
         match = NAME.fullmatch(path.name)
         if match is None:
             raise ValueError(f"{path.name}: a migration is named NNNN_<owner>_<slug>.sql")
-        version, data = int(match[1]), path.read_bytes()
-        if version in found:
-            raise ValueError(f"{found[version].name} and {path.name} share version {match[1]}")
-        found[version] = Migration(version, path.name, match[2], data, hashlib.sha256(data).hexdigest())
-    return [found[version] for version in sorted(found)]
+        data = path.read_bytes()
+        digest = hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
+        found.append(Migration(int(match[1]), path.name, match[2], data, digest))
+        if len(found) > 1 and found[-2].version == found[-1].version:
+            raise ValueError(f"{found[-2].name} and {path.name} share version {match[1]}")
+    return found
 
 
 def pending(files: list[Migration], applied: Mapping[int, tuple[str, str]]) -> list[Migration]:
@@ -92,7 +96,7 @@ def apply(conn: psycopg.Connection, directory: Path) -> list[str]:
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("migrate")
-    with psycopg.connect(config.database_url, autocommit=True) as conn:
+    with psycopg.connect(config.admin_database_url, autocommit=True) as conn:
         apply(conn, Path(config.migrations))
 
 

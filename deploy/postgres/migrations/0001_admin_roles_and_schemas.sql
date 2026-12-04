@@ -1,7 +1,8 @@
 -- Roles and schemas of every service, and the grants between them (11 §5.1, §6; 10 §8). Run by the cluster
 -- administrator. A service has a runtime role named after it and a migration role `<service>_migrator`, which owns the
 -- service's schema and its `_api` schema and runs the service's migrations. The runtime role reads and writes the
--- tables of its own schema; it cannot create, change or drop anything.
+-- tables of its own schema and creates nothing in any schema of the database. The migration role holds the rights of
+-- its runtime role, so a view it creates can read the contracts that its service consumes.
 DO $$
 DECLARE
     s record;
@@ -18,6 +19,7 @@ BEGIN
         IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = s.service || '_migrator') THEN
             EXECUTE format('CREATE ROLE %I NOLOGIN', s.service || '_migrator');
         END IF;
+        EXECUTE format('GRANT %I TO %I', s.service, s.service || '_migrator');
         EXECUTE format('CREATE SCHEMA %I AUTHORIZATION %I', s.schema, s.service || '_migrator');
         EXECUTE format('CREATE SCHEMA %I AUTHORIZATION %I', s.schema || '_api', s.service || '_migrator');
         EXECUTE format('GRANT USAGE ON SCHEMA %I, %I TO %I', s.schema, s.schema || '_api', s.service);

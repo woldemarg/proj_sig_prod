@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "deploy" / "postgres" / "migrations"
 CATALOGUE = ROOT / "docs" / "ssd" / "infrastructure" / "10-contracts-and-data-models.md"
 ADMIN_URL = os.environ.get("IG_TEST_DATABASE_URL", "")
-WRITE = "INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER"
 USER_SCHEMAS = "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'"
 
 pytestmark = pytest.mark.skipif(not ADMIN_URL, reason="IG_TEST_DATABASE_URL is not set")
@@ -36,8 +35,8 @@ def catalogue() -> list[tuple[str, str, list[str], set[str]]]:
     services = {row[1].strip("`") for row in rows} | {name for row in rows for name in re.findall(r"`(\w+)`", row[3])}
     phrases = {
         "all": services,
-        "all workers": services - {"coordinator"},  # every service but the coordinator runs a job worker
-        "all downstream": {"analytics", "description", "navigation"},  # the stages after graph (01 §8)
+        "all workers": services - {"coordinator"},  # the phrases as 10 §8 rule 6 defines them
+        "all downstream": {"analytics", "description", "navigation"},
     }
     result = []
     for contract, owner, columns, consumers in rows:
@@ -46,7 +45,7 @@ def catalogue() -> list[tuple[str, str, list[str], set[str]]]:
             (
                 contract.strip("`"),
                 owner.strip("`"),
-                re.findall(r"`(\w+)`", re.sub(r"\([^)]*\)", "", columns.split(";")[0])),
+                re.findall(r"`(\w+)`", re.sub(r"\([^)]*\)", "", columns)),
                 set().union(*({part.strip("`")} if part[0] == "`" else phrases[part] for part in parts)),
             )
         )
@@ -102,7 +101,7 @@ def held(conn: psycopg.Connection, kind: str, role: str, target: str, privileges
 
 
 def snapshot(conn: psycopg.Connection) -> list[tuple[object, ...]]:
-    """Every schema, relation, column list, owner and privilege, the default privileges and the ledger."""
+    """Every schema, relation, column list, owner and privilege, the default privileges and the applied files."""
     return conn.execute(
         """
         SELECT n.nspname, n.nspacl::text, c.relname, c.relkind::text, pg_get_userbyid(c.relowner), c.relacl::text,
@@ -114,18 +113,21 @@ def snapshot(conn: psycopg.Connection) -> list[tuple[object, ...]]:
         SELECT 'default', d.defaclnamespace::regnamespace::text, d.defaclobjtype::text, pg_get_userbyid(d.defaclrole),
                d.defaclacl::text, NULL, NULL FROM pg_default_acl d
         UNION ALL
-        SELECT 'ledger', version::text, name, sha256, applied_at::text, NULL, NULL FROM public.schema_migrations
+        SELECT 'ledger', version::text, name, sha256, NULL, NULL, NULL FROM public.schema_migrations
         ORDER BY 1, 2, 3
         """
     ).fetchall()
 
 
-def test_every_migration_applies_to_an_empty_database_and_a_rerun_changes_nothing(db: psycopg.Connection) -> None:
+def test_every_migration_applies_to_an_empty_database_the_same_way_twice_and_a_rerun_changes_nothing(
+    db: psycopg.Connection,
+) -> None:
     ledger = [name for (name,) in db.execute("SELECT name FROM public.schema_migrations ORDER BY version")]
     assert ledger == sorted(path.name for path in MIGRATIONS.glob("*.sql"))
-    before = snapshot(db)
+    with database() as second:  # the roles exist on the server by now
+        assert apply(second, MIGRATIONS) == ledger
+        assert snapshot(second) == snapshot(db)
     assert apply(db, MIGRATIONS) == []
-    assert snapshot(db) == before
 
 
 def test_a_failing_migration_leaves_neither_its_objects_nor_its_ledger_row(tmp_path: Path) -> None:
@@ -150,29 +152,40 @@ def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_write
     ).fetchall()
     assert ("ingestion_api", "batches_v1", "v") in relations
     for service in SERVICES:
+        migrator = f"{service}_migrator"
         for schema in schemas:
             # `public` is open to every role by default and holds no table of a service; every service role calls
-            # the `pipeline` functions (09 §3) and holds no other right there
+            # the `pipeline` functions (09 §3) and holds no other right there. A migration role holds the rights of
+            # its runtime role, so its views can read the contracts the service consumes.
             usage = schema in OWN[service] or service in READERS.get(schema, ()) or schema in ("public", "pipeline")
             assert held(db, "schema", service, schema, "USAGE") == usage, (service, schema)
+            assert held(db, "schema", migrator, schema, "USAGE") == usage, (migrator, schema)
             assert not held(db, "schema", service, schema, "CREATE"), (service, schema)
-            assert held(db, "schema", f"{service}_migrator", schema, "CREATE") == (schema in OWN[service]), schema
+            assert held(db, "schema", migrator, schema, "CREATE") == (schema in OWN[service]), (migrator, schema)
         for schema, relation, kind in relations:
             name = f'"{schema}"."{relation}"'
             reads = schema in OWN[service] or service in READERS.get(schema, ())
             assert allowed(db, service, f"SELECT FROM {name}") == reads, (service, name)
             writes = schema in OWN[service] and not schema.endswith("_api") and kind in ("r", "p")
-            assert held(db, "table", service, name, WRITE) == writes, (service, name)
+            for privilege in ("INSERT", "UPDATE", "DELETE"):
+                assert held(db, "table", service, name, privilege) == writes, (service, name, privilege)
+            assert not held(db, "table", service, name, "TRUNCATE, REFERENCES, TRIGGER"), (service, name)
 
 
-def test_a_view_created_later_in_an_api_schema_is_readable_by_its_consumers_only(db: psycopg.Connection) -> None:
+def test_the_default_privileges_cover_every_table_and_view_a_migration_role_creates_later(
+    db: psycopg.Connection,
+) -> None:
     granted = db.execute(
-        "SELECT d.defaclnamespace::regnamespace::text, a.grantee::regrole::text"
-        " FROM pg_default_acl d, aclexplode(d.defaclacl) a"
-        " WHERE d.defaclobjtype = 'r' AND a.privilege_type = 'SELECT'"
-        " AND d.defaclnamespace::regnamespace::text ~ '_api$'"
+        "SELECT pg_get_userbyid(d.defaclrole), d.defaclnamespace::regnamespace::text, d.defaclobjtype::text,"
+        " a.grantee::regrole::text, a.privilege_type FROM pg_default_acl d, aclexplode(d.defaclacl) a"
     ).fetchall()
-    assert sorted(granted) == sorted((schema, reader) for schema, readers in READERS.items() for reader in readers)
+    expected = set()
+    for service, api in API.items():
+        migrator, schema = f"{service}_migrator", api.removesuffix("_api")
+        expected |= {(migrator, schema, "r", service, p) for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+        expected |= {(migrator, schema, "S", service, "USAGE")}
+        expected |= {(migrator, api, "r", reader, "SELECT") for reader in READERS[api]}
+    assert sorted(granted) == sorted(expected)
 
 
 def test_a_runtime_role_cannot_change_its_schemas_and_its_migration_role_can(db: psycopg.Connection) -> None:
@@ -188,6 +201,16 @@ def test_a_runtime_role_cannot_change_its_schemas_and_its_migration_role_can(db:
     for role in ("ingestion", "ingestion_migrator"):
         assert not allowed(db, role, "CREATE SCHEMA probe"), role
         assert not allowed(db, role, "CREATE TABLE graph.probe (x int)"), role
+    consumer = "CREATE VIEW pipeline_api.probe AS SELECT batch_id FROM ingestion_api.batches_v1"
+    assert allowed(db, "coordinator_migrator", consumer)
+
+
+def test_a_sealed_batch_has_its_sealing_time_and_an_open_one_has_none(db: psycopg.Connection) -> None:
+    insert = "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
+    insert += " documents) VALUES ('c', 1, '{}', {}, 0, 0, 0)"
+    for state, sealed_at in (("sealed", "NULL"), ("open", "now()")):
+        with pytest.raises(errors.CheckViolation), db.transaction(force_rollback=True):
+            db.execute(insert.format(state, sealed_at).encode())
 
 
 def test_the_api_views_have_the_columns_of_the_catalogue(db: psycopg.Connection) -> None:
