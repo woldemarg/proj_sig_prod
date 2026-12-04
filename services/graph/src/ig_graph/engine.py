@@ -12,8 +12,8 @@ change: ``tools/parity`` replays the reference corpus against the prototype's ow
 * Trust region: a centroid that existed before a batch never moves more than ``max_centroid_step`` in it.
 
 Concepts are never removed, so a concept's id is its row. No orphan is carried over between batches; orphans are
-handled within their batch: two or more are extracted from, a single one joins its
-nearest concept. Vocabulary: a *chunk* is a passage row, a *concept* a latent attractor.
+handled within their batch: two or more are extracted from, a single one joins its nearest concept. Vocabulary: a
+*chunk* is a passage row, a *concept* a latent attractor.
 """
 
 from __future__ import annotations

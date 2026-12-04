@@ -24,6 +24,7 @@ import sys
 import time
 from collections.abc import Iterator, Mapping
 from dataclasses import asdict
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -80,14 +81,19 @@ def check_pinned(recorded: Mapping[str, str | None]) -> None:
 
 
 def environment() -> dict[str, Any]:
-    """The numeric stack as loaded (call after the engine ran)."""
+    """The numeric stack as loaded (call after the engine ran); a version names its installer, because builds of
+    the same version differ."""
     from threadpoolctl import threadpool_info
+
+    def installed(name: str) -> str:
+        installer = metadata.distribution(name).read_text("INSTALLER") or "unknown installer"
+        return f"{metadata.version(name)} ({installer.strip()})"
 
     keys = ("internal_api", "version", "num_threads", "architecture")
     return {
         "python": platform.python_version(),
         "system": f"{platform.system()} {platform.machine()}",
-        **{name: importlib.import_module(name).__version__ for name in ("numpy", "scipy", "sklearn")},
+        **{name: installed(name) for name in ("numpy", "scipy", "scikit-learn")},
         "threadpools": [{key: pool.get(key) for key in keys} for pool in threadpool_info()],
         "variables": {name: os.environ.get(name) for name in NUMERIC_VARIABLES},
     }
@@ -166,13 +172,15 @@ def replay(name: str) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["capture", "reference", "replay"])
-    parser.add_argument("name", nargs="?", default="pinned", help="the reference file, without .json")
+    parser.add_argument("name", nargs="?", help="the reference file, without .json (replay: default pinned)")
     args = parser.parse_args()
     if args.command == "capture":
         return capture()
     if args.command == "reference":
+        if args.name is None:
+            parser.error("reference needs a name, so that it never overwrites pinned.json by default")
         return reference(args.name)
-    return replay(args.name)
+    return replay(args.name or "pinned")
 
 
 if __name__ == "__main__":

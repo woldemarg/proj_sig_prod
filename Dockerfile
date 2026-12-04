@@ -16,6 +16,7 @@ COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # The latent engine's results depend on the BLAS thread count and kernel: one thread (OpenBLAS caps any larger count
 # at the cores present) and the Haswell kernels (also on AVX-512 machines). docs/reports/stage0-parity-spike.md
+# Every service image gets them; only graph computes with BLAS.
 ENV OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_CORETYPE=Haswell
 USER app
 WORKDIR /app

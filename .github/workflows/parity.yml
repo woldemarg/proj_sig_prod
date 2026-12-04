@@ -11,6 +11,7 @@ on:
       - "fixtures/reference/**"
       - "uv.lock"
       - "Dockerfile"
+      - ".dockerignore"
       - ".github/workflows/parity.yml"
   pull_request:
     branches: [main, develop]
@@ -25,6 +26,7 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: docker build --build-arg PACKAGE=ig-graph -t ig-graph .

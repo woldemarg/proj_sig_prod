@@ -2,9 +2,9 @@
  "environment": {
   "python": "3.12.13",
   "system": "Windows AMD64",
-  "numpy": "2.4.6",
-  "scipy": "1.18.0",
-  "sklearn": "1.9.0",
+  "numpy": "2.4.6 (pip)",
+  "scipy": "1.18.0 (conda)",
+  "scikit-learn": "1.9.0 (conda)",
   "threadpools": [
    {
     "internal_api": "openblas",

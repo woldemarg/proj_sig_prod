@@ -1,4 +1,5 @@
 import dataclasses
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,16 @@ def test_the_digest_counts_and_sees_a_one_ulp_change_in_every_array() -> None:
         values = getattr(base, field).copy()
         values.flat[0] = np.nextafter(values.flat[0], np.float32(2))
         assert digest(dataclasses.replace(base, **{field: values})) != digest(base), field
+    for field in ("act_chunk", "act_concept", "edge_src", "edge_tgt"):
+        values = getattr(base, field) + 1
+        assert digest(dataclasses.replace(base, **{field: values})) != digest(base), field
+
+
+def test_the_committed_vectors_hash_to_the_journal() -> None:
+    fixture = json.loads((parity.FIXTURE / "fixture.json").read_text(encoding="utf-8"))
+    vectors = np.load(parity.FIXTURE / "vectors.npy")
+    assert hashlib.sha256(vectors.tobytes()).hexdigest() == fixture["journal_sha256"]["embeddings.mmap"]
+    assert vectors.shape == (fixture["batch_ends"][-1], 384) and fixture["document_ends"][-1] == len(vectors)
 
 
 def test_boundaries_follow_first_appearance_and_close_the_last_batch() -> None:
@@ -37,7 +48,7 @@ def test_a_replay_stops_at_the_first_differing_batch(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     base = snapshot()
-    grown = [digest(base), digest(dataclasses.replace(base, edge_weight=base.edge_weight * 2))]
+    grown = [digest(dataclasses.replace(base, edge_weight=base.edge_weight * k)) for k in (1, 2, 3)]
     monkeypatch.setattr(parity, "FIXTURE", tmp_path)
     monkeypatch.setattr(parity, "grow", lambda engine: ((n, 0.0, d) for n, d in enumerate(grown, 1)))
     monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
@@ -48,7 +59,7 @@ def test_a_replay_stops_at_the_first_differing_batch(
 
     record(grown)
     assert parity.replay("t") == 0
-    record([grown[0], grown[1] | {"relations_sha256": "0"}])
+    record([grown[0], grown[1] | {"relations_sha256": "0"}, grown[2] | {"concepts": 0}])
     assert parity.replay("t") == 1
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["first_difference"] == 2
     record(grown, threads="1")

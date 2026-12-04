@@ -77,11 +77,8 @@ def test_cold_start_covers_every_chunk_with_signed_unit_concepts(centers):
             cos[b["chunk_id"], b["concept_id"]] for b in acts if b["chunk_id"] == a["chunk_id"]
         ):
             homes.setdefault(a["concept_id"], set()).add(labels[a["chunk_id"]])
-    assert all(len(h) == 1 for h in homes.values()) and set().union(*homes.values()) == {
-        0,
-        1,
-        2,
-    }  # no concept mixes clusters
+    # no concept mixes clusters
+    assert all(len(h) == 1 for h in homes.values()) and set().union(*homes.values()) == {0, 1, 2}
 
 
 def test_assignment_orphans_new_concepts_and_nearest_fallback(centers):
@@ -111,7 +108,7 @@ def test_soft_merge_absorbs_new_concepts_close_to_existing_ones(centers):
 
 
 def test_k_sweep_keeps_the_previous_k_at_the_elbow():
-    """Four tight clusters: 4 atoms explain them; the step to 6 does not pay, so 4 are kept (v2 kept the larger K)."""
+    """Four tight clusters: 4 atoms explain them; the step to 6 does not pay, so 4 are kept."""
     rng = np.random.RandomState(4)
     rows = clusters(rng, [unit(rng.normal(size=DIM)) for _ in range(4)], 8, noise=0.01)[0] * np.float32(
         CONFIG.dictionary_input_scale

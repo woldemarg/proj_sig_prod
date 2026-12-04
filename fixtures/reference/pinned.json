@@ -2,15 +2,15 @@
  "environment": {
   "python": "3.12.16",
   "system": "Linux x86_64",
-  "numpy": "2.4.6",
-  "scipy": "1.18.0",
-  "sklearn": "1.9.0",
+  "numpy": "2.4.6 (uv)",
+  "scipy": "1.18.0 (uv)",
+  "scikit-learn": "1.9.0 (uv)",
   "threadpools": [
    {
-    "internal_api": "openmp",
-    "version": null,
+    "internal_api": "openblas",
+    "version": "0.3.31.188.0",
     "num_threads": 1,
-    "architecture": null
+    "architecture": "Haswell"
    },
    {
     "internal_api": "openblas",
@@ -19,10 +19,10 @@
     "architecture": "Haswell"
    },
    {
-    "internal_api": "openblas",
-    "version": "0.3.31.188.0",
+    "internal_api": "openmp",
+    "version": null,
     "num_threads": 1,
-    "architecture": "Haswell"
+    "architecture": null
    }
   ],
   "variables": {
