@@ -7,6 +7,7 @@ dev = [
     "pgvector>=0.5.1",
     "pytest",
     "ruff",
+    "types-jsonschema",
 ]
 
 [tool.ruff]
@@ -25,7 +26,7 @@ files = ["libs/ig_common/src", "services/graph/src", "scripts", "tools"]
 [tool.pytest.ini_options]
 testpaths = ["libs", "services", "tests", "tools"]
 addopts = "--import-mode=importlib -p no:cacheprovider"
-pythonpath = ["tools/parity"]
+pythonpath = ["tools/parity", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["sklearn.*", "threadpoolctl"]  # ship no type information
