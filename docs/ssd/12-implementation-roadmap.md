@@ -55,7 +55,7 @@ flowchart LR
 | **M6 Production readiness** | 10 | the deployment criteria of [11 §10](infrastructure/11-deployment-operations-ssd.md#10-testing-and-acceptance-criteria) | — |
 | **M-demo** [Proposed] | 0–4, 6, 7 and 9; Stage 8 when summaries are wanted on the first map (it needs a chat model, L-2 and L-5); Stage 5 skipped; communities from the uncalibrated demo profile of [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile) until Stage 6's calibration is done | the whole path, upload to map, on a small corpus (the reference corpus, or 100 to 200 articles through the loader of [02 §6.5](services/02-ingestion-ssd.md#65-corpus-loader-tool)) | no scale gate is claimed |
 
-Stage 3 can start after Stage 1, in parallel with Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
+Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
 mechanics: the parity profiles are enough for a corpus of that size, and nothing in Stages 6 to 9 depends on Stage 5.
 The map does not wait for Stage 8: node details show passports, and summaries appear once Stage 8 is deployed.
@@ -119,7 +119,7 @@ Stage 7.
 |---|---|
 | **Objectives** | Mentions, the registry and the change feed exist; the structural and name layers are built incrementally and match the prototype. |
 | **Components** | `entity` (extractor, resolver); `graph` (structural role) |
-| **Prerequisites** | Stage 1 (not Stage 2: the branches are independent); ADR [0004](adr/0004-entity-service-boundary.md); the prototype's mention cache as a fixture; a GPU for the extractor's own tests (the CPU device suffices for small corpora) |
+| **Prerequisites** | Stage 1 (not Stage 2: the branches are independent; only `regrow` needs the latent layer of Stage 2); ADR [0004](adr/0004-entity-service-boundary.md); the prototype's mention cache as a fixture; a GPU for the extractor's own tests (the CPU device suffices for small corpora) |
 | **Required contracts** | `entity.*` jobs and events; `entity_api.*`; `graph.build_structural`; the structural part of `graph_api.*` |
 | **Implementation dependencies** | `ingestion_api.lexical_search_v1` if the `lexical` retro-projection mode is used; otherwise `scan` |
 | **Expected outputs** | the mention store with the import of the prototype's cache; the `exact` resolution profile; two-sided name projection; link changes; incidence, degrees, statuses, co-mention; real epochs; the `regrow`, `reresolve` and `restructure` campaigns |
@@ -132,7 +132,7 @@ Stage 7.
 | | |
 |---|---|
 | **Objectives** | The graph is readable through an API; the confirmed retrieval result is reproduced by the service. |
-| **Components** | `navigation` (API without map and layout); the lexical index in `ingestion`; the gateway for query embeddings |
+| **Components** | `navigation` (API without map and layout); the lexical index in `ingestion`; the gateway for query embeddings; the reverse proxy ([11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)) |
 | **Prerequisites** | Stages 2 and 3; ADR [0010](adr/0010-graph-navigation-and-visualisation.md); the evaluation corpus and question set of the confirmed result, with its embedding model |
 | **Required contracts** | the node, neighbours, subgraph, chunk, search and status endpoints of [07 §6](services/07-navigation-ssd.md#6-interfaces-and-contracts) |
 | **Implementation dependencies** | `dense_search_v1`, `lexical_search_v1` in their real form |

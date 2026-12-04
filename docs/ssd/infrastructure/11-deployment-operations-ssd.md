@@ -89,7 +89,7 @@ flowchart TB
 | `ingestion-api`, `navigation-api`, `description-api`, `coordinator`, `llm-gateway` | online | none | replicas | no |
 | `ingestion-worker`, `description-worker` | worker | none | replicas | no |
 | `entity-extractor` | worker | none (model weights in a cache volume) | one replica per GPU | yes |
-| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory) | replicas only help with several corpora | no |
+| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
 | `analytics-worker`, `navigation-layout` | worker, memory-bound | none between jobs | one | no |
 | Model servers | external to this repository | model weights | by the server's own means | yes |
 | PostgreSQL | data | all durable state | vertical first; read replica for `navigation-api` when measured load asks for it | no |
@@ -101,7 +101,7 @@ Only the reverse proxy is reachable from outside. `description-api` and `llm-gat
 
 | Stage of the roadmap | Packaging | Why |
 |---|---|---|
-| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container, as threads of one process (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
+| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container, [Proposed] as threads of one process (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
 | Stage 5 onwards | `entity-extractor` on GPU nodes of its own | the extractor is the longest GPU job |
 | Stage 8 onwards | `llm-gateway` and model servers deployed and scaled separately | provider independence |
 | Stage 10 | the production platform chosen by the operator (O-4) | — |
@@ -212,7 +212,7 @@ would change it).
 
 | Layer | Requirement |
 |---|---|
-| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. Until the proxy is deployed (Stage 4), API ports are published on the loopback interface only and callers send the identity headers themselves; no API has a default identity. |
+| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. [Proposed] Until the proxy is deployed (Stage 4), API ports are published on the loopback interface only and callers send the identity headers themselves; no API has a default identity. |
 | Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. |
 | Document-level access | not designed. Whether it is needed is open (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions)); if it is, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
 | Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |

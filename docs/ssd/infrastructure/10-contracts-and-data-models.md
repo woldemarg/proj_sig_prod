@@ -416,7 +416,7 @@ Rules:
 | Bounded retrieval | every endpoint that returns graph structure enforces `max_nodes` and `max_edges` and reports `truncated: true` when it cut the result |
 | Correlation | requests carry `traceparent` and MAY carry `X-Correlation-Id`; a missing correlation id is created at the first hop and returned in the response header |
 | Caller identity between services | `Authorization: Bearer <service token>` and `X-Caller: <service id>` |
-| User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity from its configuration ([11 §6](11-deployment-operations-ssd.md#6-security)) |
+| User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity from its configuration ([11 §6](11-deployment-operations-ssd.md#6-security)). Before the proxy is deployed (Stage 4), APIs listen on the loopback interface only and the caller sends both headers |
 | Timestamps | RFC 3339, UTC |
 | Freshness | read responses that depend on derived data carry `basis`: `{epoch, run_id?}` |
 | Errors | section 7 |

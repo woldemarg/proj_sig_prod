@@ -127,7 +127,7 @@ consolidation off.
 | Area | Requirement |
 |---|---|
 | Scalability | The work for one batch must be bounded by the batch and by what the batch touches, not by the corpus. The two exceptions in the prototype (section 7.2, steps 3 and 8) are bounded by the `ann` and `sampled` modes. Each role is serial per corpus; corpora are independent. |
-| Reliability | A batch's result is computed outside any write transaction and applied in one transaction together with its marker; a repeated job is a no-op. Concept ids are never reused. |
+| Reliability | A batch is applied in one transaction together with its marker (latent growth computes its result outside it first, section 7.2); a repeated job is a no-op. Concept ids are never reused. |
 | Determinism | With a fixed profile, the same batches in the same order yield the same latent layer on the same platform (the prototype's property: `random_seed`, fixed row order). Across platforms numeric differences are possible; parity is checked against a fresh prototype run on the same environment. |
 | Performance | No target is set here. The proposal's gates for this area are quoted in the [roadmap](../12-implementation-roadmap.md): more than 95% of evidence completeness kept up to a million chunks and beyond, and p95 graph expansion under 10 ms. To measure: job duration per batch against the number of concepts and chunks; memory of the centroid state. |
 | Security | No external network access. Reads `ingestion_api` and `entity_api` only. |
@@ -142,7 +142,7 @@ consolidation off.
 
 | Table | Key | Main columns |
 |---|---|---|
-| `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run; null for the corpus's first run) |
+| `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run) |
 | `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq` |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
@@ -240,7 +240,7 @@ stateDiagram-v2
 
 `graph.grow_latent` computes steps 1 to 9 from a read of the batch and the run state, outside any write transaction,
 while a heartbeat keeps its lease. It then applies step 10 in one transaction per batch, which first locks the growth
-run's row and re-checks step 1 and `state_version`: a batch already applied completes without changes; a changed
+run's row (a regrow's first replay job creates it instead, section 7.7) and re-checks step 1 and `state_version`: a batch already applied completes without changes; a changed
 `state_version` discards the result and computes again. Each step names the prototype function it ports
 (lac: `v3_combined_graph/engine.py`).
 
@@ -389,8 +389,8 @@ against normal work. The coordinator cannot write this service's schema, so the 
 active run. A replay job runs section 7.2 into rows of the new run and emits no event, except the job of the last
 batch (`switch = true`): in its transaction it switches the states (`building` → `active`, `active` → `retired`),
 increments `state_version`, and emits `graph.latent.grown.v1` with `cause = rebuild`, which triggers an epoch with
-that cause. Paused normal jobs resume when the campaign completes
-([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rules 3 and 5); those for batches already replayed complete without changes (step 1).
+that cause. Paused normal jobs resume at the switch, when the campaign's last job of the stage is done
+([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rule 3); those for batches already replayed complete without changes (step 1).
 Concept ids of the new run are new; there are no redirects from the old run, and descriptions and communities are
 recomputed.
 
@@ -424,7 +424,7 @@ Sequence: the two graph branches and the epoch in
 | Aspect | `graph-latent` | `graph-structural` |
 |---|---|---|
 | Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
-| Runtime | CPU container; memory for the centroid matrix of each corpus it serves and for one batch of vectors | CPU container |
+| Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
 | Replicas | one or more; the ordering key allows one active job per corpus | the same |
 | Configuration | `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory), numeric library thread count; the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
 | Secrets | database credential (role `graph`) | the same |
@@ -482,7 +482,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Proposed: [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
+| G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Accepted (2026-12-04): [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
 | G-2 | Consolidation thresholds (`merge_cosine`, `merge_anchor_overlap`, `split_size`) and schedule. | Open; no validated values exist. Needed: an experiment on the evaluation corpora. |
 | G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. |
 | G-4 | When to regrow after retirements. | Open; the metric is defined, the threshold is not. |

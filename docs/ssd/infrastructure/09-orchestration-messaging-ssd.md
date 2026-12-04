@@ -327,7 +327,8 @@ Rules:
    scheduler derives from a campaign job's events carry the same `campaign_id`. Events of campaign jobs take no part
    in the batch join for epochs; a campaign's changes are published by the epoch that closes it (above).
 3. A campaign on an ordered stage pauses normal jobs of that stage for the corpus (they stay `queued`) and resumes them
-   when it completes. For `regrow` this pauses latent growth only; its replay jobs have their own ordering key, and
+   when the campaign's own jobs of that stage are done (`succeeded` or `cancelled`); for `regrow` that is the switch.
+   For `regrow` this pauses latent growth only; its replay jobs have their own ordering key, and
    readers keep the active run until the switch.
 4. `rebuild_corpus` needs storage for both corpora at once. This is the price of not migrating chunk identity in place.
    Documents registered or changed on the old corpus after `ingestion.copy_documents` has started may not be carried over; the

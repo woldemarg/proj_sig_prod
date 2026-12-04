@@ -27,15 +27,14 @@ Owner's choices for this plan (asked 2026-12-04):
 | The repo (`main`, one commit) holds documentation only. | All code is new; the layout is chosen here. |
 | The prototype's growth engine is two small modules (`v3_combined_graph/engine.py`, 288 lines: `run_batch`, `replay`, `_mint`, `extract_concepts`, `_omp_extract`, `repair_extraction`, `compute_adaptive_threshold`, `calculate_knn_topology`, `clamp_steps`, `ConceptStore`; and `graph.py`: `GraphSnapshot.from_state`, `concept_weights`). They import only numpy, scipy and scikit-learn. | Copied in once as project code with their synthetic tests; the store is replaced by a table-backed one (04 §11). All arithmetic stays in Python; PostgreSQL only stores. |
 | Centroids and cosines are float32; pulls and repair run in float64 and are cast to float32. | pgvector `vector` (float4) with the binary adapter round-trips the engine's state exactly. |
-| A full in-memory replay takes about 131 s on CPU (the first batch about 104 s) and is byte-identical run to run **on this one machine** (Windows, Python 3.12, numpy 2.4.6 with OpenBLAS 0.3.31 and 16 threads, scipy 1.18.0, scikit-learn 1.9.0). Linux, other thread counts and other versions are untested. The prototype has no lock file. | A parity spike runs before any service code (WP0.2). The numeric stack is pinned. Long jobs heartbeat from a background thread. |
+| A full in-memory replay takes about 131 s on CPU (the first batch about 104 s) and is byte-identical run to run **on the one platform where the reference was produced** (Python 3.12, numpy 2.4.6 with OpenBLAS, scipy 1.18.0, scikit-learn 1.9.0). Other platforms, thread counts and versions are untested. The prototype has no lock file. | A parity spike runs before any service code (WP0.2). The numeric stack is pinned. Long jobs heartbeat from a background thread. |
 | The three numeric pins resolve together for Linux x86-64 and Python 3.12 from wheels (dry resolve, 2026-12-04). | The Linux image can carry the reference versions. |
-| The reference journal (3,115 × 384 float32 vectors, already centred and normalised; chunk text; no stored batch boundaries) exists only as untracked local files that a prototype reset wipes. It cannot be regenerated. Both files were present and matched their recorded SHA-256 on 2026-12-04. | It is copied and verified before anything else (Step 0). |
+| The reference journal (3,115 × 384 float32 vectors, already centred and normalised; chunk text; no stored batch boundaries) exists only as local files outside version control, which a reset of the prototype's cache deletes. It cannot be regenerated. Both files were present and matched their recorded SHA-256 on 2026-12-04. | It is copied and verified before anything else (Step 0). |
 | Batch boundaries are derived (five articles per batch, first-appearance order): 382, 668, 1,034, 1,584, 2,083, 2,435, 2,802, 3,115. | The import seals exactly these batches; the seal threshold is not used for it. |
 | Per-batch reference (concepts / memberships / relations): 102/975/175, 172/1,515/319, 237/2,177/460, 307/3,265/590, 347/4,351/649, 358/4,998/675, 375/5,717/713, 387/6,400/731. | The gate numbers of Stage 2. |
 | The engine reads only vectors, row order and batch boundaries. | Latent parity runs in CI from the text-free fixture. |
 | The reference corpus never exercises absorption, the lone-orphan fallback or a threshold above its floor. | The prototype's synthetic tests for those paths come with the engine. |
 | The ADS gateway is chat-only (FastAPI, environment-configured, no caller authentication, no embeddings). | As 08 §2.1 says: the gateway is written new on its patterns; no code is imported. |
-| Host tools: Docker and Compose, uv, Node, `gh` (signed in), Python 3.12 to 3.15. | No tooling prerequisite is missing. |
 
 ## Technical baseline (implementation-level choices; no ADR is touched)
 
@@ -98,7 +97,7 @@ docs/plans/, docs/reports/     this plan; spike, gate and milestone reports
 6. **Parity has two layers.** (a) In every environment the service path equals an in-memory replay of the same engine
    in the same container, per batch, on counts and on digests of centroids, memberships and relations: criterion 1 of
    04 §10 as written ("a fresh prototype run on the same environment"). (b) The in-memory replay equals the committed
-   per-batch reference. If the spike shows that Linux differs from the Windows reference, a Linux reference is
+   per-batch reference. If the spike shows that Linux differs from the reference platform, a Linux reference is
    committed for CI, the documented numbers are asserted on the reference environment at the gate, and the first
    divergence is reported to the owner (12 §7) before any tolerance is discussed.
 7. **Numeric threads and kernel selection are pinned** in the `graph` image (`OPENBLAS_NUM_THREADS`,
@@ -139,7 +138,7 @@ PL-05 and the campaign part of PL-12 correct the specification of `regrow` now a
 | PL-02 | Stage 0 creates `ingestion.batches` and `ingestion_api.batches_v1` (the scheduler and the progress view read it) | 12 Stage 0 |
 | PL-03 | The migration role owns schemas and objects; the runtime role holds data rights | 11 §5.1 |
 | PL-04 | Keys of partitioned tables include `corpus_id`; `chunk_vectors` gains `corpus_id`; `concepts.run_ordinal`; until Stage 5 each partitioned table has one default partition, created by its migration | 02 §5; 04 §5; 11 §5.1 |
-| PL-05 | Paused jobs resume when the campaign completes | 04 §7.7; 09 §8 |
+| PL-05 | Paused jobs resume when the campaign's own jobs of the paused stage are done; for `regrow`, at the switch | 04 §7.7; 09 §8 |
 | PL-06 | `publish_event` checks the envelope; payloads are validated by the worker library outside production | 10 §11; 09 §5 |
 | PL-07 | The coordinator's progress summary and lag metric come from event payloads | 09 §3.2, §10 |
 | PL-08 | The OpenAPI diff covers implemented operations; later ones are allow-listed until their stage | 10 §11 |
@@ -147,11 +146,11 @@ PL-05 and the campaign part of PL-12 correct the specification of `regrow` now a
 | PL-10 | `batch_seq` starts at 1 | 10 §2 |
 | PL-11 | Each API stores `Idempotency-Key` records in its own schema | 10 §9 |
 | PL-12 | `job_type_config`, `campaigns.paused_job_types`, the internal event columns | 09 §9 |
-| PL-13 | `regrow` is delivered with Stage 3, with the other in-place campaigns; criterion 5 of 04 §10 moves to the Stage 3 validation | 12 §2, Stage 2, Stage 3 |
+| PL-13 | `regrow` is delivered with Stage 3, with `reresolve` and `restructure` (only it needs Stage 2); criterion 5 of 04 §10 moves to the Stage 3 validation | 12 §2, Stage 2, Stage 3 |
 | PL-14 | The Stage 0 spike confirms the vector extension, built-in full-text search and concurrent writes; the BM25 candidates are compared, and their licences decided, only if the Stage 4 gate asks for an extension (O-3) | 12 Stage 0; ADR 0002 (consequences wording, before its status changes) |
 | PL-15 | Until Stage 5 the latent worker keeps no centroid cache and loads the run state for every job | 04 §7.2 (working state), §9 |
 | PL-16 | The end-to-end test runs to an epoch from Stage 2 and to an epoch and a run from Stage 6 | 09 §11; 12 Stage 2, Stage 6 |
-| PL-17 | The proxy container arrives with Stage 4; before it, API ports are published on loopback and callers send the identity headers. The deployables of one service run as threads of one process | 11 §2.1, §6 |
+| PL-17 | The proxy container is a Stage 4 component; before it, API ports are published on loopback and callers send the identity headers. The deployables of one service run as threads of one process | 11 §2.1, §6 |
 | PL-18 | The corpus loader is a Stage 1 output outside the stage gate | 12 Stage 1 |
 
 Then:
@@ -170,7 +169,7 @@ Then:
 | WP | Delivers | Specification | Proof |
 |---|---|---|---|
 | 0.1 Skeleton and CI | the workspace; settings that refuse a bad value; JSON logs; the Dockerfile; a Compose file with PostgreSQL; the CI workflow. Nothing else shared is written here | 11 §4, §7 | CI green; a process with a missing variable exits naming it |
-| 0.2 Reference capture and parity spike (beside 0.3) | the capture tool (reads the Step 0 copy, re-verifies checksums, writes the text-free fixture); the engine and its synthetic tests copied once into `services/graph`, with the numeric pins in `uv.lock`; the reference run in the prototype's environment (environment freeze, engine configuration and seed, per-batch counts and digests, and per batch a digest of every engine function's inputs and outputs). The spike replays in the prototype's environment, in this workspace on Windows and in the Linux container, across thread counts and kernel types, and times the eight batches in the container | 12 §6 prerequisite 2, §7 first risk; 04 §10 | `docs/reports/stage0-parity-spike.md`: equal or first divergence, by batch and function; the pinned settings; the measured first batch |
+| 0.2 Reference capture and parity spike (beside 0.3) | the capture tool (reads the Step 0 copy, re-verifies checksums, writes the text-free fixture); the engine and its synthetic tests copied once into `services/graph`, with the numeric pins in `uv.lock`; the reference run in the prototype's environment (environment freeze, engine configuration and seed, per-batch counts and digests, and per batch a digest of every engine function's inputs and outputs). The spike replays in the prototype's environment, in this workspace on the reference platform and in the Linux container, across thread counts and kernel types, and times the eight batches in the container | 12 §6 prerequisite 2, §7 first risk; 04 §10 | `docs/reports/stage0-parity-spike.md`: equal or first divergence, by batch and function; the pinned settings; the measured first batch |
 | 0.3 Extension spike (beside 0.2) | exact and approximate vector search at the reference dimension; built-in full-text search on the local journal's text; behaviour under concurrent writes; a short licence note on the BM25 candidates (not run) | 12 Stage 0; ADR 0002 | `docs/reports/stage0-extension-spike.md`; a failure reopens ADR 0002. **0.4 is not merged before this report exists** |
 | 0.4 Database foundation | role and schema bootstrap, grants, the migration runner; ingestion's first migration (`batches`, `batches_v1`) | 11 §5.1, §6; 01 §15 invariants 1 and 7 | the grants matrix test of 11 §10, driven by the catalogue; migrations on an empty database |
 | 0.5 The `pipeline` schema | the queue comparison note; the tables of 09 §9 (including aliases, timers, campaigns, audit, per-type settings); the functions of 09 §3.1 with claim rules 1 to 3, `pipeline.job.dead.v1`, envelope checks, the append lock and `NOTIFY`; profile hashing inside `register_profile`; the six `pipeline_api` views | 09 §3.1, §4, §5, §9; 10 §5, §6.1, §8 | the integration row of 09 §11 (no double claim; one running job per key; ties in enqueue order; lease reclaim; a stale owner refused; gapless `event_seq`; no lower sequence later); view columns |
@@ -228,7 +227,7 @@ Order: Step 0 → Step A → 0.1 → 0.2 beside 0.3 → 0.4 (after the 0.3 repor
 - One issue, one branch and one PR per work package. Branches `m1/<id>-<slug>` (for example `m1/wp0.1-skeleton`),
   each PR against `develop`; an issue stays open while its PR is in review and is closed when the PR is merged; dependent branches are built on each other and rebased after
   each merge; no stacked PR bases.
-- Local gate before a PR: ruff, mypy, pytest (without parallel workers on this host), the contract-name check, and a
+- Local gate before a PR: ruff, mypy, pytest (in one process, no parallel workers), the contract-name check, and a
   scan of the branch diff for machine paths and for wording that is not data-agnostic.
 - Documents, code and commits in English; PR and issue titles and bodies in Ukrainian.
 - The prototype repository is read-only. Its location reaches tools through an environment variable and never appears
@@ -253,7 +252,7 @@ Order: Step 0 → Step A → 0.1 → 0.2 beside 0.3 → 0.4 (after the 0.3 repor
 
 | Risk | Handling |
 |---|---|
-| The Linux container does not reproduce the Windows reference bit for bit | found by WP0.2 before any service code; parity layer (a) holds regardless; layer (b) and the owner's decision follow the first-divergence report |
+| The Linux container does not reproduce the reference platform bit for bit | found by WP0.2 before any service code; parity layer (a) holds regardless; layer (b) and the owner's decision follow the first-divergence report |
 | The journal is lost before capture | Step 0 copies and verifies it before any other work; the files and their checksums were confirmed on 2026-12-04 |
 | The first batch outlives its lease | background heartbeat at one third of the lease; the lease is twice the measured first batch |
 | An extension fails the spike | 0.3 runs right after the skeleton, and 0.4 is not merged before its report, so ADR 0002 is reopened before any schema depends on it |

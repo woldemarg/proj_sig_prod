@@ -305,7 +305,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Proposed: [ADR 0008](../adr/0008-llm-gateway.md) |
+| L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
 | L-2 | Which chat model and which embedding model are deployed, and on which servers. | Open; operational, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) for the embedding model |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |
