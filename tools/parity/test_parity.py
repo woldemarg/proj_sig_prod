@@ -1,6 +1,10 @@
 import dataclasses
+import json
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import parity
 import pytest
 from ig_graph.snapshot import GraphSnapshot
 from parity import boundaries, check_pinned, digest
@@ -26,6 +30,33 @@ def test_the_digest_counts_and_sees_a_one_ulp_change_in_every_array() -> None:
 
 def test_boundaries_follow_first_appearance_and_close_the_last_batch() -> None:
     assert boundaries(["a", "a", "b", "c", "c", "d", "e"], 2) == ([2, 3, 5, 6, 7], [3, 6, 7])
+    assert boundaries(["b", "b", "a"], 2) == ([2, 3], [3])
+
+
+def test_a_replay_stops_at_the_first_differing_batch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = snapshot()
+    grown = [digest(base), digest(dataclasses.replace(base, edge_weight=base.edge_weight * 2))]
+    monkeypatch.setattr(parity, "FIXTURE", tmp_path)
+    monkeypatch.setattr(parity, "grow", lambda engine: ((n, 0.0, d) for n, d in enumerate(grown, 1)))
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
+
+    def record(batches: list[dict[str, Any]], threads: str | None = None) -> None:
+        variables = {"OPENBLAS_NUM_THREADS": threads}
+        (tmp_path / "t.json").write_text(json.dumps({"environment": {"variables": variables}, "batches": batches}))
+
+    record(grown)
+    assert parity.replay("t") == 0
+    record([grown[0], grown[1] | {"relations_sha256": "0"}])
+    assert parity.replay("t") == 1
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["first_difference"] == 2
+    record(grown, threads="1")
+    with pytest.raises(SystemExit, match="OPENBLAS_NUM_THREADS=1"):
+        parity.replay("t")
+    record(grown[:1])
+    with pytest.raises(ValueError):  # a batch more than the reference
+        parity.replay("t")
 
 
 def test_a_replay_refuses_numeric_settings_other_than_the_recorded_ones(monkeypatch: pytest.MonkeyPatch) -> None:
