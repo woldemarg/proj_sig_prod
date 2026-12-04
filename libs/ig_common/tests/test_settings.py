@@ -31,17 +31,18 @@ def test_reports_every_bad_variable_and_never_its_value() -> None:
     assert "hunter2" not in message
 
 
-def test_an_empty_variable_counts_as_missing() -> None:
+@pytest.mark.parametrize("blank", ["", " ", "\t"])
+def test_a_blank_variable_counts_as_missing(blank: str) -> None:
     with pytest.raises(SettingsError, match="IG_DATABASE_URL is missing"):
-        load(Example, {"IG_DATABASE_URL": ""})
+        load(Example, {"IG_DATABASE_URL": blank})
 
 
-def test_an_unsupported_field_type_fails_on_the_first_load_even_when_unset() -> None:
+def test_an_unsupported_field_type_is_reported_on_the_first_load_even_when_unset() -> None:
     @dataclasses.dataclass(frozen=True)
     class WithPath:
         folder: pathlib.Path = pathlib.Path(".")
 
-    with pytest.raises(KeyError):
+    with pytest.raises(SettingsError, match="IG_FOLDER has an unsupported type"):
         load(WithPath, {})
 
 

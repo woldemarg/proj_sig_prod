@@ -30,7 +30,7 @@ _PARSERS: dict[type, Callable[[str], object]] = {str: str, int: int, float: floa
 
 
 def load[T: DataclassInstance](cls: type[T], env: Mapping[str, str] = os.environ) -> T:
-    """Build `cls` from `IG_` + the upper-cased field names; an empty variable counts as missing.
+    """Build `cls` from `IG_` + the upper-cased field names; a blank variable counts as missing.
 
     Call it on the main thread: `SettingsError` on another thread ends only that thread.
     """
@@ -39,9 +39,12 @@ def load[T: DataclassInstance](cls: type[T], env: Mapping[str, str] = os.environ
     errors: list[str] = []
     for field in dataclasses.fields(cls):
         name, kind = "IG_" + field.name.upper(), hints[field.name]
-        parse = _PARSERS[kind]  # an unsupported field type fails here, set or not
+        parse = _PARSERS.get(kind)
+        if parse is None:  # a declaration error: reported whether the variable is set or not
+            errors.append(f"{name} has an unsupported type {kind}")
+            continue
         raw = env.get(name, "")
-        if not raw:
+        if not raw.strip():
             if field.default is dataclasses.MISSING and field.default_factory is dataclasses.MISSING:
                 errors.append(f"{name} is missing")
             continue
