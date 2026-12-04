@@ -56,7 +56,7 @@ resource attribute in telemetry.
 | `event_id` | UUID | producer | one event; deterministic for job-emitted events (section 6) | — |
 | `event_seq` | bigint | `coordinator` (event log) | gapless in commit order per corpus | — |
 | `campaign_id` | UUID | `coordinator` | one reprocessing campaign | — |
-| `profile_id` | string `<kind>:<name>@<hash12>` | owning service, registered with `coordinator` | immutable; `hash12` = first 12 hex digits of SHA-256 over the canonical JSON of the configuration | content-addressed |
+| `profile_id` | string `<kind>:<name>@<hash12>` | owning service, registered with `coordinator` | immutable; `hash12` = first 12 hex digits of SHA-256 over the canonical JSON of the configuration: the UTF-8 text of its PostgreSQL `jsonb` value (keys ordered by length, then bytewise), computed only by `pipeline.register_profile` ([09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)) | content-addressed |
 | `correlation_id` | UUID | the first component that handles an external request or creates a root job | constant along one causal chain (a submission, a campaign, a user request) | — |
 | `causation_id` | UUID | — | the `event_id`, `job_id` or request id that directly caused this message | — |
 
