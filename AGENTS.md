@@ -1,0 +1,36 @@
+# AGENTS.md
+
+InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cluster. The specification is in
+`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/m1-latent-parity.md`.
+
+## Rule 0: the gate
+
+Once per checkout: `uv sync --all-packages`. Before every commit that changes code: `uv run python scripts/check.py`
+(stages lint, types, tests, contracts; name stages to run fewer, e.g. `check.py lint types`). A docs-only change runs
+`check.py contracts`. CI runs the same script and also builds an image and starts the Compose project.
+
+Run pytest in one process (no parallel workers).
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `libs/ig_common` | code shared by services, added when its first caller needs it |
+| `scripts` | the gate |
+| `deploy/compose` | the single-node Compose project |
+| `docs/ssd` | specifications, decision records, contracts |
+| `docs/plans` | milestone plans |
+
+## Rules
+
+- English for code, comments, documentation and commits; Ukrainian for issue and PR text.
+- One issue, one branch (`m1/<id>-<slug>`), one PR into `develop`. The owner merges.
+- Names of jobs, events, read contracts and identifiers are defined only in
+  `docs/ssd/infrastructure/10-contracts-and-data-models.md`. A deviation from a specification found while coding is
+  fixed in that specification in the same PR and recorded in `docs/ssd/traceability-matrix.md`.
+- Deployment configuration is `IG_*` environment variables, validated at start-up (`ig_common.settings`). Logs are
+  JSON lines (`ig_common.logs`). Never commit secrets or `.env` files.
+- Wording is data-agnostic: no example-topic words in code, tests, documents or PR text; test data is synthetic.
+- No machine paths, folders outside the repository or environment names in the repository. Local inputs (the
+  prototype, the reference journal) are reached through environment variables.
+- No module grows past 1,000 lines.

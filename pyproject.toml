@@ -1,0 +1,22 @@
+[tool.uv.workspace]
+members = ["libs/*"]
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["libs/ig_common/src", "scripts"]
+
+[tool.pytest.ini_options]
+testpaths = ["libs"]
+addopts = "--import-mode=importlib -p no:cacheprovider"
