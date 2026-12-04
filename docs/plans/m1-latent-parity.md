@@ -246,7 +246,7 @@ Order: Step 0 → Step A → 0.1 → 0.2 beside 0.3 → 0.4 (after the 0.3 repor
 | Every PR | `uv run ruff check`, `uv run mypy`, `uv run pytest` (unit; integration against the Compose PostgreSQL), `node docs/ssd/tools/check-contract-names.mjs`, the contract checks of the CI row above |
 | Stage 0 | the stub-pipeline tests (criteria 1 to 3 of 09 §11: scheduler stopped and restarted; completion order of an ordered type; a dead job blocks only its key); the grants matrix; the unit and integration rows of 09 §11; both spike reports; `docker compose up --wait` |
 | Stage 1 | the import tests (criterion 1 of 02 §10) from the text-free fixture in CI and from the full journal locally; the ingestion integration and crash tests; the gateway tests of 08 §10; the end-to-end upload through the Compose stack with the embedding stub |
-| Stage 2 / M1 | the parity tests per batch; the resilience run on the synthetic corpus; then `docker compose up`, the import tool, and the operations API shows eight epochs whose last `counts` are 387 concepts, 6,400 memberships and 731 relations; a fresh prototype run on the reference environment confirms the same numbers |
+| Stage 2 / M1 | the parity tests per batch; the resilience run on the synthetic corpus; then `docker compose up`, the import tool, and the operations API shows eight epochs whose `counts` equal the image reference after every batch (last: 387 concepts, 6,400 memberships and 730 relations); a fresh prototype run on the reference environment shows the documented 387, 6,400 and 731 (decision 6; the Stage 0 parity spike found that the image cannot reproduce the reference environment bit for bit) |
 
 ## Risks
 
