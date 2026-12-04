@@ -12,7 +12,6 @@ members = [
 dev = [
     { name = "mypy" },
     { name = "pgvector", specifier = ">=0.5.1" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -83,6 +82,12 @@ wheels = [
 name = "ig-common"
 version = "0.1.0"
 source = { editable = "libs/ig_common" }
+dependencies = [
+    { name = "psycopg", extra = ["binary"] },
+]
+
+[package.metadata]
+requires-dist = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" }]
 
 [[package]]
 name = "ig-graph"

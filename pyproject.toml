@@ -5,7 +5,6 @@ members = ["libs/*", "services/*"]
 dev = [
     "mypy",
     "pgvector>=0.5.1",
-    "psycopg[binary]>=3.3.9",
     "pytest",
     "ruff",
 ]
@@ -24,7 +23,7 @@ strict = true
 files = ["libs/ig_common/src", "services/graph/src", "scripts", "tools"]
 
 [tool.pytest.ini_options]
-testpaths = ["libs", "services", "tools"]
+testpaths = ["libs", "services", "tests", "tools"]
 addopts = "--import-mode=importlib -p no:cacheprovider"
 pythonpath = ["tools/parity"]
 
