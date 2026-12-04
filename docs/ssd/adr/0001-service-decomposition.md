@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [01 §2–§3](../01-target-architecture.md#2-evaluation-of-the-initial-decomposition) |
 
@@ -76,5 +76,4 @@ Packaging can still be coarser than the decomposition: on one node, the worker r
 
 ## Status
 
-Proposed. Needs the owner's review of the responsibility table in
-[01 §3](../01-target-architecture.md#3-services-and-responsibility-allocation).
+Accepted by the owner on 2026-12-04.

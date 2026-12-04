@@ -45,7 +45,7 @@ resource attribute in telemetry.
 | `section_id` | bigint | `ingestion` | parent section of a chunk (parent–child chunking) | (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) |
 | `chunk_id` | bigint | `ingestion` | stable for the life of the corpus; never reused | (`document_id`, `document_version`, `chunking_profile`, `ordinal`) |
 | `text_hash` | hex SHA-256 of the chunk text exactly as stored (UTF-8) | `ingestion` | content address of a chunk text; the key of the mention cache | — |
-| `batch_id` / `batch_seq` | UUID / bigint | `ingestion` | `batch_seq` is gapless and strictly increasing per corpus, in sealing order | — |
+| `batch_id` / `batch_seq` | UUID / bigint | `ingestion` | `batch_seq` is gapless and strictly increasing per corpus, in sealing order, starting at 1 | — |
 | `entity_id` | bigint | `entity` | stable; a merged entity keeps its id and carries `redirect_to` | (`corpus_id`, `canonical_key`) |
 | `concept_id` | bigint | `graph` | stable within a growth run; never reused; merges and splits are recorded as redirects | — (minted) |
 | `growth_run` | integer | `graph` | one deterministic growth of the latent layer; exactly one is active per corpus | — |
@@ -232,7 +232,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `entity.extract` | `entity` | `batch` | `extractor` | no | `ingestion.batch.sealed.v1`; a `reextract` campaign | `entity.batch.extracted.v1` |
 | `entity.resolve` | `entity` | `batch` | `resolution` | yes | `entity.batch.extracted.v1`; a `reresolve` campaign | `entity.batch.resolved.v1` |
 | `entity.consolidate` | `entity` | `corpus` | `resolution` | yes (shares the `entity.resolve` key) | timer | `entity.batch.resolved.v1` with `cause = consolidation` |
-| `graph.grow_latent` | `graph` | `batch` | `growth` | yes; a `regrow` replay on a key of its growth run | `ingestion.batch.sealed.v1`; a `regrow` campaign | `graph.latent.grown.v1`; a replay job emits none, except the last (`cause = rebuild`) |
+| `graph.grow_latent` | `graph` | `batch` | `growth` | yes; a `regrow` replay on a key of its campaign | `ingestion.batch.sealed.v1`; a `regrow` campaign | `graph.latent.grown.v1`; a replay job emits none, except the last (`cause = rebuild`) |
 | `graph.build_structural` | `graph` | `batch`, or `corpus` for `cause` `consolidation` or `threshold_sweep` | `structural` | yes, by `through_change_seq` | `entity.batch.resolved.v1`; a `restructure` campaign | `graph.structural.built.v1` |
 | `graph.consolidate_concepts` | `graph` | `corpus` | `growth` | yes (shares the `graph.grow_latent` key) | timer | `graph.latent.grown.v1` with `cause = consolidation` |
 | `graph.publish_epoch` | `graph` | `batch` or `corpus` | `growth` | yes | both graph events for a batch (the latent event alone while no `structural` profile is bound); a graph event with a `cause` other than `batch`; `pipeline.campaign.completed.v1` of a `reextract` or `reresolve` campaign | `graph.epoch.published.v1` |
@@ -411,7 +411,7 @@ Rules:
 | Base path | `/v1/...`; a breaking change creates `/v2` next to it |
 | Media type | `application/json`; streaming responses use `text/event-stream` |
 | Corpus scope | `/v1/corpora/{corpus_id}/...` for every corpus-scoped resource; `{corpus_id}` may be a corpus alias, which the API resolves once at request entry through `pipeline_api.corpora_v1` and replaces by the `corpus_id` for the rest of the request; responses name the `corpus_id`. Exception: the coordinator's jobs are addressed by `job_id` (`/v1/jobs/...`, [09 §3](09-orchestration-messaging-ssd.md#3-interfaces)) |
-| Idempotency | every `POST` that creates a resource or starts work accepts `Idempotency-Key` (≤ 128 characters); the same key with the same body returns the first response; with a different body, `409 conflict` |
+| Idempotency | every `POST` that creates a resource or starts work accepts `Idempotency-Key` (≤ 128 characters); the same key with the same body returns the first response; with a different body, `409 conflict`. Each API keeps these records in its own schema |
 | Pagination | `limit` (bounded per endpoint) and an opaque `cursor`; responses carry `next_cursor` or null |
 | Bounded retrieval | every endpoint that returns graph structure enforces `max_nodes` and `max_edges` and reports `truncated: true` when it cut the result |
 | Correlation | requests carry `traceparent` and MAY carry `X-Correlation-Id`; a missing correlation id is created at the first hop and returned in the response header |
@@ -448,10 +448,10 @@ Consumers MUST ignore fields they do not know. Producers MUST NOT change the mea
 
 | Check | Where |
 |---|---|
-| Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` in non-production environments; contract tests in CI for every producer |
+| Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the payload before it calls `complete_job` or `publish_event`, outside production; contract tests in CI for every producer |
 | Every job input validates against `jobs.schema.json`; a job result validates as the payload of its completion event in `events.schema.json` | contract tests in CI for the owner of the job type |
 | Every `*_api` view exists with the listed columns | a schema contract test run against the migrated database in CI |
-| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml` is committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code) |
+| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml` is committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far; a later stage's operations are listed as not yet implemented until that stage |
 | Names used in the SSDs exist in the catalogues of this document | `node tools/check-contract-names.mjs` (in this folder's parent: [`../tools/check-contract-names.mjs`](../tools/check-contract-names.mjs)) |
 
 ---

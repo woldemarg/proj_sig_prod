@@ -60,8 +60,8 @@ capability can be built any time after Stage 1. M-demo is a path through M1, M2,
 mechanics: the parity profiles are enough for a corpus of that size, and nothing in Stages 6 to 9 depends on Stage 5.
 The map does not wait for Stage 8: node details show passports, and summaries appear once Stage 8 is deployed.
 
-Campaign kinds are delivered with the stage that first needs them: `regrow` with Stage 2 (it is the replay the
-parity check runs); `reresolve` and `restructure` with Stage 3; `rebuild_corpus` and `reextract` with Stage 5, which
+Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
+(Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
 introduces the first new chunking, embedding and extractor profiles; `reanalyse` with Stage 6; `repassport` with
 Stage 7.
 
@@ -78,10 +78,10 @@ Stage 7.
 | **Prerequisites** | the owner's decisions on ADRs [0001](adr/0001-service-decomposition.md), [0002](adr/0002-postgresql-single-system-of-record.md), [0003](adr/0003-orchestration-and-messaging.md), [0011](adr/0011-identifiers-profiles-and-reprocessing.md); a development PostgreSQL with a vector extension |
 | **Required contracts** | [10](infrastructure/10-contracts-and-data-models.md) in full; `contracts/*.schema.json` |
 | **Implementation dependencies** | none |
-| **Expected outputs** | job queue, event log, profile registry, trigger table, operations API; per-service roles and schemas; contract tests in CI; an extension spike report (exact and approximate vector search; built-in full-text search against the BM25 candidates; licences); the parity profiles registered as the default profile set |
+| **Expected outputs** | job queue, event log, profile registry, trigger table, operations API; per-service roles and schemas; contract tests in CI; `ingestion.batches` and `ingestion_api.batches_v1`, which the scheduler's reconcile and the progress view read; an extension spike report (exact and approximate vector search at the reference dimension; built-in full-text search on the reference corpus; behaviour under concurrent writes); the parity profiles registered as the default profile set. The BM25 candidates are compared, and their licences judged, only if the Stage 4 gate asks for an extension (O-3) |
 | **Integration requirements** | a stub worker runs a three-stage toy pipeline through real jobs and events |
 | **Validation** | acceptance criteria 1 to 3 of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) on the stub pipeline (criterion 4 is checked in Stage 1, criterion 5 in Stage 3); the grants test of [11 §10](infrastructure/11-deployment-operations-ssd.md#10-testing-and-acceptance-criteria); the extension spike confirms what ADR 0002 assumes, or ADR 0002 is reopened before Stage 1 |
-| **Main risks** | an extension fails the spike or its licence is not acceptable (O-3); contracts fixed too early. Mitigation: the versioning rules allow additive change. |
+| **Main risks** | the vector extension or the built-in full-text search fails the spike; contracts fixed too early. Mitigation: the versioning rules allow additive change. |
 
 ### Stage 1. Ingestion boundary and the embeddings gateway
 
@@ -94,7 +94,7 @@ Stage 7.
 | **Implementation dependencies** | coordinator core |
 | **Expected outputs** | registration; parsing of plain text and Markdown (parsers for further formats come in Stage 5); the parity chunker; embedding through the gateway; sealing with `position`; the journal import tool; a loader that registers a directory of text files or a list of article titles (the prototype's `fetch`) under one submission; the two search functions as stubs or exact versions |
 | **Integration requirements** | sealed batches visible through `batch_chunks_v1` to a test consumer |
-| **Validation** | [02 §10](services/02-ingestion-ssd.md#10-testing-and-acceptance-criteria): the import yields 3,115 chunks in 8 batches with the documented cumulative counts; re-registration and crash tests leave one set of chunks; criterion 4 of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) |
+| **Validation** | [02 §10](services/02-ingestion-ssd.md#10-testing-and-acceptance-criteria): the import yields 3,115 chunks in 8 batches with the documented cumulative counts; re-registration and crash tests leave one set of chunks; criterion 4 of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria). The loader is an output of the stage, not part of its gate |
 | **Main risks** | parser choice for real document formats (open in [02 §12](services/02-ingestion-ssd.md#12-open-questions-and-decisions)); embedding throughput through HTTP. The embedding model for new corpora (O-2) must be decided before any non-fixture corpus is ingested; whether corpus text may go to a hosted embedding endpoint (L-5) before any non-fixture corpus is embedded. |
 
 ### Stage 2. Latent layer on the production core (parity)
@@ -108,7 +108,7 @@ Stage 7.
 | **Implementation dependencies** | sealed batches with vectors |
 | **Expected outputs** | the engine ported function by function; concepts, memberships, weights and `RELATED_TO` in tables; the growth log; epochs from the latent layer alone until a `structural` profile is bound ([04 §7.5](services/04-graph-ssd.md#75-epoch-publication)) |
 | **Integration requirements** | upload or import → sealed batch → grown batch, driven only by events and jobs |
-| **Validation** | latent parity ([04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria), criterion 1) against a fresh prototype run on the same environment, after every batch; documented baseline 387 concepts, 6,400 memberships, 731 relations |
+| **Validation** | latent parity ([04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria), criterion 1) against a fresh prototype run on the same environment, after every batch; documented baseline 387 concepts, 6,400 memberships, 731 relations; the end-to-end row of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) up to the epoch |
 | **Main risks** | numeric differences between the in-memory and the table-backed state (float precision of stored centroids); a library version change that alters minted concepts. Mitigation: store centroids at the engine's precision; pin the numeric stack to the prototype's for the parity run. |
 
 **M1 ends here.** It is the recommended first milestone ([section 6](#6-recommended-first-milestone)).
@@ -122,9 +122,9 @@ Stage 7.
 | **Prerequisites** | Stage 1 (not Stage 2: the branches are independent); ADR [0004](adr/0004-entity-service-boundary.md); the prototype's mention cache as a fixture; a GPU for the extractor's own tests (the CPU device suffices for small corpora) |
 | **Required contracts** | `entity.*` jobs and events; `entity_api.*`; `graph.build_structural`; the structural part of `graph_api.*` |
 | **Implementation dependencies** | `ingestion_api.lexical_search_v1` if the `lexical` retro-projection mode is used; otherwise `scan` |
-| **Expected outputs** | the mention store with the import of the prototype's cache; the `exact` resolution profile; two-sided name projection; link changes; incidence, degrees, statuses, co-mention; real epochs |
+| **Expected outputs** | the mention store with the import of the prototype's cache; the `exact` resolution profile; two-sided name projection; link changes; incidence, degrees, statuses, co-mention; real epochs; the `regrow`, `reresolve` and `restructure` campaigns |
 | **Integration requirements** | both graph branches complete for a batch and the epoch joins them |
-| **Validation** | [03 §10](services/03-entity-ssd.md#10-testing-and-acceptance-criteria) and [04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria), criteria 2 and 3: 2,396 entities, 522 bridging anchors, 1,681 attachments, 1,198 co-mention edges, 815 bridging name forms; incremental projection equals whole-corpus projection; criterion 5 of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) (a `reresolve` keeps the structural counts) |
+| **Validation** | [03 §10](services/03-entity-ssd.md#10-testing-and-acceptance-criteria) and [04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria), criteria 2 and 3: 2,396 entities, 522 bridging anchors, 1,681 attachments, 1,198 co-mention edges, 815 bridging name forms; incremental projection equals whole-corpus projection; criterion 5 of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) (a `reresolve` keeps the structural counts); criterion 5 of [04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria) (a `regrow` keeps the latent counts) |
 | **Main risks** | the incremental name projection is the least direct port in the system; the equivalence test is its guard. Extractor output can differ from the cached mentions across library versions: parity uses the imported cache, and a separate test reports the difference of a fresh extraction. |
 
 ### Stage 4. Read path v0 and the retrieval gate
@@ -169,7 +169,7 @@ itself is needed only as a regression reference.
 | **Implementation dependencies** | epochs; `epoch_changes_v1`; concept redirects (empty until consolidation is enabled) |
 | **Expected outputs** | supergraph construction; detection with warm start; two levels; lineage; health reports; the first calibrated `analytics` profile, registered with the values the calibration study chose (M-demo may run before it on the demo profile) ([05 §3.1](services/05-analytics-ssd.md#31-analytics-profile)) |
 | **Integration requirements** | epoch → run by policy → run event; a failed run leaves the previous one current |
-| **Validation** | [05 §10](services/05-analytics-ssd.md#10-testing-and-acceptance-criteria); the proposal's Phase 3 gates, quoted: "hierarchy update <10 s per 100K attractors" (measurable only on the scale corpus); "high ID stability between adjacent batches (Jaccard continuation >0.85)", [Proposed] measured between consecutive runs, since communities are recomputed per run |
+| **Validation** | [05 §10](services/05-analytics-ssd.md#10-testing-and-acceptance-criteria); the end-to-end row of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) including the run; the proposal's Phase 3 gates, quoted: "hierarchy update <10 s per 100K attractors" (measurable only on the scale corpus); "high ID stability between adjacent batches (Jaccard continuation >0.85)", [Proposed] measured between consecutive runs, since communities are recomputed per run |
 | **Main risks** | no validated values for the two weights or the resolutions; level sizes are a product decision; the chosen library may lack warm start with a resolution parameter. |
 
 ### Stage 7. Passports and reconciliation
@@ -259,13 +259,13 @@ itself is needed only as a regression reference.
 
 | Needed before | Item | From |
 |---|---|---|
-| Stage 0 | ADRs 0001, 0002 (on review; the extension spike is a Stage 0 exit check), 0003, 0011 | owner |
-| Stage 1 | ADR 0008; before any non-fixture corpus: the embedding model and centring rule (O-2) and whether corpus text may go to a hosted embedding endpoint (L-5) | owner, operator |
-| Stage 2 | ADRs 0005, 0007 | owner |
-| Stage 3 | ADR 0004 | owner |
-| Stage 4 | ADR 0010; a BM25 extension and its licence (O-3), only if the built-in full-text search fails the retrieval gate; identity provider for any shared environment (O-5); document-level access (C-1), decided here so that no read contract is built twice | owner, operator |
+| Stage 0 | ADRs 0001, 0002, 0003, 0011, accepted 2026-12-04 (the extension spike remains a Stage 0 exit check of 0002) | owner |
+| Stage 1 | ADR 0008 (accepted 2026-12-04); before any non-fixture corpus: the embedding model and centring rule (O-2) and whether corpus text may go to a hosted embedding endpoint (L-5) | owner, operator |
+| Stage 2 | ADRs 0005, 0007 (accepted 2026-12-04) | owner |
+| Stage 3 | ADR 0004 (accepted 2026-12-04) | owner |
+| Stage 4 | ADR 0010 (accepted 2026-12-04); a BM25 extension and its licence (O-3), only if the built-in full-text search fails the retrieval gate; identity provider for any shared environment (O-5); document-level access (C-1), decided here so that no read contract is built twice | owner, operator |
 | Stage 5 | a scale corpus (P-1); GPU inventory (P-4) | owner, operator |
-| Stage 6 | ADR 0006; wanted level sizes for the map | owner |
+| Stage 6 | ADR 0006 (accepted 2026-12-04; the library check remains); wanted level sizes for the map | owner |
 | Stage 7 | **ADR 0009** (the meaning of "Model Relationship and Reconciliation") | owner |
 | Stage 8 | chat model; L-5 for chat, if hosted chat providers are considered | owner, operator |
 | Stage 10 | platform (O-4); recovery objectives (P-2) | operator |
@@ -289,7 +289,7 @@ Why this one:
 
 Prerequisites:
 
-1. The owner's decision on ADRs 0001, 0002, 0003, 0005, 0007, 0008 and 0011.
+1. ADRs 0001, 0002, 0003, 0005, 0007, 0008 and 0011, accepted by the owner on 2026-12-04.
 2. The prototype's reference artefacts (the journal of the 40-document corpus and its run report) available as
    fixtures, and a working prototype environment to produce a fresh reference run.
 3. A development PostgreSQL with a vector extension.
@@ -297,6 +297,9 @@ Prerequisites:
    imported vectors).
 
 Not needed for M1: the BM25 decision, a scale corpus, the answer on ADR 0009, any model server for chat.
+
+The implementation plan of M1, with its work packages and gates:
+[`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md).
 
 ---
 

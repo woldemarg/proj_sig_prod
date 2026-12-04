@@ -101,17 +101,18 @@ Only the reverse proxy is reachable from outside. `description-api` and `llm-gat
 
 | Stage of the roadmap | Packaging | Why |
 |---|---|---|
-| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
+| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container, as threads of one process (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
 | Stage 5 onwards | `entity-extractor` on GPU nodes of its own | the extractor is the longest GPU job |
 | Stage 8 onwards | `llm-gateway` and model servers deployed and scaled separately | provider independence |
 | Stage 10 | the production platform chosen by the operator (O-4) | — |
 
 [Proposed] Single-node reference: one container per service, not per deployable. Schemas, roles, contracts and jobs
-are unchanged; splitting a container later is a change of entry point, not of code.
+are unchanged; splitting a container later is a change of entry point, not of code. Inside a container the
+deployables run as threads of one process, selected by an entry-point flag; no process supervisor is used.
 
 | Container | Runs | Notes |
 |---|---|---|
-| `proxy` | reverse proxy; the static web application | in `dev`, a fixed token instead of an identity provider (O-5) |
+| `proxy` | reverse proxy; the static web application | from Stage 4 (section 6); in `dev`, a fixed token instead of an identity provider (O-5) |
 | `postgres` | PostgreSQL with the vector extension | lexical search on the built-in full-text search until O-3 says otherwise; no other extension |
 | `coordinator` | scheduler and operations API | |
 | `llm-gateway` | the gateway | routes to a model server on the node or to an endpoint allowed by L-5 |
@@ -186,9 +187,9 @@ Conventions:
 | Topic | Requirement |
 |---|---|
 | Version and extensions | [Intended] the proposal targets PostgreSQL 16 to 18 with a vector extension and a BM25 extension. The vector extension must offer exact search and an approximate index. The BM25 extension is an open choice with licence implications (O-3 in [01 §16](../01-target-architecture.md#16-open-questions)); until the Stage 4 retrieval gate shows it is needed, lexical search uses the built-in full-text search. The start therefore needs the vector extension only. |
-| Schemas and roles | one schema and one runtime role per service; the role owns its schema and its `*_api` schema, has `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions. A separate migration role per service holds DDL rights. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. |
+| Schemas and roles | per service: one schema, one `*_api` schema, a migration role and a runtime role. The migration role owns both schemas and every object in them and applies the service's migrations. The runtime role has usage on them and the data rights its process needs, `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. |
 | Migrations | each service ships versioned, forward-only migrations for its own schema, applied by its migration role before the new version starts. A change to an `*_api` view follows the compatibility rules of [10 §10](10-contracts-and-data-models.md#10-versioning-and-compatibility). |
-| Partitioning | the tables that grow with the corpus are partitioned by corpus; per-run tables by run. A corpus or a run is dropped as a partition, not deleted row by row. |
+| Partitioning | the tables that grow with the corpus are partitioned by corpus; per-run tables by run. A corpus or a run is dropped as a partition, not deleted row by row. Keys of a partitioned table include its partition key. [Proposed] Until the first operation that drops or replaces a corpus (Stage 5), each table partitioned by corpus has one default partition, created by its migration; per-corpus partitions, and how they are created, arrive with that operation. |
 | Connections | each process has a bounded pool. If a connection pooler is introduced, it must run in transaction mode; the design is compatible with it because every lock it uses is transaction-scoped ([09 §5](09-orchestration-messaging-ssd.md#5-event-log)). |
 | Backup and recovery | continuous archiving with point-in-time recovery. Because jobs, events and data share the cluster, a restore returns every schema to one consistent moment and workers resume from the ledger ([01 §9.4](../01-target-architecture.md#94-alternative-flow-failure-and-recovery)). Recovery objectives are set by the operator (section 11, P-2). |
 | What is costly to lose | in order: source registrations and chunk text; chunk vectors and mentions (GPU time to recompute); summaries (LLM time); identities of communities and lineage. The latent layer, the structural layer, analytics runs, passports and layouts are recomputable from those. |
@@ -211,7 +212,7 @@ would change it).
 
 | Layer | Requirement |
 |---|---|
-| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. |
+| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. Until the proxy is deployed (Stage 4), API ports are published on the loopback interface only and callers send the identity headers themselves; no API has a default identity. |
 | Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. |
 | Document-level access | not designed. Whether it is needed is open (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions)); if it is, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
 | Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |

@@ -154,7 +154,8 @@ document exists in the catalogues of [10](infrastructure/10-contracts-and-data-m
 with the JSON Schema files, and that the machine-readable files parse. (2) An external architecture review of
 documents 01 to 10 (findings R-01 to R-14 below). (3) An independent reading of the full set against the ten
 questions below (findings I-01 to I-33). (4) A second external review of the full set (findings X-01 to X-12). (5) A third external review, of the revised
-set (findings R2-01 to R2-08). (6) A re-review by the second reviewer (findings X2-01 to X2-08). Every
+set (findings R2-01 to R2-08). (6) A re-review by the second reviewer (findings X2-01 to X2-08). (7) Planning the first
+milestone against the set (findings PL-01 to PL-18). Every
 finding was checked against the text before it was accepted; the script was re-run after the fixes.
 
 | Question of the brief | Result |
@@ -236,7 +237,7 @@ yet; the per-run contracts now allow it without a contract change).
 
 | # | Finding | Disposition | Where |
 |---|---|---|---|
-| X-01 | No ADR is accepted | the owner's decision; nothing is marked Accepted here | [ADR index](adr/README.md) |
+| X-01 | No ADR is accepted | closed: the owner accepted ADRs 0001 to 0008, 0010 and 0011 on 2026-12-04; 0009 stays Proposed | [ADR index](adr/README.md) |
 | X-02 | O-2 blocks a non-fixture corpus | the owner's decision; a recommendation stands; M1 does not need it | [01 §16](01-target-architecture.md#16-open-questions) |
 | X-03 | No path to load a small real corpus | a corpus loader tool over the ingestion API, reusing the prototype's fetch | [02 §6.5](services/02-ingestion-ssd.md#65-corpus-loader-tool) |
 | X-04 | Stage 2 epochs had no structural marker | the latent event alone triggers the epoch until a structural profile is bound | [04 §7.5](services/04-graph-ssd.md#75-epoch-publication) |
@@ -269,7 +270,7 @@ rebuilt corpus. Recorded as Open in [09 §8](infrastructure/09-orchestration-mes
 
 | # | Finding | Disposition | Where |
 |---|---|---|---|
-| X2-01 | All ADRs Proposed; Stage 0 cannot start | the owner's decision, as X-01 | [ADR index](adr/README.md) |
+| X2-01 | All ADRs Proposed; Stage 0 cannot start | closed with X-01 | [ADR index](adr/README.md) |
 | X2-02 | O-2 and L-5 block a live corpus | the owner's decision; the reference corpus does not need them | [01 §16](01-target-architecture.md#16-open-questions), [12 §5](12-implementation-roadmap.md#5-decisions-and-inputs-needed-by-stage) |
 | X2-03 | M-demo needs an analytics profile that only the Stage 6 study produces | fixed: a [Proposed] uncalibrated demo profile that sets only values needing no calibration (one weight term, the quality function's default resolution, a lineage threshold in the proposal's range); no gate is measured on it; the calibrated values stay Open | [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile), [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) |
 | X2-04 | Reconcile enqueued extraction for every sealed batch even with no `extractor` profile bound | fixed: a rule fires only with a bound profile of its job's kind; per-batch kinds cannot be bound after the first sealed batch | [09 §6](infrastructure/09-orchestration-messaging-ssd.md#6-scheduling), [01 §8](01-target-architecture.md#8-orchestration-strategy) |
@@ -277,3 +278,29 @@ rebuilt corpus. Recorded as Open in [09 §8](infrastructure/09-orchestration-mes
 | X2-06 | Stage 9 required Stage 8 although the map works with passports alone | fixed: Stage 8 optional for Stage 9 and for M-demo | [12 Stage 9](12-implementation-roadmap.md#stage-9-the-mind-map) |
 | X2-07 | 05 A-6 disagreed with the run policy default | fixed | [05 §12](services/05-analytics-ssd.md#12-open-questions-and-decisions) |
 | X2-08 | 04 §7.5 step 1 did not state the Stage 2 exception | fixed | [04 §7.5](services/04-graph-ssd.md#75-epoch-publication) |
+
+**Planning the first milestone (PL-01 to PL-18).** Found while planning M1
+([`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md)) and fixed before its code. None changes an ADR's
+decision; PL-14 corrected the wording of ADR 0002's consequences before its acceptance. PL-01, PL-05 and the campaign
+part of PL-12 are implemented with Stage 3.
+
+| # | Finding | Disposition | Where |
+|---|---|---|---|
+| PL-01 | The coordinator was to create a regrow's shadow run, a row of `graph`'s schema it cannot write; the job input named the run | the first replay job creates the run; `growth_runs.campaign_id`; the ordering and idempotency keys carry the campaign; `growth_run` left the job input. Implemented with Stage 3 | [04 §5](services/04-graph-ssd.md#5-data-model-and-persistence), [04 §6](services/04-graph-ssd.md#6-interfaces-and-contracts), [04 §7.7](services/04-graph-ssd.md#77-regrowing), [09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), [10 §5.1](infrastructure/10-contracts-and-data-models.md#51-job-type-catalogue), [`jobs.schema.json`](contracts/jobs.schema.json) |
+| PL-02 | The Stage 0 scheduler and progress view read `ingestion_api.batches_v1`, which only Stage 1 created | Stage 0 creates `ingestion.batches` and the view | [12 Stage 0](12-implementation-roadmap.md#stage-0-foundations-and-decisions) |
+| PL-03 | The runtime role owned its schema, so a running process held DDL rights | the migration role owns schemas and objects; the runtime role holds data rights | [11 §5.1](infrastructure/11-deployment-operations-ssd.md#51-postgresql) |
+| PL-04 | Keys of tables partitioned by corpus lacked the partition key; `chunk_vectors` had no `corpus_id`; a concept had no engine row number | keys include `corpus_id`; `concepts.run_ordinal`; one default partition per table until Stage 5 | [02 §5](services/02-ingestion-ssd.md#5-data-model-and-persistence), [04 §5](services/04-graph-ssd.md#5-data-model-and-persistence), [11 §5.1](infrastructure/11-deployment-operations-ssd.md#51-postgresql) |
+| PL-05 | 04 resumed paused jobs at the regrow switch, 09 at campaign completion | at campaign completion | [04 §7.7](services/04-graph-ssd.md#77-regrowing), [09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns) |
+| PL-06 | Payload validation was placed in a database function that cannot read the schema files | `publish_event` checks the envelope; the worker library validates payloads outside production | [09 §5](infrastructure/09-orchestration-messaging-ssd.md#5-event-log), [10 §11](infrastructure/10-contracts-and-data-models.md#11-validation) |
+| PL-07 | The progress summary and the lag metric needed other services' tables | both come from event payloads | [09 §3](infrastructure/09-orchestration-messaging-ssd.md#3-interfaces), [09 §10](infrastructure/09-orchestration-messaging-ssd.md#10-deployment-and-configuration) |
+| PL-08 | The OpenAPI diff would fail on operations of later stages | it covers implemented operations; later ones are listed as not yet implemented | [10 §11](infrastructure/10-contracts-and-data-models.md#11-validation) |
+| PL-09 | 04 held one write transaction across a compute of about 100 s | compute outside; apply in one transaction that locks the run row and re-checks the marker and `state_version` | [04 §7.2](services/04-graph-ssd.md#72-latent-growth), [09 §4](infrastructure/09-orchestration-messaging-ssd.md#4-job-lifecycle) |
+| PL-10 | The first `batch_seq` was undefined | starts at 1 | [10 §2](infrastructure/10-contracts-and-data-models.md#2-core-identifiers) |
+| PL-11 | No home for `Idempotency-Key` records | each API, in its own schema | [10 §9](infrastructure/10-contracts-and-data-models.md#9-http-api-conventions) |
+| PL-12 | Per-type job settings, the paused types of a campaign and the producing job of an event had no columns | `job_type_config`, `campaigns.paused_job_types`, internal `job_id` and `campaign_id` on events | [09 §9](infrastructure/09-orchestration-messaging-ssd.md#9-data-model), [09 §10](infrastructure/09-orchestration-messaging-ssd.md#10-deployment-and-configuration) |
+| PL-13 | `regrow` was due in Stage 2, whose parity needs no campaign | delivered with Stage 3 and the other in-place campaigns; criterion 5 of 04 §10 is validated there | [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance), [12 Stage 3](12-implementation-roadmap.md#stage-3-entities-the-structural-layer-and-the-name-layer-parity) |
+| PL-14 | The Stage 0 spike compared BM25 candidates whose licence decision waits for the Stage 4 gate | the spike covers the vector extension, built-in full-text search and concurrent writes; the candidates are compared only if the Stage 4 gate asks | [12 Stage 0](12-implementation-roadmap.md#stage-0-foundations-and-decisions), [ADR 0002](adr/0002-postgresql-single-system-of-record.md) |
+| PL-15 | The in-memory centroid cache was required from the first batch | none until Stage 5; the run state is loaded for every job | [04 §7.2](services/04-graph-ssd.md#72-latent-growth) |
+| PL-16 | The end-to-end test required an analytics run, which exists only from Stage 6 | to an epoch from Stage 2; to an epoch and a run from Stage 6 | [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria), [12 Stage 0](12-implementation-roadmap.md#stage-0-foundations-and-decisions) |
+| PL-17 | Without the proxy (Stage 4) no stage before it had an identity path; two processes per container implied a supervisor | loopback ports and caller-sent identity headers until Stage 4, no default identity; deployables run as threads of one process | [11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging), [11 §6](infrastructure/11-deployment-operations-ssd.md#6-security) |
+| PL-18 | The corpus loader sat on the Stage 1 gate path that does not measure it | an output of the stage, outside its gate | [12 Stage 1](12-implementation-roadmap.md#stage-1-ingestion-boundary-and-the-embeddings-gateway) |

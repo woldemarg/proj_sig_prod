@@ -145,8 +145,8 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `documents` | `document_id`; unique (`corpus_id`, `external_id`) | `title`, `source_uri`, `media_type`, `metadata` (jsonb), `current_version`, `state`, `duplicate_of`, `submission_id`, `registered_at` |
 | `document_versions` | (`document_id`, `document_version`) | `content_hash`, `byte_size`, `state`, `stage`, `error` (jsonb), `chunking_profile`, `embedding_profile`, `registered_seq`, `ready_at`, `sealed_batch_seq`, `retired_batch_seq` |
 | `sections` | `section_id`; unique (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) | `heading_path` (text[]), `text`, `token_count`, `char_start`, `char_end` |
-| `chunks` | `chunk_id`; unique (`document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
-| `chunk_vectors` | (`chunk_id`, `embedding_profile`) | `vector` |
+| `chunks` | (`corpus_id`, `chunk_id`); unique (`corpus_id`, `document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
+| `chunk_vectors` | (`corpus_id`, `chunk_id`, `embedding_profile`) | `vector` |
 | `batches` | `batch_id`; unique (`corpus_id`, `batch_seq`) | `state` (`open`, `sealed`), `sealed_at`, `chunks_added`, `chunks_retired`, `documents` |
 | `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
 | `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at` |
@@ -154,6 +154,9 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to current chunks
 (`retired_batch_seq IS NULL`) of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`).
+
+`chunks` and `chunk_vectors` grow with the corpus and are list-partitioned by `corpus_id`, so their keys include it;
+until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
 
 **Identifiers.** `chunk_id` and `section_id` come from sequences; the unique natural keys make their creation
 idempotent ([10 §2](../infrastructure/10-contracts-and-data-models.md#2-core-identifiers)).
