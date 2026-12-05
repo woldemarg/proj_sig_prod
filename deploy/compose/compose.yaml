@@ -26,7 +26,9 @@ services:
       IG_MIGRATIONS: /migrations
     volumes:
       - ../postgres/migrations:/migrations:ro
-    read_only: true
+    read_only: true  # with the next two lines, the hardening of 11 §2.1
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -53,6 +55,9 @@ services:
     ports:
       - "127.0.0.1:${IG_COORDINATOR_PORT:-8080}:8080"
     read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready')"]
       interval: 2s
