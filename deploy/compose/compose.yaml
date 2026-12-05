@@ -66,5 +66,42 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
+  embedding-stub:  # deterministic unit vectors for dev and ci (11 §3); a model server takes its place elsewhere
+    build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }
+    command: ["python", "-m", "ig_llm_gateway.stub"]
+    environment:
+      IG_STUB_HTTP_HOST: 0.0.0.0
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  llm-gateway:  # internal: its callers reach it on the Compose network, so no port is published (11 §6)
+    build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }
+    command: ["python", "-m", "ig_llm_gateway"]
+    environment:
+      IG_GATEWAY_CONFIG: /config/gateway.json
+      IG_GATEWAY_HTTP_HOST: 0.0.0.0
+      IG_EMBEDDING_STUB_KEY: stub
+      IG_GATEWAY_TOKEN_INGESTION: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
+      IG_GATEWAY_TOKEN_NAVIGATION: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
+    volumes:
+      - ./gateway.json:/config/gateway.json:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:  # ready once every route passed its start-up probe (08 §7)
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      embedding-stub: { condition: service_healthy }
+
 volumes:
   pgdata:

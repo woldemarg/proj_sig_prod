@@ -119,6 +119,11 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 `query_prefix` and `passage_prefix` exist because several embedding models expect different instructions for
 questions and for passages. Keeping them in the route means `ingestion` and `navigation` cannot disagree.
 
+The routes file is JSON with three keys: `backends` (a name, then `type`, `base_url` and `key_variable`, the
+environment variable that holds the provider key), `callers` (a service id, then the environment variable that holds
+its service token) and `routes` (a route key, then the fields above). A route names a backend of the file, and every
+variable the file names is set, or the gateway does not start.
+
 ---
 
 ## 4. Non-functional requirements
@@ -253,8 +258,8 @@ Several corpora with different embedding models need several embedding routes; t
 |---|---|
 | Runtime | CPU container, read-only file system, no capabilities, non-root |
 | Replicas | one or more, stateless |
-| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES`, `IG_GATEWAY_LOG_LEVEL` |
-| Secrets | provider keys in the environment variables the routes file names; the table of service tokens |
+| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL` |
+| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names |
 | Network | inbound from the four callers only; outbound to the configured model endpoints only |
 | External dependencies | the model endpoints |
 | Health | `/health` (liveness), `/ready` (start-up validation passed) |

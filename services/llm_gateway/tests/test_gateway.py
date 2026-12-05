@@ -1,0 +1,416 @@
+"""The LLM gateway's embeddings (08 §10: unit, security and integration rows for embeddings; acceptance criteria 1, 2,
+3, 5 and 6), against a provider played by `httpx.MockTransport`."""
+
+import asyncio
+import concurrent.futures
+import contextlib
+import inspect
+import json
+import logging
+import math
+import threading
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+import pydantic
+import pytest
+from fastapi.testclient import TestClient
+from ig_llm_gateway import api, stub
+
+ENVIRON = {"IG_TOKEN_INGESTION": "t-ingestion", "IG_TOKEN_NAVIGATION": "t-navigation", "IG_KEY_UPSTREAM": "k"}
+AS_INGESTION = {"Authorization": "Bearer t-ingestion", "X-Caller": "ingestion"}
+REQUEST = {"model": "emb", "input": ["a", "b"], "input_type": "query"}
+
+
+def config(**route: Any) -> dict[str, Any]:
+    """A routes file (08 §3.1): route `emb` on backend `upstream`, for `ingestion`; `route` overrides its fields."""
+    return {
+        "backends": {
+            "upstream": {"type": "openai", "base_url": "http://upstream/v1", "key_variable": "IG_KEY_UPSTREAM"}
+        },
+        "callers": {"ingestion": "IG_TOKEN_INGESTION", "navigation": "IG_TOKEN_NAVIGATION"},
+        "routes": {
+            "emb": {
+                "capability": "embeddings",
+                "backend": "upstream",
+                "model": "m",
+                "timeouts": {"connect": 1, "read": 1, "write": 1, "pool": 1},
+                "max_concurrency": 2,
+                "dimensions": 3,
+                "normalize": True,
+                "query_prefix": "q: ",
+                "passage_prefix": "p: ",
+                "max_batch": 4,
+                "callers": ["ingestion"],
+            }
+            | route
+        },
+    }
+
+
+def answer(request: httpx.Request) -> httpx.Response:
+    """A provider's answer: input i gets 1 at position i and 2 elsewhere, listed in reverse order."""
+    texts = json.loads(request.content)["input"]
+    data = [{"index": i, "embedding": [1.0 if j == i else 2.0 for j in range(3)]} for i in range(len(texts))]
+    return httpx.Response(
+        200, json={"data": data[::-1], "model": "m-1", "usage": {"prompt_tokens": 7, "total_tokens": 7}}
+    )
+
+
+def answering(**fields: Any) -> Callable[[httpx.Request], httpx.Response]:
+    """`answer`, with these fields of its body replaced."""
+    return lambda request: httpx.Response(200, json=answer(request).json() | fields)
+
+
+@contextlib.contextmanager
+def gateway(
+    respond: Callable[[httpx.Request], Any] = answer, **route: Any
+) -> Iterator[tuple[TestClient, list[httpx.Request]]]:
+    """The gateway started on `config(**route)`, its provider answering with `respond`; the requests the provider
+    received after the start-up probe."""
+    calls: list[httpx.Request] = []
+
+    async def provider(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        result = respond(request)
+        return await result if inspect.isawaitable(result) else result
+
+    app = api.create(api.Config.model_validate(config(**route)), ENVIRON, 4096, httpx.MockTransport(provider))
+    with TestClient(app) as client:
+        calls.clear()
+        yield client, calls
+
+
+def error(response: httpx.Response) -> tuple[int, str, bool]:
+    body = response.json()["error"]
+    return response.status_code, body["code"], body["retryable"]
+
+
+def test_an_embedding_request_gets_unit_vectors_in_input_order_from_one_prefixed_upstream_request(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.INFO)
+    trace = {
+        "X-Correlation-Id": "0b7f5b8e-3c1a-4c55-9c39-4a1fd1a5e1a2",
+        "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    }
+    with gateway() as (client, calls):
+        response = client.post("/v1/embeddings", headers=AS_INGESTION | trace, json=REQUEST)
+    assert response.status_code == 200
+    assert [json.loads(call.content) for call in calls] == [{"model": "m", "input": ["q: a", "q: b"]}]
+    assert calls[0].headers["Authorization"] == "Bearer k"
+    assert {name: calls[0].headers[name] for name in trace} == trace  # propagated upstream (GW-12)
+    [line] = [record for record in caplog.records if record.getMessage().startswith("embeddings ")]
+    assert "provider=upstream model=m outcome=ok" in line.getMessage()
+    assert (line.correlation_id, line.trace_id) == (trace["X-Correlation-Id"], "4bf92f3577b34da6a3ce929d0e0e4736")
+    body = response.json()
+    assert [item["index"] for item in body["data"]] == [0, 1]
+    assert body["data"][0]["embedding"] == pytest.approx([1 / 3, 2 / 3, 2 / 3])
+    assert body["data"][1]["embedding"] == pytest.approx([2 / 3, 1 / 3, 2 / 3])
+    usage = {"prompt_tokens": 7, "total_tokens": 7}
+    assert {k: body[k] for k in ("object", "model", "route", "provider", "dimensions", "usage")} == {
+        "object": "list",
+        "model": "m-1",
+        "route": "emb",
+        "provider": "upstream",
+        "dimensions": 3,
+        "usage": usage,
+    }
+
+
+def test_a_passage_gets_the_passage_prefix_and_a_route_without_normalisation_keeps_the_providers_vector() -> None:
+    with gateway(answering(model=None), normalize=False) as (client, calls):
+        request = {"model": "emb", "input": "a", "input_type": "passage"}
+        response = client.post("/v1/embeddings", headers=AS_INGESTION, json=request)
+    assert json.loads(calls[0].content)["input"] == ["p: a"]
+    assert response.json()["data"] == [{"index": 0, "embedding": [1.0, 2.0, 2.0]}]
+    assert response.json()["model"] == "m"  # a provider that names no model: the route's
+    assert calls[0].headers["X-Correlation-Id"] == response.headers["X-Correlation-Id"]  # the one created here
+
+
+def test_an_unknown_route_is_not_found_and_never_reaches_a_provider() -> None:  # acceptance criterion 1
+    with gateway() as (client, calls):
+        response = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"model": "other"})
+    assert (error(response), calls) == ((404, "not_found", False), [])
+
+
+@pytest.mark.parametrize(("given", "sent"), [("7", "7"), ("soon", "1")])
+def test_a_provider_429_reaches_the_caller_as_429_with_retry_after(given: str, sent: str) -> None:  # criterion 2
+    with gateway(lambda request: httpx.Response(429, headers={"Retry-After": given})) as (client, calls):
+        response = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST)
+    assert (error(response), response.headers["Retry-After"], len(calls)) == ((429, "rate_limited", True), sent, 1)
+
+
+def test_an_embedding_route_with_a_wrong_dimensions_value_keeps_the_gateway_not_ready() -> None:  # criterion 3
+    with gateway(dimensions=4) as (client, _):  # the provider's vectors have 3
+        assert client.get("/ready").status_code == 503
+    with gateway() as (client, _):
+        assert client.get("/ready").status_code == 200
+
+
+def test_the_token_usage_of_each_request_is_in_its_response_and_in_the_metrics() -> None:  # acceptance criterion 5
+    with gateway() as (client, _):
+        for _ in range(2):
+            assert (
+                client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST).json()["usage"]["total_tokens"] == 7
+            )
+        client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"model": "other"})
+        metrics = client.get("/metrics").text.splitlines()
+    assert 'ig_gateway_tokens_total{route="emb",caller="ingestion"} 14' in metrics
+    assert 'ig_gateway_requests_total{route="_unknown",caller="ingestion",outcome="not_found"} 1' in metrics
+    assert 'ig_gateway_requests_total{route="emb",caller="ingestion",outcome="ok"} 2' in metrics
+    assert 'ig_gateway_in_flight{route="emb"} 0' in metrics
+
+
+def fails(status: int, **headers: str) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda request: httpx.Response(status, headers=headers, json={"error": {"message": "no"}})
+
+
+def raises(error: type[httpx.RequestError]) -> Callable[[httpx.Request], httpx.Response]:
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise error("no", request=request)
+
+    return respond
+
+
+def not_finite(request: httpx.Request) -> httpx.Response:
+    data = [{"index": i, "embedding": [math.nan, 1.0, 1.0]} for i in range(2)]
+    return httpx.Response(200, content=json.dumps({"data": data}).encode())  # json.dumps writes NaN
+
+
+def too_large(request: httpx.Request) -> httpx.Response:
+    data = b",".join(b'{"index": %d, "embedding": [1%s, 1, 1]}' % (i, b"0" * 400) for i in range(2))
+    return httpx.Response(200, content=b'{"data": [' + data + b"]}")  # an integer no float holds
+
+
+def defect(request: httpx.Request) -> httpx.Response:
+    """A failure that is no provider's: an error of the gateway itself after its probe."""
+    if json.loads(request.content)["input"] == [api.PROBE]:
+        return answer(request)
+    raise RuntimeError("a defect")
+
+
+@pytest.mark.parametrize(
+    ("respond", "expected"),
+    [
+        (fails(500), (502, "upstream_error", True)),
+        (raises(httpx.ConnectError), (502, "upstream_error", True)),
+        (fails(401), (502, "upstream_error", False)),  # the provider refused the gateway's key
+        (fails(403), (502, "upstream_error", False)),
+        (fails(302), (502, "upstream_error", True)),  # a redirect is not followed
+        (raises(httpx.DecodingError), (502, "upstream_error", True)),
+        (fails(400), (400, "invalid_request", False)),
+        (fails(408), (504, "upstream_timeout", True)),
+        (raises(httpx.ReadTimeout), (504, "upstream_timeout", True)),
+        (lambda request: httpx.Response(200, json={"data": []}), (502, "upstream_error", True)),  # no vectors
+        (lambda request: httpx.Response(200, content=b"<html>"), (502, "upstream_error", True)),
+        (answering(data=[{"index": i, "embedding": [0.0] * 3} for i in range(2)]), (502, "upstream_error", False)),
+        (answering(usage=[7]), (502, "upstream_error", True)),
+        (not_finite, (502, "upstream_error", True)),
+        (too_large, (502, "upstream_error", True)),
+        (defect, (500, "internal_error", True)),
+    ],
+)
+def test_a_provider_failure_maps_to_its_error_after_exactly_one_attempt(
+    respond: Callable[[httpx.Request], httpx.Response], expected: tuple[int, str, bool]
+) -> None:  # 08 §6 error mapping; acceptance criterion 6
+    with gateway(respond) as (client, calls):
+        response = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST)
+        metrics = client.get("/metrics").text.splitlines()
+    assert (error(response), len(calls)) == (expected, 1)
+    assert 'ig_gateway_in_flight{route="emb"} 0' in metrics
+    assert f'ig_gateway_requests_total{{route="emb",caller="ingestion",outcome="{expected[1]}"}} 1' in metrics
+    if expected[1] == "invalid_request":
+        assert response.json()["error"]["details"] == {"status": 400}
+
+
+def test_a_caller_needs_its_own_token_and_reaches_only_its_routes() -> None:  # 08 §10 security row
+    request = {"json": REQUEST}
+    with gateway() as (client, calls):
+        assert error(client.post("/v1/embeddings", headers={"X-Caller": "ingestion"}, **request))[:2] == (
+            401,
+            "unauthenticated",
+        )
+        wrong = {"Authorization": "Bearer t-navigation", "X-Caller": "ingestion"}  # another service's token
+        assert error(client.post("/v1/embeddings", headers=wrong, **request))[:2] == (401, "unauthenticated")
+        navigation = {"Authorization": "Bearer t-navigation", "X-Caller": "navigation"}
+        assert error(client.post("/v1/embeddings", headers=navigation, **request))[:2] == (403, "forbidden")
+        assert (
+            client.post("/v1/embeddings", headers={"Authorization": "Bearer t-ingestion"}, **request).status_code == 400
+        )
+        unconfigured = {"Authorization": "Bearer t-ingestion", "X-Caller": "description"}  # a caller with no token
+        assert error(client.post("/v1/embeddings", headers=unconfigured, **request))[:2] == (401, "unauthenticated")
+        latin = {"Authorization": b"Bearer t-ingesti\xe9n", "X-Caller": b"ingestion"}  # not ASCII
+        assert error(client.post("/v1/embeddings", headers=latin, **request))[:2] == (401, "unauthenticated")
+        assert error(client.get("/v1/routes", headers=wrong))[:2] == (401, "unauthenticated")
+    assert calls == []
+
+
+def test_a_token_that_is_not_ascii_matches_the_bytes_the_caller_sent() -> None:
+    config_ = api.Config.model_validate(config())
+    app = api.create(config_, ENVIRON | {"IG_TOKEN_INGESTION": "t-ingesti\u00f6n"}, 4096, httpx.MockTransport(answer))
+    with TestClient(app) as client:
+        headers = {"Authorization": "Bearer t-ingesti\u00f6n".encode(), "X-Caller": b"ingestion"}  # UTF-8
+        assert client.post("/v1/embeddings", headers=headers, json=REQUEST).status_code == 200
+
+
+def test_a_batch_or_a_body_above_its_limit_is_refused_before_any_provider() -> None:
+    with gateway(lambda request: httpx.Response(200, json={"data": []})) as (client, calls):
+        batch = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"input": ["a"] * 5})
+        body = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"input": ["a" * 5000]})
+        full = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"input": ["a"] * 4})
+    assert (error(batch), error(body)) == ((413, "payload_too_large", False),) * 2
+    assert len(calls) == 1 and len(json.loads(calls[0].content)["input"]) == 4  # a full batch is one request
+    assert error(full)[0] == 502  # this provider answers no vectors
+
+
+@pytest.mark.parametrize(
+    "change", [{"input": []}, {"input": [""]}, {"input_type": "other"}, {"model": "Emb"}, {"dimensions": 3}]
+)
+def test_a_malformed_request_is_invalid(change: dict[str, Any]) -> None:
+    with gateway() as (client, calls):
+        response = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | change)
+    assert (error(response), calls) == ((400, "invalid_request", False), [])
+
+
+def test_a_caller_that_disconnects_cancels_its_upstream_request() -> None:  # rule 5 of 08 §7
+    async def scenario() -> tuple[bool, list[str]]:
+        reached, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def provider(request: httpx.Request) -> httpx.Response:
+            reached.set()
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return answer(request)
+
+        app = api.create(api.Config.model_validate(config()), ENVIRON, 4096, httpx.MockTransport(provider))
+        body = json.dumps(REQUEST).encode()
+        incoming = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive() -> dict[str, Any]:
+            if incoming:
+                return incoming.pop()
+            await reached.wait()  # the caller leaves while the provider works
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            pass
+
+        headers = AS_INGESTION | {"Content-Type": "application/json", "Content-Length": str(len(body))}
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/v1/embeddings",
+            "raw_path": b"/v1/embeddings",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(name.lower().encode(), value.encode()) for name, value in headers.items()],
+            "client": ("caller", 1),
+            "server": ("gateway", 80),
+        }
+        await asyncio.wait_for(app(scope, receive, send), 10)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gateway") as client:
+            metrics = (await client.get("/metrics")).text.splitlines()
+        return cancelled.is_set(), metrics
+
+    cancelled, metrics = asyncio.run(scenario())
+    assert cancelled
+    assert 'ig_gateway_requests_total{route="emb",caller="ingestion",outcome="cancelled"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="emb"} 0' in metrics
+
+
+def test_a_route_at_its_concurrency_limit_answers_429_without_reaching_a_provider() -> None:
+    release = threading.Event()
+    release.set()  # for the start-up probe
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.to_thread(release.wait, 10)  # bounded, so a request that should be refused cannot hang the test
+        return answer(request)
+
+    with gateway(slow, max_concurrency=1) as (client, calls), concurrent.futures.ThreadPoolExecutor(1) as pool:
+        release.clear()
+        first = pool.submit(client.post, "/v1/embeddings", headers=AS_INGESTION, json=REQUEST)
+        while not calls and not first.done():  # the first request is with the provider
+            time.sleep(0.01)
+        second = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST)
+        release.set()
+        assert first.result(timeout=30).status_code == 200
+    assert (error(second), second.headers["Retry-After"], len(calls)) == ((429, "rate_limited", True), "1", 1)
+
+
+def test_the_routes_a_caller_may_use_say_what_they_resolve_to() -> None:  # GW-4, for the profile check (08 §8)
+    with gateway() as (client, _):
+        mine = client.get("/v1/routes", headers=AS_INGESTION).json()
+        others = client.get("/v1/routes", headers={"Authorization": "Bearer t-navigation", "X-Caller": "navigation"})
+    assert mine == {
+        "routes": [
+            {
+                "route": "emb",
+                "capability": "embeddings",
+                "provider": "upstream",
+                "model": "m",
+                "dimensions": 3,
+                "normalize": True,
+                "query_prefix": "q: ",
+                "passage_prefix": "p: ",
+                "max_batch": 4,
+            }
+        ]
+    }
+    assert others.json() == {"routes": []}
+
+
+def test_no_text_and_no_vector_reaches_the_log(caplog: pytest.LogCaptureFixture) -> None:  # 08 §10 security row
+    caplog.set_level(logging.DEBUG)
+    with gateway() as (client, _):
+        client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"input": ["confidential-text"]})
+        client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST | {"input": ["x"] * 5})  # refused
+    logged = " ".join(record.getMessage() for record in caplog.records)
+    assert "embeddings" in logged and "confidential-text" not in logged and "0.333" not in logged
+
+
+@pytest.mark.parametrize(
+    ("route", "refusal"),
+    [
+        ({"backend": "nope"}, "unknown backend nope"),
+        ({"callers": ["ingestion", "description"]}, "callers without a token variable: description"),
+        ({"timeouts": {"connect": 0, "read": 1, "write": 1, "pool": 1}}, "greater than 0"),
+    ],
+)
+def test_a_routes_file_that_names_what_it_lacks_is_refused(route: dict[str, Any], refusal: str) -> None:
+    with pytest.raises(pydantic.ValidationError, match=refusal):
+        api.Config.model_validate(config(**route))
+
+
+@pytest.mark.parametrize(
+    ("environ", "refusal"),
+    [
+        ({k: v for k, v in ENVIRON.items() if k != "IG_KEY_UPSTREAM"}, "IG_KEY_UPSTREAM is not set"),
+        (ENVIRON | {"IG_TOKEN_NAVIGATION": " "}, "IG_TOKEN_NAVIGATION is not set"),
+        (ENVIRON | {"IG_TOKEN_NAVIGATION": "t-ingestion"}, "two callers have the same service token"),
+    ],
+)
+def test_an_unset_variable_or_a_shared_token_is_refused_at_start(environ: dict[str, str], refusal: str) -> None:
+    with pytest.raises(SystemExit, match=refusal) as refused:
+        api.create(api.Config.model_validate(config()), environ, 4096)
+    assert not {"k", "t-ingestion"} & set(str(refused.value).split())  # the variable, never a value
+
+
+def test_the_stub_model_server_gives_deterministic_unit_vectors_through_the_gateway() -> None:
+    model_server = httpx.ASGITransport(app=stub.create(3))
+    app = api.create(api.Config.model_validate(config()), ENVIRON, 4096, model_server)
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 200  # the probe passed
+        first, again = (client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST).json() for _ in range(2))
+    assert first["data"] == again["data"]
+    vectors = [item["embedding"] for item in first["data"]]
+    assert vectors[0] != vectors[1] and all(math.isclose(math.hypot(*v), 1) for v in vectors)
+    assert stub.vector("q: a", 3) == pytest.approx(vectors[0])  # the route's prefix reached the model

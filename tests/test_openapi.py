@@ -1,18 +1,37 @@
-"""The coordinator's OpenAPI document, generated from its code, equals the committed contract (10 §11).
+"""Each API's OpenAPI document, generated from its code, equals its committed contract (10 §11).
 
 The comparison is per operation: parameters, security, request body and responses, with every schema reduced to what
 a client relies on: types, properties, required fields, constraints, formats, defaults, and whether a required value
 may be null. An optional value that is absent and one that is null say the same, so nullability is compared only
-where a value is required. Operations the contract marks `x-implemented-in` are not compared until their stage.
+where a value is required. A value of several types is compared as the set of their shapes. Operations the contract
+marks `x-implemented-in` are not compared until their stage.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
+from fastapi import FastAPI
 from ig_coordinator import api
+from ig_llm_gateway import api as gateway
 
-CONTRACT = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts" / "coordinator.openapi.yaml"
+CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
+LATER = {
+    "coordinator": [
+        ("Stage 3", "get /v1/corpora/{corpus_id}/campaigns/{campaign_id}"),
+        ("Stage 3", "post /v1/corpora/{corpus_id}/campaigns"),
+        ("Stage 5", "put /v1/aliases/{alias}"),
+        ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
+        ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),
+    ],
+    "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
+}
+APIS: dict[str, Callable[[], FastAPI]] = {
+    "coordinator": lambda: api.create("postgresql://unused"),
+    "llm-gateway": lambda: gateway.create(gateway.Config(backends={}, callers={}, routes={}), {}, 4096),
+}
 METHODS = {"get", "put", "post", "patch", "delete"}
 KEYWORDS = ("pattern", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "default")
 
@@ -36,8 +55,11 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             required = sorted(name for part in parts for name in part["required"])
             return {"type": "object", "nullable": False, "properties": properties, "required": required}
         if options := schema.get("anyOf", schema.get("oneOf")):
-            [option] = [o for o in options if resolve(o).get("type") != "null"]
-            return shape(option) | {"nullable": len(options) > 1} | constraints
+            kept = [o for o in options if resolve(o).get("type") != "null"]
+            nullable = {"nullable": len(kept) < len(options)}
+            if len(kept) > 1:
+                return {"one_of": sorted(repr(shape(o)) for o in kept)} | nullable | constraints
+            return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind
         if isinstance(kind, list):
@@ -68,17 +90,22 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
                     (p["name"].lower(), p["in"], p.get("required", False), repr(optional(shape(p["schema"]))))
                     for p in parameters
                 ),
-                "security": op.get("security"),
+                "security": op.get("security", doc.get("security")) or None,
                 "body": content(op["requestBody"]) if "requestBody" in op else None,
                 "responses": {code: content(r) for code, r in op["responses"].items()},
             }
-    schemes = {k: (v["type"], v["in"], v["name"]) for k, v in doc["components"].get("securitySchemes", {}).items()}
+    schemes = {
+        k: tuple(v.get(field) for field in ("type", "in", "name", "scheme"))
+        for k, v in doc["components"].get("securitySchemes", {}).items()
+    }
     return {"operations": operations, "security_schemes": schemes}
 
 
-def test_the_generated_openapi_equals_the_committed_contract_for_the_implemented_operations() -> None:
-    committed = surface(yaml.safe_load(CONTRACT.read_text(encoding="utf-8")), implemented_only=True)
-    document = api.create("postgresql://unused").openapi()
+@pytest.mark.parametrize("service", APIS)
+def test_the_generated_openapi_equals_the_committed_contract_for_the_implemented_operations(service: str) -> None:
+    contract = CONTRACTS / f"{service}.openapi.yaml"
+    committed = surface(yaml.safe_load(contract.read_text(encoding="utf-8")), implemented_only=True)
+    document = APIS[service]().openapi()
     generated = surface(document, implemented_only=False)
     assert not {"HTTPValidationError", "ValidationError"} & set(document["components"]["schemas"])  # no 422 left
     assert generated["security_schemes"] == committed["security_schemes"]
@@ -87,18 +114,13 @@ def test_the_generated_openapi_equals_the_committed_contract_for_the_implemented
         assert generated["operations"][operation] == expected, operation
 
 
-def test_the_contract_marks_only_the_operations_of_later_stages() -> None:
-    doc = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("service", APIS)
+def test_the_contract_marks_only_the_operations_of_later_stages(service: str) -> None:
+    doc = yaml.safe_load((CONTRACTS / f"{service}.openapi.yaml").read_text(encoding="utf-8"))
     later = sorted(
         (op["x-implemented-in"], f"{method} {path}")
         for path, item in doc["paths"].items()
         for method, op in item.items()
         if method in METHODS and "x-implemented-in" in op
     )
-    assert later == [
-        ("Stage 3", "get /v1/corpora/{corpus_id}/campaigns/{campaign_id}"),
-        ("Stage 3", "post /v1/corpora/{corpus_id}/campaigns"),
-        ("Stage 5", "put /v1/aliases/{alias}"),
-        ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
-        ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),
-    ]
+    assert later == LATER[service]

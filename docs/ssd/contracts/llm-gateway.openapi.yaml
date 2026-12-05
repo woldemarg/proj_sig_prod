@@ -7,6 +7,9 @@ info:
     Proposed contract. Specified in services/08-llm-gateway-ssd.md. The `model` request field carries a
     route key (for example `summary` or `embedding`), never a provider model name. The gateway makes one
     attempt per configured backend and never retries; deadlines and retries belong to the caller.
+    Operations marked `x-implemented-in` arrive with that stage of the roadmap. A request MAY carry
+    `X-Correlation-Id` (a UUID); the response returns it, or the one the gateway created when it was missing or
+    malformed, and the gateway sends it upstream with `traceparent`.
 servers:
   - url: http://llm-gateway:8080
     description: Internal service address (not exposed outside the deployment)
@@ -21,9 +24,9 @@ paths:
     post:
       tags: [inference]
       operationId: createChatCompletion
+      x-implemented-in: Stage 8
       parameters:
         - $ref: '#/components/parameters/Caller'
-        - $ref: '#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/Traceparent'
       requestBody:
         required: true
@@ -62,7 +65,6 @@ paths:
       operationId: createEmbeddings
       parameters:
         - $ref: '#/components/parameters/Caller'
-        - $ref: '#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/Traceparent'
       requestBody:
         required: true
@@ -108,6 +110,7 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Route'
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
   /health:
     get:
@@ -117,6 +120,10 @@ paths:
       responses:
         '200':
           description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
   /ready:
     get:
       tags: [operations]
@@ -125,8 +132,11 @@ paths:
       responses:
         '200':
           description: Configuration is valid and start-up validation of every route passed.
-        '503':
-          description: Not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503': { $ref: '#/components/responses/Error' }
   /metrics:
     get:
       tags: [operations]
@@ -154,13 +164,6 @@ components:
       schema:
         type: string
         enum: [ingestion, navigation, description]
-    CorrelationId:
-      name: X-Correlation-Id
-      in: header
-      required: false
-      schema:
-        type: string
-        format: uuid
     Traceparent:
       name: traceparent
       in: header
@@ -243,7 +246,7 @@ components:
       required: [id, object, created, model, route, provider, choices, usage]
       properties:
         id: { type: string }
-        object: { const: chat.completion }
+        object: { type: string, const: chat.completion }
         created: { type: integer, description: Unix time in seconds. }
         model: { type: string, description: The provider model that answered. }
         route:
@@ -269,7 +272,7 @@ components:
       required: [id, object, created, model, route, provider, choices]
       properties:
         id: { type: string }
-        object: { const: chat.completion.chunk }
+        object: { type: string, const: chat.completion.chunk }
         created: { type: integer }
         model: { type: string }
         route:
@@ -317,7 +320,7 @@ components:
       type: object
       required: [object, data, model, route, provider, dimensions, usage]
       properties:
-        object: { const: list }
+        object: { type: string, const: list }
         data:
           type: array
           items:
@@ -356,6 +359,11 @@ components:
         passage_prefix: { type: string }
         max_input_tokens: { type: integer, minimum: 1 }
         max_batch: { type: integer, minimum: 1 }
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
     ErrorResponse:
       type: object
       required: [error]
@@ -366,17 +374,10 @@ components:
           properties:
             code:
               type: string
-              enum:
-                - invalid_request
-                - unauthenticated
-                - forbidden
-                - not_found
-                - payload_too_large
-                - content_rejected
-                - rate_limited
-                - upstream_error
-                - upstream_timeout
-                - internal_error
+              description: >
+                A code of the common error model (10 §7). This API answers with invalid_request,
+                unauthenticated, forbidden, not_found, payload_too_large, content_rejected (chat), rate_limited,
+                upstream_error, upstream_timeout, internal_error and, from /ready, dependency_unavailable.
             message: { type: string }
             retryable: { type: boolean }
             details: { type: object }

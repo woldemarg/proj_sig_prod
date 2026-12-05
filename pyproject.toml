@@ -23,7 +23,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["libs/ig_common/src", "services/coordinator/src", "services/graph/src", "services/ingestion/src", "scripts", "tools"]
+files = ["libs/ig_common/src", "services/coordinator/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "scripts", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["libs", "services", "tests", "tools"]
