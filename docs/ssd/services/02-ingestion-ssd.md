@@ -274,12 +274,27 @@ exposes `position`), and two functions:
 
 ### 6.5 Corpus loader (tool)
 
-[Proposed] A command-line tool, not a service, for development and acceptance corpora. It reads a list of article
-titles, fetches each article with the prototype's fetch (lac: `corpus/wikipedia.py`, `fetch`: request delay, retries
-with back-off, a user agent; a title that fails every retry is reported and skipped), and registers each as a
-`text/plain` upload through `POST /v1/corpora/{corpus_id}/documents` with `external_id` = the title, under one
-submission. It then waits for the submission to finish and calls `batches:seal`. It holds no state: running it twice
-registers nothing new (ING-1). Other sources get their own loader on the same API.
+[Proposed] A command-line tool, not a service, for development and acceptance corpora:
+`python -m ig_ingestion.loader <ingestion API URL> <corpus_id>` with one of two sources (IM-30).
+
+- `--directory`: the directory's `.txt` and `.md` files at any depth, the suffix in any case, as `text/plain` and
+  `text/markdown` uploads; `external_id` is the file's path below the directory, the title its name without the
+  suffix.
+- `--titles`: a UTF-8 file of article titles, one a line (blank lines skipped), each fetched with the prototype's
+  fetch (lac: `corpus/wikipedia.py`, `fetch`): the article's plain text from the source's MediaWiki API, redirects
+  followed and a disambiguation page refused; a pause of 1.5 seconds before every request but the first, doubled at
+  each retry; three tries; a user agent, which the operator sets to name a contact. A title that fails every try is
+  reported with its last failure and skipped. Each article is a `text/plain` upload whose `external_id` and title
+  are the article's title as the source gives it.
+
+Every document is registered through `POST /v1/corpora/{corpus_id}/documents` under one new submission. The loader
+then reads the documents its registrations answered for, those an earlier run registered included, until none of
+them is `registered` or `processing`. It calls `batches:seal` until it answers `204`, so a corpus above
+`seal.max_chunks` is sealed in several batches, and reports those documents by state and the batches it sealed.
+An error of the API ends it. It holds no state: run again on an unchanged source, it registers nothing new (ING-1)
+and finishes what a stopped run left. The exception is a duplicate whose original failed: the next run registers
+it as a version of its own (IM-27). Until the edge proxy arrives (Stage 4) it sends the identity headers itself,
+with role `operator`. Other sources get their own loader on the same API.
 
 ---
 
