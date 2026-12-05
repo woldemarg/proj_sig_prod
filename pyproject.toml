@@ -2,7 +2,13 @@
 members = ["libs/*", "services/*"]
 
 [dependency-groups]
-dev = ["mypy", "pytest", "ruff"]
+dev = [
+    "mypy",
+    "pgvector>=0.5.1",
+    "psycopg[binary]>=3.3.9",
+    "pytest",
+    "ruff",
+]
 
 [tool.ruff]
 line-length = 120

@@ -18,6 +18,7 @@ Run pytest in one process (no parallel workers).
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
 | `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype |
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
+| `tools/extension_spike.py` | the Stage 0 extension spike against the Compose PostgreSQL |
 | `scripts` | the gate |
 | `deploy/compose` | the single-node Compose project |
 | `docs/ssd` | specifications, decision records, contracts |
