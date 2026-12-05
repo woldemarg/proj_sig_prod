@@ -189,7 +189,7 @@ are start-up values, not performance claims; heartbeats, not the lease length, k
 | Notification | after commit a `NOTIFY` on a per-corpus channel wakes consumers; consumers also poll on a timer, so a lost notification only delays them |
 | Delivery | at-least-once: a consumer advances its cursor after handling an event |
 | Validation | `publish_event` checks the envelope in every environment; the worker library validates the claimed job and every event it emits against the contract files when it is given a validator, which tests and CI give it (images carry no contract files); CI validates every event produced in tests |
-| Retention | open (C-3); the scheduler needs only events above its cursor, so retention is an audit decision |
+| Retention | open (C-3); not only an audit decision: the joins of section 6.1 read older events of a corpus |
 
 The append lock serialises the tail of every event-producing transaction of a corpus. Events are coarse (one per
 document, batch, epoch, run or job failure), so the lock is held briefly and rarely. If per-document events ever
@@ -208,20 +208,16 @@ The scheduler loop, per corpus:
 3. Advance the cursor in the same transaction as the enqueues.
 4. Reclaim expired leases.
 5. Fire due timers.
-6. **Reconcile**: on start-up and on a timer, compare the ledger with the state it is derived from and enqueue what is
-   missing:
-   - every sealed batch in `ingestion_api.batches_v1` has an `entity.extract` and a `graph.grow_latent` job;
-   - every succeeded job's successor (by the trigger table) exists;
-   - for coalesced and conditional rules, only the newest triggering event of the corpus is checked, and any job of
-     the rule's type whose scope is at or beyond that event counts as its successor. An older epoch whose job was
-     coalesced into a newer one, or that the run policy skipped, is therefore never re-enqueued.
 
-   This makes the trigger table declarative: the ledger converges to it even if the scheduler crashed between
-   reading an event and enqueuing its jobs.
+Steps 1 to 3 of a corpus are one transaction, under a per-corpus advisory lock that another replica skips. Commit
+order equals sequence order (section 5), so the cursor never passes an event whose jobs are not enqueued. There is
+no separate reconcile: a scheduler stopped at any point resumes from its cursor and reads the same events again,
+and evaluating an event again gives the same jobs, whose idempotency keys repeat. A pass that fails rolls back; its
+corpus is retried at the next poll, and the other corpora go on. This makes the trigger table declarative: the
+ledger converges to it even if the scheduler crashed between reading an event and enqueuing its jobs.
 
 **Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind
-([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)), and reconcile counts a job as missing only under the
-same condition. A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
+([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
 structural build. The per-batch kinds `extractor`, `resolution` and `structural` are bound before the first batch is
 sealed: `PUT /v1/corpora/{corpus_id}` refuses with `conflict` to bind one that was unbound once the corpus has a sealed
 batch, because the earlier batches would lack the stage; such a corpus is rebuilt (`rebuild_corpus`, section 8).
@@ -295,9 +291,9 @@ idempotency keys.
 
 | Need | Procedure |
 |---|---|
-| Resume after a crash of any process | nothing: leases expire, the scheduler reconciles |
+| Resume after a crash of any process | nothing: leases expire, the scheduler resumes from its cursor |
 | Re-run a dead job | operator retry |
-| Re-derive missing jobs | scheduler reconcile (section 6, step 6) |
+| Re-derive missing jobs | none go missing: a pass enqueues an event's jobs with its cursor (section 6) |
 | Replay events to a new consumer | create a cursor at 0; the consumer reads the retained log |
 | Restore the database | all schemas return to one point in time; jobs that were `running` at that point are reclaimed |
 
@@ -365,7 +361,7 @@ Rules:
 | `pipeline.corpus_profiles` | (`corpus_id`, `kind`) | `profile_id`, `bound_at` |
 | `pipeline.jobs` | `job_id`; unique `idempotency_key` | the fields of [10 §5](10-contracts-and-data-models.md#5-job-contract); `enqueue_seq` (identity column, the claim tie-break of section 3.1); indexes on (`status`, `available_at`), (`ordering_key`, `sequence`, `enqueue_seq`), (`corpus_id`, `job_type`) |
 | `pipeline.job_type_config` | `job_type` | `max_attempts`, back-off base and cap, lease length, the two concurrency limits of section 6.3 (enforced from the first job type that needs them) |
-| `pipeline.events` | (`corpus_id`, `event_seq`); unique `event_id` | the envelope of [10 §6.1](10-contracts-and-data-models.md#61-envelope); internal columns, not in `events_v1`: `job_id` and `campaign_id` of the producing job (null for an event no job emitted); an index on (`corpus_id`, `event_type`, `subject`) for the joins of section 6.1 |
+| `pipeline.events` | (`corpus_id`, `event_seq`); unique `event_id` | the envelope of [10 §6.1](10-contracts-and-data-models.md#61-envelope); internal columns, not in `events_v1`: `job_id` and `campaign_id` of the producing job (null for an event no job emitted); an index on (`corpus_id`, `event_type`, `subject`); the joins of section 6.1 read, by its corpus and type, the newest event outside campaigns whose payload holds given fields (`batch_seq` and `cause`, or `scope`) |
 | `pipeline.consumer_cursors` | (`consumer`, `corpus_id`) | `event_seq`, `updated_at` |
 | `pipeline.campaigns` | `campaign_id` | `corpus_id`, `kind`, `from_profile`, `to_profile`, `status`, `created_by`, counters, `paused_job_types` (the normal job types `claim_job` holds back while the campaign runs: rule 3 of section 8) |
 | `pipeline.timers` | (`corpus_id`, `job_type`) | `schedule`, `last_fired_at` |
@@ -374,7 +370,8 @@ Rules:
 `pipeline_api.batch_progress_v1` joins `ingestion_api.batches_v1` with `pipeline.jobs` on scope and returns, per batch
 and stage: `job_id`, `status`, `attempt`, `profile_id`, `started_at`, `finished_at`.
 
-Data lifecycle: jobs in a terminal state and events below every cursor are subject to the retention setting, except
+Data lifecycle: jobs in a terminal state and events below every cursor are subject to the retention setting, which must keep the events the joins of
+section 6.1 still read, except
 that retention keeps the highest-sequence `succeeded` job of each (`ordering_key`, scope kind), which claim rule 3 of section
 3.1 needs; profiles and corpus rows are never deleted. A removed corpus keeps its row with `status = removed`
 ([11 §9](11-deployment-operations-ssd.md#9-operations)).
@@ -397,10 +394,10 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 
 | Level | What is tested |
 |---|---|
-| Unit | claimability predicate; back-off schedule; trigger rule evaluation, including both kinds of join and coalesce; reconcile after a coalesced trigger enqueues nothing |
+| Unit | claimability predicate; back-off schedule; trigger rule evaluation, including both kinds of join and coalesce; a coalesced trigger at or below the key's newest job enqueues nothing |
 | Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later |
 | Contract | every job and event produced in tests validates against the schema files |
-| Failure injection | stop a worker abruptly after its data commit and before completion: the stage's output is unchanged after the retry and exactly one completion event exists; stop the scheduler between reading an event and enqueuing: reconcile creates the job |
+| Failure injection | stop a worker abruptly after its data commit and before completion: the stage's output is unchanged after the retry and exactly one completion event exists; stop the scheduler between reading an event and enqueuing: the next pass creates the job |
 | End-to-end | a three-batch corpus runs to an epoch (from Stage 2) and to an epoch and a run (from Stage 6) with every job `succeeded`; stopping each process abruptly once during the run still ends in the same final counts |
 
 Acceptance criteria:

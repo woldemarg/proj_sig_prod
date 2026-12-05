@@ -295,7 +295,7 @@ proven on the latter and scale on the former; neither replaces the other.
 |---|---|
 | Deploy or upgrade | apply the migrations, one forward-only sequence (section 5.1); start the new version of producers before consumers when a contract gains a field, consumers before producers when a field is dropped after its deprecation period; workers drain: they finish or release their job on shutdown and the lease covers a crash |
 | Roll back | images roll back; migrations do not. A migration must keep the previous version working (expand, then contract in a later release). |
-| Restore | point-in-time recovery of the cluster; restart workers; the coordinator's reconciliation re-derives missing jobs. Files written to the blob store after the recovery point are orphans and are harmless. |
+| Restore | point-in-time recovery of the cluster; restart workers; the scheduler resumes from the restored cursor, which the restored jobs match. Files written to the blob store after the recovery point are orphans and are harmless. |
 | A dead job | inspect the error; fix the cause; retry through the operations API. For an ordered stage, later batches of that corpus wait behind it. |
 | Reprocessing | campaigns only ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); each is rehearsed in staging on a copy of the reference corpus |
 | Removing a corpus | set its registry row `removed` (the row stays) and cancel its jobs; drop its partitions in every schema; delete a blob only when no document version of another corpus has its content hash; mentions are shared across corpora by `text_hash` and are kept |

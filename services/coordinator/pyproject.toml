@@ -1,0 +1,10 @@
+[project]
+name = "ig-coordinator"
+version = "0.1.0"
+description = "The coordinator: the trigger table and the scheduler of the pipeline"
+requires-python = "==3.12.*"
+dependencies = ["psycopg[binary]>=3.3.9"]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
