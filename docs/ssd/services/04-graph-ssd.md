@@ -148,7 +148,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq`, `multiplicity` (the engine's activations of the pair: two atoms that an existing concept absorbs can give one chunk that concept twice) |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
-| `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, durations, the job's result (a repeated completion returns it) |
+| `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, the counters after the batch (an epoch's `counts`), durations, the job's result (a repeated completion returns it) |
 
 **Structural and name layers**
 
@@ -175,7 +175,11 @@ Notes:
 - `counts` holds the counters the batch jobs maintain incrementally, under the prototype's keys where one exists
   (`DualGraph.counts`, `EntityGraph.build`): concepts, memberships, `RELATED_TO` edges, entity nodes by status,
   attachments, co-mention edges. Connected components, isolated nodes and degree distributions are corpus-wide work
-  and belong to the analytics health report ([05 §7.4](05-analytics-ssd.md#74-health-reports)).
+  and belong to the analytics health report ([05 §7.4](05-analytics-ssd.md#74-health-reports)). The latent layer's
+  counters are `concepts`, `memberships` (no prototype key) and `related_to_edges`; `growth_log` records them after
+  each batch. `thresholds` holds `assign_threshold`, the assignment threshold the batch applied (null at a cold
+  start and for a batch of retirements only). Until the counters are kept incrementally, `memberships` is counted
+  in each batch's transaction.
 - `specificity` is not stored. `graph_api.entity_nodes_v1` computes it from the degree and `current_chunks`.
 - A concept's vector index (for the `ann` mode) is an index on `concepts.centroid` restricted to the active run.
 - Tables that grow with the corpus (`chunk_concepts`, `chunk_entities`) are partitioned by corpus; until Stage 5 each has
@@ -219,7 +223,8 @@ and degrees cannot. Section 12, G-5, records why this is accepted.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model). `profile_mismatch` when a chunk
 vector of the batch is not of the growth run's `embedding_profile`; `conflict` when a job's `batch_seq` is not the
-successor of the applied one.
+successor of the applied one, and when `graph.publish_epoch` asks for a batch the latent layer has not applied
+(section 7.5).
 
 ---
 
@@ -341,9 +346,13 @@ after a consolidation, a threshold sweep, a regrow switch (`rebuild`) and a `ree
 
 1. Verify both markers (`growth_runs.applied_batch_seq`, `structural_state.applied_batch_seq`) are at or beyond the
    requested `through_batch_seq`; only the latent marker while no `structural` profile is bound (below). For a cause
-   other than `batch`, `through_batch_seq` is the lower of the two markers.
+   other than `batch`, `through_batch_seq` is the lower of the two markers. A marker below a batch's
+   `through_batch_seq` fails the job with `conflict`, not retryable: the trigger broke, and the corpus's later
+   epochs wait for an operator.
 2. Assign the next `epoch` under a per-corpus transaction lock, so that two publications of one corpus never
-   interleave; copy the maintained counters into `counts`; record the thresholds in force, the active `growth_run`
+   interleave; for cause `batch`, copy into `counts` the counters that `growth_log` recorded for
+   `through_batch_seq`, so that a later batch already applied adds nothing to them (another cause copies the run's
+   newest, a consolidation's included); record the thresholds in force, the active `growth_run`
    and the `structural_profile`.
 3. Move the `pending_changes` rows with `batch_seq` at or below `through_batch_seq` into `epoch_changes`, one row per
    node: `merged` or `split` if any of its rows says so, else `created`, else `status_changed`, else
@@ -352,7 +361,7 @@ after a consolidation, a threshold sweep, a regrow switch (`rebuild`) and a `ree
 4. Append `graph.epoch.published.v1` with the numbers of changed concepts and entities; complete the job.
 
 The latent role can apply batch *N + 1* before the epoch of batch *N* is published (the two layers do not wait for
-each other); step 3 is what keeps that change out of epoch *N*.
+each other); steps 2 and 3 are what keep that batch out of epoch *N*.
 
 Epoch uniqueness: one epoch per (`corpus_id`, `through_batch_seq`, `cause`) for cause `batch`; for other causes the
 job id is part of the key.
@@ -360,7 +369,9 @@ job id is part of the key.
 **Before the structural layer exists** (Stage 2, [12](../12-implementation-roadmap.md)): while the corpus has no
 `structural` profile bound, `graph.latent.grown.v1` alone triggers the epoch, step 1 checks the latent marker only,
 and the epoch records no structural profile. Invariant 3 of
-[01 §15](../01-target-architecture.md#15-invariants) covers the layers that are bound.
+[01 §15](../01-target-architecture.md#15-invariants) covers the layers that are bound. Until consolidation and
+regrowing arrive (Stage 3), an epoch's cause is `batch`: a job of another cause fails with `invalid_request`, not
+retryable, because its key needs the job id, which `epochs` does not store yet.
 
 ### 7.6 Consolidation
 

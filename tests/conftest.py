@@ -4,6 +4,8 @@ from pathlib import Path
 import pytest
 from pgtest import connect, migrated
 from pipelinetest import PROFILE
+from test_ingestion_store import EMBEDDING
+from test_stub_pipeline import start_graph
 
 
 @pytest.fixture(scope="module")
@@ -28,3 +30,16 @@ def url() -> Iterator[str]:
         conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('c', 'test')")
         assert conn.execute("SELECT pipeline.register_profile('growth', 'test', '{}')").fetchone() == (PROFILE,)
         yield url
+
+
+@pytest.fixture
+def growth(url: str) -> str:
+    """Corpus `c` binds the growth parity profile and the embedding profile of the chunks `add` writes; the growth
+    profile's id."""
+    profile = start_graph(url)
+    with connect(url, "coordinator") as conn:
+        assert conn.execute("SELECT pipeline.register_profile('embedding', 'p', '{}')").fetchone() == (EMBEDDING,)
+        bind = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', %s, %s)"
+        conn.execute(bind, ("growth", profile))
+        conn.execute(bind, ("embedding", EMBEDDING))
+    return profile
