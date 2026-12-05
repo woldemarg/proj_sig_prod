@@ -355,7 +355,7 @@ of what is stored (10 §2); `token_count` and `lang` are null.
 
 The import writes the store directly: it is not a registration, so ING-1 to ING-3 do not apply and no job runs. A
 version is registered `ready` under the service's parity profiles (`profiles.json`: `recursive_char` 1,024 / 128
-with the splitter's default separators, and the journal's 384-dimension model on route `embedding-parity` with
+with the splitter's default separators, and the journal's 384-dimension model on route `embedding_parity` with
 `centring = running_mean`), which the corpus must bind. `running_mean` describes the imported vectors only, which
 the prototype centred; the ingestion worker refuses to embed under it. A corpus holding another document is refused,
 so the journal's text goes into a corpus of its own, never over the placeholders.

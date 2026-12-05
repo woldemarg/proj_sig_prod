@@ -8,7 +8,7 @@
     "kind": "embedding",
     "name": "parity",
     "config": {
-      "route": "embedding-parity",
+      "route": "embedding_parity",
       "expected_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
       "dimensions": 384,
       "normalise": true,
