@@ -1,0 +1,243 @@
+"""`graph.grow_latent` (04 §7.2, §7.4, §7.8): a sealed batch grows its corpus's active growth run.
+
+Steps 1 to 9 are computed from a read of the run and the batch, outside any write transaction, while the worker's
+heartbeat keeps the lease. Step 10 is one transaction: it locks the run's row and re-checks the applied marker and
+`state_version` (a change discards the result, which is computed again), writes what the batch changed, advances the
+marker and completes the job with `graph.latent.grown.v1`. A batch already applied completes with its logged result.
+A concept is addressed by (`growth_run`, `run_ordinal`), the engine's row; its id is resolved in SQL.
+"""
+
+import dataclasses
+import logging
+import os
+import time
+from collections import Counter
+from typing import Any
+
+import numpy as np
+import psycopg
+from ig_common.worker import JobFailed, Task
+from psycopg.types.json import Jsonb
+
+from ig_graph import engine, store
+from ig_graph.snapshot import GraphSnapshot
+
+JOB, GROWN = "graph.grow_latent", "graph.latent.grown.v1"
+EXACT = {"neighbor_search": "exact", "threshold_estimate": "exact", "weight_refresh_epsilon": 0}  # 04 §3.1
+NUMERIC = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_CORETYPE")  # pinned in the image (04 §4, Determinism)
+log = logging.getLogger("ig_graph.latent")
+
+CONFIG = "SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
+# The corpus's first run, under its embedding profile; a regrow's run is its campaign's (Stage 3). An insert that
+# finds the run spends an identity value.
+FIRST_RUN = """
+INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state)
+SELECT corpus_id, %(profile)s, profile_id, 'active' FROM pipeline_api.corpus_profiles_v1
+WHERE corpus_id = %(corpus)s AND kind = 'embedding'
+ON CONFLICT (corpus_id) WHERE state = 'active' DO NOTHING
+"""
+RUN = """
+SELECT growth_run, growth_profile, embedding_profile, applied_batch_seq, state_version FROM graph.growth_runs
+WHERE corpus_id = %(corpus)s AND state = 'active'
+"""
+LOGGED = "SELECT result FROM graph.growth_log WHERE growth_run = %(run)s AND batch_seq = %(seq)s"
+BATCH = """
+SELECT b.op, b.chunk_id, v.vector::real[] FROM ingestion_api.batch_chunks_v1 b
+LEFT JOIN ingestion_api.chunk_vectors_v1 v
+       ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, %(embedding)s)
+WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s ORDER BY b.position
+"""
+ELSEWHERE = """
+SELECT EXISTS (SELECT FROM ingestion_api.chunk_vectors_v1 WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(missing)s))
+"""
+RETIRED = """
+SELECT c.run_ordinal, m.multiplicity FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
+WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id = ANY(%(retired)s::bigint[])
+"""
+# Every membership of each chunk that has one in a touched concept: a weight's denominator is its chunk's activations.
+TOUCHED = """
+SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[]
+FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
+JOIN ingestion_api.chunk_vectors_v1 v
+  ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (m.corpus_id, m.chunk_id, %(embedding)s)
+WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id <> ALL(%(retired)s::bigint[])
+  AND m.chunk_id IN (SELECT t.chunk_id FROM graph.chunk_concepts t JOIN graph.concepts k USING (concept_id)
+                     WHERE t.corpus_id = %(corpus)s AND k.growth_run = %(run)s
+                       AND k.run_ordinal = ANY(%(touched)s::integer[]))
+ORDER BY m.chunk_id, c.run_ordinal
+"""
+LOCK = "SELECT applied_batch_seq, state_version FROM graph.growth_runs WHERE growth_run = %(run)s FOR UPDATE"
+# Step 10 after the touched concepts are saved, in this order, with the parameters `_compute` returns.
+WRITES = (
+    """
+DELETE FROM graph.chunk_concepts m USING graph.concepts c
+WHERE m.corpus_id = %(corpus)s AND m.chunk_id = ANY(%(retired)s::bigint[]) AND c.concept_id = m.concept_id
+  AND c.growth_run = %(run)s
+""",
+    """
+INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, multiplicity, assigned_batch_seq)
+SELECT %(corpus)s, m.chunk_id, c.concept_id, m.activation, m.weight, m.multiplicity, %(seq)s
+FROM unnest(%(chunks)s::bigint[], %(ordinals)s::integer[], %(activations)s::float8[], %(weights)s::float8[],
+            %(multiplicities)s::integer[]) AS m (chunk_id, ordinal, activation, weight, multiplicity)
+JOIN graph.concepts c ON (c.growth_run, c.run_ordinal) = (%(run)s, m.ordinal)
+ON CONFLICT (corpus_id, chunk_id, concept_id) DO UPDATE SET weight = excluded.weight
+WHERE chunk_concepts.weight <> excluded.weight
+""",
+    # ponytail: every relation of the run is rewritten (step 8 recomputes all pairs); `ann` mode bounds both (Stage 5)
+    """
+DELETE FROM graph.concept_related r USING graph.concepts c WHERE c.concept_id = r.concept_lo AND c.growth_run = %(run)s
+""",
+    """
+INSERT INTO graph.concept_related (concept_lo, concept_hi, weight)
+SELECT lo.concept_id, hi.concept_id, e.weight
+FROM unnest(%(sources)s::integer[], %(targets)s::integer[], %(related)s::float8[]) AS e (source, target, weight)
+JOIN graph.concepts lo ON (lo.growth_run, lo.run_ordinal) = (%(run)s, e.source)
+JOIN graph.concepts hi ON (hi.growth_run, hi.run_ordinal) = (%(run)s, e.target)
+""",
+    """
+INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
+SELECT %(corpus)s, %(seq)s, 'concept:' || c.concept_id, x.change
+FROM unnest(%(changed)s::integer[], %(changes)s::text[]) AS x (ordinal, change)
+JOIN graph.concepts c ON (c.growth_run, c.run_ordinal) = (%(run)s, x.ordinal)
+""",
+    """
+INSERT INTO graph.growth_log (idempotency_key, growth_run, batch_seq, threshold, statistics, result)
+VALUES (%(key)s, %(run)s, %(seq)s, %(threshold)s, %(statistics)s, %(result)s)
+""",
+    """
+UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
+WHERE growth_run = %(run)s
+""",
+)
+
+
+class _Stale(Exception):
+    """The run changed between the read and the write (04 §7.2): the result is discarded and computed again."""
+
+
+def grow(task: Task) -> None:
+    """Apply the job's batch to its corpus's active growth run, once."""
+    while True:
+        try:
+            return _grow(task)
+        except _Stale:
+            log.info("the growth run changed while the batch was computed", extra={"job_id": task.job["job_id"]})
+
+
+def _grow(task: Task) -> None:
+    job, conn = task.job, task.conn
+    params = {"corpus": job["corpus_id"], "seq": job["input"]["batch_seq"], "profile": job["profile_id"]}
+    config = _config(conn, job["profile_id"])
+    conn.execute(FIRST_RUN, params)
+    [(run, growth, embedding, applied, version)] = conn.execute(RUN, params).fetchall()
+    if growth != job["profile_id"]:  # another growth profile grows a new run: a regrow (04 §7.7, Stage 3)
+        raise JobFailed("profile_mismatch", "the corpus's run was grown under another growth profile", False)
+    params |= {"run": run, "embedding": embedding}
+    subject = f"batch:{params['seq']}"
+    if params["seq"] <= applied:  # applied already (04 §7.8): the same completion again
+        [(result,)] = conn.execute(LOGGED, params).fetchall()
+        with task.finish([(GROWN, subject, result)]):
+            return
+    if params["seq"] > applied + 1:
+        raise JobFailed("conflict", f"batch {params['seq']} does not follow the applied batch {applied}", False)
+    concepts, writes, result = _compute(conn, config, params | {"key": job["idempotency_key"]})
+    with task.finish([(GROWN, subject, result)]):
+        if conn.execute(LOCK, params).fetchone() != (applied, version):
+            raise _Stale
+        store.save(conn, run, concepts, params["seq"])
+        for query in WRITES:
+            conn.execute(query, writes)
+
+
+def _config(conn: psycopg.Connection[Any], profile: str) -> engine.EngineConfig:
+    """The growth profile's engine settings; this worker applies the exact modes only (04 §3.1)."""
+    [(config,)] = conn.execute(CONFIG, (profile,)).fetchall()
+    if {mode: config.get(mode) for mode in EXACT} != EXACT:
+        raise JobFailed("profile_mismatch", "the growth profile asks for a scale mode this worker lacks", False)
+    return engine.EngineConfig(**{f.name: config[f.name] for f in dataclasses.fields(engine.EngineConfig)})
+
+
+def _compute(
+    conn: psycopg.Connection[Any], config: engine.EngineConfig, params: dict[str, Any]
+) -> tuple[engine.ConceptStore, dict[str, Any], dict[str, Any]]:
+    """Steps 2 to 9 on a read of the batch and the run: the run's concepts as the batch leaves them, the parameters of
+    step 10's writes and the job's result."""
+    started, seq = time.perf_counter(), params["seq"]
+    batch = conn.execute(BATCH, params, binary=True).fetchall()
+    added = [(chunk, vector) for op, chunk, vector in batch if op == "add"]
+    if missing := [chunk for chunk, vector in added if vector is None]:  # 04 §8: the sealing contract is broken
+        [(elsewhere,)] = conn.execute(ELSEWHERE, params | {"missing": missing}).fetchall()
+        message = f"{len(missing)} chunks of the batch have no vector under the run's embedding profile"
+        raise JobFailed("profile_mismatch" if elsewhere else "not_found", message, False)
+    params = params | {"retired": [chunk for op, chunk, _ in batch if op == "retire"]}
+    concepts = store.load(conn, params["run"])
+    before = concepts.chunk_counts.copy()
+    for ordinal, multiplicity in conn.execute(RETIRED, params).fetchall():  # 04 §7.4: centroids are not moved back
+        concepts.chunk_counts[ordinal] -= multiplicity
+        concepts.last_updated_batch[ordinal] = seq
+    ids, x = [chunk for chunk, _ in added], np.array([vector for _, vector in added], dtype=np.float32)
+    # a document emptied by its new version or deleted makes a batch of retirements only; the engine takes no rows
+    acts, stats = engine.run_batch(concepts, x, ids, config, seq) if ids else ([], {"rows": 0, "threshold": None})
+    edges = engine.calculate_knn_topology(concepts.embeddings, config)
+    grown = GraphSnapshot.from_state(concepts.embeddings, acts, edges)  # the batch's memberships, one row a pair
+    touched = np.flatnonzero(concepts.last_updated_batch == seq)
+    pulls, rows = Counter((a["chunk_id"], a["concept_id"]) for a in acts), dict(zip(ids, x, strict=True))
+    new = [
+        (chunk, ordinal, activation, pulls[chunk, ordinal], rows[chunk])
+        for chunk, ordinal, activation in zip(
+            grown.act_chunk.tolist(), grown.act_concept.tolist(), grown.act_weight.tolist(), strict=True
+        )
+    ]
+    old = conn.execute(TOUCHED, params | {"touched": touched.tolist()}, binary=True).fetchall()
+    members = [*old, *new]
+    result = {
+        "batch_seq": seq,
+        "cause": "batch",
+        "growth_run": params["run"],
+        "concepts_total": len(concepts.chunk_counts),
+        "concepts_minted": len(concepts.chunk_counts) - len(before),
+        "concepts_merged": 0,
+        "related_edges": len(edges),
+        "growth_profile": params["profile"],
+    }
+    numeric = {name: os.environ.get(name) for name in NUMERIC}
+    statistics = stats | {"seconds": round(time.perf_counter() - started, 3), "numeric": numeric}
+    writes = params | {
+        "chunks": [member[0] for member in members],
+        "ordinals": [member[1] for member in members],
+        "activations": [member[2] for member in members],
+        "multiplicities": [member[3] for member in members],
+        "weights": _weights(members, concepts.embeddings),
+        "sources": grown.edge_src.tolist(),
+        "targets": grown.edge_tgt.tolist(),
+        "related": grown.edge_weight.tolist(),
+        "changed": touched.tolist(),
+        "changes": [_change(ordinal, before, concepts.chunk_counts) for ordinal in touched.tolist()],
+        "threshold": stats["threshold"],
+        "statistics": Jsonb(statistics),
+        "result": Jsonb(result),
+    }
+    return concepts, writes, result
+
+
+def _weights(members: list[tuple[Any, ...]], centroids: np.ndarray) -> list[float]:
+    """Step 9, the prototype's `concept_weights` (v3 `graph.py`), on (chunk, ordinal, activation, multiplicity, vector)
+    rows: a membership's share of its chunk's activations times its cosine to the concept, floored at 0. The rows are
+    whole chunks', each chunk's in concept order."""
+    if not members:  # a batch of retirements only can touch concepts that kept no member
+        return []
+    chunks, ordinals, activations, _, vectors = zip(*members, strict=True)
+    alpha = np.array(activations)
+    cos = np.einsum("ij,ij->i", np.array(vectors, dtype=np.float32), centroids[list(ordinals)].astype(np.float64))
+    _, row = np.unique(chunks, return_inverse=True)
+    totals = np.bincount(row, weights=alpha)[row]
+    shares = np.divide(alpha, totals, out=np.zeros_like(alpha), where=totals > 0)
+    weights: list[float] = (shares * np.clip(cos, 0, None)).tolist()
+    return weights
+
+
+def _change(ordinal: int, before: np.ndarray, after: np.ndarray) -> str:
+    """A touched concept's pending change (10 §8): minted, left without members or given some again, or its members."""
+    if ordinal >= len(before):
+        return "created"
+    return "status_changed" if (before[ordinal] == 0) != (after[ordinal] == 0) else "members_changed"

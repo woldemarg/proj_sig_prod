@@ -145,7 +145,7 @@ graph service's default profile set: a file shipped with the service and registe
 |---|---|---|
 | `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run) |
 | `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
-| `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq` |
+| `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq`, `multiplicity` (the engine's activations of the pair: two atoms that an existing concept absorbs can give one chunk that concept twice) |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
 | `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, durations, the job's result (a repeated completion returns it) |
@@ -170,7 +170,8 @@ graph service's default profile set: a file shipped with the service and registe
 Notes:
 
 - `member_count` is the number of memberships, not of distinct chunks, as in the prototype (`ConceptStore.chunk_counts`:
-  "memberships, not chunks"). The inertia of the centroid update depends on it.
+  "memberships, not chunks"): the sum of its memberships' `multiplicity`. The inertia of the centroid update
+  depends on it.
 - `counts` holds the counters the batch jobs maintain incrementally, under the prototype's keys where one exists
   (`DualGraph.counts`, `EntityGraph.build`): concepts, memberships, `RELATED_TO` edges, entity nodes by status,
   attachments, co-mention edges. Connected components, isolated nodes and degree distributions are corpus-wide work
@@ -247,8 +248,8 @@ run's row (a regrow's first replay job creates it instead, section 7.7) and re-c
 
 | Step | Action | Prototype | Scale mode |
 |---|---|---|---|
-| 1 | Check that `batch_seq` follows `growth_runs.applied_batch_seq`; otherwise complete (already applied) or fail (`conflict`). | `replay` | — |
-| 2 | Load the added chunks' vectors in `position` order. Remove the memberships of retired chunks (section 7.4). | — | — |
+| 1 | Check that `batch_seq` follows `growth_runs.applied_batch_seq`; otherwise complete (already applied) or fail (`conflict`). A corpus without an active run gets its first one here, under the job's `growth` profile and the corpus's `embedding` profile. | `replay` | — |
+| 2 | Load the added chunks' vectors in `position` order. Remove the memberships of retired chunks (section 7.4). A batch that adds no chunk (a document emptied by its new version, [02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document), or deleted) only retires: steps 3 to 7 change nothing. | — | — |
 | 3 | Compute the assignment threshold: the configured percentile of centroid–centroid cosines, clamped between the minimum and the maximum; the minimum when there are fewer than ten concepts. | `compute_adaptive_threshold` | `sampled`: the percentile over a random sample of centroid pairs with a fixed seed |
 | 4 | Cold start (no concept yet): mint from all rows (step 6). | `run_batch` | — |
 | 5 | Otherwise, for each row: the cosines to all centroids **as they were before the batch**; if the best is below the threshold the row is an orphan; else it joins up to `top_k_assign` concepts that are within `mixture_ratio` of the best and above the threshold, and each pulls its centroid towards the row with a step that decays with the square root of the concept's member count. | `run_batch`, `ConceptStore.update_concept_centroid` | `ann`: the candidate concepts of a row come from the centroid index |
@@ -325,7 +326,7 @@ A retired chunk leaves the graph in the batch that lists it as `retire`.
 
 | Layer | Effect |
 |---|---|
-| Latent | its memberships are deleted and the member counts of its concepts are decremented. **Centroids are not moved back**: the centroid update is an exponential average and is not invertible. A concept left without members becomes `dormant`; it keeps its centroid and can receive chunks again. |
+| Latent | its memberships are deleted and the member counts of its concepts are decremented by their `multiplicity`. **Centroids are not moved back**: the centroid update is an exponential average and is not invertible. A concept left without members becomes `dormant`; it keeps its centroid and can receive chunks again. |
 | Structural and name | handled by the `remove` link changes from `entity`; degrees fall and statuses are re-evaluated. |
 
 Consequence: after many retirements a centroid still carries the influence of chunks that are gone. The drift is
@@ -410,7 +411,7 @@ recomputed.
 
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
-| `ingestion` | reads batch contents and vectors | a vector missing for a chunk of a sealed batch violates the sealing contract: the job fails as not retryable and the stage waits for an operator |
+| `ingestion` | reads batch contents and vectors | a vector missing for a chunk of a sealed batch violates the sealing contract: the job fails as not retryable (`not_found`; `profile_mismatch` when the chunk has a vector under another embedding profile only) and the stage waits for an operator |
 | `entity` | reads the change feed up to a high-water mark | the feed was truncated below the applied offset: harmless; truncated above it: `reresolve` regenerates it |
 | `analytics`, `description`, `navigation` | they read `graph_api` | none at run time |
 | `coordinator` | jobs, events, the join for epochs | a dead job in one layer stops epochs for the corpus; the other layer continues to apply batches |
