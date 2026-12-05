@@ -142,7 +142,8 @@ The `profile_id` plays the role of the "processing version" in every contract be
 ### 4.1 Job
 
 `queued` → `running` → `succeeded` | `failed` → (`queued` after back-off | `dead`); `cancelled` from `queued`,
-`running` or `dead`. Defined in [09 §4](09-orchestration-messaging-ssd.md#4-job-lifecycle).
+`running` or `dead`; a retry returns a `dead` job to `queued`, and a `cancelled` one without an ordering key or a
+campaign. Defined in [09 §4](09-orchestration-messaging-ssd.md#4-job-lifecycle).
 
 | State | Meaning |
 |---|---|
@@ -151,7 +152,7 @@ The `profile_id` plays the role of the "processing version" in every contract be
 | `succeeded` | terminal; the result and its events are recorded |
 | `failed` | the attempt failed; transient state before the retry decision |
 | `dead` | terminal until an operator acts: retries exhausted or the error is not retryable |
-| `cancelled` | terminal; cancelled by an operator or superseded by a campaign |
+| `cancelled` | cancelled by an operator or superseded by a campaign; terminal, except that a job without an ordering key or a campaign can be retried (09 §3.1) |
 
 ### 4.2 Document version
 

@@ -213,7 +213,7 @@ SHA-256 of the source bytes), because the API does not read the source synchrono
 at registration. The fetch step verifies it; a mismatch fails the version as not retryable.
 
 Errors: `invalid_request`, `payload_too_large`, `unsupported_media_type`, `not_found`, `conflict` (retry of a document
-that is not `failed`; idempotency key reused with another body).
+whose current version has no dead or cancelled job to retry; idempotency key reused with another body).
 
 [Proposed] Settled with the first implementation (IM-27):
 
@@ -295,7 +295,7 @@ stateDiagram-v2
     processing --> ready: all chunks stored and embedded
     processing --> failed: error not retryable, or last attempt
     failed --> registered: retry
-    processing --> registered: retry (job cancelled)
+    processing --> registered: retry (job dead or cancelled)
     ready --> superseded: a newer version became ready
     ready --> deleted: DELETE
     registered --> deleted: DELETE (job cancelled)

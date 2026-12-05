@@ -397,9 +397,6 @@ def test_a_failed_version_is_retried_with_its_dead_job_and_any_other_state_confl
     [version] = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["versions"]
     assert (version["state"], version["stage"], version["error"]["code"]) == ("failed", "embed", "upstream_error")
     with connect(url) as admin:
-        admin.execute("UPDATE ingestion.document_versions SET state = 'ready'")
-        assert error(client.post(retry, headers=CURATOR)) == (409, "conflict")  # its job is dead, but it is ready
-        admin.execute("UPDATE ingestion.document_versions SET state = 'failed'")
         for status in ("running", "queued", "succeeded"):
             admin.execute("UPDATE pipeline.jobs SET status = %s", (status,))
             assert error(client.post(retry, headers=CURATOR)) == (409, "conflict"), status  # neither dead nor cancelled
@@ -438,10 +435,31 @@ def test_a_version_whose_job_an_operator_cancelled_is_retried(client: TestClient
     assert [(j["status"], j["attempt"], j["finished_at"]) for j in jobs(url)] == [("queued", 0, None)] * 2
 
 
+def test_a_retry_needs_a_version_still_waiting_for_its_job(client: TestClient, url: str) -> None:
+    body = register(client, "a", b"one").json()
+    retry = f"{DOCUMENTS}/{body['document_id']}:retry"
+    with connect(url) as admin:
+        admin.execute("UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now()")
+        for state in ("ready", "duplicate", "superseded", "deleted"):  # a DELETE cancels its version's job (02 §7.4)
+            admin.execute("UPDATE ingestion.document_versions SET state = %s", (state,))
+            assert error(client.post(retry, headers=CURATOR)) == (409, "conflict"), state
+        assert [j["status"] for j in jobs(url)] == ["cancelled"]
+        admin.execute("UPDATE ingestion.document_versions SET state = 'processing', stage = 'embed'")
+    assert client.post(retry, headers=CURATOR).status_code == 202  # an attempt an operator cancelled while it ran
+    assert [(j["status"], j["attempt"]) for j in jobs(url)] == [("queued", 0)]
+    [version] = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["versions"]
+    assert (version["state"], version["stage"]) == ("registered", None)
+
+
 def test_a_retry_answers_for_what_it_finds_after_a_concurrent_change(client: TestClient, url: str) -> None:
     body = register(client, "a", b"one").json()
     failed(url, body["document_id"])
     retry = f"{DOCUMENTS}/{body['document_id']}:retry"
+    # an operator cancels the dead job while the retry waits: the retry finds it cancelled and revives it
+    cancel = ["UPDATE pipeline.jobs SET status = 'cancelled'"]
+    [revived] = held(url, cancel, lambda: client.post(retry, headers=CURATOR))
+    assert revived.status_code == 202 and [j["status"] for j in jobs(url)] == ["queued"]
+    failed(url, body["document_id"])
     # an operator retries the dead job and a worker claims it while the retry waits: the version stays failed
     claimed = ["UPDATE pipeline.jobs SET status = 'running'"]
     [running] = held(url, claimed, lambda: client.post(retry, headers=CURATOR))

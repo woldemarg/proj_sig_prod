@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from ig_ingestion import sealing
 
-SCHEMA_VERSION = 12  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 13  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
