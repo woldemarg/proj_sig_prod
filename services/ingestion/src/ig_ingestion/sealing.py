@@ -9,6 +9,7 @@ from psycopg import pq
 from psycopg.types.json import Jsonb
 
 SEALED = "ingestion.batch.sealed.v1"
+LOCK = "hashtext('ingestion.batches'), hashtext(%s)"  # the advisory lock key of a corpus's batches
 
 # Ready versions not sealed yet, in registration order, with their chunk counts: the first one, then the next ones
 # while the running total stays within `max` (no `max`: all). A version is never split. A version of a deleted
@@ -101,42 +102,48 @@ def seal(conn: psycopg.Connection, corpus_id: str, max_chunks: int | None = None
     if conn.info.transaction_status != pq.TransactionStatus.IDLE:
         raise psycopg.ProgrammingError("seal runs in a transaction of its own")
     with conn.transaction():
-        # one seal of a corpus at a time: `batch_seq` gapless from 1 (10 §2), and no version in two batches
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext('ingestion.batches'), hashtext(%s))", (corpus_id,))
-        added = conn.execute(ADDED, {"corpus": corpus_id, "max": max_chunks}).fetchall()
-        retired = conn.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
-        if not added and not retired:
-            return None
-        [(chunking, embedding)] = conn.execute(PROFILES, _versions(added + retired)).fetchall()  # fixed (09 §8)
-        query = "SELECT coalesce(max(batch_seq), 0) + 1 FROM ingestion.batches WHERE corpus_id = %s"
-        [(seq,)] = conn.execute(query, (corpus_id,)).fetchall()
-        counts = {"chunks_added": sum(row[2] for row in added), "chunks_retired": sum(row[2] for row in retired)}
-        counts["documents"] = len(added)
-        [(batch_id,)] = conn.execute(
-            "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
-            " documents) VALUES (%(corpus)s, %(seq)s, 'sealed', now(), %(chunks_added)s, %(chunks_retired)s,"
-            " %(documents)s) RETURNING batch_id::text",
-            {"corpus": corpus_id, "seq": seq, **counts},
-        ).fetchall()
-        conn.execute(ADD, {"corpus": corpus_id, "seq": seq, **_versions(added)})
-        conn.execute(RETIRE, {"corpus": corpus_id, "seq": seq, **_versions(retired)})
-        cause = str(uuid.uuid4())  # a cause of its own, until its callers pass theirs (10 §2)
-        event = {
-            "event_id": str(uuid.uuid4()),
-            "event_type": SEALED,
-            "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "producer": "ingestion",
-            "corpus_id": corpus_id,
-            "subject": f"batch:{seq}",
-            "correlation_id": cause,
-            "causation_id": cause,
-            "payload": {
-                "batch_id": batch_id,
-                "batch_seq": seq,
-                **counts,
-                "chunking_profile": chunking,
-                "embedding_profile": embedding,
-            },
-        }
-        conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
+        return seal_inside(conn, corpus_id, max_chunks)
+
+
+def seal_inside(conn: psycopg.Connection, corpus_id: str, max_chunks: int | None = None) -> tuple[str, int] | None:
+    """`seal` in the caller's transaction, whose first lock was this corpus's seal lock (`LOCK`): the journal import
+    registers a batch and seals it in one transaction (02 §7.6)."""
+    # one seal of a corpus at a time: `batch_seq` gapless from 1 (10 §2), and no version in two batches
+    conn.execute(f"SELECT pg_advisory_xact_lock({LOCK})", (corpus_id,))
+    added = conn.execute(ADDED, {"corpus": corpus_id, "max": max_chunks}).fetchall()
+    retired = conn.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
+    if not added and not retired:
+        return None
+    [(chunking, embedding)] = conn.execute(PROFILES, _versions(added + retired)).fetchall()  # fixed (09 §8)
+    query = "SELECT coalesce(max(batch_seq), 0) + 1 FROM ingestion.batches WHERE corpus_id = %s"
+    [(seq,)] = conn.execute(query, (corpus_id,)).fetchall()
+    counts = {"chunks_added": sum(row[2] for row in added), "chunks_retired": sum(row[2] for row in retired)}
+    counts["documents"] = len(added)
+    [(batch_id,)] = conn.execute(
+        "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
+        " documents) VALUES (%(corpus)s, %(seq)s, 'sealed', now(), %(chunks_added)s, %(chunks_retired)s,"
+        " %(documents)s) RETURNING batch_id::text",
+        {"corpus": corpus_id, "seq": seq, **counts},
+    ).fetchall()
+    conn.execute(ADD, {"corpus": corpus_id, "seq": seq, **_versions(added)})
+    conn.execute(RETIRE, {"corpus": corpus_id, "seq": seq, **_versions(retired)})
+    cause = str(uuid.uuid4())  # a cause of its own, until its callers pass theirs (10 §2)
+    event = {
+        "event_id": str(uuid.uuid4()),
+        "event_type": SEALED,
+        "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "producer": "ingestion",
+        "corpus_id": corpus_id,
+        "subject": f"batch:{seq}",
+        "correlation_id": cause,
+        "causation_id": cause,
+        "payload": {
+            "batch_id": batch_id,
+            "batch_seq": seq,
+            **counts,
+            "chunking_profile": chunking,
+            "embedding_profile": embedding,
+        },
+    }
+    conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
     return batch_id, seq

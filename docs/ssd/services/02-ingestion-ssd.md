@@ -80,7 +80,7 @@ Upstream: clients; the blob store; the gateway. Downstream: every other service,
 
 | Profile type | Parameters | Behaviour | Source |
 |---|---|---|---|
-| `recursive_char` | `chunk_size` (characters), `chunk_overlap` | recursive character splitting; one section per document | [Existing] `corpus/wikipedia.py`, `chunk`: 1,024 / 128 |
+| `recursive_char` | `chunk_size` (characters), `chunk_overlap`, `separators` (tried in order; the splitter's default `["\n\n", "\n", " ", ""]`) | recursive character splitting; one section per document | [Existing] `corpus/wikipedia.py`, `chunk`: 1,024 / 128 |
 | `adaptive_parent_child` | `l_embed`, `l_extractor`, `llm_budget`, `k_ctx`, `l_min`, `l_base`, `parent_max_tokens`, `tokenizer` | see below | [Intended] proposal §6 |
 
 `adaptive_parent_child`, as the proposal defines it:
@@ -343,6 +343,30 @@ until retention removes them.
 | Chunk already represented in the graph | `batch_seq` at or below the newest epoch's `through_batch_seq`, and `retired_batch_seq IS NULL` |
 | Failed or incomplete attempt | version `failed` (with `stage` and `error`); or `pipeline_api.batch_progress_v1` shows a stage of the chunk's batch as `failed` or `dead`; item-level failures are in the owning service's failure table |
 
+### 7.6 Journal import
+
+`python -m ig_ingestion.journal` imports the reference corpus (ING-13) from the text-free fixture: its vectors, its
+document and batch boundaries, and the checksums of the journal it was captured from. Alone, the fixture gives each
+chunk a placeholder text and each document an opaque name; where `IG_REFERENCE_JOURNAL` names the journal's
+directory, whose files must match the checksums, the journal's texts and titles. The journal has no source files, so
+an imported version's content is its one section: its chunk texts joined by a blank line, which the chunks locate
+themselves in. `content_hash` and `byte_size` are those of that text's UTF-8 bytes, so every stored hash is the hash
+of what is stored (10 §2); `token_count` and `lang` are null.
+
+The import writes the store directly: it is not a registration, so ING-1 to ING-3 do not apply and no job runs. A
+version is registered `ready` under the service's parity profiles (`profiles.json`: `recursive_char` 1,024 / 128
+with the splitter's default separators, and the journal's 384-dimension model on route `embedding-parity` with
+`centring = running_mean`), which the corpus must bind. `running_mean` describes the imported vectors only, which
+the prototype centred; the ingestion worker refuses to embed under it. A corpus holding another document is refused,
+so the journal's text goes into a corpus of its own, never over the placeholders.
+
+Each recorded batch is one transaction that takes the corpus's seal lock first. It checks the corpus (the bound
+profiles, no other document, its sealed batches the journal's first ones, chunk count for chunk count), registers the
+batch's documents, seals them with no cap, and checks the corpus again. A stopped run therefore leaves nothing pending
+for another seal to cut, a batch other than the journal's is never committed, and two runs on one corpus take its
+batches in turn. A run skips the batches already sealed, so a second run changes nothing and a stopped one is
+completed (IM-25).
+
 ---
 
 ## 8. Integration requirements
@@ -400,7 +424,7 @@ Acceptance criteria:
 | Topic | Note |
 |---|---|
 | Reusable | the splitter configuration of `corpus/wikipedia.py`, `chunk`; the retry-with-back-off fetch of `fetch`; the in-process embedder of `v2_orchestrator/ingest.py`, `embed_chunks_raw`, as a local adapter of the embedding port for development and for the parity path |
-| Not carried over | the running-mean centring; the JSONL journal and the memory-mapped matrix; position-as-identifier; the per-article secondary label |
+| Not carried over | the running-mean centring, except as a description of the imported vectors; the JSONL journal and the memory-mapped matrix, except as the journal import's input; position-as-identifier; the per-article secondary label |
 | New | the document registry and state machine; parsers; the adaptive chunker (the proposal's `chunker.py`); language detection; sealing; the two search functions; the journal import tool |
 | Refactoring of the prototype | none: it is read as a fixture |
 | Risk | parser quality on scanned or complex files dominates extraction quality and is unmeasured |

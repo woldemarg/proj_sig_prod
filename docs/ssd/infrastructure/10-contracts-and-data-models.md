@@ -41,7 +41,7 @@ resource attribute in telemetry.
 | corpus alias | string, same pattern as `corpus_id` | `coordinator` | names one corpus at a time; an operator switches it after a `rebuild_corpus` ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); an HTTP path accepts it in place of `corpus_id`; aliases and corpus ids share one namespace, so creating either under a name the other uses is `conflict` | — |
 | `document_id` | UUID | `ingestion` | permanent for a source document in a corpus | (`corpus_id`, `external_id`) |
 | `document_version` | integer ≥ 1 | `ingestion` | increments when the content hash of a document changes, also back to earlier content | (`document_id`, `content_hash` of the current version) |
-| `content_hash` | hex SHA-256 of the raw source bytes | `ingestion` | content address of a document version | — |
+| `content_hash` | hex SHA-256 of the raw source bytes; of a version the journal import writes, of its one section's UTF-8 text (02 §7.6) | `ingestion` | content address of a document version | — |
 | `section_id` | bigint | `ingestion` | parent section of a chunk (parent–child chunking) | (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) |
 | `chunk_id` | bigint | `ingestion` | stable for the life of the corpus; never reused | (`document_id`, `document_version`, `chunking_profile`, `ordinal`) |
 | `text_hash` | hex SHA-256 of the chunk text exactly as stored (UTF-8) | `ingestion` | content address of a chunk text; the key of the mention cache | — |

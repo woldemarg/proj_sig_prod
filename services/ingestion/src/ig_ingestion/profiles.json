@@ -1,0 +1,21 @@
+[
+  {
+    "kind": "chunking",
+    "name": "parity",
+    "config": {"type": "recursive_char", "chunk_size": 1024, "chunk_overlap": 128, "separators": ["\n\n", "\n", " ", ""]}
+  },
+  {
+    "kind": "embedding",
+    "name": "parity",
+    "config": {
+      "route": "embedding-parity",
+      "expected_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "dimensions": 384,
+      "normalise": true,
+      "query_prefix": "",
+      "passage_prefix": "",
+      "centring": "running_mean",
+      "storage": "full"
+    }
+  }
+]
