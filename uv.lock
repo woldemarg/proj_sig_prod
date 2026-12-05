@@ -7,6 +7,7 @@ members = [
     "ig-common",
     "ig-coordinator",
     "ig-graph",
+    "ig-ingestion",
 ]
 
 [manifest.dependency-groups]
@@ -252,6 +253,17 @@ requires-dist = [
     { name = "scikit-learn", specifier = "==1.9.0" },
     { name = "scipy", specifier = "==1.18.0" },
 ]
+
+[[package]]
+name = "ig-ingestion"
+version = "0.1.0"
+source = { editable = "services/ingestion" }
+dependencies = [
+    { name = "ig-common" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ig-common", editable = "libs/ig_common" }]
 
 [[package]]
 name = "iniconfig"

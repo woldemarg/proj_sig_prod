@@ -1,0 +1,142 @@
+"""Sealing (02 §7.3): a corpus's pending changes become its next batch, with the sealed event, in one transaction."""
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+import psycopg
+from psycopg import pq
+from psycopg.types.json import Jsonb
+
+SEALED = "ingestion.batch.sealed.v1"
+
+# Ready versions not sealed yet, in registration order, with their chunk counts: the first one, then the next ones
+# while the running total stays within `max` (no `max`: all). A version is never split. A version of a deleted
+# document, or one older than a sealed version of its document, is never added (02 §7.3).
+ADDED = """
+SELECT document_id, document_version, chunks FROM (
+    SELECT v.document_id, v.document_version, v.registered_seq, count(c.chunk_id) AS chunks,
+           sum(count(c.chunk_id)) OVER w AS total, row_number() OVER w AS n
+    FROM ingestion.document_versions v
+    JOIN ingestion.documents d USING (document_id)
+    LEFT JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version, c.chunking_profile)
+                                  = (d.corpus_id, v.document_id, v.document_version, v.chunking_profile)
+    WHERE d.corpus_id = %(corpus)s AND d.state <> 'deleted' AND v.state = 'ready' AND v.sealed_batch_seq IS NULL
+      AND NOT EXISTS (SELECT FROM ingestion.document_versions s WHERE s.document_id = v.document_id
+                      AND s.document_version > v.document_version AND s.sealed_batch_seq IS NOT NULL)
+    GROUP BY v.document_id, v.document_version, v.registered_seq
+    WINDOW w AS (ORDER BY v.registered_seq)
+) pending
+WHERE n = 1 OR %(max)s::bigint IS NULL OR total <= %(max)s
+ORDER BY registered_seq
+"""
+
+# Versions whose sealed chunks leave the corpus with this batch: every one of a deleted document, and each older one of
+# a document whose newer version this batch adds, so that a supersession is sealed whole.
+RETIRED = """
+SELECT v.document_id, v.document_version, count(c.chunk_id) AS chunks
+FROM ingestion.document_versions v
+JOIN ingestion.documents d USING (document_id)
+JOIN ingestion.chunks c
+    ON (c.corpus_id, c.document_id, c.document_version) = (d.corpus_id, v.document_id, v.document_version)
+WHERE d.corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
+  AND (d.state = 'deleted' OR EXISTS (
+      SELECT FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]) a(document_id, document_version)
+      WHERE a.document_id = v.document_id AND a.document_version > v.document_version))
+GROUP BY v.document_id, v.document_version
+"""
+
+# The added versions are stamped sealed; their chunks get `batch_seq`, and `position` by (`registered_seq`, `ordinal`).
+ADD = """
+WITH versions AS (
+    UPDATE ingestion.document_versions v SET sealed_batch_seq = %(seq)s
+    FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]) a(document_id, document_version)
+    WHERE (v.document_id, v.document_version) = (a.document_id, a.document_version)
+    RETURNING v.document_id, v.document_version, v.chunking_profile, v.registered_seq
+), added AS (
+    SELECT c.chunk_id, row_number() OVER (ORDER BY v.registered_seq, c.ordinal) - 1 AS position
+    FROM versions v
+    JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version, c.chunking_profile)
+                             = (%(corpus)s, v.document_id, v.document_version, v.chunking_profile)
+), stamped AS (
+    UPDATE ingestion.chunks c SET batch_seq = %(seq)s
+    FROM added WHERE (c.corpus_id, c.chunk_id) = (%(corpus)s, added.chunk_id)
+)
+INSERT INTO ingestion.batch_chunks (corpus_id, batch_seq, chunk_id, op, position)
+SELECT %(corpus)s, %(seq)s, chunk_id, 'add', position FROM added
+"""
+
+RETIRE = """
+WITH versions AS (
+    UPDATE ingestion.document_versions v SET retired_batch_seq = %(seq)s
+    FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]) a(document_id, document_version)
+    WHERE (v.document_id, v.document_version) = (a.document_id, a.document_version)
+    RETURNING v.document_id, v.document_version
+), retired AS (
+    UPDATE ingestion.chunks c SET retired_batch_seq = %(seq)s
+    FROM versions v
+    WHERE (c.corpus_id, c.document_id, c.document_version) = (%(corpus)s, v.document_id, v.document_version)
+    RETURNING c.chunk_id
+)
+INSERT INTO ingestion.batch_chunks (corpus_id, batch_seq, chunk_id, op)
+SELECT %(corpus)s, %(seq)s, chunk_id, 'retire' FROM retired
+"""
+
+PROFILES = """
+SELECT DISTINCT chunking_profile, embedding_profile FROM ingestion.document_versions
+WHERE (document_id, document_version) IN (SELECT * FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]))
+"""
+
+
+def _versions(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
+    """The arrays the queries unnest: the document ids and version numbers of `rows`."""
+    return {"documents": [row[0] for row in rows], "versions": [row[1] for row in rows]}
+
+
+def seal(conn: psycopg.Connection, corpus_id: str, max_chunks: int | None = None) -> tuple[str, int] | None:
+    """Seals the pending changes of a corpus as its next batch, in a transaction of its own on a connection of role
+    `ingestion`; (`batch_id`, `batch_seq`), or None when nothing is pending. `max_chunks` is `seal.max_chunks`."""
+    # Its locks come in one order: this corpus's seal lock, its rows, then the append lock of publish_event (09 §5).
+    # Inside a caller's transaction they would follow the caller's, and one holding the append lock deadlocks.
+    if conn.info.transaction_status != pq.TransactionStatus.IDLE:
+        raise psycopg.ProgrammingError("seal runs in a transaction of its own")
+    with conn.transaction():
+        # one seal of a corpus at a time: `batch_seq` gapless from 1 (10 §2), and no version in two batches
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('ingestion.batches'), hashtext(%s))", (corpus_id,))
+        added = conn.execute(ADDED, {"corpus": corpus_id, "max": max_chunks}).fetchall()
+        retired = conn.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
+        if not added and not retired:
+            return None
+        [(chunking, embedding)] = conn.execute(PROFILES, _versions(added + retired)).fetchall()  # fixed (09 §8)
+        query = "SELECT coalesce(max(batch_seq), 0) + 1 FROM ingestion.batches WHERE corpus_id = %s"
+        [(seq,)] = conn.execute(query, (corpus_id,)).fetchall()
+        counts = {"chunks_added": sum(row[2] for row in added), "chunks_retired": sum(row[2] for row in retired)}
+        counts["documents"] = len(added)
+        [(batch_id,)] = conn.execute(
+            "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
+            " documents) VALUES (%(corpus)s, %(seq)s, 'sealed', now(), %(chunks_added)s, %(chunks_retired)s,"
+            " %(documents)s) RETURNING batch_id::text",
+            {"corpus": corpus_id, "seq": seq, **counts},
+        ).fetchall()
+        conn.execute(ADD, {"corpus": corpus_id, "seq": seq, **_versions(added)})
+        conn.execute(RETIRE, {"corpus": corpus_id, "seq": seq, **_versions(retired)})
+        cause = str(uuid.uuid4())  # a cause of its own, until its callers pass theirs (10 §2)
+        event = {
+            "event_id": str(uuid.uuid4()),
+            "event_type": SEALED,
+            "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "producer": "ingestion",
+            "corpus_id": corpus_id,
+            "subject": f"batch:{seq}",
+            "correlation_id": cause,
+            "causation_id": cause,
+            "payload": {
+                "batch_id": batch_id,
+                "batch_seq": seq,
+                **counts,
+                "chunking_profile": chunking,
+                "embedding_profile": embedding,
+            },
+        }
+        conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
+    return batch_id, seq

@@ -225,6 +225,8 @@ structural build. The per-batch kinds `extractor`, `resolution`, `structural` an
 batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpora/{corpus_id}` refuses with
 `conflict` to bind one that was unbound, because the earlier batches would lack the stage, and to unbind one that was
 bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
+A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
+that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
 Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with
 `invalid_request` to bind their profile kinds, `analytics` and `passport` (section 6.1; IM-17).
 

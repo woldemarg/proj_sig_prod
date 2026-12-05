@@ -44,6 +44,7 @@ ProfileKind = Literal[
     "summary",
     "layout",
 ]
+REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes only with a new corpus (09 §8)
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
 
 
@@ -290,8 +291,12 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         if unsupported := sorted(UNSUPPORTED_KINDS.intersection(kinds)):
             message = "the scheduler coalesces these kinds' jobs from Stage 6 (09 §6.1)"
             raise http.ApiError("invalid_request", message, {"kinds": unsupported})
-        bound = conn.execute("SELECT kind FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
-        changed = sorted(PER_BATCH & ({row["kind"] for row in bound} ^ set(kinds)))
+        rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
+        bound = {row["kind"]: row["profile_id"] for row in rows}
+        if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
+            message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
+            raise http.ApiError("conflict", message, {"kinds": rebuilt})
+        changed = sorted(PER_BATCH & (bound.keys() ^ set(kinds)))
         query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
         if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
             message = "the corpus has a sealed batch: its per-batch kinds change only with a rebuild (09 §6)"
