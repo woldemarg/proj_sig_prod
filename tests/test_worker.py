@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -135,12 +136,19 @@ def test_a_failure_after_the_lease_is_lost_changes_nothing(url: str) -> None:
     assert state(url, job_id) == ("cancelled", None)
 
 
-def test_a_broken_heartbeat_connection_is_logged_and_the_job_still_completes(
-    url: str, caplog: pytest.LogCaptureFixture
-) -> None:
+def lease_expiry(url: str, job_id: str) -> datetime:
+    with connect(url) as conn:
+        return conn.execute("SELECT lease_expires_at FROM pipeline.jobs WHERE job_id = %s", (job_id,)).fetchone()[0]
+
+
+def test_a_dropped_heartbeat_connection_is_logged_and_reopened(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    extended: list[bool] = []
+
     def handler(task: Task) -> None:
-        only.beat.close()
-        time.sleep(1.5)  # past one heartbeat, a third of the 3 s lease
+        with connect(url) as admin:
+            admin.execute("SELECT pg_terminate_backend(%s)", (only.beat.info.backend_pid,))
+        time.sleep(2.5)  # the beat at 1 s fails, the beat at 2 s reconnects (a third of the 3 s lease)
+        extended.append(lease_expiry(url, task.job["job_id"]) > datetime.fromisoformat(task.job["lease_expires_at"]))
         with task.finish(grown(task)):
             pass
 
@@ -148,8 +156,20 @@ def test_a_broken_heartbeat_connection_is_logged_and_the_job_still_completes(
         (job_id,) = enqueue(coordinator, job(1))
     with worker(url, handler, lease_seconds=3) as only:
         assert only.run_once()
+    assert extended == [True]
     assert state(url, job_id)[0] == "succeeded"
-    assert "heartbeat failed" in worker_log(caplog)
+    assert worker_log(caplog) == ["heartbeat failed"]
+
+
+def test_an_error_of_the_handler_s_own_sql_is_its_failure_not_a_lost_lease(url: str) -> None:
+    def handler(task: Task) -> None:
+        task.conn.execute("SELECT lastval()")  # object_not_in_prerequisite_state, as a stale owner gets
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler) as only:
+        assert only.run_once()
+    assert state(url, job_id) == ("queued", "internal_error")
 
 
 def worker_log(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -180,9 +200,12 @@ def test_a_stale_worker_s_output_rolls_back_with_its_refused_completion(
 
 def test_the_heartbeat_keeps_a_job_that_outlives_its_lease(url: str) -> None:
     reclaimed: list[int] = []
+    extended: list[bool] = []
 
     def handler(task: Task) -> None:
-        time.sleep(4)  # longer than the 3 s lease
+        time.sleep(1.4)  # past the first beat, at a third of the 3 s lease
+        extended.append(lease_expiry(url, task.job["job_id"]) > datetime.fromisoformat(task.job["lease_expires_at"]))
+        time.sleep(2.6)  # longer than the lease in all
         with connect(url) as admin:
             reclaimed.append(admin.execute("SELECT pipeline.reclaim_expired_leases()").fetchone()[0])
         with task.finish(grown(task)):
@@ -192,7 +215,7 @@ def test_the_heartbeat_keeps_a_job_that_outlives_its_lease(url: str) -> None:
         (job_id,) = enqueue(coordinator, job(1))
     with worker(url, handler, lease_seconds=3) as only:
         assert only.run_once()
-    assert reclaimed == [0]
+    assert extended == [True] and reclaimed == [0]
     assert state(url, job_id)[0] == "succeeded"
 
 
@@ -200,7 +223,7 @@ def test_the_heartbeat_keeps_a_job_that_outlives_its_lease(url: str) -> None:
     ("failure", "status", "code"),
     [
         (JobFailed("upstream_timeout", "no answer in time", retryable=True), "queued", "upstream_timeout"),
-        (JobFailed("profile_mismatch", "the profile changed", retryable=False), "dead", "profile_mismatch"),
+        (JobFailed("profile_mismatch", "the profile changed " * 150, retryable=False), "dead", "profile_mismatch"),
         (ValueError("unexpected"), "queued", "internal_error"),
     ],
 )
@@ -215,9 +238,10 @@ def test_a_handler_failure_is_recorded_and_retried_only_when_a_retry_can_succeed
     with worker(url, handler) as only:
         assert only.run_once()
     assert state(url, job_id) == (status, code)
+    logged_events(url)  # a dead job's event, with its error, validates: a message is at most 2,000 characters
 
 
-def test_a_job_or_an_event_the_contract_refuses_and_a_handler_that_never_finishes_fail_for_good(url: str) -> None:
+def test_a_refused_event_or_an_unfinished_handler_is_retried_and_a_refused_job_fails_for_good(url: str) -> None:
     def refused(task: Task) -> None:
         with task.finish([(GROWN, "batch:1", {"batch_seq": 1})]):  # an incomplete payload
             pass
@@ -232,11 +256,11 @@ def test_a_job_or_an_event_the_contract_refuses_and_a_handler_that_never_finishe
         with worker(url, handler) as only:
             assert only.run_once()
     assert [state(url, job_id) for job_id in jobs] == [
-        ("dead", "internal_error"),
-        ("dead", "internal_error"),
+        ("queued", "internal_error"),  # retryable, as every internal_error (10 §7)
+        ("queued", "internal_error"),
         ("dead", "invalid_request"),
     ]
-    assert [e["event_type"] for e in logged_events(url)] == ["pipeline.job.dead.v1"] * 3
+    assert [e["event_type"] for e in logged_events(url)] == ["pipeline.job.dead.v1"]
 
 
 def test_completion_events_carry_ids_derived_from_the_job_and_its_correlation(

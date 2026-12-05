@@ -5,10 +5,11 @@ writes its output and the job completes; the job's result is the payload of the 
 lost lease stops it there, either before the transaction (the heartbeat saw the loss and set `task.lost`) or by
 rolling the whole transaction back (`complete_job` refuses a stale owner). Output a handler commits earlier, in its
 own transactions, must be idempotent (09 §7.1): a repeated job finds it. A handler signals a failure by raising
-`JobFailed`; any other exception is a retryable `internal_error`.
+`JobFailed`; any other exception, its own SQL errors included, is a retryable `internal_error` (10 §7).
 
-The worker holds two connections, one for the handler and one for the heartbeat thread, and validates the claimed job
-and the events it emits when given a `validate` callable (tests and CI, 10 §11).
+The worker holds two connections, one for the handler and one for the heartbeat thread, which reopens its connection
+after a drop. It validates the claimed job and the events it emits when given a `validate` callable (tests and CI,
+10 §11).
 """
 
 import contextlib
@@ -67,14 +68,17 @@ class Task:
         self.check()
         envelopes = [self._envelope(ordinal, *event) for ordinal, event in enumerate(events)]
         for envelope in envelopes:
-            _checked(self.validate, "events", envelope, "internal_error")
+            _checked(self.validate, "events", envelope, "internal_error", retryable=True)
         result = Jsonb(envelopes[0]["payload"]) if envelopes else None
         with self.conn.transaction():
             yield self.conn
-            self.conn.execute(
-                "SELECT pipeline.complete_job(%s, %s, %s, %s::jsonb[])",
-                (self.job["job_id"], self.worker_id, result, [Jsonb(e) for e in envelopes]),
-            )
+            try:
+                self.conn.execute(
+                    "SELECT pipeline.complete_job(%s, %s, %s, %s::jsonb[])",
+                    (self.job["job_id"], self.worker_id, result, [Jsonb(e) for e in envelopes]),
+                )
+            except errors.ObjectNotInPrerequisiteState as refused:  # not the owner any more (09 §3.1)
+                raise LeaseLost(self.job["job_id"]) from refused
         self.finished = True
 
     def _envelope(self, ordinal: int, event_type: str, subject: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -99,13 +103,13 @@ class Task:
 Handler = Callable[[Task], None]
 
 
-def _checked(validate: Validate | None, contract: str, document: dict[str, Any], code: str) -> None:
+def _checked(validate: Validate | None, contract: str, document: dict[str, Any], code: str, retryable: bool) -> None:
     if validate is None:
         return
     try:
         validate(contract, document)
     except Exception as refused:  # the message names the contract only: a document may hold text
-        raise JobFailed(code, f"the {contract} contract refuses it", retryable=False) from refused
+        raise JobFailed(code, f"the {contract} contract refuses it", retryable) from refused
 
 
 class Worker:
@@ -119,7 +123,8 @@ class Worker:
         lease_seconds: int | None = None,
         validate: Validate | None = None,
     ) -> None:
-        self.producer, self.handlers, self.lease_seconds, self.validate = producer, handlers, lease_seconds, validate
+        self.url, self.producer, self.handlers = url, producer, handlers
+        self.lease_seconds, self.validate = lease_seconds, validate
         # Unique per worker: a lease is fenced by this id alone, so no two workers may share it.
         self.worker_id = f"{producer}@{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.conn = psycopg.connect(url, autocommit=True)
@@ -147,15 +152,15 @@ class Worker:
         context = {"job_id": job["job_id"], "corpus_id": job["corpus_id"], "correlation_id": job["correlation_id"]}
         lease = datetime.fromisoformat(job["lease_expires_at"]) - datetime.fromisoformat(job["started_at"])
         lost, stop = threading.Event(), threading.Event()
-        beat = threading.Thread(target=self._heartbeat, args=(job["job_id"], lease.total_seconds() / 3, stop, lost))
-        beat.start()
+        heart = threading.Thread(target=self._heartbeat, args=(job["job_id"], lease.total_seconds() / 3, stop, lost))
+        heart.start()
         try:
-            _checked(self.validate, "jobs", job, "invalid_request")
+            _checked(self.validate, "jobs", job, "invalid_request", retryable=False)
             task = Task(job, self.conn, lost, self.producer, self.worker_id, self.validate)
             self.handlers[job["job_type"]](task)
             if not task.finished:
-                raise JobFailed("internal_error", "the handler returned without finishing", retryable=False)
-        except (LeaseLost, errors.ObjectNotInPrerequisiteState):
+                raise JobFailed("internal_error", "the handler returned without finishing", retryable=True)
+        except LeaseLost:
             log.warning("lease lost; the job's uncommitted work is dropped", extra=context)
         except JobFailed as failure:
             self._fail(job, failure.code, str(failure), failure.retryable, context)
@@ -164,22 +169,30 @@ class Worker:
             self._fail(job, "internal_error", type(failure).__name__, True, context)
         finally:
             stop.set()
-            beat.join()
+            heart.join()
         return True
 
     def _fail(self, job: dict[str, Any], code: str, message: str, retryable: bool, context: dict[str, str]) -> None:
-        error = {"code": code, "message": message, "retryable": retryable, "correlation_id": job["correlation_id"]}
+        error = {
+            "code": code,
+            "message": message[:2000],
+            "retryable": retryable,
+            "correlation_id": job["correlation_id"],
+        }
         try:
             self.conn.execute("SELECT pipeline.fail_job(%s, %s, %s)", (job["job_id"], self.worker_id, Jsonb(error)))
         except errors.ObjectNotInPrerequisiteState:
             log.warning("lease lost before the failure was recorded", extra=context)
 
     def _heartbeat(self, job_id: str, every: float, stop: threading.Event, lost: threading.Event) -> None:
-        beat = "SELECT pipeline.heartbeat(%s, %s, %s)"
         while not stop.wait(every):
             try:
-                [(alive,)] = self.beat.execute(beat, (job_id, self.worker_id, self.lease_seconds)).fetchall()
-            except psycopg.Error:  # ponytail: no reconnect; the lease expires and complete_job fences the job
+                if self.beat.closed:  # dropped at an earlier beat: reopen it, or every later job loses its lease
+                    self.beat = psycopg.connect(self.url, autocommit=True)
+                [(alive,)] = self.beat.execute(
+                    "SELECT pipeline.heartbeat(%s, %s, %s)", (job_id, self.worker_id, self.lease_seconds)
+                ).fetchall()
+            except psycopg.Error:  # the next beat tries again; meanwhile the lease may expire, and complete_job fences
                 log.warning("heartbeat failed", extra={"job_id": job_id}, exc_info=True)
                 continue
             if not alive:
