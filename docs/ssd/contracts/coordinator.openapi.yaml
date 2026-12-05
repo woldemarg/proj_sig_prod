@@ -347,6 +347,7 @@ paths:
       parameters:
         - name: corpus_id
           in: query
+          description: A corpus id; an alias is resolved only in a path, not here.
           schema:
             $ref: '#/components/schemas/CorpusName'
         - name: job_type
@@ -359,7 +360,7 @@ paths:
         - name: cursor
           in: query
           description: Opaque; the `next_cursor` of the previous page.
-          schema: { type: string }
+          schema: { type: string, pattern: '^[0-9]{1,18}$' }
         - $ref: '#/components/parameters/Limit'
       responses:
         '200':

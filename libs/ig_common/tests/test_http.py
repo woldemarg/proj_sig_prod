@@ -1,7 +1,7 @@
 """The HTTP base (10 §7, §9; 09 §10) on a toy app: errors, identity, correlation, health, readiness and metrics."""
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 import pytest
 from fastapi import Depends, FastAPI
@@ -14,21 +14,22 @@ ADMIN = {"X-User-Id": "u1", "X-User-Roles": "admin"}
 
 class Thing(BaseModel):
     size: int
+    counts: dict[Literal["small"], int] = {}
 
 
 def toy(ready: bool = True) -> FastAPI:
     app = http.create_app("toy", "0", ready=lambda: ready, metrics=lambda: "toy_up 1\n")
 
     @app.get("/v1/things/{thing_id}")
-    def get(thing_id: int, who: Annotated[http.Identity, Depends(http.role("operator"))]) -> dict[str, object]:
+    def get(thing_id: int, who: Annotated[str, Depends(http.role("operator"))]) -> dict[str, object]:
         if thing_id == 0:
             raise http.ApiError("not_found", "no thing 0", {"thing_id": 0})
         if thing_id == 1:
             raise RuntimeError("secret detail")
-        return {"thing_id": thing_id, "user": who.user, "roles": sorted(who.roles)}
+        return {"thing_id": thing_id, "user": who}
 
     @app.post("/v1/things")
-    def post(thing: Thing, who: Annotated[http.Identity, Depends(http.role("admin"))]) -> Thing:
+    def post(thing: Thing, who: Annotated[str, Depends(http.role("admin"))]) -> Thing:
         return thing
 
     return app
@@ -55,7 +56,7 @@ def test_a_request_without_a_user_is_unauthenticated_and_one_without_the_role_fo
 
 def test_a_role_includes_the_roles_below_it(client: TestClient) -> None:
     response = client.get("/v1/things/2", headers={"X-User-Id": "u1", "X-User-Roles": "reader, admin"})
-    assert response.json() == {"thing_id": 2, "user": "u1", "roles": ["admin", "reader"]}
+    assert response.json() == {"thing_id": 2, "user": "u1"}
     operator = {"X-User-Id": "u1", "X-User-Roles": "operator"}
     assert client.get("/v1/things/2", headers=operator).status_code == 200
     assert client.post("/v1/things", json={"size": 1}, headers=operator).status_code == 403
@@ -89,12 +90,16 @@ def test_a_malformed_request_is_invalid_and_names_the_field_without_echoing_the_
     assert response.json()["error"]["details"] == {"fields": ["body.size"]}
     assert "secret input" not in response.text
     assert client.get("/v1/things/x", headers=ADMIN).json()["error"]["details"] == {"fields": ["path.thing_id"]}
+    response = client.post("/v1/things", json={"size": 1, "counts": {"secret key": "x"}}, headers=ADMIN)
+    assert response.json()["error"]["details"] == {"fields": ["body.counts"]}  # a bad key and its bad value
+    assert "secret key" not in response.text
 
 
 def test_an_unknown_path_is_not_found_and_a_wrong_method_invalid(client: TestClient) -> None:
-    assert client.get("/v1/nothing", headers=ADMIN).json()["error"]["code"] == "not_found"
+    response = client.get("/v1/nothing", headers=ADMIN)
+    assert (response.status_code, response.json()["error"]["code"]) == (404, "not_found")
     response = client.delete("/v1/things/2", headers=ADMIN)
-    assert (response.status_code, response.json()["error"]["code"]) == (405, "invalid_request")
+    assert (response.status_code, response.json()["error"]["code"]) == (400, "invalid_request")
 
 
 def test_an_unexpected_error_is_an_internal_error_without_its_detail(caplog: pytest.LogCaptureFixture) -> None:

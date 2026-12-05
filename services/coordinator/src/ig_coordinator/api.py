@@ -26,6 +26,7 @@ from ig_coordinator.scheduler import CONSUMER
 
 SCHEMA_VERSION = 7  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
+POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 NAME = r"^[a-z][a-z0-9-]{0,39}$"
 PER_BATCH = {"extractor", "resolution", "structural"}  # bound before the first sealed batch, or never (09 §6)
 IDEMPOTENCY = sql.Identifier("pipeline", "idempotency_keys")
@@ -158,25 +159,28 @@ def _connection(request: Request) -> Iterator[Conn]:
 
 
 # Routes declare the identity first: a request without one is refused before a connection opens.
-Operator = Annotated[http.Identity, Depends(http.role("operator"))]
-Admin = Annotated[http.Identity, Depends(http.role("admin"))]
+Operator = Annotated[str, Depends(http.role("operator"))]
+Admin = Annotated[str, Depends(http.role("admin"))]
 Connection = Annotated[Conn, Depends(_connection)]
 CorpusId = Annotated[str, Path(pattern=NAME)]
 Limit = Annotated[int, Query(ge=1, le=500)]
 IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 JOB = sql.SQL(", ").join(map(sql.Identifier, Job.model_fields))
 EVENT = sql.SQL(", ").join(map(sql.Identifier, Event.model_fields))
-# The newest payload of each event type a summary reads, per corpus (09 §3.2, §10). ponytail: aggregates the whole log
-# per request; per-corpus lookups on an index with event_seq when logs grow long.
-NEWEST = """WITH newest AS (
+# Per corpus, its newest event, and the payload of its newest event of each type a summary reads (09 §3.2, §10).
+# ponytail: one pass over the log per request; per-corpus lookups on an index with event_seq when logs grow long.
+NEWEST = """WITH latest AS (
     SELECT corpus_id, max(event_seq) AS event_seq,
-           (array_agg(payload ORDER BY event_seq DESC) FILTER (WHERE event_type = 'ingestion.batch.sealed.v1'))[1]
-               AS sealed,
-           (array_agg(payload ORDER BY event_seq DESC) FILTER (WHERE event_type = 'graph.epoch.published.v1'))[1]
-               AS epoch,
-           (array_agg(payload ORDER BY event_seq DESC) FILTER (WHERE event_type = 'analytics.run.completed.v1'))[1]
-               AS run
-    FROM pipeline.events GROUP BY corpus_id)
+           max(event_seq) FILTER (WHERE event_type = 'ingestion.batch.sealed.v1') AS sealed,
+           max(event_seq) FILTER (WHERE event_type = 'graph.epoch.published.v1') AS epoch,
+           max(event_seq) FILTER (WHERE event_type = 'analytics.run.completed.v1') AS run
+    FROM pipeline.events GROUP BY corpus_id),
+newest AS (
+    SELECT l.corpus_id, l.event_seq, s.payload AS sealed, e.payload AS epoch, r.payload AS run
+    FROM latest l
+    LEFT JOIN pipeline.events s ON s.corpus_id = l.corpus_id AND s.event_seq = l.sealed
+    LEFT JOIN pipeline.events e ON e.corpus_id = l.corpus_id AND e.event_seq = l.epoch
+    LEFT JOIN pipeline.events r ON r.corpus_id = l.corpus_id AND r.event_seq = l.run)
 """
 CORPORA = (
     NEWEST
@@ -218,9 +222,9 @@ ORDER BY c.corpus_id"""
 router = APIRouter(prefix="/v1")
 
 
-def _audit(conn: Conn, request: Request, who: http.Identity, action: str, target: str) -> None:
+def _audit(conn: Conn, request: Request, who: str, action: str, target: str) -> None:
     query = "INSERT INTO pipeline.audit (operator, action, target, correlation_id) VALUES (%s, %s, %s, %s)"
-    conn.execute(query, (who.user, action, target, request.state.correlation_id))
+    conn.execute(query, (who, action, target, request.state.correlation_id))
 
 
 def _resolve(conn: Conn, name: str) -> str:
@@ -256,7 +260,7 @@ def register_profile(
         _audit(conn, request, who, "register_profile", row["profile_id"])
         return row
 
-    return Profile(**http.idempotent(conn, IDEMPOTENCY, key, {"register_profile": body.model_dump()}, run))
+    return Profile(**http.idempotent(conn, IDEMPOTENCY, who, key, {"register_profile": body.model_dump()}, run))
 
 
 @router.get("/corpora", tags=["registry"], responses=http.errors(401, 403))
@@ -334,21 +338,20 @@ def list_jobs(
     corpus_id: Annotated[str | None, Query(pattern=NAME)] = None,
     job_type: str | None = None,
     status: JobStatus | None = None,
-    cursor: Annotated[uuid.UUID | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
+    cursor: Annotated[str | None, Query(pattern=r"^[0-9]{1,18}$", description="Opaque; the previous page's.")] = None,
     limit: Limit = 100,
 ) -> JobList:
     query = sql.SQL(
-        "SELECT {} FROM pipeline.jobs"
+        "SELECT {}, enqueue_seq FROM pipeline.jobs"
         " WHERE (%(corpus_id)s::text IS NULL OR corpus_id = %(corpus_id)s)"
         " AND (%(job_type)s::text IS NULL OR job_type = %(job_type)s)"
         " AND (%(status)s::text IS NULL OR status = %(status)s)"
-        " AND (%(cursor)s::uuid IS NULL"
-        "      OR enqueue_seq > (SELECT enqueue_seq FROM pipeline.jobs WHERE job_id = %(cursor)s))"
-        " ORDER BY enqueue_seq LIMIT %(limit)s"
+        " AND enqueue_seq > %(after)s ORDER BY enqueue_seq LIMIT %(limit)s"
     ).format(JOB)
-    filters = {"corpus_id": corpus_id, "job_type": job_type, "status": status, "cursor": cursor, "limit": limit}
-    items = [Job(**row) for row in conn.execute(query, filters)]
-    return JobList(items=items, next_cursor=str(items[-1].job_id) if len(items) == limit else None)
+    filters = {"corpus_id": corpus_id, "job_type": job_type, "status": status, "after": int(cursor or 0)}
+    rows = conn.execute(query, filters | {"limit": limit}).fetchall()
+    after = str(rows[-1]["enqueue_seq"]) if len(rows) == limit else None  # the cursor: the last job's enqueue order
+    return JobList(items=[Job(**row) for row in rows], next_cursor=after)
 
 
 @router.get("/jobs/{job_id}", tags=["jobs"], responses=http.errors(400, 401, 403, 404))
@@ -363,11 +366,11 @@ def retry_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Reque
     def run() -> dict[str, Any]:
         if (status := _job(conn, job_id, lock=True)["status"]) != "dead":
             raise http.ApiError("conflict", f"the job is {status}; only a dead job is retried")
-        conn.execute("SELECT pipeline.retry_job(%s)", (job_id,))
+        [row] = conn.execute("SELECT pipeline.retry_job(%s) AS job", (job_id,)).fetchall()
         _audit(conn, request, who, "retry_job", str(job_id))
-        return Job(**_job(conn, job_id)).model_dump(mode="json")
+        return Job(**row["job"]).model_dump(mode="json")
 
-    return Job(**http.idempotent(conn, IDEMPOTENCY, key, {"retry_job": str(job_id)}, run))
+    return Job(**http.idempotent(conn, IDEMPOTENCY, who, key, {"retry_job": str(job_id)}, run))
 
 
 @router.post("/jobs/{job_id}:cancel", tags=["jobs"], responses=http.errors(400, 401, 403, 404, 409))
@@ -379,18 +382,21 @@ def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Requ
         if job["status"] not in ("queued", "running", "dead"):
             raise http.ApiError("conflict", f"the job is {job['status']}")
         # A running job's worker finds it no longer leased at its next heartbeat and stops (09 §4).
-        cancel = "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL"
-        conn.execute(cancel + " WHERE job_id = %s", (job_id,))
+        cancel = sql.SQL(
+            "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL"
+            " WHERE job_id = %s RETURNING {}"
+        ).format(JOB)
+        [row] = conn.execute(cancel, (job_id,)).fetchall()
         _audit(conn, request, who, "cancel_job", str(job_id))
-        return Job(**_job(conn, job_id)).model_dump(mode="json")
+        return Job(**row).model_dump(mode="json")
 
-    return Job(**http.idempotent(conn, IDEMPOTENCY, key, {"cancel_job": str(job_id)}, run))
+    return Job(**http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, run))
 
 
-def _ready(url: str) -> bool:
-    with psycopg.connect(url) as conn:
-        [(version,)] = conn.execute("SELECT max(version) FROM public.schema_migrations").fetchall()
-    return version is not None and version >= SCHEMA_VERSION
+def _ready(pool: ConnectionPool[Conn]) -> bool:
+    with pool.connection(timeout=2) as conn:
+        [row] = conn.execute("SELECT max(version) AS version FROM public.schema_migrations").fetchall()
+    return row["version"] is not None and row["version"] >= SCHEMA_VERSION
 
 
 def _metrics(pool: ConnectionPool[Conn]) -> str:
@@ -408,7 +414,9 @@ def _metrics(pool: ConnectionPool[Conn]) -> str:
 def create(url: str) -> FastAPI:
     """The operations API on the database at `url`, connected as role `coordinator`."""
     kwargs = {"autocommit": True, "row_factory": dict_row}
-    pool = ConnectionPool(url, min_size=1, max_size=POOL_SIZE, open=False, connection_class=Conn, kwargs=kwargs)
+    pool = ConnectionPool(
+        url, min_size=1, max_size=POOL_SIZE, timeout=POOL_WAIT, open=False, connection_class=Conn, kwargs=kwargs
+    )
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -421,7 +429,7 @@ def create(url: str) -> FastAPI:
     app = http.create_app(
         "InsightGraph Coordinator Operations API",
         "1.0.0",
-        ready=lambda: _ready(url),
+        ready=lambda: _ready(pool),
         metrics=lambda: _metrics(pool),
         lifespan=lifespan,
     )

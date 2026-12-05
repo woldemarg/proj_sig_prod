@@ -132,6 +132,8 @@ def test_a_repeated_idempotency_key_returns_the_first_response_and_another_reque
     assert len(audit(url)) == 1  # the repeat did not run again
     other = client.post("/v1/profiles", json=body | {"config": {"levels": 3}}, headers=ADMIN | key)
     assert error(other) == (409, "conflict")
+    another_user = client.post("/v1/profiles", json=body, headers=ADMIN | key | {"X-User-Id": "admin-2"})
+    assert error(another_user) == (409, "conflict")  # never the first user's response
     too_long = client.post("/v1/profiles", json=body, headers=ADMIN | {"Idempotency-Key": "k" * 129})
     assert error(too_long) == (400, "invalid_request")
 
@@ -180,6 +182,7 @@ def test_a_corpus_refuses_an_alias_name_an_unknown_or_mismatched_profile_and_a_b
     assert error(corpus(client, "d", {"growth": "growth:none@000000000000"})) == (400, "invalid_request")
     assert error(corpus(client, "d", {"analytics": PROFILE})) == (400, "invalid_request")
     assert error(corpus(client, "d", {"other": PROFILE})) == (400, "invalid_request")
+    assert "secret-kind" not in corpus(client, "d", {"secret-kind": PROFILE}).text  # a key is input: never echoed
     assert error(corpus(client, "Bad_Name", {})) == (400, "invalid_request")
     assert client.get("/v1/corpora/d", headers=OPERATOR).status_code == 404  # nothing was stored
 
@@ -385,10 +388,16 @@ def test_ready_needs_the_migrations_this_release_reads(client: TestClient, monke
     assert error(client.get("/ready")) == (503, "dependency_unavailable")
 
 
-def test_an_unreachable_database_is_not_ready_and_the_process_still_alive() -> None:
+def test_an_unreachable_database_makes_the_api_unavailable_and_the_process_stays_alive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(api, "POOL_WAIT", 1)
     with TestClient(api.create("postgresql://nobody@127.0.0.1:1/none?connect_timeout=1")) as client:
         assert client.get("/health").status_code == 200
         assert error(client.get("/ready")) == (503, "dependency_unavailable")
+        unavailable = client.get("/v1/jobs", headers=OPERATOR)
+        assert error(unavailable) == (503, "dependency_unavailable")
+        assert unavailable.json()["error"]["retryable"] is True
 
 
 def test_metrics_report_the_queue_and_the_lags_from_the_database(client: TestClient, url: str) -> None:

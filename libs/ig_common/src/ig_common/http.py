@@ -2,12 +2,12 @@
 readiness and metrics (09 §10).
 
 `create_app` returns a FastAPI app with `/health`, `/ready` and `/metrics`; a service adds its routes. A route that
-needs an identity depends on `role(name)`. A route raises `ApiError` to answer with an error. Every response carries
-`X-Correlation-Id`: the request's, if it is a UUID, or a new one.
+needs an identity depends on `role(name)`, which gives it the user. A route raises `ApiError` to answer with an error;
+a database that cannot be reached is `dependency_unavailable`. Every response carries `X-Correlation-Id`: the
+request's, if it is a UUID, or a new one.
 """
 
 import contextlib
-import dataclasses
 import hashlib
 import json
 import logging
@@ -27,24 +27,17 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
 log = logging.getLogger("ig_common.http")
-# The codes of 10 §7 that an HTTP API answers with, and their statuses.
+# The codes of 10 §7 that the APIs answer with so far, and their statuses; a code joins with its first caller.
 STATUS = {
     "invalid_request": 400,
     "unauthenticated": 401,
     "forbidden": 403,
     "not_found": 404,
     "conflict": 409,
-    "profile_mismatch": 409,
-    "payload_too_large": 413,
-    "unsupported_media_type": 415,
-    "content_rejected": 422,
-    "rate_limited": 429,
     "internal_error": 500,
-    "upstream_error": 502,
     "dependency_unavailable": 503,
-    "upstream_timeout": 504,
 }
-RETRYABLE = {"rate_limited", "internal_error", "upstream_error", "dependency_unavailable", "upstream_timeout"}
+RETRYABLE = {"internal_error", "dependency_unavailable"}
 ROLES = ("reader", "curator", "operator", "admin")  # 11 §6: each role includes the ones before it
 
 
@@ -83,46 +76,47 @@ def errors(*statuses: int) -> dict[int | str, dict[str, Any]]:
 
 
 def _answer(request: Request, code: str, message: str, details: dict[str, Any] | None = None) -> JSONResponse:
-    error: dict[str, Any] = {"code": code, "message": message, "retryable": code in RETRYABLE}
-    if details is not None:
-        error["details"] = details
-    error["correlation_id"] = request.state.correlation_id
-    return JSONResponse({"error": error}, status_code=STATUS[code])
-
-
-@dataclasses.dataclass(frozen=True)
-class Identity:
-    user: str
-    roles: frozenset[str]
+    error = Error(
+        code=code,
+        message=message,
+        retryable=code in RETRYABLE,
+        details=details,
+        correlation_id=request.state.correlation_id,
+    )
+    return JSONResponse(ErrorResponse(error=error).model_dump(mode="json"), status_code=STATUS[code])
 
 
 USER = APIKeyHeader(name="X-User-Id", scheme_name="userId", auto_error=False)
 USER_ROLES = APIKeyHeader(name="X-User-Roles", scheme_name="userRoles", auto_error=False)
 
 
-def role(needed: str) -> Callable[..., Identity]:
-    """A dependency that admits a request whose identity headers (10 §9) name a user holding `needed` or above."""
-    rank = ROLES.index(needed)
+def role(needed: str) -> Callable[..., str]:
+    """A dependency that gives the user named by the identity headers (10 §9), if they hold `needed` or above."""
+    sufficient = set(ROLES[ROLES.index(needed) :])
 
-    def identity(user: str | None = Security(USER), roles: str | None = Security(USER_ROLES)) -> Identity:
+    def identity(user: str | None = Security(USER), roles: str | None = Security(USER_ROLES)) -> str:
         user = (user or "").strip()
         if not user:
             raise ApiError("unauthenticated", "the request carries no X-User-Id")
-        held = frozenset(r.strip() for r in (roles or "").split(",") if r.strip())
-        if not any(ROLES.index(r) >= rank for r in held & set(ROLES)):
+        if sufficient.isdisjoint(r.strip() for r in (roles or "").split(",")):
             raise ApiError("forbidden", f"this operation needs the role {needed}")
-        return Identity(user, held)
+        return user
 
     return identity
 
 
 def idempotent(
-    conn: psycopg.Connection[Any], table: sql.Composable, key: str | None, request: object, run: Callable[[], Any]
+    conn: psycopg.Connection[Any],
+    table: sql.Composable,
+    user: str,
+    key: str | None,
+    request: object,
+    run: Callable[[], Any],
 ) -> Any:
     """Run `run` in one transaction on `conn` and return its JSON-ready answer. With a key, the answer is stored in
-    `table` (columns `key`, `fingerprint`, `response`) in that transaction, and the same key with the same `request`
-    returns it again; with another request, `conflict`. A request that raises stores nothing."""
-    fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True, default=str).encode()).hexdigest()
+    `table` (columns `key`, `fingerprint`, `response`) in that transaction, and the same key from the same user with
+    the same `request` returns it again; with anything else, `conflict`. A request that raises stores nothing."""
+    fingerprint = hashlib.sha256(json.dumps([user, request], sort_keys=True, default=str).encode()).hexdigest()
     with conn.transaction():
         if key is not None:
             claim = sql.SQL("INSERT INTO {} (key, fingerprint) VALUES (%s, %s) ON CONFLICT DO NOTHING RETURNING key")
@@ -139,6 +133,21 @@ def idempotent(
         return answer
 
 
+class _App(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        """FastAPI's document, conformed to 10 §7 and §9: no `422`, which the API answers as `400 invalid_request`,
+        and the two identity headers as one security requirement (both are needed), not as two alternatives."""
+        if self.openapi_schema is None:
+            document = super().openapi()
+            for operation in (op for item in document["paths"].values() for op in item.values()):
+                operation["responses"].pop("422", None)
+                if "security" in operation:
+                    operation["security"] = [{name: [] for need in operation["security"] for name in need}]
+            for unused in ("HTTPValidationError", "ValidationError"):
+                document.get("components", {}).get("schemas", {}).pop(unused, None)
+        return super().openapi()
+
+
 def create_app(
     title: str,
     version: str,
@@ -148,7 +157,7 @@ def create_app(
 ) -> FastAPI:
     """An app with the error model, correlation ids, `/health`, `/ready` (`ready()` true, and not raising) and
     `/metrics` (`metrics()`, the Prometheus text format)."""
-    app = FastAPI(title=title, version=version, lifespan=lifespan)
+    app = _App(title=title, version=version, lifespan=lifespan)
 
     @app.middleware("http")
     async def correlate(request: Request, call_next: Callable[[Request], Any]) -> Response:
@@ -169,17 +178,20 @@ def create_app(
     async def api_error(request: Request, error: ApiError) -> JSONResponse:
         return _answer(request, error.code, error.message, error.details)
 
+    @app.exception_handler(psycopg.OperationalError)  # also a pool that has no connection to give
+    async def unavailable(request: Request, error: psycopg.OperationalError) -> JSONResponse:
+        log.warning("database unavailable", exc_info=error, extra={"correlation_id": request.state.correlation_id})
+        return _answer(request, "dependency_unavailable", "the database is unavailable")
+
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, error: RequestValidationError) -> JSONResponse:
-        fields = [".".join(str(part) for part in e["loc"]) for e in error.errors()]  # never the input itself
+        # The top-level fields, never the input: a deeper part of a location may be a mapping's key.
+        fields = sorted({".".join(str(part) for part in e["loc"][:2]) for e in error.errors()})
         return _answer(request, "invalid_request", "the request is malformed", {"fields": fields})
 
     @app.exception_handler(HTTPException)
-    async def routing(request: Request, error: HTTPException) -> JSONResponse:
-        code = "not_found" if error.status_code == 404 else "invalid_request"
-        response = _answer(request, code, str(error.detail))
-        response.status_code = error.status_code
-        return response
+    async def routing(request: Request, error: HTTPException) -> JSONResponse:  # no such path, or not that method
+        return _answer(request, "not_found" if error.status_code == 404 else "invalid_request", str(error.detail))
 
     @app.get("/health", tags=["operations"])
     def health() -> Status:
