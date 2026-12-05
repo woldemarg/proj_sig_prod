@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     test -n "$PACKAGE" && uv sync --locked --no-dev --no-editable --package "$PACKAGE"
 
 FROM python:3.12.16-slim-trixie
-RUN useradd --system --uid 10001 --no-create-home app
+RUN useradd --system --uid 10001 --no-create-home app && install -d -o app /var/lib/insightgraph/blobs
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # The latent engine's results depend on the BLAS thread count and kernel: one thread (OpenBLAS caps any larger count

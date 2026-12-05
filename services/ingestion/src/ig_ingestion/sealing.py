@@ -6,6 +6,7 @@ from typing import Any
 
 import psycopg
 from psycopg import pq
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 SEALED = "ingestion.batch.sealed.v1"
@@ -94,40 +95,50 @@ def _versions(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
     return {"documents": [row[0] for row in rows], "versions": [row[1] for row in rows]}
 
 
-def seal(conn: psycopg.Connection, corpus_id: str, max_chunks: int | None = None) -> tuple[str, int] | None:
+def seal(
+    conn: psycopg.Connection[Any], corpus_id: str, max_chunks: int | None = None, cause: str | None = None
+) -> tuple[str, int] | None:
     """Seals the pending changes of a corpus as its next batch, in a transaction of its own on a connection of role
-    `ingestion`; (`batch_id`, `batch_seq`), or None when nothing is pending. `max_chunks` is `seal.max_chunks`."""
+    `ingestion`; (`batch_id`, `batch_seq`), or None when nothing is pending. `max_chunks` is `seal.max_chunks`; `cause`
+    is the correlation id of the request or job that seals, and a new one without it (10 §2)."""
     # Its locks come in one order: this corpus's seal lock, its rows, then the append lock of publish_event (09 §5).
     # Inside a caller's transaction they would follow the caller's, and one holding the append lock deadlocks.
     if conn.info.transaction_status != pq.TransactionStatus.IDLE:
         raise psycopg.ProgrammingError("seal runs in a transaction of its own")
     with conn.transaction():
-        return seal_inside(conn, corpus_id, max_chunks)
+        return seal_inside(conn, corpus_id, max_chunks, cause)
 
 
-def seal_inside(conn: psycopg.Connection, corpus_id: str, max_chunks: int | None = None) -> tuple[str, int] | None:
-    """`seal` in the caller's transaction, whose first lock was this corpus's seal lock (`LOCK`): the journal import
-    registers a batch and seals it in one transaction (02 §7.6)."""
+def seal_inside(
+    conn: psycopg.Connection[Any], corpus_id: str, max_chunks: int | None = None, cause: str | None = None
+) -> tuple[str, int] | None:
+    """`seal` in the caller's transaction, which holds no lock yet but rows of the caller's own records (the
+    ingestion API records the seal's Idempotency-Key with it, 10 §9), or whose first lock was this corpus's seal lock
+    (`LOCK`: the journal import registers a batch and seals it in one transaction, 02 §7.6). Either way the locks of
+    `seal` keep their order."""
+    if conn.info.transaction_status != pq.TransactionStatus.INTRANS:  # without one, each statement commits alone
+        raise psycopg.ProgrammingError("seal_inside runs in its caller's transaction")
+    cur = conn.cursor(row_factory=tuple_row)  # whatever rows the caller's connection makes
     # one seal of a corpus at a time: `batch_seq` gapless from 1 (10 §2), and no version in two batches
-    conn.execute(f"SELECT pg_advisory_xact_lock({LOCK})", (corpus_id,))
-    added = conn.execute(ADDED, {"corpus": corpus_id, "max": max_chunks}).fetchall()
-    retired = conn.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
+    cur.execute(f"SELECT pg_advisory_xact_lock({LOCK})", (corpus_id,))
+    added = cur.execute(ADDED, {"corpus": corpus_id, "max": max_chunks}).fetchall()
+    retired = cur.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
     if not added and not retired:
         return None
-    [(chunking, embedding)] = conn.execute(PROFILES, _versions(added + retired)).fetchall()  # fixed (09 §8)
+    [(chunking, embedding)] = cur.execute(PROFILES, _versions(added + retired)).fetchall()  # fixed (09 §8)
     query = "SELECT coalesce(max(batch_seq), 0) + 1 FROM ingestion.batches WHERE corpus_id = %s"
-    [(seq,)] = conn.execute(query, (corpus_id,)).fetchall()
+    [(seq,)] = cur.execute(query, (corpus_id,)).fetchall()
     counts = {"chunks_added": sum(row[2] for row in added), "chunks_retired": sum(row[2] for row in retired)}
     counts["documents"] = len(added)
-    [(batch_id,)] = conn.execute(
+    [(batch_id,)] = cur.execute(
         "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
         " documents) VALUES (%(corpus)s, %(seq)s, 'sealed', now(), %(chunks_added)s, %(chunks_retired)s,"
         " %(documents)s) RETURNING batch_id::text",
         {"corpus": corpus_id, "seq": seq, **counts},
     ).fetchall()
-    conn.execute(ADD, {"corpus": corpus_id, "seq": seq, **_versions(added)})
-    conn.execute(RETIRE, {"corpus": corpus_id, "seq": seq, **_versions(retired)})
-    cause = str(uuid.uuid4())  # a cause of its own, until its callers pass theirs (10 §2)
+    cur.execute(ADD, {"corpus": corpus_id, "seq": seq, **_versions(added)})
+    cur.execute(RETIRE, {"corpus": corpus_id, "seq": seq, **_versions(retired)})
+    cause = cause or str(uuid.uuid4())
     event = {
         "event_id": str(uuid.uuid4()),
         "event_type": SEALED,
@@ -145,5 +156,5 @@ def seal_inside(conn: psycopg.Connection, corpus_id: str, max_chunks: int | None
             "embedding_profile": embedding,
         },
     }
-    conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
+    cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
     return batch_id, seq

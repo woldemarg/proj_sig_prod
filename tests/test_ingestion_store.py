@@ -12,7 +12,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from ig_ingestion.sealing import SEALED, seal
+from ig_ingestion.sealing import SEALED, seal, seal_inside
 from pgtest import connect, needs_database
 from pipelinetest import logged_events
 from psycopg import errors
@@ -246,6 +246,8 @@ def test_a_seal_refuses_to_run_inside_a_transaction_of_its_caller(url: str) -> N
     with connect(url, "ingestion") as conn, pytest.raises(psycopg.ProgrammingError), conn.transaction():
         add(conn, "a", [0])
         seal(conn, "c")
+    with connect(url, "ingestion") as conn, pytest.raises(psycopg.ProgrammingError):
+        seal_inside(conn, "c")  # and its body needs one
 
 
 def test_lexical_search_is_not_available_before_stage_4(url: str) -> None:

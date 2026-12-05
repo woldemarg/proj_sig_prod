@@ -6,6 +6,7 @@
 | **Service id** | `ingestion` |
 | **Deployables** | `ingestion-api` (HTTP), `ingestion-worker` (jobs) |
 | **Schema** | `ingestion`; read contracts in `ingestion_api` |
+| **Contract** | [`ingestion.openapi.yaml`](../contracts/ingestion.openapi.yaml) |
 | **Follows** | [01 Target Architecture](../01-target-architecture.md), [10 Contracts](../infrastructure/10-contracts-and-data-models.md) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
@@ -158,7 +159,8 @@ never sealed, of a version deleted, superseded or failed before its seal, is nev
 `recursive_char`, it is null.
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
-current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`). The vector
+current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`), and on
+`document_versions.content_hash` for the duplicate lookup of ING-2. The vector
 index is one per corpus and embedding profile: a partial expression index that casts to the profile's dimension. The
 column has no dimension, and one index over a partition that several corpora share would refuse rows of another
 dimension and starve a filtered search ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)).
@@ -212,6 +214,32 @@ at registration. The fetch step verifies it; a mismatch fails the version as not
 
 Errors: `invalid_request`, `payload_too_large`, `unsupported_media_type`, `not_found`, `conflict` (retry of a document
 that is not `failed`; idempotency key reused with another body).
+
+[Proposed] Settled with the first implementation (IM-27):
+
+- ING-2 decides a new `external_id` and ING-3 a known one: the next version of a known document is processed even when
+  its content is that of another document. A duplicate points at the first document of the corpus, by registration
+  time, whose current version has the content and is `registered`, `processing` or `ready`; it gets no job. The answer
+  is `202` with state `duplicate`. A duplicate's content again changes nothing while such a document exists, and
+  is its next version, processed, once none does.
+- A registration's title, media type, metadata and submission replace the document's when it creates a version; the
+  same content again changes nothing (`200`).
+- A corpus without a bound `chunking` and `embedding` profile refuses registration with `conflict`. A `submission_id`
+  of another corpus, or of none, is `invalid_request`.
+- `metadata` is a JSON object of at most 16 KiB, as PostgreSQL's `jsonb` accepts it. The media type is the
+  `media_type` field, or else the file part's content type, without its parameters. A field with a NUL character, or
+  an empty title, is `invalid_request`; so is a submission whose label holds one or whose `declared_documents` is
+  above 2,147,483,647. A body longer than `IG_INGESTION_MAX_UPLOAD_BYTES` and 64 KiB for the other fields, or one
+  without a length, is `payload_too_large` before it is read.
+- An upload is written to the blob store as `<content_hash>` in the transaction that registers its version, through
+  a temporary file and a rename. A registration that fails after the write leaves an unreferenced file under its
+  content hash, which a later upload of that content overwrites. Until an object store is needed the blob store is a
+  directory, `IG_BLOB_STORE_URL` a `file://` URL.
+- A retry needs the version's job `dead`; a `failed` version whose job is not dead yet, or was cancelled while the
+  retry ran, is `conflict`. A retry locks the document first and answers for the current version it finds then.
+- `batches:seal` takes an `Idempotency-Key` like every `POST` that starts work (10 §9): the seal runs in the request's
+  transaction, which records the key, and cuts at `seal.max_chunks` like every seal (section 7.3), so one call seals
+  one batch. Its sealed event carries the request's correlation id as `correlation_id` and `causation_id`.
 
 ### 6.2 Consumed APIs
 
@@ -389,7 +417,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 |---|---|
 | Runtime | stateless containers; `ingestion-api` behind the proxy; `ingestion-worker` scaled by CPU |
 | External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
-| Configuration | `IG_INGESTION_MAX_UPLOAD_BYTES`, `IG_INGESTION_ALLOWED_MEDIA_TYPES`, `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request), `IG_INGESTION_EMBED_DEADLINE_SECONDS`, `IG_INGESTION_SEAL_MAX_CHUNKS`, `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL` |
+| Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request), `IG_INGESTION_EMBED_DEADLINE_SECONDS`, `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL` |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
 | Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway |
 
