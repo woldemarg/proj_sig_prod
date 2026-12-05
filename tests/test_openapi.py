@@ -15,6 +15,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from ig_coordinator import api
+from ig_ingestion import api as ingestion
 from ig_llm_gateway import api as gateway
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
@@ -26,10 +27,12 @@ LATER = {
         ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
         ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),
     ],
+    "ingestion": [("Stage 4", "delete /v1/corpora/{corpus_id}/documents/{document_id}")],
     "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),
+    "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
     "llm-gateway": lambda: gateway.create(gateway.Config(backends={}, callers={}, routes={}), {}, 4096),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}

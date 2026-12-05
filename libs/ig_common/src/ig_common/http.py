@@ -1,8 +1,9 @@
 """The HTTP base of every API: the error model (10 §7), identity, correlation and idempotency (10 §9), health,
 readiness and metrics (09 §10).
 
-`create_app` returns a FastAPI app with `/health`, `/ready` and `/metrics`; a service adds its routes. A route that
-needs an identity depends on `role(name)`, which gives it the user. A route raises `ApiError` to answer with an error;
+`create_app` returns a FastAPI app with `/health`, `/ready` and `/metrics`; a service adds its routes. An API on the
+database passes `pool(...)`, and a route takes a `Connection` from it. A route that needs an identity depends on
+`role(name)`, which gives it the user. A route raises `ApiError` to answer with an error;
 a database that cannot be reached is `dependency_unavailable`. Every response carries `X-Correlation-Id`: the
 request's, if it is a UUID, or a new one. With `max_body_bytes`, a request whose body may be longer is
 `payload_too_large` before it is read.
@@ -13,17 +14,18 @@ import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Callable
-from typing import Any
+from collections.abc import AsyncIterator, Callable, Iterator
+from typing import Annotated, Any
 
 import psycopg
-from fastapi import FastAPI, Request, Security
+from fastapi import Depends, FastAPI, Header, Path, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from fastapi.security import APIKeyHeader
 from psycopg import sql
-from psycopg.rows import tuple_row
+from psycopg.rows import dict_row, tuple_row
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
 
@@ -36,6 +38,7 @@ STATUS = {
     "not_found": 404,
     "conflict": 409,
     "payload_too_large": 413,
+    "unsupported_media_type": 415,
     "rate_limited": 429,
     "internal_error": 500,
     "upstream_error": 502,
@@ -44,6 +47,11 @@ STATUS = {
 }
 RETRYABLE = {"rate_limited", "internal_error", "upstream_error", "dependency_unavailable", "upstream_timeout"}
 ROLES = ("reader", "curator", "operator", "admin")  # 11 §6: each role includes the ones before it
+CORPUS = r"^[a-z][a-z0-9-]{0,39}$"  # a corpus id; in a path, also an alias (10 §9)
+Conn = psycopg.Connection[dict[str, Any]]
+CorpusId = Annotated[str, Path(pattern=CORPUS)]
+Limit = Annotated[int, Query(ge=1, le=500)]
+IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 
 
 class ApiError(Exception):
@@ -97,6 +105,33 @@ def _answer(request: Request, error: ApiError) -> JSONResponse:
     return JSONResponse(content, status_code=STATUS[error.code], headers=error.headers)
 
 
+def _utc(conn: Conn) -> None:
+    conn.execute("SET TIME ZONE 'UTC'")  # timestamps in UTC (10 §9), whatever zone the session started in
+
+
+def pool(url: str, size: int, wait: float) -> ConnectionPool[Conn]:
+    """A pool of `size` connections to `url` for an API: autocommit, rows as dicts, timestamps in UTC. A request waits
+    `wait` seconds for a connection, then the database is `dependency_unavailable`."""
+    kwargs = {"autocommit": True, "row_factory": dict_row}
+    return ConnectionPool(
+        url, min_size=1, max_size=size, timeout=wait, open=False, connection_class=Conn, kwargs=kwargs, configure=_utc
+    )
+
+
+def migrated(pool: ConnectionPool[Conn], version: int) -> bool:
+    """Whether the database's migration ledger is at `version`, the last migration the caller reads, or beyond."""
+    with pool.connection(timeout=2) as conn:
+        [row] = conn.execute("SELECT max(version) AS version FROM public.schema_migrations").fetchall()
+    return row["version"] is not None and row["version"] >= version
+
+
+def _connection(request: Request) -> Iterator[Conn]:
+    with request.app.state.pool.connection() as conn:
+        yield conn
+
+
+# Routes declare the identity first: a request without one is refused before a connection opens.
+Connection = Annotated[Conn, Depends(_connection)]
 USER = APIKeyHeader(name="X-User-Id", scheme_name="userId", auto_error=False)
 USER_ROLES = APIKeyHeader(name="X-User-Roles", scheme_name="userRoles", auto_error=False)
 
@@ -166,10 +201,24 @@ def create_app(
     metrics: Callable[[], str],
     lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]] | None = None,
     max_body_bytes: int | None = None,
+    pool: ConnectionPool[Conn] | None = None,
 ) -> FastAPI:
     """An app with the error model, correlation ids, `/health`, `/ready` (`ready()` true, and not raising) and
-    `/metrics` (`metrics()`, the Prometheus text format)."""
+    `/metrics` (`metrics()`, the Prometheus text format). `pool` and `lifespan` are alternatives: with `pool`, the
+    app's lifespan opens it without waiting, so a process whose database is unreachable stays alive and not ready, and
+    closes it."""
+    if pool is not None:
+
+        @contextlib.asynccontextmanager
+        async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+            pool.open()
+            try:
+                yield
+            finally:
+                pool.close()
+
     app = _App(title=title, version=version, lifespan=lifespan)
+    app.state.pool = pool
 
     @app.middleware("http")
     async def correlate(request: Request, call_next: Callable[[Request], Any]) -> Response:

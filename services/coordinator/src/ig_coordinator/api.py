@@ -6,17 +6,14 @@ Every `/v1` operation needs `operator`, or `admin` where marked. A `{corpus_id}`
 `Idempotency-Key`, recorded in `pipeline.idempotency_keys`.
 """
 
-import contextlib
 import uuid
-from collections.abc import AsyncIterator, Iterator
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-import psycopg
-from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from ig_common import http
+from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
 from psycopg import sql
-from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
@@ -27,7 +24,6 @@ from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
 SCHEMA_VERSION = 8  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
-NAME = r"^[a-z][a-z0-9-]{0,39}$"
 # Batch-scoped ordered stages: which of them a corpus binds is fixed by its first sealed batch (09 §6)
 PER_BATCH = {"extractor", "resolution", "structural", "growth"}
 IDEMPOTENCY = sql.Identifier("pipeline", "idempotency_keys")
@@ -152,21 +148,8 @@ class EventList(BaseModel):
     next_after_seq: int | None
 
 
-Conn = psycopg.Connection[dict[str, Any]]
-
-
-def _connection(request: Request) -> Iterator[Conn]:
-    with request.app.state.pool.connection() as conn:
-        yield conn
-
-
-# Routes declare the identity first: a request without one is refused before a connection opens.
 Operator = Annotated[str, Depends(http.role("operator"))]
 Admin = Annotated[str, Depends(http.role("admin"))]
-Connection = Annotated[Conn, Depends(_connection)]
-CorpusId = Annotated[str, Path(pattern=NAME)]
-Limit = Annotated[int, Query(ge=1, le=500)]
-IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 JOB = sql.SQL(", ").join(map(sql.Identifier, Job.model_fields))
 EVENT = sql.SQL(", ").join(map(sql.Identifier, Event.model_fields))
 # Per corpus, its newest event, and the payload of its newest event of each type a summary reads (09 §3.2, §10).
@@ -344,7 +327,7 @@ def list_events(
 def list_jobs(
     who: Operator,
     conn: Connection,
-    corpus_id: Annotated[str | None, Query(pattern=NAME)] = None,
+    corpus_id: Annotated[str | None, Query(pattern=http.CORPUS)] = None,
     job_type: str | None = None,
     status: JobStatus | None = None,
     cursor: Annotated[str | None, Query(pattern=r"^[0-9]{1,18}$", description="Opaque; the previous page's.")] = None,
@@ -402,12 +385,6 @@ def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Requ
     return Job(**http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, run))
 
 
-def _ready(pool: ConnectionPool[Conn]) -> bool:
-    with pool.connection(timeout=2) as conn:
-        [row] = conn.execute("SELECT max(version) AS version FROM public.schema_migrations").fetchall()
-    return row["version"] is not None and row["version"] >= SCHEMA_VERSION
-
-
 def _metrics(pool: ConnectionPool[Conn]) -> str:
     lines = []
     with pool.connection() as conn:
@@ -420,39 +397,15 @@ def _metrics(pool: ConnectionPool[Conn]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _utc(conn: Conn) -> None:
-    conn.execute("SET TIME ZONE 'UTC'")  # timestamps in UTC (10 §9), whatever zone the session started in
-
-
 def create(url: str) -> FastAPI:
     """The operations API on the database at `url`, connected as role `coordinator`."""
-    kwargs = {"autocommit": True, "row_factory": dict_row}
-    pool = ConnectionPool(
-        url,
-        min_size=1,
-        max_size=POOL_SIZE,
-        timeout=POOL_WAIT,
-        open=False,
-        connection_class=Conn,
-        kwargs=kwargs,
-        configure=_utc,
-    )
-
-    @contextlib.asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        pool.open()  # without waiting: a process whose database is unreachable stays alive and not ready
-        try:
-            yield
-        finally:
-            pool.close()
-
+    pool = http.pool(url, POOL_SIZE, POOL_WAIT)
     app = http.create_app(
         "InsightGraph Coordinator Operations API",
         "1.0.0",
-        ready=lambda: _ready(pool),
+        ready=lambda: http.migrated(pool, SCHEMA_VERSION),
         metrics=lambda: _metrics(pool),
-        lifespan=lifespan,
+        pool=pool,
     )
-    app.state.pool = pool
     app.include_router(router)
     return app

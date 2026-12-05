@@ -1,0 +1,512 @@
+openapi: 3.1.0
+info:
+  title: InsightGraph Ingestion API
+  version: 1.0.0-proposed
+  summary: Registration of documents, their versions and progress, submissions and batches.
+  description: >
+    Proposed contract. Specified in services/02-ingestion-ssd.md, section 6.1. Every /v1 operation needs the identity
+    headers of 10 §9: a request without `X-User-Id` is `unauthenticated`, and one whose `X-User-Roles`
+    (comma-separated role names) lacks the operation's role is `forbidden`. Reads need `reader`, registrations and
+    submissions `curator`, sealing `operator`; each role includes the ones before it. A request may carry
+    `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus
+    alias, resolved at request entry; responses name the `corpus_id`. Registration by `source_uri` (a JSON body with the
+    caller's `content_hash`) arrives with Stage 5; operations marked `x-implemented-in` arrive with that stage.
+servers:
+  - url: http://127.0.0.1:8081
+    description: Loopback until the reverse proxy arrives (Stage 4)
+tags:
+  - name: documents
+  - name: submissions
+  - name: batches
+  - name: operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      description: The process is alive.
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+  /ready:
+    get:
+      tags: [operations]
+      operationId: ready
+      description: >
+        The database is reachable and its migration ledger is at the last migration this release reads, or beyond;
+        the blob store is a writable directory.
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      description: Metrics in the Prometheus text format; none yet.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /v1/corpora/{corpus_id}/documents:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [documents]
+      operationId: registerDocument
+      description: >
+        (`curator`) Register an upload as a document of the corpus, or as the next version of the document with the
+        same `external_id` (ING-1 to ING-3). The content hash is the SHA-256 of the file's bytes. A new `external_id`
+        whose content is that of another document's current version that is `registered`, `processing` or `ready` is
+        recorded as `duplicate` of the first such document and not processed. The same content as the document's
+        current version changes nothing and answers `200`, except a duplicate's once no such document is left: then
+        it is the duplicate's next version, processed.
+        Otherwise the version is `registered` and its `ingestion.process_document` job is enqueued in the same
+        transaction. The corpus must bind a chunking and an embedding profile.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Upload'
+      responses:
+        '200':
+          description: The same content is already the document's current version.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registered'
+        '202':
+          description: Registered; processing follows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registered'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [documents]
+      operationId: listDocuments
+      description: (`reader`) The documents of the corpus, filtered by the state of their current version and by submission.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            $ref: '#/components/schemas/DocumentState'
+        - name: submission_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: cursor
+          in: query
+          description: Opaque; the `next_cursor` of the previous page.
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of documents.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentList'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/documents/{document_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/DocumentId'
+    get:
+      tags: [documents]
+      operationId: getDocument
+      description: (`reader`) The document with its versions, their states, stage, last error, chunk count and batches (ING-14).
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The document.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentDetail'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [documents]
+      operationId: deleteDocument
+      x-implemented-in: Stage 4
+      description: (`curator`) Set the document `deleted`; its chunks are retired in the next batch.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '202':
+          description: Deleted.
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/documents/{document_id}:retry:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/DocumentId'
+    post:
+      tags: [documents]
+      operationId: retryDocument
+      description: >
+        (`curator`) Return the document's current version to `registered` and retry its job, dead or cancelled by
+        an operator, the same job under the same key. A version that is not `registered`, `processing` or `failed`,
+        or whose job is neither dead nor cancelled, is a `conflict`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Registered again; processing follows.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Registered'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/submissions:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [submissions]
+      operationId: createSubmission
+      description: (`curator`) Open a submission, a label under which documents are registered and followed.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmissionRequest'
+      responses:
+        '201':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Submission'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/submissions/{submission_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - name: submission_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [submissions]
+      operationId: getSubmission
+      description: (`reader`) The submission with its documents counted by the state of their current version (ING-14).
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The submission.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionProgress'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/batches:seal:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [batches]
+      operationId: sealBatch
+      description: >
+        (`operator`) Seal the corpus's pending changes as its next batch, which adds at most `seal.max_chunks` chunks
+        (02 §7.3).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The sealed batch.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sealed'
+        '204':
+          description: Nothing was pending.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/batches:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [batches]
+      operationId: listBatches
+      description: (`reader`) The corpus's batches in `batch_seq` order.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Opaque; the `next_cursor` of the previous page.
+          schema: { type: string, pattern: '^[0-9]{1,18}$' }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of batches.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchList'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: The verified subject, set by the reverse proxy; until Stage 4 the caller sends it.
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: Comma-separated role names (11 §6), set like `X-User-Id`.
+  parameters:
+    CorpusId:
+      name: corpus_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9-]{0,39}$'
+    DocumentId:
+      name: document_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: The same key with the same request returns the first response; with another request, `conflict`.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+  responses:
+    Error:
+      description: An error (10 §7).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Error:
+      type: object
+      required: [code, message, retryable, correlation_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        details: { type: object }
+        correlation_id: { type: string, format: uuid }
+        trace_id: { type: string }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    DocumentState:
+      type: string
+      enum: [registered, duplicate, processing, ready, failed, deleted]
+    VersionState:
+      type: string
+      enum: [registered, duplicate, processing, ready, failed, superseded, deleted]
+    Upload:
+      type: object
+      required: [external_id, title, file]
+      properties:
+        external_id: { type: string, minLength: 1, maxLength: 256 }
+        title: { type: string, minLength: 1, maxLength: 1000 }
+        media_type:
+          type: string
+          description: One of the configured media types; without it, the file part's content type.
+        metadata:
+          type: string
+          description: A JSON object of at most 16 KiB.
+        submission_id: { type: string, format: uuid }
+        file:
+          type: string
+          format: binary
+          description: The document's bytes, at most `IG_INGESTION_MAX_UPLOAD_BYTES`.
+    Registered:
+      type: object
+      required: [document_id, document_version, state]
+      properties:
+        document_id: { type: string, format: uuid }
+        document_version: { type: integer }
+        state:
+          $ref: '#/components/schemas/VersionState'
+    Version:
+      type: object
+      required: [document_version, content_hash, byte_size, state, stage, error, chunk_count, ready_at,
+                 sealed_batch_seq, retired_batch_seq]
+      properties:
+        document_version: { type: integer }
+        content_hash: { type: string }
+        byte_size: { type: [integer, 'null'] }
+        state:
+          $ref: '#/components/schemas/VersionState'
+        stage:
+          anyOf:
+            - type: string
+              enum: [fetch, parse, chunk, embed]
+            - type: 'null'
+        error: { type: [object, 'null'] }
+        chunk_count: { type: integer }
+        ready_at: { type: [string, 'null'], format: date-time }
+        sealed_batch_seq: { type: [integer, 'null'] }
+        retired_batch_seq: { type: [integer, 'null'] }
+    Document:
+      type: object
+      required: [document_id, corpus_id, external_id, title, media_type, metadata, current_version, state,
+                 duplicate_of, submission_id, registered_at]
+      properties:
+        document_id: { type: string, format: uuid }
+        corpus_id: { type: string }
+        external_id: { type: string }
+        title: { type: string }
+        media_type: { type: [string, 'null'] }
+        metadata: { type: object }
+        current_version: { type: integer }
+        state:
+          $ref: '#/components/schemas/DocumentState'
+        duplicate_of: { type: [string, 'null'], format: uuid }
+        submission_id: { type: [string, 'null'], format: uuid }
+        registered_at: { type: string, format: date-time }
+    DocumentDetail:
+      allOf:
+        - $ref: '#/components/schemas/Document'
+        - type: object
+          required: [versions]
+          properties:
+            versions:
+              type: array
+              items:
+                $ref: '#/components/schemas/Version'
+    DocumentList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        next_cursor: { type: [string, 'null'] }
+    SubmissionRequest:
+      type: object
+      required: [label]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00]*$' }
+        declared_documents: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
+    Submission:
+      type: object
+      required: [submission_id]
+      properties:
+        submission_id: { type: string, format: uuid }
+    SubmissionProgress:
+      type: object
+      required: [submission_id, corpus_id, label, declared_documents, created_at, documents]
+      properties:
+        submission_id: { type: string, format: uuid }
+        corpus_id: { type: string }
+        label: { type: string }
+        declared_documents: { type: [integer, 'null'] }
+        created_at: { type: string, format: date-time }
+        documents:
+          type: object
+          description: The submission's documents by the state of their current version; a state without one is left out.
+          additionalProperties: { type: integer }
+    Sealed:
+      type: object
+      required: [batch_id, batch_seq]
+      properties:
+        batch_id: { type: string, format: uuid }
+        batch_seq: { type: integer }
+    Batch:
+      type: object
+      required: [batch_id, batch_seq, state, sealed_at, chunks_added, chunks_retired, documents]
+      properties:
+        batch_id: { type: string, format: uuid }
+        batch_seq: { type: integer }
+        state: { type: string, enum: [open, sealed] }
+        sealed_at: { type: [string, 'null'], format: date-time }
+        chunks_added: { type: integer }
+        chunks_retired: { type: integer }
+        documents: { type: integer }
+    BatchList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Batch'
+        next_cursor: { type: [string, 'null'] }
