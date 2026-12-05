@@ -94,6 +94,24 @@ services:
       credentials: { condition: service_completed_successfully }
       llm-gateway: { condition: service_healthy }  # the worker is ready once the gateway reports the bound profiles
 
+  graph:  # the latent worker; its /health, /ready and /metrics are internal until the proxy (11 §6)
+    build: { context: ../.., args: { PACKAGE: ig-graph } }
+    command: ["python", "-m", "ig_graph"]
+    environment:
+      IG_DATABASE_URL: postgresql://graph:${IG_GRAPH_DB_PASSWORD:-graph}@postgres:5432/insightgraph
+      IG_GRAPH_HTTP_HOST: 0.0.0.0
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/ready')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      credentials: { condition: service_completed_successfully }
+
   embedding-stub:  # deterministic unit vectors for dev and ci (11 §3); a model server takes its place elsewhere
     build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }
     command: ["python", "-m", "ig_llm_gateway.stub"]

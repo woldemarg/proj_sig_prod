@@ -8,18 +8,16 @@ the contracts.
 """
 
 import contextlib
-import json
 import threading
 import time
 from collections.abc import Iterator
-from importlib.resources import files
 
 from contracts import validate, validator
 from ig_common.worker import Handler, JobFailed, Task, Worker
 from ig_coordinator.rules import EPOCH, GROWN
+from ig_graph.__main__ import register
 from pgtest import connect, needs_database, role_url
 from pipelinetest import logged_events, running, seal, until
-from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 GROW, PUBLISH = "graph.grow_latent", "graph.publish_epoch"
@@ -27,11 +25,9 @@ GROW, PUBLISH = "graph.grow_latent", "graph.publish_epoch"
 
 def start_graph(url: str) -> str:
     """What the graph service does at start-up (09 §3.1): register its default profile set, as `graph`."""
-    [profile] = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))
-    query = "SELECT pipeline.register_profile(%s, %s, %s)"
     with connect(url, "graph") as conn:
-        [(profile_id,)] = conn.execute(query, (profile["kind"], profile["name"], Jsonb(profile["config"]))).fetchall()
-    return str(profile_id)
+        [profile_id] = register(conn)
+    return profile_id
 
 
 def corpora(url: str, *names: str) -> None:

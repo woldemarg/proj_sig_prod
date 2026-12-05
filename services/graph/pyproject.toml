@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "The graph service: the latent growth engine and its tables"
 requires-python = "==3.12.*"
 # the numeric stack of the reference run, exactly: parity depends on it (plan WP0.2)
-dependencies = ["ig-common", "numpy==2.4.6", "scipy==1.18.0", "scikit-learn==1.9.0"]
+dependencies = ["ig-common", "numpy==2.4.6", "scipy==1.18.0", "scikit-learn==1.9.0", "uvicorn>=0.55.0"]
 
 [tool.uv.sources]
 ig-common = { workspace = true }
