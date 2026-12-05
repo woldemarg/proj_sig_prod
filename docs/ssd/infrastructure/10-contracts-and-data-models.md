@@ -243,9 +243,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `navigation.build_layout` | `navigation` | `run` | `layout` | no | `description.passports.updated.v1` (community scope) | `navigation.layout.built.v1` |
 
 "Coalesced" means that at most one job of the type is queued per corpus; a newer trigger raises the queued job's scope
-to its epoch instead of adding a job, and a trigger at or below the queued scope changes nothing. The scheduler's
-reconcile step checks coalesced rules against the newest epoch only
-([09 §6](09-orchestration-messaging-ssd.md#6-scheduling)).
+to its epoch instead of adding a job, and a trigger at or below the queued scope changes nothing.
 
 ---
 

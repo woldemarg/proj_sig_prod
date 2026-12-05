@@ -162,8 +162,8 @@ def test_a_coalesced_rule_enqueues_raises_the_queued_job_or_does_nothing() -> No
     assert evaluate(epoch(5), queued) == []  # at or below the queued scope
 
 
-def test_reconcile_after_a_coalesced_trigger_enqueues_nothing() -> None:
-    """Epoch 3 was coalesced into epoch 6's job: evaluating epoch 3 again must not bring its job back."""
+def test_a_coalesced_trigger_at_or_below_the_key_s_newest_job_enqueues_nothing() -> None:
+    """Epoch 3 was coalesced into epoch 6's job, which has finished: neither epoch asks for a job."""
     done = Fake(
         keys={k: Key(6, None, False) for k in ("description.refresh_concepts|c", "analytics.detect_communities|c")}
     )
@@ -227,10 +227,6 @@ def test_a_timer_waits_while_its_key_has_work_and_otherwise_takes_the_key_s_high
     assert action is not None and jobs([action]) == [
         ("graph.consolidate_concepts", f"corpus:{at}", "graph.grow_latent|c", 8)
     ]
-    assert fire_timer("c", "graph.consolidate_concepts", at, Fake()) is None  # nothing on the key to consolidate
+    first = fire_timer("c", "graph.consolidate_concepts", at, Fake())
+    assert first is not None and first.job["sequence"] == 0  # a key that never had a job starts below every batch
     assert fire_timer("c", "graph.consolidate_concepts", at, Fake(kinds=(), keys=idle.keys)) is None
-
-
-def test_evaluating_an_event_again_asks_for_the_same_jobs() -> None:
-    trigger = sealed(2)
-    assert evaluate(trigger, Fake()) == evaluate(trigger, Fake())

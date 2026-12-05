@@ -1,13 +1,14 @@
-"""The scheduler on a real PostgreSQL (09 §6, §11): passes, the cursor, reconcile, the corpus lock and the loop.
+"""The scheduler on a real PostgreSQL (09 §6, §11): passes, the cursor, the corpus lock and the loop.
 
 The scheduler acts as `coordinator`; producers append their events as themselves. Every job it enqueues is validated
 against the job contract.
 """
 
+import contextlib
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
@@ -84,9 +85,9 @@ def cursor(url: str) -> int | None:
     return row[0] if row else None
 
 
-def schedule(url: str, reconcile: bool = False) -> int:
+def schedule(url: str) -> int:
     with connect(url, "coordinator") as conn:
-        return scheduler.schedule(conn, "c", reconcile)
+        return scheduler.schedule(conn, "c")
 
 
 def grow(seq: int) -> tuple[str, str, str, int]:
@@ -106,7 +107,6 @@ def test_a_pass_enqueues_what_the_rules_ask_for_moves_the_cursor_and_a_second_pa
     assert schedule(url) == 0
     seq = sealed(url, 3)
     assert (schedule(url), cursor(url)) == (1, seq)
-    assert schedule(url, reconcile=True) == 3  # a reconcile reads the log again and asks for nothing new
     assert jobs(url) == [GROW_1, grow(2), grow(3)]
 
 
@@ -142,46 +142,42 @@ def test_a_pass_stopped_part_way_commits_nothing_and_the_next_pass_enqueues(
     assert jobs(url) == [GROW_1, grow(2)]
 
 
-def test_reconcile_creates_the_job_of_an_event_the_cursor_passed_over(url: str) -> None:
+def test_an_event_of_a_campaign_job_is_refused_until_campaigns_arrive(url: str) -> None:
     bind(url, "growth")
     seq = sealed(url, 1)
-    with connect(url) as admin:  # the event is behind the cursor, its job is missing
-        admin.execute(
-            "INSERT INTO pipeline.consumer_cursors (consumer, corpus_id, event_seq) VALUES ('scheduler', 'c', %s)",
-            (seq,),
-        )
-    assert schedule(url) == 0 and jobs(url) == []
-    schedule(url, reconcile=True)
-    assert jobs(url) == [GROW_1]
+    with connect(url) as admin:
+        admin.execute("UPDATE pipeline.events SET campaign_id = gen_random_uuid() WHERE event_seq = %s", (seq,))
+    with pytest.raises(NotImplementedError):
+        schedule(url)
+    assert (jobs(url), cursor(url)) == ([], None)
 
 
 def test_the_store_reads_the_newest_matching_event_outside_campaigns_and_the_state_of_a_key(url: str) -> None:
-    bind(url, "growth")  # structural events alone ask for nothing: the only jobs are the sealed batch's
+    bind(url, "growth")  # structural events alone ask for nothing: the only job is the sealed batch's
     graph_event(url, BUILT, 1)
     second = graph_event(url, BUILT, 2)
     sealed(url, 1)
+    schedule(url)
+    with connect(url) as admin:
+        [(job,)] = admin.execute("SELECT job_id::text FROM pipeline.jobs").fetchall()
     with connect(url, "coordinator") as conn:
         store = scheduler.Store(conn, "c")
+        assert store.bound("growth") is not None and store.bound("structural") is None
+        key = "graph.grow_latent|c"
+        assert store.key(key) == Key(1, job, False)
+        with connect(url, "graph") as worker:
+            worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", (["graph.grow_latent"],))
+        assert store.key(key) == Key(1, None, True)
+        assert store.key("graph.publish_epoch|c") == Key(None, None, False)
 
         def newest(**fields: Any) -> int | None:
             found = store.latest(BUILT, **fields)
             return found and found["batch_seq"]
 
-        assert store.bound("growth") is not None and store.bound("structural") is None
         assert (newest(), newest(batch_seq=1), newest(batch_seq=3)) == (2, 1, None)
         with connect(url) as admin:  # the second event becomes a campaign's
             admin.execute("UPDATE pipeline.events SET campaign_id = gen_random_uuid() WHERE event_seq = %s", (second,))
         assert newest() == 1
-
-        key = "graph.grow_latent|c"
-        schedule(url)
-        with connect(url) as admin:
-            [(first_job,)] = admin.execute("SELECT job_id::text FROM pipeline.jobs").fetchall()
-        assert store.key(key) == Key(1, first_job, False)
-        with connect(url, "graph") as worker:
-            worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", (["graph.grow_latent"],))
-        assert store.key(key) == Key(1, None, True)
-        assert store.key("graph.publish_epoch|c") == Key(None, None, False)
 
 
 def test_a_corpus_another_replica_holds_is_skipped(url: str) -> None:
@@ -202,60 +198,59 @@ def until(condition: Callable[[], bool], seconds: float = 10) -> bool:
     return True
 
 
-def test_run_reconciles_at_start_then_follows_the_log_and_reclaims_expired_leases(url: str) -> None:
-    bind(url, "growth")
-    seq = sealed(url, 1)
-    with connect(url) as admin:
-        admin.execute(
-            "INSERT INTO pipeline.consumer_cursors (consumer, corpus_id, event_seq) VALUES ('scheduler', 'c', %s)",
-            (seq,),
-        )
+LOOP = "scheduler-under-test"
+
+
+@contextlib.contextmanager
+def running(url: str) -> Iterator[None]:
+    """`scheduler.run` on a thread as `coordinator`, polling every 20 ms; stopped on exit."""
     stop = threading.Event()
-    loop = threading.Thread(
-        target=scheduler.run, args=(psycopg.conninfo.make_conninfo(url, options="-c role=coordinator"), stop, 0.05)
-    )
+    conninfo = psycopg.conninfo.make_conninfo(url, options="-c role=coordinator", application_name=LOOP)
+    loop = threading.Thread(target=scheduler.run, args=(conninfo, stop, 0.02))
     loop.start()
     try:
-        assert until(lambda: jobs(url) == [GROW_1])  # the start-up reconcile found the passed-over event
-        with connect(url, "graph") as worker:
-            [(claimed,)] = worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", (["graph.grow_latent"],)).fetchall()
-        with connect(url) as admin:
-            admin.execute("UPDATE pipeline.jobs SET lease_expires_at = now() - interval '1 s'")
-        sealed(url, 2)
-        assert until(lambda: len(jobs(url)) == 2)
-        with connect(url) as admin:
-            assert until(
-                lambda: (
-                    admin.execute("SELECT status FROM pipeline.jobs WHERE job_id = %s", (claimed["job_id"],)).fetchone()
-                    == ("queued",)
-                )
-            )
+        yield
     finally:
         stop.set()
         loop.join(10)
     assert not loop.is_alive()
 
 
-def test_run_reconciles_at_start_and_then_every_reconcile_period_and_otherwise_reads_from_the_cursor(
-    url: str, monkeypatch: pytest.MonkeyPatch
+def test_run_follows_the_log_reclaims_leases_while_a_pass_fails_and_retries_that_pass(
+    url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     bind(url, "growth")
-    passes: list[bool] = []
-    schedule = scheduler.schedule
+    sealed(url, 1)
+    schedule(url)
+    with connect(url, "graph") as worker:
+        [(claimed,)] = worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", (["graph.grow_latent"],)).fetchall()
+    with connect(url) as admin:
+        admin.execute("UPDATE pipeline.jobs SET lease_expires_at = now() - interval '1 s'")
+    failing = threading.Event()
+    failing.set()
+    evaluate = scheduler.evaluate
 
-    def recorded(conn: psycopg.Connection, corpus_id: str, reconcile: bool = False) -> int:
-        passes.append(reconcile)
-        return schedule(conn, corpus_id, reconcile)
+    def poisoned(event: Any, store: Any) -> Any:
+        if failing.is_set():
+            raise RuntimeError("poisoned")
+        return evaluate(event, store)
 
-    monkeypatch.setattr(scheduler, "schedule", recorded)
-    stop = threading.Event()
-    conninfo = psycopg.conninfo.make_conninfo(url, options="-c role=coordinator")
-    loop = threading.Thread(target=scheduler.run, args=(conninfo, stop, 0.02, 0.3))
-    loop.start()
-    try:
-        assert until(lambda: passes.count(True) >= 2)
-    finally:
-        stop.set()
-        loop.join(10)
-    assert passes[0] and not passes[1]
-    assert passes.count(False) > passes.count(True)
+    monkeypatch.setattr(scheduler, "evaluate", poisoned)
+    sealed(url, 2)
+    status = "SELECT status FROM pipeline.jobs WHERE job_id = %s"
+    with running(url), connect(url) as admin:
+        assert until(lambda: admin.execute(status, (claimed["job_id"],)).fetchone() == ("queued",))
+        assert until(lambda: "scheduler pass failed" in caplog.text)
+        assert jobs(url) == [GROW_1]  # the failed pass enqueued nothing and left the cursor
+        failing.clear()
+        assert until(lambda: jobs(url) == [GROW_1, grow(2)])
+
+
+def test_run_reopens_a_connection_the_database_dropped(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    bind(url, "growth")
+    terminate = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = %s"
+    with running(url), connect(url) as admin:
+        assert until(lambda: admin.execute(terminate, (LOOP,)).fetchall() != [])
+        sealed(url, 1)
+        assert until(lambda: jobs(url) == [GROW_1])
+    assert "scheduler poll failed" in caplog.text

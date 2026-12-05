@@ -1,8 +1,8 @@
 """The trigger table (01 §8, 09 §6.1) and its evaluator: the jobs that an event, or a timer, asks for.
 
 The evaluator is pure. What a rule needs from the database comes through `Lookups`, which unit tests fake (plan
-decision 3). Evaluating an event again, however old, asks for nothing new: an enqueued job's idempotency key repeats,
-and a coalesced rule compares with the newest job of its key. Reconcile relies on that (09 §6).
+decision 3). A scheduler pass that stops reads its events again; evaluating an event again in the same state gives
+the same jobs, whose idempotency keys repeat (09 §6).
 """
 
 import dataclasses
@@ -90,7 +90,7 @@ class Want:
     """What a rule asks for. A scope id of None is the triggering event; a sequence of None is the key's highest."""
 
     kind: str
-    id: object
+    id: int | str | None
     sequence: int | None
     input: Payload
 
@@ -242,12 +242,12 @@ def evaluate(event: Event, q: Lookups) -> list[Action]:
 
 
 def fire_timer(corpus_id: str, job_type: str, fired_at: str, q: Lookups) -> Action | None:
-    """A timer rule (09 §6.1): nothing while its key has queued or running work, or has never had a job."""
+    """A timer rule (09 §6.1): nothing while its key has queued or running work."""
     kind, key_type = JOB_TYPES[job_type]
     key = q.key(f"{key_type}|{corpus_id}")
     profile = q.bound(kind)
-    if profile is None or key.highest is None or key.queued or key.running:
+    if profile is None or key.queued or key.running:
         return None
-    job = _job(job_type, corpus_id, profile, Want("corpus", fired_at, key.highest, {}), fired_at, q)
+    job = _job(job_type, corpus_id, profile, Want("corpus", None, None, {}), fired_at, q)
     cause = str(uuid.uuid4())  # a timer has no causing message
     return Enqueue(job | {"correlation_id": cause, "causation_id": cause})

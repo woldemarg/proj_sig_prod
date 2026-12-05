@@ -106,11 +106,11 @@ name = "ig-coordinator"
 version = "0.1.0"
 source = { editable = "services/coordinator" }
 dependencies = [
-    { name = "ig-common" },
+    { name = "psycopg", extra = ["binary"] },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ig-common", editable = "libs/ig_common" }]
+requires-dist = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" }]
 
 [[package]]
 name = "ig-graph"
