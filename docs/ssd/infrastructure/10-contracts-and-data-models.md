@@ -209,7 +209,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `scope` | object `{kind, id, seq?}` | yes | `kind` ∈ `document_version`, `batch`, `epoch`, `run`, `corpus`. `id`: `<document_id>:<version>`, the `batch_seq`, the epoch, the `run_id`; for `corpus`, the `campaign_id` of a campaign job, else the `event_id` of the triggering event or the firing time of a timer. A recurring corpus job therefore gets a new key per trigger, and one trigger handled twice gets the same key. |
 | `profile_id` | string | yes | the bound profile of the kind given in section 5.1 |
 | `idempotency_key` | string | yes | `job_type\|corpus_id\|scope.kind:scope.id\|profile_id[\|campaign_id]`; unique |
-| `ordering_key` | string or null | yes | jobs sharing a key run one at a time, in `sequence` order, ties in enqueue order ([09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)) |
+| `ordering_key` | string or null | yes | jobs sharing a key run one at a time, in `sequence` order, ties in enqueue order ([09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); the scheduler sets `<job_type>\|<corpus_id>`, naming the job type whose key the job shares (section 5.1) |
 | `sequence` | bigint or null | with `ordering_key` | normally `batch_seq`; `through_change_seq` for `graph.build_structural`; the epoch for epoch-scoped jobs and the run's `based_on_epoch` for run-scoped ones; any other corpus-scoped ordered job (a timer job, a corpus-scoped `graph.publish_epoch`) takes the key's highest sequence when it is enqueued ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)) |
 | `status` | enum (section 4.1) | yes | |
 | `attempt` / `max_attempts` | integer | yes | |

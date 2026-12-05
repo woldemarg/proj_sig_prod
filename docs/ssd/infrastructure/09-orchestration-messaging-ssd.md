@@ -189,7 +189,7 @@ are start-up values, not performance claims; heartbeats, not the lease length, k
 | Notification | after commit a `NOTIFY` on a per-corpus channel wakes consumers; consumers also poll on a timer, so a lost notification only delays them |
 | Delivery | at-least-once: a consumer advances its cursor after handling an event |
 | Validation | `publish_event` checks the envelope in every environment; the worker library validates the claimed job and every event it emits against the contract files when it is given a validator, which tests and CI give it (images carry no contract files); CI validates every event produced in tests |
-| Retention | open (C-3); the scheduler needs only events above its cursor, so retention is an audit decision |
+| Retention | open (C-3); not only an audit decision: the joins of section 6.1 read older events of a corpus, and reconcile reads its whole log (section 6, step 6) |
 
 The append lock serialises the tail of every event-producing transaction of a corpus. Events are coarse (one per
 document, batch, epoch, run or job failure), so the lock is held briefly and rarely. If per-document events ever
@@ -208,13 +208,15 @@ The scheduler loop, per corpus:
 3. Advance the cursor in the same transaction as the enqueues.
 4. Reclaim expired leases.
 5. Fire due timers.
-6. **Reconcile**: on start-up and on a timer, compare the ledger with the state it is derived from and enqueue what is
-   missing:
-   - every sealed batch in `ingestion_api.batches_v1` has an `entity.extract` and a `graph.grow_latent` job;
-   - every succeeded job's successor (by the trigger table) exists;
-   - for coalesced and conditional rules, only the newest triggering event of the corpus is checked, and any job of
-     the rule's type whose scope is at or beyond that event counts as its successor. An older epoch whose job was
-     coalesced into a newer one, or that the run policy skipped, is therefore never re-enqueued.
+6. **Reconcile**: on start-up and on a timer, evaluate the corpus's event log from its start through the trigger
+   table, as step 2 does, and enqueue what is missing. Evaluating an event again asks for nothing new: a job's
+   idempotency key repeats, and a coalesced rule compares the event with the newest job of its key, which counts as
+   its successor when its scope is at or beyond the event. An older epoch whose job was coalesced into a newer one,
+   or that the run policy skipped, is therefore never re-enqueued. Every sealed batch has its
+   `ingestion.batch.sealed.v1`, and every succeeded job its completion event, in the log: so every sealed batch gets
+   its `entity.extract` and `graph.grow_latent` jobs, and every succeeded job its successor. This holds while the
+   log keeps every event; the retention setting (section 12) must keep it so, or reconcile must also read
+   `ingestion_api.batches_v1`.
 
    This makes the trigger table declarative: the ledger converges to it even if the scheduler crashed between
    reading an event and enqueuing its jobs.
@@ -365,7 +367,7 @@ Rules:
 | `pipeline.corpus_profiles` | (`corpus_id`, `kind`) | `profile_id`, `bound_at` |
 | `pipeline.jobs` | `job_id`; unique `idempotency_key` | the fields of [10 §5](10-contracts-and-data-models.md#5-job-contract); `enqueue_seq` (identity column, the claim tie-break of section 3.1); indexes on (`status`, `available_at`), (`ordering_key`, `sequence`, `enqueue_seq`), (`corpus_id`, `job_type`) |
 | `pipeline.job_type_config` | `job_type` | `max_attempts`, back-off base and cap, lease length, the two concurrency limits of section 6.3 (enforced from the first job type that needs them) |
-| `pipeline.events` | (`corpus_id`, `event_seq`); unique `event_id` | the envelope of [10 §6.1](10-contracts-and-data-models.md#61-envelope); internal columns, not in `events_v1`: `job_id` and `campaign_id` of the producing job (null for an event no job emitted); an index on (`corpus_id`, `event_type`, `subject`) for the joins of section 6.1 |
+| `pipeline.events` | (`corpus_id`, `event_seq`); unique `event_id` | the envelope of [10 §6.1](10-contracts-and-data-models.md#61-envelope); internal columns, not in `events_v1`: `job_id` and `campaign_id` of the producing job (null for an event no job emitted); an index on (`corpus_id`, `event_type`, `subject`); the joins of section 6.1 use its corpus and type and match their inputs on payload fields (`batch_seq` and `cause`; `scope` and `basis`), outside campaigns |
 | `pipeline.consumer_cursors` | (`consumer`, `corpus_id`) | `event_seq`, `updated_at` |
 | `pipeline.campaigns` | `campaign_id` | `corpus_id`, `kind`, `from_profile`, `to_profile`, `status`, `created_by`, counters, `paused_job_types` (the normal job types `claim_job` holds back while the campaign runs: rule 3 of section 8) |
 | `pipeline.timers` | (`corpus_id`, `job_type`) | `schedule`, `last_fired_at` |
