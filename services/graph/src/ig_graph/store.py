@@ -13,13 +13,15 @@ SELECT centroid::real[], member_count, updated_batch_seq FROM graph.concepts WHE
 """
 SAVE = """
 INSERT INTO graph.concepts (corpus_id, growth_run, run_ordinal, centroid, member_count, created_batch_seq,
-                            updated_batch_seq)
-SELECT r.corpus_id, r.growth_run, c.ordinal, c.centroid::public.vector, c.member_count, %(batch_seq)s, %(batch_seq)s
+                            updated_batch_seq, status)
+SELECT r.corpus_id, r.growth_run, c.ordinal, c.centroid::public.vector, c.member_count, %(batch_seq)s, %(batch_seq)s,
+       CASE WHEN c.member_count = 0 THEN 'dormant' ELSE 'active' END
 FROM graph.growth_runs r,
      unnest(%(ordinals)s::integer[], %(centroids)s::text[], %(counts)s::bigint[]) AS c (ordinal, centroid, member_count)
 WHERE r.growth_run = %(growth_run)s
 ON CONFLICT (growth_run, run_ordinal) DO UPDATE
-SET centroid = excluded.centroid, member_count = excluded.member_count, updated_batch_seq = excluded.updated_batch_seq
+SET centroid = excluded.centroid, member_count = excluded.member_count, updated_batch_seq = excluded.updated_batch_seq,
+    status = excluded.status
 """
 
 
@@ -36,8 +38,9 @@ def load(conn: psycopg.Connection[Any], growth_run: int) -> ConceptStore:
 
 def save(conn: psycopg.Connection[Any], growth_run: int, concepts: ConceptStore, batch_seq: int) -> None:
     """Write the concepts that batch `batch_seq` minted or changed: those stamped with the batch, as the engine stamps
-    each concept it pulls or mints. A caller that changes a concept itself (a retirement) stamps it too. A float4
-    written as the decimal of its double reads back as the same float4."""
+    each concept it pulls or mints. A caller that changes a concept itself (a retirement) stamps it too. A concept
+    without members is `dormant` (04 §7.4). A float4 written as the decimal of its double reads back as the same
+    float4."""
     rows = np.flatnonzero(concepts.last_updated_batch == batch_seq)
     conn.execute(
         SAVE,
