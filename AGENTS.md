@@ -19,6 +19,7 @@ leave the service roles on the server. Without it they are skipped; CI sets it.
 |---|---|
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
 | `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
+| `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch |
 | `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
 | `scripts` | the gate |

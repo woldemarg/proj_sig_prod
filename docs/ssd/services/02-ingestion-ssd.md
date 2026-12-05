@@ -152,8 +152,11 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at` |
 | `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
 
-Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to current chunks
-(`retired_batch_seq IS NULL`) of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`). The vector
+A chunk is current once sealed and until retired (`batch_seq IS NOT NULL AND retired_batch_seq IS NULL`): a chunk
+never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23).
+
+Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
+current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`). The vector
 index is one per corpus and embedding profile: a partial expression index that casts to the profile's dimension. The
 column has no dimension, and one index over a partition that several corpora share would refuse rows of another
 dimension and starve a filtered search ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)).
@@ -234,7 +237,7 @@ exposes `position`), and two functions:
 
 | Function | Semantics |
 |---|---|
-| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
+| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
 | `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). |
 
 ### 6.5 Corpus loader (tool)
@@ -305,11 +308,12 @@ The sealing transaction:
 
 1. takes the next `batch_seq`;
 2. adds the chunks of versions that became `ready` since the previous seal, in `position` order, cutting at
-   `seal.max_chunks` on a document boundary;
-3. adds as `retire` the current chunks of versions that became `superseded` or `deleted`. A supersession is sealed
-   whole: the additions of the new version and the retirements of the old one are in the same batch;
+   `seal.max_chunks` on a document boundary; a version above the cap is sealed alone;
+3. adds as `retire` the current chunks of versions that became `superseded`, and of every version of a `deleted`
+   document. A supersession is sealed whole: the additions of the new version and the retirements of the old one
+   are in the same batch;
 4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
-5. publishes `ingestion.batch.sealed.v1`.
+5. publishes `ingestion.batch.sealed.v1`, whose `documents` counts the versions the batch adds (IM-23).
 
 `seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
 latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range

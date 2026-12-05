@@ -179,6 +179,24 @@ def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(c
     assert kept.json()["profiles"] == {"extractor": other, "growth": PROFILE}
 
 
+def test_a_bound_chunking_or_embedding_profile_changes_only_with_a_new_corpus(client: TestClient, url: str) -> None:
+    with connect(url, "coordinator") as conn:
+        register = "SELECT pipeline.register_profile(%s, %s, '{}')"
+        chunking, other, embedding = (
+            conn.execute(register, given).fetchone()[0]
+            for given in (("chunking", "p"), ("chunking", "q"), ("embedding", "p"))
+        )
+    assert corpus(client, "d", {"growth": PROFILE}).status_code == 200
+    profiles = {"chunking": chunking, "embedding": embedding}
+    assert corpus(client, "d", profiles).status_code == 200  # bound late: no document was registered without them
+    changed, unbound = corpus(client, "d", {"chunking": other, "embedding": embedding}), corpus(client, "d", {})
+    assert [(error(r), r.json()["error"]["details"]) for r in (changed, unbound)] == [
+        ((409, "conflict"), {"kinds": ["chunking"]}),
+        ((409, "conflict"), {"kinds": ["chunking", "embedding"]}),
+    ]
+    assert corpus(client, "d", profiles, title="U").json()["profiles"] == profiles  # kept: the title changes
+
+
 def test_a_corpus_refuses_the_kinds_whose_jobs_the_scheduler_cannot_coalesce_yet(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         kinds = ("analytics", "passport", "summary")

@@ -205,3 +205,32 @@ def test_the_api_views_have_the_columns_of_the_catalogue(db: psycopg.Connection)
     assert views
     for view, names in views:
         assert names == columns[view], view
+
+
+def test_the_api_functions_take_the_arguments_and_return_the_columns_of_the_catalogue(db: psycopg.Connection) -> None:
+    contracts = {
+        contract.split("(")[0]: (contract.removesuffix(")").split("(")[1].split(", "), names)
+        for contract, _, names, _ in ROWS
+        if "(" in contract
+    }
+    functions = db.execute(
+        "SELECT n.nspname || '.' || p.proname, array_agg(a.name ORDER BY a.n) FILTER (WHERE a.mode = 'i'),"
+        " array_agg(a.name ORDER BY a.n) FILTER (WHERE a.mode = 't')"
+        " FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,"
+        " unnest(p.proargnames, p.proargmodes) WITH ORDINALITY a(name, mode, n) WHERE n.nspname ~ '_api$' GROUP BY 1"
+    )
+    assert {function: (given, returned) for function, given, returned in functions} == contracts
+
+
+def test_the_tables_that_grow_with_a_corpus_are_partitioned_by_it_with_one_default_partition(
+    db: psycopg.Connection,
+) -> None:
+    partitioned = sorted(
+        db.execute(
+            "SELECT t.partrelid::regclass::text, t.partstrat, a.attname, array_agg(pg_get_expr(c.relpartbound, c.oid))"
+            " FROM pg_partitioned_table t JOIN pg_attribute a ON (a.attrelid, a.attnum) = (t.partrelid, t.partattrs[0])"
+            " JOIN pg_inherits i ON i.inhparent = t.partrelid JOIN pg_class c ON c.oid = i.inhrelid GROUP BY 1, 2, 3"
+        ).fetchall()
+    )
+    tables = ["ingestion.chunk_vectors", "ingestion.chunks"]
+    assert partitioned == [(table, "l", "corpus_id", ["DEFAULT"]) for table in tables]
