@@ -1,8 +1,8 @@
 """Validation of jobs and events against the contract files, read in place from `docs/ssd/contracts` (10 §11).
 
 `validator("jobs")` or `validator("events")` checks types, patterns and the formats `uuid` and `date-time`. The tests
-validate every job and event they produce with it. The worker library takes it over when it needs it (WP0.6), with a
-decision on how an image carries the contract files.
+validate every job and event they produce with it, and give it to the worker library as its validator: images carry no
+contract files (IM-08).
 """
 
 import functools

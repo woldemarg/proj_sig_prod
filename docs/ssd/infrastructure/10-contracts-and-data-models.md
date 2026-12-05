@@ -208,7 +208,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `corpus_id` | string | yes | |
 | `scope` | object `{kind, id, seq?}` | yes | `kind` ∈ `document_version`, `batch`, `epoch`, `run`, `corpus`. `id`: `<document_id>:<version>`, the `batch_seq`, the epoch, the `run_id`; for `corpus`, the `campaign_id` of a campaign job, else the `event_id` of the triggering event or the firing time of a timer. A recurring corpus job therefore gets a new key per trigger, and one trigger handled twice gets the same key. |
 | `profile_id` | string | yes | the bound profile of the kind given in section 5.1 |
-| `idempotency_key` | string | yes | `job_type|corpus_id|scope.kind:scope.id|profile_id[|campaign_id]`; unique |
+| `idempotency_key` | string | yes | `job_type\|corpus_id\|scope.kind:scope.id\|profile_id[\|campaign_id]`; unique |
 | `ordering_key` | string or null | yes | jobs sharing a key run one at a time, in `sequence` order, ties in enqueue order ([09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)) |
 | `sequence` | bigint or null | with `ordering_key` | normally `batch_seq`; `through_change_seq` for `graph.build_structural`; the epoch for epoch-scoped jobs and the run's `based_on_epoch` for run-scoped ones; any other corpus-scoped ordered job (a timer job, a corpus-scoped `graph.publish_epoch`) takes the key's highest sequence when it is enqueued ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)) |
 | `status` | enum (section 4.1) | yes | |
@@ -258,7 +258,7 @@ rows through the producer's read contract (section 8). Schema: [`events.schema.j
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `event_id` | UUID | yes | for an event emitted by a job: UUIDv5 over `job_id|event_type|ordinal`, so a repeated completion yields the same id |
+| `event_id` | UUID | yes | for an event emitted by a job: UUIDv5 with the `job_id` as namespace and `<event_type>\|<ordinal>` as name, the ordinal being the event's position among the job's completion events from 0, so a repeated completion yields the same id |
 | `event_type` | string | yes | `<service>.<resource>.<past participle>.v<N>` |
 | `event_seq` | bigint | assigned by the log | gapless in commit order per corpus |
 | `occurred_at` | RFC 3339 timestamp, UTC | yes | |
@@ -452,7 +452,7 @@ Consumers MUST ignore fields they do not know. Producers MUST NOT change the mea
 
 | Check | Where |
 |---|---|
-| Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the payload before it calls `complete_job` or `publish_event`, outside production; contract tests in CI for every producer |
+| Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the claimed job and the events it emits before it calls `complete_job`, when it is given a validator (tests and CI); contract tests in CI for every producer |
 | Every job input validates against `jobs.schema.json`; a job result validates as the payload of its completion event in `events.schema.json` | contract tests in CI for the owner of the job type |
 | Every `*_api` view exists with the listed columns | a schema contract test run against the migrated database in CI |
 | HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml` is committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far; a later stage's operations are listed as not yet implemented until that stage |
