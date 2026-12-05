@@ -8,6 +8,7 @@ members = [
     "ig-coordinator",
     "ig-graph",
     "ig-ingestion",
+    "ig-llm-gateway",
 ]
 
 [manifest.dependency-groups]
@@ -267,6 +268,23 @@ dependencies = [
 requires-dist = [
     { name = "ig-common", editable = "libs/ig_common" },
     { name = "numpy", specifier = "==2.4.6" },
+]
+
+[[package]]
+name = "ig-llm-gateway"
+version = "0.1.0"
+source = { editable = "services/llm_gateway" }
+dependencies = [
+    { name = "httpx" },
+    { name = "ig-common" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.29.0" },
+    { name = "ig-common", editable = "libs/ig_common" },
+    { name = "uvicorn", specifier = ">=0.55.0" },
 ]
 
 [[package]]

@@ -22,10 +22,11 @@ the journal's text; CI has none.
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
 | `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
 | `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch; `python -m ig_ingestion.journal` imports the reference corpus from the fixture (with `IG_REFERENCE_JOURNAL`, the local journal's text); `profiles.json` is its parity profile set |
+| `services/llm_gateway` | the LLM gateway; `python -m ig_llm_gateway` serves embeddings behind route keys (`IG_GATEWAY_CONFIG`: the routes file); `python -m ig_llm_gateway.stub` is the deterministic embedding model server of `dev` and `ci` |
 | `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
 | `scripts` | the gate |
-| `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator |
+| `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator, the LLM gateway (`gateway.json`, its routes file) and the embedding stub |
 | `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
 | `docs/ssd` | specifications, decision records, contracts |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |

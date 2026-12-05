@@ -1,0 +1,17 @@
+[project]
+name = "ig-llm-gateway"
+version = "0.1.0"
+description = "The LLM gateway: embeddings behind route keys"
+requires-python = "==3.12.*"
+dependencies = [
+    "httpx>=0.29.0",
+    "ig-common",
+    "uvicorn>=0.55.0",
+]
+
+[tool.uv.sources]
+ig-common = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

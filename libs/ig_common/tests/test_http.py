@@ -122,6 +122,36 @@ def test_health_ready_and_metrics_need_no_identity() -> None:
     assert not_ready.json()["error"]["retryable"] is True
 
 
+def test_a_body_above_the_limit_or_without_a_length_is_too_large_before_it_is_read() -> None:
+    app = http.create_app("toy", "0", ready=lambda: True, metrics=lambda: "", max_body_bytes=12)
+
+    @app.post("/v1/things")
+    def post(thing: Thing) -> Thing:
+        return thing
+
+    client = TestClient(app)
+    json_body = {"Content-Type": "application/json"}
+    assert client.post("/v1/things", content=b'{"size": 1} ', headers=json_body).json() == {"size": 1, "counts": {}}
+    for content in (b'{"size": 1}  ', iter([b'{"size": 1}'])):  # one byte above the limit; no length
+        response = client.post("/v1/things", content=content, headers=json_body)
+        assert (response.status_code, response.json()["error"]["code"]) == (413, "payload_too_large")
+
+
+def test_an_error_may_override_the_retryable_of_its_code_and_carry_headers() -> None:
+    app = http.create_app("toy", "0", ready=lambda: True, metrics=lambda: "")
+
+    @app.get("/v1/slow")
+    def slow() -> None:
+        raise http.ApiError("rate_limited", "wait", retryable=False, headers={"Retry-After": "5"})
+
+    response = TestClient(app).get("/v1/slow")
+    assert (response.status_code, response.json()["error"]["retryable"], response.headers["Retry-After"]) == (
+        429,
+        False,
+        "5",
+    )
+
+
 def test_a_readiness_check_that_raises_is_not_ready() -> None:
     def broken() -> bool:
         raise OSError("refused")

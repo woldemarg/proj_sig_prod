@@ -4,7 +4,8 @@ readiness and metrics (09 §10).
 `create_app` returns a FastAPI app with `/health`, `/ready` and `/metrics`; a service adds its routes. A route that
 needs an identity depends on `role(name)`, which gives it the user. A route raises `ApiError` to answer with an error;
 a database that cannot be reached is `dependency_unavailable`. Every response carries `X-Correlation-Id`: the
-request's, if it is a UUID, or a new one.
+request's, if it is a UUID, or a new one. With `max_body_bytes`, a request whose body may be longer is
+`payload_too_large` before it is read.
 """
 
 import contextlib
@@ -34,17 +35,30 @@ STATUS = {
     "forbidden": 403,
     "not_found": 404,
     "conflict": 409,
+    "payload_too_large": 413,
+    "rate_limited": 429,
     "internal_error": 500,
+    "upstream_error": 502,
     "dependency_unavailable": 503,
+    "upstream_timeout": 504,
 }
-RETRYABLE = {"internal_error", "dependency_unavailable"}
+RETRYABLE = {"rate_limited", "internal_error", "upstream_error", "dependency_unavailable", "upstream_timeout"}
 ROLES = ("reader", "curator", "operator", "admin")  # 11 §6: each role includes the ones before it
 
 
 class ApiError(Exception):
-    def __init__(self, code: str, message: str, details: dict[str, Any] | None = None) -> None:
+    """An error answer; `retryable` overrides the code's (10 §7), `headers` go with it (`Retry-After`)."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
+        retryable: bool | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
-        self.code, self.message, self.details = code, message, details
+        self.code, self.message, self.details, self.retryable, self.headers = code, message, details, retryable, headers
 
 
 class Error(BaseModel):
@@ -71,15 +85,16 @@ def errors(*statuses: int) -> dict[int | str, dict[str, Any]]:
     return {status: {"model": ErrorResponse, "description": "An error (10 §7)."} for status in statuses}
 
 
-def _answer(request: Request, code: str, message: str, details: dict[str, Any] | None = None) -> JSONResponse:
-    error = Error(
-        code=code,
-        message=message,
-        retryable=code in RETRYABLE,
-        details=details,
+def _answer(request: Request, error: ApiError) -> JSONResponse:
+    body = Error(
+        code=error.code,
+        message=error.message,
+        retryable=error.code in RETRYABLE if error.retryable is None else error.retryable,
+        details=error.details,
         correlation_id=request.state.correlation_id,
     )
-    return JSONResponse(ErrorResponse(error=error).model_dump(mode="json"), status_code=STATUS[code])
+    content = ErrorResponse(error=body).model_dump(mode="json")
+    return JSONResponse(content, status_code=STATUS[error.code], headers=error.headers)
 
 
 USER = APIKeyHeader(name="X-User-Id", scheme_name="userId", auto_error=False)
@@ -150,6 +165,7 @@ def create_app(
     ready: Callable[[], bool],
     metrics: Callable[[], str],
     lifespan: Callable[[FastAPI], contextlib.AbstractAsyncContextManager[None]] | None = None,
+    max_body_bytes: int | None = None,
 ) -> FastAPI:
     """An app with the error model, correlation ids, `/health`, `/ready` (`ready()` true, and not raising) and
     `/metrics` (`metrics()`, the Prometheus text format)."""
@@ -162,32 +178,41 @@ def create_app(
         except ValueError:
             correlation = str(uuid.uuid4())
         request.state.correlation_id = correlation
+        length = request.headers.get("Content-Length")
         try:
-            response: Response = await call_next(request)
+            if max_body_bytes is not None and (
+                "Transfer-Encoding" in request.headers or int(length or 0) > max_body_bytes
+            ):
+                message = f"the body has no length, or a length above {max_body_bytes} bytes"
+                response = _answer(request, ApiError("payload_too_large", message))
+            else:
+                response = await call_next(request)
         except Exception:
             log.exception("request failed", extra={"correlation_id": correlation})
-            response = _answer(request, "internal_error", "the request failed; the log has its correlation id")
+            failed = ApiError("internal_error", "the request failed; the log has its correlation id")
+            response = _answer(request, failed)
         response.headers["X-Correlation-Id"] = correlation
         return response
 
     @app.exception_handler(ApiError)
     async def api_error(request: Request, error: ApiError) -> JSONResponse:
-        return _answer(request, error.code, error.message, error.details)
+        return _answer(request, error)
 
     @app.exception_handler(psycopg.OperationalError)  # also a pool that has no connection to give
     async def unavailable(request: Request, error: psycopg.OperationalError) -> JSONResponse:
         log.warning("database unavailable", exc_info=error, extra={"correlation_id": request.state.correlation_id})
-        return _answer(request, "dependency_unavailable", "the database is unavailable")
+        return _answer(request, ApiError("dependency_unavailable", "the database is unavailable"))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, error: RequestValidationError) -> JSONResponse:
         # The top-level fields, never the input: a deeper part of a location may be a mapping's key.
         fields = sorted({".".join(str(part) for part in e["loc"][:2]) for e in error.errors()})
-        return _answer(request, "invalid_request", "the request is malformed", {"fields": fields})
+        return _answer(request, ApiError("invalid_request", "the request is malformed", {"fields": fields}))
 
     @app.exception_handler(HTTPException)
     async def routing(request: Request, error: HTTPException) -> JSONResponse:  # no such path, or not that method
-        return _answer(request, "not_found" if error.status_code == 404 else "invalid_request", str(error.detail))
+        code = "not_found" if error.status_code == 404 else "invalid_request"
+        return _answer(request, ApiError(code, str(error.detail)))
 
     @app.get("/health", tags=["operations"])
     def health() -> Status:
@@ -201,7 +226,7 @@ def create_app(
             log.warning("readiness check failed", exc_info=True)
             is_ready = False
         if not is_ready:
-            raise ApiError("dependency_unavailable", "the database is unreachable or not migrated")
+            raise ApiError("dependency_unavailable", "not ready: a dependency is unreachable or not prepared")
         return Status(status="ready")
 
     @app.get("/metrics", tags=["operations"], response_class=PlainTextResponse)
