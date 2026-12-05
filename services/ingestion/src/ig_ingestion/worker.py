@@ -1,0 +1,365 @@
+"""The ingestion worker (02 §7.2). `ingestion.process_document` reads a version's source from the blob store, parses
+it, chunks it under the version's chunking profile and embeds the chunks through the LLM gateway, then makes the version
+`ready` and completes its job with `ingestion.document.ready.v1`. Each step before the last commits on its own and is
+idempotent on natural keys, so an attempt that runs again finds what an earlier one wrote (criterion 2 of 02 §10). A
+version that is not, or no longer, its document's current version is superseded unprocessed wherever its job finds it:
+when it starts, before a step or at finish.
+
+The handler never sets a version `failed`: it raises, and the queue retries the job or lets it die. `sweep` then fails
+every version whose job is dead, with `ingestion.document.failed.v1` in the same transaction (IM-28), so an attempt an
+operator cancelled cannot fail a version that a retry has queued again. A transaction that writes a document or a
+version locks the document's row first, as the API's retry does.
+"""
+
+import hashlib
+import logging
+import os
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psycopg
+from ig_common.worker import JobFailed, Task, Worker
+from psycopg.rows import DictRow, dict_row
+from psycopg.types.json import Jsonb
+
+from ig_ingestion import splitter
+
+JOB = "ingestion.process_document"
+READY = "ingestion.document.ready.v1"
+FAILED = "ingestion.document.failed.v1"
+PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before an embeddings request is sent again inside a job, doubling
+log = logging.getLogger("ig_ingestion.worker")
+
+Cursor = psycopg.Cursor[DictRow]
+VERSION = """
+SELECT d.corpus_id, d.current_version, v.content_hash
+FROM ingestion.documents d JOIN ingestion.document_versions v USING (document_id)
+WHERE v.document_id = %s AND v.document_version = %s
+"""
+STAGE = """
+-- a version still waiting for processing, and its document's current one
+UPDATE ingestion.document_versions v SET state = 'processing', stage = %s, error = NULL
+FROM ingestion.documents d
+WHERE d.document_id = v.document_id AND d.current_version = v.document_version AND v.document_id = %s
+    AND v.document_version = %s AND v.state IN ('registered', 'processing', 'failed')
+"""
+# the previous ready version superseded before this one is ready: one ready version a document (migration 0014)
+SUPERSEDE = """
+UPDATE ingestion.document_versions SET state = 'superseded'
+WHERE document_id = %s AND state = 'ready' AND document_version <> %s
+"""
+MAKE_READY = """
+UPDATE ingestion.document_versions SET state = 'ready', stage = NULL, error = NULL, ready_at = now()
+WHERE document_id = %s AND document_version = %s
+"""
+UNPROCESSED = """
+UPDATE ingestion.document_versions SET state = 'superseded', stage = NULL
+WHERE document_id = %s AND document_version = %s AND state IN ('registered', 'processing', 'failed')
+"""
+SECTION = """
+INSERT INTO ingestion.sections (document_id, document_version, chunking_profile, section_ordinal, text, char_start,
+    char_end)
+VALUES (%s, %s, %s, 0, %s, 0, %s) ON CONFLICT DO NOTHING
+"""
+CHUNKS = """
+INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal, section_id, text,
+    char_start, char_end)
+SELECT %s, %s, %s, %s, ordinal - 1, %s, text, start, start + char_length(text)
+FROM unnest(%s::text[], %s::integer[]) WITH ORDINALITY AS piece(text, start, ordinal)
+ON CONFLICT DO NOTHING
+"""
+MISSING = """
+SELECT chunk_id, text FROM ingestion.chunks c
+WHERE corpus_id = %s AND document_id = %s AND document_version = %s AND chunking_profile = %s AND NOT EXISTS (
+    SELECT FROM ingestion.chunk_vectors v
+    WHERE v.corpus_id = c.corpus_id AND v.chunk_id = c.chunk_id AND v.embedding_profile = %s)
+ORDER BY ordinal
+"""
+VECTORS = """
+INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector)
+SELECT %s, chunk_id, %s, vector::public.vector FROM unnest(%s::bigint[], %s::text[]) AS added(chunk_id, vector)
+ON CONFLICT DO NOTHING
+"""
+DEAD = """
+SELECT j.corpus_id, j.job_id, j.correlation_id, j.error, v.document_id, v.document_version,
+       coalesce(v.stage, 'fetch') AS stage
+FROM pipeline_api.jobs_v1 j JOIN ingestion.document_versions v
+    ON v.document_id = (j.input->>'document_id')::uuid AND v.document_version = (j.input->>'document_version')::integer
+WHERE j.job_type = 'ingestion.process_document' AND j.status = 'dead' AND v.state IN ('registered', 'processing')
+"""
+BOUND = """
+SELECT DISTINCT p.config FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
+WHERE b.kind = 'embedding'
+"""
+
+
+def gateway(url: str, token: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """A client of the LLM gateway at `url`, as caller `ingestion` with its service token (08 §6)."""
+    headers = {"Authorization": f"Bearer {token}", "X-Caller": "ingestion"}
+    return httpx.Client(base_url=url, headers=headers, timeout=httpx.Timeout(90, connect=5), transport=transport)
+
+
+class _Unprocessed(Exception):
+    """The job leaves its version unprocessed: the version is no longer current, or already past processing."""
+
+
+def handler(
+    blobs: Path, client: httpx.Client, texts_per_request: int, deadline_seconds: float
+) -> Callable[[Task], None]:
+    """`ingestion.process_document` with sources in `blobs` and the gateway behind `client`: at most
+    `texts_per_request` texts an embeddings request, a failed request sent again while `deadline_seconds` last."""
+
+    def process(task: Task) -> None:
+        cur = task.conn.cursor(row_factory=dict_row)
+        given = task.job["input"]
+        key = (given["document_id"], given["document_version"])
+        [row] = cur.execute(VERSION, key).fetchall()
+        scope = (row["corpus_id"], *key, given["chunking_profile"])
+        try:  # the first step finds a version no longer current, or past processing
+            _stage(task, cur, key, "fetch")
+            data = _fetch(blobs, row["content_hash"])
+            _stage(task, cur, key, "parse")
+            text = _parse(data)
+            _stage(task, cur, key, "chunk")
+            chunks = _chunk(task, cur, scope, _config(cur, given["chunking_profile"]), text)
+            _stage(task, cur, key, "embed")
+            embedding = _config(cur, given["embedding_profile"])
+            _embed(task, cur, scope, embedding, given["embedding_profile"], client, texts_per_request, deadline_seconds)
+            fields = ("document_id", "document_version", "chunking_profile", "embedding_profile")
+            payload = {name: given[name] for name in fields} | {"chunk_count": chunks}
+            with task.finish([(READY, f"document:{key[0]}", payload)]):
+                _lock(cur, key[0])
+                [now] = cur.execute(VERSION, key).fetchall()
+                if now["current_version"] != key[1]:  # a new version was registered while this one was embedded
+                    raise _Unprocessed
+                cur.execute(SUPERSEDE, key)
+                cur.execute(MAKE_READY, key)
+                cur.execute("UPDATE ingestion.documents SET state = 'ready' WHERE document_id = %s", key[:1])
+        except _Unprocessed:  # superseded if it is still waiting for processing; a version past it stays as it is
+            with task.finish([]):
+                _lock(cur, key[0])
+                cur.execute(UNPROCESSED, key)
+
+    return process
+
+
+def _lock(cur: Cursor, document_id: str) -> None:
+    cur.execute("SELECT FROM ingestion.documents WHERE document_id = %s FOR UPDATE", (document_id,))
+
+
+def _stage(task: Task, cur: Cursor, key: tuple[str, int], stage: str) -> None:
+    """The version, and its document, `processing` at `stage` (02 §7.1), before the step runs; `_Unprocessed` if
+    the version is no longer current, or past processing."""
+    task.check()
+    with cur.connection.transaction():
+        _lock(cur, key[0])
+        if not cur.execute(STAGE, (stage, *key)).rowcount:
+            raise _Unprocessed
+        cur.execute("UPDATE ingestion.documents SET state = 'processing' WHERE document_id = %s", key[:1])
+
+
+def _config(cur: Cursor, profile_id: str) -> dict[str, Any]:
+    [row] = cur.execute("SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %s", (profile_id,)).fetchall()
+    return dict(row["config"])
+
+
+def _fetch(blobs: Path, content_hash: str) -> bytes:
+    try:
+        data = (blobs / content_hash).read_bytes()
+    except FileNotFoundError:
+        raise JobFailed("not_found", "the version's source is not in the blob store", retryable=False) from None
+    except OSError as failure:
+        message = f"the blob store could not be read: {type(failure).__name__}"
+        raise JobFailed("dependency_unavailable", message, retryable=True) from None
+    if hashlib.sha256(data).hexdigest() != content_hash:
+        raise JobFailed("content_rejected", "the stored source does not match its content hash", retryable=False)
+    return data
+
+
+def _parse(data: bytes) -> str:
+    """Plain text and Markdown alike (ING-4's blocks come with Stage 5): UTF-8 without a byte-order mark, line breaks
+    as `\\n`."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise JobFailed("content_rejected", "the source is not UTF-8 text", retryable=False) from None
+    if "\x00" in text:  # PostgreSQL's text holds none
+        raise JobFailed("content_rejected", "the source holds a NUL character", retryable=False)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _chunk(task: Task, cur: Cursor, scope: tuple[str, str, int, str], config: dict[str, Any], text: str) -> int:
+    """One section, the whole text, and its chunks (02 §3.1 `recursive_char`), in one transaction; how many chunks."""
+    if config.get("type") != "recursive_char":
+        raise JobFailed("profile_mismatch", "the chunking profile is of a type this worker does not apply", False)
+    pieces = splitter.split(text, config["chunk_size"], config["chunk_overlap"], config["separators"])
+    corpus, document, version, profile = scope
+    task.check()
+    with cur.connection.transaction():
+        cur.execute(SECTION, (document, version, profile, text, len(text)))
+        [section] = cur.execute(
+            "SELECT section_id FROM ingestion.sections"
+            " WHERE document_id = %s AND document_version = %s AND chunking_profile = %s AND section_ordinal = 0",
+            (document, version, profile),
+        ).fetchall()
+        texts, starts = [piece for piece, _ in pieces], [start for _, start in pieces]
+        cur.execute(CHUNKS, (*scope, section["section_id"], texts, starts))
+    return len(pieces)
+
+
+def _embed(
+    task: Task,
+    cur: Cursor,
+    scope: tuple[str, str, int, str],
+    config: dict[str, Any],
+    profile_id: str,
+    client: httpx.Client,
+    texts_per_request: int,
+    deadline_seconds: float,
+) -> None:
+    """A vector for every chunk of the version still without one, a request at a time, each request's committed."""
+    if (config.get("centring"), config.get("storage")) != ("none", "full"):
+        message = "the embedding profile is the journal import's, or not stored in full precision"
+        raise JobFailed("profile_mismatch", message, retryable=False)
+    size = min(texts_per_request, _check_route(client, config).get("max_batch") or texts_per_request)
+    missing = cur.execute(MISSING, (*scope, profile_id)).fetchall()
+    deadline = time.monotonic() + deadline_seconds
+    for start in range(0, len(missing), size):
+        batch = missing[start : start + size]
+        vectors = _vectors(client, config, [row["text"] for row in batch], deadline)
+        task.check()
+        literals = ["[" + ",".join(map(repr, vector)) + "]" for vector in vectors]
+        cur.execute(VECTORS, (scope[0], profile_id, [row["chunk_id"] for row in batch], literals))
+
+
+def _check_route(client: httpx.Client, config: dict[str, Any]) -> dict[str, Any]:
+    """ING-9: the gateway's route that reports the model, dimension, normalisation and prefixes of the embedding
+    profile. Its `max_batch`, if it has one, bounds a request (08 §7)."""
+    expected = {
+        "route": config.get("route"),
+        "capability": "embeddings",
+        "model": config.get("expected_model"),
+        "dimensions": config.get("dimensions"),
+        "normalize": config.get("normalise"),
+        "query_prefix": config.get("query_prefix"),
+        "passage_prefix": config.get("passage_prefix"),
+    }
+    routes: list[dict[str, Any]] = _call(client, "GET", "/v1/routes")["routes"]
+    for route in routes:
+        if {name: route.get(name) for name in expected} == expected:
+            return route
+    raise JobFailed("profile_mismatch", f"route {expected['route']} does not report the embedding profile", False)
+
+
+def _vectors(client: httpx.Client, config: dict[str, Any], texts: list[str], deadline: float) -> list[list[float]]:
+    """The passages' vectors; a retryable failure is sent again after a pause while the pause ends before
+    `deadline`."""
+    body = {"model": config["route"], "input": texts, "input_type": "passage"}
+    pause = PAUSE
+    while True:
+        try:
+            answer = _call(client, "POST", "/v1/embeddings", body)
+            break
+        except JobFailed as failure:
+            if not failure.retryable or time.monotonic() + pause > deadline:
+                raise
+        time.sleep(pause)
+        pause = min(2 * pause, MAX_PAUSE)
+    vectors = [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
+    if len(vectors) != len(texts) or any(len(vector) != config["dimensions"] for vector in vectors):
+        raise JobFailed("profile_mismatch", "the gateway's vectors do not have the profile's dimension", False)
+    return vectors
+
+
+def _call(client: httpx.Client, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The gateway's answer; its error, as the error model gives it (10 §7), raised as a `JobFailed`."""
+    try:
+        response = client.request(method, path, json=body)
+    except httpx.HTTPError as failure:
+        message = f"the gateway could not be reached: {type(failure).__name__}"
+        raise JobFailed("dependency_unavailable", message, retryable=True) from None
+    if response.is_success:
+        answer: dict[str, Any] = response.json()
+        return answer
+    try:
+        error = response.json()["error"]
+        code, retryable = str(error["code"]), bool(error["retryable"])
+    except (ValueError, KeyError, TypeError):
+        code, retryable = "upstream_error", response.status_code >= 500
+    raise JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
+
+
+def sweep(conn: psycopg.Connection[Any]) -> int:
+    """Fail every version still registered or processing whose job is dead (02 §7.2): the version and, if current, its
+    document `failed` with the job's error, and `ingestion.document.failed.v1`, in one transaction a version. Returns
+    how many it failed. ponytail: scans the dead jobs at every call; an index on their status if they pile up."""
+    cur = conn.cursor(row_factory=dict_row)
+    swept = 0
+    for candidate in cur.execute(DEAD).fetchall():
+        key = (candidate["document_id"], candidate["document_version"])
+        with conn.transaction():
+            _lock(cur, key[0])
+            row = cur.execute(DEAD + " AND v.document_id = %s AND v.document_version = %s", key).fetchone()
+            if row is None:  # retried, or failed by another worker, meanwhile
+                continue
+            cur.execute(
+                "UPDATE ingestion.document_versions SET state = 'failed', stage = %s, error = %s"
+                " WHERE document_id = %s AND document_version = %s",
+                (row["stage"], Jsonb(row["error"]), *key),
+            )
+            cur.execute(
+                "UPDATE ingestion.documents SET state = 'failed' WHERE document_id = %s AND current_version = %s", key
+            )
+            payload = {"document_id": str(key[0]), "document_version": key[1], "stage": row["stage"]}
+            event = {
+                "event_id": str(uuid.uuid4()),  # once only: the version leaves the states this query reads
+                "event_type": FAILED,
+                "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "producer": "ingestion",
+                "corpus_id": row["corpus_id"],
+                "subject": f"document:{key[0]}",
+                "correlation_id": str(row["correlation_id"]),
+                "causation_id": str(row["job_id"]),
+                "payload": payload | {"error": row["error"]},
+            }
+            cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
+        swept += 1
+    return swept
+
+
+def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
+    """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
+    profile bound to a corpus. Each job checks its own profile again."""
+    passed = False
+
+    def ready() -> bool:
+        nonlocal passed
+        if not passed:
+            with psycopg.connect(url) as conn:
+                configs = [config for (config,) in conn.execute(BOUND)]
+            try:
+                for config in configs:
+                    _check_route(client, config)
+            except JobFailed:
+                return False
+            passed = True
+        return passed
+
+    return ready
+
+
+def run(url: str, process: Callable[[Task], None], stop: threading.Event, poll_seconds: float) -> None:
+    """The worker loop of `python -m ig_ingestion`: one job at a time, the sweep after each attempt to claim one. An
+    error the loop does not absorb ends the process, so that it is restarted rather than serve without a worker."""
+    try:
+        with Worker(url, "ingestion", {JOB: process}) as worker:
+            worker.run(stop, poll_seconds, after=sweep)
+    except Exception:
+        log.exception("the worker stopped")
+        os._exit(1)

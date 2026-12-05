@@ -71,14 +71,13 @@ def add(
 
 
 def supersede(conn: psycopg.Connection, external_id: str, axes: Sequence[int], version: int) -> list[int]:
-    """Version `version` becomes ready, and the version before it superseded."""
-    chunks = add(conn, external_id, axes, version)
+    """The version before `version` superseded, then `version` ready, as the worker does it (02 §7.2)."""
     conn.execute(
         "UPDATE ingestion.document_versions SET state = 'superseded' WHERE document_version = %s AND document_id ="
         " (SELECT document_id FROM ingestion.documents WHERE external_id = %s)",
         (version - 1, external_id),
     )
-    return chunks
+    return add(conn, external_id, axes, version)
 
 
 def batch(conn: psycopg.Connection, seq: int) -> tuple[dict[str, Any], list[tuple[int, str, int | None]]]:
@@ -182,16 +181,15 @@ def test_a_document_deleted_before_its_first_seal_is_never_added(url: str) -> No
         assert seal(conn, "c") is None  # its ready version is never published, so never retired either
 
 
-def test_an_older_version_ready_after_a_newer_one_was_sealed_is_never_added(url: str) -> None:
+def test_an_older_version_is_never_ready_beside_a_newer_one(url: str) -> None:
+    # the worker supersedes a version that is no longer current unprocessed (02 §7.2), and migration 0014 refuses a
+    # second ready version, so the seal's rule against an older version after a newer one guards a state never reached
     with connect(url, "ingestion") as conn:
         add(conn, "a", [0], state="processing")
-        add(conn, "a", [1], version=2)  # finishes first (02 §7.2: each version on its own)
+        add(conn, "a", [1], version=2)
         assert seal(conn, "c") is not None
-        conn.execute("UPDATE ingestion.document_versions SET state = 'ready' WHERE document_version = 1")
-        other = add(conn, "b", [2])  # registered after it: the older version must not hold it back
-        assert seal(conn, "c") is not None
-        assert batch(conn, 2)[1] == [(other[0], "add", 0)]
-        assert seal(conn, "c") is None
+        with pytest.raises(errors.UniqueViolation):
+            conn.execute("UPDATE ingestion.document_versions SET state = 'ready' WHERE document_version = 1")
 
 
 def test_batch_seq_is_gapless_from_1_under_concurrent_sealing(url: str) -> None:

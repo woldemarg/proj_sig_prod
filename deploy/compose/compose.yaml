@@ -73,6 +73,8 @@ services:
       IG_DATABASE_URL: postgresql://ingestion:${IG_INGESTION_DB_PASSWORD:-ingestion}@postgres:5432/insightgraph
       IG_BLOB_STORE_URL: file:///var/lib/insightgraph/blobs
       IG_INGESTION_HTTP_HOST: 0.0.0.0
+      IG_LLM_GATEWAY_URL: http://llm-gateway:8080
+      IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
     ports:
       - "127.0.0.1:${IG_INGESTION_PORT:-8081}:8081"
     volumes:
@@ -89,6 +91,7 @@ services:
       retries: 30
     depends_on:
       credentials: { condition: service_completed_successfully }
+      llm-gateway: { condition: service_healthy }  # the worker is ready once the gateway reports the bound profiles
 
   embedding-stub:  # deterministic unit vectors for dev and ci (11 §3); a model server takes its place elsewhere
     build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }

@@ -13,7 +13,7 @@ import os
 import re
 import tempfile
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -24,11 +24,12 @@ from ig_common import http
 from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
 from psycopg import sql
 from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from ig_ingestion import sealing
 
-SCHEMA_VERSION = 13  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 14  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -458,15 +459,31 @@ def _writable(directory: Path) -> bool:
     return directory.is_dir() and os.access(directory, os.W_OK)
 
 
-def create(url: str, blobs: Path, max_upload_bytes: int, media_types: Collection[str], seal_max_chunks: int) -> FastAPI:
+def _metrics(pool: ConnectionPool[Conn]) -> str:
+    """Documents by state (02 §4)."""
+    with pool.connection() as conn:
+        rows = conn.execute("SELECT state, count(*) AS n FROM ingestion.documents GROUP BY state ORDER BY state")
+        lines = [f'ig_ingestion_documents{{state="{row["state"]}"}} {row["n"]}' for row in rows]
+    return "\n".join(["# TYPE ig_ingestion_documents gauge", *lines]) + "\n"
+
+
+def create(
+    url: str,
+    blobs: Path,
+    max_upload_bytes: int,
+    media_types: Collection[str],
+    seal_max_chunks: int,
+    worker_ready: Callable[[], bool] = lambda: True,
+) -> FastAPI:
     """The ingestion API on the database at `url`, connected as role `ingestion`, with uploads in the directory
-    `blobs`. An upload is at most `max_upload_bytes` of one of `media_types`; a seal adds at most `seal_max_chunks`."""
+    `blobs`. An upload is at most `max_upload_bytes` of one of `media_types`; a seal adds at most `seal_max_chunks`.
+    `/ready` also needs `worker_ready`, the route check of the worker that runs in the same process (02 §9)."""
     pool = http.pool(url, POOL_SIZE, POOL_WAIT)
     app = http.create_app(
         "InsightGraph Ingestion API",
         "1.0.0",
-        ready=lambda: http.migrated(pool, SCHEMA_VERSION) and _writable(blobs),
-        metrics=lambda: "",  # ponytail: none yet; the gauges of 02 §4 come with the worker that moves the states
+        ready=lambda: http.migrated(pool, SCHEMA_VERSION) and _writable(blobs) and worker_ready(),
+        metrics=lambda: _metrics(pool),
         max_body_bytes=max_upload_bytes + FORM_BYTES,
         pool=pool,
     )

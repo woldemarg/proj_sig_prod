@@ -136,15 +136,23 @@ class Worker:
         self.conn.close()
         self.beat.close()
 
-    def run(self, stop: threading.Event, poll_seconds: float = 1.0) -> None:
+    def run(
+        self,
+        stop: threading.Event,
+        poll_seconds: float = 1.0,
+        after: Callable[[psycopg.Connection], object] | None = None,
+    ) -> None:
         """Take jobs until `stop` is set, waiting `poll_seconds` whenever none is claimable or the database is out of
-        reach. A connection the database dropped is reopened; a job it dropped mid-way is reclaimed when its lease
-        expires."""
+        reach, and call `after` with the worker's connection after each attempt to claim. A connection the database
+        dropped is reopened; a job it dropped mid-way is reclaimed when its lease expires."""
         while not stop.is_set():
             try:
                 if self.conn.closed:
                     self.conn = psycopg.connect(self.url, autocommit=True)
-                if self.run_once():
+                worked = self.run_once()
+                if after is not None:
+                    after(self.conn)
+                if worked:
                     continue
             except psycopg.OperationalError:
                 log.warning("the database is out of reach", exc_info=True)
