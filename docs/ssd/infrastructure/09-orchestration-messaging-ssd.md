@@ -96,7 +96,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `complete_job(job_id uuid, worker_id text, result jsonb, events jsonb[])` | workers | marks `succeeded`, stores `result`, appends the events, all in the caller's transaction | lease owner check; deterministic event ids |
 | `fail_job(job_id uuid, worker_id text, error jsonb)` | workers | records the error, which needs `code`, `message` and `retryable` and takes the job's `correlation_id` when it carries none (IM-19); decides `queued` with back-off or `dead` | lease owner check |
 | `reclaim_expired_leases()` | `coordinator` (scheduler loop) | fails every `running` job whose lease has expired as its owner would, with `error.code = lease_lost` (retryable); returns how many | a reclaimed job is no longer `running` |
-| `retry_job(job_id uuid)` | `coordinator` (operations API); `ingestion-api` (document retry) | `dead` → `queued`, attempt counter reset; so is a `cancelled` job without an `ordering_key`, whose key refuses a new job (IM-27) | any other job is returned unchanged |
+| `retry_job(job_id uuid)` | `coordinator` (operations API); `ingestion-api` (document retry) | `dead` → `queued`, attempt counter reset; so is a `cancelled` job without an `ordering_key` or a `campaign_id`, whose key refuses a new job (IM-27) | any other job is returned unchanged |
 | `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
@@ -157,7 +157,7 @@ stateDiagram-v2
     dead --> cancelled: operator cancel
     queued --> cancelled: operator cancel or superseded by campaign
     running --> cancelled: operator cancel (worker stops at next heartbeat)
-    cancelled --> queued: document retry (a job without an ordering key)
+    cancelled --> queued: document retry (a job without an ordering key or a campaign)
     succeeded --> [*]
     cancelled --> [*]
 ```
