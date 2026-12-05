@@ -180,9 +180,9 @@ paths:
       tags: [documents]
       operationId: retryDocument
       description: >
-        (`curator`) Return the document's `failed` current version to `registered` and retry its dead job, the same
-        job under the same key. A version that is not `failed`, or whose job is not dead (yet, or any more), is a
-        `conflict`.
+        (`curator`) Return the document's current version to `registered` and retry its job, dead or cancelled by
+        an operator, the same job under the same key. A version that is not `registered`, `processing` or `failed`,
+        or whose job is neither dead nor cancelled, is a `conflict`.
       security:
         - userId: []
           userRoles: []

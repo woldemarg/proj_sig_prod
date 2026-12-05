@@ -199,7 +199,7 @@ writes, `reader` for reads.
 | `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
 | `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
 | `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
-| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the `failed` version returns to `registered` and its dead job is retried (`pipeline.retry_job`, same job and key) |
+| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
@@ -235,8 +235,10 @@ that is not `failed`; idempotency key reused with another body).
   a temporary file and a rename. A registration that fails after the write leaves an unreferenced file under its
   content hash, which a later upload of that content overwrites. Until an object store is needed the blob store is a
   directory, `IG_BLOB_STORE_URL` a `file://` URL.
-- A retry needs the version's job `dead`; a `failed` version whose job is not dead yet, or was cancelled while the
-  retry ran, is `conflict`. A retry locks the document first and answers for the current version it finds then.
+- A retry needs the current version `registered`, `processing` or `failed` and its job `dead` or `cancelled`: an
+  operator may cancel a document's job (09 §3.2), whose key then refuses a new one. A job that is neither, or is
+  claimed while the retry runs, is `conflict`. A retry locks the document first and answers for the current version
+  it finds then.
 - `batches:seal` takes an `Idempotency-Key` like every `POST` that starts work (10 §9): the seal runs in the request's
   transaction, which records the key, and cuts at `seal.max_chunks` like every seal (section 7.3), so one call seals
   one batch. Its sealed event carries the request's correlation id as `correlation_id` and `causation_id`.
@@ -293,6 +295,7 @@ stateDiagram-v2
     processing --> ready: all chunks stored and embedded
     processing --> failed: error not retryable, or last attempt
     failed --> registered: retry
+    processing --> registered: retry (job cancelled)
     ready --> superseded: a newer version became ready
     ready --> deleted: DELETE
     registered --> deleted: DELETE (job cancelled)

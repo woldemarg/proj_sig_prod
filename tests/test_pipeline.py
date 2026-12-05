@@ -261,6 +261,16 @@ def test_a_dead_ordered_job_stops_its_key_and_nothing_else_and_an_operator_retry
         assert claim(worker, "w")["job_id"] == dead
 
 
+def test_a_cancelled_job_is_retried_unless_it_is_ordered(url: str) -> None:
+    # an ordered job is replaced only by a campaign (09 §4); an unordered one's key would refuse a new job
+    with connect(url, "coordinator") as coordinator:
+        ordered, unordered = enqueue(coordinator, job(1), job(2, key=None, kind="corpus", scope_id="other"))
+        coordinator.execute("UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now()")
+        retry = "SELECT pipeline.retry_job(%s)"
+        retried = [coordinator.execute(retry, (j,)).fetchone()[0] for j in (ordered, unordered)]
+        assert [(r["status"], r["finished_at"] is None) for r in retried] == [("cancelled", False), ("queued", True)]
+
+
 def test_a_failed_job_backs_off_exponentially_to_its_cap_then_dies(url: str) -> None:
     with connect(url, "coordinator") as coordinator, connect(url, "graph") as worker, connect(url) as admin:
         admin.execute(

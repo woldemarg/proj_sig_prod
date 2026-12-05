@@ -392,17 +392,17 @@ def test_a_failed_version_is_retried_with_its_dead_job_and_any_other_state_confl
 ) -> None:
     body = register(client, "a", b"one").json()
     retry = f"{DOCUMENTS}/{body['document_id']}:retry"
-    assert error(client.post(retry, headers=CURATOR)) == (409, "conflict")  # registered, not failed
+    assert error(client.post(retry, headers=CURATOR)) == (409, "conflict")  # its job is queued
     failed(url, body["document_id"])
     [version] = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["versions"]
     assert (version["state"], version["stage"], version["error"]["code"]) == ("failed", "embed", "upstream_error")
     with connect(url) as admin:
-        admin.execute("UPDATE ingestion.document_versions SET state = 'registered'")
-        assert error(client.post(retry, headers=CURATOR)) == (409, "conflict")  # its job is dead, it is not failed
+        admin.execute("UPDATE ingestion.document_versions SET state = 'ready'")
+        assert error(client.post(retry, headers=CURATOR)) == (409, "conflict")  # its job is dead, but it is ready
         admin.execute("UPDATE ingestion.document_versions SET state = 'failed'")
-        for status in ("running", "queued"):
+        for status in ("running", "queued", "succeeded"):
             admin.execute("UPDATE pipeline.jobs SET status = %s", (status,))
-            assert error(client.post(retry, headers=CURATOR)) == (409, "conflict"), status  # its job is not dead
+            assert error(client.post(retry, headers=CURATOR)) == (409, "conflict"), status  # neither dead nor cancelled
         admin.execute("UPDATE pipeline.jobs SET status = 'dead'")
     [dead] = jobs(url)
     key = CURATOR | {"Idempotency-Key": "r-1"}
@@ -422,14 +422,30 @@ def test_a_failed_version_is_retried_with_its_dead_job_and_any_other_state_confl
     assert error(client.post(other, headers=CURATOR)) == (404, "not_found")  # a document of another corpus
 
 
+def test_a_version_whose_job_an_operator_cancelled_is_retried(client: TestClient, url: str) -> None:
+    # the cancelled job keeps the version's key, so no new job could be enqueued for it
+    cancel = "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now() WHERE input->>'document_id' = %s"
+    for name in ("queued", "dead"):  # cancelled while queued; cancelled once dead, its version failed
+        body = register(client, name, name.encode()).json()
+        if name == "dead":
+            failed(url, body["document_id"])
+        with connect(url) as admin:
+            admin.execute(cancel, (body["document_id"],))
+        response = client.post(f"{DOCUMENTS}/{body['document_id']}:retry", headers=CURATOR)
+        assert (response.status_code, response.json()) == (202, body)
+        document = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()
+        assert (document["state"], document["versions"][0]["state"]) == ("registered", "registered")
+    assert [(j["status"], j["attempt"], j["finished_at"]) for j in jobs(url)] == [("queued", 0, None)] * 2
+
+
 def test_a_retry_answers_for_what_it_finds_after_a_concurrent_change(client: TestClient, url: str) -> None:
     body = register(client, "a", b"one").json()
     failed(url, body["document_id"])
     retry = f"{DOCUMENTS}/{body['document_id']}:retry"
-    # an operator cancels the dead job while the retry is under way: the version stays failed
-    cancel = ["UPDATE pipeline.jobs SET status = 'cancelled'"]
-    [cancelled] = held(url, cancel, lambda: client.post(retry, headers=CURATOR))
-    assert error(cancelled) == (409, "conflict")
+    # an operator retries the dead job and a worker claims it while the retry waits: the version stays failed
+    claimed = ["UPDATE pipeline.jobs SET status = 'running'"]
+    [running] = held(url, claimed, lambda: client.post(retry, headers=CURATOR))
+    assert error(running) == (409, "conflict")
     assert client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["state"] == "failed"
     # a registration makes a next version while the retry waits: the retry answers for that version
     next_version = [

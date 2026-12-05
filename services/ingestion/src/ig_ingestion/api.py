@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from ig_ingestion import sealing
 
-SCHEMA_VERSION = 11  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 12  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -372,17 +372,17 @@ def retry_document(
         if conn.execute(lock, (corpus, document_id)).fetchone() is None:
             raise http.ApiError("not_found", f"no document {document_id} in the corpus")
         [row] = conn.execute(CURRENT + "d.document_id = %s", (corpus, document_id)).fetchall()
-        if row["state"] != "failed":
-            raise http.ApiError("conflict", f"the current version is {row['state']}; only a failed one is retried")
-        # its dead job back to the queue; one an operator cancelled meanwhile comes back unchanged
+        if row["state"] not in ("registered", "processing", "failed"):
+            raise http.ApiError("conflict", f"the current version is {row['state']}; it has no job to retry")
+        # its dead job, or the one an operator cancelled, back to the queue; one claimed meanwhile comes back unchanged
         query = (
             "SELECT pipeline.retry_job(job_id)->>'status' AS status FROM pipeline_api.jobs_v1"
             " WHERE job_type = 'ingestion.process_document' AND scope->>'id' = %s AND profile_id = %s"
-            " AND status = 'dead'"
+            " AND status IN ('dead', 'cancelled')"
         )
         scope = f"{document_id}:{row['document_version']}"
         if conn.execute(query, (scope, row["chunking_profile"])).fetchall() != [{"status": "queued"}]:
-            raise http.ApiError("conflict", "the version's job is not dead")
+            raise http.ApiError("conflict", "the version's job is neither dead nor cancelled")
         conn.execute(
             "UPDATE ingestion.document_versions SET state = 'registered', stage = NULL, error = NULL"
             " WHERE document_id = %s AND document_version = %s",
