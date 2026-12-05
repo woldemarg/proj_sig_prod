@@ -12,11 +12,13 @@ from typing import Any
 
 import psycopg
 import pytest
-from ig_ingestion.sealing import SEALED, seal, seal_inside
+from ig_ingestion import sealing
+from ig_ingestion.sealing import SEALED
 from pgtest import connect, needs_database
 from pipelinetest import logged_events
 from psycopg import errors
 from psycopg.rows import dict_row
+from test_ingestion_api import held
 
 pytestmark = needs_database
 
@@ -78,6 +80,12 @@ def supersede(conn: psycopg.Connection, external_id: str, axes: Sequence[int], v
         (version - 1, external_id),
     )
     return add(conn, external_id, axes, version)
+
+
+def seal(conn: psycopg.Connection, corpus: str, max_chunks: int | None = None) -> tuple[str, int] | None:
+    """A seal in a transaction of its own, as a request to seal makes one."""
+    with conn.transaction():
+        return sealing.seal(conn, corpus, max_chunks)
 
 
 def batch(conn: psycopg.Connection, seq: int) -> tuple[dict[str, Any], list[tuple[int, str, int | None]]]:
@@ -157,6 +165,32 @@ def test_a_supersession_is_sealed_whole_and_waits_for_the_new_version(url: str) 
         ).fetchall()
         assert versions == [(1, 1, 3), (2, 3, None)]
         assert seal(conn, "c") is None
+
+
+def test_a_seal_waits_for_a_document_being_written_and_reads_its_versions_again(url: str) -> None:
+    # a finish holds the document while it supersedes the ready version and makes the next one ready (02 §7.2): a seal
+    # that took the old version before that commits would publish chunks that are no longer current
+    with connect(url, "ingestion") as conn:
+        add(conn, "a", [0, 1])
+    finish = [
+        "SELECT FROM ingestion.documents FOR UPDATE",
+        "UPDATE ingestion.document_versions SET state = 'superseded'",
+        "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state, chunking_profile,"
+        " embedding_profile) SELECT document_id, 2, repeat('0', 64), 'ready', chunking_profile, embedding_profile"
+        " FROM ingestion.document_versions",
+        "UPDATE ingestion.documents SET current_version = 2",
+    ]
+
+    def sealing() -> tuple[str, int] | None:
+        with connect(url, "ingestion") as conn:
+            return seal(conn, "c")
+
+    [sealed] = held(url, finish, sealing)
+    assert sealed is not None and sealed[1] == 1
+    with connect(url) as admin:
+        versions = "SELECT document_version, sealed_batch_seq FROM ingestion.document_versions ORDER BY 1"
+        assert admin.execute(versions).fetchall() == [(1, None), (2, 1)]
+        assert admin.execute("SELECT count(*) FROM ingestion.batch_chunks").fetchone() == (0,)
 
 
 def test_a_deleted_document_retires_its_sealed_chunks_and_nothing_else(url: str) -> None:
@@ -239,13 +273,9 @@ def test_dense_search_returns_the_nearest_current_chunks_of_the_bound_embedding_
     assert found == [(near, pytest.approx(1 / 1.25**0.5)), (far, pytest.approx(0.5 / 1.25**0.5))]
 
 
-def test_a_seal_refuses_to_run_inside_a_transaction_of_its_caller(url: str) -> None:
-    # its locks would follow the caller's: a caller holding the append lock deadlocks with a concurrent seal
-    with connect(url, "ingestion") as conn, pytest.raises(psycopg.ProgrammingError), conn.transaction():
-        add(conn, "a", [0])
-        seal(conn, "c")
+def test_a_seal_refuses_to_run_outside_a_transaction(url: str) -> None:
     with connect(url, "ingestion") as conn, pytest.raises(psycopg.ProgrammingError):
-        seal_inside(conn, "c")  # and its body needs one
+        sealing.seal(conn, "c")  # each statement would commit alone, and the seal lock with it
 
 
 def test_lexical_search_is_not_available_before_stage_4(url: str) -> None:

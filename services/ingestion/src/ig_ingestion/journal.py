@@ -24,7 +24,7 @@ import psycopg
 from ig_common import settings
 from psycopg.types.json import Jsonb
 
-from ig_ingestion.sealing import LOCK, seal_inside
+from ig_ingestion.sealing import LOCK, seal
 
 PROFILES = files("ig_ingestion").joinpath("profiles.json")  # the parity profiles: the reference run's
 SEPARATOR = "\n\n"  # between the chunk texts of an imported version's one section
@@ -159,7 +159,7 @@ def load(conn: psycopg.Connection, corpus_id: str, source: Source) -> list[int]:
             for name, (start, end) in documents:
                 if first <= start and end <= last:
                     _register(conn, corpus_id, profiles, name, source.texts[start:end], source.vectors[start:end])
-            seal_inside(conn, corpus_id)
+            seal(conn, corpus_id)
             _imported(conn, corpus_id, profiles, source.names, sizes)
         added.append(seq)
     return added

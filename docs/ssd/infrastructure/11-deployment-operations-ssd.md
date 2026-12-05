@@ -174,7 +174,7 @@ Conventions:
   (`IG_INGESTION_...`, `IG_ENTITY_...`) and listed in section 9 of each service specification.
 - A process validates its configuration at start-up and refuses to start on an invalid or missing value.
 - A process reports its effective non-secret configuration and its build version on a diagnostics endpoint for
-  operators (from Stage 1; IM-20).
+  operators ([Proposed] from Stage 4, with the edge; IM-20).
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 

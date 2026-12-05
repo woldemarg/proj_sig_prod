@@ -2,7 +2,7 @@
   "backends": {
     "stub": {"type": "openai", "base_url": "http://embedding-stub:8000/v1", "key_variable": "IG_EMBEDDING_STUB_KEY"}
   },
-  "callers": {"ingestion": "IG_GATEWAY_TOKEN_INGESTION", "navigation": "IG_GATEWAY_TOKEN_NAVIGATION"},
+  "callers": {"ingestion": "IG_GATEWAY_TOKEN_INGESTION"},
   "routes": {
     "embedding_parity": {
       "capability": "embeddings",
@@ -15,7 +15,7 @@
       "query_prefix": "",
       "passage_prefix": "",
       "max_batch": 64,
-      "callers": ["ingestion", "navigation"]
+      "callers": ["ingestion"]
     }
   }
 }

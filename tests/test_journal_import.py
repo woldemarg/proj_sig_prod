@@ -8,7 +8,6 @@ import json
 import os
 import sys
 import threading
-import time
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +16,7 @@ import pytest
 from ig_ingestion import journal
 from ig_ingestion.sealing import SEALED
 from pgtest import connect, needs_database, role_url
-from pipelinetest import logged_events
+from pipelinetest import logged_events, until
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -137,7 +136,7 @@ def test_the_journal_import_keeps_the_journals_text_and_vectors(
 
 def test_an_import_stopped_inside_a_batch_leaves_none_of_it_pending(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     bind(url)
-    source, seal, calls = journal.fixture(FIXTURE), journal.seal_inside, []
+    source, seal, calls = journal.fixture(FIXTURE), journal.seal, []
 
     def stopping(conn: psycopg.Connection, corpus_id: str) -> tuple[str, int] | None:
         calls.append(corpus_id)
@@ -145,11 +144,11 @@ def test_an_import_stopped_inside_a_batch_leaves_none_of_it_pending(url: str, mo
             raise KeyboardInterrupt
         return seal(conn, corpus_id)
 
-    monkeypatch.setattr(journal, "seal_inside", stopping)
+    monkeypatch.setattr(journal, "seal", stopping)
     with connect(url, "ingestion") as conn, pytest.raises(KeyboardInterrupt):
         journal.load(conn, "c", source)
     assert state(url)[0] == ("documents", 10)  # nothing of the third batch is left for another seal to cut
-    monkeypatch.setattr(journal, "seal_inside", seal)
+    monkeypatch.setattr(journal, "seal", seal)
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", source) == list(range(3, 9))
     check(url, source)
@@ -157,7 +156,7 @@ def test_an_import_stopped_inside_a_batch_leaves_none_of_it_pending(url: str, mo
 
 def test_two_imports_into_one_corpus_take_its_batches_in_turn(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     bind(url)
-    source, seal, pids, threads, errors = journal.fixture(FIXTURE), journal.seal_inside, [], [], []
+    source, seal, pids, threads, errors = journal.fixture(FIXTURE), journal.seal, [], [], []
     renamed = dataclasses.replace(source, names=[f"other-{n:02d}" for n in range(1, 41)])
 
     def other_import() -> None:  # an import of other documents, started while the first batch is not committed
@@ -174,11 +173,10 @@ def test_two_imports_into_one_corpus_take_its_batches_in_turn(url: str, monkeypa
             threads[0].start()
             waiting = "SELECT count(*) FROM pg_stat_activity WHERE pid = ANY(%s) AND wait_event_type = 'Lock'"
             with connect(url) as admin:  # until the other import waits for a lock, or has ended
-                while threads[0].is_alive() and not admin.execute(waiting, (pids,)).fetchall()[0][0]:
-                    time.sleep(0.02)
+                until(lambda: not threads[0].is_alive() or bool(admin.execute(waiting, (pids,)).fetchall()[0][0]), 60)
         return seal(conn, corpus_id)
 
-    monkeypatch.setattr(journal, "seal_inside", racing)
+    monkeypatch.setattr(journal, "seal", racing)
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", source) == list(range(1, 9))
     threads[0].join(timeout=60)
@@ -188,12 +186,12 @@ def test_two_imports_into_one_corpus_take_its_batches_in_turn(url: str, monkeypa
 
 def test_an_import_never_commits_a_batch_other_than_the_journals(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     bind(url)
-    source, seal = journal.fixture(FIXTURE), journal.seal_inside
-    monkeypatch.setattr(journal, "seal_inside", lambda conn, corpus_id: seal(conn, corpus_id, max_chunks=100))
+    source, seal = journal.fixture(FIXTURE), journal.seal
+    monkeypatch.setattr(journal, "seal", lambda conn, corpus_id: seal(conn, corpus_id, max_chunks=100))
     with connect(url, "ingestion") as conn, pytest.raises(ValueError, match=r"batches of \[94\] chunks"):
         journal.load(conn, "c", source)  # a seal that cuts the first batch after its first document
     assert [count for _, count in state(url)] == [0] * 8  # rolled back with the batch's documents
-    monkeypatch.setattr(journal, "seal_inside", seal)
+    monkeypatch.setattr(journal, "seal", seal)
     first = dataclasses.replace(source, batch_ends=source.document_ends[:1])
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", first) == [1]  # an import that sealed the first document alone

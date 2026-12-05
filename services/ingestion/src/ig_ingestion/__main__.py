@@ -62,8 +62,7 @@ def main() -> None:
     process = worker.handler(
         blobs, gateway, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds
     )
-    loop = (config.database_url, process, threading.Event(), 1.0)
-    threading.Thread(target=worker.run, args=loop, name="worker", daemon=True).start()
+    threading.Thread(target=worker.run, args=(config.database_url, process), name="worker", daemon=True).start()
     app = api.create(
         config.database_url,
         blobs,

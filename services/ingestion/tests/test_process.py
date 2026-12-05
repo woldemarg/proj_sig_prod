@@ -1,6 +1,5 @@
 """The ingestion process (02 §9): the blob store is a directory of this host; a failed worker loop ends the process."""
 
-import threading
 from pathlib import Path
 from typing import NoReturn
 
@@ -26,5 +25,5 @@ def test_a_worker_loop_that_fails_ends_the_process(monkeypatch: pytest.MonkeyPat
     exits: list[int] = []
     monkeypatch.setattr(worker.os, "_exit", exits.append)
     monkeypatch.setattr(worker, "Worker", refused)
-    worker.run("postgresql://", lambda task: None, threading.Event(), 0.01)
+    worker.run("postgresql://", lambda task: None)
     assert exits == [1]

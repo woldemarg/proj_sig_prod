@@ -120,6 +120,10 @@ class EmbeddingsResponse(BaseModel):
     usage: EmbeddingsUsage
 
 
+# what a caller reads of a route besides its key and provider: not its timeouts, concurrency or callers
+PUBLISHED = {"capability", "model", "dimensions", "normalize", "query_prefix", "passage_prefix", "max_batch"}
+
+
 class RouteInfo(BaseModel):
     route: RouteKey
     capability: Literal["chat", "embeddings"]
@@ -341,17 +345,7 @@ def create(
         """What each route resolves to. Callers compare it with their bound profile at start-up."""
         return Routes(
             routes=[
-                RouteInfo(
-                    route=key,
-                    capability=route.capability,
-                    provider=route.backend,
-                    model=route.model,
-                    dimensions=route.dimensions,
-                    normalize=route.normalize,
-                    query_prefix=route.query_prefix,
-                    passage_prefix=route.passage_prefix,
-                    max_batch=route.max_batch,
-                )
+                RouteInfo(route=key, provider=route.backend, **route.model_dump(include=PUBLISHED))
                 for key, route in config.routes.items()
                 if caller in route.callers
             ]
