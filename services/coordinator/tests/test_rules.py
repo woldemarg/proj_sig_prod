@@ -1,0 +1,236 @@
+"""The trigger table on fake lookups (09 §11, unit row): every rule kind, both joins, coalescing, timers."""
+
+import dataclasses
+import uuid
+from typing import Any
+
+from ig_coordinator.rules import Enqueue, Event, Key, Raise, evaluate, fire_timer, run_due
+
+SEALED, EXTRACTED, RESOLVED = "ingestion.batch.sealed.v1", "entity.batch.extracted.v1", "entity.batch.resolved.v1"
+GROWN, BUILT, EPOCH = "graph.latent.grown.v1", "graph.structural.built.v1", "graph.epoch.published.v1"
+RUN, PASSPORTS = "analytics.run.completed.v1", "description.passports.updated.v1"
+CAMPAIGN = "pipeline.campaign.completed.v1"
+ALL_KINDS = ("extractor", "resolution", "growth", "structural", "analytics", "passport", "summary", "layout")
+BATCH_ID = str(uuid.uuid4())
+RUN_ID = str(uuid.uuid4())
+
+
+@dataclasses.dataclass
+class Fake:
+    """The lookups of one corpus: bound profiles, its event log (oldest first) and the state of ordering keys."""
+
+    kinds: tuple[str, ...] = ALL_KINDS
+    log: list[tuple[str, dict[str, Any]]] = dataclasses.field(default_factory=list)
+    keys: dict[str, Key] = dataclasses.field(default_factory=dict)
+
+    def bound(self, kind: str) -> str | None:
+        return f"{kind}:p@000000000000" if kind in self.kinds else None
+
+    def latest(self, event_type: str, **fields: Any) -> dict[str, Any] | None:
+        matches = [p for t, p in self.log if t == event_type and fields.items() <= p.items()]
+        return matches[-1] if matches else None
+
+    def key(self, ordering_key: str) -> Key:
+        return self.keys.get(ordering_key, Key(None, None, False))
+
+
+def event(event_type: str, **payload: Any) -> Event:
+    return Event(str(uuid.uuid4()), event_type, "c", str(uuid.uuid4()), payload, traceparent=None)
+
+
+def jobs(actions: list[Enqueue | Raise]) -> list[tuple[str, str, str, int | None]]:
+    """Each action's job as (type, scope, ordering key, sequence)."""
+    return [
+        (
+            a.job["job_type"],
+            f"{a.job['scope']['kind']}:{a.job['scope']['id']}",
+            a.job["ordering_key"],
+            a.job["sequence"],
+        )
+        for a in actions
+    ]
+
+
+def sealed(seq: int) -> Event:
+    return event(SEALED, batch_id=BATCH_ID, batch_seq=seq, chunks_added=3)
+
+
+def test_a_sealed_batch_fans_out_to_extraction_and_ordered_growth_with_the_event_s_correlation() -> None:
+    trigger = sealed(2)
+    actions = evaluate(trigger, Fake())
+    assert jobs(actions) == [
+        ("entity.extract", "batch:2", None, None),
+        ("graph.grow_latent", "batch:2", "graph.grow_latent|c", 2),
+    ]
+    grow = actions[1].job
+    assert grow["input"] == {"batch_id": BATCH_ID, "batch_seq": 2}
+    assert (grow["profile_id"], grow["corpus_id"]) == ("growth:p@000000000000", "c")
+    assert (grow["correlation_id"], grow["causation_id"]) == (trigger.correlation_id, trigger.event_id)
+    assert "traceparent" not in grow
+    traced = dataclasses.replace(trigger, traceparent="00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+    assert {a.job["traceparent"] for a in evaluate(traced, Fake())} == {traced.traceparent}
+
+
+def test_an_unbound_stage_creates_no_job() -> None:
+    assert jobs(evaluate(sealed(1), Fake(kinds=("growth",)))) == [
+        ("graph.grow_latent", "batch:1", "graph.grow_latent|c", 1)
+    ]
+    assert evaluate(sealed(1), Fake(kinds=())) == []
+
+
+def test_direct_rules_carry_the_batch_or_the_change_sequence() -> None:
+    extracted = event(EXTRACTED, batch_id=BATCH_ID, batch_seq=3)
+    assert jobs(evaluate(extracted, Fake())) == [("entity.resolve", "batch:3", "entity.resolve|c", 3)]
+    resolved = event(RESOLVED, batch_seq=3, cause="batch", through_change_seq=40)
+    [build] = evaluate(resolved, Fake())
+    assert jobs([build]) == [("graph.build_structural", "batch:3", "graph.build_structural|c", 40)]
+    assert build.job["input"] == {"batch_seq": 3, "through_change_seq": 40, "cause": "batch"}
+    consolidated = event(RESOLVED, batch_seq=None, cause="consolidation", through_change_seq=41)
+    assert jobs(evaluate(consolidated, Fake())) == [
+        ("graph.build_structural", f"corpus:{consolidated.event_id}", "graph.build_structural|c", 41)
+    ]
+
+
+def grown(seq: int | None, cause: str = "batch") -> dict[str, Any]:
+    return {"batch_seq": seq, "cause": cause, "growth_run": 1, "concepts_total": 9}
+
+
+def built(seq: int | None, cause: str = "batch") -> dict[str, Any]:
+    return {"batch_seq": seq, "cause": cause, "through_change_seq": 40}
+
+
+def test_the_key_join_fires_on_the_second_graph_event_of_a_batch_in_either_order() -> None:
+    epoch_of_batch_4 = [("graph.publish_epoch", "batch:4", "graph.publish_epoch|c", 4)]
+    fake = Fake()
+    assert evaluate(event(GROWN, **grown(4)), fake) == []  # the structural event of batch 4 is not there yet
+    fake.log += [(BUILT, built(3)), (GROWN, grown(4)), (BUILT, built(4, "consolidation"))]
+    assert evaluate(event(GROWN, **grown(4)), fake) == []  # neither another batch's nor a consolidation's counts
+    fake.log.append((BUILT, built(4)))
+    [publish] = evaluate(event(BUILT, **built(4)), fake)
+    assert jobs([publish]) == epoch_of_batch_4
+    assert publish.job["input"] == {"through_batch_seq": 4, "cause": "batch"}
+    reverse = Fake(log=[(BUILT, built(4))])
+    assert jobs(evaluate(event(GROWN, **grown(4)), reverse)) == epoch_of_batch_4
+    other_batch = Fake(log=[(GROWN, grown(3))])
+    assert evaluate(event(BUILT, **built(4)), other_batch) == []  # the structural half waits for its own batch too
+
+
+def test_without_a_structural_profile_the_latent_event_alone_publishes_the_epoch() -> None:
+    latent_only = Fake(kinds=("growth",))
+    assert jobs(evaluate(event(GROWN, **grown(1)), latent_only)) == [
+        ("graph.publish_epoch", "batch:1", "graph.publish_epoch|c", 1)
+    ]
+
+
+def test_a_graph_change_outside_a_batch_publishes_a_corpus_epoch_at_the_key_s_highest_sequence() -> None:
+    keys = {"graph.publish_epoch|c": Key(7, None, False)}
+    for fake in (Fake(keys=keys), Fake(kinds=("growth",), keys=keys)):
+        for trigger in (event(GROWN, **grown(None, "consolidation")), event(BUILT, **built(None, "threshold_sweep"))):
+            [publish] = evaluate(trigger, fake)
+            scope = f"corpus:{trigger.event_id}"
+            assert jobs([publish]) == [("graph.publish_epoch", scope, "graph.publish_epoch|c", 7)]
+            assert publish.job["input"] == {"through_batch_seq": None, "cause": trigger.payload["cause"]}
+    [first] = evaluate(event(GROWN, **grown(None, "consolidation")), Fake())
+    assert first.job["sequence"] == 0  # a key that never had a job starts below every batch
+
+
+def test_a_reextract_or_reresolve_campaign_closes_with_a_corpus_epoch_and_others_do_not() -> None:
+    fake = Fake(keys={"graph.publish_epoch|c": Key(7, None, False)})
+    for kind in ("reextract", "reresolve"):
+        closing = event(CAMPAIGN, campaign_id=str(uuid.uuid4()), kind=kind, jobs_succeeded=8, jobs_dead=0)
+        [publish] = evaluate(closing, fake)
+        assert publish.job["input"] == {"through_batch_seq": None, "cause": "reresolve"}
+    other = event(CAMPAIGN, campaign_id=str(uuid.uuid4()), kind="regrow", jobs_succeeded=8, jobs_dead=0)
+    assert evaluate(other, fake) == []
+
+
+def epoch(n: int) -> Event:
+    return event(EPOCH, epoch=n, cause="batch", through_batch_seq=n, changed_concepts=3)
+
+
+def test_a_coalesced_rule_enqueues_raises_the_queued_job_or_does_nothing() -> None:
+    refresh = "description.refresh_concepts|c"
+    assert jobs([a for a in evaluate(epoch(5), Fake()) if a.job["job_type"] == "description.refresh_concepts"]) == [
+        ("description.refresh_concepts", "epoch:5", refresh, 5)
+    ]
+    queued = Fake(keys={refresh: Key(5, "q", False), "analytics.detect_communities|c": Key(5, None, True)})
+    raised = [a for a in evaluate(epoch(6), queued) if isinstance(a, Raise)]
+    assert [(a.job_id, a.job["scope"]) for a in raised] == [("q", {"kind": "epoch", "id": "6"})]
+    assert [a.job["job_type"] for a in evaluate(epoch(6), queued) if isinstance(a, Enqueue)] == [
+        "analytics.detect_communities"  # its epoch-5 job runs, so epoch 6 queues behind it
+    ]
+    assert evaluate(epoch(5), queued) == []  # at or below the queued scope
+
+
+def test_reconcile_after_a_coalesced_trigger_enqueues_nothing() -> None:
+    """Epoch 3 was coalesced into epoch 6's job: evaluating epoch 3 again must not bring its job back."""
+    done = Fake(
+        keys={k: Key(6, None, False) for k in ("description.refresh_concepts|c", "analytics.detect_communities|c")}
+    )
+    assert evaluate(epoch(3), done) == []
+    assert evaluate(epoch(6), done) == []
+
+
+def test_the_run_policy_asks_for_a_run_with_no_run_yet_or_enough_epochs_since_the_last_one() -> None:
+    assert run_due(4, None, min_epochs=2)
+    assert not run_due(4, {"based_on_epoch": 3}, min_epochs=2)
+    assert run_due(5, {"based_on_epoch": 3}, min_epochs=2)
+    fake = Fake(kinds=("analytics",), log=[(RUN, {"run_id": RUN_ID, "based_on_epoch": 5})])
+    assert evaluate(epoch(5), fake) == []  # the default policy: a run follows every newer epoch
+    assert jobs(evaluate(epoch(6), fake)) == [
+        ("analytics.detect_communities", "epoch:6", "analytics.detect_communities|c", 6)
+    ]
+
+
+def run_done(based_on: int) -> dict[str, Any]:
+    return {"run_id": RUN_ID, "based_on_epoch": based_on, "levels": 2}
+
+
+def concepts(at: int) -> dict[str, Any]:
+    return {"scope": "concepts", "basis": {"epoch": at}, "nodes_updated": 5}
+
+
+def test_the_bound_join_fires_when_concept_passports_reach_the_run_s_epoch_in_either_order() -> None:
+    communities_of_run = [("description.refresh_communities", f"run:{RUN_ID}", "description.refresh_communities|c", 4)]
+    assert evaluate(event(RUN, **run_done(4)), Fake()) == []  # no concept passports yet
+    at_the_run = Fake(log=[(RUN, run_done(4))])
+    assert jobs(evaluate(event(PASSPORTS, **concepts(4)), at_the_run)) == communities_of_run
+    fake = Fake(log=[(PASSPORTS, concepts(3))])
+    assert evaluate(event(RUN, **run_done(4)), fake) == []  # passports still describe epoch 3
+    fake.log += [(RUN, run_done(4)), (PASSPORTS, concepts(5))]
+    [refresh] = evaluate(event(PASSPORTS, **concepts(5)), fake)
+    assert jobs([refresh]) == communities_of_run
+    assert refresh.job["input"] == {"run_id": RUN_ID, "based_on_epoch": 4}
+    reverse = Fake(log=[(PASSPORTS, concepts(4))])
+    assert jobs(evaluate(event(RUN, **run_done(4)), reverse)) == communities_of_run
+
+
+def test_community_passports_ask_for_the_layout_and_prewarm_only_with_a_summary_profile() -> None:
+    passports = event(PASSPORTS, scope="communities", basis={"epoch": 4, "run_id": RUN_ID}, nodes_updated=2)
+    assert jobs(evaluate(passports, Fake(log=[(RUN, run_done(4))]))) == [  # they never join a run
+        ("navigation.build_layout", f"run:{RUN_ID}", None, None),
+        ("description.prewarm", f"run:{RUN_ID}", None, None),
+    ]
+    no_summary = Fake(kinds=tuple(k for k in ALL_KINDS if k != "summary"))
+    assert [a.job["job_type"] for a in evaluate(passports, no_summary)] == ["navigation.build_layout"]
+
+
+def test_a_timer_waits_while_its_key_has_work_and_otherwise_takes_the_key_s_highest_sequence() -> None:
+    at = "2026-12-05T10:00:00Z"
+    busy = Fake(keys={"entity.resolve|c": Key(5, "q", False)})
+    assert fire_timer("c", "entity.consolidate", at, busy) is None
+    assert fire_timer("c", "entity.consolidate", at, Fake(keys={"entity.resolve|c": Key(5, None, True)})) is None
+    resolved = fire_timer("c", "entity.consolidate", at, Fake(keys={"entity.resolve|c": Key(5, None, False)}))
+    assert resolved is not None and jobs([resolved]) == [("entity.consolidate", f"corpus:{at}", "entity.resolve|c", 5)]
+    idle = Fake(keys={"graph.grow_latent|c": Key(8, None, False)})
+    action = fire_timer("c", "graph.consolidate_concepts", at, idle)
+    assert action is not None and jobs([action]) == [
+        ("graph.consolidate_concepts", f"corpus:{at}", "graph.grow_latent|c", 8)
+    ]
+    assert fire_timer("c", "graph.consolidate_concepts", at, Fake()) is None  # nothing on the key to consolidate
+    assert fire_timer("c", "graph.consolidate_concepts", at, Fake(kinds=(), keys=idle.keys)) is None
+
+
+def test_evaluating_an_event_again_asks_for_the_same_jobs() -> None:
+    trigger = sealed(2)
+    assert evaluate(trigger, Fake()) == evaluate(trigger, Fake())

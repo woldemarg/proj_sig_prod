@@ -5,6 +5,7 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "ig-common",
+    "ig-coordinator",
     "ig-graph",
 ]
 
@@ -99,6 +100,17 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" }]
+
+[[package]]
+name = "ig-coordinator"
+version = "0.1.0"
+source = { editable = "services/coordinator" }
+dependencies = [
+    { name = "ig-common" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ig-common", editable = "libs/ig_common" }]
 
 [[package]]
 name = "ig-graph"
