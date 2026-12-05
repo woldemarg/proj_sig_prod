@@ -146,7 +146,8 @@ def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_write
             assert held(db, "schema", migrator, schema, "CREATE") == (schema in OWN[service]), (migrator, schema)
         for schema, relation, kind in relations:
             name = f'"{schema}"."{relation}"'
-            reads = schema in OWN[service] or service in READERS.get(schema, ())
+            ledger = (schema, relation) == ("public", "schema_migrations")  # readiness reads it (09 §10)
+            reads = schema in OWN[service] or service in READERS.get(schema, ()) or ledger
             assert allowed(db, service, f"SELECT FROM {name}") == reads, (service, name)
             writes = schema in OWN[service] and not schema.endswith("_api") and kind in ("r", "p")
             for privilege in ("INSERT", "UPDATE", "DELETE"):

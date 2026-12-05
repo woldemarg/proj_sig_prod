@@ -68,7 +68,8 @@ docs/ssd/
 │   ├── common.schema.json
 │   ├── jobs.schema.json
 │   ├── events.schema.json
-│   └── llm-gateway.openapi.yaml
+│   ├── llm-gateway.openapi.yaml
+│   └── coordinator.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```

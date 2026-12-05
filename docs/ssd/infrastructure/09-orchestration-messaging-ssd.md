@@ -5,7 +5,7 @@
 | **Status** | Proposed |
 | **Component** | `coordinator` (schema `pipeline`) |
 | **Decision record** | [ADR 0003](../adr/0003-orchestration-and-messaging.md) |
-| **Contracts** | [10 §5 Jobs](10-contracts-and-data-models.md#5-job-contract), [10 §6 Events](10-contracts-and-data-models.md#6-event-contract) |
+| **Contracts** | [10 §5 Jobs](10-contracts-and-data-models.md#5-job-contract), [10 §6 Events](10-contracts-and-data-models.md#6-event-contract), [`coordinator.openapi.yaml`](../contracts/coordinator.openapi.yaml) |
 
 Orchestration and messaging are specified together because they are one component: a job queue and an event log in
 the `pipeline` schema, and one small process that turns events into jobs.
@@ -133,6 +133,7 @@ of section 7.1 holds regardless.
 | `GET /v1/corpora/{corpus_id}/events:stream` | server-sent events from a cursor, for progress displays |
 
 All `POST` endpoints accept `Idempotency-Key`. Errors follow [10 §7](10-contracts-and-data-models.md#7-error-model).
+Machine-readable: [`coordinator.openapi.yaml`](../contracts/coordinator.openapi.yaml).
 
 ### 3.3 Read contracts
 
@@ -366,6 +367,7 @@ Rules:
 | `pipeline.campaigns` | `campaign_id` | `corpus_id`, `kind`, `from_profile`, `to_profile`, `status`, `created_by`, counters, `paused_job_types` (the normal job types `claim_job` holds back while the campaign runs: rule 3 of section 8) |
 | `pipeline.timers` | (`corpus_id`, `job_type`) | `schedule`, `last_fired_at` |
 | `pipeline.audit` | `audit_id` | operator, action, target, time, `correlation_id` |
+| `pipeline.idempotency_keys` | `key` | `fingerprint` (SHA-256 of the request), `response`, `created_at`: the `Idempotency-Key` records of the operations API ([10 §9](10-contracts-and-data-models.md#9-http-api-conventions)) |
 
 `pipeline_api.batch_progress_v1` joins `ingestion_api.batches_v1` with `pipeline.jobs` on scope and returns, per batch
 and stage: `job_id`, `status`, `attempt`, `profile_id`, `started_at`, `finished_at`.
@@ -385,8 +387,8 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 | Runtime | one stateless process; two or more replicas are allowed: the scheduler loop takes a per-corpus advisory lock so that one replica schedules a corpus at a time |
 | Configuration | the trigger table (shipped with the release); timer schedules are rows of `pipeline.timers`, seeded at deployment; per job type, rows of `pipeline.job_type_config` seeded at deployment: `max_attempts`, back-off base and cap, lease length, concurrency limits; `analytics.min_epochs_between_runs`, `analytics.changed_fraction`; event retention |
 | Secrets | the database credential of role `coordinator` |
-| Health | `GET /health` (process alive); `GET /ready` (database reachable, migrations at the expected version) |
-| Metrics | queue depth and oldest queued age by job type; running jobs; job duration; attempts; dead jobs; scheduler lag (newest `event_seq` minus cursor); pipeline lag (newest sealed `batch_seq` minus newest epoch's `through_batch_seq`, both from event payloads) |
+| Health | `GET /health` (process alive); `GET /ready` (database reachable, and its migration ledger at the last migration this release reads or beyond) |
+| Metrics | queue depth and oldest queued age by job type; running jobs; job duration; attempts; dead jobs; scheduler lag (newest `event_seq` minus cursor); pipeline lag (newest sealed `batch_seq` minus newest epoch's `through_batch_seq`, both from event payloads). [Proposed] Gauges read from the database at each scrape. By job type: `pipeline_jobs_queued`, `pipeline_oldest_queued_seconds` (since the oldest queued job became available), `pipeline_jobs_running`, `pipeline_jobs_dead`, and `pipeline_jobs_succeeded` with the totals `pipeline_succeeded_job_seconds` and `pipeline_succeeded_job_attempts`. By corpus: `pipeline_scheduler_lag_events`, `pipeline_lag_batches`. Every replica reports the same values, so a dashboard takes `max` across replicas, never `sum`; the totals are read as gauges, not counters |
 
 ---
 
