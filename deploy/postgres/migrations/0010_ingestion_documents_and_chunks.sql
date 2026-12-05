@@ -54,7 +54,7 @@ CREATE TABLE ingestion.sections (
     section_ordinal integer NOT NULL CHECK (section_ordinal >= 0),
     heading_path text[] NOT NULL DEFAULT '{}',
     text text NOT NULL,
-    token_count integer NOT NULL CHECK (token_count >= 0),
+    token_count integer CHECK (token_count >= 0),  -- by the chunking profile's tokenizer; none: null
     char_start integer NOT NULL CHECK (char_start >= 0),
     char_end integer NOT NULL CHECK (char_end >= char_start),
     UNIQUE (document_id, document_version, chunking_profile, section_ordinal),
@@ -79,7 +79,7 @@ CREATE TABLE ingestion.chunks (
     text text NOT NULL,
     text_hash text NOT NULL GENERATED ALWAYS AS (ingestion.utf8_sha256(text)) STORED,
     lang text,
-    token_count integer NOT NULL CHECK (token_count >= 0),
+    token_count integer CHECK (token_count >= 0),
     char_start integer NOT NULL CHECK (char_start >= 0),
     char_end integer NOT NULL CHECK (char_end >= char_start),
     batch_seq bigint,

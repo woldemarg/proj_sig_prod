@@ -153,7 +153,9 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
 
 A chunk is current once sealed and until retired (`batch_seq IS NOT NULL AND retired_batch_seq IS NULL`): a chunk
-never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23).
+never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23). A
+`token_count` counts with the chunking profile's `tokenizer`; under a profile without one, such as
+`recursive_char`, it is null.
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
 current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`). The vector
