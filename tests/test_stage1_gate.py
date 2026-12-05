@@ -15,7 +15,7 @@ from pgtest import connect, needs_database, role_url
 from pipelinetest import running, until
 from test_ingestion_api import OPERATOR, READER, register
 from test_ingestion_worker import DIMENSIONS, DOCUMENTS, TEXT, Gateway, bind, run
-from test_stub_pipeline import GROW, PUBLISH, start_graph, working
+from test_stub_pipeline import GROW, PUBLISH, start_graph, stubs, working
 
 pytestmark = needs_database
 SEAL = "/v1/corpora/c/batches:seal"
@@ -54,7 +54,7 @@ def test_uploads_become_sealed_batches_that_a_graph_consumer_reads_with_their_st
         first = [register(client, name, f"{name} {TEXT}".encode()).json() for name in ("a", "b")]
         while run(url, tmp_path, gateway):
             pass
-        with running(url), working(url):
+        with running(url), working(url, stubs()):
             assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 1
             assert until(lambda: stages(url) == {1: {(GROW, "succeeded"), (PUBLISH, "succeeded")}})
         register(client, "a", b"a new version")

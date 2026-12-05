@@ -48,7 +48,7 @@ def register(conn: psycopg.Connection[Any]) -> list[str]:
     query, ids = "SELECT pipeline.register_profile(%s, %s, %s)", []
     for profile in profiles:
         [(profile_id,)] = conn.execute(query, (profile["kind"], profile["name"], Jsonb(profile["config"]))).fetchall()
-        ids.append(str(profile_id))
+        ids.append(profile_id)
     return ids
 
 

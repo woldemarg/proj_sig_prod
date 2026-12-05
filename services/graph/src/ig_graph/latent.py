@@ -1,9 +1,9 @@
 """`graph.grow_latent` (04 §7.2, §7.4, §7.8): a sealed batch grows its corpus's active growth run.
 
 Steps 1 to 9 are computed from a read of the run and the batch, outside any write transaction, while the worker's
-heartbeat keeps the lease. Step 10 is one transaction: it locks the run's row and re-checks the applied marker and
-`state_version` (a change discards the result, which is computed again), writes what the batch changed, advances the
-marker and completes the job with `graph.latent.grown.v1`. A batch already applied completes with its logged result.
+heartbeat keeps the lease. Step 10 is one transaction: it advances the run's applied marker and `state_version` only
+if neither changed since the read (a change discards the result, which is computed again), writes what the batch
+changed and completes the job with `graph.latent.grown.v1`. A batch already applied completes with its logged result.
 A concept is addressed by (`growth_run`, `run_ordinal`), the engine's row; its id is resolved in SQL.
 """
 
@@ -20,7 +20,7 @@ from ig_common.worker import JobFailed, Task
 from psycopg.types.json import Jsonb
 
 from ig_graph import engine, store
-from ig_graph.snapshot import GraphSnapshot
+from ig_graph.snapshot import GraphSnapshot, concept_weights
 
 JOB, GROWN = "graph.grow_latent", "graph.latent.grown.v1"
 EXACT = {"neighbor_search": "exact", "threshold_estimate": "exact", "weight_refresh_epsilon": 0}  # 04 §3.1
@@ -66,7 +66,11 @@ WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id <> ALL(
                        AND k.run_ordinal = ANY(%(touched)s::integer[]))
 ORDER BY m.chunk_id, c.run_ordinal
 """
-LOCK = "SELECT applied_batch_seq, state_version FROM graph.growth_runs WHERE growth_run = %(run)s FOR UPDATE"
+# Step 10 opens with it: the row lock, and the re-check of the run as `RUN` read it.
+ADVANCE = """
+UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
+WHERE growth_run = %(run)s AND (applied_batch_seq, state_version) = (%(applied)s, %(version)s)
+"""
 # Step 10 after the touched concepts are saved, in this order, with the parameters `_compute` returns.
 WRITES = (
     """
@@ -107,10 +111,6 @@ VALUES (%(key)s, %(run)s, %(seq)s, %(threshold)s, jsonb_set(%(statistics)s, '{co
     SELECT to_jsonb(count(*)) FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
     WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s)), %(result)s)
 """,
-    """
-UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
-WHERE growth_run = %(run)s
-""",
 )
 
 
@@ -135,7 +135,7 @@ def _grow(task: Task) -> None:
     [(run, growth, embedding, applied, version)] = conn.execute(RUN, params).fetchall()
     if growth != job["profile_id"]:  # another growth profile grows a new run: a regrow (04 §7.7, Stage 3)
         raise JobFailed("profile_mismatch", "the corpus's run was grown under another growth profile", False)
-    params |= {"run": run, "embedding": embedding}
+    params |= {"run": run, "embedding": embedding, "applied": applied, "version": version}
     subject = f"batch:{params['seq']}"
     if params["seq"] <= applied:  # applied already (04 §7.8): the same completion again
         [(result,)] = conn.execute(LOGGED, params).fetchall()
@@ -145,7 +145,7 @@ def _grow(task: Task) -> None:
         raise JobFailed("conflict", f"batch {params['seq']} does not follow the applied batch {applied}", False)
     concepts, writes, result = _compute(conn, config, params | {"key": job["idempotency_key"]})
     with task.finish([(GROWN, subject, result)]):
-        if conn.execute(LOCK, params).fetchone() != (applied, version):
+        if conn.execute(ADVANCE, params).rowcount != 1:
             raise _Stale
         store.save(conn, run, concepts, params["seq"])
         for query in WRITES:
@@ -225,18 +225,19 @@ def _compute(
 
 
 def _weights(members: list[tuple[Any, ...]], centroids: np.ndarray) -> list[float]:
-    """Step 9, the prototype's `concept_weights` (v3 `graph.py`), on (chunk, ordinal, activation, multiplicity, vector)
-    rows: a membership's share of its chunk's activations times its cosine to the concept, floored at 0. The rows are
-    whole chunks', each chunk's in concept order."""
+    """Step 9, `concept_weights`, on (chunk, ordinal, activation, multiplicity, vector) rows: whole chunks' memberships,
+    each chunk a row of the passages. ponytail: dense passages x concepts, as the prototype's; Stage 5's scale reads
+    the memberships' cells only."""
     if not members:  # a batch of retirements only can touch concepts that kept no member
         return []
     chunks, ordinals, activations, _, vectors = zip(*members, strict=True)
-    alpha = np.array(activations)
-    cos = np.einsum("ij,ij->i", np.array(vectors, dtype=np.float32), centroids[list(ordinals)].astype(np.float64))
     _, row = np.unique(chunks, return_inverse=True)
-    totals = np.bincount(row, weights=alpha)[row]
-    shares = np.divide(alpha, totals, out=np.zeros_like(alpha), where=totals > 0)
-    weights: list[float] = (shares * np.clip(cos, 0, None)).tolist()
+    passages = np.zeros((row.max() + 1, centroids.shape[1]), dtype=np.float32)
+    passages[row] = np.array(vectors, dtype=np.float32)
+    none = np.array([], dtype=np.int64)
+    alpha = np.array(activations, dtype=np.float32)
+    matrix, _ = concept_weights(GraphSnapshot(centroids, row, np.array(ordinals), alpha, none, none, none), passages)
+    weights: list[float] = matrix[row, list(ordinals)].tolist()
     return weights
 
 

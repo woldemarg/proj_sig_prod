@@ -26,6 +26,22 @@ class Crash(BaseException):
     """The process dies here: nothing of the worker runs after it, not even its error handling."""
 
 
+def once(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> threading.Event:
+    """`owner.name` raises `Crash` when its first call returns, so that its caller stops before it commits, as when
+    its process dies; the event is set by then. Later calls pass through."""
+    original, crashed = getattr(owner, name), threading.Event()
+
+    def crash(*args: Any) -> Any:
+        result = original(*args)
+        if not crashed.is_set():
+            crashed.set()
+            raise Crash
+        return result
+
+    monkeypatch.setattr(owner, name, crash)
+    return crashed
+
+
 def grown(task: Task) -> list[Event]:
     seq = task.job["input"]["batch_seq"]
     payload = {"batch_seq": seq, "cause": "batch", "growth_run": 1, "concepts_total": seq, "concepts_minted": 1}

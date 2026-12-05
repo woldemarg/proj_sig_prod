@@ -9,72 +9,28 @@ twice changes nothing, and the run ends in the state the engine grows in memory.
 
 Criterion 3: a dead growth stops the later growths of its corpus, and the publication of an earlier batch still runs."""
 
-import contextlib
-import threading
-from collections.abc import Iterator
-from typing import Any
-
 import pytest
-from contracts import validate
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_graph import engine, epochs, latent, store
 from ig_graph.__main__ import HANDLERS
 from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import sealing
-from pgtest import connect, needs_database, role_url
+from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import logged_events, running, until
 from test_graph_store import CONFIG, arrays
-from test_grow_latent import ROWS, loaded, rows, tables, write
+from test_grow_latent import REQUEUE, ROWS, loaded, tables, write
 from test_ingestion_store import seal
-from test_publish_epoch import REQUEUE
-from test_worker import Crash, reclaim
+from test_stub_pipeline import working
+from test_worker import Crash, once, reclaim
 
 pytestmark = needs_database
 JOBS = "SELECT job_type, scope->>'id', status, attempt FROM pipeline.jobs ORDER BY job_type, (scope->>'id')::int"
 GROWTH = "SELECT job_id FROM pipeline.jobs WHERE job_type = 'graph.grow_latent' AND scope->>'id' = %s"
 
 
-@contextlib.contextmanager
-def graph(url: str, count: int = 2) -> Iterator[None]:
-    """`count` graph workers on threads with the service's handlers. A crash leaves a worker's `with`, so its
-    connection closes and its transaction rolls back, as when its process dies."""
-    stop = threading.Event()
-
-    def work() -> None:
-        with contextlib.suppress(Crash), Worker(role_url(url, "graph"), "graph", HANDLERS, validate=validate) as worker:
-            worker.run(stop, 0.02)
-
-    threads = [threading.Thread(target=work) for _ in range(count)]
-    for thread in threads:
-        thread.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        for thread in threads:
-            thread.join(60)
-    assert not any(thread.is_alive() for thread in threads)
-
-
 def published(url: str, count: int) -> bool:
     return until(lambda: len(rows(url, "SELECT epoch FROM graph.epochs")) == count, 60)
-
-
-def once(monkeypatch: pytest.MonkeyPatch, module: Any, name: str) -> threading.Event:
-    """`module.name` raises `Crash` when its first call returns, so that its caller stops before it commits, as when
-    its process dies; the event is set by then."""
-    original, crashed = getattr(module, name), threading.Event()
-
-    def crash(*args: Any) -> Any:
-        result = original(*args)
-        if not crashed.is_set():
-            crashed.set()
-            raise Crash
-        return result
-
-    monkeypatch.setattr(module, name, crash)
-    return crashed
 
 
 def test_three_batches_reach_their_epochs_through_the_real_handlers_with_each_process_stopped_once(
@@ -90,7 +46,7 @@ def test_three_batches_reach_their_epochs_through_the_real_handlers_with_each_pr
         members = len(GraphSnapshot.from_state(memory.embeddings, activations, edges).act_chunk)
         counts.append({"concepts": len(memory.chunk_counts), "memberships": members, "related_to_edges": len(edges)})
 
-    with graph(url):
+    with working(url, HANDLERS, 2):
         written(1)
         with running(url), connect(url, "ingestion") as conn:
             seal(conn, "c")
@@ -117,7 +73,7 @@ def test_three_batches_reach_their_epochs_through_the_real_handlers_with_each_pr
             died = once(patched, store, "save")
             with running(url):
                 assert died.wait(60)
-        with connect(url) as admin:  # its lease runs out: a pass would reclaim it after 180 s
+        with connect(url) as admin:  # its lease runs out: a pass would reclaim it after 240 s
             [(job_id,)] = admin.execute(GROWTH, ("2",)).fetchall()
             reclaim(admin, job_id)
             admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (job_id,))
@@ -138,10 +94,8 @@ def test_three_batches_reach_their_epochs_through_the_real_handlers_with_each_pr
     order = {"graph.latent.grown.v1": "batch_seq", epochs.PUBLISHED: "through_batch_seq"}
     for event_type, key in order.items():
         assert [e["payload"][key] for e in events if e["event_type"] == event_type] == [1, 2, 3]
-    attempts = {(job_type, seq): attempt for job_type, seq, status, attempt in rows(url, JOBS) if status == "succeeded"}
-    assert attempts == {(latent.JOB, "1"): 1, (latent.JOB, "2"): 2, (latent.JOB, "3"): 2} | {
-        (epochs.JOB, str(seq)): 1 for seq in (1, 2, 3)
-    }
+    grows = [(latent.JOB, str(seq), "succeeded", attempt) for seq, attempt in ((1, 1), (2, 2), (3, 2))]
+    assert rows(url, JOBS) == grows + [(epochs.JOB, str(seq), "succeeded", 1) for seq in (1, 2, 3)]
 
 
 def test_a_dead_growth_stops_the_later_growths_of_its_corpus_and_nothing_else(url: str, growth: str) -> None:
@@ -151,7 +105,7 @@ def test_a_dead_growth_stops_the_later_growths_of_its_corpus_and_nothing_else(ur
             if seq == 2:  # batch 2's growth fails for good (`not_found`)
                 conn.execute("DELETE FROM ingestion.chunk_vectors WHERE chunk_id = %s", (chunk,))
             seal(conn, "c")
-    with graph(url), running(url):
+    with working(url, HANDLERS, 2), running(url):
         assert published(url, 1)
         assert until(lambda: (latent.JOB, "2", "dead", 1) in rows(url, JOBS), 60)
     with Worker(role_url(url, "graph"), "graph", HANDLERS) as worker:

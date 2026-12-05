@@ -18,6 +18,7 @@ from ig_coordinator.rules import EPOCH, GROWN
 from ig_graph.__main__ import register
 from pgtest import connect, needs_database, role_url
 from pipelinetest import logged_events, running, seal, until
+from test_worker import Crash
 
 pytestmark = needs_database
 GROW, PUBLISH = "graph.grow_latent", "graph.publish_epoch"
@@ -39,7 +40,7 @@ def corpora(url: str, *names: str) -> None:
             conn.execute(bind, (name, profile))
 
 
-def stubs(failing: set[tuple[str, int]]) -> dict[str, Handler]:
+def stubs(*failing: tuple[str, int]) -> dict[str, Handler]:
     """The stub handlers; a growth job of a (corpus, batch) in `failing` fails for good."""
 
     def grow(task: Task) -> None:
@@ -68,23 +69,24 @@ def stubs(failing: set[tuple[str, int]]) -> dict[str, Handler]:
 
 
 @contextlib.contextmanager
-def working(url: str, failing: frozenset[tuple[str, int]] = frozenset(), count: int = 3) -> Iterator[None]:
-    """`count` stub workers on threads, as `graph`, polling every 20 ms; stopped on exit."""
+def working(url: str, handlers: dict[str, Handler], count: int = 3) -> Iterator[None]:
+    """`count` workers of `handlers` on threads, as `graph`, polling every 20 ms; stopped on exit. A crash leaves its
+    worker's `with`, so its connection closes and its transaction rolls back, as when its process dies."""
     stop = threading.Event()
-    graph = role_url(url, "graph")
-    with contextlib.ExitStack() as stack:
-        workers = [
-            stack.enter_context(Worker(graph, "graph", stubs(set(failing)), validate=validate)) for _ in range(count)
-        ]
-        threads = [threading.Thread(target=worker.run, args=(stop, 0.02)) for worker in workers]
+
+    def work() -> None:
+        with contextlib.suppress(Crash), Worker(role_url(url, "graph"), "graph", handlers, validate=validate) as worker:
+            worker.run(stop, 0.02)
+
+    threads = [threading.Thread(target=work) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
         for thread in threads:
-            thread.start()
-        try:
-            yield
-        finally:
-            stop.set()
-            for thread in threads:
-                thread.join(30)
+            thread.join(60)
     assert not any(thread.is_alive() for thread in threads)
 
 
@@ -116,7 +118,7 @@ def test_with_the_scheduler_stopped_queued_jobs_still_run_and_on_its_restart_no_
         seal(url, "s", 2)
         assert until(lambda: len(jobs(url, "s")) == 2)
     seal(url, "s", 3)  # while the scheduler is stopped
-    with working(url):
+    with working(url, stubs()):
         assert until(lambda: jobs(url, "s") == [(GROW, 1, "succeeded"), (GROW, 2, "succeeded")])
         assert completions(url, "s", GROWN) == [1, 2]
         with running(url):
@@ -126,7 +128,7 @@ def test_with_the_scheduler_stopped_queued_jobs_still_run_and_on_its_restart_no_
 
 def test_the_completion_events_of_an_ordered_type_are_in_sequence_order(url: str) -> None:
     corpora(url, "s")
-    with working(url), running(url):
+    with working(url, stubs()), running(url):
         for seq in (1, 2, 3):
             seal(url, "s", seq)
         assert until(lambda: finished(url, "s"))
@@ -135,7 +137,7 @@ def test_the_completion_events_of_an_ordered_type_are_in_sequence_order(url: str
 
 def test_a_dead_ordered_job_stops_the_later_jobs_of_its_key_and_nothing_else(url: str) -> None:
     corpora(url, "s", "t")
-    with working(url, failing=frozenset({("s", 2)})), running(url):
+    with working(url, stubs(("s", 2))), running(url):
         for name in ("s", "t"):
             for seq in (1, 2, 3):
                 seal(url, name, seq)
@@ -148,7 +150,7 @@ def test_a_dead_ordered_job_stops_the_later_jobs_of_its_key_and_nothing_else(url
         assert [(e["corpus_id"], e["payload"]["job_type"], e["payload"]["scope"]["id"]) for e in dead] == [
             ("s", GROW, "2")
         ]
-    with working(url), running(url), connect(url, "coordinator") as conn:  # the operator retries it
+    with working(url, stubs()), running(url), connect(url, "coordinator") as conn:  # the operator retries it
         conn.execute("SELECT pipeline.retry_job(%s)", (dead[0]["payload"]["job_id"],))
         assert until(lambda: finished(url, "s"))
     assert (completions(url, "s", GROWN), completions(url, "s", EPOCH)) == ([1, 2, 3], [1, 2, 3])

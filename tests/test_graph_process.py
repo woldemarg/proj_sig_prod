@@ -12,11 +12,10 @@ import httpx
 from fastapi.testclient import TestClient
 from ig_common import settings
 from ig_graph.__main__ import Settings, create
-from pgtest import connect, needs_database, role_url
+from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import until
-from test_grow_latent import ROWS, grow, rows, sealed, write
+from test_grow_latent import ROWS, run, schedule, sealed, write
 from test_ingestion_store import EMBEDDING
-from test_publish_epoch import schedule
 
 UNREACHABLE = "postgresql://graph:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port: refused, or a timeout
 
@@ -53,11 +52,11 @@ def test_the_metrics_are_the_statistics_of_each_corpus_latest_batch(url: str, gr
     for seq, x in enumerate(ROWS[:2], start=1):
         write(url, (f"d{seq}", x))
         sealed(url)
-        assert grow(url)
-    [(stats, run)] = rows(url, "SELECT statistics, growth_run FROM graph.growth_log WHERE batch_seq = 2")
+        assert run(url)
+    [(stats, growth_run)] = rows(url, "SELECT statistics, growth_run FROM graph.growth_log WHERE batch_seq = 2")
     with connect(url) as admin:  # a later consolidation, a run being built, and another corpus's batch
         log = "INSERT INTO graph.growth_log (idempotency_key, growth_run, batch_seq, statistics, result) VALUES"
-        admin.execute(log + " ('consolidated', %s, NULL, '{}', '{}')", (run,))
+        admin.execute(log + " ('consolidated', %s, NULL, '{}', '{}')", (growth_run,))
         runs = "INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state) VALUES"
         for corpus, state in (("c", "building"), ("d", "active")):
             [(other,)] = admin.execute(runs + " (%s, %s, 'e', %s) RETURNING growth_run", (corpus, growth, state))

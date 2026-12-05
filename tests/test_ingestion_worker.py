@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from ig_common.worker import Worker
 from ig_ingestion import api, splitter, worker
 from jsonschema import Draft202012Validator
-from pgtest import connect, needs_database, role_url
+from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import logged_events, until
 from test_ingestion_api import CURATOR, NEW_VERSION, OPERATOR, READER, TRACEPARENT, held, register
 
@@ -140,11 +140,6 @@ def run(url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0) -> bool:
 def sweep(url: str) -> int:
     with connect(url, "ingestion") as conn:
         return worker.sweep(conn)
-
-
-def rows(url: str, query: str, *params: Any) -> list[tuple[Any, ...]]:
-    with connect(url) as conn:
-        return conn.execute(query, params).fetchall()
 
 
 def tables(url: str) -> list[list[tuple[Any, ...]]]:

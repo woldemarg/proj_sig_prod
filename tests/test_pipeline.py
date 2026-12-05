@@ -172,10 +172,10 @@ def test_a_null_lease_is_the_lease_of_the_job_type(url: str) -> None:
         (job_id,) = enqueue(coordinator, job(1))
         claim(worker, "w", lease=None)
         lease = "SELECT extract(epoch FROM lease_expires_at - {}) FROM pipeline.jobs"
-        assert admin.execute(lease.format("started_at")).fetchone() == (180,)  # graph.grow_latent's configured lease
+        assert admin.execute(lease.format("started_at")).fetchone() == (240,)  # graph.grow_latent's lease (0017)
         assert worker.execute("SELECT pipeline.heartbeat(%s, 'w', NULL)", (job_id,)).fetchone() == (True,)
         (left,) = admin.execute(lease.format("clock_timestamp()")).fetchone()
-        assert 170 < left <= 180
+        assert 230 < left <= 240
 
 
 def test_an_expired_lease_is_reclaimed_and_its_old_owner_is_refused(url: str) -> None:

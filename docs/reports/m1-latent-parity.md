@@ -6,10 +6,11 @@ layer match the prototype after each of the reference corpus's eight batches?
 
 ## Verdict
 
-**M1 passes its gate on this workstation.** Acceptance criteria 1 and 4 of
+**M1 passes its gate, on this workstation and in CI.** Acceptance criteria 1 and 4 of
 [04 §10](../ssd/services/04-graph-ssd.md#10-testing-and-acceptance-criteria) hold, and criteria 1 to 3 of
 [09 §11](../ssd/infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) hold on the real
-graph handlers. The parity workflow's two new jobs run in CI for the first time with this report's pull request:
+graph handlers. The parity workflow's `service` and `stack` jobs passed on the runner with this report's pull request
+(run 47574404985):
 
 - **Layer (a), the service path against the engine** (plan decision 6). The reference corpus, imported from the
   text-free fixture, grows through the scheduler, the queue and the graph handlers. After every one of the eight
@@ -32,7 +33,7 @@ No analytics run is part of this gate (PL-16).
 | Criterion | Where it is proven |
 |---|---|
 | 04 §10.1 latent parity: the counts of a fresh prototype run on the same environment after every batch | layer (a): `tests/test_latent_parity.py` (counts and digests of the three arrays after every batch; the parity workflow's `service` job); layer (b): `tools/parity/parity.py replay` (the workflow's `replay` job, in the image); the stack: `tools/compose/m1.py` (the workflow's `stack` job) |
-| 04 §10.4 every epoch satisfies invariant 3 of 01 §15 (an epoch holds its batches and nothing later) | `tests/test_publish_epoch.py` (WP2.3); the eight epochs above, each with its own batch's counts |
+| 04 §10.4 every epoch satisfies invariant 3 of 01 §15 (an epoch through batch *N* exists only once every bound layer has applied every batch up to *N*) | `tests/test_publish_epoch.py` (WP2.3): a publication through a batch not grown fails with `conflict` and publishes nothing, and a batch grown before the epoch of the batch before it stays out of that epoch; the eight epochs above, each with its own batch's counts |
 | 04 §10 end-to-end: eight batches produce eight epochs with `cause = batch` | `tests/test_latent_parity.py`; `tools/compose/m1.py` |
 | 09 §11 end-to-end row: a three-batch corpus to its epochs, every job `succeeded`, each process stopped abruptly once | `tests/test_latent_pipeline.py`, first test: the sealer before its commit; the scheduler in the middle of a pass, before its commit; a graph worker inside its write transaction (its lease reclaimed, the other worker runs the job); batch 3's growth delivered again changes no row and no event; the tables end as the engine's in-memory run |
 | 09 §11.1 with the scheduler stopped queued jobs still run; restarted, no trigger is lost | the same test: batches 2 and 3 sealed while the scheduler is stopped; after its stop mid-pass and the worker's, their growths run with the scheduler stopped, and its restart queues both epochs |
@@ -47,19 +48,21 @@ No analytics run is part of this gate (PL-16).
 `graph.grow_latent` job, one more pass and one `graph.publish_epoch` job. After each growth it reads the active run
 back from the tables (`ig_graph.store`, memberships and relations by `run_ordinal`, chunks mapped to fixture rows by
 `batch_seq` and `position`) and compares the digest of `tools/parity` with the in-memory replay of the same engine:
-counts and SHA-256 of centroids, memberships and relations, as stored.
+counts and SHA-256 of centroids, memberships and relations, as stored, and the concepts' member counts.
 
 | Run | Environment | Result | Time |
 |---|---|---|---|
 | this workstation | Windows, the locked wheels, OpenBLAS defaults (16 threads) | equal after all 8 batches; eight epochs with the replay's counts | 4 min 48 s, both paths |
-| CI (`parity.yml`, `service`) | GitHub-hosted Linux runner, the locked wheels | runs on every push and pull request, beside the gate, and nightly | — |
+| CI (`parity.yml`, `service`) | GitHub-hosted Linux runner, the locked wheels | equal after all 8 batches (run 47574404985); runs on every push and pull request, beside the gate, and nightly | 3 min 20 s, the job |
 
 Layer (a) holds whatever the numeric settings, because both paths run the same engine in one process. Plan decision 6
 places it "in the same container"; CI runs it on the runner with the same lock, which compares the same two paths. It
 is the check that the persistence is exact: the vector type round-trips float32, the store reloads concepts in engine
 order, and the memberships (chunk, concept, activation) and relations are written as the engine computed them. The
-membership weights of 04 §7.2 step 9 are not part of the engine's snapshot; `tests/test_grow_latent.py` checks them
-against the prototype's `concept_weights` (WP2.2).
+membership weights of 04 §7.2 step 9 are not part of the engine's snapshot. The handler computes them with the
+prototype's `concept_weights`, copied with the snapshot and its test (`ig_graph.snapshot`), and
+`tests/test_grow_latent.py` checks that the weights it refreshes batch by batch equal that function on the whole
+snapshot.
 
 ## Layer (b) and the first divergence from the prototype
 
@@ -100,20 +103,22 @@ On this workstation (Docker on WSL2), the stack started fresh:
 
 A second run on the same stack imported nothing (the import's batches were all sealed) and found the same eight
 epochs. The tool also checks that epoch *n* has cause `batch` and covers batch *n*. The parity workflow's `stack` job
-runs the same tool on a hosted runner.
+runs the same tool on a hosted runner: the same eight epochs, equal to `pinned.json`, with batch 1 in 54.3 s and a
+peak of 272 MiB (run 47574404985).
 
 ## Measurements
 
 | Quantity | Value | Against |
 |---|---|---|
-| `graph.grow_latent`, batch 1 (cold start, 382 rows), job start to completion | 93.7 s | 85.3 s in memory (Stage 0); the lease is 180 s |
+| `graph.grow_latent`, batch 1 (cold start, 382 rows), job start to completion | 93.7 s | 85.3 s in memory (Stage 0); the lease is 240 s |
 | batches 2 to 8 | 8.5 s down to 0.3 s, falling with the number of new rows and concepts touched | 7 s to under 0.1 s in memory |
 | all eight batches | 121.5 s | 109.1 s in memory |
 | the graph process's peak resident memory (`VmHWM`), through batch 8, 387 concepts | 273 MiB | — |
 
 The service adds about 10% to the engine's time: loading the run's state for every batch (PL-15), reading the batch
-and writing what it changed. The first batch keeps a lease margin of 1.9; the heartbeat extends a lease at a third of
-it (09 §4). Durations are per batch, beside the concept count each batch reached. Memory is one point, the process's
+and writing what it changed. Plan decision 4 sets the lease at twice the first batch, rounded up to the minute:
+migration 0017 raises it to 240 s from the 180 s that the batch in memory gave (a margin of 1.9 against the job). The
+heartbeat extends a lease at a third of it (09 §4). Durations are per batch, beside the concept count each batch reached. Memory is one point, the process's
 peak through the eighth batch; the plan asks for it against the concept count, which needs a sample per batch inside
 the process, and at this size would show little: the centroids of 387 concepts take 0.6 MiB. These numbers are the
 reference-corpus baseline that Stage 5's measured curves start from (12 Stage 5, on the scale corpus).
@@ -132,6 +137,7 @@ reference-corpus baseline that Stage 5's measured curves start from (12 Stage 5,
 
 - The stack ends at 730 relations, the image's reference, not the documented 731. The plan's verification row reads it
   that way since Stage 0 (spike report, last section); the work package's issue still names 731.
-- The CI runs of the parity workflow's `service` and `stack` jobs are in the pull request; this report's numbers are
-  from this workstation.
+- No worker checks the migration ledger before it claims a job: the graph, ingestion and coordinator processes gate
+  only `/ready` on it. Compose runs the migrations before every service; a check in `ig_common.worker` would cover all
+  three where a platform does not.
 - Memory against concept count is one point (above).

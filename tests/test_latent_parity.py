@@ -15,10 +15,10 @@ import pytest
 from ig_graph import engine, epochs, latent, store
 from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import journal
-from pgtest import connect, needs_database
-from psycopg.types.json import Jsonb
-from test_grow_latent import rows
-from test_publish_epoch import EPOCHS, run, schedule
+from pgtest import connect, needs_database, rows
+from test_grow_latent import run, schedule
+from test_journal_import import bind
+from test_publish_epoch import EPOCHS
 from test_stub_pipeline import start_graph
 
 pytestmark = [needs_database, pytest.mark.parity]
@@ -43,8 +43,9 @@ def ordered(snapshot: GraphSnapshot) -> GraphSnapshot:
     return GraphSnapshot(**(vars(snapshot) | edges))
 
 
-def grown(url: str, starts: list[int]) -> GraphSnapshot:
-    """The active run as a snapshot in the engine's numbering: a chunk is its row of the fixture."""
+def grown(url: str, starts: list[int]) -> tuple[GraphSnapshot, list[int]]:
+    """The active run as a snapshot in the engine's numbering (a chunk is its row of the fixture), and its concepts'
+    member counts."""
     with connect(url) as conn:
         [(run_id,)] = conn.execute("SELECT growth_run FROM graph.growth_runs WHERE state = 'active'").fetchall()
         concepts = store.load(conn, run_id)
@@ -53,32 +54,31 @@ def grown(url: str, starts: list[int]) -> GraphSnapshot:
         related = conn.execute(RELATED, (run_id,)).fetchall()
     acts = [{"chunk_id": row[chunk], "concept_id": ordinal, "weight": weight} for chunk, ordinal, weight in members]
     edges = [{"source": source, "target": target, "weight": weight} for source, target, weight in related]
-    return ordered(GraphSnapshot.from_state(concepts.embeddings, acts, edges))
+    return ordered(GraphSnapshot.from_state(concepts.embeddings, acts, edges)), concepts.chunk_counts.tolist()
 
 
 def test_the_service_path_grows_the_reference_corpus_as_the_engine_grows_it_in_memory_after_every_batch(
     url: str,
 ) -> None:
-    profiles = json.loads(journal.PROFILES.read_text(encoding="utf-8"))
-    register = "SELECT pipeline.register_profile(%s, %s, %s)"
-    bind = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', %s, %s)"
+    bind(url)  # the corpus binds the parity profiles, as an operator's PUT /v1/corpora does, and the graph's
     with connect(url, "coordinator") as conn:
-        for profile in profiles:  # the corpus binds the parity profiles, as an operator's PUT /v1/corpora does
-            [(profile_id,)] = conn.execute(register, (profile["kind"], profile["name"], Jsonb(profile["config"])))
-            conn.execute(bind, (profile["kind"], profile_id))
-        conn.execute(bind, ("growth", start_graph(url)))
+        growth = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', 'growth', %s)"
+        conn.execute(growth, (start_graph(url),))
     source = journal.fixture(parity.FIXTURE)
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", source) == list(range(1, 9))
     fixture = json.loads((parity.FIXTURE / "fixture.json").read_text(encoding="utf-8"))
     config = engine.EngineConfig(**fixture["engine"])
-    memory = engine.replay(engine.ConceptStore(), source.vectors, source.batch_ends, config)
+    replayed = engine.ConceptStore()
+    memory = engine.replay(replayed, source.vectors, source.batch_ends, config)
     counts, names = [], {"concepts": "concepts", "memberships": "memberships", "related_to_edges": "relations"}
     for seq, (snapshot, _) in enumerate(memory, start=1):
         schedule(url)
         assert run(url, latent.JOB)
         expected = parity.digest(ordered(snapshot))
-        assert parity.digest(grown(url, [0, *source.batch_ends])) == expected, f"batch {seq}"
+        snapshot, members = grown(url, [0, *source.batch_ends])
+        assert parity.digest(snapshot) == expected, f"batch {seq}"
+        assert members == replayed.chunk_counts.tolist(), f"batch {seq}"
         schedule(url)
         assert run(url, epochs.JOB)
         counts.append({key: expected[name] for key, name in names.items()})

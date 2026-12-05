@@ -8,6 +8,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import psycopg
 import pytest
@@ -42,6 +43,12 @@ def connect(url: str, role: str | None = None) -> psycopg.Connection:
     if role:
         conn.execute(sql.SQL("SET ROLE {}").format(sql.Identifier(role)))
     return conn
+
+
+def rows(url: str, query: str, *params: Any) -> list[tuple[Any, ...]]:
+    """The query's rows, read as the administrator."""
+    with connect(url) as conn:
+        return conn.execute(query, params).fetchall()
 
 
 @contextlib.contextmanager
