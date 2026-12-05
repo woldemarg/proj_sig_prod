@@ -155,7 +155,7 @@ with the JSON Schema files, and that the machine-readable files parse. (2) An ex
 documents 01 to 10 (findings R-01 to R-14 below). (3) An independent reading of the full set against the ten
 questions below (findings I-01 to I-33). (4) A second external review of the full set (findings X-01 to X-12). (5) A third external review, of the revised
 set (findings R2-01 to R2-08). (6) A re-review by the second reviewer (findings X2-01 to X2-08). (7) Planning the first
-milestone against the set (findings PL-01 to PL-18). Every
+milestone against the set (findings PL-01 to PL-18). (8) Implementing it (findings IM-01 onward). Every
 finding was checked against the text before it was accepted; the script was re-run after the fixes.
 
 | Question of the brief | Result |
@@ -304,3 +304,9 @@ part of PL-12 are implemented with Stage 3.
 | PL-16 | The end-to-end test required an analytics run, which exists only from Stage 6 | to an epoch from Stage 2; to an epoch and a run from Stage 6 | [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria), [12 Stage 2](12-implementation-roadmap.md#stage-2-latent-layer-on-the-production-core-parity), [12 Stage 6](12-implementation-roadmap.md#stage-6-communities) |
 | PL-17 | Without the proxy (Stage 4) no stage before it had an identity path; two processes per container implied a supervisor | the proxy is a Stage 4 component; until then loopback ports and caller-sent identity headers, no default identity; deployables run as threads of one process | [10 §9](infrastructure/10-contracts-and-data-models.md#9-http-api-conventions), [11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging), [11 §6](infrastructure/11-deployment-operations-ssd.md#6-security), [12 Stage 4](12-implementation-roadmap.md#stage-4-read-path-v0-and-the-retrieval-gate) |
 | PL-18 | The corpus loader sat on the Stage 1 gate path that does not measure it | an output of the stage, outside its gate | [12 Stage 1](12-implementation-roadmap.md#stage-1-ingestion-boundary-and-the-embeddings-gateway) |
+
+**Implementing the first milestone (IM-01 onward).** Found while coding M1 and fixed in the change that found it.
+
+| # | Finding | Disposition | Where |
+|---|---|---|---|
+| IM-01 | The prototype's reference ran on other builds of the pinned versions, so no image reproduces it bit for bit; on the pinned builds the result depends on the BLAS thread count, which 04 listed as configuration | the image pins one thread and the Haswell kernels; CI compares against a prototype run in the image; the documented numbers are checked on the prototype's environment (plan decision 6) | [04 §4](services/04-graph-ssd.md#4-non-functional-requirements), [04 §9](services/04-graph-ssd.md#9-deployment-and-configuration), [12 Stage 2](12-implementation-roadmap.md#stage-2-latent-layer-on-the-production-core-parity), [Stage 0 parity spike](../reports/stage0-parity-spike.md) |

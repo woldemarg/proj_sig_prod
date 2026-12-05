@@ -31,7 +31,7 @@ Owner's choices for this plan (asked 2026-12-04):
 | The three numeric pins resolve together for Linux x86-64 and Python 3.12 from wheels (dry resolve, 2026-12-04). | The Linux image can carry the reference versions. |
 | The reference journal (3,115 × 384 float32 vectors, already centred and normalised; chunk text; no stored batch boundaries) exists only as local files outside version control, which a reset of the prototype's cache deletes. It cannot be regenerated. Both files were present and matched their recorded SHA-256 on 2026-12-04. | It is copied and verified before anything else (Step 0). |
 | Batch boundaries are derived (five articles per batch, first-appearance order): 382, 668, 1,034, 1,584, 2,083, 2,435, 2,802, 3,115. | The import seals exactly these batches; the seal threshold is not used for it. |
-| Per-batch reference (concepts / memberships / relations): 102/975/175, 172/1,515/319, 237/2,177/460, 307/3,265/590, 347/4,351/649, 358/4,998/675, 375/5,717/713, 387/6,400/731. | The gate numbers of Stage 2. |
+| Per-batch reference (concepts / memberships / relations): 102/975/175, 172/1,515/319, 237/2,177/460, 307/3,265/590, 347/4,351/649, 358/4,998/675, 375/5,717/713, 387/6,400/731. | The numbers of the prototype's environment, checked there at the M1 gate (decision 6); the image's are in `fixtures/reference/pinned.json`. |
 | The engine reads only vectors, row order and batch boundaries. | Latent parity runs in CI from the text-free fixture. |
 | The reference corpus never exercises absorption, the lone-orphan fallback or a threshold above its floor. | The prototype's synthetic tests for those paths come with the engine. |
 | The ADS gateway is chat-only (FastAPI, environment-configured, no caller authentication, no embeddings). | As 08 §2.1 says: the gateway is written new on its patterns; no code is imported. |
@@ -246,7 +246,7 @@ Order: Step 0 → Step A → 0.1 → 0.2 beside 0.3 → 0.4 (after the 0.3 repor
 | Every PR | `uv run ruff check`, `uv run mypy`, `uv run pytest` (unit; integration against the Compose PostgreSQL), `node docs/ssd/tools/check-contract-names.mjs`, the contract checks of the CI row above |
 | Stage 0 | the stub-pipeline tests (criteria 1 to 3 of 09 §11: scheduler stopped and restarted; completion order of an ordered type; a dead job blocks only its key); the grants matrix; the unit and integration rows of 09 §11; both spike reports; `docker compose up --wait` |
 | Stage 1 | the import tests (criterion 1 of 02 §10) from the text-free fixture in CI and from the full journal locally; the ingestion integration and crash tests; the gateway tests of 08 §10; the end-to-end upload through the Compose stack with the embedding stub |
-| Stage 2 / M1 | the parity tests per batch; the resilience run on the synthetic corpus; then `docker compose up`, the import tool, and the operations API shows eight epochs whose last `counts` are 387 concepts, 6,400 memberships and 731 relations; a fresh prototype run on the reference environment confirms the same numbers |
+| Stage 2 / M1 | the parity tests per batch; the resilience run on the synthetic corpus; then `docker compose up`, the import tool, and the operations API shows eight epochs whose `counts` equal the image reference after every batch (last: 387 concepts, 6,400 memberships and 730 relations); a fresh prototype run on the reference environment shows the documented 387, 6,400 and 731 (decision 6; the Stage 0 parity spike found that the image cannot reproduce the reference environment bit for bit) |
 
 ## Risks
 

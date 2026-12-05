@@ -128,7 +128,7 @@ consolidation off.
 |---|---|
 | Scalability | The work for one batch must be bounded by the batch and by what the batch touches, not by the corpus. The two exceptions in the prototype (section 7.2, steps 3 and 8) are bounded by the `ann` and `sampled` modes. Each role is serial per corpus; corpora are independent. |
 | Reliability | A batch is applied in one transaction together with its marker (latent growth computes its result outside it first, section 7.2); a repeated job is a no-op. Concept ids are never reused. |
-| Determinism | With a fixed profile, the same batches in the same order yield the same latent layer on the same platform (the prototype's property: `random_seed`, fixed row order). Across platforms numeric differences are possible; parity is checked against a fresh prototype run on the same environment. |
+| Determinism | With a fixed profile, the same batches in the same order yield the same latent layer on the same platform (the prototype's property: `random_seed`, fixed row order). The result also depends on the build of the BLAS behind scipy and on its thread count: the image pins one thread and the Haswell kernels, under which every run measured gives the same result (Windows and Linux on one workstation, with all its cores or four); the prototype's own environment, with other builds of the same versions, differs from the first batch on ([Stage 0 parity spike](../../reports/stage0-parity-spike.md)). Parity is checked against a fresh prototype run on the same environment. |
 | Performance | No target is set here. The proposal's gates for this area are quoted in the [roadmap](../12-implementation-roadmap.md): more than 95% of evidence completeness kept up to a million chunks and beyond, and p95 graph expansion under 10 ms. To measure: job duration per batch against the number of concepts and chunks; memory of the centroid state. |
 | Security | No external network access. Reads `ingestion_api` and `entity_api` only. |
 | Observability | Metrics per batch, from the prototype's own statistics (`run_batch` `stats`): rows, threshold, orphans, extracted, kept, lone-orphan assignments, largest centroid step, clamped centroids. Plus: link changes applied, status changes, co-mention edges, epoch lag behind the newest sealed batch. The values are also stored in `growth_log`. |
@@ -426,7 +426,7 @@ Sequence: the two graph branches and the epoch in
 | Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
 | Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
 | Replicas | one or more; the ordering key allows one active job per corpus | the same |
-| Configuration | `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory), numeric library thread count; the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
+| Configuration | `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
 | Secrets | database credential (role `graph`) | the same |
 | External dependencies | PostgreSQL with the vector extension | PostgreSQL |
 | Health | `/ready` when the database is reachable | the same |
@@ -453,7 +453,7 @@ Acceptance criteria:
 
 1. **Latent parity.** With the parity profile and the imported reference journal, after the eighth batch the latent
    layer has the concept count, membership count and `RELATED_TO` edge count of a fresh prototype run on the same
-   environment (documented baseline: 387, 6,400 and 731; lac: `docs/v4-entity-bridges/health-markers.md`), and the same
+   environment (documented baseline on the prototype's environment: 387, 6,400 and 731; lac: `docs/v4-entity-bridges/health-markers.md`), and the same
    count after each earlier batch.
 2. **Structural parity.** With the `absolute` profile: 522 bridging anchors, 1,874 singletons, no hub, 1,681
    attachments and 1,198 co-mention edges after the eighth batch.

@@ -10,3 +10,5 @@
 docs
 deploy
 **/tests
+fixtures
+tools
