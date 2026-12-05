@@ -148,7 +148,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq` |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
-| `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, durations |
+| `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, durations, the job's result (a repeated completion returns it) |
 
 **Structural and name layers**
 
