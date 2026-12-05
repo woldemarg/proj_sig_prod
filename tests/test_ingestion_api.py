@@ -32,6 +32,12 @@ MAX_UPLOAD = 64
 MAX_CHUNKS = 3
 DOCUMENTS = "/v1/corpora/c/documents"
 TRACEPARENT = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+NEW_VERSION = [  # what registering a second version of the one document writes
+    "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state, chunking_profile,"
+    " embedding_profile) SELECT document_id, 2, repeat('0', 64), 'registered', chunking_profile, embedding_profile"
+    " FROM ingestion.document_versions",
+    "UPDATE ingestion.documents SET current_version = 2, state = 'registered'",
+]
 
 
 def bind(url: str, corpus: str = "c") -> None:
@@ -41,13 +47,6 @@ def bind(url: str, corpus: str = "c") -> None:
             assert conn.execute("SELECT pipeline.register_profile(%s, 'p', '{}')", (kind,)).fetchone() == (profile,)
             bound = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES (%s, %s, %s)"
             conn.execute(bound, (corpus, kind, profile))
-
-
-@pytest.fixture
-def blobs(tmp_path: Path) -> Path:
-    path = tmp_path / "blobs"
-    path.mkdir()
-    return path
 
 
 @pytest.fixture
@@ -466,13 +465,7 @@ def test_a_retry_answers_for_what_it_finds_after_a_concurrent_change(client: Tes
     assert error(running) == (409, "conflict")
     assert client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["state"] == "failed"
     # a registration makes a next version while the retry waits: the retry answers for that version
-    next_version = [
-        "UPDATE ingestion.documents SET current_version = 2, state = 'registered'",
-        "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state,"
-        " chunking_profile, embedding_profile) SELECT document_id, 2, repeat('0', 64), 'registered', chunking_profile,"
-        " embedding_profile FROM ingestion.document_versions",
-    ]
-    [registered] = held(url, next_version, lambda: client.post(retry, headers=CURATOR))
+    [registered] = held(url, NEW_VERSION, lambda: client.post(retry, headers=CURATOR))
     assert error(registered) == (409, "conflict")
 
 

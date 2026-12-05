@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from pgtest import connect, migrated
@@ -10,6 +11,14 @@ def db_url() -> Iterator[str]:
     """A migrated database shared by one test module."""
     with migrated() as url:
         yield url
+
+
+@pytest.fixture
+def blobs(tmp_path: Path) -> Path:
+    """An empty blob store."""
+    path = tmp_path / "blobs"
+    path.mkdir()
+    return path
 
 
 @pytest.fixture

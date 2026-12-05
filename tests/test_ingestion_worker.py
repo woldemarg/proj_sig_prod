@@ -8,7 +8,6 @@ import hashlib
 import json
 import math
 import threading
-import time
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -23,8 +22,8 @@ from ig_common.worker import Worker
 from ig_ingestion import api, splitter, worker
 from jsonschema import Draft202012Validator
 from pgtest import connect, needs_database, role_url
-from pipelinetest import logged_events
-from test_ingestion_api import OPERATOR, READER, held, register
+from pipelinetest import logged_events, until
+from test_ingestion_api import CURATOR, NEW_VERSION, OPERATOR, READER, TRACEPARENT, held, register
 
 pytestmark = needs_database
 ROUTE, MODEL, DIMENSIONS = "embedding_test", "provider/model-a", 4
@@ -44,12 +43,6 @@ TEXT = "\ufeffFirst paragraph of the synthetic document, with words.\r\n\r\nSeco
     " word" * 20
 )
 PER_REQUEST = 2
-NEW_VERSION = [  # what registering a second version writes, as the worker sees it
-    "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state, chunking_profile,"
-    " embedding_profile) SELECT document_id, 2, repeat('0', 64), 'registered', chunking_profile, embedding_profile"
-    " FROM ingestion.document_versions",
-    "UPDATE ingestion.documents SET current_version = 2, state = 'registered'",
-]
 DOCUMENTS = "/v1/corpora/c/documents"
 _contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/llm-gateway.openapi.yaml").read_text())
 EMBEDDINGS_REQUEST = Draft202012Validator(
@@ -80,9 +73,15 @@ class Gateway:
         self.failures: list[httpx.Response | Exception] = []
         self.requests: list[list[str]] = []
         self.during: Callable[[], None] | None = None  # called once, inside the first embeddings request
+        self.down = 0  # requests of any kind refused first, as by a gateway that is not up
+        self.heard: list[tuple[str | None, str | None]] = []  # each request's correlation id and traceparent
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert (request.headers["Authorization"], request.headers["X-Caller"]) == ("Bearer token", "ingestion")
+        self.heard.append((request.headers.get("X-Correlation-Id"), request.headers.get("traceparent")))
+        if self.down:
+            self.down -= 1
+            raise httpx.ConnectError("refused")
         if request.url.path == "/v1/routes":
             return httpx.Response(200, json={"routes": [self.route]})
         assert request.url.path == "/v1/embeddings"
@@ -121,13 +120,6 @@ def bind(url: str, embedding: dict[str, Any] = EMBEDDING) -> dict[str, str]:
             conn.execute(bound, (kind, profile))
             profiles[kind] = profile
     return profiles
-
-
-@pytest.fixture
-def blobs(tmp_path: Path) -> Path:
-    path = tmp_path / "blobs"
-    path.mkdir()
-    return path
 
 
 @pytest.fixture
@@ -375,6 +367,18 @@ def test_a_retryable_gateway_failure_is_retried_in_the_job_until_its_deadline_th
     assert run(url, blobs, gateway) and job_state(url)[1] == ("succeeded", 2)
 
 
+def test_a_gateway_down_at_the_route_check_is_waited_for_and_hears_the_jobs_correlation(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    register(client, "a", TEXT.encode(), headers=CURATOR | {"traceparent": TRACEPARENT})
+    gateway = Gateway()
+    gateway.down = 2  # as while it restarts: the job waits inside its deadline, the document stays processing (02 §8)
+    assert run(url, blobs, gateway, deadline=30)
+    assert job_state(url) == [("succeeded", 1)]
+    [job] = rows(url, "SELECT correlation_id::text, traceparent FROM pipeline.jobs")
+    assert len(gateway.heard) > 3 and set(gateway.heard) == {job}  # every request carries the job's (10 §9)
+
+
 def test_the_sweep_fails_a_version_whose_job_died_before_its_first_step_and_none_whose_job_was_cancelled(
     client: TestClient, url: str
 ) -> None:
@@ -448,9 +452,7 @@ def test_a_version_that_stops_being_current_while_it_is_embedded_is_superseded_a
             "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()"
         )
         with connect(url) as watcher:
-            deadline = time.monotonic() + 10
-            while watcher.execute(waiting).fetchone() != (1,) and time.monotonic() < deadline:
-                time.sleep(0.05)
+            until(lambda: watcher.execute(waiting).fetchone() == (1,))
         registration.commit()
 
     committer = threading.Thread(target=commit_when_waited)

@@ -11,20 +11,19 @@ operator cancelled cannot fail a version that a retry has queued again. A transa
 version locks the document's row first, as the API's retry does.
 """
 
+import functools
 import hashlib
 import logging
 import os
 import threading
 import time
-import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
 import psycopg
-from ig_common.worker import JobFailed, Task, Worker
+from ig_common.worker import JobFailed, Task, Worker, envelope
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
@@ -33,10 +32,11 @@ from ig_ingestion import splitter
 JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
 FAILED = "ingestion.document.failed.v1"
-PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before an embeddings request is sent again inside a job, doubling
+PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before a gateway request is sent again inside a job, doubling
 log = logging.getLogger("ig_ingestion.worker")
 
 Cursor = psycopg.Cursor[DictRow]
+Call = Callable[..., dict[str, Any]]  # the gateway's answer to (method, path, body)
 VERSION = """
 SELECT d.corpus_id, d.current_version, v.content_hash
 FROM ingestion.documents d JOIN ingestion.document_versions v USING (document_id)
@@ -223,22 +223,28 @@ def _embed(
     texts_per_request: int,
     deadline_seconds: float,
 ) -> None:
-    """A vector for every chunk of the version still without one, a request at a time, each request's committed."""
+    """A vector for every chunk of the version still without one, a request at a time, each request's committed. Every
+    request carries the job's correlation id and trace context (10 §9); one that fails retryably, the route check's
+    too, is sent again while the step's deadline lasts (02 §8)."""
     if (config.get("centring"), config.get("storage")) != ("none", "full"):
         message = "the embedding profile is the journal import's, or not stored in full precision"
         raise JobFailed("profile_mismatch", message, retryable=False)
-    size = min(texts_per_request, _check_route(client, config).get("max_batch") or texts_per_request)
+    job = task.job
+    headers = {"X-Correlation-Id": job["correlation_id"]} | (
+        {"traceparent": job["traceparent"]} if job.get("traceparent") else {}
+    )
+    call = functools.partial(_call, client, headers=headers, deadline=time.monotonic() + deadline_seconds)
+    size = min(texts_per_request, _check_route(call, config).get("max_batch") or texts_per_request)
     missing = cur.execute(MISSING, (*scope, profile_id)).fetchall()
-    deadline = time.monotonic() + deadline_seconds
     for start in range(0, len(missing), size):
         batch = missing[start : start + size]
-        vectors = _vectors(client, config, [row["text"] for row in batch], deadline)
+        vectors = _vectors(call, config, [row["text"] for row in batch])
         task.check()
-        literals = ["[" + ",".join(map(repr, vector)) + "]" for vector in vectors]
+        literals = [str(vector) for vector in vectors]
         cur.execute(VECTORS, (scope[0], profile_id, [row["chunk_id"] for row in batch], literals))
 
 
-def _check_route(client: httpx.Client, config: dict[str, Any]) -> dict[str, Any]:
+def _check_route(call: Call, config: dict[str, Any]) -> dict[str, Any]:
     """ING-9: the gateway's route that reports the model, dimension, normalisation and prefixes of the embedding
     profile. Its `max_batch`, if it has one, bounds a request (08 §7)."""
     expected = {
@@ -250,37 +256,49 @@ def _check_route(client: httpx.Client, config: dict[str, Any]) -> dict[str, Any]
         "query_prefix": config.get("query_prefix"),
         "passage_prefix": config.get("passage_prefix"),
     }
-    routes: list[dict[str, Any]] = _call(client, "GET", "/v1/routes")["routes"]
+    routes: list[dict[str, Any]] = call("GET", "/v1/routes")["routes"]
     for route in routes:
         if {name: route.get(name) for name in expected} == expected:
             return route
     raise JobFailed("profile_mismatch", f"route {expected['route']} does not report the embedding profile", False)
 
 
-def _vectors(client: httpx.Client, config: dict[str, Any], texts: list[str], deadline: float) -> list[list[float]]:
-    """The passages' vectors; a retryable failure is sent again after a pause while the pause ends before
-    `deadline`."""
-    body = {"model": config["route"], "input": texts, "input_type": "passage"}
-    pause = PAUSE
-    while True:
-        try:
-            answer = _call(client, "POST", "/v1/embeddings", body)
-            break
-        except JobFailed as failure:
-            if not failure.retryable or time.monotonic() + pause > deadline:
-                raise
-        time.sleep(pause)
-        pause = min(2 * pause, MAX_PAUSE)
+def _vectors(call: Call, config: dict[str, Any], texts: list[str]) -> list[list[float]]:
+    """The passages' vectors."""
+    answer = call("POST", "/v1/embeddings", {"model": config["route"], "input": texts, "input_type": "passage"})
     vectors = [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
     if len(vectors) != len(texts) or any(len(vector) != config["dimensions"] for vector in vectors):
         raise JobFailed("profile_mismatch", "the gateway's vectors do not have the profile's dimension", False)
     return vectors
 
 
-def _call(client: httpx.Client, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The gateway's answer; its error, as the error model gives it (10 §7), raised as a `JobFailed`."""
+def _call(
+    client: httpx.Client,
+    method: str,
+    path: str,
+    body: dict[str, Any] | None = None,
+    *,
+    headers: dict[str, str] | None = None,
+    deadline: float = 0.0,
+) -> dict[str, Any]:
+    """The gateway's answer; its error, as the error model gives it (10 §7), raised as a `JobFailed`. A retryable
+    failure is sent again after a pause, doubling, while the pause ends before `deadline` (`time.monotonic`)."""
+    pause = PAUSE
+    while True:
+        try:
+            return _attempt(client, method, path, body, headers)
+        except JobFailed as failure:
+            if not failure.retryable or time.monotonic() + pause > deadline:
+                raise
+        time.sleep(pause)
+        pause = min(2 * pause, MAX_PAUSE)
+
+
+def _attempt(
+    client: httpx.Client, method: str, path: str, body: dict[str, Any] | None, headers: dict[str, str] | None
+) -> dict[str, Any]:
     try:
-        response = client.request(method, path, json=body)
+        response = client.request(method, path, json=body, headers=headers)
     except httpx.HTTPError as failure:
         message = f"the gateway could not be reached: {type(failure).__name__}"
         raise JobFailed("dependency_unavailable", message, retryable=True) from None
@@ -316,18 +334,21 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
             cur.execute(
                 "UPDATE ingestion.documents SET state = 'failed' WHERE document_id = %s AND current_version = %s", key
             )
-            payload = {"document_id": str(key[0]), "document_version": key[1], "stage": row["stage"]}
-            event = {
-                "event_id": str(uuid.uuid4()),  # once only: the version leaves the states this query reads
-                "event_type": FAILED,
-                "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                "producer": "ingestion",
-                "corpus_id": row["corpus_id"],
-                "subject": f"document:{key[0]}",
-                "correlation_id": str(row["correlation_id"]),
-                "causation_id": str(row["job_id"]),
-                "payload": payload | {"error": row["error"]},
+            payload = {
+                "document_id": str(key[0]),
+                "document_version": key[1],
+                "stage": row["stage"],
+                "error": row["error"],
             }
+            event = envelope(  # a random id, appended once: the version leaves the states this query reads
+                FAILED,
+                f"document:{key[0]}",
+                payload,
+                producer="ingestion",
+                corpus_id=row["corpus_id"],
+                correlation_id=str(row["correlation_id"]),
+                causation_id=str(row["job_id"]),
+            )
             cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
         swept += 1
     return swept
@@ -345,7 +366,7 @@ def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
                 configs = [config for (config,) in conn.execute(BOUND)]
             try:
                 for config in configs:
-                    _check_route(client, config)
+                    _check_route(functools.partial(_call, client), config)  # one request
             except JobFailed:
                 return False
             passed = True
@@ -354,12 +375,13 @@ def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
     return ready
 
 
-def run(url: str, process: Callable[[Task], None], stop: threading.Event, poll_seconds: float) -> None:
-    """The worker loop of `python -m ig_ingestion`: one job at a time, the sweep after each attempt to claim one. An
-    error the loop does not absorb ends the process, so that it is restarted rather than serve without a worker."""
+def run(url: str, process: Callable[[Task], None]) -> None:
+    """The worker loop of `python -m ig_ingestion`: one job at a time, polling every second, the sweep after each
+    attempt to claim one; it ends with the process. An error the loop does not absorb ends the process, so that it is
+    restarted rather than serve without a worker."""
     try:
         with Worker(url, "ingestion", {JOB: process}) as worker:
-            worker.run(stop, poll_seconds, after=sweep)
+            worker.run(threading.Event(), 1.0, after=sweep)
     except Exception:
         log.exception("the worker stopped")
         os._exit(1)

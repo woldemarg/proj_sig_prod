@@ -35,7 +35,8 @@ services:
   credentials:  # gives the runtime roles their passwords, then exits; a platform's secret store does this (11 §4)
     image: pgvector/pgvector:0.8.7-pg17-bookworm
     command: ["psql", "-v", "ON_ERROR_STOP=1", "-v", "coordinator=${IG_COORDINATOR_DB_PASSWORD:-coordinator}",
-              "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-f", "/credentials.sql"]
+              "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-v", "graph=${IG_GRAPH_DB_PASSWORD:-graph}",
+              "-f", "/credentials.sql"]
     environment:
       PGHOST: postgres
       PGUSER: postgres
@@ -115,7 +116,6 @@ services:
       IG_GATEWAY_HTTP_HOST: 0.0.0.0
       IG_EMBEDDING_STUB_KEY: stub
       IG_GATEWAY_TOKEN_INGESTION: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
-      IG_GATEWAY_TOKEN_NAVIGATION: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
     volumes:
       - ./gateway.json:/config/gateway.json:ro
     read_only: true

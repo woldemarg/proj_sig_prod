@@ -2,3 +2,4 @@
 -- the roles without one; a platform sets them from its secret store instead (11 §4, §6).
 ALTER ROLE coordinator PASSWORD :'coordinator';
 ALTER ROLE ingestion PASSWORD :'ingestion';
+ALTER ROLE graph PASSWORD :'graph';  -- the end-to-end check reads batches as the graph service will

@@ -1,10 +1,10 @@
 """Sealing (02 §7.3): a corpus's pending changes become its next batch, with the sealed event, in one transaction."""
 
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
+from ig_common.worker import envelope
 from psycopg import pq
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
@@ -12,9 +12,20 @@ from psycopg.types.json import Jsonb
 SEALED = "ingestion.batch.sealed.v1"
 LOCK = "hashtext('ingestion.batches'), hashtext(%s)"  # the advisory lock key of a corpus's batches
 
-# Ready versions not sealed yet, in registration order, with their chunk counts: the first one, then the next ones
-# while the running total stays within `max` (no `max`: all). A version is never split. A version of a deleted
-# document, or one older than a sealed version of its document, is never added (02 §7.3).
+# The documents with a ready version not sealed yet, locked in one order before the seal reads their versions, as every
+# transaction that writes a version locks its document first (02 §7.2): a finish that supersedes one of those versions
+# commits before the seal reads it, or waits for the seal.
+PENDING = """
+SELECT d.document_id FROM ingestion.documents d
+WHERE d.corpus_id = %s AND EXISTS (
+    SELECT FROM ingestion.document_versions v
+    WHERE v.document_id = d.document_id AND v.state = 'ready' AND v.sealed_batch_seq IS NULL)
+ORDER BY d.document_id FOR UPDATE
+"""
+
+# Ready versions not sealed yet, of the documents locked, in registration order, with their chunk counts: the first
+# one, then the next ones while the running total stays within `max` (no `max`: all). A version is never split. A
+# version of a deleted document, or one older than a sealed version of its document, is never added (02 §7.3).
 ADDED = """
 SELECT document_id, document_version, chunks FROM (
     SELECT v.document_id, v.document_version, v.registered_seq, count(c.chunk_id) AS chunks,
@@ -23,7 +34,8 @@ SELECT document_id, document_version, chunks FROM (
     JOIN ingestion.documents d USING (document_id)
     LEFT JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version, c.chunking_profile)
                                   = (d.corpus_id, v.document_id, v.document_version, v.chunking_profile)
-    WHERE d.corpus_id = %(corpus)s AND d.state <> 'deleted' AND v.state = 'ready' AND v.sealed_batch_seq IS NULL
+    WHERE d.corpus_id = %(corpus)s AND d.document_id = ANY(%(locked)s::uuid[]) AND d.state <> 'deleted'
+      AND v.state = 'ready' AND v.sealed_batch_seq IS NULL
       AND NOT EXISTS (SELECT FROM ingestion.document_versions s WHERE s.document_id = v.document_id
                       AND s.document_version > v.document_version AND s.sealed_batch_seq IS NOT NULL)
     GROUP BY v.document_id, v.document_version, v.registered_seq
@@ -98,30 +110,22 @@ def _versions(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
 def seal(
     conn: psycopg.Connection[Any], corpus_id: str, max_chunks: int | None = None, cause: str | None = None
 ) -> tuple[str, int] | None:
-    """Seals the pending changes of a corpus as its next batch, in a transaction of its own on a connection of role
+    """Seals the pending changes of a corpus as its next batch, in the caller's transaction on a connection of role
     `ingestion`; (`batch_id`, `batch_seq`), or None when nothing is pending. `max_chunks` is `seal.max_chunks`; `cause`
-    is the correlation id of the request or job that seals, and a new one without it (10 §2)."""
-    # Its locks come in one order: this corpus's seal lock, its rows, then the append lock of publish_event (09 §5).
-    # Inside a caller's transaction they would follow the caller's, and one holding the append lock deadlocks.
-    if conn.info.transaction_status != pq.TransactionStatus.IDLE:
-        raise psycopg.ProgrammingError("seal runs in a transaction of its own")
-    with conn.transaction():
-        return seal_inside(conn, corpus_id, max_chunks, cause)
+    is the correlation id of the request or job that seals, and a new one without it (10 §2).
 
-
-def seal_inside(
-    conn: psycopg.Connection[Any], corpus_id: str, max_chunks: int | None = None, cause: str | None = None
-) -> tuple[str, int] | None:
-    """`seal` in the caller's transaction, which holds no lock yet but rows of the caller's own records (the
-    ingestion API records the seal's Idempotency-Key with it, 10 §9), or whose first lock was this corpus's seal lock
-    (`LOCK`: the journal import registers a batch and seals it in one transaction, 02 §7.6). Either way the locks of
-    `seal` keep their order."""
+    Its locks come in one order: this corpus's seal lock (`LOCK`), the documents it reads, their rows, then the append
+    lock of publish_event (09 §5). So the caller's transaction holds no lock yet but rows of the caller's own records
+    (the ingestion API records the seal's Idempotency-Key with it, 10 §9), or its first lock was the seal lock (the
+    journal import registers a batch and seals it in one transaction, 02 §7.6); one holding the append lock would
+    deadlock with a concurrent seal."""
     if conn.info.transaction_status != pq.TransactionStatus.INTRANS:  # without one, each statement commits alone
-        raise psycopg.ProgrammingError("seal_inside runs in its caller's transaction")
+        raise psycopg.ProgrammingError("seal runs in its caller's transaction")
     cur = conn.cursor(row_factory=tuple_row)  # whatever rows the caller's connection makes
     # one seal of a corpus at a time: `batch_seq` gapless from 1 (10 §2), and no version in two batches
     cur.execute(f"SELECT pg_advisory_xact_lock({LOCK})", (corpus_id,))
-    added = cur.execute(ADDED, {"corpus": corpus_id, "max": max_chunks}).fetchall()
+    locked = [document for (document,) in cur.execute(PENDING, (corpus_id,))]
+    added = cur.execute(ADDED, {"corpus": corpus_id, "max": max_chunks, "locked": locked}).fetchall()
     retired = cur.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
     if not added and not retired:
         return None
@@ -139,22 +143,21 @@ def seal_inside(
     cur.execute(ADD, {"corpus": corpus_id, "seq": seq, **_versions(added)})
     cur.execute(RETIRE, {"corpus": corpus_id, "seq": seq, **_versions(retired)})
     cause = cause or str(uuid.uuid4())
-    event = {
-        "event_id": str(uuid.uuid4()),
-        "event_type": SEALED,
-        "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "producer": "ingestion",
-        "corpus_id": corpus_id,
-        "subject": f"batch:{seq}",
-        "correlation_id": cause,
-        "causation_id": cause,
-        "payload": {
-            "batch_id": batch_id,
-            "batch_seq": seq,
-            **counts,
-            "chunking_profile": chunking,
-            "embedding_profile": embedding,
-        },
+    payload = {
+        "batch_id": batch_id,
+        "batch_seq": seq,
+        **counts,
+        "chunking_profile": chunking,
+        "embedding_profile": embedding,
     }
+    event = envelope(
+        SEALED,
+        f"batch:{seq}",
+        payload,
+        producer="ingestion",
+        corpus_id=corpus_id,
+        correlation_id=cause,
+        causation_id=cause,
+    )
     cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
     return batch_id, seq

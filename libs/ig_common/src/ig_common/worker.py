@@ -9,6 +9,7 @@ own transactions, must be idempotent (09 §7.1): a repeated job finds it. A hand
 
 The worker holds two connections, one for the handler and one for the heartbeat thread; each is reopened after a drop.
 It validates the claimed job and the events it emits when given a `validate` callable (tests and CI, 10 §11).
+`envelope` is the event envelope of every producer, a job's events or not.
 """
 
 import contextlib
@@ -81,22 +82,47 @@ class Task:
         self.finished = True
 
     def _envelope(self, ordinal: int, event_type: str, subject: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """10 §6.1; the id is UUIDv5 in the job's namespace, so a repeated completion repeats it."""
+        """The id is UUIDv5 in the job's namespace, so a repeated completion repeats it."""
         job = self.job
-        envelope = {
-            "event_id": str(uuid.uuid5(uuid.UUID(job["job_id"]), f"{event_type}|{ordinal}")),
-            "event_type": event_type,
-            "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            "producer": self.producer,
-            "corpus_id": job["corpus_id"],
-            "subject": subject,
-            "correlation_id": job["correlation_id"],
-            "causation_id": job["job_id"],
-            "payload": payload,
-        }
+        event = envelope(
+            event_type,
+            subject,
+            payload,
+            producer=self.producer,
+            corpus_id=job["corpus_id"],
+            correlation_id=job["correlation_id"],
+            causation_id=job["job_id"],
+            event_id=str(uuid.uuid5(uuid.UUID(job["job_id"]), f"{event_type}|{ordinal}")),
+        )
         if job.get("traceparent"):
-            envelope["traceparent"] = job["traceparent"]
-        return envelope
+            event["traceparent"] = job["traceparent"]
+        return event
+
+
+def envelope(
+    event_type: str,
+    subject: str,
+    payload: dict[str, Any],
+    *,
+    producer: str,
+    corpus_id: str,
+    correlation_id: str,
+    causation_id: str,
+    event_id: str | None = None,
+) -> dict[str, Any]:
+    """An event as `pipeline.publish_event` takes it (10 §6.1), occurring now; a random id unless `event_id` is
+    given."""
+    return {
+        "event_id": event_id or str(uuid.uuid4()),
+        "event_type": event_type,
+        "occurred_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "producer": producer,
+        "corpus_id": corpus_id,
+        "subject": subject,
+        "correlation_id": correlation_id,
+        "causation_id": causation_id,
+        "payload": payload,
+    }
 
 
 Handler = Callable[[Task], None]

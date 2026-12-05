@@ -433,7 +433,7 @@ def seal_batch(
     def run() -> dict[str, Any] | None:
         corpus = _corpus(conn, corpus_id)
         cause = request.state.correlation_id
-        sealed = sealing.seal_inside(conn, corpus, request.app.state.config.seal_max_chunks, cause)
+        sealed = sealing.seal(conn, corpus, request.app.state.config.seal_max_chunks, cause)
         return None if sealed is None else {"batch_id": sealed[0], "batch_seq": sealed[1]}
 
     answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"seal_batch": corpus_id}, run)

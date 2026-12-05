@@ -427,7 +427,7 @@ Acceptance criteria:
 |---|---|---|
 | Q-1 | **Queue implementation.** The contract of section 3.1 can be implemented by hand on `FOR UPDATE SKIP LOCKED` or on an existing PostgreSQL-backed queue library. Decision: by hand. Neither library compared orders jobs by a key and a caller's sequence, documents completion inside the caller's transaction, or pauses a job type ([Stage 0 queue note](../../reports/stage0-queue-note.md)). | Decided in Stage 0 |
 | Q-2 | **Event retention** (C-3). | Open |
-| Q-3 | **Per-document events.** At very large submissions the per-corpus append lock is taken once per document. Measure in Stage 1; if it contends, aggregate. | Open; measured in Stage 1 |
+| Q-3 | **Per-document events.** At very large submissions the per-corpus append lock is taken once per document. Measure in Stage 1; if it contends, aggregate. | Measured in Stage 1 ([report](../../reports/stage1-ingestion.md)): about 900 events a second on one corpus against about 4 documents a second from a worker; per-document events stay |
 | Q-4 | **Skipping a poisoned batch in an ordered stage.** Not offered initially. If operations need it, it must be a stage-specific operation that leaves an explicit gap marker. | Deferred |
 | R-1 | Risk: the coordinator becomes a place for domain logic. Mitigation: it may only read `ingestion_api.batches_v1` and its own schema; trigger predicates use event payloads. | — |
 | R-2 | Risk: a campaign on an ordered stage blocks ingestion for its duration. Mitigation: `regrow` builds in a shadow run: readers keep the active run, and latent growth of new batches waits until the switch; `reresolve` blocks the entity branch for its duration. Both should be scheduled. | — |

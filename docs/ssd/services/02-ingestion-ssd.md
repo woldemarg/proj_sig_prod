@@ -347,7 +347,10 @@ superseded version gets a new version number; chunk texts and mentions are reuse
 ### 7.3 Sealing
 
 Sealing is evaluated by the worker after any version reaches `ready`, `superseded` or `deleted`, and on a timer. It
-runs under a per-corpus transaction lock. [Proposed] Until the predicate below is settled, the worker does not evaluate
+runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
+of the corpus with a `ready` version not sealed yet, as every transaction that writes a version locks its document
+first (section 7.2), and it adds versions of those documents only: a finish that supersedes one of them commits
+before the seal reads it, or waits for the seal (IM-29). [Proposed] Until the predicate below is settled, the worker does not evaluate
 it: an operator (`batches:seal`) or the corpus loader (section 6.5) seals (IM-28).
 
 A batch is sealed when at least one change is pending and one of these holds: the pending added chunks reach
