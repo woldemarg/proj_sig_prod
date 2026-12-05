@@ -4,7 +4,7 @@
 |---|---|
 | **Status** | Proposed (normative for all other SSDs once approved) |
 | **Scope** | Identifiers, processing profiles, states, job and event contracts, error model, read contracts, versioning |
-| **Machine-readable** | [`../contracts/common.schema.json`](../contracts/common.schema.json), [`../contracts/jobs.schema.json`](../contracts/jobs.schema.json), [`../contracts/events.schema.json`](../contracts/events.schema.json), [`../contracts/llm-gateway.openapi.yaml`](../contracts/llm-gateway.openapi.yaml) |
+| **Machine-readable** | [`../contracts/common.schema.json`](../contracts/common.schema.json), [`../contracts/jobs.schema.json`](../contracts/jobs.schema.json), [`../contracts/events.schema.json`](../contracts/events.schema.json), [`../contracts/llm-gateway.openapi.yaml`](../contracts/llm-gateway.openapi.yaml), [`../contracts/coordinator.openapi.yaml`](../contracts/coordinator.openapi.yaml) |
 
 This document is the single place where shared names are defined. A service SSD may add detail to a contract it owns;
 it must not rename or redefine anything listed here. Where this document and a JSON Schema file disagree, the schema
@@ -418,7 +418,7 @@ Rules:
 | Bounded retrieval | every endpoint that returns graph structure enforces `max_nodes` and `max_edges` and reports `truncated: true` when it cut the result |
 | Correlation | requests carry `traceparent` and MAY carry `X-Correlation-Id`; a missing correlation id is created at the first hop and returned in the response header |
 | Caller identity between services | `Authorization: Bearer <service token>` and `X-Caller: <service id>` |
-| User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity from its configuration ([11 §6](11-deployment-operations-ssd.md#6-security)). Before the proxy is deployed (Stage 4), APIs listen on the loopback interface only and the caller sends both headers |
+| User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity from its configuration ([11 §6](11-deployment-operations-ssd.md#6-security)). Before the proxy is deployed (Stage 4), APIs listen on the loopback interface only and the caller sends both headers. `X-User-Roles` lists role names, separated by commas; until O-5 a role holds for every corpus ([11 §6](11-deployment-operations-ssd.md#6-security)) |
 | Timestamps | RFC 3339, UTC |
 | Freshness | read responses that depend on derived data carry `basis`: `{epoch, run_id?}` |
 | Errors | section 7 |
@@ -453,7 +453,7 @@ Consumers MUST ignore fields they do not know. Producers MUST NOT change the mea
 | Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the claimed job and the events it emits before it calls `complete_job`, when it is given a validator (tests and CI); contract tests in CI for every producer |
 | Every job input validates against `jobs.schema.json`; a job result validates as the payload of its completion event in `events.schema.json` | contract tests in CI for the owner of the job type |
 | Every `*_api` view exists with the listed columns | a schema contract test run against the migrated database in CI |
-| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml` is committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far; a later stage's operations are listed as not yet implemented until that stage |
+| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml` and `coordinator.openapi.yaml` are committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far; a later stage's operations carry `x-implemented-in: <stage>` until that stage |
 | Names used in the SSDs exist in the catalogues of this document | `node tools/check-contract-names.mjs` (in this folder's parent: [`../tools/check-contract-names.mjs`](../tools/check-contract-names.mjs)) |
 
 ---
