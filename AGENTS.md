@@ -11,7 +11,9 @@ Once per checkout: `uv sync --all-packages`. Before every commit that changes co
 
 Run pytest in one process (no parallel workers). The database tests run when `IG_TEST_DATABASE_URL` names an
 administrator of a server you can spare, such as the Compose project's; they create and drop their own database and
-leave the service roles on the server. Without it they are skipped; CI sets it.
+leave the service roles on the server. Without it they are skipped; CI sets it. Where `IG_REFERENCE_JOURNAL` names a
+local copy of the reference journal, the journal import's test on the full journal runs and the import tool takes
+the journal's text; CI has none.
 
 ## Layout
 
@@ -19,7 +21,7 @@ leave the service roles on the server. Without it they are skipped; CI sets it.
 |---|---|
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
 | `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
-| `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch |
+| `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch; `python -m ig_ingestion.journal` imports the reference corpus from the fixture (with `IG_REFERENCE_JOURNAL`, the local journal's text); `profiles.json` is its parity profile set |
 | `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
 | `scripts` | the gate |
