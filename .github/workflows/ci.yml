@@ -37,11 +37,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: build the shared library image and import it on a read-only root file system
+      - name: build the images and start the Compose project on read-only root file systems
         run: |
-          docker build --build-arg PACKAGE=ig-common -t ig-common .
-          docker run --rm --read-only ig-common python -c "import ig_common.logs, ig_common.settings"
-      - name: start the Compose project
-        run: |
-          docker compose -f deploy/compose/compose.yaml up --wait
-          docker compose -f deploy/compose/compose.yaml down -v
+          docker compose -f deploy/compose/compose.yaml up --wait --build
+          curl -fsS -H "X-User-Id: ci" -H "X-User-Roles: operator" http://127.0.0.1:8080/v1/corpora
+      - name: the services' logs
+        if: failure()
+        run: docker compose -f deploy/compose/compose.yaml logs
+      - run: docker compose -f deploy/compose/compose.yaml down -v
