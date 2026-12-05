@@ -247,9 +247,9 @@ whose current version has no dead or cancelled job to retry; idempotency key reu
 
 | API | Use | Failure handling |
 |---|---|---|
-| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; `profile_mismatch` when the reported model differs: fail without retry |
-| `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes | not ready until it succeeds |
-| blob store | read source files; write uploads | retryable |
+| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches of at most `IG_INGESTION_EMBED_REQUEST_TEXTS` texts and the route's `max_batch` | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; any other error, and vectors of another dimension (`profile_mismatch`): fail without retry |
+| `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes. [Proposed] The route's `model` is compared, not an embeddings response's, which names the provider's model and may be more precise | not ready until it succeeds; a job whose route differs fails at `embed` with `profile_mismatch`, not retryable |
+| blob store | read source files; write uploads | retryable; a source missing from it is `not_found`, not retryable |
 
 ### 6.3 Jobs and events
 
@@ -293,10 +293,15 @@ stateDiagram-v2
     registered --> duplicate: content hash already current in corpus
     registered --> processing: job claimed
     processing --> ready: all chunks stored and embedded
-    processing --> failed: error not retryable, or last attempt
+    processing --> failed: job dead (error not retryable, or last attempt)
+    registered --> failed: job dead before its first step
     failed --> registered: retry
+    failed --> processing: an operator retries the job (09 §3.2)
     processing --> registered: retry (job dead or cancelled)
     ready --> superseded: a newer version became ready
+    registered --> superseded: a later version is current when its job finds it
+    processing --> superseded: a later version is current when its job finds it
+    failed --> superseded: a later version is current when its job finds it
     ready --> deleted: DELETE
     registered --> deleted: DELETE (job cancelled)
     processing --> deleted: DELETE (job cancelled)
@@ -312,18 +317,29 @@ While `processing`, the `stage` column moves through `fetch` → `parse` → `ch
 
 | Step | Precondition | Action | Postcondition | Idempotency |
 |---|---|---|---|---|
-| fetch | version `registered` or `processing` | read the source; verify `content_hash` | bytes available | read-only |
-| parse | bytes available | parse to normalised blocks; extract title and metadata | normalised text stored (blob store) | overwrite by key (`document_id`, `document_version`) |
+| fetch | version `registered`, `processing` or `failed`, and current | read the source; verify `content_hash` | bytes available | read-only |
+| parse | bytes available | parse to normalised blocks; extract title and metadata | normalised text, kept as the section's text by the chunk step | none: recomputed from the bytes |
 | chunk | normalised text | apply the chunking profile; insert sections and chunks | all chunks of the version exist | natural keys; `ON CONFLICT DO NOTHING` |
-| embed | chunks exist | for chunks without a vector under the profile: call the gateway in batches; insert vectors | every chunk has a vector | key (`chunk_id`, `embedding_profile`) |
+| embed | chunks exist; the gateway's route reports the embedding profile (ING-9) | for chunks without a vector under the profile: call the gateway in batches; insert vectors | every chunk has a vector | key (`chunk_id`, `embedding_profile`) |
 | finish | every chunk has a vector | set `ready`; supersede the previous version; complete the job with `ingestion.document.ready.v1` | version `ready` | state check |
 
 A version with zero chunks (an empty document) becomes `ready` with `chunk_count = 0`.
 
-**Failure.** On an error that is not retryable, or on the job's last attempt, the worker sets the version `failed`
-(with `stage` and `error`) and appends `ingestion.document.failed.v1` in one transaction, then calls `fail_job`. A
-version whose job died by lease loss stays `processing`: a worker timer sets `failed`, with the same event, every
-version still `processing` whose job is `dead` in `pipeline_api.jobs_v1`.
+Each step sets the version `processing` at its `stage` before it runs. Every step but finish commits its own
+writes; finish writes in the transaction that completes the job, which refuses a stale lease (09 §3.1). A transaction
+that writes a document or a version locks the document's row first, as the API's retry does. [Proposed] A version that
+is not, or no longer, its document's current version is set `superseded` unprocessed wherever its job finds it (when
+the job starts, before a step, at finish), and the job completes without an event: the version can never be current
+again. The worker embeds only under a profile with `centring = none` and full-precision `storage`; any other is
+`profile_mismatch`, not retryable. Plain text and Markdown are parsed alike, as UTF-8 text without a byte-order mark,
+line breaks as `\n`, until ING-4's blocks arrive with Stage 5; text with a NUL character is `content_rejected`.
+
+**Failure.** [Proposed] The worker never sets `failed` itself: it fails the job (`fail_job` retries it or lets it die),
+and a sweep run by the worker after each attempt to claim a job sets `failed`, with the version's `stage` (`fetch` if
+none) and the job's `error`, every version still `registered` or `processing` whose job is `dead` in
+`pipeline_api.jobs_v1`, and appends `ingestion.document.failed.v1`, in one transaction a version. A dead job is the
+one sign of a final failure, whatever the cause (not retryable, last attempt, lease lost), so an attempt that an
+operator cancelled cannot fail a version that a retry has queued again (IM-28).
 
 **Earlier content again.** Content equal to the current version is a no-op (`200`). Content equal to an older,
 superseded version gets a new version number; chunk texts and mentions are reused by `text_hash`.
@@ -331,7 +347,8 @@ superseded version gets a new version number; chunk texts and mentions are reuse
 ### 7.3 Sealing
 
 Sealing is evaluated by the worker after any version reaches `ready`, `superseded` or `deleted`, and on a timer. It
-runs under a per-corpus transaction lock.
+runs under a per-corpus transaction lock. [Proposed] Until the predicate below is settled, the worker does not evaluate
+it: an operator (`batches:seal`) or the corpus loader (section 6.5) seals (IM-28).
 
 A batch is sealed when at least one change is pending and one of these holds: the pending added chunks reach
 `seal.max_chunks`; the oldest pending change is older than `seal.max_open_age`; a submission has no document left in
@@ -406,7 +423,7 @@ completed (IM-25).
 |---|---|---|
 | `coordinator` | enqueues `process_document`; claims and completes jobs; publishes events | database unavailable: the API returns `dependency_unavailable`; nothing is half-registered because registration and enqueue are one transaction |
 | `llm-gateway` | embeddings | down or rate-limited: jobs retry with back-off; documents stay `processing`; other documents are unaffected |
-| blob store | source files | unavailable: fetch fails retryably |
+| blob store | source files | unavailable: fetch fails retryably; a source missing: fetch fails, not retryably |
 | `entity`, `graph` | they read sealed batches | none at run time; ingestion does not know its consumers |
 
 Sequence: registration to sealed batch is steps 1–7 of the diagram in
@@ -420,7 +437,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 |---|---|
 | Runtime | stateless containers; `ingestion-api` behind the proxy; `ingestion-worker` scaled by CPU |
 | External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
-| Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request), `IG_INGESTION_EMBED_DEADLINE_SECONDS`, `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL` |
+| Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
 | Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway |
 

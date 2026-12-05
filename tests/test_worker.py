@@ -310,13 +310,17 @@ def test_run_reopens_a_connection_the_database_dropped(url: str, caplog: pytest.
 def test_run_waits_for_jobs_until_stopped_and_each_worker_has_its_own_id(url: str) -> None:
     done: list[str] = []
     jobs: list[str] = []
+    calls: list[tuple[bool, int]] = []  # each call of `after`: on the worker's connection, after how many jobs
     stop = threading.Event()
 
     def handler(task: Task) -> None:
         with task.finish(grown(task)):
             pass
         done.append(task.job["job_id"])
-        if len(done) == 2:
+
+    def after(conn: object) -> None:  # stops at the first poll that finds no job after both
+        calls.append((conn is one.conn, len(done)))
+        if calls[-2:] == [(True, 2), (True, 2)]:
             stop.set()
 
     def arrive() -> None:
@@ -329,7 +333,8 @@ def test_run_waits_for_jobs_until_stopped_and_each_worker_has_its_own_id(url: st
     guard.start()
     with worker(url, handler) as one, worker(url, handler) as other:
         assert one.worker_id != other.worker_id
-        one.run(stop, poll_seconds=0.01)
+        one.run(stop, poll_seconds=0.01, after=after)
     late.join()
     guard.cancel()
     assert done == jobs and len(jobs) == 2
+    assert (True, 1) in calls and calls[-2:] == [(True, 2), (True, 2)]  # after each job and each poll that finds none

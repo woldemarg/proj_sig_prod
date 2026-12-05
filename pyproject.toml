@@ -5,6 +5,7 @@ members = ["libs/*", "services/*"]
 dev = [
     "httpx>=0.29.0",
     "jsonschema>=4.25",
+    "langchain-text-splitters==1.2.0",
     "mypy",
     "pytest",
     "pyyaml>=6.0.4",
