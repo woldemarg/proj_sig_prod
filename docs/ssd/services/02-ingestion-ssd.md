@@ -6,6 +6,7 @@
 | **Service id** | `ingestion` |
 | **Deployables** | `ingestion-api` (HTTP), `ingestion-worker` (jobs) |
 | **Schema** | `ingestion`; read contracts in `ingestion_api` |
+| **Contract** | [`ingestion.openapi.yaml`](../contracts/ingestion.openapi.yaml) |
 | **Follows** | [01 Target Architecture](../01-target-architecture.md), [10 Contracts](../infrastructure/10-contracts-and-data-models.md) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
@@ -80,7 +81,7 @@ Upstream: clients; the blob store; the gateway. Downstream: every other service,
 
 | Profile type | Parameters | Behaviour | Source |
 |---|---|---|---|
-| `recursive_char` | `chunk_size` (characters), `chunk_overlap` | recursive character splitting; one section per document | [Existing] `corpus/wikipedia.py`, `chunk`: 1,024 / 128 |
+| `recursive_char` | `chunk_size` (characters), `chunk_overlap`, `separators` (tried in order; the splitter's default `["\n\n", "\n", " ", ""]`) | recursive character splitting; one section per document | [Existing] `corpus/wikipedia.py`, `chunk`: 1,024 / 128 |
 | `adaptive_parent_child` | `l_embed`, `l_extractor`, `llm_budget`, `k_ctx`, `l_min`, `l_base`, `parent_max_tokens`, `tokenizer` | see below | [Intended] proposal §6 |
 
 `adaptive_parent_child`, as the proposal defines it:
@@ -145,15 +146,27 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `documents` | `document_id`; unique (`corpus_id`, `external_id`) | `title`, `source_uri`, `media_type`, `metadata` (jsonb), `current_version`, `state`, `duplicate_of`, `submission_id`, `registered_at` |
 | `document_versions` | (`document_id`, `document_version`) | `content_hash`, `byte_size`, `state`, `stage`, `error` (jsonb), `chunking_profile`, `embedding_profile`, `registered_seq`, `ready_at`, `sealed_batch_seq`, `retired_batch_seq` |
 | `sections` | `section_id`; unique (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) | `heading_path` (text[]), `text`, `token_count`, `char_start`, `char_end` |
-| `chunks` | `chunk_id`; unique (`document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
-| `chunk_vectors` | (`chunk_id`, `embedding_profile`) | `vector` |
+| `chunks` | (`corpus_id`, `chunk_id`); unique (`corpus_id`, `document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
+| `chunk_vectors` | (`corpus_id`, `chunk_id`, `embedding_profile`) | `vector` |
 | `batches` | `batch_id`; unique (`corpus_id`, `batch_seq`) | `state` (`open`, `sealed`), `sealed_at`, `chunks_added`, `chunks_retired`, `documents` |
 | `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
 | `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at` |
 | `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
 
-Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to current chunks
-(`retired_batch_seq IS NULL`) of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`).
+A chunk is current once sealed and until retired (`batch_seq IS NOT NULL AND retired_batch_seq IS NULL`): a chunk
+never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23). A
+`token_count` counts with the chunking profile's `tokenizer`; under a profile without one, such as
+`recursive_char`, it is null.
+
+Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
+current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`), and on
+`document_versions.content_hash` for the duplicate lookup of ING-2. The vector
+index is one per corpus and embedding profile: a partial expression index that casts to the profile's dimension. The
+column has no dimension, and one index over a partition that several corpora share would refuse rows of another
+dimension and starve a filtered search ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)).
+
+`chunks` and `chunk_vectors` grow with the corpus and are list-partitioned by `corpus_id`, so their keys include it;
+until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
 
 **Identifiers.** `chunk_id` and `section_id` come from sequences; the unique natural keys make their creation
 idempotent ([10 §2](../infrastructure/10-contracts-and-data-models.md#2-core-identifiers)).
@@ -186,7 +199,7 @@ writes, `reader` for reads.
 | `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
 | `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
 | `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
-| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the `failed` version returns to `registered` and its dead job is retried (`pipeline.retry_job`, same job and key) |
+| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
@@ -200,15 +213,43 @@ SHA-256 of the source bytes), because the API does not read the source synchrono
 at registration. The fetch step verifies it; a mismatch fails the version as not retryable.
 
 Errors: `invalid_request`, `payload_too_large`, `unsupported_media_type`, `not_found`, `conflict` (retry of a document
-that is not `failed`; idempotency key reused with another body).
+whose current version has no dead or cancelled job to retry; idempotency key reused with another body).
+
+[Proposed] Settled with the first implementation (IM-27):
+
+- ING-2 decides a new `external_id` and ING-3 a known one: the next version of a known document is processed even when
+  its content is that of another document. A duplicate points at the first document of the corpus, by registration
+  time, whose current version has the content and is `registered`, `processing` or `ready`; it gets no job. The answer
+  is `202` with state `duplicate`. A duplicate's content again changes nothing while such a document exists, and
+  is its next version, processed, once none does.
+- A registration's title, media type, metadata and submission replace the document's when it creates a version; the
+  same content again changes nothing (`200`).
+- A corpus without a bound `chunking` and `embedding` profile refuses registration with `conflict`. A `submission_id`
+  of another corpus, or of none, is `invalid_request`.
+- `metadata` is a JSON object of at most 16 KiB, as PostgreSQL's `jsonb` accepts it. The media type is the
+  `media_type` field, or else the file part's content type, without its parameters. A field with a NUL character, or
+  an empty title, is `invalid_request`; so is a submission whose label holds one or whose `declared_documents` is
+  above 2,147,483,647. A body longer than `IG_INGESTION_MAX_UPLOAD_BYTES` and 64 KiB for the other fields, or one
+  without a length, is `payload_too_large` before it is read.
+- An upload is written to the blob store as `<content_hash>` in the transaction that registers its version, through
+  a temporary file and a rename. A registration that fails after the write leaves an unreferenced file under its
+  content hash, which a later upload of that content overwrites. Until an object store is needed the blob store is a
+  directory, `IG_BLOB_STORE_URL` a `file://` URL.
+- A retry needs the current version `registered`, `processing` or `failed` and its job `dead` or `cancelled`: an
+  operator may cancel a document's job (09 §3.2), whose key then refuses a new one. A job that is neither, or is
+  claimed while the retry runs, is `conflict`. A retry locks the document first and answers for the current version
+  it finds then.
+- `batches:seal` takes an `Idempotency-Key` like every `POST` that starts work (10 §9): the seal runs in the request's
+  transaction, which records the key, and cuts at `seal.max_chunks` like every seal (section 7.3), so one call seals
+  one batch. Its sealed event carries the request's correlation id as `correlation_id` and `causation_id`.
 
 ### 6.2 Consumed APIs
 
 | API | Use | Failure handling |
 |---|---|---|
-| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; `profile_mismatch` when the reported model differs: fail without retry |
-| `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes | not ready until it succeeds |
-| blob store | read source files; write uploads | retryable |
+| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches of at most `IG_INGESTION_EMBED_REQUEST_TEXTS` texts and the route's `max_batch` | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; any other error, and vectors of another dimension (`profile_mismatch`): fail without retry |
+| `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes. [Proposed] The route's `model` is compared, not an embeddings response's, which names the provider's model and may be more precise | not ready until it succeeds; a job whose route differs fails at `embed` with `profile_mismatch`, not retryable |
+| blob store | read source files; write uploads | retryable; a source missing from it is `not_found`, not retryable |
 
 ### 6.3 Jobs and events
 
@@ -228,8 +269,8 @@ exposes `position`), and two functions:
 
 | Function | Semantics |
 |---|---|
-| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
-| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. |
+| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
+| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). |
 
 ### 6.5 Corpus loader (tool)
 
@@ -252,9 +293,15 @@ stateDiagram-v2
     registered --> duplicate: content hash already current in corpus
     registered --> processing: job claimed
     processing --> ready: all chunks stored and embedded
-    processing --> failed: error not retryable, or last attempt
+    processing --> failed: job dead (error not retryable, or last attempt)
+    registered --> failed: job dead before its first step
     failed --> registered: retry
+    failed --> processing: an operator retries the job (09 §3.2)
+    processing --> registered: retry (job dead or cancelled)
     ready --> superseded: a newer version became ready
+    registered --> superseded: a later version is current when its job finds it
+    processing --> superseded: a later version is current when its job finds it
+    failed --> superseded: a later version is current when its job finds it
     ready --> deleted: DELETE
     registered --> deleted: DELETE (job cancelled)
     processing --> deleted: DELETE (job cancelled)
@@ -270,18 +317,29 @@ While `processing`, the `stage` column moves through `fetch` → `parse` → `ch
 
 | Step | Precondition | Action | Postcondition | Idempotency |
 |---|---|---|---|---|
-| fetch | version `registered` or `processing` | read the source; verify `content_hash` | bytes available | read-only |
-| parse | bytes available | parse to normalised blocks; extract title and metadata | normalised text stored (blob store) | overwrite by key (`document_id`, `document_version`) |
+| fetch | version `registered`, `processing` or `failed`, and current | read the source; verify `content_hash` | bytes available | read-only |
+| parse | bytes available | parse to normalised blocks; extract title and metadata | normalised text, kept as the section's text by the chunk step | none: recomputed from the bytes |
 | chunk | normalised text | apply the chunking profile; insert sections and chunks | all chunks of the version exist | natural keys; `ON CONFLICT DO NOTHING` |
-| embed | chunks exist | for chunks without a vector under the profile: call the gateway in batches; insert vectors | every chunk has a vector | key (`chunk_id`, `embedding_profile`) |
+| embed | chunks exist; the gateway's route reports the embedding profile (ING-9) | for chunks without a vector under the profile: call the gateway in batches; insert vectors | every chunk has a vector | key (`chunk_id`, `embedding_profile`) |
 | finish | every chunk has a vector | set `ready`; supersede the previous version; complete the job with `ingestion.document.ready.v1` | version `ready` | state check |
 
 A version with zero chunks (an empty document) becomes `ready` with `chunk_count = 0`.
 
-**Failure.** On an error that is not retryable, or on the job's last attempt, the worker sets the version `failed`
-(with `stage` and `error`) and appends `ingestion.document.failed.v1` in one transaction, then calls `fail_job`. A
-version whose job died by lease loss stays `processing`: a worker timer sets `failed`, with the same event, every
-version still `processing` whose job is `dead` in `pipeline_api.jobs_v1`.
+Each step sets the version `processing` at its `stage` before it runs. Every step but finish commits its own
+writes; finish writes in the transaction that completes the job, which refuses a stale lease (09 §3.1). A transaction
+that writes a document or a version locks the document's row first, as the API's retry does. [Proposed] A version that
+is not, or no longer, its document's current version is set `superseded` unprocessed wherever its job finds it (when
+the job starts, before a step, at finish), and the job completes without an event: the version can never be current
+again. The worker embeds only under a profile with `centring = none` and full-precision `storage`; any other is
+`profile_mismatch`, not retryable. Plain text and Markdown are parsed alike, as UTF-8 text without a byte-order mark,
+line breaks as `\n`, until ING-4's blocks arrive with Stage 5; text with a NUL character is `content_rejected`.
+
+**Failure.** [Proposed] The worker never sets `failed` itself: it fails the job (`fail_job` retries it or lets it die),
+and a sweep run by the worker after each attempt to claim a job sets `failed`, with the version's `stage` (`fetch` if
+none) and the job's `error`, every version still `registered` or `processing` whose job is `dead` in
+`pipeline_api.jobs_v1`, and appends `ingestion.document.failed.v1`, in one transaction a version. A dead job is the
+one sign of a final failure, whatever the cause (not retryable, last attempt, lease lost), so an attempt that an
+operator cancelled cannot fail a version that a retry has queued again (IM-28).
 
 **Earlier content again.** Content equal to the current version is a no-op (`200`). Content equal to an older,
 superseded version gets a new version number; chunk texts and mentions are reused by `text_hash`.
@@ -289,7 +347,11 @@ superseded version gets a new version number; chunk texts and mentions are reuse
 ### 7.3 Sealing
 
 Sealing is evaluated by the worker after any version reaches `ready`, `superseded` or `deleted`, and on a timer. It
-runs under a per-corpus transaction lock.
+runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
+of the corpus with a `ready` version not sealed yet, as every transaction that writes a version locks its document
+first (section 7.2), and it adds versions of those documents only: a finish that supersedes one of them commits
+before the seal reads it, or waits for the seal (IM-29). [Proposed] Until the predicate below is settled, the worker does not evaluate
+it: an operator (`batches:seal`) or the corpus loader (section 6.5) seals (IM-28).
 
 A batch is sealed when at least one change is pending and one of these holds: the pending added chunks reach
 `seal.max_chunks`; the oldest pending change is older than `seal.max_open_age`; a submission has no document left in
@@ -299,11 +361,14 @@ The sealing transaction:
 
 1. takes the next `batch_seq`;
 2. adds the chunks of versions that became `ready` since the previous seal, in `position` order, cutting at
-   `seal.max_chunks` on a document boundary;
-3. adds as `retire` the current chunks of versions that became `superseded` or `deleted`. A supersession is sealed
-   whole: the additions of the new version and the retirements of the old one are in the same batch;
+   `seal.max_chunks` on a document boundary; a version above the cap is sealed alone. A version of a `deleted`
+   document is never added, nor one older than a sealed version of its document: its chunks stay unsealed and are
+   never current;
+3. adds as `retire` the current chunks of versions that became `superseded`, and of every version of a `deleted`
+   document. A supersession is sealed whole: the additions of the new version and the retirements of the old one
+   are in the same batch;
 4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
-5. publishes `ingestion.batch.sealed.v1`.
+5. publishes `ingestion.batch.sealed.v1`, whose `documents` counts the versions the batch adds (IM-23).
 
 `seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
 latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range
@@ -329,6 +394,30 @@ until retention removes them.
 | Chunk already represented in the graph | `batch_seq` at or below the newest epoch's `through_batch_seq`, and `retired_batch_seq IS NULL` |
 | Failed or incomplete attempt | version `failed` (with `stage` and `error`); or `pipeline_api.batch_progress_v1` shows a stage of the chunk's batch as `failed` or `dead`; item-level failures are in the owning service's failure table |
 
+### 7.6 Journal import
+
+`python -m ig_ingestion.journal` imports the reference corpus (ING-13) from the text-free fixture: its vectors, its
+document and batch boundaries, and the checksums of the journal it was captured from. Alone, the fixture gives each
+chunk a placeholder text and each document an opaque name; where `IG_REFERENCE_JOURNAL` names the journal's
+directory, whose files must match the checksums, the journal's texts and titles. The journal has no source files, so
+an imported version's content is its one section: its chunk texts joined by a blank line, which the chunks locate
+themselves in. `content_hash` and `byte_size` are those of that text's UTF-8 bytes, so every stored hash is the hash
+of what is stored (10 §2); `token_count` and `lang` are null.
+
+The import writes the store directly: it is not a registration, so ING-1 to ING-3 do not apply and no job runs. A
+version is registered `ready` under the service's parity profiles (`profiles.json`: `recursive_char` 1,024 / 128
+with the splitter's default separators, and the journal's 384-dimension model on route `embedding_parity` with
+`centring = running_mean`), which the corpus must bind. `running_mean` describes the imported vectors only, which
+the prototype centred; the ingestion worker refuses to embed under it. A corpus holding another document is refused,
+so the journal's text goes into a corpus of its own, never over the placeholders.
+
+Each recorded batch is one transaction that takes the corpus's seal lock first. It checks the corpus (the bound
+profiles, no other document, its sealed batches the journal's first ones, chunk count for chunk count), registers the
+batch's documents, seals them with no cap, and checks the corpus again. A stopped run therefore leaves nothing pending
+for another seal to cut, a batch other than the journal's is never committed, and two runs on one corpus take its
+batches in turn. A run skips the batches already sealed, so a second run changes nothing and a stopped one is
+completed (IM-25).
+
 ---
 
 ## 8. Integration requirements
@@ -337,7 +426,7 @@ until retention removes them.
 |---|---|---|
 | `coordinator` | enqueues `process_document`; claims and completes jobs; publishes events | database unavailable: the API returns `dependency_unavailable`; nothing is half-registered because registration and enqueue are one transaction |
 | `llm-gateway` | embeddings | down or rate-limited: jobs retry with back-off; documents stay `processing`; other documents are unaffected |
-| blob store | source files | unavailable: fetch fails retryably |
+| blob store | source files | unavailable: fetch fails retryably; a source missing: fetch fails, not retryably |
 | `entity`, `graph` | they read sealed batches | none at run time; ingestion does not know its consumers |
 
 Sequence: registration to sealed batch is steps 1–7 of the diagram in
@@ -351,7 +440,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 |---|---|
 | Runtime | stateless containers; `ingestion-api` behind the proxy; `ingestion-worker` scaled by CPU |
 | External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
-| Configuration | `IG_INGESTION_MAX_UPLOAD_BYTES`, `IG_INGESTION_ALLOWED_MEDIA_TYPES`, `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request), `IG_INGESTION_EMBED_DEADLINE_SECONDS`, `IG_INGESTION_SEAL_MAX_CHUNKS`, `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL` |
+| Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
 | Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway |
 
@@ -386,7 +475,7 @@ Acceptance criteria:
 | Topic | Note |
 |---|---|
 | Reusable | the splitter configuration of `corpus/wikipedia.py`, `chunk`; the retry-with-back-off fetch of `fetch`; the in-process embedder of `v2_orchestrator/ingest.py`, `embed_chunks_raw`, as a local adapter of the embedding port for development and for the parity path |
-| Not carried over | the running-mean centring; the JSONL journal and the memory-mapped matrix; position-as-identifier; the per-article secondary label |
+| Not carried over | the running-mean centring, except as a description of the imported vectors; the JSONL journal and the memory-mapped matrix, except as the journal import's input; position-as-identifier; the per-article secondary label |
 | New | the document registry and state machine; parsers; the adaptive chunker (the proposal's `chunker.py`); language detection; sealing; the two search functions; the journal import tool |
 | Refactoring of the prototype | none: it is read as a fixture |
 | Risk | parser quality on scanned or complex files dominates extraction quality and is unmeasured |

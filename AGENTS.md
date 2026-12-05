@@ -1,0 +1,49 @@
+# AGENTS.md
+
+InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cluster. The specification is in
+`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/m1-latent-parity.md`.
+
+## Rule 0: the gate
+
+Once per checkout: `uv sync --all-packages`. Before every commit that changes code: `uv run python scripts/check.py`
+(stages lint, types, tests, contracts; name stages to run fewer, e.g. `check.py lint types`). A docs-only change runs
+`check.py contracts`. CI runs the same script and also builds the images and starts the Compose project.
+
+Run pytest in one process (no parallel workers). The database tests run when `IG_TEST_DATABASE_URL` names an
+administrator of a server you can spare, such as the Compose project's; they create and drop their own database and
+leave the service roles on the server. Without it they are skipped; CI sets it. Where `IG_REFERENCE_JOURNAL` names a
+local copy of the reference journal, the journal import's test on the full journal runs and the import tool takes
+the journal's text; CI has none.
+
+## Layout
+
+| Path | Holds |
+|---|---|
+| `libs/ig_common` | code shared by services, added when its first caller needs it |
+| `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
+| `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch, `ig_ingestion.api` is the ingestion API, `ig_ingestion.worker` processes documents (`ig_ingestion.splitter` is the prototype's splitter, ported); `python -m ig_ingestion` serves the API and runs the worker (`IG_BLOB_STORE_URL`: the upload directory; `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN`: the gateway); `python -m ig_ingestion.journal` imports the reference corpus from the fixture (with `IG_REFERENCE_JOURNAL`, the local journal's text); `profiles.json` is its parity profile set |
+| `services/llm_gateway` | the LLM gateway; `python -m ig_llm_gateway` serves embeddings behind route keys (`IG_GATEWAY_CONFIG`: the routes file); `python -m ig_llm_gateway.stub` is the deterministic embedding model server of `dev` and `ci` |
+| `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
+| `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
+| `scripts` | the gate |
+| `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator, the ingestion API (its uploads on a volume), the LLM gateway (`gateway.json`, its routes file) and the embedding stub |
+| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
+| `docs/ssd` | specifications, decision records, contracts |
+| `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
+
+## Rules
+
+- English for code, comments, documentation, commits and pull requests; Ukrainian for issue text.
+- One issue, one branch (`m1/<id>-<slug>`), one PR into `develop`. The owner merges.
+- Names of jobs, events, read contracts and identifiers are defined only in
+  `docs/ssd/infrastructure/10-contracts-and-data-models.md`. A deviation from a specification found while coding is
+  fixed in that specification in the same PR and recorded in `docs/ssd/traceability-matrix.md`.
+- A schema change is a new file `deploy/postgres/migrations/NNNN_<service>_<slug>.sql`, run as `<service>_migrator`;
+  an applied file is never edited.
+- Deployment configuration is `IG_*` environment variables, validated at start-up (`ig_common.settings`). Logs are
+  JSON lines (`ig_common.logs`). Never commit secrets or `.env` files.
+- Wording is data-agnostic: no example-topic words in code, tests, documents or PR text; test data is synthetic.
+- No machine paths, folders outside the repository or environment names in the repository. Local inputs (the
+  prototype, the reference journal) are reached through environment variables.
+- No module grows past 1,000 lines. The growth engine stays its own module and its arithmetic does not change: a change
+  to `services/graph`, `tools/parity`, the fixture or `uv.lock` runs the parity workflow, which must stay green.

@@ -1,0 +1,14 @@
+[project]
+name = "ig-common"
+version = "0.1.0"
+description = "Code shared by the InsightGraph services"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi>=0.165.1",
+    "psycopg[binary]>=3.3.9",
+    "psycopg-pool>=3.3.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

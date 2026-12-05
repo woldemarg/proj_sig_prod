@@ -1,0 +1,19 @@
+[project]
+name = "ig-ingestion"
+version = "0.1.0"
+description = "The ingestion service: documents, chunks, vectors and the sealing of batches"
+requires-python = "==3.12.*"
+dependencies = [
+    "httpx>=0.29.0",
+    "ig-common",
+    "numpy==2.4.6",
+    "python-multipart>=0.0.34",
+    "uvicorn>=0.55.0",
+]
+
+[tool.uv.sources]
+ig-common = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

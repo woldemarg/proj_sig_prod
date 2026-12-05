@@ -1,0 +1,340 @@
+"""The worker loop on a real PostgreSQL (09 §4, §7.2; 10 §6.1): claim, heartbeat, handler, completion or failure.
+
+Workers act as `graph` and write the table `graph.probe`. Every job they claim and every event they emit goes through
+the contract validator, as outside production.
+"""
+
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from typing import Any
+
+import psycopg
+import pytest
+from contracts import validate
+from ig_common.worker import Event, JobFailed, Task, Worker
+from ig_coordinator.rules import GROWN
+from pgtest import connect, needs_database, role_url
+from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events
+
+pytestmark = needs_database
+
+
+class Crash(BaseException):
+    """The process dies here: nothing of the worker runs after it, not even its error handling."""
+
+
+def grown(task: Task) -> list[Event]:
+    seq = task.job["input"]["batch_seq"]
+    payload = {"batch_seq": seq, "cause": "batch", "growth_run": 1, "concepts_total": seq, "concepts_minted": 1}
+    payload |= {"concepts_merged": 0, "related_edges": 0, "growth_profile": PROFILE}
+    return [(GROWN, f"batch:{seq}", payload)]
+
+
+@pytest.fixture
+def probe(url: str) -> Iterator[str]:
+    """`url`, with a table `graph.probe` for the handlers' output."""
+    with connect(url, "graph_migrator") as conn:
+        conn.execute("CREATE TABLE graph.probe (key text PRIMARY KEY, attempt integer NOT NULL)")
+    yield url
+
+
+def worker(url: str, handler: Callable[[Task], None], **options: Any) -> Worker:
+    graph = role_url(url, "graph")
+    return Worker(graph, "graph", {GROW: handler}, validate=validate, **options)
+
+
+def output(url: str) -> list[tuple[str, int]]:
+    with connect(url) as conn:
+        return conn.execute("SELECT key, attempt FROM graph.probe ORDER BY key").fetchall()
+
+
+def state(url: str, job_id: str) -> tuple[str, str | None]:
+    with connect(url) as conn:
+        return conn.execute("SELECT status, error->>'code' FROM pipeline.jobs WHERE job_id = %s", (job_id,)).fetchone()
+
+
+def reclaim(admin: psycopg.Connection, job_id: str) -> None:
+    """The lease runs out and the scheduler reclaims the job."""
+    admin.execute("UPDATE pipeline.jobs SET lease_expires_at = now() - interval '1 s' WHERE job_id = %s", (job_id,))
+    assert admin.execute("SELECT pipeline.reclaim_expired_leases()").fetchone() == (1,)
+
+
+def cancel(admin: psycopg.Connection, job_id: str) -> None:
+    """What an operator's cancel does to the row (09 §4); its endpoint arrives with the operations API."""
+    admin.execute("UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now() WHERE job_id = %s", (job_id,))
+
+
+def test_a_worker_stopped_after_its_data_commit_leaves_one_output_and_one_event_after_the_retry(probe: str) -> None:
+    def handler(task: Task) -> None:
+        with task.conn.transaction():  # the output commits on its own, before the completion
+            task.check()
+            row = (task.job["scope"]["id"], task.job["attempt"])
+            task.conn.execute("INSERT INTO graph.probe VALUES (%s, %s) ON CONFLICT (key) DO NOTHING", row)
+        if task.job["attempt"] == 1:
+            raise Crash
+        with task.finish(grown(task)):
+            pass
+
+    with connect(probe, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(probe, handler) as first, pytest.raises(Crash):
+        first.run_once()
+    assert state(probe, job_id) == ("running", None)
+    with connect(probe) as admin:
+        reclaim(admin, job_id)
+        admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (job_id,))
+    with worker(probe, handler) as second:
+        assert second.run_once()
+    assert output(probe) == [("1", 1)]  # the retry found the first attempt's output and kept it
+    assert state(probe, job_id)[0] == "succeeded"
+    (completion,) = logged_events(probe)
+    assert completion["event_id"] == str(uuid.uuid5(uuid.UUID(job_id), f"{GROWN}|0"))
+
+
+@pytest.mark.parametrize(("lose", "after"), [(reclaim, "queued"), (cancel, "cancelled")])
+def test_a_lost_or_cancelled_lease_stops_the_handler_before_it_writes(
+    probe: str, lose: Callable[[psycopg.Connection, str], None], after: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    noticed: list[bool] = []
+    writes: list[str] = []
+
+    def handler(task: Task) -> None:
+        with connect(probe) as admin:
+            lose(admin, task.job["job_id"])
+        noticed.append(task.lost.wait(2))  # the heartbeat runs every third of the 3 s lease
+        with task.finish(grown(task)) as conn:
+            writes.append("probe")
+            conn.execute("INSERT INTO graph.probe VALUES ('1', 1)")
+
+    with connect(probe, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(probe, handler, lease_seconds=3) as only:
+        assert only.run_once()
+    assert noticed == [True] and writes == []
+    assert output(probe) == [] and logged_events(probe) == []
+    assert state(probe, job_id)[0] == after
+    assert worker_log(caplog) == ["lease lost; the job's uncommitted work is dropped"]
+
+
+def test_a_failure_after_the_lease_is_lost_changes_nothing(url: str) -> None:
+    def handler(task: Task) -> None:
+        with connect(url) as admin:
+            cancel(admin, task.job["job_id"])
+        raise ValueError("after the cancel")
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler) as only:
+        assert only.run_once()
+    assert state(url, job_id) == ("cancelled", None)
+
+
+def lease_expiry(url: str, job_id: str) -> datetime:
+    with connect(url) as conn:
+        return conn.execute("SELECT lease_expires_at FROM pipeline.jobs WHERE job_id = %s", (job_id,)).fetchone()[0]
+
+
+def test_a_dropped_heartbeat_connection_is_logged_and_reopened(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    extended: list[bool] = []
+
+    def handler(task: Task) -> None:
+        with connect(url) as admin:
+            admin.execute("SELECT pg_terminate_backend(%s)", (only.beat.info.backend_pid,))
+        time.sleep(2.5)  # the beat at 1 s fails, the beat at 2 s reconnects (a third of the 3 s lease)
+        extended.append(lease_expiry(url, task.job["job_id"]) > datetime.fromisoformat(task.job["lease_expires_at"]))
+        with task.finish(grown(task)):
+            pass
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler, lease_seconds=3) as only:
+        assert only.run_once()
+    assert extended == [True]
+    assert state(url, job_id)[0] == "succeeded"
+    assert worker_log(caplog) == ["heartbeat failed"]
+
+
+def test_an_error_of_the_handler_s_own_sql_is_its_failure_not_a_lost_lease(url: str) -> None:
+    def handler(task: Task) -> None:
+        task.conn.execute("SELECT lastval()")  # object_not_in_prerequisite_state, as a stale owner gets
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler) as only:
+        assert only.run_once()
+    assert state(url, job_id) == ("queued", "internal_error")
+
+
+def worker_log(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.message for r in caplog.records if r.name == "ig_common.worker"]
+
+
+def test_a_stale_worker_s_output_rolls_back_with_its_refused_completion(
+    probe: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    def handler(task: Task) -> None:
+        with connect(probe) as admin:  # reclaimed and taken by another worker before this one's next heartbeat
+            reclaim(admin, task.job["job_id"])
+            admin.execute("UPDATE pipeline.jobs SET available_at = now()")
+            assert admin.execute("SELECT pipeline.claim_job(%s, 'other', 60)", ([GROW],)).fetchone() != (None,)
+        assert not task.lost.is_set()
+        with task.finish(grown(task)) as conn:
+            conn.execute("INSERT INTO graph.probe VALUES ('1', 1)")
+
+    with connect(probe, "coordinator") as coordinator:
+        enqueue(coordinator, job(1))
+    with worker(probe, handler) as stale:
+        assert stale.run_once()
+    assert output(probe) == [] and logged_events(probe) == []
+    with connect(probe) as admin:
+        assert admin.execute("SELECT status, lease_owner FROM pipeline.jobs").fetchone() == ("running", "other")
+    assert worker_log(caplog) == ["lease lost; the job's uncommitted work is dropped"]
+
+
+def test_the_heartbeat_keeps_a_job_that_outlives_its_lease(url: str) -> None:
+    reclaimed: list[int] = []
+    extended: list[bool] = []
+
+    def handler(task: Task) -> None:
+        time.sleep(1.4)  # past the first beat, at a third of the 3 s lease
+        extended.append(lease_expiry(url, task.job["job_id"]) > datetime.fromisoformat(task.job["lease_expires_at"]))
+        time.sleep(2.6)  # longer than the lease in all
+        with connect(url) as admin:
+            reclaimed.append(admin.execute("SELECT pipeline.reclaim_expired_leases()").fetchone()[0])
+        with task.finish(grown(task)):
+            pass
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler, lease_seconds=3) as only:
+        assert only.run_once()
+    assert extended == [True] and reclaimed == [0]
+    assert state(url, job_id)[0] == "succeeded"
+
+
+@pytest.mark.parametrize(
+    ("failure", "status", "code"),
+    [
+        (JobFailed("upstream_timeout", "no answer in time", retryable=True), "queued", "upstream_timeout"),
+        (JobFailed("profile_mismatch", "the profile changed " * 150, retryable=False), "dead", "profile_mismatch"),
+        (ValueError("unexpected"), "queued", "internal_error"),
+    ],
+)
+def test_a_handler_failure_is_recorded_and_retried_only_when_a_retry_can_succeed(
+    url: str, failure: Exception, status: str, code: str
+) -> None:
+    def handler(task: Task) -> None:
+        raise failure
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler) as only:
+        assert only.run_once()
+    assert state(url, job_id) == (status, code)
+    logged_events(url)  # a dead job's event, with its error, validates: a message is at most 2,000 characters
+
+
+def test_a_refused_event_or_an_unfinished_handler_is_retried_and_a_refused_job_fails_for_good(url: str) -> None:
+    def refused(task: Task) -> None:
+        with task.finish([(GROWN, "batch:1", {"batch_seq": 1})]):  # an incomplete payload
+            pass
+
+    def unfinished(task: Task) -> None:
+        pass
+
+    with connect(url, "coordinator") as coordinator:
+        bad_input = job(3, key=None) | {"input": {}}
+        jobs = enqueue(coordinator, job(1, key=None), job(2, key=None), bad_input)
+    for handler in (refused, unfinished, refused):
+        with worker(url, handler) as only:
+            assert only.run_once()
+    assert [state(url, job_id) for job_id in jobs] == [
+        ("queued", "internal_error"),  # retryable, as every internal_error (10 §7)
+        ("queued", "internal_error"),
+        ("dead", "invalid_request"),
+    ]
+    assert [e["event_type"] for e in logged_events(url)] == ["pipeline.job.dead.v1"]
+
+
+def test_completion_events_carry_ids_derived_from_the_job_and_its_correlation(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    def handler(task: Task) -> None:
+        (completion,) = grown(task)
+        with task.finish([completion, (GROWN, completion[1], completion[2] | {"growth_run": 2})]):
+            pass
+
+    trace = "00-" + "1" * 32 + "-" + "2" * 16 + "-01"
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1) | {"traceparent": trace})
+    with worker(url, handler) as only:
+        assert only.run_once()
+        assert not only.run_once()  # nothing left to claim
+    first, second = logged_events(url)
+    assert [first["event_id"], second["event_id"]] == [
+        str(uuid.uuid5(uuid.UUID(job_id), f"{GROWN}|{ordinal}")) for ordinal in (0, 1)
+    ]
+    assert (first["producer"], first["causation_id"], first["correlation_id"]) == ("graph", job_id, CORRELATION)
+    with connect(url) as admin:
+        result = first["payload"]  # the job's result is the payload of its completion event, the first one
+        assert admin.execute("SELECT status, result FROM pipeline.jobs").fetchone() == ("succeeded", result)
+        assert result["growth_run"] == 1
+        assert admin.execute("SELECT DISTINCT traceparent FROM pipeline.events").fetchall() == [(trace,)]
+    assert worker_log(caplog) == []
+
+
+def test_run_reopens_a_connection_the_database_dropped(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    done: list[str] = []
+    stop = threading.Event()
+
+    def handler(task: Task) -> None:
+        with task.finish(grown(task)):
+            pass
+        done.append(task.job["job_id"])
+        stop.set()
+
+    guard = threading.Timer(30, stop.set)  # a broken loop ends the test instead of hanging it
+    guard.start()
+    with worker(url, handler) as only, connect(url) as admin, connect(url, "coordinator") as coordinator:
+        admin.execute("SELECT pg_terminate_backend(%s)", (only.conn.info.backend_pid,))
+        jobs = enqueue(coordinator, job(1))
+        only.run(stop, poll_seconds=0.01)
+    guard.cancel()
+    assert done == list(jobs)
+    assert worker_log(caplog) == ["the database is out of reach"]
+
+
+def test_run_waits_for_jobs_until_stopped_and_each_worker_has_its_own_id(url: str) -> None:
+    done: list[str] = []
+    jobs: list[str] = []
+    calls: list[tuple[bool, int]] = []  # each call of `after`: on the worker's connection, after how many jobs
+    stop = threading.Event()
+
+    def handler(task: Task) -> None:
+        with task.finish(grown(task)):
+            pass
+        done.append(task.job["job_id"])
+
+    def after(conn: object) -> None:  # stops at the first poll that finds no job after both
+        calls.append((conn is one.conn, len(done)))
+        if calls[-2:] == [(True, 2), (True, 2)]:
+            stop.set()
+
+    def arrive() -> None:
+        with connect(url, "coordinator") as coordinator:
+            jobs.extend(enqueue(coordinator, job(1), job(2)))
+
+    late = threading.Timer(0.2, arrive)  # the loop polls an empty queue first
+    guard = threading.Timer(30, stop.set)  # a broken loop ends the test instead of hanging it
+    late.start()
+    guard.start()
+    with worker(url, handler) as one, worker(url, handler) as other:
+        assert one.worker_id != other.worker_id
+        one.run(stop, poll_seconds=0.01, after=after)
+    late.join()
+    guard.cancel()
+    assert done == jobs and len(jobs) == 2
+    assert (True, 1) in calls and calls[-2:] == [(True, 2), (True, 2)]  # after each job and each poll that finds none

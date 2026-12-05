@@ -1,0 +1,236 @@
+"""The database foundation on a real PostgreSQL (11 §5.1, §6, §10; 01 §15 invariants 1 and 7).
+
+`IG_TEST_DATABASE_URL` names an administrator on a disposable server. The module creates a database, migrates it and
+drops it at the end; the roles it creates belong to the server and stay. Each role is checked by switching to it with
+`SET ROLE`, so every check is the server's own privilege check for that role.
+"""
+
+import re
+from collections.abc import Iterator
+from pathlib import Path
+
+import psycopg
+import pytest
+from ig_common.migrate import apply
+from pgtest import MIGRATIONS, connect, database, needs_database
+from psycopg import errors, sql
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOGUE = ROOT / "docs" / "ssd" / "infrastructure" / "10-contracts-and-data-models.md"
+USER_SCHEMAS = "SELECT nspname FROM pg_namespace WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'"
+
+pytestmark = needs_database
+
+
+def catalogue() -> list[tuple[str, str, list[str], set[str]]]:
+    """The rows of 10 §8: contract, owner, columns, consumers (the cell's prose resolved to services)."""
+    section = CATALOGUE.read_text(encoding="utf-8").split("\n## 8. Read contracts\n")[1].split("\n## ")[0]
+    rows = [
+        [cell.strip() for cell in line.strip("| ").split(" | ")] for line in section.splitlines() if line[:3] == "| `"
+    ]
+    services = {row[1].strip("`") for row in rows} | {name for row in rows for name in re.findall(r"`(\w+)`", row[3])}
+    phrases = {
+        "all": services,
+        "all workers": services - {"coordinator"},  # the phrases as 10 §8 rule 6 defines them
+        "all downstream": {"analytics", "description", "navigation"},
+    }
+    result = []
+    for contract, owner, columns, consumers in rows:
+        parts = [part.strip() for part in re.sub(r"\([^)]*\)", "", consumers).split(",")]
+        result.append(
+            (
+                contract.strip("`"),
+                owner.strip("`"),
+                re.findall(r"`(\w+)`", re.sub(r"\([^)]*\)", "", columns)),
+                set().union(*({part.strip("`")} if part[0] == "`" else phrases[part] for part in parts)),
+            )
+        )
+    return result
+
+
+ROWS = catalogue()
+SERVICES = sorted({owner for _, owner, _, _ in ROWS}.union(*(consumers for *_, consumers in ROWS)))
+API = {service: f"{service}_api" for service in SERVICES} | {owner: c.split(".")[0] for c, owner, _, _ in ROWS}
+OWN = {service: {api.removesuffix("_api"), api} for service, api in API.items()}
+READERS = {api: {service} for service, api in API.items()}  # api schema -> its owner and its contracts' consumers
+for contract, _, _, consumers in ROWS:
+    READERS[contract.split(".")[0]] |= consumers
+
+
+@pytest.fixture(scope="module")
+def db(db_url: str) -> Iterator[psycopg.Connection]:
+    with connect(db_url) as conn:
+        yield conn
+
+
+def allowed(conn: psycopg.Connection, role: str, statement: str) -> bool:
+    """Run `statement` as `role` and roll it back; False when the server refuses it for lack of a privilege."""
+    try:
+        with conn.transaction(force_rollback=True):
+            conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
+            conn.execute(statement.encode())
+    except errors.InsufficientPrivilege:
+        return False
+    return True
+
+
+def held(conn: psycopg.Connection, kind: str, role: str, target: str, privileges: str) -> bool:
+    """Whether `role` holds any of `privileges` on a schema or a table (`kind` is `schema` or `table`)."""
+    query = sql.SQL("SELECT {}(%s, %s, %s)").format(sql.Identifier(f"has_{kind}_privilege"))
+    row = conn.execute(query, (role, target, privileges)).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
+def snapshot(conn: psycopg.Connection) -> list[tuple[object, ...]]:
+    """Every schema, relation, column list, owner and privilege, the default privileges and the applied files."""
+    return conn.execute(
+        """
+        SELECT n.nspname, n.nspacl::text, c.relname, c.relkind::text, pg_get_userbyid(c.relowner), c.relacl::text,
+               (SELECT string_agg(a.attname || ' ' || format_type(a.atttypid, a.atttypmod), ', ' ORDER BY a.attnum)
+                FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
+        FROM pg_namespace n LEFT JOIN pg_class c ON c.relnamespace = n.oid
+        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+        UNION ALL
+        SELECT 'default', d.defaclnamespace::regnamespace::text, d.defaclobjtype::text, pg_get_userbyid(d.defaclrole),
+               d.defaclacl::text, NULL, NULL FROM pg_default_acl d
+        UNION ALL
+        SELECT 'ledger', version::text, name, sha256, NULL, NULL, NULL FROM public.schema_migrations
+        ORDER BY 1, 2, 3
+        """
+    ).fetchall()
+
+
+def test_every_migration_applies_to_an_empty_database_the_same_way_twice_and_a_rerun_changes_nothing(
+    db: psycopg.Connection,
+) -> None:
+    ledger = [name for (name,) in db.execute("SELECT name FROM public.schema_migrations ORDER BY version")]
+    assert ledger == sorted(path.name for path in MIGRATIONS.glob("*.sql"))
+    with database() as url, connect(url) as second:  # the roles exist on the server by now
+        assert apply(second, MIGRATIONS) == ledger
+        assert snapshot(second) == snapshot(db)
+    assert apply(db, MIGRATIONS) == []
+
+
+def test_a_failing_migration_leaves_neither_its_objects_nor_its_ledger_row(tmp_path: Path) -> None:
+    (tmp_path / "0001_admin_first.sql").write_text("CREATE TABLE public.first (x int);")
+    (tmp_path / "0002_admin_second.sql").write_text("CREATE TABLE public.second (x int); SELECT 1 / 0;")
+    with database() as url, connect(url) as conn:
+        with pytest.raises(errors.DivisionByZero):
+            apply(conn, tmp_path)
+        assert conn.execute("SELECT name FROM public.schema_migrations").fetchall() == [("0001_admin_first.sql",)]
+        assert conn.execute("SELECT to_regclass('public.second')").fetchone() == (None,)
+        (tmp_path / "0002_admin_second.sql").write_text("CREATE TABLE public.second (x int);")
+        assert apply(conn, tmp_path) == ["0002_admin_second.sql"]
+
+
+def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_writes_only_its_own(
+    db: psycopg.Connection,
+) -> None:
+    schemas = [name for (name,) in db.execute(USER_SCHEMAS)]
+    relations = db.execute(
+        "SELECT n.nspname, c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
+        f" WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname IN ({USER_SCHEMAS})"
+    ).fetchall()
+    assert ("ingestion_api", "batches_v1", "v") in relations
+    for service in SERVICES:
+        migrator = f"{service}_migrator"
+        for schema in schemas:
+            # `public` is open to every role by default and holds no table of a service; every service role calls
+            # the `pipeline` functions (09 §3) and holds no other right there. A migration role holds the rights of
+            # its runtime role, so its views can read the contracts the service consumes.
+            usage = schema in OWN[service] or service in READERS.get(schema, ()) or schema in ("public", "pipeline")
+            assert held(db, "schema", service, schema, "USAGE") == usage, (service, schema)
+            assert held(db, "schema", migrator, schema, "USAGE") == usage, (migrator, schema)
+            assert not held(db, "schema", service, schema, "CREATE"), (service, schema)
+            assert held(db, "schema", migrator, schema, "CREATE") == (schema in OWN[service]), (migrator, schema)
+        for schema, relation, kind in relations:
+            name = f'"{schema}"."{relation}"'
+            ledger = (schema, relation) == ("public", "schema_migrations")  # readiness reads it (09 §10)
+            reads = schema in OWN[service] or service in READERS.get(schema, ()) or ledger
+            assert allowed(db, service, f"SELECT FROM {name}") == reads, (service, name)
+            writes = schema in OWN[service] and not schema.endswith("_api") and kind in ("r", "p")
+            for privilege in ("INSERT", "UPDATE", "DELETE"):
+                assert held(db, "table", service, name, privilege) == writes, (service, name, privilege)
+            assert not held(db, "table", service, name, "TRUNCATE, REFERENCES, TRIGGER"), (service, name)
+
+
+def test_the_default_privileges_cover_every_table_and_view_a_migration_role_creates_later(
+    db: psycopg.Connection,
+) -> None:
+    granted = db.execute(
+        "SELECT pg_get_userbyid(d.defaclrole), d.defaclnamespace::regnamespace::text, d.defaclobjtype::text,"
+        " a.grantee::regrole::text, a.privilege_type FROM pg_default_acl d, aclexplode(d.defaclacl) a"
+    ).fetchall()
+    expected = set()
+    for service, api in API.items():
+        migrator, schema = f"{service}_migrator", api.removesuffix("_api")
+        expected |= {(migrator, schema, "r", service, p) for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+        expected |= {(migrator, schema, "S", service, "USAGE")}
+        expected |= {(migrator, api, "r", reader, "SELECT") for reader in READERS[api]}
+    assert sorted(granted) == sorted(expected)
+
+
+def test_a_runtime_role_cannot_change_its_schemas_and_its_migration_role_can(db: psycopg.Connection) -> None:
+    changes = [
+        "CREATE TABLE ingestion.probe (x int)",
+        "ALTER TABLE ingestion.batches ADD COLUMN probe int",
+        "CREATE OR REPLACE VIEW ingestion_api.batches_v1 AS SELECT * FROM ingestion.batches",
+        "ALTER VIEW ingestion_api.batches_v1 RENAME TO probe",
+    ]
+    for statement in changes:
+        assert not allowed(db, "ingestion", statement), statement
+        assert allowed(db, "ingestion_migrator", statement), statement
+    for role in ("ingestion", "ingestion_migrator"):
+        assert not allowed(db, role, "CREATE SCHEMA probe"), role
+        assert not allowed(db, role, "CREATE TABLE graph.probe (x int)"), role
+    consumer = "CREATE VIEW pipeline_api.probe AS SELECT batch_id FROM ingestion_api.batches_v1"
+    assert allowed(db, "coordinator_migrator", consumer)
+
+
+def test_a_sealed_batch_has_its_sealing_time_and_an_open_one_has_none(db: psycopg.Connection) -> None:
+    insert = "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
+    insert += " documents) VALUES ('c', 1, '{}', {}, 0, 0, 0)"
+    for state, sealed_at in (("sealed", "NULL"), ("open", "now()")):
+        with pytest.raises(errors.CheckViolation), db.transaction(force_rollback=True):
+            db.execute(insert.format(state, sealed_at).encode())
+
+
+def test_the_api_views_have_the_columns_of_the_catalogue(db: psycopg.Connection) -> None:
+    columns = {contract: names for contract, _, names, _ in ROWS}
+    views = db.execute(
+        "SELECT table_schema || '.' || table_name, array_agg(column_name::text ORDER BY ordinal_position)"
+        " FROM information_schema.columns WHERE table_schema ~ '_api$' GROUP BY 1"
+    ).fetchall()
+    assert views
+    for view, names in views:
+        assert names == columns[view], view
+
+
+def test_the_api_functions_take_the_arguments_and_return_the_columns_of_the_catalogue(db: psycopg.Connection) -> None:
+    contracts = {
+        contract.split("(")[0]: (contract.removesuffix(")").split("(")[1].split(", "), names)
+        for contract, _, names, _ in ROWS
+        if "(" in contract
+    }
+    functions = db.execute(
+        "SELECT n.nspname || '.' || p.proname, array_agg(a.name ORDER BY a.n) FILTER (WHERE a.mode = 'i'),"
+        " array_agg(a.name ORDER BY a.n) FILTER (WHERE a.mode = 't')"
+        " FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace,"
+        " unnest(p.proargnames, p.proargmodes) WITH ORDINALITY a(name, mode, n) WHERE n.nspname ~ '_api$' GROUP BY 1"
+    )
+    assert {function: (given, returned) for function, given, returned in functions} == contracts
+
+
+def test_the_tables_that_grow_with_a_corpus_are_partitioned_by_it_with_one_default_partition(
+    db: psycopg.Connection,
+) -> None:
+    partitioned = sorted(
+        db.execute(
+            "SELECT t.partrelid::regclass::text, t.partstrat, a.attname, array_agg(pg_get_expr(c.relpartbound, c.oid))"
+            " FROM pg_partitioned_table t JOIN pg_attribute a ON (a.attrelid, a.attnum) = (t.partrelid, t.partattrs[0])"
+            " JOIN pg_inherits i ON i.inhparent = t.partrelid JOIN pg_class c ON c.oid = i.inhrelid GROUP BY 1, 2, 3"
+        ).fetchall()
+    )
+    tables = ["ingestion.chunk_vectors", "ingestion.chunks"]
+    assert partitioned == [(table, "l", "corpus_id", ["DEFAULT"]) for table in tables]

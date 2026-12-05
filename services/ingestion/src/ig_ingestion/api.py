@@ -1,0 +1,492 @@
+"""The ingestion API (02 §6.1): documents and their versions, submissions and batches. The contract is
+`docs/ssd/contracts/ingestion.openapi.yaml`; a test compares it with the document generated here.
+
+Reads need `reader`, registrations and submissions `curator`, sealing `operator`. A `{corpus_id}` in a path may be an
+alias, resolved through `pipeline_api.corpora_v1`. The `POST` operations take an `Idempotency-Key`, recorded in
+`ingestion.idempotency_keys`. An upload is stored in the blob directory under its content hash, in the transaction
+that registers it; a refused upload stores nothing.
+"""
+
+import dataclasses
+import hashlib
+import os
+import re
+import tempfile
+import uuid
+from collections.abc import Callable, Collection
+from datetime import datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import psycopg
+from fastapi import APIRouter, Depends, FastAPI, File, Form, Query, Request, Response, UploadFile
+from ig_common import http
+from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
+from psycopg import sql
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+from pydantic import BaseModel, Field
+
+from ig_ingestion import sealing
+
+SCHEMA_VERSION = 14  # the last migration this release reads; `/ready` needs the database at it or beyond
+POOL_SIZE = 4
+POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
+FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
+METADATA_BYTES = 2**14
+IDEMPOTENCY = sql.Identifier("ingestion", "idempotency_keys")
+TRACEPARENT = re.compile(r"^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")  # an invalid one is dropped
+
+DocumentState = Literal["registered", "duplicate", "processing", "ready", "failed", "deleted"]
+VersionState = Literal["registered", "duplicate", "processing", "ready", "failed", "superseded", "deleted"]
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    blobs: Path
+    max_upload_bytes: int
+    media_types: frozenset[str]
+    seal_max_chunks: int
+
+
+class Registered(BaseModel):
+    document_id: uuid.UUID
+    document_version: int
+    state: VersionState
+
+
+class Version(BaseModel):
+    document_version: int
+    content_hash: str
+    byte_size: int | None
+    state: VersionState
+    stage: Literal["fetch", "parse", "chunk", "embed"] | None
+    error: dict[str, Any] | None
+    chunk_count: int
+    ready_at: datetime | None
+    sealed_batch_seq: int | None
+    retired_batch_seq: int | None
+
+
+class Document(BaseModel):
+    document_id: uuid.UUID
+    corpus_id: str
+    external_id: str
+    title: str
+    media_type: str | None
+    metadata: dict[str, Any]
+    current_version: int
+    state: DocumentState
+    duplicate_of: uuid.UUID | None
+    submission_id: uuid.UUID | None
+    registered_at: datetime
+
+
+class DocumentDetail(Document):
+    versions: list[Version]
+
+
+class DocumentList(BaseModel):
+    items: list[Document]
+    next_cursor: str | None
+
+
+class SubmissionRequest(BaseModel):
+    label: Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")]
+    declared_documents: Annotated[int, Field(ge=0, le=2**31 - 1)] | None = None
+
+
+class Submission(BaseModel):
+    submission_id: uuid.UUID
+
+
+class SubmissionProgress(BaseModel):
+    submission_id: uuid.UUID
+    corpus_id: str
+    label: str
+    declared_documents: int | None
+    created_at: datetime
+    documents: dict[str, int]
+
+
+class Sealed(BaseModel):
+    batch_id: uuid.UUID
+    batch_seq: int
+
+
+class Batch(BaseModel):
+    batch_id: uuid.UUID
+    batch_seq: int
+    state: Literal["open", "sealed"]
+    sealed_at: datetime | None
+    chunks_added: int
+    chunks_retired: int
+    documents: int
+
+
+class BatchList(BaseModel):
+    items: list[Batch]
+    next_cursor: str | None
+
+
+Reader = Annotated[str, Depends(http.role("reader"))]
+Curator = Annotated[str, Depends(http.role("curator"))]
+Operator = Annotated[str, Depends(http.role("operator"))]
+DOCUMENT = sql.SQL(", ").join(map(sql.Identifier, Document.model_fields))
+BATCH = sql.SQL(", ").join(map(sql.Identifier, Batch.model_fields))
+# A document of the corpus with its current version; the caller adds the last condition
+CURRENT = """
+SELECT d.document_id, d.current_version AS document_version, v.state, v.content_hash, v.chunking_profile
+FROM ingestion.documents d
+JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
+WHERE d.corpus_id = %s AND """
+# The first document of the corpus whose current version has this content and is, or will be, ready (ING-2)
+ORIGINAL = """
+SELECT d.document_id
+FROM ingestion.documents d
+JOIN ingestion.document_versions v ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
+WHERE d.corpus_id = %s AND v.content_hash = %s AND v.state IN ('registered', 'processing', 'ready')
+ORDER BY d.registered_at, d.document_id
+LIMIT 1"""
+# A new document at version 1, or the next version of a known one; a registration's fields replace the document's
+REGISTER = """
+WITH document AS (
+    INSERT INTO ingestion.documents AS d (corpus_id, external_id, title, media_type, metadata, current_version, state,
+                                          duplicate_of, submission_id)
+    VALUES (%(corpus)s, %(external_id)s, %(title)s, %(media_type)s, %(metadata)s::jsonb, 1, %(state)s, %(original)s,
+            %(submission_id)s)
+    ON CONFLICT (corpus_id, external_id) DO UPDATE
+    SET title = excluded.title, media_type = excluded.media_type, metadata = excluded.metadata,
+        current_version = d.current_version + 1, state = excluded.state, duplicate_of = excluded.duplicate_of,
+        submission_id = excluded.submission_id
+    RETURNING document_id, current_version
+)
+INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, byte_size, state,
+                                         chunking_profile, embedding_profile)
+SELECT document_id, current_version, %(content_hash)s, %(byte_size)s, %(state)s, %(chunking)s, %(embedding)s
+FROM document
+RETURNING document_id::text, document_version"""
+VERSIONS = """
+SELECT v.document_version, v.content_hash, v.byte_size, v.state, v.stage, v.error, count(c.chunk_id) AS chunk_count,
+       v.ready_at, v.sealed_batch_seq, v.retired_batch_seq
+FROM ingestion.document_versions v
+JOIN ingestion.documents d USING (document_id)
+LEFT JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version, c.chunking_profile)
+                              = (d.corpus_id, v.document_id, v.document_version, v.chunking_profile)
+WHERE v.document_id = %s
+GROUP BY v.document_id, v.document_version
+ORDER BY v.document_version"""
+PROGRESS = """
+SELECT s.submission_id, s.corpus_id, s.label, s.declared_documents, s.created_at,
+       coalesce((SELECT jsonb_object_agg(state, n) FROM (
+           SELECT state, count(*) AS n FROM ingestion.documents d WHERE d.submission_id = s.submission_id GROUP BY state
+       ) counts), '{}') AS documents
+FROM ingestion.submissions s
+WHERE s.corpus_id = %s AND s.submission_id = %s"""
+
+router = APIRouter(prefix="/v1/corpora/{corpus_id}")
+
+
+def _corpus(conn: Conn, name: str) -> str:
+    query = "SELECT corpus_id FROM pipeline_api.corpora_v1 WHERE corpus_id = %s OR %s = ANY(aliases)"
+    row = conn.execute(query, (name, name)).fetchone()
+    if row is None:
+        raise http.ApiError("not_found", f"no corpus or alias {name}")
+    return str(row["corpus_id"])
+
+
+def _store(blobs: Path, digest: str, data: bytes) -> None:
+    """`data` as `blobs/<digest>`, whole or not at all: written to a temporary file of the directory, then renamed."""
+    fd, temp = tempfile.mkstemp(dir=blobs)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temp, blobs / digest)
+    except BaseException:
+        os.unlink(temp)
+        raise
+    if os.name == "posix":  # the rename is durable once the directory is: before the version that names it commits
+        directory = os.open(blobs, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+
+def _metadata(conn: Conn, raw: str | None) -> str:
+    """The metadata as the JSON object text the database stores, within the size limit; PostgreSQL decides what JSON
+    it accepts, and refuses one nested deeper than its parser's stack (16 KiB can be)."""
+    if raw is None:
+        return "{}"
+    query = "SELECT jsonb_typeof(%s::jsonb) = 'object' AS ok"
+    try:
+        ok = len(raw.encode()) <= METADATA_BYTES and conn.execute(query, (raw,)).fetchall() == [{"ok": True}]
+    except (psycopg.DataError, psycopg.errors.StatementTooComplex):
+        ok = False
+    if not ok:
+        message = f"metadata is not a JSON object of at most {METADATA_BYTES} bytes"
+        raise http.ApiError("invalid_request", message, {"fields": ["metadata"]})
+    return raw
+
+
+@router.post(
+    "/documents",
+    status_code=202,
+    tags=["documents"],
+    responses=http.errors(400, 401, 403, 404, 409, 413, 415)
+    | {200: {"model": Registered, "description": "The same content is already the current version."}},
+)
+def register_document(
+    who: Curator,
+    corpus_id: CorpusId,
+    external_id: Annotated[str, Form(min_length=1, max_length=256)],
+    title: Annotated[str, Form(min_length=1, max_length=1000)],
+    file: Annotated[UploadFile, File()],
+    conn: Connection,
+    request: Request,
+    response: Response,
+    media_type: Annotated[str | None, Form()] = None,
+    metadata: Annotated[str | None, Form()] = None,
+    submission_id: Annotated[uuid.UUID | None, Form()] = None,
+    key: IdempotencyKey = None,
+) -> Registered:
+    config: Config = request.app.state.config
+    if nul := sorted(name for name, value in (("external_id", external_id), ("title", title)) if "\x00" in value):
+        raise http.ApiError("invalid_request", "a field holds a NUL character", {"fields": nul})
+    media = (media_type or file.content_type or "").split(";")[0].strip().lower()
+    if media not in config.media_types:
+        message = "the media type is not accepted"
+        raise http.ApiError("unsupported_media_type", message, {"accepted": sorted(config.media_types)})
+    data = file.file.read(config.max_upload_bytes + 1)
+    if len(data) > config.max_upload_bytes:
+        raise http.ApiError("payload_too_large", f"the file is larger than {config.max_upload_bytes} bytes")
+    digest = hashlib.sha256(data).hexdigest()
+    fields = {
+        "external_id": external_id,
+        "title": title,
+        "media_type": media,
+        "metadata": _metadata(conn, metadata),
+        "submission_id": submission_id,
+        "content_hash": digest,
+        "byte_size": len(data),
+    }
+    cause = request.state.correlation_id
+    trace = request.headers.get("traceparent", "")
+
+    def run() -> dict[str, Any]:
+        corpus = _corpus(conn, corpus_id)
+        # one registration of a corpus at a time: a repeat, a version and a duplicate each see the ones before them
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('ingestion.documents'), hashtext(%s))", (corpus,))
+        query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s"
+        profiles = {row["kind"]: row["profile_id"] for row in conn.execute(query, (corpus,))}
+        if not {"chunking", "embedding"} <= profiles.keys():
+            raise http.ApiError("conflict", "the corpus binds no chunking or no embedding profile")
+        query = "SELECT FROM ingestion.submissions WHERE submission_id = %s AND corpus_id = %s"
+        if submission_id and conn.execute(query, (submission_id, corpus)).fetchone() is None:
+            raise http.ApiError("invalid_request", "no such submission in the corpus", {"fields": ["submission_id"]})
+        current = conn.execute(CURRENT + "d.external_id = %s", (corpus, external_id)).fetchone() or {}
+        repeat = current.get("content_hash") == digest  # ING-1
+        duplicate = repeat and current["state"] == "duplicate"
+        # ING-2 for a new document, and again for a duplicate's own content: its original may hold other content now
+        original = conn.execute(ORIGINAL, (corpus, digest)).fetchone() if not current or duplicate else None
+        if repeat and (original or not duplicate):
+            return {"status": 200, "registered": Registered(**current).model_dump(mode="json")}
+        # otherwise the document's next version (ING-3), or a duplicate's that no current document holds any more
+        state = "duplicate" if original else "registered"
+        _store(config.blobs, digest, data)
+        params = fields | {"corpus": corpus, "state": state, "original": original and original["document_id"]}
+        params |= {"chunking": profiles["chunking"], "embedding": profiles["embedding"]}
+        [row] = conn.execute(REGISTER, params).fetchall()
+        document, version = row["document_id"], row["document_version"]
+        if original is None:
+            job = {
+                "job_type": "ingestion.process_document",
+                "corpus_id": corpus,
+                "scope": {"kind": "document_version", "id": f"{document}:{version}"},
+                "profile_id": profiles["chunking"],
+                "input": {
+                    "document_id": document,
+                    "document_version": version,
+                    "chunking_profile": profiles["chunking"],
+                    "embedding_profile": profiles["embedding"],
+                },
+                "correlation_id": cause,
+                "causation_id": cause,
+                "traceparent": trace if TRACEPARENT.match(trace) else None,
+            }
+            conn.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(job),))
+        registered = {"document_id": document, "document_version": version, "state": state}
+        return {"status": 202, "registered": registered}
+
+    request_fields = fields | {"corpus": corpus_id}
+    answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"register_document": request_fields}, run)
+    response.status_code = answer["status"]
+    return Registered(**answer["registered"])
+
+
+@router.get("/documents", tags=["documents"], responses=http.errors(400, 401, 403, 404))
+def list_documents(
+    who: Reader,
+    corpus_id: CorpusId,
+    conn: Connection,
+    state: DocumentState | None = None,
+    submission_id: uuid.UUID | None = None,
+    cursor: Annotated[uuid.UUID | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
+    limit: Limit = 100,
+) -> DocumentList:
+    query = sql.SQL(
+        "SELECT {} FROM ingestion.documents WHERE corpus_id = %(corpus)s"
+        " AND (%(state)s::text IS NULL OR state = %(state)s)"
+        " AND (%(submission)s::uuid IS NULL OR submission_id = %(submission)s)"
+        " AND (%(after)s::uuid IS NULL OR document_id > %(after)s) ORDER BY document_id LIMIT %(limit)s"
+    ).format(DOCUMENT)
+    params = {"corpus": _corpus(conn, corpus_id), "state": state, "submission": submission_id, "after": cursor}
+    items = [Document(**row) for row in conn.execute(query, params | {"limit": limit})]
+    return DocumentList(items=items, next_cursor=str(items[-1].document_id) if len(items) == limit else None)
+
+
+@router.get("/documents/{document_id}", tags=["documents"], responses=http.errors(400, 401, 403, 404))
+def get_document(who: Reader, corpus_id: CorpusId, document_id: uuid.UUID, conn: Connection) -> DocumentDetail:
+    query = sql.SQL("SELECT {} FROM ingestion.documents WHERE corpus_id = %s AND document_id = %s").format(DOCUMENT)
+    row = conn.execute(query, (_corpus(conn, corpus_id), document_id)).fetchone()
+    if row is None:
+        raise http.ApiError("not_found", f"no document {document_id} in the corpus")
+    return DocumentDetail(**row, versions=[Version(**v) for v in conn.execute(VERSIONS, (document_id,))])
+
+
+@router.post(
+    "/documents/{document_id}:retry",
+    status_code=202,
+    tags=["documents"],
+    responses=http.errors(400, 401, 403, 404, 409),
+)
+def retry_document(
+    who: Curator, corpus_id: CorpusId, document_id: uuid.UUID, conn: Connection, key: IdempotencyKey = None
+) -> Registered:
+    def run() -> dict[str, Any]:
+        corpus = _corpus(conn, corpus_id)
+        # the document's row first, then its current version read after the lock: a registration of its next version
+        # or another retry that went first is seen whole
+        lock = "SELECT FROM ingestion.documents WHERE corpus_id = %s AND document_id = %s FOR UPDATE"
+        if conn.execute(lock, (corpus, document_id)).fetchone() is None:
+            raise http.ApiError("not_found", f"no document {document_id} in the corpus")
+        [row] = conn.execute(CURRENT + "d.document_id = %s", (corpus, document_id)).fetchall()
+        if row["state"] not in ("registered", "processing", "failed"):
+            raise http.ApiError("conflict", f"the current version is {row['state']}; it has no job to retry")
+        # its dead job, or the one an operator cancelled, back to the queue; one claimed meanwhile comes back unchanged
+        query = (
+            "SELECT pipeline.retry_job(job_id)->>'status' AS status FROM pipeline_api.jobs_v1"
+            " WHERE job_type = 'ingestion.process_document' AND scope->>'id' = %s AND profile_id = %s"
+            " AND status IN ('dead', 'cancelled')"
+        )
+        scope = f"{document_id}:{row['document_version']}"
+        if conn.execute(query, (scope, row["chunking_profile"])).fetchall() != [{"status": "queued"}]:
+            raise http.ApiError("conflict", "the version's job is neither dead nor cancelled")
+        conn.execute(
+            "UPDATE ingestion.document_versions SET state = 'registered', stage = NULL, error = NULL"
+            " WHERE document_id = %s AND document_version = %s",
+            (document_id, row["document_version"]),
+        )
+        conn.execute("UPDATE ingestion.documents SET state = 'registered' WHERE document_id = %s", (document_id,))
+        registered = {"document_id": document_id, "document_version": row["document_version"], "state": "registered"}
+        return Registered(**registered).model_dump(mode="json")
+
+    request = {"retry_document": [corpus_id, str(document_id)]}
+    return Registered(**http.idempotent(conn, IDEMPOTENCY, who, key, request, run))
+
+
+@router.post("/submissions", status_code=201, tags=["submissions"], responses=http.errors(400, 401, 403, 404, 409))
+def create_submission(
+    who: Curator, corpus_id: CorpusId, body: SubmissionRequest, conn: Connection, key: IdempotencyKey = None
+) -> Submission:
+    def run() -> dict[str, Any]:
+        [row] = conn.execute(
+            "INSERT INTO ingestion.submissions (corpus_id, label, declared_documents) VALUES (%s, %s, %s)"
+            " RETURNING submission_id::text",
+            (_corpus(conn, corpus_id), body.label, body.declared_documents),
+        ).fetchall()
+        return row
+
+    request = {"create_submission": [corpus_id, body.model_dump()]}
+    return Submission(**http.idempotent(conn, IDEMPOTENCY, who, key, request, run))
+
+
+@router.get("/submissions/{submission_id}", tags=["submissions"], responses=http.errors(400, 401, 403, 404))
+def get_submission(who: Reader, corpus_id: CorpusId, submission_id: uuid.UUID, conn: Connection) -> SubmissionProgress:
+    row = conn.execute(PROGRESS, (_corpus(conn, corpus_id), submission_id)).fetchone()
+    if row is None:
+        raise http.ApiError("not_found", f"no submission {submission_id} in the corpus")
+    return SubmissionProgress(**row)
+
+
+@router.post(
+    "/batches:seal",
+    tags=["batches"],
+    response_model=Sealed,
+    responses=http.errors(400, 401, 403, 404, 409) | {204: {"description": "Nothing was pending."}},
+)
+def seal_batch(
+    who: Operator, corpus_id: CorpusId, conn: Connection, request: Request, key: IdempotencyKey = None
+) -> Sealed | Response:
+    def run() -> dict[str, Any] | None:
+        corpus = _corpus(conn, corpus_id)
+        cause = request.state.correlation_id
+        sealed = sealing.seal(conn, corpus, request.app.state.config.seal_max_chunks, cause)
+        return None if sealed is None else {"batch_id": sealed[0], "batch_seq": sealed[1]}
+
+    answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"seal_batch": corpus_id}, run)
+    return Response(status_code=204) if answer is None else Sealed(**answer)
+
+
+@router.get("/batches", tags=["batches"], responses=http.errors(400, 401, 403, 404))
+def list_batches(
+    who: Reader,
+    corpus_id: CorpusId,
+    conn: Connection,
+    cursor: Annotated[str | None, Query(pattern=r"^[0-9]{1,18}$", description="Opaque; the previous page's.")] = None,
+    limit: Limit = 100,
+) -> BatchList:
+    query = sql.SQL(
+        "SELECT {} FROM ingestion.batches WHERE corpus_id = %s AND batch_seq > %s ORDER BY batch_seq LIMIT %s"
+    ).format(BATCH)
+    items = [Batch(**row) for row in conn.execute(query, (_corpus(conn, corpus_id), int(cursor or 0), limit))]
+    return BatchList(items=items, next_cursor=str(items[-1].batch_seq) if len(items) == limit else None)
+
+
+def _writable(directory: Path) -> bool:
+    return directory.is_dir() and os.access(directory, os.W_OK)
+
+
+def _metrics(pool: ConnectionPool[Conn]) -> str:
+    """Documents by state (02 §4)."""
+    with pool.connection() as conn:
+        rows = conn.execute("SELECT state, count(*) AS n FROM ingestion.documents GROUP BY state ORDER BY state")
+        lines = [f'ig_ingestion_documents{{state="{row["state"]}"}} {row["n"]}' for row in rows]
+    return "\n".join(["# TYPE ig_ingestion_documents gauge", *lines]) + "\n"
+
+
+def create(
+    url: str,
+    blobs: Path,
+    max_upload_bytes: int,
+    media_types: Collection[str],
+    seal_max_chunks: int,
+    worker_ready: Callable[[], bool] = lambda: True,
+) -> FastAPI:
+    """The ingestion API on the database at `url`, connected as role `ingestion`, with uploads in the directory
+    `blobs`. An upload is at most `max_upload_bytes` of one of `media_types`; a seal adds at most `seal_max_chunks`.
+    `/ready` also needs `worker_ready`, the route check of the worker that runs in the same process (02 §9)."""
+    pool = http.pool(url, POOL_SIZE, POOL_WAIT)
+    app = http.create_app(
+        "InsightGraph Ingestion API",
+        "1.0.0",
+        ready=lambda: http.migrated(pool, SCHEMA_VERSION) and _writable(blobs) and worker_ready(),
+        metrics=lambda: _metrics(pool),
+        max_body_bytes=max_upload_bytes + FORM_BYTES,
+        pool=pool,
+    )
+    app.state.config = Config(blobs, max_upload_bytes, frozenset(media_types), seal_max_chunks)
+    app.include_router(router)
+    return app

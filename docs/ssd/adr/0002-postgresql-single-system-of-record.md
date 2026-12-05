@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [01 §7](../01-target-architecture.md#7-data-ownership), [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts), [11 §5](../infrastructure/11-deployment-operations-ssd.md#5-data-stores) |
 
@@ -72,7 +72,8 @@ candidate except a graph database with an analytics library runs community detec
   ([11](../infrastructure/11-deployment-operations-ssd.md)).
 - The design depends on the maturity of the vector extension, and of a BM25 extension if one is adopted. A Stage 0
   spike must confirm: exact and approximate vector search at the reference corpus's dimensions; the built-in
-  full-text rank against the BM25 candidates; behaviour under concurrent writes; licence acceptability.
+  full-text search on the reference corpus; behaviour under concurrent writes. The BM25 candidates are compared, and
+  their licences judged, only if the Stage 4 retrieval gate asks for an extension (O-3).
 - Heavy analytical reads and interactive reads share a cluster; a read replica is the first remedy.
 - The proposal's sizing (one node for tens of millions of chunks) is an estimate. It is verified in Stage 5, and the
   decision is revisited if it fails.
@@ -88,6 +89,6 @@ candidate except a graph database with an analytics library runs community detec
 
 ## Status
 
-Proposed. Acceptance needs the owner's review only. The Stage 0 extension spike is an exit check of Stage 0: if it
+Accepted by the owner on 2026-12-04. The Stage 0 extension spike is an exit check of Stage 0: if it
 fails, this decision is reopened before Stage 1. The licence decision for a BM25 extension is needed only if the
 built-in full-text search fails the Stage 4 retrieval gate.

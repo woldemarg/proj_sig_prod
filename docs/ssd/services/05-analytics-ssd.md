@@ -213,7 +213,7 @@ stateDiagram-v2
 | Step | Action |
 |---|---|
 | 1. Open | Create the run row (`running`) for the job's `job_id`, or reopen the job's existing row. |
-| 2. Export | In one `REPEATABLE READ` transaction: the newest epoch, recorded as the run's `based_on_epoch` (if a succeeded run exists for that epoch and profile, delete this row and complete the job with that run); active concepts with centroids; `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities. |
+| 2. Export | In one `REPEATABLE READ` transaction: the newest epoch, recorded as the run's `based_on_epoch` (if a succeeded run exists for that epoch and profile, the export ends there, and a `READ COMMITTED` transaction deletes this row and completes the job with that run: `complete_job` appends events, which needs a snapshot newer than its lock, [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); active concepts with centroids; `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities. |
 | 3. Supergraph | Semantic term for related pairs. Entity term for every pair of concepts that share at least one bridging anchor: computed anchor by anchor, so the cost per anchor is bounded by the square of the number of concepts holding it, and that number is bounded by the anchor cap. Combine, sparsify if the profile says so. |
 | 4. Level 1 | Detect communities on the supergraph. Initial partition: the previous run's membership for concepts that still exist (old ids mapped through `concept_redirects_v1`), singletons for new concepts. |
 | 5. Level 2 | Aggregate the supergraph by level-1 community (`community_edges`, level 1) and detect again, or take the method's next aggregation level, as the profile says. Aggregate once more for `community_edges`, level 2. |
@@ -341,7 +341,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| A-1 | Community detection runs on an in-memory projection in a separate worker, not in the database. | Proposed: [ADR 0006](../adr/0006-community-detection-on-analytical-projection.md) |
+| A-1 | Community detection runs on an in-memory projection in a separate worker, not in the database. | Accepted (2026-12-04): [ADR 0006](../adr/0006-community-detection-on-analytical-projection.md) |
 | A-2 | Values of `lambda_sem`, `lambda_ent`, the resolutions, `lineage.size_change`, `lineage.containment`. | Open; needs a calibration study on the evaluation corpora and a decision on the wanted level sizes. Until then M-demo uses the uncalibrated demo profile (section 3.1) |
 | A-3 | Library choice. | Open; candidates are named by the proposal; the criteria are connected communities, resolution parameter, warm start, deterministic seeding, licence |
 | A-4 | **Local selectivity.** [Intended] The proposal (§3) lets an entity that is a hub in the whole corpus keep a bridging role inside one community where it is selective. Applying it in the structural build would make the graph depend on analytics, and analytics on the graph. If adopted, this service computes it as an additional edge set (`local_bridges`: entity, community, chunks) that navigation reads; `anchor_status` in `graph` does not change. | Open; not in the first version. Needed: evidence that hubs carry useful bridges inside communities. |

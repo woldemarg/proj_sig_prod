@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [03](../services/03-entity-ssd.md), [04 §7.3](../services/04-graph-ssd.md#73-structural-build), [01 §3.1](../01-target-architecture.md#31-where-the-two-interpretation-versus-persistence-lines-run) |
 
@@ -72,4 +72,4 @@ fact instead of a silent rewrite.
 
 ## Status
 
-Proposed. Needs the owner's review.
+Accepted by the owner on 2026-12-04.

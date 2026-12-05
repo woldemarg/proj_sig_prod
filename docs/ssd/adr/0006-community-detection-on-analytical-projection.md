@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [05](../services/05-analytics-ssd.md) |
 
@@ -74,4 +74,4 @@ Versioning by run with a single pointer makes the switch atomic and failure harm
 
 ## Status
 
-Proposed. Needs the owner's review and the library check.
+Accepted by the owner on 2026-12-04. The library check remains a prerequisite of Stage 6.

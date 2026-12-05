@@ -1,0 +1,9 @@
+# never committed: environment files, virtual environments, caches
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/

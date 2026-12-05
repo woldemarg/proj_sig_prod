@@ -1,0 +1,717 @@
+openapi: 3.1.0
+info:
+  title: InsightGraph Coordinator Operations API
+  version: 1.0.0-proposed
+  summary: Profiles, corpora, progress, jobs and events of the pipeline.
+  description: >
+    Proposed contract. Specified in infrastructure/09-orchestration-messaging-ssd.md, section 3.2. Every /v1 operation
+    needs the identity headers of 10 §9: a request without `X-User-Id` is `unauthenticated`, and one whose
+    `X-User-Roles` (comma-separated role names) lacks the operation's role is `forbidden`. Reads and job actions need
+    `operator`; profile and corpus management need `admin`, which includes `operator`. A request may carry
+    `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus
+    alias, resolved at request entry; responses name the `corpus_id`. Operations marked `x-implemented-in` arrive with
+    that stage.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Loopback until the reverse proxy arrives (Stage 4)
+tags:
+  - name: registry
+  - name: jobs
+  - name: events
+  - name: campaigns
+  - name: operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      description: The process is alive.
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+  /ready:
+    get:
+      tags: [operations]
+      operationId: ready
+      description: The database is reachable and its migration ledger is at the last migration this release reads, or beyond.
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      description: >
+        The metrics of 09 §10 in the Prometheus text format, read from the database at each request: queue depth,
+        oldest queued age, running and dead jobs by job type; duration and attempts of succeeded jobs by job type;
+        scheduler lag and pipeline lag by corpus.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /v1/profiles:
+    post:
+      tags: [registry]
+      operationId: registerProfile
+      description: (`admin`) Register a profile. The same configuration registered again returns the same `profile_id`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProfileRequest'
+      responses:
+        '201':
+          description: The profile's id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/corpora:
+    get:
+      tags: [registry]
+      operationId: listCorpora
+      description: Every corpus with its bound profiles and progress summary.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The corpora.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CorpusList'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [registry]
+      operationId: getCorpus
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The corpus.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Corpus'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [registry]
+      operationId: putCorpus
+      description: >
+        (`admin`) Create a corpus or change its title and bound profiles; kinds absent from `profiles` are unbound.
+        `conflict` for a name that is a corpus alias; for changing or unbinding a bound `chunking` or `embedding`
+        profile, which only a new corpus does (09 §6, §8); and, once the corpus has a sealed batch, for binding one
+        of `extractor`, `resolution`, `structural` or `growth` that is unbound, or unbinding one that is bound; a
+        bound per-batch kind may change its profile (09 §6). `invalid_request` for binding `analytics` or `passport` before the
+        stages that run their coalesced jobs (09 §6). Here `{corpus_id}` is never resolved as an alias.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CorpusRequest'
+      responses:
+        '200':
+          description: The corpus as stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Corpus'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/progress:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [registry]
+      operationId: getProgress
+      description: Per batch of the corpus, its jobs with their state, attempts and times.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The progress.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Progress'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/events:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [events]
+      operationId: listEvents
+      description: The corpus's event log in sequence order, after `after_seq`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: after_seq
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of events.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventList'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/events:stream:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [events]
+      operationId: streamEvents
+      x-implemented-in: Stage 9
+      description: Server-sent events from `after_seq` on, one `data:` line per Event.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: after_seq
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: The stream.
+          content:
+            text/event-stream:
+              schema:
+                $ref: '#/components/schemas/Event'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/campaigns:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [campaigns]
+      operationId: startCampaign
+      x-implemented-in: Stage 3
+      description: (`operator`) Start a reprocessing campaign (09 §8).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignRequest'
+      responses:
+        '202':
+          description: The campaign, started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/campaigns/{campaign_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - name: campaign_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [campaigns]
+      operationId: getCampaign
+      x-implemented-in: Stage 3
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The campaign's progress.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/analytics:run:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [jobs]
+      operationId: runAnalytics
+      x-implemented-in: Stage 6
+      description: (`operator`) Request an analytics run on the latest epoch regardless of the run policy.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: The enqueued job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/aliases/{alias}:
+    put:
+      tags: [registry]
+      operationId: putAlias
+      x-implemented-in: Stage 5
+      description: (`admin`) Point a corpus alias at a corpus; `conflict` if the name is a `corpus_id`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: alias
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/CorpusName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AliasRequest'
+      responses:
+        '200':
+          description: The alias as stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alias'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      description: Jobs in enqueue order, filtered by corpus, type and status.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: corpus_id
+          in: query
+          description: A corpus id; an alias is resolved only in a path, not here.
+          schema:
+            $ref: '#/components/schemas/CorpusName'
+        - name: job_type
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/JobStatus'
+        - name: cursor
+          in: query
+          description: Opaque; the `next_cursor` of the previous page.
+          schema: { type: string, pattern: '^[0-9]{1,18}$' }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of jobs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobList'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/jobs/{job_id}:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    get:
+      tags: [jobs]
+      operationId: getJob
+      description: One job with its error and the events it emitted.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetail'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/jobs/{job_id}:retry:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [jobs]
+      operationId: retryJob
+      description: (`operator`) `dead` → `queued` with the attempt counter reset; `conflict` for any other status.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The job after the retry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /v1/jobs/{job_id}:cancel:
+    parameters:
+      - $ref: '#/components/parameters/JobId'
+    post:
+      tags: [jobs]
+      operationId: cancelJob
+      description: >
+        (`operator`) `queued`, `running` or `dead` → `cancelled`; a running job's worker stops at its next heartbeat.
+        `conflict` for any other status and for an ordered job, which only a campaign may replace (09 §4).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The job after the cancellation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: The verified subject, set by the reverse proxy; until Stage 4 the caller sends it.
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: Comma-separated role names (11 §6), set like `X-User-Id`.
+  parameters:
+    CorpusId:
+      name: corpus_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/CorpusName'
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: The same key with the same request returns the first response; with another request, `conflict`.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+  responses:
+    Error:
+      description: An error (10 §7).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Error:
+      type: object
+      required: [code, message, retryable, correlation_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        details: { type: object }
+        correlation_id: { type: string, format: uuid }
+        trace_id: { type: string }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    CorpusName:
+      type: string
+      pattern: '^[a-z][a-z0-9-]{0,39}$'
+    ProfileKind:
+      type: string
+      enum: [chunking, embedding, extractor, resolution, growth, structural, analytics, passport, summary, layout]
+    ProfileRequest:
+      type: object
+      required: [kind, name, config]
+      properties:
+        kind:
+          $ref: '#/components/schemas/ProfileKind'
+        name: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,39}$' }
+        config: { type: object }
+    Profile:
+      type: object
+      required: [profile_id]
+      properties:
+        profile_id: { type: string }
+    CorpusRequest:
+      type: object
+      required: [title, profiles]
+      properties:
+        title: { type: string, minLength: 1 }
+        profiles:
+          type: object
+          description: The bound profile of each kind, by kind.
+          additionalProperties: { type: string }
+    Corpus:
+      type: object
+      required: [corpus_id, title, status, aliases, created_at, profiles, last_sealed_batch, last_epoch, last_run]
+      properties:
+        corpus_id: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [active, removed] }
+        aliases:
+          type: array
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        profiles:
+          type: object
+          additionalProperties: { type: string }
+        last_sealed_batch:
+          type: [integer, 'null']
+          description: '`batch_seq` of the newest `ingestion.batch.sealed.v1`'
+        last_epoch:
+          type: [integer, 'null']
+          description: '`epoch` of the newest `graph.epoch.published.v1`'
+        last_run:
+          type: [string, 'null']
+          description: '`run_id` of the newest `analytics.run.completed.v1`'
+    CorpusList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Corpus'
+    ProgressJob:
+      type: object
+      required: [job_type, job_id, status, attempt, profile_id, started_at, finished_at]
+      properties:
+        job_type: { type: string }
+        job_id: { type: string, format: uuid }
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        attempt: { type: integer }
+        profile_id: { type: string }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    BatchProgress:
+      type: object
+      required: [batch_seq, jobs]
+      properties:
+        batch_seq: { type: integer }
+        jobs:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressJob'
+    Progress:
+      type: object
+      required: [corpus_id, batches]
+      properties:
+        corpus_id: { type: string }
+        batches:
+          type: array
+          items:
+            $ref: '#/components/schemas/BatchProgress'
+    JobStatus:
+      type: string
+      enum: [queued, running, succeeded, failed, dead, cancelled]
+    Job:
+      type: object
+      description: A row of `pipeline_api.jobs_v1` (10 §8).
+      required: [job_id, corpus_id, job_type, scope, profile_id, ordering_key, sequence, status, attempt, max_attempts,
+                 available_at, input, result, error, campaign_id, correlation_id, created_at, started_at, finished_at]
+      properties:
+        job_id: { type: string, format: uuid }
+        corpus_id: { type: string }
+        job_type: { type: string }
+        scope: { type: object }
+        profile_id: { type: string }
+        ordering_key: { type: [string, 'null'] }
+        sequence: { type: [integer, 'null'] }
+        status:
+          $ref: '#/components/schemas/JobStatus'
+        attempt: { type: integer }
+        max_attempts: { type: integer }
+        available_at: { type: string, format: date-time }
+        input: { type: object }
+        result: { type: [object, 'null'] }
+        error:
+          anyOf:
+            - $ref: '#/components/schemas/Error'
+            - type: 'null'
+        campaign_id: { type: [string, 'null'], format: uuid }
+        correlation_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    JobDetail:
+      allOf:
+        - $ref: '#/components/schemas/Job'
+        - type: object
+          required: [events]
+          properties:
+            events:
+              type: array
+              description: The events the job emitted, in sequence order.
+              items:
+                $ref: '#/components/schemas/Event'
+    JobList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Job'
+        next_cursor: { type: [string, 'null'] }
+    Event:
+      type: object
+      description: A row of `pipeline_api.events_v1` (10 §8).
+      required: [corpus_id, event_seq, event_id, event_type, occurred_at, producer, subject, correlation_id,
+                 causation_id, payload]
+      properties:
+        corpus_id: { type: string }
+        event_seq: { type: integer }
+        event_id: { type: string, format: uuid }
+        event_type: { type: string }
+        occurred_at: { type: string, format: date-time }
+        producer: { type: string }
+        subject: { type: string }
+        correlation_id: { type: string, format: uuid }
+        causation_id: { type: string, format: uuid }
+        payload: { type: object }
+    EventList:
+      type: object
+      required: [items, next_after_seq]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        next_after_seq:
+          type: [integer, 'null']
+          description: The `after_seq` of the next page; null on the last page.
+    CampaignKind:
+      type: string
+      enum: [rebuild_corpus, reextract, reresolve, restructure, regrow, reanalyse, repassport]
+    CampaignRequest:
+      type: object
+      required: [kind, to_profile]
+      properties:
+        kind:
+          $ref: '#/components/schemas/CampaignKind'
+        to_profile: { type: string }
+    Campaign:
+      type: object
+      required: [campaign_id, corpus_id, kind, from_profile, to_profile, status, created_by, created_at,
+                 jobs_succeeded, jobs_dead]
+      properties:
+        campaign_id: { type: string, format: uuid }
+        corpus_id: { type: string }
+        kind:
+          $ref: '#/components/schemas/CampaignKind'
+        from_profile: { type: [string, 'null'] }
+        to_profile: { type: [string, 'null'] }
+        status: { type: string }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        jobs_succeeded: { type: integer }
+        jobs_dead: { type: integer }
+    AliasRequest:
+      type: object
+      required: [corpus_id]
+      properties:
+        corpus_id:
+          $ref: '#/components/schemas/CorpusName'
+    Alias:
+      type: object
+      required: [alias, corpus_id, switched_at, switched_by]
+      properties:
+        alias: { type: string }
+        corpus_id: { type: string }
+        switched_at: { type: string, format: date-time }
+        switched_by: { type: string }

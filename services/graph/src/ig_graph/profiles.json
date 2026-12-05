@@ -1,0 +1,32 @@
+[
+  {
+    "kind": "growth",
+    "name": "parity",
+    "config": {
+      "concepts_per_chunk": 3,
+      "top_k_assign": 3,
+      "mixture_ratio": 0.8,
+      "max_concept_count": 200,
+      "dictionary_k_min": 20,
+      "dictionary_k_step": 20,
+      "reconstruction_error_tolerance": 0.015,
+      "dead_concept_penalty": 0.05,
+      "max_dead_concept_ratio": 0.25,
+      "dictionary_batch_size": 256,
+      "random_seed": 42,
+      "centroid_alpha": 0.05,
+      "adaptive_percentile": 85.0,
+      "min_assign_threshold": 0.3,
+      "max_assign_threshold": 0.45,
+      "soft_merge_low": 0.55,
+      "related_to_peer_count": 7,
+      "related_to_min_weight": 0.15,
+      "dictionary_input_scale": 10.0,
+      "min_activation_alignment": 0.2,
+      "max_centroid_step": 0.1,
+      "neighbor_search": "exact",
+      "threshold_estimate": "exact",
+      "weight_refresh_epsilon": 0
+    }
+  }
+]

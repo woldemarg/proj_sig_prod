@@ -103,7 +103,8 @@ New parameters [Proposed]:
 | `consolidation.*` | merge and split criteria (section 7.6) |
 
 The parity profile is `neighbor_search = exact`, `threshold_estimate = exact`, `weight_refresh_epsilon = 0`,
-consolidation off.
+consolidation off (no `consolidation` keys), with the reference run's values of the prototype's parameters. It is the
+graph service's default profile set: a file shipped with the service and registered at its start-up (09 §3.1).
 
 ### 3.2 Structural profile
 
@@ -127,8 +128,8 @@ consolidation off.
 | Area | Requirement |
 |---|---|
 | Scalability | The work for one batch must be bounded by the batch and by what the batch touches, not by the corpus. The two exceptions in the prototype (section 7.2, steps 3 and 8) are bounded by the `ann` and `sampled` modes. Each role is serial per corpus; corpora are independent. |
-| Reliability | A batch is applied in one transaction together with its marker; a repeated job is a no-op. Concept ids are never reused. |
-| Determinism | With a fixed profile, the same batches in the same order yield the same latent layer on the same platform (the prototype's property: `random_seed`, fixed row order). Across platforms numeric differences are possible; parity is checked against a fresh prototype run on the same environment. |
+| Reliability | A batch is applied in one transaction together with its marker (latent growth computes its result outside it first, section 7.2); a repeated job is a no-op. Concept ids are never reused. |
+| Determinism | With a fixed profile, the same batches in the same order yield the same latent layer on the same platform (the prototype's property: `random_seed`, fixed row order). The result also depends on the build of the BLAS behind scipy and on its thread count: the image pins one thread and the Haswell kernels, under which every run measured gives the same result (Windows and Linux on one workstation, with all its cores or four); the prototype's own environment, with other builds of the same versions, differs from the first batch on ([Stage 0 parity spike](../../reports/stage0-parity-spike.md)). Parity is checked against a fresh prototype run on the same environment. |
 | Performance | No target is set here. The proposal's gates for this area are quoted in the [roadmap](../12-implementation-roadmap.md): more than 95% of evidence completeness kept up to a million chunks and beyond, and p95 graph expansion under 10 ms. To measure: job duration per batch against the number of concepts and chunks; memory of the centroid state. |
 | Security | No external network access. Reads `ingestion_api` and `entity_api` only. |
 | Observability | Metrics per batch, from the prototype's own statistics (`run_batch` `stats`): rows, threshold, orphans, extracted, kept, lone-orphan assignments, largest centroid step, clamped centroids. Plus: link changes applied, status changes, co-mention edges, epoch lag behind the newest sealed batch. The values are also stored in `growth_log`. |
@@ -142,8 +143,8 @@ consolidation off.
 
 | Table | Key | Main columns |
 |---|---|---|
-| `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts) |
-| `concepts` | `concept_id` | `corpus_id`, `growth_run`, `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
+| `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run) |
+| `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq` |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
@@ -176,7 +177,8 @@ Notes:
   and belong to the analytics health report ([05 §7.4](05-analytics-ssd.md#74-health-reports)).
 - `specificity` is not stored. `graph_api.entity_nodes_v1` computes it from the degree and `current_chunks`.
 - A concept's vector index (for the `ann` mode) is an index on `concepts.centroid` restricted to the active run.
-- Tables that grow with the corpus (`chunk_concepts`, `chunk_entities`) are partitioned by corpus.
+- Tables that grow with the corpus (`chunk_concepts`, `chunk_entities`) are partitioned by corpus; until Stage 5 each has
+  one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
 
 **Graph identifiers.** `concept_id` is assigned from a sequence at minting and is the node identity everywhere.
 [Existing] The prototype uses the row number ("a concept's id is its row"), which is stable there only because the
@@ -194,7 +196,7 @@ The service has no HTTP API.
 
 | Direction | Name | Contract |
 |---|---|---|
-| consumes job | `graph.grow_latent` | scope: batch; ordered; input `{batch_id, batch_seq}` (a `regrow` replay adds `growth_run`, and `switch = true` on the job of its last batch, section 7.7); result = payload of `graph.latent.grown.v1` |
+| consumes job | `graph.grow_latent` | scope: batch; ordered; input `{batch_id, batch_seq}`; a `regrow` replay job carries the campaign's `campaign_id` and, on the job of its last batch, `switch = true` (section 7.7); result = payload of `graph.latent.grown.v1` |
 | consumes job | `graph.build_structural` | scope: batch, or corpus for a consolidation or a threshold sweep; ordered by `through_change_seq`; input `{batch_seq, through_change_seq, cause}` (`batch_seq` null unless `cause = batch`); result = payload of `graph.structural.built.v1` |
 | consumes job | `graph.consolidate_concepts` | scope: corpus; shares the ordering key of `graph.grow_latent` |
 | consumes job | `graph.publish_epoch` | scope: batch or corpus; ordered on its own key, by `through_batch_seq` for a batch, by the key's highest sequence for a corpus scope ([10 §5](../infrastructure/10-contracts-and-data-models.md#5-job-contract)); input `{through_batch_seq, cause}`, `through_batch_seq` null for a cause other than `batch` (step 1 of section 7.5 sets it); claimed by `graph-latent` |
@@ -237,7 +239,10 @@ stateDiagram-v2
 
 ### 7.2 Latent growth
 
-`graph.grow_latent`, one transaction per batch. Each step names the prototype function it ports
+`graph.grow_latent` computes steps 1 to 9 from a read of the batch and the run state, outside any write transaction,
+while a heartbeat keeps its lease. It then applies step 10 in one transaction per batch, which first locks the growth
+run's row (a regrow's first replay job creates it instead, section 7.7) and re-checks step 1 and `state_version`: a batch already applied completes without changes; a changed
+`state_version` discards the result and computes again. Each step names the prototype function it ports
 (lac: `v3_combined_graph/engine.py`).
 
 | Step | Action | Prototype | Scale mode |
@@ -265,7 +270,8 @@ Properties that the port must keep:
 - **Activation.** The stored `activation` is the cosine at assignment time, or the absolute dictionary coefficient for
   minted memberships; it is never rewritten. `weight` is the derived value of step 9.
 
-Working state. The worker holds the centroid matrix and member counts of the active run in memory between jobs and
+Working state. [Proposed] Until Stage 5 the worker keeps no cache: it loads the run's centroids and counts from the
+tables for every job, so every batch proves the round trip. From Stage 5 the worker holds the centroid matrix and member counts of the active run in memory between jobs and
 verifies them against `growth_runs.state_version` when it claims a job; on mismatch (another replica grew,
 consolidated or switched the run) it reloads. The database is the
 system of record; the in-memory copy is a cache of one writer.
@@ -375,14 +381,17 @@ parity profile. Its thresholds have no validated values (section 12, G-2).
 
 ### 7.7 Regrowing
 
-A `regrow` campaign creates a `growth_run` in state `building` and enqueues one `graph.grow_latent` job per sealed
-batch, up to the newest batch sealed at its start, with `growth_run` in the input and an ordering key of that run, so
-replay jobs never queue against normal work. Normal latent jobs of the corpus wait
+A `regrow` campaign enqueues one `graph.grow_latent` job per sealed batch, up to the newest batch sealed at its
+start, each carrying the campaign's `campaign_id` and an ordering key of that campaign, so replay jobs never queue
+against normal work. The coordinator cannot write this service's schema, so the first replay job creates the new
+`growth_run` (state `building`, `campaign_id` set) in its transaction; later replay jobs find the run by
+`campaign_id`. Normal latent jobs of the corpus wait
 ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rule 3); readers keep the
 active run. A replay job runs section 7.2 into rows of the new run and emits no event, except the job of the last
 batch (`switch = true`): in its transaction it switches the states (`building` → `active`, `active` → `retired`),
 increments `state_version`, and emits `graph.latent.grown.v1` with `cause = rebuild`, which triggers an epoch with
-that cause. Paused normal jobs then resume; those for batches already replayed complete without changes (step 1).
+that cause. Paused normal jobs resume at the switch, when the campaign's last job of the stage is done
+([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rule 3); those for batches already replayed complete without changes (step 1).
 Concept ids of the new run are new; there are no redirects from the old run, and descriptions and communities are
 recomputed.
 
@@ -416,9 +425,9 @@ Sequence: the two graph branches and the epoch in
 | Aspect | `graph-latent` | `graph-structural` |
 |---|---|---|
 | Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
-| Runtime | CPU container; memory for the centroid matrix of each corpus it serves and for one batch of vectors | CPU container |
+| Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
 | Replicas | one or more; the ordering key allows one active job per corpus | the same |
-| Configuration | `IG_GRAPH_STATE_CACHE_CORPORA` (how many corpora's centroid state to keep in memory), numeric library thread count; the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
+| Configuration | `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
 | Secrets | database credential (role `graph`) | the same |
 | External dependencies | PostgreSQL with the vector extension | PostgreSQL |
 | Health | `/ready` when the database is reachable | the same |
@@ -445,7 +454,7 @@ Acceptance criteria:
 
 1. **Latent parity.** With the parity profile and the imported reference journal, after the eighth batch the latent
    layer has the concept count, membership count and `RELATED_TO` edge count of a fresh prototype run on the same
-   environment (documented baseline: 387, 6,400 and 731; lac: `docs/v4-entity-bridges/health-markers.md`), and the same
+   environment (documented baseline on the prototype's environment: 387, 6,400 and 731; lac: `docs/v4-entity-bridges/health-markers.md`), and the same
    count after each earlier batch.
 2. **Structural parity.** With the `absolute` profile: 522 bridging anchors, 1,874 singletons, no hub, 1,681
    attachments and 1,198 co-mention edges after the eighth batch.
@@ -474,7 +483,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Proposed: [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
+| G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Accepted (2026-12-04): [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
 | G-2 | Consolidation thresholds (`merge_cosine`, `merge_anchor_overlap`, `split_size`) and schedule. | Open; no validated values exist. Needed: an experiment on the evaluation corpora. |
 | G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. |
 | G-4 | When to regrow after retirements. | Open; the metric is defined, the threshold is not. |

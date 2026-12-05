@@ -119,6 +119,11 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 `query_prefix` and `passage_prefix` exist because several embedding models expect different instructions for
 questions and for passages. Keeping them in the route means `ingestion` and `navigation` cannot disagree.
 
+The routes file is JSON with three keys: `backends` (a name, then `type`, `base_url` and `key_variable`, the
+environment variable that holds the provider key), `callers` (a service id, then the environment variable that holds
+its service token) and `routes` (a route key, then the fields above). A route names a backend of the file, and every
+variable the file names is set, or the gateway does not start.
+
 ---
 
 ## 4. Non-functional requirements
@@ -253,8 +258,8 @@ Several corpora with different embedding models need several embedding routes; t
 |---|---|
 | Runtime | CPU container, read-only file system, no capabilities, non-root |
 | Replicas | one or more, stateless |
-| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES`, `IG_GATEWAY_LOG_LEVEL` |
-| Secrets | provider keys in the environment variables the routes file names; the table of service tokens |
+| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL` |
+| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names |
 | Network | inbound from the four callers only; outbound to the configured model endpoints only |
 | External dependencies | the model endpoints |
 | Health | `/health` (liveness), `/ready` (start-up validation passed) |
@@ -305,7 +310,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Proposed: [ADR 0008](../adr/0008-llm-gateway.md) |
+| L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
 | L-2 | Which chat model and which embedding model are deployed, and on which servers. | Open; operational, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) for the embedding model |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |

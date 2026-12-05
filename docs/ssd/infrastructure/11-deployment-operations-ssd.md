@@ -89,7 +89,7 @@ flowchart TB
 | `ingestion-api`, `navigation-api`, `description-api`, `coordinator`, `llm-gateway` | online | none | replicas | no |
 | `ingestion-worker`, `description-worker` | worker | none | replicas | no |
 | `entity-extractor` | worker | none (model weights in a cache volume) | one replica per GPU | yes |
-| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory) | replicas only help with several corpora | no |
+| `entity-resolver`, `graph-latent` (also publishes epochs), `graph-structural` | worker, serial per corpus | in the database (`graph-latent` caches centroids in memory from Stage 5) | replicas only help with several corpora | no |
 | `analytics-worker`, `navigation-layout` | worker, memory-bound | none between jobs | one | no |
 | Model servers | external to this repository | model weights | by the server's own means | yes |
 | PostgreSQL | data | all durable state | vertical first; read replica for `navigation-api` when measured load asks for it | no |
@@ -101,17 +101,18 @@ Only the reverse proxy is reachable from outside. `description-api` and `llm-gat
 
 | Stage of the roadmap | Packaging | Why |
 |---|---|---|
-| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
+| Stages 0–4 | a single node; one container image per service; the deployables of one service run in one container, [Proposed] as threads of one process (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
 | Stage 5 onwards | `entity-extractor` on GPU nodes of its own | the extractor is the longest GPU job |
 | Stage 8 onwards | `llm-gateway` and model servers deployed and scaled separately | provider independence |
 | Stage 10 | the production platform chosen by the operator (O-4) | — |
 
 [Proposed] Single-node reference: one container per service, not per deployable. Schemas, roles, contracts and jobs
-are unchanged; splitting a container later is a change of entry point, not of code.
+are unchanged; splitting a container later is a change of entry point, not of code. Inside a container the
+deployables run as threads of one process, selected by an entry-point flag; no process supervisor is used.
 
 | Container | Runs | Notes |
 |---|---|---|
-| `proxy` | reverse proxy; the static web application | in `dev`, a fixed token instead of an identity provider (O-5) |
+| `proxy` | reverse proxy; the static web application | from Stage 4 (section 6); in `dev`, a fixed token instead of an identity provider (O-5) |
 | `postgres` | PostgreSQL with the vector extension | lexical search on the built-in full-text search until O-3 says otherwise; no other extension |
 | `coordinator` | scheduler and operations API | |
 | `llm-gateway` | the gateway | routes to a model server on the node or to an endpoint allowed by L-5 |
@@ -173,7 +174,7 @@ Conventions:
   (`IG_INGESTION_...`, `IG_ENTITY_...`) and listed in section 9 of each service specification.
 - A process validates its configuration at start-up and refuses to start on an invalid or missing value.
 - A process reports its effective non-secret configuration and its build version on a diagnostics endpoint for
-  operators.
+  operators ([Proposed] from Stage 4, with the edge; IM-20).
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 
@@ -186,9 +187,9 @@ Conventions:
 | Topic | Requirement |
 |---|---|
 | Version and extensions | [Intended] the proposal targets PostgreSQL 16 to 18 with a vector extension and a BM25 extension. The vector extension must offer exact search and an approximate index. The BM25 extension is an open choice with licence implications (O-3 in [01 §16](../01-target-architecture.md#16-open-questions)); until the Stage 4 retrieval gate shows it is needed, lexical search uses the built-in full-text search. The start therefore needs the vector extension only. |
-| Schemas and roles | one schema and one runtime role per service; the role owns its schema and its `*_api` schema, has `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions. A separate migration role per service holds DDL rights. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. |
-| Migrations | each service ships versioned, forward-only migrations for its own schema, applied by its migration role before the new version starts. A change to an `*_api` view follows the compatibility rules of [10 §10](10-contracts-and-data-models.md#10-versioning-and-compatibility). |
-| Partitioning | the tables that grow with the corpus are partitioned by corpus; per-run tables by run. A corpus or a run is dropped as a partition, not deleted row by row. |
+| Schemas and roles | per service: one schema, one `*_api` schema, a migration role and a runtime role. The migration role owns both schemas and every object in them and applies the service's migrations. The runtime role has usage on them and the data rights its process needs, `SELECT` on the `*_api` schemas it is entitled to read, and `EXECUTE` on the `pipeline` functions. Views in `*_api` run with their owner's rights, so a consumer needs no right on the underlying tables. [Proposed] The runtime role is named after its service, and `navigation-api` adds a read-only role (section 6); the coordinator's schemas are `pipeline` and `pipeline_api`. The migration role is `<service>_migrator`, cannot log in and holds the rights of its runtime role, so its views can read the contracts its service consumes. The `*_api` schemas a role reads are those whose contracts list it as a consumer in [10 §8](10-contracts-and-data-models.md#8-read-contracts). Every runtime role may read the migration ledger `public.schema_migrations`, which readiness checks ([09 §10](09-orchestration-messaging-ssd.md#10-deployment-and-configuration)). |
+| Migrations | each service ships versioned, forward-only migrations for its own schema, applied by its migration role before the new version starts. [Proposed] The migrations of all services form one sequence, because a view of one service may read another's contract: each file names its service and runs as that service's migration role; the first, run by the cluster administrator, creates the roles and schemas. An applied file never changes. A change to an `*_api` view follows the compatibility rules of [10 §10](10-contracts-and-data-models.md#10-versioning-and-compatibility). |
+| Partitioning | the tables that grow with the corpus are partitioned by corpus; per-run tables by run. A corpus or a run is dropped as a partition, not deleted row by row. Keys of a partitioned table include its partition key. [Proposed] Until the first operation that drops or replaces a corpus (Stage 5), each table partitioned by corpus has one default partition, created by its migration; per-corpus partitions, and how they are created, arrive with that operation. |
 | Connections | each process has a bounded pool. If a connection pooler is introduced, it must run in transaction mode; the design is compatible with it because every lock it uses is transaction-scoped ([09 §5](09-orchestration-messaging-ssd.md#5-event-log)). |
 | Backup and recovery | continuous archiving with point-in-time recovery. Because jobs, events and data share the cluster, a restore returns every schema to one consistent moment and workers resume from the ledger ([01 §9.4](../01-target-architecture.md#94-alternative-flow-failure-and-recovery)). Recovery objectives are set by the operator (section 11, P-2). |
 | What is costly to lose | in order: source registrations and chunk text; chunk vectors and mentions (GPU time to recompute); summaries (LLM time); identities of communities and lineage. The latent layer, the structural layer, analytics runs, passports and layouts are recomputable from those. |
@@ -211,8 +212,8 @@ would change it).
 
 | Layer | Requirement |
 |---|---|
-| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. |
-| Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. |
+| Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity in the proxy; no other environment has that setting. [Proposed] Until the proxy is deployed (Stage 4), API ports are published on the loopback interface only and callers send the identity headers themselves; no API has a default identity. |
+| Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. Until O-5, a role named in `X-User-Roles` holds for every corpus. |
 | Document-level access | not designed. Whether it is needed is open (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions)); if it is, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
 | Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |
 | Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
@@ -292,9 +293,9 @@ proven on the latter and scale on the former; neither replaces the other.
 
 | Procedure | Outline |
 |---|---|
-| Deploy or upgrade | apply migrations per service (forward-only); start the new version of producers before consumers when a contract gains a field, consumers before producers when a field is dropped after its deprecation period; workers drain: they finish or release their job on shutdown and the lease covers a crash |
+| Deploy or upgrade | apply the migrations, one forward-only sequence (section 5.1); start the new version of producers before consumers when a contract gains a field, consumers before producers when a field is dropped after its deprecation period; workers drain: they finish or release their job on shutdown and the lease covers a crash |
 | Roll back | images roll back; migrations do not. A migration must keep the previous version working (expand, then contract in a later release). |
-| Restore | point-in-time recovery of the cluster; restart workers; the coordinator's reconciliation re-derives missing jobs. Files written to the blob store after the recovery point are orphans and are harmless. |
+| Restore | point-in-time recovery of the cluster; restart workers; the scheduler resumes from the restored cursor, which the restored jobs match. Files written to the blob store after the recovery point are orphans and are harmless. |
 | A dead job | inspect the error; fix the cause; retry through the operations API. For an ordered stage, later batches of that corpus wait behind it. |
 | Reprocessing | campaigns only ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); each is rehearsed in staging on a copy of the reference corpus |
 | Removing a corpus | set its registry row `removed` (the row stays) and cancel its jobs; drop its partitions in every schema; delete a blob only when no document version of another corpus has its content hash; mentions are shared across corpora by `text_hash` and are kept |
@@ -307,7 +308,7 @@ proven on the latter and scale on the former; neither replaces the other.
 | Level | Expectation |
 |---|---|
 | Configuration | every process refuses an invalid configuration at start-up, with a message naming the variable |
-| Database grants | an automated test connects as each service role and verifies that it cannot read a table outside `*_api` schemas or write outside its own |
+| Database grants | an automated test acts as each service role and verifies that it cannot read a table outside `*_api` schemas or write outside its own |
 | Migration | every migration runs on an empty database and on the previous release's populated database; the previous release's tests still pass against the migrated schema |
 | Resilience | stopping each process abruptly, once, during a three-batch run still ends with the same final counts ([09 §11](09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria)) |
 | Restore | a restore to a moment in the middle of a run completes the run after restart |

@@ -1,0 +1,36 @@
+[tool.uv.workspace]
+members = ["libs/*", "services/*"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "jsonschema>=4.25",
+    "langchain-text-splitters==1.2.0",
+    "mypy",
+    "pytest",
+    "pyyaml>=6.0.4",
+    "rfc3339-validator>=0.1.4",
+    "ruff",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["libs/ig_common/src", "services/coordinator/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "scripts", "tools"]
+
+[tool.pytest.ini_options]
+testpaths = ["libs", "services", "tests", "tools"]
+addopts = "--import-mode=importlib -p no:cacheprovider"
+pythonpath = ["tools/parity", "tests"]
+
+[[tool.mypy.overrides]]
+module = ["sklearn.*", "threadpoolctl"]  # ship no type information
+ignore_missing_imports = true

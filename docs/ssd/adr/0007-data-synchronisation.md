@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [01 §7.1](../01-target-architecture.md#71-cross-service-consistency), [10](../infrastructure/10-contracts-and-data-models.md) |
 
@@ -79,4 +79,4 @@ idempotency.
 
 ## Status
 
-Proposed. Needs the owner's review.
+Accepted by the owner on 2026-12-04.

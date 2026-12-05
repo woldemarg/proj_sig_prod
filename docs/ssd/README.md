@@ -68,7 +68,9 @@ docs/ssd/
 │   ├── common.schema.json
 │   ├── jobs.schema.json
 │   ├── events.schema.json
-│   └── llm-gateway.openapi.yaml
+│   ├── llm-gateway.openapi.yaml
+│   ├── coordinator.openapi.yaml
+│   └── ingestion.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```
@@ -108,9 +110,8 @@ docs/ssd/
 
 ## Status of the architectural decisions
 
-**All eleven decision records are Proposed. None is Accepted.** They were written without a review round with the
-owner; approval is the next step, in the order the roadmap needs them
-([12 §5](12-implementation-roadmap.md#5-decisions-and-inputs-needed-by-stage)).
+**Ten of the eleven decision records were accepted by the owner on 2026-12-04**; ADR 0009 stays Proposed (below). The
+first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md).
 
 One decision rests on an interpretation that the sources cannot settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node

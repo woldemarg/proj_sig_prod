@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted (owner, 2026-12-04) |
 | **Date** | 2026-12-04 |
 | **Specified in** | [04](../services/04-graph-ssd.md) |
 
@@ -79,5 +79,5 @@ hidden change.
 
 ## Status
 
-Proposed. Needs the owner's review. The scale modes are not validated; each is accepted separately on the retrieval
+Accepted by the owner on 2026-12-04. The scale modes are not validated; each is accepted separately on the retrieval
 suite when it is introduced.
