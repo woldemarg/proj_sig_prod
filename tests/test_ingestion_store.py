@@ -175,6 +175,25 @@ def test_a_deleted_document_retires_its_sealed_chunks_and_nothing_else(url: str)
     assert [e["payload"]["documents"] for e in logged_events(url) if e["event_type"] == SEALED] == [1, 0]
 
 
+def test_a_document_deleted_before_its_first_seal_is_never_added(url: str) -> None:
+    with connect(url, "ingestion") as conn:
+        add(conn, "a", [0, 1])
+        conn.execute("UPDATE ingestion.documents SET state = 'deleted' WHERE external_id = 'a'")  # 02 §7.4
+        assert seal(conn, "c") is None  # its ready version is never published, so never retired either
+
+
+def test_an_older_version_ready_after_a_newer_one_was_sealed_is_never_added(url: str) -> None:
+    with connect(url, "ingestion") as conn:
+        add(conn, "a", [0], state="processing")
+        add(conn, "a", [1], version=2)  # finishes first (02 §7.2: each version on its own)
+        assert seal(conn, "c") is not None
+        conn.execute("UPDATE ingestion.document_versions SET state = 'ready' WHERE document_version = 1")
+        other = add(conn, "b", [2])  # registered after it: the older version must not hold it back
+        assert seal(conn, "c") is not None
+        assert batch(conn, 2)[1] == [(other[0], "add", 0)]
+        assert seal(conn, "c") is None
+
+
 def test_batch_seq_is_gapless_from_1_under_concurrent_sealing(url: str) -> None:
     writers = 8
     start = threading.Barrier(writers, timeout=60)

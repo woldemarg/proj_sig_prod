@@ -11,7 +11,8 @@ from psycopg.types.json import Jsonb
 SEALED = "ingestion.batch.sealed.v1"
 
 # Ready versions not sealed yet, in registration order, with their chunk counts: the first one, then the next ones
-# while the running total stays within `max` (no `max`: all). A version is never split.
+# while the running total stays within `max` (no `max`: all). A version is never split. A version of a deleted
+# document, or one older than a sealed version of its document, is never added (02 §7.3).
 ADDED = """
 SELECT document_id, document_version, chunks FROM (
     SELECT v.document_id, v.document_version, v.registered_seq, count(c.chunk_id) AS chunks,
@@ -20,7 +21,9 @@ SELECT document_id, document_version, chunks FROM (
     JOIN ingestion.documents d USING (document_id)
     LEFT JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version, c.chunking_profile)
                                   = (d.corpus_id, v.document_id, v.document_version, v.chunking_profile)
-    WHERE d.corpus_id = %(corpus)s AND v.state = 'ready' AND v.sealed_batch_seq IS NULL
+    WHERE d.corpus_id = %(corpus)s AND d.state <> 'deleted' AND v.state = 'ready' AND v.sealed_batch_seq IS NULL
+      AND NOT EXISTS (SELECT FROM ingestion.document_versions s WHERE s.document_id = v.document_id
+                      AND s.document_version > v.document_version AND s.sealed_batch_seq IS NOT NULL)
     GROUP BY v.document_id, v.document_version, v.registered_seq
     WINDOW w AS (ORDER BY v.registered_seq)
 ) pending

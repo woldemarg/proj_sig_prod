@@ -310,7 +310,9 @@ The sealing transaction:
 
 1. takes the next `batch_seq`;
 2. adds the chunks of versions that became `ready` since the previous seal, in `position` order, cutting at
-   `seal.max_chunks` on a document boundary; a version above the cap is sealed alone;
+   `seal.max_chunks` on a document boundary; a version above the cap is sealed alone. A version of a `deleted`
+   document is never added, nor one older than a sealed version of its document: its chunks stay unsealed and are
+   never current;
 3. adds as `retire` the current chunks of versions that became `superseded`, and of every version of a `deleted`
    document. A supersession is sealed whole: the additions of the new version and the retirements of the old one
    are in the same batch;
