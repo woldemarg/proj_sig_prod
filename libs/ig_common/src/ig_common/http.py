@@ -47,19 +47,15 @@ class ApiError(Exception):
         self.code, self.message, self.details = code, message, details
 
 
-def _absent(value: object) -> bool:
-    return value is None
-
-
 class Error(BaseModel):
     """The error object of 10 §7; an absent optional field is left out, never null."""
 
     code: str
     message: str
     retryable: bool
-    details: dict[str, Any] | None = Field(default=None, exclude_if=_absent)
+    details: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
     correlation_id: uuid.UUID
-    trace_id: str | None = Field(default=None, exclude_if=_absent)
+    trace_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ErrorResponse(BaseModel):

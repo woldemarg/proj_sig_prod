@@ -7,9 +7,8 @@ rolling the whole transaction back (`complete_job` refuses a stale owner). Outpu
 own transactions, must be idempotent (09 §7.1): a repeated job finds it. A handler signals a failure by raising
 `JobFailed`; any other exception, its own SQL errors included, is a retryable `internal_error` (10 §7).
 
-The worker holds two connections, one for the handler and one for the heartbeat thread, which reopens its connection
-after a drop. It validates the claimed job and the events it emits when given a `validate` callable (tests and CI,
-10 §11).
+The worker holds two connections, one for the handler and one for the heartbeat thread; each is reopened after a drop.
+It validates the claimed job and the events it emits when given a `validate` callable (tests and CI, 10 §11).
 """
 
 import contextlib
@@ -138,10 +137,18 @@ class Worker:
         self.beat.close()
 
     def run(self, stop: threading.Event, poll_seconds: float = 1.0) -> None:
-        """Take jobs until `stop` is set, waiting `poll_seconds` whenever none is claimable."""
+        """Take jobs until `stop` is set, waiting `poll_seconds` whenever none is claimable or the database is out of
+        reach. A connection the database dropped is reopened; a job it dropped mid-way is reclaimed when its lease
+        expires."""
         while not stop.is_set():
-            if not self.run_once():
-                stop.wait(poll_seconds)
+            try:
+                if self.conn.closed:
+                    self.conn = psycopg.connect(self.url, autocommit=True)
+                if self.run_once():
+                    continue
+            except psycopg.OperationalError:
+                log.warning("the database is out of reach", exc_info=True)
+            stop.wait(poll_seconds)
 
     def run_once(self) -> bool:
         """Claim one job and run it to completion or failure; False if none was claimable."""

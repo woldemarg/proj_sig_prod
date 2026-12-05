@@ -9,60 +9,32 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
 from typing import Any
 
-import psycopg
 import pytest
 from contracts import validator
 from fastapi.testclient import TestClient
 from ig_coordinator import api
-from pgtest import connect, needs_database
-from pipelinetest import GROW, PROFILE, enqueue, job
+from ig_coordinator.rules import EPOCH, RUN, SEALED
+from pgtest import connect, needs_database, role_url
+from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 ADMIN = {"X-User-Id": "admin-1", "X-User-Roles": "admin"}
 OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
-PRODUCERS = {
-    "ingestion.batch.sealed.v1": "ingestion",
-    "graph.epoch.published.v1": "graph",
-    "analytics.run.completed.v1": "analytics",
-}
 
 
 @pytest.fixture
 def client(url: str) -> Iterator[TestClient]:
-    with TestClient(api.create(psycopg.conninfo.make_conninfo(url, options="-c role=coordinator"))) as client:
+    with TestClient(api.create(role_url(url, "coordinator"))) as client:
         yield client
-
-
-def envelope(event_type: str, subject: str, payload: dict[str, Any]) -> dict[str, Any]:
-    event = {
-        "event_id": str(uuid.uuid4()),
-        "event_type": event_type,
-        "occurred_at": datetime.now(UTC).isoformat(),
-        "producer": PRODUCERS[event_type],
-        "corpus_id": "c",
-        "subject": subject,
-        "correlation_id": str(uuid.uuid4()),
-        "causation_id": str(uuid.uuid4()),
-        "payload": payload,
-    }
-    validator("events").validate(event)
-    return event
-
-
-def publish(url: str, event: dict[str, Any]) -> int:
-    with connect(url, PRODUCERS[event["event_type"]]) as conn:
-        [(seq,)] = conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),)).fetchall()
-    return int(seq)
 
 
 def seal(seq: int) -> dict[str, Any]:
     payload = {"batch_id": str(uuid.uuid4()), "batch_seq": seq, "chunks_added": 3, "chunks_retired": 0, "documents": 1}
     payload |= {"chunking_profile": "chunking:p@000000000000", "embedding_profile": "embedding:p@000000000000"}
-    return envelope("ingestion.batch.sealed.v1", f"batch:{seq}", payload)
+    return envelope(SEALED, f"batch:{seq}", payload)
 
 
 def sealed(url: str, seq: int) -> int:
@@ -72,7 +44,7 @@ def sealed(url: str, seq: int) -> int:
 def epoch(url: str, number: int, through: int) -> int:
     payload = {"epoch": number, "cause": "batch", "through_batch_seq": through, "growth_run": 1, "counts": {}}
     payload |= {"changed_concepts": 4, "changed_entities": 0}
-    return publish(url, envelope("graph.epoch.published.v1", f"epoch:{number}", payload))
+    return publish(url, envelope(EPOCH, f"epoch:{number}", payload))
 
 
 def racing(url: str, role: str, statement: str, params: tuple[Any, ...], request: Callable[[], Any]) -> Any:
@@ -193,7 +165,7 @@ def test_a_per_batch_kind_left_unbound_until_the_first_sealed_batch_stays_unboun
         [(other,)] = conn.execute("SELECT pipeline.register_profile('extractor', 'y', '{}')").fetchall()
         [(structural,)] = conn.execute("SELECT pipeline.register_profile('structural', 's', '{}')").fetchall()
         [(resolution,)] = conn.execute("SELECT pipeline.register_profile('resolution', 'r', '{}')").fetchall()
-    assert corpus(client, "c", {"extractor": extractor}).status_code == 200  # before any batch
+    assert corpus(client, "c", {"extractor": extractor, "growth": PROFILE}).status_code == 200  # before any batch
     sealed(url, 1)
     rebound = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # rebinding is allowed
     assert rebound.json()["profiles"] == {"extractor": other, "growth": PROFILE}
@@ -202,6 +174,20 @@ def test_a_per_batch_kind_left_unbound_until_the_first_sealed_batch_stays_unboun
     assert refused.json()["error"]["details"] == {"kinds": ["resolution", "structural"]}
     assert corpus(client, "c", {"growth": PROFILE}).status_code == 200  # unbinding is allowed
     assert error(corpus(client, "c", {"extractor": other})) == (409, "conflict")  # and then final
+    assert corpus(client, "c", {}).status_code == 200
+    assert error(corpus(client, "c", {"growth": PROFILE})) == (409, "conflict")  # growth grows batch by batch too
+
+
+def test_a_corpus_refuses_the_kinds_whose_jobs_the_scheduler_cannot_coalesce_yet(client: TestClient, url: str) -> None:
+    with connect(url, "coordinator") as conn:
+        kinds = ("analytics", "passport", "summary")
+        profiles = {
+            k: conn.execute("SELECT pipeline.register_profile(%s, 'p', '{}')", (k,)).fetchone()[0] for k in kinds
+        }
+    refused = corpus(client, "d", profiles)
+    assert error(refused) == (400, "invalid_request")
+    assert refused.json()["error"]["details"] == {"kinds": ["analytics", "passport"]}
+    assert corpus(client, "d", {"summary": profiles["summary"]}).status_code == 200
 
 
 def test_a_corpus_change_stopped_after_its_writes_stores_nothing(
@@ -237,7 +223,7 @@ def test_a_corpus_is_found_by_its_alias_and_summarises_the_newest_batch_epoch_an
     for run in (str(uuid.uuid4()), str(uuid.uuid4())):  # the second is the newest
         payload = {"run_id": run, "based_on_epoch": 3, "levels": 1, "communities_by_level": {"0": 2}}
         payload |= {"lineage": lineage, "analytics_profile": "analytics:p@000000000000"}
-        publish(url, envelope("analytics.run.completed.v1", f"run:{run}", payload))
+        publish(url, envelope(RUN, f"run:{run}", payload))
     found = client.get("/v1/corpora/a", headers=OPERATOR).json()
     assert (found["corpus_id"], found["aliases"]) == ("c", ["a"])
     assert (found["last_sealed_batch"], found["last_epoch"], found["last_run"]) == (2, 3, run)
@@ -310,6 +296,17 @@ def test_an_operator_retries_a_dead_job_and_nothing_else(client: TestClient, url
     assert error(client.post(f"/v1/jobs/{queued}:retry", headers=OPERATOR)) == (409, "conflict")
     assert error(client.post(f"/v1/jobs/{uuid.uuid4()}:retry", headers=OPERATOR)) == (404, "not_found")
     assert audit(url) == [("operator-1", "retry_job", dead)]
+
+
+def test_timestamps_are_in_utc_whatever_zone_a_session_starts_in(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PGTZ", "Etc/GMT-9")  # libpq starts every session in this zone
+    with connect(url, "coordinator") as conn:
+        (dead,) = enqueue(conn, job(1))
+        conn.execute("UPDATE pipeline.jobs SET status = 'dead' WHERE job_id = %s", (dead,))
+    with TestClient(api.create(role_url(url, "coordinator"))) as client:
+        retried = client.post(f"/v1/jobs/{dead}:retry", headers=OPERATOR).json()  # a job read back as JSON
+        [listed] = client.get("/v1/corpora", headers=OPERATOR).json()["items"]
+    assert retried["created_at"].endswith("Z") and listed["created_at"].endswith("Z")
 
 
 def test_a_retry_waits_for_a_cancel_in_progress_and_then_conflicts(client: TestClient, url: str) -> None:

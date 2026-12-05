@@ -22,13 +22,14 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from ig_coordinator.rules import SEALED
-from ig_coordinator.scheduler import CONSUMER
+from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
 
-SCHEMA_VERSION = 7  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
+SCHEMA_VERSION = 8  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 NAME = r"^[a-z][a-z0-9-]{0,39}$"
-PER_BATCH = {"extractor", "resolution", "structural"}  # bound before the first sealed batch, or never (09 §6)
+# Batch-scoped ordered stages: bound before the first sealed batch, or never (09 §6)
+PER_BATCH = {"extractor", "resolution", "structural", "growth"}
 IDEMPOTENCY = sql.Identifier("pipeline", "idempotency_keys")
 
 ProfileKind = Literal[
@@ -286,6 +287,9 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         wrong = sorted(kind for kind, profile in body.profiles.items() if kind_of.get(profile) != kind)
         if wrong:
             raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
+        if unsupported := sorted(UNSUPPORTED_KINDS.intersection(kinds)):
+            message = "the scheduler coalesces these kinds' jobs from Stage 6 (09 §6.1)"
+            raise http.ApiError("invalid_request", message, {"kinds": unsupported})
         bound = conn.execute("SELECT kind FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
         late = sorted(PER_BATCH.intersection(kinds) - {row["kind"] for row in bound})
         query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
@@ -411,11 +415,22 @@ def _metrics(pool: ConnectionPool[Conn]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _utc(conn: Conn) -> None:
+    conn.execute("SET TIME ZONE 'UTC'")  # timestamps in UTC (10 §9), whatever zone the session started in
+
+
 def create(url: str) -> FastAPI:
     """The operations API on the database at `url`, connected as role `coordinator`."""
     kwargs = {"autocommit": True, "row_factory": dict_row}
     pool = ConnectionPool(
-        url, min_size=1, max_size=POOL_SIZE, timeout=POOL_WAIT, open=False, connection_class=Conn, kwargs=kwargs
+        url,
+        min_size=1,
+        max_size=POOL_SIZE,
+        timeout=POOL_WAIT,
+        open=False,
+        connection_class=Conn,
+        kwargs=kwargs,
+        configure=_utc,
     )
 
     @contextlib.asynccontextmanager

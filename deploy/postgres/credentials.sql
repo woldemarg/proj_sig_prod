@@ -1,0 +1,3 @@
+-- The runtime roles' passwords in the Compose project (deploy/compose), passed as psql variables. The migrations create
+-- the roles without one; a platform sets them from its secret store instead (11 §4, §6).
+ALTER ROLE coordinator PASSWORD :'coordinator';

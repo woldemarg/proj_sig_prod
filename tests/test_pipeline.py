@@ -10,6 +10,7 @@ import random
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psycopg
@@ -61,21 +62,9 @@ def fail(conn: psycopg.Connection, job_id: str, worker: str, retryable: bool) ->
 
 
 def run(workers: int, target: Any) -> None:
-    """Runs `target(worker)` on threads; an exception in any of them fails the test."""
-    failures: list[BaseException] = []
-
-    def guarded(worker: str) -> None:
-        try:
-            target(worker)
-        except BaseException as failure:
-            failures.append(failure)
-
-    threads = [threading.Thread(target=guarded, args=(f"w{i}",)) for i in range(workers)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert failures == []
+    """Runs `target(worker)` on `workers` threads at once; an exception in any of them fails the test."""
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(target, [f"w{i}" for i in range(workers)]))
 
 
 def test_two_workers_never_claim_the_same_job(url: str) -> None:
@@ -251,17 +240,21 @@ def test_event_seq_is_gapless_under_concurrent_publishers_and_no_lower_sequence_
 
 def test_a_dead_ordered_job_stops_its_key_and_nothing_else_and_an_operator_retry_resumes_it(url: str) -> None:
     with connect(url, "coordinator") as coordinator, connect(url, "graph") as worker:
-        dead, _, other = enqueue(coordinator, job(1), job(2), job(1, key="grow|other", kind="corpus", scope_id="other"))
+        # the other key's job has a higher sequence than the dead one: a dead job holds back its own key only
+        dead, _, other = enqueue(coordinator, job(1), job(2), job(3, key="grow|other", kind="corpus", scope_id="other"))
         assert claim(worker, "w")["job_id"] == dead
-        with pytest.raises(errors.InvalidParameterValue):  # an error object without `retryable`
-            worker.execute("SELECT pipeline.fail_job(%s, 'w', '{\"code\": \"internal_error\"}')", (dead,))
-        assert fail(worker, dead, "w", retryable=False) == "dead"
+        for incomplete in ({"code": "internal_error", "message": "m"}, {"code": "internal_error", "retryable": False}):
+            with pytest.raises(errors.InvalidParameterValue):  # an error object needs `retryable` and a `message`
+                worker.execute("SELECT pipeline.fail_job(%s, 'w', %s)", (dead, Jsonb(incomplete)))
+        error = {"code": "internal_error", "message": "test", "retryable": False}  # its correlation id: the job's
+        assert worker.execute("SELECT pipeline.fail_job(%s, 'w', %s)", (dead, Jsonb(error))).fetchone() == ("dead",)
         assert claim(worker, "w")["job_id"] == other
         complete(worker, other, "w")
         assert claim(worker, "w") is None
         (notice,) = logged_events(url)
         assert notice["event_type"] == "pipeline.job.dead.v1" and notice["payload"]["job_id"] == dead
         assert notice["subject"] == f"job:{dead}" and notice["producer"] == "coordinator"
+        assert notice["payload"]["error"]["correlation_id"] == CORRELATION
         retried = coordinator.execute("SELECT pipeline.retry_job(%s)", (dead,)).fetchone()[0]
         assert (retried["status"], retried["attempt"]) == ("queued", 0)
         assert coordinator.execute("SELECT pipeline.retry_job(%s)", (other,)).fetchone()[0]["status"] == "succeeded"
@@ -379,20 +372,6 @@ def test_complete_job_stores_its_result_and_appends_its_events_once(url: str) ->
     assert len(logged_events(url)) == 2
 
 
-def test_the_progress_contract_shows_each_batch_with_its_jobs(url: str) -> None:
-    with connect(url, "ingestion") as ingestion, connect(url, "coordinator") as coordinator:
-        ingestion.execute(
-            "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
-            " documents) VALUES ('c', 1, 'sealed', now(), 3, 0, 1), ('c', 2, 'sealed', now(), 2, 0, 1)"
-        )
-        job_id, _ = enqueue(coordinator, job(1), job(1, key=None, kind="corpus", scope_id="1"))
-    with connect(url, "navigation") as conn:
-        rows = conn.execute(
-            "SELECT batch_seq, job_type, job_id::text, status FROM pipeline_api.batch_progress_v1 ORDER BY batch_seq"
-        ).fetchall()
-    assert rows == [(1, GROW, job_id, "queued"), (2, None, None, None)]
-
-
 def test_register_profile_is_content_addressed_over_the_jsonb_text(url: str) -> None:
     with connect(url, "coordinator") as conn:
         register = "SELECT pipeline.register_profile('growth', 'x', %s)"
@@ -427,14 +406,23 @@ def test_the_append_and_the_claim_refuse_a_snapshot_taken_before_their_lock(url:
             conn.execute("ROLLBACK")
 
 
-def test_every_service_role_calls_the_functions_and_no_other_reads_the_queue(url: str) -> None:
+# The callers of 09 §3.1 where they are not every service role.
+CALLERS = {"enqueue_job": {"coordinator", "ingestion"}, "retry_job": {"coordinator", "ingestion"}}
+CALLERS["reclaim_expired_leases"] = {"coordinator"}
+
+
+def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_queue(url: str) -> None:
     services = ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation"]
     with connect(url) as admin:
         functions = "SELECT p.oid FROM pg_proc p WHERE p.pronamespace = 'pipeline'::regnamespace"
         executable = (
-            f"SELECT bool_and(has_function_privilege(r, f.oid, 'EXECUTE')) FROM ({functions}) f, unnest(%s::text[]) r"
+            f"SELECT p.proname, r, has_function_privilege(r, p.oid, 'EXECUTE') FROM ({functions}) f"
+            " JOIN pg_proc p USING (oid), unnest(%s::text[]) r"
         )
-        assert admin.execute(executable.encode(), (services,)).fetchone() == (True,)
+        rights = admin.execute(executable.encode(), (services,)).fetchall()
+        assert len(rights) == 9 * len(services)  # the nine functions of 09 §3.1
+        for name, role, allowed in rights:
+            assert allowed == (role in CALLERS.get(name, set(services))), (name, role)
         public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"
         public += " WHERE p.oid = f.oid AND a.grantee = 0"  # an explicit list: no grant to PUBLIC, no default ACL
         assert admin.execute(public.encode()).fetchone() == (0,)

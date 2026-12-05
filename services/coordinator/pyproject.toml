@@ -3,7 +3,11 @@ name = "ig-coordinator"
 version = "0.1.0"
 description = "The coordinator: the trigger table and the scheduler of the pipeline"
 requires-python = "==3.12.*"
-dependencies = ["ig-common", "psycopg-pool>=3.3.3"]
+dependencies = [
+    "ig-common",
+    "psycopg-pool>=3.3.3",
+    "uvicorn>=0.55.0",
+]
 
 [tool.uv.sources]
 ig-common = { workspace = true }

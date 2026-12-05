@@ -130,9 +130,10 @@ paths:
       operationId: putCorpus
       description: >
         (`admin`) Create a corpus or change its title and bound profiles; kinds absent from `profiles` are unbound.
-        `conflict` for a name that is a corpus alias, and for binding `extractor`, `resolution` or `structural` once
-        the corpus has a sealed batch while that kind is unbound (09 §6). Here `{corpus_id}` is never resolved as an
-        alias.
+        `conflict` for a name that is a corpus alias, and for binding `extractor`, `resolution`, `structural` or
+        `growth` once the corpus has a sealed batch while that kind is unbound (09 §6). `invalid_request` for binding
+        `analytics` or `passport` before the stages that run their coalesced jobs (09 §6). Here `{corpus_id}` is never
+        resolved as an alias.
       security:
         - userId: []
           userRoles: []
