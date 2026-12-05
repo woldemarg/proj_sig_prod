@@ -222,9 +222,10 @@ ledger converges to it even if the scheduler crashed between reading an event an
 **Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind
 ([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
 structural build. The per-batch kinds `extractor`, `resolution`, `structural` and `growth` are bound before the first
-batch is sealed: `PUT /v1/corpora/{corpus_id}` refuses with `conflict` to bind one that was unbound once the corpus has
-a sealed batch, because the earlier batches would lack the stage; such a corpus is rebuilt (`rebuild_corpus`, section
-8; IM-16). Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with
+batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpora/{corpus_id}` refuses with
+`conflict` to bind one that was unbound, because the earlier batches would lack the stage, and to unbind one that was
+bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
+Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with
 `invalid_request` to bind their profile kinds, `analytics` and `passport` (section 6.1; IM-17).
 
 ### 6.1 Trigger rules

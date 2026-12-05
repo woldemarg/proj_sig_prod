@@ -21,7 +21,6 @@ leave the service roles on the server. Without it they are skipped; CI sets it.
 | `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
 | `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
-| `tools/extension_spike.py` | the Stage 0 extension spike against the Compose PostgreSQL |
 | `scripts` | the gate |
 | `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator |
 | `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
