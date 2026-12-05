@@ -3,12 +3,15 @@ members = ["libs/*", "services/*"]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "jsonschema>=4.25",
     "mypy",
     "pgvector>=0.5.1",
     "pytest",
+    "pyyaml>=6.0.4",
     "rfc3339-validator>=0.1.4",
     "ruff",
+    "types-pyyaml>=6.0.12.20261122",
 ]
 
 [tool.ruff]
