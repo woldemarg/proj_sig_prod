@@ -8,6 +8,7 @@ contract files (IM-08).
 import functools
 import json
 from pathlib import Path
+from typing import Any
 
 from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
@@ -23,3 +24,8 @@ def validator(name: str) -> Draft202012Validator:
         (schema["$id"], Resource.from_contents(schema)) for schema in schemas.values()
     )
     return Draft202012Validator(schemas[f"{name}.schema.json"], registry=registry, format_checker=FormatChecker())
+
+
+def validate(name: str, document: dict[str, Any]) -> None:
+    """Raises if `document` breaks contract `name`; the worker library's `validate` callable."""
+    validator(name).validate(document)

@@ -13,9 +13,12 @@ from typing import Any
 import psycopg
 from psycopg.types.json import Jsonb
 
-from ig_coordinator.rules import Action, Event, Key, Raise, evaluate
+from ig_coordinator.rules import COALESCED, JOB_TYPES, Action, Event, Key, Raise, evaluate
 
 CONSUMER = "scheduler"
+# The profile kinds of coalesced job types: `_apply` cannot raise a queued job's scope yet, so a corpus may not bind
+# them (IM-17).
+UNSUPPORTED_KINDS = frozenset(JOB_TYPES[job_type][0] for job_type in COALESCED)
 log = logging.getLogger("ig_coordinator.scheduler")
 
 
@@ -49,7 +52,7 @@ class Store:
 
 
 def _apply(conn: psycopg.Connection, action: Action) -> None:
-    if isinstance(action, Raise):  # no M1 corpus binds the profile of a coalesced job type (09 §6.1)
+    if isinstance(action, Raise):  # no corpus binds the profile of a coalesced job type (UNSUPPORTED_KINDS)
         raise NotImplementedError("raising a coalesced job's scope arrives with the first such profile (Stage 6)")
     conn.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(action.job),))
 
@@ -63,6 +66,8 @@ def schedule(conn: psycopg.Connection, corpus_id: str) -> int:
             return 0
         query = "SELECT event_seq FROM pipeline.consumer_cursors WHERE consumer = %s AND corpus_id = %s"
         row = conn.execute(query, (CONSUMER, corpus_id)).fetchone()
+        # ponytail: a pass reads the corpus's whole backlog, and a failing event repeats all of it at every poll; a
+        # LIMIT keeps the cursor's meaning, add it when per-document events arrive (Stage 1).
         events = conn.execute(
             "SELECT event_seq, event_id::text, event_type, correlation_id::text, payload, traceparent, campaign_id"
             " FROM pipeline.events WHERE corpus_id = %s AND event_seq > %s ORDER BY event_seq",
@@ -103,7 +108,7 @@ def run(url: str, stop: threading.Event, poll_seconds: float = 1.0) -> None:
             if conn is None or conn.closed:
                 conn = psycopg.connect(url, autocommit=True)
             _poll(conn)
-        except psycopg.OperationalError:
+        except Exception:  # a dropped connection or any other failure: the next poll tries again
             log.exception("scheduler poll failed")
         stop.wait(poll_seconds)
     if conn is not None:

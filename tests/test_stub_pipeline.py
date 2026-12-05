@@ -13,17 +13,15 @@ import threading
 import time
 from collections.abc import Iterator
 from importlib.resources import files
-from typing import Any
 
-import psycopg
-from contracts import validator
+from contracts import validate, validator
 from ig_common.worker import Handler, JobFailed, Task, Worker
-from pgtest import connect, needs_database
+from ig_coordinator.rules import EPOCH, GROWN
+from pgtest import connect, needs_database, role_url
 from pipelinetest import logged_events, running, seal, until
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-GROWN, EPOCH = "graph.latent.grown.v1", "graph.epoch.published.v1"
 GROW, PUBLISH = "graph.grow_latent", "graph.publish_epoch"
 
 
@@ -73,18 +71,14 @@ def stubs(failing: set[tuple[str, int]]) -> dict[str, Handler]:
     return {GROW: grow, PUBLISH: publish}
 
 
-def check(name: str, document: dict[str, Any]) -> None:
-    validator(name).validate(document)
-
-
 @contextlib.contextmanager
 def working(url: str, failing: frozenset[tuple[str, int]] = frozenset(), count: int = 3) -> Iterator[None]:
     """`count` stub workers on threads, as `graph`, polling every 20 ms; stopped on exit."""
     stop = threading.Event()
-    graph = psycopg.conninfo.make_conninfo(url, options="-c role=graph")
+    graph = role_url(url, "graph")
     with contextlib.ExitStack() as stack:
         workers = [
-            stack.enter_context(Worker(graph, "graph", stubs(set(failing)), validate=check)) for _ in range(count)
+            stack.enter_context(Worker(graph, "graph", stubs(set(failing)), validate=validate)) for _ in range(count)
         ]
         threads = [threading.Thread(target=worker.run, args=(stop, 0.02)) for worker in workers]
         for thread in threads:

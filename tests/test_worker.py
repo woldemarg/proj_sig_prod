@@ -13,21 +13,17 @@ from typing import Any
 
 import psycopg
 import pytest
-from contracts import validator
+from contracts import validate
 from ig_common.worker import Event, JobFailed, Task, Worker
-from pgtest import connect, needs_database
+from ig_coordinator.rules import GROWN
+from pgtest import connect, needs_database, role_url
 from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events
 
 pytestmark = needs_database
-GROWN = "graph.latent.grown.v1"
 
 
 class Crash(BaseException):
     """The process dies here: nothing of the worker runs after it, not even its error handling."""
-
-
-def check(name: str, document: dict[str, Any]) -> None:
-    validator(name).validate(document)
 
 
 def grown(task: Task) -> list[Event]:
@@ -46,8 +42,8 @@ def probe(url: str) -> Iterator[str]:
 
 
 def worker(url: str, handler: Callable[[Task], None], **options: Any) -> Worker:
-    graph = psycopg.conninfo.make_conninfo(url, options="-c role=graph")
-    return Worker(graph, "graph", {GROW: handler}, validate=check, **options)
+    graph = role_url(url, "graph")
+    return Worker(graph, "graph", {GROW: handler}, validate=validate, **options)
 
 
 def output(url: str) -> list[tuple[str, int]]:
@@ -288,6 +284,27 @@ def test_completion_events_carry_ids_derived_from_the_job_and_its_correlation(
         assert result["growth_run"] == 1
         assert admin.execute("SELECT DISTINCT traceparent FROM pipeline.events").fetchall() == [(trace,)]
     assert worker_log(caplog) == []
+
+
+def test_run_reopens_a_connection_the_database_dropped(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    done: list[str] = []
+    stop = threading.Event()
+
+    def handler(task: Task) -> None:
+        with task.finish(grown(task)):
+            pass
+        done.append(task.job["job_id"])
+        stop.set()
+
+    guard = threading.Timer(30, stop.set)  # a broken loop ends the test instead of hanging it
+    guard.start()
+    with worker(url, handler) as only, connect(url) as admin, connect(url, "coordinator") as coordinator:
+        admin.execute("SELECT pg_terminate_backend(%s)", (only.conn.info.backend_pid,))
+        jobs = enqueue(coordinator, job(1))
+        only.run(stop, poll_seconds=0.01)
+    guard.cancel()
+    assert done == list(jobs)
+    assert worker_log(caplog) == ["the database is out of reach"]
 
 
 def test_run_waits_for_jobs_until_stopped_and_each_worker_has_its_own_id(url: str) -> None:

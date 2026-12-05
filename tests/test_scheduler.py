@@ -6,20 +6,16 @@ against the job contract.
 
 import threading
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from contracts import validator
 from ig_coordinator import scheduler
-from ig_coordinator.rules import Key
+from ig_coordinator.rules import BUILT, GROWN, SEALED, Key
 from pgtest import connect, needs_database
-from pipelinetest import LOOP, running, until
-from psycopg.types.json import Jsonb
+from pipelinetest import LOOP, envelope, publish, running, until
 
 pytestmark = needs_database
-SEALED, GROWN, BUILT = "ingestion.batch.sealed.v1", "graph.latent.grown.v1", "graph.structural.built.v1"
-PRODUCERS = {SEALED: "ingestion", GROWN: "graph", BUILT: "graph"}
 
 
 def bind(url: str, *kinds: str) -> None:
@@ -32,28 +28,10 @@ def bind(url: str, *kinds: str) -> None:
             )
 
 
-def publish(url: str, event_type: str, subject: str, **payload: Any) -> int:
-    producer = PRODUCERS[event_type]
-    event = {
-        "event_id": str(uuid.uuid4()),
-        "event_type": event_type,
-        "occurred_at": datetime.now(UTC).isoformat(),
-        "producer": producer,
-        "corpus_id": "c",
-        "subject": subject,
-        "correlation_id": str(uuid.uuid4()),
-        "causation_id": str(uuid.uuid4()),
-        "payload": payload,
-    }
-    with connect(url, producer) as conn:
-        [(seq,)] = conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),)).fetchall()
-    return int(seq)
-
-
 def sealed(url: str, seq: int) -> int:
     batch = {"batch_id": str(uuid.uuid4()), "batch_seq": seq, "chunks_added": 3, "chunks_retired": 0, "documents": 1}
     profiles = {"chunking_profile": "chunking:p@000000000000", "embedding_profile": "embedding:p@000000000000"}
-    return publish(url, SEALED, f"batch:{seq}", **batch, **profiles)
+    return publish(url, envelope(SEALED, f"batch:{seq}", batch | profiles))
 
 
 def graph_event(url: str, event_type: str, seq: int) -> int:
@@ -64,7 +42,7 @@ def graph_event(url: str, event_type: str, seq: int) -> int:
     else:
         payload |= {"through_change_seq": 9, "anchors_bridging": 0, "names_bridging": 0, "comention_edges": 0}
         payload |= {"structural_profile": "structural:p@000000000000"}
-    return publish(url, event_type, f"batch:{seq}", **payload)
+    return publish(url, envelope(event_type, f"batch:{seq}", payload))
 
 
 def jobs(url: str) -> list[tuple[str, str, str | None, int | None]]:
@@ -205,12 +183,18 @@ def test_run_follows_the_log_reclaims_leases_while_a_pass_fails_and_retries_that
             raise RuntimeError("poisoned")
         return evaluate(event, store)
 
+    def broken(conn: Any) -> None:
+        raise RuntimeError("not a database error")
+
     monkeypatch.setattr(scheduler, "evaluate", poisoned)
     sealed(url, 2)
     status = "SELECT status FROM pipeline.jobs WHERE job_id = %s"
     with running(url), connect(url) as admin:
         assert until(lambda: admin.execute(status, (claimed["job_id"],)).fetchone() == ("queued",))
         assert until(lambda: "scheduler pass failed" in caplog.text)
+        with monkeypatch.context() as patched:  # a poll that fails outside a pass: the loop goes on
+            patched.setattr(scheduler, "_poll", broken)
+            assert until(lambda: "scheduler poll failed" in caplog.text)
         assert jobs(url) == [GROW_1]  # the failed pass enqueued nothing and left the cursor
         failing.clear()
         assert until(lambda: jobs(url) == [GROW_1, grow(2)])

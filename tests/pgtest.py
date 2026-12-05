@@ -31,6 +31,11 @@ def database() -> Iterator[str]:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
+def role_url(url: str, role: str, **params: str) -> str:
+    """`url` with its sessions switched to `role` from the start, as a service connects."""
+    return psycopg.conninfo.make_conninfo(url, options=f"-c role={role}", **params)
+
+
 def connect(url: str, role: str | None = None) -> psycopg.Connection:
     """An autocommit connection, switched to `role` for the session when one is given."""
     conn = psycopg.connect(url, autocommit=True)

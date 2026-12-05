@@ -73,7 +73,8 @@ being appended; only the creation of new jobs waits. When it restarts it continu
 
 ### 3.1 Database functions (used by every service)
 
-All functions are in schema `pipeline`; every service role may execute them and has no other privilege on the schema.
+All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it
+(every service runs workers and registers its default profiles) and has no other privilege on the schema (IM-18).
 They run with the rights of the coordinator's migration role, and no other role may execute them.
 
 - **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
@@ -93,7 +94,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `claim_job(job_types text[], worker_id text, lease_seconds int)` | workers | returns one claimable job and marks it `running`, or returns nothing | row lock with skip-locked semantics |
 | `heartbeat(job_id uuid, worker_id text, lease_seconds int)` | workers | extends the lease; returns false if the lease is no longer the caller's | — |
 | `complete_job(job_id uuid, worker_id text, result jsonb, events jsonb[])` | workers | marks `succeeded`, stores `result`, appends the events, all in the caller's transaction | lease owner check; deterministic event ids |
-| `fail_job(job_id uuid, worker_id text, error jsonb)` | workers | records the error; decides `queued` with back-off or `dead` | lease owner check |
+| `fail_job(job_id uuid, worker_id text, error jsonb)` | workers | records the error, which needs `code`, `message` and `retryable` and takes the job's `correlation_id` when it carries none (IM-19); decides `queued` with back-off or `dead` | lease owner check |
 | `reclaim_expired_leases()` | `coordinator` (scheduler loop) | fails every `running` job whose lease has expired as its owner would, with `error.code = lease_lost` (retryable); returns how many | a reclaimed job is no longer `running` |
 | `retry_job(job_id uuid)` | `coordinator` (operations API); `ingestion-api` (document retry) | `dead` → `queued`, attempt counter reset | a job not `dead` is returned unchanged |
 | `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
@@ -219,9 +220,11 @@ ledger converges to it even if the scheduler crashed between reading an event an
 
 **Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind
 ([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
-structural build. The per-batch kinds `extractor`, `resolution` and `structural` are bound before the first batch is
-sealed: `PUT /v1/corpora/{corpus_id}` refuses with `conflict` to bind one that was unbound once the corpus has a sealed
-batch, because the earlier batches would lack the stage; such a corpus is rebuilt (`rebuild_corpus`, section 8).
+structural build. The per-batch kinds `extractor`, `resolution`, `structural` and `growth` are bound before the first
+batch is sealed: `PUT /v1/corpora/{corpus_id}` refuses with `conflict` to bind one that was unbound once the corpus has
+a sealed batch, because the earlier batches would lack the stage; such a corpus is rebuilt (`rebuild_corpus`, section
+8; IM-16). Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with
+`invalid_request` to bind their profile kinds, `analytics` and `passport` (section 6.1; IM-17).
 
 ### 6.1 Trigger rules
 
@@ -384,7 +387,7 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 
 | Aspect | Requirement |
 |---|---|
-| Runtime | one stateless process, the operations API on its main thread and the scheduler loop on another; two or more replicas are allowed: the scheduler loop takes a per-corpus advisory lock so that one replica schedules a corpus at a time |
+| Runtime | one stateless process, the operations API on its main thread and the scheduler loop on a daemon thread, which ends with the process (a pass stopped part-way rolls back); two or more replicas are allowed: the scheduler loop takes a per-corpus advisory lock so that one replica schedules a corpus at a time |
 | Configuration | the trigger table (shipped with the release); timer schedules are rows of `pipeline.timers`, seeded at deployment; per job type, rows of `pipeline.job_type_config` seeded at deployment: `max_attempts`, back-off base and cap, lease length, concurrency limits; `analytics.min_epochs_between_runs`, `analytics.changed_fraction`; event retention; the process reads `IG_DATABASE_URL` (role `coordinator`), `IG_COORDINATOR_HTTP_HOST`, `IG_COORDINATOR_HTTP_PORT` and `IG_COORDINATOR_POLL_SECONDS` (the scheduler's poll interval) |
 | Secrets | the database credential of role `coordinator` |
 | Health | `GET /health` (process alive); `GET /ready` (database reachable, and its migration ledger at the last migration this release reads or beyond) |
