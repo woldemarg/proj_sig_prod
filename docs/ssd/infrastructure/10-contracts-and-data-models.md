@@ -390,7 +390,8 @@ Rules:
 1. A consumer MUST NOT read a table outside an `*_api` schema. The database roles enforce it
    ([11 §6](11-deployment-operations-ssd.md#6-security)).
 2. Only the owner writes to its schema. The single exception is the `pipeline` schema's functions for jobs and events
-   ([09 §3](09-orchestration-messaging-ssd.md#3-interfaces)), which every service role may execute.
+   ([09 §3](09-orchestration-messaging-ssd.md#3-interfaces)), which the service roles execute as the Caller column of
+   [09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service) allows.
 3. A long read that must be consistent across several contracts (the analytics export, a layout build) runs in one
    `REPEATABLE READ` transaction and records the `epoch` it saw.
 4. Every contract over corpus data exposes `corpus_id`, even where its key is unique across corpora, so that a
@@ -399,7 +400,7 @@ Rules:
    `communities_v1` also returns, once, each community whose runs were all pruned, so an old id still resolves. A
    consumer names the run it reads: the run of its job, or the run `navigation` serves. Nothing reads "the current
    run" implicitly, because that pointer can move while a job runs; `runs_v1.current` is for display.
-6. [Proposed] The consumers column is complete: a service reads an `*_api` schema only if a contract in it names
+6. The consumers column is complete: a service reads an `*_api` schema only if a contract in it names
    the service, and the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means
    every service; "all workers" every service but the coordinator; "all downstream" `analytics`, `description` and
    `navigation`.

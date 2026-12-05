@@ -159,23 +159,24 @@ def test_a_corpus_refuses_an_alias_name_an_unknown_or_mismatched_profile_and_a_b
     assert client.get("/v1/corpora/d", headers=OPERATOR).status_code == 404  # nothing was stored
 
 
-def test_a_per_batch_kind_left_unbound_until_the_first_sealed_batch_stays_unbound(client: TestClient, url: str) -> None:
+def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         [(extractor,)] = conn.execute("SELECT pipeline.register_profile('extractor', 'x', '{}')").fetchall()
         [(other,)] = conn.execute("SELECT pipeline.register_profile('extractor', 'y', '{}')").fetchall()
         [(structural,)] = conn.execute("SELECT pipeline.register_profile('structural', 's', '{}')").fetchall()
         [(resolution,)] = conn.execute("SELECT pipeline.register_profile('resolution', 'r', '{}')").fetchall()
+        [(summary,)] = conn.execute("SELECT pipeline.register_profile('summary', 'm', '{}')").fetchall()
     assert corpus(client, "c", {"extractor": extractor, "growth": PROFILE}).status_code == 200  # before any batch
     sealed(url, 1)
-    rebound = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # rebinding is allowed
-    assert rebound.json()["profiles"] == {"extractor": other, "growth": PROFILE}
+    profiles = {"extractor": other, "growth": PROFILE, "summary": summary}  # rebinding; other kinds stay free
+    assert corpus(client, "c", profiles).json()["profiles"] == profiles
     refused = corpus(client, "c", {"extractor": other, "resolution": resolution, "structural": structural})
     assert error(refused) == (409, "conflict")
-    assert refused.json()["error"]["details"] == {"kinds": ["resolution", "structural"]}
-    assert corpus(client, "c", {"growth": PROFILE}).status_code == 200  # unbinding is allowed
-    assert error(corpus(client, "c", {"extractor": other})) == (409, "conflict")  # and then final
-    assert corpus(client, "c", {}).status_code == 200
-    assert error(corpus(client, "c", {"growth": PROFILE})) == (409, "conflict")  # growth grows batch by batch too
+    assert refused.json()["error"]["details"] == {"kinds": ["growth", "resolution", "structural"]}  # one left out
+    unbinding = corpus(client, "c", {"growth": PROFILE})  # an unbound per-batch kind could never be bound again
+    assert (error(unbinding), unbinding.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["extractor"]})
+    kept = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # another kind is unbound as before
+    assert kept.json()["profiles"] == {"extractor": other, "growth": PROFILE}
 
 
 def test_a_corpus_refuses_the_kinds_whose_jobs_the_scheduler_cannot_coalesce_yet(client: TestClient, url: str) -> None:

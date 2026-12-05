@@ -29,7 +29,7 @@ not affected.
 | Item | Value |
 |---|---|
 | Server | the Compose PostgreSQL (`pgvector/pgvector:0.8.7-pg17-bookworm`), Docker on one workstation, default settings |
-| Script | `tools/extension_spike.py` (reads `IG_DATABASE_URL`, `IG_REFERENCE_JOURNAL`); prints JSON lines, aggregates only |
+| Script | `tools/extension_spike.py` (reads `IG_DATABASE_URL`, `IG_REFERENCE_JOURNAL`); prints JSON lines, aggregates only. Deleted after the Stage 0 gate; its last version is in commit `ba5bcf9` |
 | Vectors | the 3,115 × 384 float32 vectors of `fixtures/reference`, written by binary `COPY` |
 | Text | the reference journal's chunk text, read locally; no text or word appears in the output or here |
 | Tables | `chunk_vectors (corpus_id, chunk_id, embedding vector)` and `chunks (…, text, tsv tsvector GENERATED … to_tsvector('simple', text))`; each is list-partitioned by `corpus_id` with one default partition; analysed after loading |

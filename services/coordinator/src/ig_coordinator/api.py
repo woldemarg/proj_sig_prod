@@ -28,7 +28,7 @@ SCHEMA_VERSION = 8  # the last migration this release reads; `/ready` needs the 
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 NAME = r"^[a-z][a-z0-9-]{0,39}$"
-# Batch-scoped ordered stages: bound before the first sealed batch, or never (09 §6)
+# Batch-scoped ordered stages: which of them a corpus binds is fixed by its first sealed batch (09 §6)
 PER_BATCH = {"extractor", "resolution", "structural", "growth"}
 IDEMPOTENCY = sql.Identifier("pipeline", "idempotency_keys")
 
@@ -291,11 +291,11 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
             message = "the scheduler coalesces these kinds' jobs from Stage 6 (09 §6.1)"
             raise http.ApiError("invalid_request", message, {"kinds": unsupported})
         bound = conn.execute("SELECT kind FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
-        late = sorted(PER_BATCH.intersection(kinds) - {row["kind"] for row in bound})
+        changed = sorted(PER_BATCH & ({row["kind"] for row in bound} ^ set(kinds)))
         query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
-        if late and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
-            message = "the corpus has a sealed batch: a per-batch kind left unbound stays unbound (09 §6)"
-            raise http.ApiError("conflict", message, {"kinds": late})
+        if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
+            message = "the corpus has a sealed batch: its per-batch kinds change only with a rebuild (09 §6)"
+            raise http.ApiError("conflict", message, {"kinds": changed})
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
             " ON CONFLICT (corpus_id) DO UPDATE SET title = excluded.title",
