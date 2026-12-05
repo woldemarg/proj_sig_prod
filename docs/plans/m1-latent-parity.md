@@ -56,11 +56,13 @@ pyproject.toml, uv.lock        workspace root and development tools
 libs/ig_common/                shared code, added by its first caller and not before: settings and JSON logs (0.1),
                                migration runner (0.4), pool and contract validation (0.5), job worker loop (0.6),
                                HTTP base (0.8). No numeric library.
-services/coordinator/          pipeline schema (tables, functions, pipeline_api views), scheduler, operations API
+services/coordinator/          scheduler, operations API
 services/llm_gateway/          embeddings endpoint, routes, one OpenAI-compatible backend
-services/ingestion/            schema, sealing, API, worker, journal import tool, corpus loader tool
+services/ingestion/            sealing, API, worker, journal import tool, corpus loader tool
 services/graph/                the growth engine (the only copy), the latent worker, epoch publication
-deploy/compose/, deploy/postgres/   Compose project (postgres, coordinator, llm-gateway, ingestion, graph, embedding stub); role bootstrap
+deploy/compose/                Compose project (postgres, coordinator, llm-gateway, ingestion, graph, embedding stub)
+deploy/postgres/migrations/    every service's tables, functions and views as forward-only SQL in one global order;
+                               the first file creates the roles and schemas (0.4)
 tests/                         cross-service tests: stub pipeline, grants, parity, end-to-end
 tools/parity/                  fixture capture; the reference run (imports the prototype's own modules from a path in
                                an environment variable); the replay imports the engine of services/graph

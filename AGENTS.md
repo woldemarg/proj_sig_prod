@@ -9,7 +9,9 @@ Once per checkout: `uv sync --all-packages`. Before every commit that changes co
 (stages lint, types, tests, contracts; name stages to run fewer, e.g. `check.py lint types`). A docs-only change runs
 `check.py contracts`. CI runs the same script and also builds an image and starts the Compose project.
 
-Run pytest in one process (no parallel workers).
+Run pytest in one process (no parallel workers). The database tests run when `IG_TEST_DATABASE_URL` names an
+administrator of a server you can spare, such as the Compose project's; they create and drop their own database and
+leave the service roles on the server. Without it they are skipped; CI sets it.
 
 ## Layout
 
@@ -21,6 +23,7 @@ Run pytest in one process (no parallel workers).
 | `tools/extension_spike.py` | the Stage 0 extension spike against the Compose PostgreSQL |
 | `scripts` | the gate |
 | `deploy/compose` | the single-node Compose project |
+| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
 | `docs/ssd` | specifications, decision records, contracts |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
 
@@ -31,6 +34,8 @@ Run pytest in one process (no parallel workers).
 - Names of jobs, events, read contracts and identifiers are defined only in
   `docs/ssd/infrastructure/10-contracts-and-data-models.md`. A deviation from a specification found while coding is
   fixed in that specification in the same PR and recorded in `docs/ssd/traceability-matrix.md`.
+- A schema change is a new file `deploy/postgres/migrations/NNNN_<service>_<slug>.sql`, run as `<service>_migrator`;
+  an applied file is never edited.
 - Deployment configuration is `IG_*` environment variables, validated at start-up (`ig_common.settings`). Logs are
   JSON lines (`ig_common.logs`). Never commit secrets or `.env` files.
 - Wording is data-agnostic: no example-topic words in code, tests, documents or PR text; test data is synthetic.
