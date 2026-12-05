@@ -75,6 +75,8 @@ def schedule(conn: psycopg.Connection, corpus_id: str) -> int:
         ).fetchall()
         store = Store(conn, corpus_id)
         for _, event_id, event_type, correlation_id, payload, traceparent, campaign_id in events:
+            # ponytail: no API writes a campaign event before Stage 3. One written by hand fails this corpus's
+            # pass at every poll; deleting that row recovers. Skipping it here would hide it from Stage 3.
             if campaign_id:  # their jobs carry the campaign and skip the batch join (09 §8, rule 2)
                 raise NotImplementedError("events of campaign jobs are scheduled from Stage 3, with the first campaign")
             event = Event(event_id, event_type, corpus_id, correlation_id, payload, traceparent)

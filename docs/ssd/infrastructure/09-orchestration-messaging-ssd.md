@@ -209,7 +209,8 @@ The scheduler loop, per corpus:
    call `enqueue_job` for each rule. The idempotency key makes a repeated pass harmless.
 3. Advance the cursor in the same transaction as the enqueues.
 4. Reclaim expired leases.
-5. Fire due timers.
+5. Fire due timers (from Stage 3, whose `resolution` profiles bring the first timed job type, `entity.consolidate`;
+   IM-21).
 
 Steps 1 to 3 of a corpus are one transaction, under a per-corpus advisory lock that another replica skips. Commit
 order equals sequence order (section 5), so the cursor never passes an event whose jobs are not enqueued. There is
@@ -247,8 +248,9 @@ are configuration; the first measured values come from the Stage 6 benchmark. [P
 
 ### 6.3 Concurrency limits
 
-Per job type, the scheduler exposes a maximum number of `running` jobs per corpus and per deployment (for example to
-match the number of GPUs). The limit is enforced in `claim_job`.
+Per job type, `pipeline.job_type_config` holds a maximum number of `running` jobs per corpus and per deployment (for
+example to match the number of GPUs). `claim_job` enforces the limits from Stage 3, the first stage that needs them;
+until then the columns exist and are not read (IM-21).
 
 ---
 
