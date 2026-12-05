@@ -4,20 +4,17 @@ The scheduler acts as `coordinator`; producers append their events as themselves
 against the job contract.
 """
 
-import contextlib
 import threading
-import time
 import uuid
-from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-import psycopg
 import pytest
 from contracts import validator
 from ig_coordinator import scheduler
 from ig_coordinator.rules import Key
 from pgtest import connect, needs_database
+from pipelinetest import LOOP, running, until
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -187,33 +184,6 @@ def test_a_corpus_another_replica_holds_is_skipped(url: str) -> None:
         other.execute("SELECT pg_advisory_xact_lock(hashtext('pipeline.scheduler'), hashtext('c'))")
         assert schedule(url) == 0
     assert schedule(url) == 1 and jobs(url) == [GROW_1]
-
-
-def until(condition: Callable[[], bool], seconds: float = 10) -> bool:
-    deadline = time.monotonic() + seconds
-    while not condition():
-        if time.monotonic() > deadline:
-            return False
-        time.sleep(0.05)
-    return True
-
-
-LOOP = "scheduler-under-test"
-
-
-@contextlib.contextmanager
-def running(url: str) -> Iterator[None]:
-    """`scheduler.run` on a thread as `coordinator`, polling every 20 ms; stopped on exit."""
-    stop = threading.Event()
-    conninfo = psycopg.conninfo.make_conninfo(url, options="-c role=coordinator", application_name=LOOP)
-    loop = threading.Thread(target=scheduler.run, args=(conninfo, stop, 0.02))
-    loop.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        loop.join(10)
-    assert not loop.is_alive()
 
 
 def test_run_follows_the_log_reclaims_leases_while_a_pass_fails_and_retries_that_pass(
