@@ -54,7 +54,7 @@ Owner's choices for this plan (asked 2026-12-04):
 ```text
 pyproject.toml, uv.lock        workspace root and development tools
 libs/ig_common/                shared code, added by its first caller and not before: settings and JSON logs (0.1),
-                               migration runner (0.4), pool and contract validation (0.5), job worker loop (0.6),
+                               migration runner (0.4), pool, contract validation and job worker loop (0.6),
                                HTTP base (0.8). No numeric library.
 services/coordinator/          scheduler, operations API
 services/llm_gateway/          embeddings endpoint, routes, one OpenAI-compatible backend

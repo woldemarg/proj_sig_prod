@@ -74,6 +74,17 @@ being appended; only the creation of new jobs waits. When it restarts it continu
 ### 3.1 Database functions (used by every service)
 
 All functions are in schema `pipeline`; every service role may execute them and has no other privilege on the schema.
+They run with the rights of the coordinator's migration role, and no other role may execute them.
+
+- **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
+  value (such as an invalid uuid) or a broken table constraint (such as an unknown corpus) raises PostgreSQL's own
+  error. The functions check what they act on; the full contract is checked by the worker library outside production
+  (section 5). A call by a worker that does not hold the job's lease raises `object_not_in_prerequisite_state`.
+- **Leases.** A `lease_seconds` of null means the job type's configured lease (section 9).
+- **Isolation.** `publish_event` (and so `complete_job` and `fail_job`) and `claim_job` take a lock, then read under a
+  snapshot that must be newer than the lock, so they run only in `READ COMMITTED` transactions; in any other isolation
+  level they raise `invalid_transaction_state`. Claims run one at a time, each seeing the claims committed before it, so
+  rule 1 below cannot miss a job another claim has just started; workers therefore claim outside long transactions.
 
 | Function | Caller | Effect | Idempotency |
 |---|---|---|---|
@@ -83,6 +94,7 @@ All functions are in schema `pipeline`; every service role may execute them and 
 | `heartbeat(job_id uuid, worker_id text, lease_seconds int)` | workers | extends the lease; returns false if the lease is no longer the caller's | — |
 | `complete_job(job_id uuid, worker_id text, result jsonb, events jsonb[])` | workers | marks `succeeded`, stores `result`, appends the events, all in the caller's transaction | lease owner check; deterministic event ids |
 | `fail_job(job_id uuid, worker_id text, error jsonb)` | workers | records the error; decides `queued` with back-off or `dead` | lease owner check |
+| `reclaim_expired_leases()` | `coordinator` (scheduler loop) | fails every `running` job whose lease has expired as its owner would, with `error.code = lease_lost` (retryable); returns how many | a reclaimed job is no longer `running` |
 | `retry_job(job_id uuid)` | `coordinator` (operations API); `ingestion-api` (document retry) | `dead` → `queued`, attempt counter reset | a job not `dead` is returned unchanged |
 | `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
@@ -150,7 +162,8 @@ stateDiagram-v2
 | Aspect | Rule |
 |---|---|
 | Lease | set by `claim_job`; the worker heartbeats at one third of the lease length; a worker whose heartbeat returns false stops and discards uncommitted work |
-| Lease expiry | the scheduler loop moves expired `running` jobs to `failed` with `error.code = lease_lost` (retryable) |
+| Lease expiry | the scheduler loop calls `reclaim_expired_leases()`, which fails expired `running` jobs with `error.code = lease_lost` (retryable) |
+| `failed` | the moment of the retry decision inside `fail_job`; the job leaves it in the same statement, to `queued` or `dead`, so no job is stored as `failed` |
 | Back-off | exponential with jitter from a base delay to a cap; base, cap and `max_attempts` are configured per job type |
 | Non-retryable errors | `retryable = false` goes straight to `dead` |
 | Dead jobs | emit `pipeline.job.dead.v1`; stay until an operator retries or cancels them |
@@ -404,7 +417,7 @@ Acceptance criteria:
 
 | # | Topic | Status |
 |---|---|---|
-| Q-1 | **Queue implementation.** The contract of section 3.1 can be implemented by hand on `FOR UPDATE SKIP LOCKED` or on an existing PostgreSQL-backed queue library. Recommendation: evaluate an existing library first and write the functions as a thin layer over it; the ordering-key rule is the part most libraries lack. | Open; decide in Stage 0 |
+| Q-1 | **Queue implementation.** The contract of section 3.1 can be implemented by hand on `FOR UPDATE SKIP LOCKED` or on an existing PostgreSQL-backed queue library. Decision: by hand. Neither library compared orders jobs by a key and a caller's sequence, documents completion inside the caller's transaction, or pauses a job type ([Stage 0 queue note](../../reports/stage0-queue-note.md)). | Decided in Stage 0 |
 | Q-2 | **Event retention** (C-3). | Open |
 | Q-3 | **Per-document events.** At very large submissions the per-corpus append lock is taken once per document. Measure in Stage 1; if it contends, aggregate. | Open; measured in Stage 1 |
 | Q-4 | **Skipping a poisoned batch in an ordered stage.** Not offered initially. If operations need it, it must be a stage-specific operation that leaves an explicit gap marker. | Deferred |
