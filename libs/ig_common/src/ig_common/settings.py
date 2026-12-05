@@ -1,7 +1,7 @@
 """Deployment configuration: `IG_*` environment variables, validated once at start-up (11 §4).
 
-A service declares a frozen dataclass of `str`, `int`, `float` and `bool` fields and calls `load` before it does
-anything else. A missing or unreadable variable stops the process and names the variable, never its value.
+A service declares a frozen dataclass of `str`, `int` and `float` fields and calls `load` before it does anything
+else. A missing or unreadable variable stops the process and names the variable, never its value.
 """
 
 import dataclasses
@@ -17,16 +17,7 @@ class SettingsError(SystemExit):
     """Every missing or invalid variable at once; as a `SystemExit` it ends the process with status 1."""
 
 
-def _bool(raw: str) -> bool:
-    match raw.strip().lower():
-        case "1" | "true" | "yes" | "on":
-            return True
-        case "0" | "false" | "no" | "off":
-            return False
-    raise ValueError(raw)
-
-
-_PARSERS: dict[type, Callable[[str], object]] = {str: str, int: int, float: float, bool: _bool}
+_PARSERS: dict[type, Callable[[str], object]] = {str: str, int: int, float: float}
 
 
 def load[T: DataclassInstance](cls: type[T], env: Mapping[str, str] = os.environ) -> T:
