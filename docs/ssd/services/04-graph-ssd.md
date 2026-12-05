@@ -103,7 +103,8 @@ New parameters [Proposed]:
 | `consolidation.*` | merge and split criteria (section 7.6) |
 
 The parity profile is `neighbor_search = exact`, `threshold_estimate = exact`, `weight_refresh_epsilon = 0`,
-consolidation off.
+consolidation off (no `consolidation` keys), with the reference run's values of the prototype's parameters. It is the
+graph service's default profile set: a file shipped with the service and registered at its start-up (09 §3.1).
 
 ### 3.2 Structural profile
 

@@ -7,7 +7,7 @@ InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cl
 
 Once per checkout: `uv sync --all-packages`. Before every commit that changes code: `uv run python scripts/check.py`
 (stages lint, types, tests, contracts; name stages to run fewer, e.g. `check.py lint types`). A docs-only change runs
-`check.py contracts`. CI runs the same script and also builds an image and starts the Compose project.
+`check.py contracts`. CI runs the same script and also builds the images and starts the Compose project.
 
 Run pytest in one process (no parallel workers). The database tests run when `IG_TEST_DATABASE_URL` names an
 administrator of a server you can spare, such as the Compose project's; they create and drop their own database and
@@ -18,12 +18,12 @@ leave the service roles on the server. Without it they are skipped; CI sets it.
 | Path | Holds |
 |---|---|
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
-| `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API |
-| `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype |
+| `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
+| `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
 | `tools/extension_spike.py` | the Stage 0 extension spike against the Compose PostgreSQL |
 | `scripts` | the gate |
-| `deploy/compose` | the single-node Compose project |
+| `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator |
 | `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
 | `docs/ssd` | specifications, decision records, contracts |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
