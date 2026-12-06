@@ -71,8 +71,8 @@ def inserts(profiles: dict[str, str], name: str) -> None:
     vector = "[" + ",".join(["0.05103103630798288"] * 384) + "]"
     with psycopg.connect(DATABASE) as conn, conn.transaction(force_rollback=True):
         [(document,)] = conn.execute(
-            "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, state)"
-            " VALUES (%s, 'measure', 'measure', 1, 'processing') RETURNING document_id",
+            "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
+            " VALUES (%s, 'measure', 'measure', 1) RETURNING document_id",
             (name,),
         ).fetchall()
         conn.execute(

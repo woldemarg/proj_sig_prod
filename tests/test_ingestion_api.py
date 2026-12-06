@@ -36,7 +36,7 @@ NEW_VERSION = [  # what registering a second version of the one document writes
     "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state, chunking_profile,"
     " embedding_profile) SELECT document_id, 2, repeat('0', 64), 'registered', chunking_profile, embedding_profile"
     " FROM ingestion.document_versions",
-    "UPDATE ingestion.documents SET current_version = 2, state = 'registered'",
+    "UPDATE ingestion.documents SET current_version = 2",
 ]
 
 
@@ -115,7 +115,6 @@ def ready(url: str, document_id: str, chunks: int) -> None:
             "UPDATE ingestion.document_versions SET state = 'ready', ready_at = now() WHERE document_id = %s",
             (document_id,),
         )
-        conn.execute("UPDATE ingestion.documents SET state = 'ready' WHERE document_id = %s", (document_id,))
 
 
 def failed(url: str, document_id: str) -> None:
@@ -130,7 +129,6 @@ def failed(url: str, document_id: str) -> None:
         )
         failure = "UPDATE ingestion.document_versions SET state = 'failed', stage = 'embed', error = %s"
         admin.execute(failure + " WHERE document_id = %s", (reason, document_id))
-        admin.execute("UPDATE ingestion.documents SET state = 'failed' WHERE document_id = %s", (document_id,))
 
 
 def test_every_operation_refuses_a_request_without_the_identity_headers(client: TestClient) -> None:
@@ -487,6 +485,9 @@ def test_a_submission_counts_its_documents_by_the_state_of_their_current_version
         "created_at": None,
         "documents": {"ready": 1, "duplicate": 1},
     }
+    register(client, "a", b"three", submission_id=submission)  # version 2, beside the ready version 1
+    progress = client.get(f"/v1/corpora/c/submissions/{submission}", headers=READER).json()
+    assert progress["documents"] == {"registered": 1, "duplicate": 1}
     assert error(client.get(f"/v1/corpora/c/submissions/{uuid.uuid4()}", headers=READER)) == (404, "not_found")
     for body in ({"label": ""}, {"label": "a\x00b"}, {"label": "s", "declared_documents": 2**31}):
         assert error(client.post("/v1/corpora/c/submissions", json=body, headers=CURATOR)) == (400, "invalid_request")
@@ -502,6 +503,20 @@ def test_a_submission_counts_its_documents_by_the_state_of_their_current_version
     assert error(client.get(f"/v1/corpora/d/submissions/{submission}", headers=READER)) == (404, "not_found")
     bind(url, "d")
     assert error(register(client, "a", b"one", corpus="d", submission_id=submission)) == (400, "invalid_request")
+
+
+def test_a_document_s_state_is_its_current_version_s_wherever_it_is_read(client: TestClient, url: str) -> None:
+    def read() -> tuple[str, list[str], list[tuple[str]]]:
+        detail = client.get(f"{DOCUMENTS}/{document}", headers=READER).json()["state"]
+        gauges = [line for line in client.get("/metrics").text.splitlines() if line.startswith("ig_ingestion_doc")]
+        with connect(url, "graph") as conn:  # a reader of the contract
+            return detail, gauges, conn.execute("SELECT state FROM ingestion_api.documents_v1").fetchall()
+
+    document = register(client, "a", b"one").json()["document_id"]
+    failed(url, document)  # the version alone is written (IM-36)
+    assert read() == ("failed", ['ig_ingestion_documents{state="failed"} 1'], [("failed",)])
+    assert register(client, "a", b"two").status_code == 202  # version 2, beside the failed version 1
+    assert read() == ("registered", ['ig_ingestion_documents{state="registered"} 1'], [("registered",)])
 
 
 def test_documents_are_listed_by_state_and_submission_and_paged(client: TestClient, url: str) -> None:

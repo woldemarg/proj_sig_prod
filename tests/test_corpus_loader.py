@@ -69,7 +69,9 @@ def test_a_directory_loaded_again_finishes_what_a_stopped_run_left_and_then_regi
         assert waits == [loader.POLL]
     with connect(url) as conn:
         documents = conn.execute(
-            "SELECT external_id, title, media_type, state, current_version, s.label FROM ingestion.documents"
+            "SELECT external_id, title, media_type, v.state, current_version, s.label FROM ingestion.documents d"
+            " JOIN ingestion.document_versions v"
+            " ON (v.document_id, v.document_version) = (d.document_id, d.current_version)"
             " JOIN ingestion.submissions s USING (submission_id) ORDER BY external_id"
         ).fetchall()
         submissions = conn.execute("SELECT label FROM ingestion.submissions").fetchall()

@@ -164,7 +164,6 @@ def handler(
                     raise _Unprocessed
                 cur.execute(SUPERSEDE, key)
                 cur.execute(MAKE_READY, key)
-                cur.execute("UPDATE ingestion.documents SET state = 'ready' WHERE document_id = %s", key[:1])
         except _Unprocessed:  # superseded if it is still waiting for processing; a version past it stays as it is
             with task.finish([]):
                 _lock(cur, key[0])
@@ -178,14 +177,13 @@ def _lock(cur: Cursor, document_id: str) -> None:
 
 
 def _stage(task: Task, cur: Cursor, key: tuple[str, int], stage: str) -> None:
-    """The version, and its document, `processing` at `stage` (02 §7.1), before the step runs; `_Unprocessed` if
-    the version is no longer current, or past processing."""
+    """The version `processing` at `stage` (02 §7.1), before the step runs; `_Unprocessed` if the version is no
+    longer current, or past processing."""
     task.check()
     with cur.connection.transaction():
         _lock(cur, key[0])
         if not cur.execute(STAGE, (stage, *key)).rowcount:
             raise _Unprocessed
-        cur.execute("UPDATE ingestion.documents SET state = 'processing' WHERE document_id = %s", key[:1])
 
 
 def _profile[P: BaseModel](cur: Cursor, profile_id: str, model: type[P]) -> P:
@@ -344,9 +342,9 @@ def _attempt(
 
 
 def sweep(conn: psycopg.Connection[Any]) -> int:
-    """Fail every version still registered or processing whose job is dead (02 §7.2): the version and, if current, its
-    document `failed` with the job's error, and `ingestion.document.failed.v1`, in one transaction a version. Returns
-    how many it failed. ponytail: scans the dead jobs at every call; an index on their status if they pile up."""
+    """Fail every version still registered or processing whose job is dead (02 §7.2): the version `failed` with the
+    job's error, and `ingestion.document.failed.v1`, in one transaction a version. Returns how many it failed.
+    ponytail: scans the dead jobs at every call; an index on their status if they pile up."""
     cur = conn.cursor(row_factory=dict_row)
     swept = 0
     for candidate in cur.execute(DEAD).fetchall():
@@ -360,9 +358,6 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
                 "UPDATE ingestion.document_versions SET state = 'failed', stage = %s, error = %s"
                 " WHERE document_id = %s AND document_version = %s",
                 (row["stage"], Jsonb(row["error"]), *key),
-            )
-            cur.execute(
-                "UPDATE ingestion.documents SET state = 'failed' WHERE document_id = %s AND current_version = %s", key
             )
             payload = {
                 "document_id": str(key[0]),

@@ -83,8 +83,8 @@ def _register(
 ) -> None:
     """A ready document whose version's content is its one section: the chunk texts joined (02 §7.6)."""
     [(document,)] = conn.execute(
-        "INSERT INTO ingestion.documents (corpus_id, external_id, title, state, current_version)"
-        " VALUES (%s, %s, %s, 'ready', 1) RETURNING document_id",
+        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
+        " VALUES (%s, %s, %s, 1) RETURNING document_id",
         (corpus_id, name, name),
     ).fetchall()
     text = SEPARATOR.join(texts)

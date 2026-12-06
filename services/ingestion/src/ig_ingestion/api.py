@@ -25,11 +25,11 @@ from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 from ig_ingestion import sealing
 
-SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 19  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -53,6 +53,13 @@ class Registered(BaseModel):
     document_id: uuid.UUID
     document_version: int
     state: VersionState
+
+
+class Registration(BaseModel):
+    """A registration's answer, as its Idempotency-Key gives it again."""
+
+    status: int
+    registered: Registered
 
 
 class Version(BaseModel):
@@ -129,12 +136,20 @@ class BatchList(BaseModel):
     next_cursor: str | None
 
 
+Sealing = RootModel[Sealed | None]  # a seal's answer; none: nothing was pending
+
+
 Reader = Annotated[str, Depends(http.role("reader"))]
 Curator = Annotated[str, Depends(http.role("curator"))]
 Operator = Annotated[str, Depends(http.role("operator"))]
-DOCUMENT = sql.SQL(", ").join(map(sql.Identifier, Document.model_fields))
 BATCH = sql.SQL(", ").join(map(sql.Identifier, Batch.model_fields))
-# A document of the corpus with its current version; the caller adds the last condition
+# A document of the corpus with its current version, whose state is the document's (IM-36); the caller adds its
+# conditions
+DOCUMENTS = sql.SQL(
+    "SELECT {} FROM ingestion.documents JOIN ingestion.document_versions USING (document_id)"
+    " WHERE document_version = current_version AND corpus_id = %(corpus)s"
+).format(sql.SQL(", ").join(map(sql.Identifier, Document.model_fields)))
+# The same, for a registration or a retry; the caller adds the last condition
 CURRENT = """
 SELECT d.document_id, d.current_version AS document_version, v.state, v.content_hash, v.chunking_profile
 FROM ingestion.documents d
@@ -151,13 +166,13 @@ LIMIT 1"""
 # A new document at version 1, or the next version of a known one; a registration's fields replace the document's
 REGISTER = """
 WITH document AS (
-    INSERT INTO ingestion.documents AS d (corpus_id, external_id, title, media_type, metadata, current_version, state,
+    INSERT INTO ingestion.documents AS d (corpus_id, external_id, title, media_type, metadata, current_version,
                                           duplicate_of, submission_id)
-    VALUES (%(corpus)s, %(external_id)s, %(title)s, %(media_type)s, %(metadata)s::jsonb, 1, %(state)s, %(original)s,
+    VALUES (%(corpus)s, %(external_id)s, %(title)s, %(media_type)s, %(metadata)s::jsonb, 1, %(original)s,
             %(submission_id)s)
     ON CONFLICT (corpus_id, external_id) DO UPDATE
     SET title = excluded.title, media_type = excluded.media_type, metadata = excluded.metadata,
-        current_version = d.current_version + 1, state = excluded.state, duplicate_of = excluded.duplicate_of,
+        current_version = d.current_version + 1, duplicate_of = excluded.duplicate_of,
         submission_id = excluded.submission_id
     RETURNING document_id, current_version
 )
@@ -179,20 +194,16 @@ ORDER BY v.document_version"""
 PROGRESS = """
 SELECT s.submission_id, s.corpus_id, s.label, s.declared_documents, s.created_at,
        coalesce((SELECT jsonb_object_agg(state, n) FROM (
-           SELECT state, count(*) AS n FROM ingestion.documents d WHERE d.submission_id = s.submission_id GROUP BY state
+           SELECT v.state, count(*) AS n
+           FROM ingestion.documents d
+           JOIN ingestion.document_versions v
+               ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
+           WHERE d.submission_id = s.submission_id GROUP BY v.state
        ) counts), '{}') AS documents
 FROM ingestion.submissions s
 WHERE s.corpus_id = %s AND s.submission_id = %s"""
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
-
-
-def _corpus(conn: Conn, name: str) -> str:
-    query = "SELECT corpus_id FROM pipeline_api.corpora_v1 WHERE corpus_id = %s OR %s = ANY(aliases)"
-    row = conn.execute(query, (name, name)).fetchone()
-    if row is None:
-        raise http.ApiError("not_found", f"no corpus or alias {name}")
-    return str(row["corpus_id"])
 
 
 def _store(blobs: Path, digest: str, data: bytes) -> None:
@@ -277,8 +288,8 @@ def register_document(
     cause = request.state.correlation_id
     trace = request.headers.get("traceparent", "")
 
-    def run() -> dict[str, Any]:
-        corpus = _corpus(conn, corpus_id)
+    def run() -> Registration:
+        corpus = http.corpus(conn, corpus_id)
         # one registration of a corpus at a time: a repeat, a version and a duplicate each see the ones before them
         conn.execute("SELECT pg_advisory_xact_lock(hashtext('ingestion.documents'), hashtext(%s))", (corpus,))
         query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s"
@@ -294,9 +305,9 @@ def register_document(
         # ING-2 for a new document, and again for a duplicate's own content: its original may hold other content now
         original = conn.execute(ORIGINAL, (corpus, digest)).fetchone() if not current or duplicate else None
         if repeat and (original or not duplicate):
-            return {"status": 200, "registered": Registered(**current).model_dump(mode="json")}
+            return Registration(status=200, registered=Registered(**current))
         # otherwise the document's next version (ING-3), or a duplicate's that no current document holds any more
-        state = "duplicate" if original else "registered"
+        state: VersionState = "duplicate" if original else "registered"
         _store(config.blobs, digest, data)
         params = fields | {"corpus": corpus, "state": state, "original": original and original["document_id"]}
         params |= {"chunking": profiles["chunking"], "embedding": profiles["embedding"]}
@@ -319,13 +330,13 @@ def register_document(
                 "traceparent": trace if TRACEPARENT.match(trace) else None,
             }
             conn.execute("SELECT pipeline.enqueue_document_job(%s)", (Jsonb(job),))
-        registered = {"document_id": document, "document_version": version, "state": state}
-        return {"status": 202, "registered": registered}
+        registered = Registered(document_id=document, document_version=version, state=state)
+        return Registration(status=202, registered=registered)
 
     request_fields = fields | {"corpus": corpus_id}
-    answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"register_document": request_fields}, run)
-    response.status_code = answer["status"]
-    return Registered(**answer["registered"])
+    answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"register_document": request_fields}, Registration, run)
+    response.status_code = answer.status
+    return answer.registered
 
 
 @router.get("/documents", tags=["documents"], responses=http.errors(400, 401, 403, 404))
@@ -338,21 +349,20 @@ def list_documents(
     cursor: Annotated[uuid.UUID | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
     limit: Limit = 100,
 ) -> DocumentList:
-    query = sql.SQL(
-        "SELECT {} FROM ingestion.documents WHERE corpus_id = %(corpus)s"
+    query = DOCUMENTS + sql.SQL(
         " AND (%(state)s::text IS NULL OR state = %(state)s)"
         " AND (%(submission)s::uuid IS NULL OR submission_id = %(submission)s)"
         " AND (%(after)s::uuid IS NULL OR document_id > %(after)s) ORDER BY document_id LIMIT %(limit)s"
-    ).format(DOCUMENT)
-    params = {"corpus": _corpus(conn, corpus_id), "state": state, "submission": submission_id, "after": cursor}
+    )
+    params = {"corpus": http.corpus(conn, corpus_id), "state": state, "submission": submission_id, "after": cursor}
     items = [Document(**row) for row in conn.execute(query, params | {"limit": limit})]
     return DocumentList(items=items, next_cursor=str(items[-1].document_id) if len(items) == limit else None)
 
 
 @router.get("/documents/{document_id}", tags=["documents"], responses=http.errors(400, 401, 403, 404))
 def get_document(who: Reader, corpus_id: CorpusId, document_id: uuid.UUID, conn: Connection) -> DocumentDetail:
-    query = sql.SQL("SELECT {} FROM ingestion.documents WHERE corpus_id = %s AND document_id = %s").format(DOCUMENT)
-    row = conn.execute(query, (_corpus(conn, corpus_id), document_id)).fetchone()
+    query = DOCUMENTS + sql.SQL(" AND document_id = %(document)s")
+    row = conn.execute(query, {"corpus": http.corpus(conn, corpus_id), "document": document_id}).fetchone()
     if row is None:
         raise http.ApiError("not_found", f"no document {document_id} in the corpus")
     return DocumentDetail(**row, versions=[Version(**v) for v in conn.execute(VERSIONS, (document_id,))])
@@ -367,8 +377,8 @@ def get_document(who: Reader, corpus_id: CorpusId, document_id: uuid.UUID, conn:
 def retry_document(
     who: Curator, corpus_id: CorpusId, document_id: uuid.UUID, conn: Connection, key: IdempotencyKey = None
 ) -> Registered:
-    def run() -> dict[str, Any]:
-        corpus = _corpus(conn, corpus_id)
+    def run() -> Registered:
+        corpus = http.corpus(conn, corpus_id)
         # the document's row first, then its current version read after the lock: a registration of its next version
         # or another retry that went first is seen whole
         lock = "SELECT FROM ingestion.documents WHERE corpus_id = %s AND document_id = %s FOR UPDATE"
@@ -391,33 +401,31 @@ def retry_document(
             " WHERE document_id = %s AND document_version = %s",
             (document_id, row["document_version"]),
         )
-        conn.execute("UPDATE ingestion.documents SET state = 'registered' WHERE document_id = %s", (document_id,))
-        registered = {"document_id": document_id, "document_version": row["document_version"], "state": "registered"}
-        return Registered(**registered).model_dump(mode="json")
+        return Registered(document_id=document_id, document_version=row["document_version"], state="registered")
 
     request = {"retry_document": [corpus_id, str(document_id)]}
-    return Registered(**http.idempotent(conn, IDEMPOTENCY, who, key, request, run))
+    return http.idempotent(conn, IDEMPOTENCY, who, key, request, Registered, run)
 
 
 @router.post("/submissions", status_code=201, tags=["submissions"], responses=http.errors(400, 401, 403, 404, 409))
 def create_submission(
     who: Curator, corpus_id: CorpusId, body: SubmissionRequest, conn: Connection, key: IdempotencyKey = None
 ) -> Submission:
-    def run() -> dict[str, Any]:
+    def run() -> Submission:
         [row] = conn.execute(
             "INSERT INTO ingestion.submissions (corpus_id, label, declared_documents) VALUES (%s, %s, %s)"
-            " RETURNING submission_id::text",
-            (_corpus(conn, corpus_id), body.label, body.declared_documents),
+            " RETURNING submission_id",
+            (http.corpus(conn, corpus_id), body.label, body.declared_documents),
         ).fetchall()
-        return row
+        return Submission(**row)
 
     request = {"create_submission": [corpus_id, body.model_dump()]}
-    return Submission(**http.idempotent(conn, IDEMPOTENCY, who, key, request, run))
+    return http.idempotent(conn, IDEMPOTENCY, who, key, request, Submission, run)
 
 
 @router.get("/submissions/{submission_id}", tags=["submissions"], responses=http.errors(400, 401, 403, 404))
 def get_submission(who: Reader, corpus_id: CorpusId, submission_id: uuid.UUID, conn: Connection) -> SubmissionProgress:
-    row = conn.execute(PROGRESS, (_corpus(conn, corpus_id), submission_id)).fetchone()
+    row = conn.execute(PROGRESS, (http.corpus(conn, corpus_id), submission_id)).fetchone()
     if row is None:
         raise http.ApiError("not_found", f"no submission {submission_id} in the corpus")
     return SubmissionProgress(**row)
@@ -432,14 +440,14 @@ def get_submission(who: Reader, corpus_id: CorpusId, submission_id: uuid.UUID, c
 def seal_batch(
     who: Operator, corpus_id: CorpusId, conn: Connection, request: Request, key: IdempotencyKey = None
 ) -> Sealed | Response:
-    def run() -> dict[str, Any] | None:
-        corpus = _corpus(conn, corpus_id)
+    def run() -> Sealing:
+        corpus = http.corpus(conn, corpus_id)
         cause = request.state.correlation_id
         sealed = sealing.seal(conn, corpus, request.app.state.config.seal_max_chunks, cause)
-        return None if sealed is None else {"batch_id": sealed[0], "batch_seq": sealed[1]}
+        return Sealing(None if sealed is None else Sealed(batch_id=uuid.UUID(sealed[0]), batch_seq=sealed[1]))
 
-    answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"seal_batch": corpus_id}, run)
-    return Response(status_code=204) if answer is None else Sealed(**answer)
+    answer = http.idempotent(conn, IDEMPOTENCY, who, key, {"seal_batch": corpus_id}, Sealing, run).root
+    return Response(status_code=204) if answer is None else answer
 
 
 @router.get("/batches", tags=["batches"], responses=http.errors(400, 401, 403, 404))
@@ -453,7 +461,7 @@ def list_batches(
     query = sql.SQL(
         "SELECT {} FROM ingestion.batches WHERE corpus_id = %s AND batch_seq > %s ORDER BY batch_seq LIMIT %s"
     ).format(BATCH)
-    items = [Batch(**row) for row in conn.execute(query, (_corpus(conn, corpus_id), int(cursor or 0), limit))]
+    items = [Batch(**row) for row in conn.execute(query, (http.corpus(conn, corpus_id), int(cursor or 0), limit))]
     return BatchList(items=items, next_cursor=str(items[-1].batch_seq) if len(items) == limit else None)
 
 
@@ -464,7 +472,10 @@ def _writable(directory: Path) -> bool:
 def _metrics(pool: ConnectionPool[Conn]) -> str:
     """Documents by state (02 §4)."""
     with pool.connection() as conn:
-        rows = conn.execute("SELECT state, count(*) AS n FROM ingestion.documents GROUP BY state ORDER BY state")
+        rows = conn.execute(
+            "SELECT v.state, count(*) AS n FROM ingestion.documents d JOIN ingestion.document_versions v"
+            " ON (v.document_id, v.document_version) = (d.document_id, d.current_version) GROUP BY 1 ORDER BY 1"
+        )
         lines = [f'ig_ingestion_documents{{state="{row["state"]}"}} {row["n"]}' for row in rows]
     return "\n".join(["# TYPE ig_ingestion_documents gauge", *lines]) + "\n"
 

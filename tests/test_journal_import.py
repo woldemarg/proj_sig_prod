@@ -206,8 +206,8 @@ def test_an_import_refuses_a_corpus_without_the_parity_profiles_or_with_other_do
     bind(url)
     with connect(url, "ingestion") as conn:
         conn.execute(
-            "INSERT INTO ingestion.documents (corpus_id, external_id, title, state, current_version)"
-            " VALUES ('c', 'another', 't', 'registered', 1)"
+            "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
+            " VALUES ('c', 'another', 't', 1)"
         )
         with pytest.raises(ValueError, match="holds other documents"):
             journal.load(conn, "c", source)

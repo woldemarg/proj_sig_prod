@@ -43,10 +43,10 @@ def add(
     """Version `version` of document `external_id`, its current one, in `state`, with a chunk per axis; their ids by
     ordinal. The ids descend with the ordinal, so an order by id is not the order of `position`."""
     [(document,)] = conn.execute(
-        "INSERT INTO ingestion.documents (corpus_id, external_id, title, state, current_version)"
-        " VALUES (%s, %s, 't', %s, %s) ON CONFLICT (corpus_id, external_id)"
-        " DO UPDATE SET state = excluded.state, current_version = excluded.current_version RETURNING document_id",
-        (corpus, external_id, state, version),
+        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
+        " VALUES (%s, %s, 't', %s) ON CONFLICT (corpus_id, external_id)"
+        " DO UPDATE SET current_version = excluded.current_version RETURNING document_id",
+        (corpus, external_id, version),
     ).fetchall()
     digest = hashlib.sha256(f"{external_id}/{version}".encode()).hexdigest()
     conn.execute(
@@ -197,8 +197,7 @@ def test_a_deleted_document_retires_its_sealed_chunks_and_nothing_else(url: str)
     with connect(url, "ingestion") as conn:
         old = add(conn, "a", [0, 1])
         assert seal(conn, "c") is not None
-        supersede(conn, "a", [2], version=2)  # never sealed: deleted first
-        conn.execute("UPDATE ingestion.documents SET state = 'deleted' WHERE external_id = 'a'")
+        supersede(conn, "a", [2], version=2)  # never sealed: deleted first, the document with it (IM-36)
         conn.execute("UPDATE ingestion.document_versions SET state = 'deleted' WHERE document_version = 2")
         assert seal(conn, "c") is not None
         row, members = batch(conn, 2)
@@ -211,7 +210,7 @@ def test_a_deleted_document_retires_its_sealed_chunks_and_nothing_else(url: str)
 def test_a_document_deleted_before_its_first_seal_is_never_added(url: str) -> None:
     with connect(url, "ingestion") as conn:
         add(conn, "a", [0, 1])
-        conn.execute("UPDATE ingestion.documents SET state = 'deleted' WHERE external_id = 'a'")  # 02 §7.4
+        add(conn, "a", [2], version=2, state="deleted")  # its current version deleted: the document (02 §7.4)
         assert seal(conn, "c") is None  # its ready version is never published, so never retired either
 
 

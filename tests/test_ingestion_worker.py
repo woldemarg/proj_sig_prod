@@ -216,7 +216,6 @@ def test_a_job_that_runs_again_changes_no_row_and_one_after_a_crash_finds_what_w
         last = "(SELECT max(chunk_id) FROM ingestion.chunks)"
         admin.execute(f"DELETE FROM ingestion.chunk_vectors WHERE chunk_id = {last}")
         admin.execute("UPDATE ingestion.document_versions SET state = 'processing', stage = 'embed', ready_at = NULL")
-        admin.execute("UPDATE ingestion.documents SET state = 'processing'")
     requeue(url)
     assert run(url, blobs, gateway)
     assert tables(url)[2:] == before[2:]  # one set of sections, chunks and vectors
