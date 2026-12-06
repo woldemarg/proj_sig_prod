@@ -103,7 +103,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `retry_document_job(job_id uuid)` | `ingestion-api` (document retry) | `retry_job` for a job of type `ingestion.process_document`; returns null for any other (IM-34) | as `retry_job` |
 | `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
 | `cancel_document_job(job_id uuid)` | `ingestion-api` (document deletion) | `cancel_job` for a job of type `ingestion.process_document`; returns null for any other (PL-35) | as `cancel_job` |
-| `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled campaign is returned unchanged |
+| `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled or completed campaign is returned unchanged (the API answers `conflict` for a completed one); null for an unknown one |
 | `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
@@ -238,7 +238,7 @@ ledger converges to it even if the scheduler crashed between reading an event an
 
 An event appended during a campaign that is not the campaign's own (a seal, a document's events) therefore stays above
 the frozen cursor: it is neither lost nor evaluated early, and its jobs are created after the campaign, under the
-binding then in force. The cursor is the only source of a corpus's jobs outside document processing (there is no
+binding then in force: the pass that closes the campaign goes on to read above the corpus cursor (PL-39). The cursor is the only source of a corpus's jobs outside document processing (there is no
 reconcile pass, and no timer fires before Stage 5), so the campaign's hold on its corpus is complete, across a
 scheduler restart too. A job source added later MUST honour it.
 
@@ -250,7 +250,8 @@ batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpor
 bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
 From the same point no bound per-batch profile is changed in place either: the earlier batches were processed under
 it, and the change is a campaign (`reextract`, `reresolve`, `restructure` or `regrow`, section 8), which rebinds the
-corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20).
+corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20). The request waits for the corpus's
+scheduler lock, so it reads the binding after any rebinding in progress and cannot undo it (PL-39).
 A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
 that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
 Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with
@@ -376,7 +377,7 @@ Rules (PL-19 to PL-22):
    outside document processing and no open campaign; the campaign's kind is bound and its stage has applied a batch
    (before the first sealed batch `PUT` changes the binding, and the campaign would have no job to switch on); and
    the corpus binds a `growth` profile, since every campaign ends with an epoch, a job of that kind, whose row names
-   a growth run. It inserts the campaign with `status = running` and its jobs, which carry `campaign_id` and
+   a growth run, and for a `reresolve` a `structural` profile, whose closing build leads to that epoch. It inserts the campaign with `status = running` and its jobs, which carry `campaign_id` and
    `to_profile`. A partial unique index allows one open campaign per corpus. While it is open, the scheduler reads
    only the campaign's events and the corpus cursor is frozen (section 6): no normal job is created beside a
    campaign, and none is paused, superseded or re-profiled. `paused_job_types` (section 9) is therefore not used.
@@ -403,7 +404,9 @@ Rules (PL-19 to PL-22):
 5. **The point of no return is the switch job's commit** (PL-20). Before it, an operator may cancel the campaign:
    `pipeline.cancel_campaign` (section 3.1) waits for the scheduler lock, locks the campaign's jobs, then refuses if
    the campaign has an event, and otherwise cancels its unfinished jobs and sets the campaign `cancelled`, binding
-   nothing. The lock and the check are separate statements, so that the check sees what the lock waited for. A
+   nothing. The scheduler lock orders a cancel against a creation's checks; the job locks order it against the
+   switch job's commit. The lock and the check are separate statements, so that the check sees what the lock waited
+   for. A
    switch job that is running at that moment cannot commit: it completes in the transaction of its writes, and
    `complete_job` refuses a job that is no longer `running`, which rolls the switch back. The event of a dead job
    (`pipeline.job.dead.v1`) belongs to no campaign, so a campaign whose replay died can still be cancelled. After the

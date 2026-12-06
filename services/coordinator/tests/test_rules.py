@@ -134,14 +134,26 @@ def test_a_graph_change_outside_a_batch_publishes_a_corpus_epoch_at_the_key_s_hi
     assert first.job["sequence"] == 0  # a key that never had a job starts below every batch
 
 
-def test_a_reextract_or_reresolve_campaign_closes_with_a_corpus_epoch_and_others_do_not() -> None:
-    fake = Fake(keys={"graph.publish_epoch|c": Key(7, None, False)})
-    for kind in ("reextract", "reresolve"):
-        closing = event(CAMPAIGN, campaign_id=str(uuid.uuid4()), kind=kind, jobs_succeeded=8, jobs_dead=0)
-        [publish] = evaluate(closing, fake)
-        assert publish.job["input"] == {"through_batch_seq": None, "cause": "reresolve"}
-    other = event(CAMPAIGN, campaign_id=str(uuid.uuid4()), kind="regrow", jobs_succeeded=8, jobs_dead=0)
-    assert evaluate(other, fake) == []
+def test_a_campaign_s_events_lead_to_jobs_of_the_campaign_and_its_completion_to_none() -> None:
+    campaign = str(uuid.uuid4())
+    fake = Fake(keys={"graph.publish_epoch|c": Key(7, None, False), "graph.build_structural|c": Key(40, None, False)})
+    switches = [  # 09 §8, rule 4: each switch event leads to one epoch of its cause, a reresolve's through its build
+        (event(GROWN, **grown(8, "rebuild")), "graph.publish_epoch", "rebuild"),
+        (event(BUILT, **built(None, "threshold_sweep")), "graph.publish_epoch", "threshold_sweep"),
+        (
+            event(RESOLVED, batch_seq=None, cause="reresolve", through_change_seq=41),
+            "graph.build_structural",
+            "reresolve",
+        ),
+        (event(BUILT, **built(None, "reresolve")), "graph.publish_epoch", "reresolve"),
+    ]
+    for trigger, job_type, cause in switches:
+        [job] = [a.job for a in evaluate(dataclasses.replace(trigger, campaign_id=campaign), fake)]
+        assert (job["job_type"], job["scope"]["kind"], job["input"]["cause"]) == (job_type, "corpus", cause)
+        assert job["campaign_id"] == campaign
+        assert "campaign_id" not in evaluate(trigger, fake)[0].job  # the same event outside a campaign
+    completed = event(CAMPAIGN, campaign_id=campaign, kind="reresolve", jobs_succeeded=3, jobs_dead=0)
+    assert evaluate(completed, fake) == []  # its own epoch ended the campaign
 
 
 def epoch(n: int) -> Event:

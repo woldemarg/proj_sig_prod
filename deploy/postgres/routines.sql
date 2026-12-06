@@ -30,6 +30,36 @@ BEGIN
 END
 $function$;
 
+CREATE OR REPLACE FUNCTION pipeline.cancel_campaign(campaign_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+DECLARE
+    corpus text;
+BEGIN
+    SELECT c.corpus_id INTO corpus FROM pipeline.campaigns c WHERE c.campaign_id = cancel_campaign.campaign_id;
+    IF corpus IS NULL THEN
+        RETURN NULL;
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('pipeline.scheduler'), hashtext(corpus));
+    PERFORM FROM pipeline.jobs j WHERE j.campaign_id = cancel_campaign.campaign_id FOR UPDATE;
+    PERFORM FROM pipeline.campaigns c WHERE c.campaign_id = cancel_campaign.campaign_id AND c.status = 'running'
+        FOR UPDATE;
+    IF EXISTS (SELECT FROM pipeline.campaigns c
+               WHERE c.campaign_id = cancel_campaign.campaign_id AND c.status = 'running') THEN
+        IF EXISTS (SELECT FROM pipeline.events e WHERE e.campaign_id = cancel_campaign.campaign_id) THEN
+            RAISE EXCEPTION 'campaign % has switched: it can only complete', cancel_campaign.campaign_id
+                USING ERRCODE = 'object_not_in_prerequisite_state';
+        END IF;
+        UPDATE pipeline.jobs j SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL
+        WHERE j.campaign_id = cancel_campaign.campaign_id AND j.status IN ('queued', 'running', 'dead');
+        UPDATE pipeline.campaigns c SET status = 'cancelled' WHERE c.campaign_id = cancel_campaign.campaign_id;
+    END IF;
+    RETURN (SELECT to_jsonb(c) FROM pipeline.campaigns c WHERE c.campaign_id = cancel_campaign.campaign_id);
+END $function$;
+
 CREATE OR REPLACE FUNCTION pipeline.cancel_job(job_id uuid)
  RETURNS jsonb
  LANGUAGE sql

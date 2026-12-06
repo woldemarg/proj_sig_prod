@@ -21,8 +21,6 @@ from ig_llm_gateway import api as gateway
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
     "coordinator": [
-        ("Stage 3", "get /v1/corpora/{corpus_id}/campaigns/{campaign_id}"),
-        ("Stage 3", "post /v1/corpora/{corpus_id}/campaigns"),
         ("Stage 5", "put /v1/aliases/{alias}"),
         ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
         ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),

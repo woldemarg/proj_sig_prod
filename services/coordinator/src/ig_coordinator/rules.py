@@ -2,7 +2,8 @@
 
 The evaluator is pure. What a rule needs from the database comes through `Lookups`, which unit tests fake (plan
 decision 3). A scheduler pass that stops reads its events again; evaluating an event again in the same state gives
-the same jobs, whose idempotency keys repeat (09 §6).
+the same jobs, whose idempotency keys repeat (09 §6). A job derived from an event of a campaign carries the campaign
+(09 §8, rule 4); a campaign's completion starts no epoch, since its own epoch ends it.
 """
 
 import dataclasses
@@ -46,6 +47,7 @@ class Event:
     correlation_id: str
     payload: Payload
     traceparent: str | None = None
+    campaign_id: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -135,12 +137,6 @@ def _epoch_after_change(p: Payload, q: Lookups) -> Want | None:
     )
 
 
-def _epoch_after_campaign(p: Payload, q: Lookups) -> Want | None:
-    if p["kind"] not in ("reextract", "reresolve"):
-        return None
-    return Want("corpus", None, None, {"through_batch_seq": None, "cause": "reresolve"})
-
-
 def run_due(epoch: int, last_run: Payload | None, min_epochs: int = MIN_EPOCHS_BETWEEN_RUNS) -> bool:
     """The run policy of 09 §6.2: no run yet, or enough epochs since the last run's basis."""
     return last_run is None or epoch - last_run["based_on_epoch"] >= min_epochs
@@ -184,7 +180,6 @@ RULES: dict[str, tuple[tuple[str, Rule], ...]] = {
     RESOLVED: (("graph.build_structural", _build_structural),),
     GROWN: (("graph.publish_epoch", _epoch_after_latent), ("graph.publish_epoch", _epoch_after_change)),
     BUILT: (("graph.publish_epoch", _epoch_after_structural), ("graph.publish_epoch", _epoch_after_change)),
-    CAMPAIGN: (("graph.publish_epoch", _epoch_after_campaign),),
     EPOCH: (("analytics.detect_communities", _run_if_due), ("description.refresh_concepts", _per_epoch)),
     RUN: (("description.refresh_communities", _communities_after_run),),
     PASSPORTS: (
@@ -235,6 +230,8 @@ def evaluate(event: Event, q: Lookups) -> list[Action]:
             continue
         job = _job(job_type, event.corpus_id, profile, want, event.event_id, q)
         job |= {"correlation_id": event.correlation_id, "causation_id": event.event_id}
+        if event.campaign_id:
+            job["campaign_id"] = event.campaign_id
         if event.traceparent:
             job["traceparent"] = event.traceparent
         actions += _coalesce(job, q) if job_type in COALESCED else [Enqueue(job)]

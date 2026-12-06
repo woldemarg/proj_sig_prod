@@ -5,12 +5,13 @@ against the job contract.
 """
 
 import threading
+import uuid
 from typing import Any
 
 import pytest
 from contracts import validator
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, GROWN, Key
+from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, GROWN, Key
 from pgtest import connect, needs_database
 from pipelinetest import LOOP, bind, envelope, publish, running, sealed_event, until
 
@@ -104,14 +105,59 @@ def test_a_pass_stopped_part_way_commits_nothing_and_the_next_pass_enqueues(
     assert jobs(url) == [GROW_1, grow(2)]
 
 
-def test_an_event_of_a_campaign_job_is_refused_until_campaigns_arrive(url: str) -> None:
+def test_without_an_open_campaign_a_pass_skips_a_campaign_s_events_and_moves_past_them(url: str) -> None:
     bind(url, growth={})
     seq = sealed(url, 1)
-    with connect(url) as admin:
+    with connect(url) as admin:  # its campaign's read consumed it (09 §6)
         admin.execute("UPDATE pipeline.events SET campaign_id = gen_random_uuid() WHERE event_seq = %s", (seq,))
-    with pytest.raises(NotImplementedError):
-        schedule(url)
-    assert (jobs(url), cursor(url)) == ([], None)
+    second = sealed(url, 2)
+    schedule(url)
+    assert (jobs(url), cursor(url)) == ([grow(2)], second)
+
+
+def test_a_campaign_s_read_moves_its_own_position_rebinds_at_its_switch_and_its_epoch_leads_to_normal_work(
+    url: str,
+) -> None:
+    profiles = bind(url, growth={}, passport={})  # passport: what an epoch leads to; the API binds it from Stage 7
+    campaign = str(uuid.uuid4())
+    with connect(url) as admin:
+        [(to,)] = admin.execute("SELECT pipeline.register_profile('growth', 'other', '{}')").fetchall()
+        admin.execute(
+            "INSERT INTO pipeline.campaigns (campaign_id, corpus_id, kind, from_profile, to_profile, status,"
+            " created_by) VALUES (%s, 'c', 'regrow', %s, %s, 'running', 't')",
+            (campaign, profiles["growth"], to),
+        )
+
+    def campaign_event(event_type: str, subject: str, payload: dict[str, Any]) -> int:
+        seq = publish(url, envelope(event_type, subject, payload))
+        with connect(url) as admin:  # as its campaign's job would have completed with it
+            admin.execute("UPDATE pipeline.events SET campaign_id = %s WHERE event_seq = %s", (campaign, seq))
+        return seq
+
+    def state() -> list[tuple[Any, ...]]:
+        with connect(url) as conn:
+            query = "SELECT status, event_position, to_profile = (SELECT profile_id FROM pipeline.corpus_profiles"
+            query += " WHERE corpus_id = 'c' AND kind = 'growth') FROM pipeline.campaigns"
+            return conn.execute(query).fetchall()
+
+    def made() -> list[tuple[str, str | None]]:
+        with connect(url) as conn:
+            query = "SELECT job_type, campaign_id::text FROM pipeline.jobs ORDER BY enqueue_seq"
+            return conn.execute(query).fetchall()
+
+    grown = {"batch_seq": 1, "cause": "rebuild", "growth_run": 2, "concepts_total": 4, "concepts_minted": 4}
+    switch = campaign_event(GROWN, "batch:1", grown | {"concepts_merged": 0, "related_edges": 2, "growth_profile": to})
+    assert schedule(url) == 1
+    assert (state(), cursor(url), made()) == ([("running", switch, True)], None, [("graph.publish_epoch", campaign)])
+    epoch = {"epoch": 100, "cause": "rebuild", "through_batch_seq": 1, "growth_run": 2, "counts": {}}
+    last = campaign_event(EPOCH, "epoch:100", epoch | {"changed_concepts": 0, "changed_entities": 0})
+    schedule(url)  # it closes the campaign and reads on above the corpus cursor, the completion event included
+    assert (state(), made()[1:]) == ([("completed", last, True)], [("description.refresh_concepts", None)])
+    with connect(url) as conn:
+        query = "SELECT count(*), max(event_seq) FROM pipeline.events WHERE event_type = %s"
+        [(completed, seq)] = conn.execute(query, (CAMPAIGN,)).fetchall()
+    assert (completed, cursor(url), schedule(url)) == (1, seq, 0)
+    assert len(jobs(url)) == 2  # each job valid by the job contract; the completion event leads to none
 
 
 def test_the_store_reads_the_newest_matching_event_outside_campaigns_and_the_state_of_a_key(url: str) -> None:
@@ -123,7 +169,7 @@ def test_the_store_reads_the_newest_matching_event_outside_campaigns_and_the_sta
     with connect(url) as admin:
         [(job,)] = admin.execute("SELECT job_id::text FROM pipeline.jobs").fetchall()
     with connect(url, "coordinator") as conn:
-        store = scheduler.Store(conn, "c")
+        store = scheduler.Store(conn.cursor(), "c")
         assert store.bound("growth") is not None and store.bound("structural") is None
         key = "graph.grow_latent|c"
         assert store.key(key) == Key(1, job, False)

@@ -490,7 +490,8 @@ def test_the_append_and_the_claim_refuse_a_snapshot_taken_before_their_lock(url:
 
 
 # The callers of 09 §3.1 where they are not every service role.
-CALLERS = {name: {"coordinator"} for name in ("enqueue_job", "retry_job", "reclaim_expired_leases", "cancel_job")}
+COORDINATOR = ("enqueue_job", "retry_job", "reclaim_expired_leases", "cancel_job", "cancel_campaign")
+CALLERS = {name: {"coordinator"} for name in COORDINATOR}
 CALLERS |= {"lock_events": {"coordinator"}, "enqueue_document_job": {"ingestion"}, "retry_document_job": {"ingestion"}}
 
 
@@ -503,7 +504,7 @@ def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_
             " JOIN pg_proc p USING (oid), unnest(%s::text[]) r"
         )
         rights = admin.execute(executable.encode(), (services,)).fetchall()
-        assert len(rights) == 14 * len(services)  # the fourteen functions of 09 §3.1
+        assert len(rights) == 15 * len(services)  # the fifteen functions of 09 §3.1
         for name, role, allowed in rights:
             assert allowed == (role in CALLERS.get(name, set(services))), (name, role)
         public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"
