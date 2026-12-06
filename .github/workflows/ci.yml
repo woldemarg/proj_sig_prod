@@ -32,18 +32,3 @@ jobs:
           version: "0.13.10"
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync python scripts/check.py
-
-  images:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: build the images and start the Compose project on read-only root file systems
-        run: |
-          docker compose -f deploy/compose/compose.yaml up --wait --build
-          curl -fsS -H "X-User-Id: ci" -H "X-User-Roles: operator" http://127.0.0.1:8080/v1/corpora
-      - name: end to end through the stack (12 Stage 1)
-        run: docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
-      - name: the services' logs
-        if: failure()
-        run: docker compose -f deploy/compose/compose.yaml logs
-      - run: docker compose -f deploy/compose/compose.yaml down -v

@@ -7,7 +7,7 @@ InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cl
 
 Once per checkout: `uv sync --all-packages`. Before every commit that changes code: `uv run python scripts/check.py`
 (stages lint, types, tests, contracts; name stages to run fewer, e.g. `check.py lint types`). A docs-only change runs
-`check.py contracts`. CI runs the same script and also builds the images and starts the Compose project.
+`check.py contracts`. CI runs the same script; the parity workflow also builds the images and runs the Compose project end to end.
 
 Run pytest in one process (no parallel workers). The database tests run when `IG_TEST_DATABASE_URL` names an
 administrator of a server you can spare, such as the Compose project's; they create and drop their own database and

@@ -47,7 +47,7 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync pytest -m parity tests/test_latent_parity.py
 
-  stack:  # the M1 demonstration: the reference corpus through the Compose project to eight epochs
+  stack:  # the images on read-only root file systems, an upload end to end, then the M1 demonstration
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -55,8 +55,14 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.13.10"
-      - run: docker compose -f deploy/compose/compose.yaml up --wait --build
-      - run: uv run --no-project --with httpx python tools/compose/m1.py
+      - name: build the images and start the Compose project
+        run: |
+          docker compose -f deploy/compose/compose.yaml up --wait --build
+          curl -fsS -H "X-User-Id: ci" -H "X-User-Roles: operator" http://127.0.0.1:8080/v1/corpora
+      - name: end to end through the stack (12 Stage 1)
+        run: docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
+      - name: the reference corpus through the stack to eight epochs
+        run: uv run --no-project --with httpx python tools/compose/m1.py
       - name: the services' logs
         if: failure()
         run: docker compose -f deploy/compose/compose.yaml logs

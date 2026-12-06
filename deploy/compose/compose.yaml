@@ -2,6 +2,15 @@
 # Development only. Ports are published on the loopback interface; the default passwords are not secrets.
 name: insightgraph
 
+x-hardened: &hardened  # the hardening of 11 §2.1
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+x-probe: &probe
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
 services:
   postgres:
     image: pgvector/pgvector:0.8.7-pg17-bookworm
@@ -13,12 +22,11 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
+      <<: *probe
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "insightgraph"]  # TCP: not up during init
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   migrate:  # applies deploy/postgres/migrations as the administrator, then exits
+    <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-common } }
     command: ["python", "-m", "ig_common.migrate"]
     environment:
@@ -26,9 +34,6 @@ services:
       IG_MIGRATIONS: /migrations
     volumes:
       - ../postgres/migrations:/migrations:ro
-    read_only: true  # with the next two lines, the hardening of 11 §2.1
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     depends_on:
       postgres: { condition: service_healthy }
 
@@ -48,6 +53,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   coordinator:
+    <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-coordinator } }
     command: ["python", "-m", "ig_coordinator"]
     environment:
@@ -55,19 +61,15 @@ services:
       IG_COORDINATOR_HTTP_HOST: 0.0.0.0
     ports:
       - "127.0.0.1:${IG_COORDINATOR_PORT:-8080}:8080"
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     healthcheck:
+      <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready')"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
     depends_on:
       credentials: { condition: service_completed_successfully }
 
   ingestion:
+    <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-ingestion } }
     command: ["python", "-m", "ig_ingestion"]
     environment:
@@ -81,52 +83,41 @@ services:
     volumes:
       - blobs:/var/lib/insightgraph/blobs  # the image makes the directory the service user's, and so the new volume
     tmpfs: [/tmp]  # an upload above 1 MiB is spooled to a file while its request is read
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     healthcheck:
+      <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/ready')"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
     depends_on:
       credentials: { condition: service_completed_successfully }
       llm-gateway: { condition: service_healthy }  # the worker is ready once the gateway reports the bound profiles
 
   graph:  # the latent worker; its /health, /ready and /metrics are internal until the proxy (11 §6)
+    <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-graph } }
     command: ["python", "-m", "ig_graph"]
     environment:
       IG_DATABASE_URL: postgresql://graph:${IG_GRAPH_DB_PASSWORD:-graph}@postgres:5432/insightgraph
       IG_GRAPH_HTTP_HOST: 0.0.0.0
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
     restart: unless-stopped
     healthcheck:
+      <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/ready')"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
     depends_on:
       credentials: { condition: service_completed_successfully }
 
   embedding-stub:  # deterministic unit vectors for dev and ci (11 §3); a model server takes its place elsewhere
+    <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }
     command: ["python", "-m", "ig_llm_gateway.stub"]
     environment:
       IG_STUB_HTTP_HOST: 0.0.0.0
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    networks: [models]  # only the gateway reaches the model server (11 §6)
     healthcheck:
+      <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   llm-gateway:  # internal: its callers reach it on the Compose network, so no port is published (11 §6)
+    <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }
     command: ["python", "-m", "ig_llm_gateway"]
     environment:
@@ -136,17 +127,18 @@ services:
       IG_GATEWAY_TOKEN_INGESTION: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
     volumes:
       - ./gateway.json:/config/gateway.json:ro
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
+    networks: [default, models]
     restart: unless-stopped
     healthcheck:  # ready once every route passed its start-up probe (08 §7)
+      <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready')"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
     depends_on:
       embedding-stub: { condition: service_healthy }
+
+networks:
+  default:
+  models:
+    internal: true  # no route out of the Compose host either
 
 volumes:
   pgdata:
