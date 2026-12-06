@@ -168,6 +168,20 @@ def test_a_release_during_a_claim_sends_back_the_job_that_claim_takes(url: str) 
     assert rows(url, "SELECT status, attempt, lease_owner FROM pipeline.jobs") == [("queued", 0, None)]
 
 
+def test_the_heartbeat_does_not_hold_the_process_open(url: str) -> None:
+    # after a release at shutdown the next beat may be a third of a lease away: the process exits without it
+    daemon: list[bool] = []
+
+    def handler(task: Task) -> None:
+        daemon.extend(thread.daemon for thread in threading.enumerate() if thread.name == "heartbeat")
+
+    with connect(url, "coordinator") as coordinator:
+        enqueue(coordinator, job(1))
+    with worker(url, handler) as one:
+        assert one.run_once()
+    assert daemon == [True]
+
+
 @pytest.mark.parametrize("ending", ["SIGTERM", "KeyboardInterrupt"])
 def test_serving_releases_the_job_however_the_server_ends(url: str, ending: str) -> None:
     def default_action(signum: int, frame: object) -> None:  # in place of SIGTERM's, which would end the test run

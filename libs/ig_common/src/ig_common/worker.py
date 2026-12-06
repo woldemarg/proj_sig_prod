@@ -241,7 +241,9 @@ class Worker:
         context = {"job_id": job["job_id"], "corpus_id": job["corpus_id"], "correlation_id": job["correlation_id"]}
         lease = datetime.fromisoformat(job["lease_expires_at"]) - datetime.fromisoformat(job["started_at"])
         lost, stop = threading.Event(), threading.Event()
-        heart = threading.Thread(target=self._heartbeat, args=(job["job_id"], lease.total_seconds() / 3, stop, lost))
+        beat = (job["job_id"], lease.total_seconds() / 3, stop, lost)
+        # a daemon: after a release at shutdown, the process does not wait for the next beat to find the lease gone
+        heart = threading.Thread(target=self._heartbeat, args=beat, name="heartbeat", daemon=True)
         heart.start()
         try:
             _checked(self.validate, "jobs", job, "invalid_request", retryable=False)
