@@ -9,11 +9,9 @@ that registers it; a refused upload stores nothing.
 
 import dataclasses
 import hashlib
-import os
 import re
-import tempfile
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -27,7 +25,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, RootModel
 
-from ig_ingestion import sealing
+from ig_ingestion import blobstore, sealing
 
 SCHEMA_VERSION = 19  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
@@ -206,24 +204,17 @@ WHERE s.corpus_id = %s AND s.submission_id = %s"""
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
 
 
-def _store(blobs: Path, digest: str, data: bytes) -> None:
-    """`data` as `blobs/<digest>`, whole or not at all: written to a temporary file of the directory, then renamed."""
-    fd, temp = tempfile.mkstemp(dir=blobs)
-    try:
-        with os.fdopen(fd, "wb") as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(temp, blobs / digest)
-    except BaseException:
-        os.unlink(temp)
-        raise
-    if os.name == "posix":  # the rename is durable once the directory is: before the version that names it commits
-        directory = os.open(blobs, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+def decide(
+    current: Mapping[str, Any], digest: str, find: Callable[[], uuid.UUID | None]
+) -> tuple[bool, uuid.UUID | None]:
+    """ING-1 to ING-3 for content `digest` under the document whose current version is `current` (empty for a new
+    external id): whether the upload repeats that version, and the document it duplicates. `find` gives the corpus's
+    first document whose current version has the content (ING-2); it is asked for a new document, and for a
+    duplicate's own content, whose original may hold other content now."""
+    repeat = current.get("content_hash") == digest  # ING-1
+    duplicate = repeat and current["state"] == "duplicate"
+    original = find() if not current or duplicate else None
+    return repeat and (original is not None or not duplicate), original
 
 
 def _metadata(conn: Conn, raw: str | None) -> str:
@@ -300,16 +291,18 @@ def register_document(
         if submission_id and conn.execute(query, (submission_id, corpus)).fetchone() is None:
             raise http.ApiError("invalid_request", "no such submission in the corpus", {"fields": ["submission_id"]})
         current = conn.execute(CURRENT + "d.external_id = %s", (corpus, external_id)).fetchone() or {}
-        repeat = current.get("content_hash") == digest  # ING-1
-        duplicate = repeat and current["state"] == "duplicate"
-        # ING-2 for a new document, and again for a duplicate's own content: its original may hold other content now
-        original = conn.execute(ORIGINAL, (corpus, digest)).fetchone() if not current or duplicate else None
-        if repeat and (original or not duplicate):
+
+        def found() -> uuid.UUID | None:
+            row = conn.execute(ORIGINAL, (corpus, digest)).fetchone()
+            return None if row is None else row["document_id"]
+
+        repeat, original = decide(current, digest, found)
+        if repeat:
             return Registration(status=200, registered=Registered(**current))
         # otherwise the document's next version (ING-3), or a duplicate's that no current document holds any more
         state: VersionState = "duplicate" if original else "registered"
-        _store(config.blobs, digest, data)
-        params = fields | {"corpus": corpus, "state": state, "original": original and original["document_id"]}
+        blobstore.store(config.blobs, digest, data)
+        params = fields | {"corpus": corpus, "state": state, "original": original}
         params |= {"chunking": profiles["chunking"], "embedding": profiles["embedding"]}
         [row] = conn.execute(REGISTER, params).fetchall()
         document, version = row["document_id"], row["document_version"]
@@ -465,10 +458,6 @@ def list_batches(
     return BatchList(items=items, next_cursor=str(items[-1].batch_seq) if len(items) == limit else None)
 
 
-def _writable(directory: Path) -> bool:
-    return directory.is_dir() and os.access(directory, os.W_OK)
-
-
 def _metrics(pool: ConnectionPool[Conn]) -> str:
     """Documents by state (02 §4)."""
     with pool.connection() as conn:
@@ -495,7 +484,7 @@ def create(
     app = http.create_app(
         "InsightGraph Ingestion API",
         "1.0.0",
-        ready=lambda: http.migrated(pool, SCHEMA_VERSION) and _writable(blobs) and worker_ready(),
+        ready=lambda: http.migrated(pool, SCHEMA_VERSION) and blobstore.writable(blobs) and worker_ready(),
         metrics=lambda: _metrics(pool),
         max_body_bytes=max_upload_bytes + FORM_BYTES,
         pool=pool,

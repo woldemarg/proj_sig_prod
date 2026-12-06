@@ -14,7 +14,7 @@ import yaml
 from contracts import validate
 from fastapi.testclient import TestClient
 from ig_common.worker import Worker
-from ig_ingestion import journal, sealing, worker
+from ig_ingestion import gateway, journal, sealing, worker
 from jsonschema import Draft202012Validator
 from pgtest import connect, role_url
 from pipelinetest import bind
@@ -188,8 +188,8 @@ class Gateway:
         return httpx.Response(200, json=answer | {"dimensions": DIMENSIONS, "usage": usage})
 
 
-def client_of(gateway: Gateway) -> httpx.Client:
-    return worker.gateway("http://gateway", "token", httpx.MockTransport(gateway))
+def client_of(fake: Gateway) -> httpx.Client:
+    return gateway.client("http://gateway", "token", httpx.MockTransport(fake))
 
 
 def run(url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0) -> bool:

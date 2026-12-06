@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 import psycopg
 from ig_common.worker import envelope
-from ig_ingestion import worker
+from ig_ingestion import gateway, worker
 from ig_ingestion.journal import PROFILES
 from psycopg.types.json import Jsonb
 
@@ -53,7 +53,7 @@ def corpus(name: str) -> dict[str, str]:
 
 
 def embeddings() -> None:
-    client = worker.gateway(os.environ["IG_LLM_GATEWAY_URL"], os.environ["IG_SERVICE_TOKEN"])
+    client = gateway.client(os.environ["IG_LLM_GATEWAY_URL"], os.environ["IG_SERVICE_TOKEN"])
     texts = 256
     print("\n| texts a request | requests | texts a second | ms a request |\n|---|---|---|---|")
     for size in (1, 8, 32, 64):

@@ -19,7 +19,7 @@ from ig_common import logs, settings
 from ig_common.worker import Worker
 from pydantic import Field, NonNegativeFloat, PositiveInt
 
-from ig_ingestion import api, worker
+from ig_ingestion import api, gateway, worker
 
 log = logging.getLogger("ig_ingestion")
 
@@ -51,9 +51,9 @@ def main() -> None:
     blobs = directory(config.blob_store_url)
     media_types = {m.strip().lower() for m in config.ingestion_allowed_media_types.split(",") if m.strip()}
     logs.configure("ingestion")
-    gateway = worker.gateway(config.llm_gateway_url, config.service_token)
+    client = gateway.client(config.llm_gateway_url, config.service_token)
     process = worker.handler(
-        blobs, gateway, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds
+        blobs, client, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds
     )
     try:  # a database out of reach at the start ends the process, so that it is restarted with a worker
         loop = Worker(config.database_url, "ingestion", {worker.JOB: process})
@@ -67,7 +67,7 @@ def main() -> None:
         config.ingestion_max_upload_bytes,
         media_types,
         config.ingestion_seal_max_chunks,
-        worker.routes_ready(config.database_url, gateway),
+        gateway.routes_ready(config.database_url, client),
     )
     uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
     loop.release()  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)

@@ -17,6 +17,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from ig_ingestion import api, splitter, worker
+from ig_ingestion.gateway import routes_ready
 from ingestiontest import (
     CURATOR,
     DOCUMENTS,
@@ -182,7 +183,7 @@ def test_the_worker_is_ready_once_the_gateway_reports_every_bound_embedding_prof
 ) -> None:
     other = Gateway()
     other.route["model"] = "provider/model-b"
-    ready = worker.routes_ready(role_url(url, "ingestion"), client_of(other))
+    ready = routes_ready(role_url(url, "ingestion"), client_of(other))
     assert not ready()  # criterion 6 of 02 §10
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400, ready)
     with TestClient(app) as process:
@@ -196,7 +197,7 @@ def test_the_worker_is_ready_once_the_gateway_reports_every_bound_embedding_prof
 def test_with_no_profile_it_embeds_under_bound_the_worker_is_ready_while_the_gateway_answers(url: str) -> None:
     gateway = Gateway()
     gateway.route["model"] = "provider/model-b"  # the route reports no profile of this test
-    ready = worker.routes_ready(role_url(url, "ingestion"), client_of(gateway))
+    ready = routes_ready(role_url(url, "ingestion"), client_of(gateway))
     gateway.down = 1
     assert not ready()  # the gateway does not answer
     assert ready()  # nothing bound to compare with
@@ -220,7 +221,7 @@ def test_a_bound_profile_without_prefixes_matches_a_route_without_them(url: str)
         chunking=SPLITTING,
         embedding={name: value for name, value in ROUTED.items() if not name.endswith("_prefix")},
     )
-    assert worker.routes_ready(role_url(url, "ingestion"), client_of(Gateway()))()
+    assert routes_ready(role_url(url, "ingestion"), client_of(Gateway()))()
 
 
 FAILURES: dict[str, tuple[str, str, dict[str, Any]]] = {  # case: stage, code, what differs from a clean run

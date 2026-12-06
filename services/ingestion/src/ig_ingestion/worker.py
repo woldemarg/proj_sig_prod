@@ -12,7 +12,6 @@ version locks the document's row first, as the API's retry does.
 """
 
 import functools
-import hashlib
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -25,15 +24,13 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
 
-from ig_ingestion import splitter
+from ig_ingestion import blobstore, gateway, splitter
 
 JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
 FAILED = "ingestion.document.failed.v1"
-PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before a gateway request is sent again inside a job, doubling
 
 Cursor = psycopg.Cursor[DictRow]
-Call = Callable[..., dict[str, Any]]  # the gateway's answer to (method, path, body)
 VERSION = """
 SELECT d.corpus_id, d.current_version, v.content_hash
 FROM ingestion.documents d JOIN ingestion.document_versions v USING (document_id)
@@ -90,10 +87,6 @@ FROM pipeline_api.jobs_v1 j JOIN ingestion.document_versions v
     ON v.document_id = (j.input->>'document_id')::uuid AND v.document_version = (j.input->>'document_version')::integer
 WHERE j.job_type = 'ingestion.process_document' AND j.status = 'dead' AND v.state IN ('registered', 'processing')
 """
-BOUND = """
-SELECT DISTINCT p.config FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
-WHERE b.kind = 'embedding'
-"""
 
 
 class Chunking(BaseModel):
@@ -103,30 +96,6 @@ class Chunking(BaseModel):
     chunk_size: int
     chunk_overlap: int
     separators: list[str]
-
-
-class Embedding(BaseModel):
-    """An embedding profile (02 §3.2). A prefix it leaves out is empty, as the gateway reports a route without one."""
-
-    route: str
-    expected_model: str
-    dimensions: int
-    normalise: bool
-    query_prefix: str = ""
-    passage_prefix: str = ""
-    centring: str
-    storage: str
-
-    @property
-    def embeddable(self) -> bool:
-        """Whether this worker embeds under it: not the journal import's running mean, and in full precision."""
-        return (self.centring, self.storage) == ("none", "full")
-
-
-def gateway(url: str, token: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """A client of the LLM gateway at `url`, as caller `ingestion` with its service token (08 §6)."""
-    headers = {"Authorization": f"Bearer {token}", "X-Caller": "ingestion"}
-    return httpx.Client(base_url=url, headers=headers, timeout=httpx.Timeout(90, connect=5), transport=transport)
 
 
 class _Unprocessed(Exception):
@@ -147,13 +116,13 @@ def handler(
         scope = (row["corpus_id"], *key, given["chunking_profile"])
         try:  # the first step finds a version no longer current, or past processing
             _stage(task, cur, key, "fetch")
-            data = _fetch(blobs, row["content_hash"])
+            data = blobstore.read(blobs, row["content_hash"])
             _stage(task, cur, key, "parse")
             text = _parse(data)
             _stage(task, cur, key, "chunk")
             chunks = _chunk(task, cur, scope, _profile(cur, given["chunking_profile"], Chunking), text)
             _stage(task, cur, key, "embed")
-            embedding = _profile(cur, given["embedding_profile"], Embedding)
+            embedding = _profile(cur, given["embedding_profile"], gateway.Embedding)
             _embed(task, cur, scope, embedding, given["embedding_profile"], client, texts_per_request, deadline_seconds)
             fields = ("document_id", "document_version", "chunking_profile", "embedding_profile")
             payload = {name: given[name] for name in fields} | {"chunk_count": chunks}
@@ -199,19 +168,6 @@ def _parsed[P: BaseModel](model: type[P], config: dict[str, Any]) -> P:
         raise JobFailed("profile_mismatch", message, retryable=False) from None
 
 
-def _fetch(blobs: Path, content_hash: str) -> bytes:
-    try:
-        data = (blobs / content_hash).read_bytes()
-    except FileNotFoundError:
-        raise JobFailed("not_found", "the version's source is not in the blob store", retryable=False) from None
-    except OSError as failure:
-        message = f"the blob store could not be read: {type(failure).__name__}"
-        raise JobFailed("dependency_unavailable", message, retryable=True) from None
-    if hashlib.sha256(data).hexdigest() != content_hash:
-        raise JobFailed("content_rejected", "the stored source does not match its content hash", retryable=False)
-    return data
-
-
 def _parse(data: bytes) -> str:
     """Plain text and Markdown alike (ING-4's blocks come with Stage 5): UTF-8 without a byte-order mark, line breaks
     as `\\n`."""
@@ -245,7 +201,7 @@ def _embed(
     task: Task,
     cur: Cursor,
     scope: tuple[str, str, int, str],
-    profile: Embedding,
+    profile: gateway.Embedding,
     profile_id: str,
     client: httpx.Client,
     texts_per_request: int,
@@ -261,84 +217,15 @@ def _embed(
     headers = {"X-Correlation-Id": job["correlation_id"]} | (
         {"traceparent": job["traceparent"]} if job.get("traceparent") else {}
     )
-    call = functools.partial(_call, client, headers=headers, deadline=time.monotonic() + deadline_seconds)
-    size = min(texts_per_request, _check_route(call, profile).get("max_batch") or texts_per_request)
+    call = functools.partial(gateway.request, client, headers=headers, deadline=time.monotonic() + deadline_seconds)
+    size = min(texts_per_request, gateway.check_route(call, profile).get("max_batch") or texts_per_request)
     missing = cur.execute(MISSING, (*scope, profile_id)).fetchall()
     for start in range(0, len(missing), size):
         batch = missing[start : start + size]
-        vectors = _vectors(call, profile, [row["text"] for row in batch])
+        vectors = gateway.vectors(call, profile, [row["text"] for row in batch])
         task.check()
         literals = [str(vector) for vector in vectors]
         cur.execute(VECTORS, (scope[0], profile_id, [row["chunk_id"] for row in batch], literals))
-
-
-def _check_route(call: Call, profile: Embedding) -> dict[str, Any]:
-    """ING-9: the gateway's route that reports the model, dimension, normalisation and prefixes of the embedding
-    profile. Its `max_batch`, if it has one, bounds a request (08 §7)."""
-    expected = {
-        "route": profile.route,
-        "capability": "embeddings",
-        "model": profile.expected_model,
-        "dimensions": profile.dimensions,
-        "normalize": profile.normalise,
-        "query_prefix": profile.query_prefix,
-        "passage_prefix": profile.passage_prefix,
-    }
-    routes: list[dict[str, Any]] = call("GET", "/v1/routes")["routes"]
-    for route in routes:
-        if {name: route.get(name) for name in expected} == expected:
-            return route
-    raise JobFailed("profile_mismatch", f"route {profile.route} does not report the embedding profile", False)
-
-
-def _vectors(call: Call, profile: Embedding, texts: list[str]) -> list[list[float]]:
-    """The passages' vectors."""
-    answer = call("POST", "/v1/embeddings", {"model": profile.route, "input": texts, "input_type": "passage"})
-    vectors = [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
-    if len(vectors) != len(texts) or any(len(vector) != profile.dimensions for vector in vectors):
-        raise JobFailed("profile_mismatch", "the gateway's vectors do not have the profile's dimension", False)
-    return vectors
-
-
-def _call(
-    client: httpx.Client,
-    method: str,
-    path: str,
-    body: dict[str, Any] | None = None,
-    *,
-    headers: dict[str, str] | None = None,
-    deadline: float = 0.0,
-) -> dict[str, Any]:
-    """The gateway's answer; its error, as the error model gives it (10 §7), raised as a `JobFailed`. A retryable
-    failure is sent again after a pause, doubling, while the pause ends before `deadline` (`time.monotonic`)."""
-    pause = PAUSE
-    while True:
-        try:
-            return _attempt(client, method, path, body, headers)
-        except JobFailed as failure:
-            if not failure.retryable or time.monotonic() + pause > deadline:
-                raise
-        time.sleep(pause)
-        pause = min(2 * pause, MAX_PAUSE)
-
-
-def _attempt(
-    client: httpx.Client, method: str, path: str, body: dict[str, Any] | None, headers: dict[str, str] | None
-) -> dict[str, Any]:
-    try:
-        response = client.request(method, path, json=body, headers=headers)
-    except httpx.HTTPError as failure:
-        message = f"the gateway could not be reached: {type(failure).__name__}"
-        raise JobFailed("dependency_unavailable", message, retryable=True) from None
-    if response.is_success:
-        answer: dict[str, Any] = response.json()
-        return answer
-    try:
-        error = response.json()["error"]
-        code, retryable = str(error["code"]), bool(error["retryable"])
-    except (ValueError, KeyError, TypeError):
-        code, retryable = "upstream_error", response.status_code >= 500
-    raise JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
 
 
 def sweep(conn: psycopg.Connection[Any]) -> int:
@@ -377,31 +264,3 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
             cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
         swept += 1
     return swept
-
-
-def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
-    """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
-    profile bound to a corpus that this worker embeds under, and from then on. While none is bound, true whenever the
-    gateway answers. Each job checks its own profile again."""
-    passed = False
-
-    def ready() -> bool:
-        nonlocal passed
-        if passed:
-            return True
-        call = functools.partial(_call, client)  # one request each
-        with psycopg.connect(url) as conn:
-            configs = [config for (config,) in conn.execute(BOUND)]
-        try:
-            profiles = [profile for profile in (_parsed(Embedding, c) for c in configs) if profile.embeddable]
-            if not profiles:
-                call("GET", "/v1/routes")
-                return True
-            for profile in profiles:
-                _check_route(call, profile)
-        except JobFailed:
-            return False
-        passed = True
-        return True
-
-    return ready
