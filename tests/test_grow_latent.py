@@ -17,8 +17,7 @@ from pgtest import connect, needs_database, role_url
 from pipelinetest import enqueue, job, logged_events
 from psycopg.types.json import Jsonb
 from test_graph_store import CONFIG, arrays, batches
-from test_ingestion_store import EMBEDDING, OTHER, add, seal, supersede
-from test_stub_pipeline import start_graph
+from test_ingestion_store import OTHER, add, seal, supersede
 from test_worker import Crash, cancel, reclaim
 
 pytestmark = needs_database
@@ -47,19 +46,6 @@ CHANGES = """
 SELECT p.batch_seq, c.run_ordinal, p.change
 FROM graph.pending_changes p JOIN graph.concepts c ON p.node_ref = 'concept:' || c.concept_id ORDER BY 1, 2
 """
-
-
-@pytest.fixture
-def growth(url: str) -> str:
-    """Corpus `c` binds the growth parity profile and the embedding profile of the chunks `add` writes; the growth
-    profile's id."""
-    profile = start_graph(url)
-    with connect(url, "coordinator") as conn:
-        assert conn.execute("SELECT pipeline.register_profile('embedding', 'p', '{}')").fetchone() == (EMBEDDING,)
-        bind = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', %s, %s)"
-        conn.execute(bind, ("growth", profile))
-        conn.execute(bind, ("embedding", EMBEDDING))
-    return profile
 
 
 def around(centre: int, seed: int, count: int = 6) -> np.ndarray:
@@ -171,7 +157,8 @@ def test_sealed_batches_grow_through_the_tables_as_the_engine_grows_them_in_memo
             | {"concepts_minted": stats["kept"], "concepts_merged": 0, "related_edges": len(edges)}
             | {"growth_profile": growth}
         )
-        logged.append(stats)
+        counts = {"concepts": len(memory.chunk_counts), "memberships": len(members), "related_to_edges": len(edges)}
+        logged.append(stats | {"counts": counts})  # an epoch of this batch copies them (04 §7.5)
     later = {c[2] for c in rows(url, CHANGES) if c[0] > 1}
     assert later == {"created", "members_changed"}, "premise: later batches mint too"
     assert split, "premise: a chunk's weights refresh where one of its concepts is touched and another is not"

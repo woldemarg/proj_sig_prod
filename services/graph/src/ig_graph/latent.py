@@ -100,9 +100,12 @@ SELECT %(corpus)s, %(seq)s, 'concept:' || c.concept_id, x.change
 FROM unnest(%(changed)s::integer[], %(changes)s::text[]) AS x (ordinal, change)
 JOIN graph.concepts c ON (c.growth_run, c.run_ordinal) = (%(run)s, x.ordinal)
 """,
+    # ponytail: the run's memberships counted per batch, for the epoch's counters; kept incrementally if it costs
     """
 INSERT INTO graph.growth_log (idempotency_key, growth_run, batch_seq, threshold, statistics, result)
-VALUES (%(key)s, %(run)s, %(seq)s, %(threshold)s, %(statistics)s, %(result)s)
+VALUES (%(key)s, %(run)s, %(seq)s, %(threshold)s, jsonb_set(%(statistics)s, '{counts,memberships}', (
+    SELECT to_jsonb(count(*)) FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
+    WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s)), %(result)s)
 """,
     """
 UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
@@ -201,7 +204,8 @@ def _compute(
         "growth_profile": params["profile"],
     }
     numeric = {name: os.environ.get(name) for name in NUMERIC}
-    statistics = stats | {"seconds": round(time.perf_counter() - started, 3), "numeric": numeric}
+    counts = {"concepts": len(concepts.chunk_counts), "related_to_edges": len(edges)}  # and the memberships, in SQL
+    statistics = stats | {"seconds": round(time.perf_counter() - started, 3), "numeric": numeric, "counts": counts}
     writes = params | {
         "chunks": [member[0] for member in members],
         "ordinals": [member[1] for member in members],
