@@ -17,7 +17,7 @@ from typing import Annotated
 
 import uvicorn
 from ig_common import logs, settings
-from ig_common.worker import Worker
+from ig_common.worker import Worker, serving
 from pydantic import Field, PositiveInt
 
 from ig_ingestion import api, gateway, worker
@@ -70,7 +70,7 @@ def main() -> None:
         config.ingestion_seal_max_chunks,
         gateway.routes_ready(config.database_url, client),
     )
-    with loop.serving():  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
+    with serving(loop):  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
         uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
 
 

@@ -13,7 +13,7 @@ import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
 from ig_common.profiles import register
-from ig_common.worker import Handler, Worker
+from ig_common.worker import Handler, Worker, serving
 from psycopg_pool import ConnectionPool
 
 from ig_graph import epochs, latent
@@ -73,7 +73,7 @@ def main() -> None:
         sys.exit(1)
     worker.start(config.graph_poll_seconds)
     app = create(config.database_url)
-    with worker.serving():
+    with serving(worker):
         uvicorn.run(app, host=config.graph_http_host, port=config.graph_http_port, log_config=None)
 
 

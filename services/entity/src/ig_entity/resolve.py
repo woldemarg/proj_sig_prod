@@ -1,7 +1,8 @@
 """`entity.resolve` (03 §7.3, PL-25): a batch's mentions become entities, its chunks' links, and the feed's changes, in
 one transaction under the corpus's lock, ending with the `applied` marker.
 
-0. A job whose key is applied completes again with its stored mark; otherwise the preceding batch must be applied.
+0. A job whose key is applied completes again with its stored mark and the counts its batch's rows give; otherwise the
+   preceding batch must be applied.
 1. Each span of an added chunk's text, under the corpus's extractor profile, resolves to the entity of its canonical
    key (`exact`: `canon`), created when new, with its name form `words(key)` registered in `forms`.
 2. One `mention` link per chunk and entity, with the best score of the chunk's spans that resolve to it.
@@ -28,6 +29,12 @@ Change = tuple[str, int, int, str, str | None, float | None]  # op, chunk, entit
 
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('entity.links'), hashtext(%(corpus)s))"
 APPLIED = "SELECT through_change_seq FROM entity.applied WHERE idempotency_key = %(key)s"
+OPS = "SELECT op FROM entity.link_changes WHERE corpus_id = %(corpus)s AND batch_seq = %(seq)s"
+CREATED = """
+SELECT count(*) FROM entity.entities e JOIN entity.link_changes l
+ON (l.corpus_id, l.change_seq) = (e.corpus_id, e.created_change_seq)
+WHERE e.corpus_id = %(corpus)s AND l.batch_seq = %(seq)s
+"""
 PREVIOUS = "SELECT 1 FROM entity.applied WHERE corpus_id = %(corpus)s AND batch_seq = %(seq)s - 1"
 CONFIG = "SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %(profile)s"
 EXTRACTOR = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %(corpus)s AND kind = 'extractor'"
@@ -102,8 +109,9 @@ def resolve(task: Task) -> None:
     params |= {"key": job["idempotency_key"], "campaign": job.get("campaign_id")}
     with conn.transaction():
         conn.execute(LOCK, params)
-        if marked := conn.execute(APPLIED, params).fetchone():
-            return _finish(task, params, marked[0], 0, [])
+        if marked := conn.execute(APPLIED, params).fetchone():  # the first completion's result, read again
+            [(created,)] = conn.execute(CREATED, params).fetchall()
+            return _finish(task, params, marked[0], created, conn.execute(OPS, params).fetchall())
         if params["seq"] > 1 and not conn.execute(PREVIOUS, params).fetchone():
             raise JobFailed("conflict", f"batch {params['seq'] - 1} of the corpus is not resolved yet", True)
         [(config,)] = conn.execute(CONFIG, params).fetchall()
@@ -204,7 +212,7 @@ def _write(
     conn.execute(MARK, params | {"through": high + len(changes)})
 
 
-def _finish(task: Task, params: dict[str, Any], through: int, created: int, changes: list[Change]) -> None:
+def _finish(task: Task, params: dict[str, Any], through: int, created: int, changes: list[Any]) -> None:
     result = {
         "batch_seq": params["seq"],
         "cause": "batch",

@@ -1,8 +1,6 @@
 """The ingestion process (02 §9): the blob store is a directory of this host; the worker's job goes back to the queue
 when the server stops (11 §9)."""
 
-import contextlib
-from collections.abc import Iterator
 from pathlib import Path
 
 import ig_ingestion.__main__ as process
@@ -48,10 +46,9 @@ def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_serve
         def start(self, *args: object, **kwargs: object) -> None:
             calls.append("start")
 
-        @contextlib.contextmanager
-        def serving(self) -> Iterator[None]:
-            yield
+        def release(self) -> bool:
             calls.append("release")
+            return False
 
     for name, value in (REQUIRED | {"IG_BLOB_STORE_URL": tmp_path.as_uri()}).items():
         monkeypatch.setenv(name, value)

@@ -17,7 +17,7 @@ import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
 from ig_common.profiles import profile_set, register
-from ig_common.worker import Worker
+from ig_common.worker import Worker, serving
 
 from ig_entity import extract, resolve
 
@@ -75,7 +75,7 @@ def main() -> None:
     extractor.start(config.entity_poll_seconds)
     resolver.start(config.entity_poll_seconds)
     app = create(config.database_url)
-    with extractor.serving(), resolver.serving():
+    with serving(extractor, resolver):
         uvicorn.run(app, host=config.entity_http_host, port=config.entity_http_port, log_config=None)
 
 

@@ -193,22 +193,20 @@ def test_a_resolver_that_stops_mid_batch_leaves_nothing_and_a_rerun_resolves_it_
     assert counts(url)["applied"] == 2
 
 
-def test_a_repeated_job_completes_with_its_stored_mark_and_writes_nothing(url: str) -> None:
+def test_a_repeated_job_completes_with_its_first_result_and_writes_nothing(url: str) -> None:
     bound(url)
-    resolved(url, [("a", 1, ["Ada Ito met Bo Lund."])])
-    [(first,)] = rows(url, RESULTS)
+    resolved(url, [("a", 1, ["Ada Ito met Bo Lund."])], [("a", 2, ["Cy Dee."])])  # the second retires the first chunk
+    first = rows(url, RESULTS)
     before = counts(url)
     with connect(url) as admin:
         admin.execute(
             "UPDATE pipeline.jobs SET status = 'queued', available_at = now() WHERE job_type = %s", (resolve.JOB,)
         )
-    assert settle(url) == 1
-    [(again,)] = rows(url, RESULTS)
+    assert settle(url) == 2
     assert counts(url) == before
-    assert again == first | {"entities_created": 0, "links_added": 0}
-    assert (
-        first["through_change_seq"] == before["link_changes"] == 6
-    )  # three mentions ("Ito" in "Ada Ito"), three names
+    assert rows(url, RESULTS) == first  # its creations, adds and removes, read again from its batch's rows
+    assert [r["through_change_seq"] for (r,) in first] == [6, 14]  # mentions with "Ito" in "Ada Ito"; 2 adds, 6 removes
+    assert [(r["entities_created"], r["links_removed"]) for (r,) in first] == [(3, 0), (1, 6)]
 
 
 def test_a_batch_whose_predecessor_is_not_resolved_fails_as_a_retryable_conflict(url: str) -> None:
