@@ -11,7 +11,7 @@ passes the proposal's Phase 1 retrieval gate. The graph database mirror is then 
 
 Owner's choices for this plan (asked 2026-12-06):
 
-- **Models.** The entity extractor model (GLiNER) and Qwen3-Embedding-0.6B may run locally on the 8 GB GPU. No other
+- **Models.** The entity extractor model (GLiNER) and Qwen3-Embedding-0.6B may run locally on a single 8 GB GPU. No other
   model runs, and M2 calls no LLM.
 - **The Wikipedia measure of the gate (IM-40)** is expansion parity on the reference corpus: for 200 random seed sets
   the service's bridge step returns exactly the prototype's chunks, and with the same base scores the same top 5.
@@ -221,8 +221,9 @@ docs/plans/, docs/reports/     this plan; stage3-structural-parity, stage3-fresh
     scores scale to 0, a zero residual probe stays zero, and a corpus with fewer chunks than seeds has fewer seeds.
 15. **Bridge scoring runs in SQL** on the vector extension's inner product: one statement finds the bridged chunks
     and returns their dot products with the query and with the two residual probes. The import asserts unit
-    length; a negative bonus is not clamped. Dense and bridge are refused with `profile_mismatch`, and search falls
-    back to `lexical`, when the corpus's embedding profile centres vectors or does not match the gateway's route.
+    length; a negative bonus is not clamped. When the corpus's embedding profile centres vectors or does not match
+    the gateway's route, the status reports `profile_mismatch` and a `hybrid` or `bridge` request is answered by
+    `lexical` (`mode_used = lexical`).
 16. **The gate has two layers.** (a) The port is exact: the ranking functions equal the prototype's on recorded
     inputs, and the SQL bridge step returns the prototype's candidate sets, for 200 seed sets on the reference
     corpus and for every question's seeds on MuSiQue. Sets carry no float arithmetic; a difference between the
@@ -275,7 +276,7 @@ Copy, into git-ignored local folders outside the prototype, and record SHA-256 s
 Verify before anything else starts: every one of the 3,115 chunks has a cache row under its key; the 31,869 passage
 ids equal the mention ids and the vector rows; each vector file's name equals the hash of its inputs; the vectors are
 unit length. Record the prototype's commit and the state of its working tree. Dry-resolve the extractor library and
-its dependencies against the workspace's lock, for Linux and for the host. An off-machine copy is the owner's call.
+its dependencies against the workspace's lock, for Linux and for the development host. An off-machine copy is the owner's call.
 
 ## Step A. Record the decisions and open the milestone (one docs PR, before any code)
 
@@ -344,7 +345,7 @@ issue per work package below.
 | 4.3 Navigation contract and skeleton | `navigation.openapi.yaml` committed first, later operations marked; `basis.epoch` an integer or null in `common.schema.json`, before any search code (PL-33); the process, settings, roles and the readiness contract check; the route check and embeddings client moved to `ig_common`; the gateway's route and caller for `navigation`; the Compose service | 07 §6, §8, §9; 10 §9, §11; 08 §8 | the generated OpenAPI equals the committed one; a missing view column fails start-up, not a request; ingestion's gateway tests pass on the moved client |
 | 4.4 Lexical index and `lexical_search_v1` (after 4.1's report) | migration: the generated column, the index, the function in its real form with the spike's configuration; the keyed score function if the spike asks for it | 02 §5, §6.4; 10 §8 | current chunks only; a retired chunk is not returned; the plan uses the index; scores fall with rank |
 | 4.5 Read endpoints | node, neighbours, subgraph, chunk and status; one named statement per relation, the two-hop recursive statement with `UNION`, depth and row limits; reference resolution; truncation of hubs in a fixed order (weight, nulls last, then the neighbour's id); `ETag` and `basis`; the statement timeout | 07 §6.1, §7.1, §7.4, §8; 04 §6 | every statement tested on a fixture database, its plan checked for index use; no answer exceeds `max_nodes` or `max_edges`; a hub is truncated to its heaviest neighbours, ties by id, the same on every call; status of a corpus without a growth profile has a null epoch and lag, and its responses carry no `ETag`; unknown, dormant and redirected references; the two-hop expansion equals the reference's reach set |
-| 4.6 Search | `hybrid`, `bridge` and `lexical` (decisions 14, 15); the question's names through the shared word functions and `forms_v1`; the query vector through the gateway with a deadline and the lexical fallback; roles and `via` | 07 §6.1, §6.2, §7.3, §8 | ranking functions equal the prototype's on recorded inputs; **criterion 1 of 07 §10**: for 200 seed sets on the reference corpus the bridge step's chunks equal the reference's (also the second half of criterion 3 of 04 §10); the guards: a question that no chunk matches lexically, a query equal to a seed, a corpus of one chunk; with the gateway stopped search answers with `mode_used = lexical`; a centred profile is refused; a generated corpus with every kind bound answers with its epoch as basis |
+| 4.6 Search | `hybrid`, `bridge` and `lexical` (decisions 14, 15); the question's names through the shared word functions and `forms_v1`; the query vector through the gateway with a deadline and the lexical fallback; roles and `via` | 07 §6.1, §6.2, §7.3, §8 | ranking functions equal the prototype's on recorded inputs; **criterion 1 of 07 §10**: for 200 seed sets on the reference corpus the bridge step's chunks equal the reference's (also the second half of criterion 3 of 04 §10); the guards: a question that no chunk matches lexically, a query equal to a seed, a corpus of one chunk; with the gateway stopped search answers with `mode_used = lexical`; a centred profile answers with `mode_used = lexical`; a generated corpus with every kind bound answers with its epoch as basis |
 | 4.7 `DELETE` of a document | the operation, its transitions and `cancel_document_job` (decision 19) | 02 ING-11, §6.1, §7.1, §7.4 | delete, seal: the chunks retire, exactly their links are removed, degrees fall, search no longer returns them; a version being processed leaves no chunk, and its job ends `cancelled`, not by an expired lease, and does not run again; a document with a sealed version and a newer one in flight: the newer is `deleted`, its job cancelled and nothing of it is ever sealed, and the older one's chunks retire; a repeat answers 202 |
 | 4.8 The edge | the proxy container: role tokens, routes by sub-resource, the common error format (decision 20); in the same PR the API ports are unpublished and every caller moves to the proxy, each reading one base address from the environment: `m1.py`, `e2e.py`, `measure.py`, `m2.py` if it exists by then, the loader's caller and the parity workflow's stack job; the loader stops sending identity headers; the diagnostics endpoint with secrets left out | 11 §2.1, §4, §6, §10; 10 §7, §9; IM-20, IM-30 | no API port is published; a request without a token is refused in the common error format with a correlation id; a forged identity header is replaced; the `reader` token cannot register and the `curator` token cannot seal; every path of the three OpenAPI files reaches its own service, the custom verbs (`batches:seal`) and navigation's later sub-resources among them; one service's gateway token is refused on another's routes; the diagnostics answer holds no secret |
 | 4.9 Harness and the gate | the stub's replay of recorded vectors; the harness against the service (recall@5, paired bootstrap of 1,000 resamples with seed 42, per-question differences); `n` and the lexical configuration fixed on development; one run on the test split; the live-question run on the override file of decision 20; search time by phase and one- and two-hop expansion time; a full review and an over-engineering audit of the milestone | 07 §10; 11 §8; 12 Stage 4; matrix E-25 | layer (a) on MuSiQue: the SQL bridge sets equal the reference's for every question. **M2 gate**: criteria 1 and 2 of 07 §10 under the owner's rule, reported with both bounds of the interval, the difference to the in-process `hybrid` and the 0.02 margin (decision 16); `docs/reports/m2-prototype-parity.md`, which also records that no graph database is read any more (E-22) |
@@ -439,9 +440,6 @@ test run is reported.
 
 ## Open for the owner (not blocking)
 
-- Settled by the owner's review, and recorded in PL-19: a campaign is started by an `operator`, since an `admin`
-  registered the profile it binds; `pipeline.campaign.completed.v1` reports `jobs_dead` as 0, since a campaign with
-  a dead job is not completed.
 - Items carried from M1: 730 against 731 relations on the image; no worker checks the migration ledger before it
   claims; the sealing predicate of 02 §7.3 is not evaluated. The last one does not block a corpus larger than one
   batch: the loader already seals until nothing is pending (`ig_ingestion/loader.py`).
@@ -460,16 +458,6 @@ Each premise was checked first; the middle column names where.
 | M2-F06 A zero lexical score penalises bridged chunks; scaling and probe guards; the volume of name links on the gate corpus | the prototype's `minmax` (equal scores give 0) and `unit` (a zero vector stays zero); `sealing.seal` (the import cuts its own batches) | accepted: the spike measures bridged chunks with a zero and with an exact lexical score; the guards are ported and tested; set-based writes; the name layer is counted from the reference first (decisions 8, 14; PL-31; 3.5, 4.1, 4.2, 4.6) |
 | M2-F07 What the gate report shows; where a null epoch is specified; the tie-break of a truncated hub; deleting a document with two versions; the loader's sealing; the two open items | `common.schema.json` (`basis` requires an integer epoch), 10 §9, 02 §7.3 and §7.4, `sealing.py`, `loader.py` | accepted but for one part, which is done already: the loader loops the seal until nothing is pending. The owner's gate rule stays as chosen, and the report adds both bounds, the difference to the in-process `hybrid` and the 0.02 margin (decision 16; PL-33, PL-35; 4.5, 4.7, 4.9); the two open items are settled as the review says |
 
-## Owner's third review of 2026-12-06 (guardrails): dispositions
-
-| Guardrail | Checked against | Disposition |
-|---|---|---|
-| M2R3-F01 The one-job `reresolve` needs scope `corpus` and matching contracts | `claim_job` rule 3 (a batch job waits for its predecessor on the key); `rules.py` (`_build_structural`, `_epoch_after_change` build corpus-scoped jobs already); 03 §5, §7.3, §7.5 (`applied` by idempotency key) | accepted: scope `corpus` and cause `reresolve`, no `switch` flag; the contracts of the job, its event, the build and a corpus-scoped epoch in PL-21; the job writes its `applied` row. The reason given for that row (a retry after the commit) cannot occur, since a job completes in the transaction of its writes; it is written because every resolve job has one (decisions 3, 5; PL-21, PL-23; 3.10) |
-| M2R3-F02 A cancelled `regrow` leaves pending changes of its run | migration 0015 (`pending_changes` has no run in its key), `latent.py` (the batch writes include pending changes) | accepted: a replay writes none, the switch writes `created` for the run it activates, and removing a run being built removes all its rows (decision 3; PL-21; 3.9) |
-| M2R3-F03 A temporary table outlives the transaction; the live tables hold every corpus | the worker keeps one connection (`Worker`) | accepted: `ON COMMIT DROP`; every statement on the live tables is bound to the corpus (decision 5; 3.10) |
-| M2R3-F04 `cancel_campaign` in one statement reads a snapshot from before its wait; `cancel_document_job` and a running job | `cancel_job` (cancels `queued`, `running` and `dead`), `complete_job` | accepted: lock and check are separate statements; `cancel_document_job` cancels a queued, running or dead job (decisions 2, 19; PL-35; 3.2, 4.7) |
-| M2R3-F05 Custom verbs and later sub-resources in the proxy's routes; the `ETag` of a null epoch | the paths of the OpenAPI files (`batches:seal`, `documents/{id}:retry`, `events:stream`, `analytics:run`); 07 §6.1 | accepted for the routes (decision 20; 4.8). The `ETag` by a smaller means: a response without an epoch carries none. A validator from the structural marker would need a contract view that nothing else reads, and the newest sealed batch would be wrong between a seal and its build (decision 17; PL-33; 4.5) |
-
 ## Owner's second review of 2026-12-06: dispositions
 
 All ten premises hold in the code. Nine are applied as proposed; point 5 is met by a smaller means.
@@ -486,6 +474,16 @@ All ten premises hold in the code. Nine are applied as proposed; point 5 is met 
 | 8 `PUT` swaps a per-batch kind in place, and a test asserts it | `api.py` (`PER_BATCH`, the growth-only refusal), `test_operations_api.py` | accepted: the refusal and the rewritten test are one PR, 3.2 |
 | 9 Epochs between 3.6 and 3.7 would carry latent counters only | `epochs.py`, `test_rules.py` | accepted: 3.7 follows at once; no corpus with both layers runs in between |
 | 10 `basis.epoch` is required as an integer | `common.schema.json` | accepted: changed in 4.3, before search |
+
+## Owner's third review of 2026-12-06 (guardrails): dispositions
+
+| Guardrail | Checked against | Disposition |
+|---|---|---|
+| M2R3-F01 The one-job `reresolve` needs scope `corpus` and matching contracts | `claim_job` rule 3 (a batch job waits for its predecessor on the key); `rules.py` (`_build_structural`, `_epoch_after_change` build corpus-scoped jobs already); 03 §5, §7.3, §7.5 (`applied` by idempotency key) | accepted: scope `corpus` and cause `reresolve`, no `switch` flag; the contracts of the job, its event, the build and a corpus-scoped epoch in PL-21; the job writes its `applied` row. The reason given for that row (a retry after the commit) cannot occur, since a job completes in the transaction of its writes; it is written because every resolve job has one (decisions 3, 5; PL-21, PL-23; 3.10) |
+| M2R3-F02 A cancelled `regrow` leaves pending changes of its run | migration 0015 (`pending_changes` has no run in its key), `latent.py` (the batch writes include pending changes) | accepted: a replay writes none, the switch writes `created` for the run it activates, and removing a run being built removes all its rows (decision 3; PL-21; 3.9) |
+| M2R3-F03 A temporary table outlives the transaction; the live tables hold every corpus | the worker keeps one connection (`Worker`) | accepted: `ON COMMIT DROP`; every statement on the live tables is bound to the corpus (decision 5; 3.10) |
+| M2R3-F04 `cancel_campaign` in one statement reads a snapshot from before its wait; `cancel_document_job` and a running job | `cancel_job` (cancels `queued`, `running` and `dead`), `complete_job` | accepted: lock and check are separate statements; `cancel_document_job` cancels a queued, running or dead job (decisions 2, 19; PL-35; 3.2, 4.7) |
+| M2R3-F05 Custom verbs and later sub-resources in the proxy's routes; the `ETag` of a null epoch | the paths of the OpenAPI files (`batches:seal`, `documents/{id}:retry`, `events:stream`, `analytics:run`); 07 §6.1 | accepted for the routes (decision 20; 4.8). The `ETag` by a smaller means: a response without an epoch carries none. A validator from the structural marker would need a contract view that nothing else reads, and the newest sealed batch would be wrong between a seal and its build (decision 17; PL-33; 4.5) |
 
 ## Independent design review of 2026-12-06: dispositions
 

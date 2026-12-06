@@ -308,8 +308,8 @@ A start-up check compares the corpus's `embedding` profile with what the gateway
 `profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] The same holds
 for a profile that centres vectors (`centring` other than `none`,
 [02 §3.2](02-ingestion-ssd.md#32-embedding-profile)): a query vector cannot be centred as the stored vectors were.
-Dense and bridge search are then refused with `profile_mismatch`, and search falls back to `lexical`
-(section 7.3; PL-33).
+The status endpoint then reports `profile_mismatch`, and a `hybrid` or `bridge` request is answered by `lexical`
+with `mode_used = lexical` (section 7.3; PL-33).
 
 Sequence: the last steps of
 [01 §9.1](../01-target-architecture.md#91-normal-flow-one-document-to-an-explorable-graph).

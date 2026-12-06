@@ -111,7 +111,8 @@ docs/ssd/
 ## Status of the architectural decisions
 
 **Ten of the eleven decision records were accepted by the owner on 2026-12-04**; ADR 0009 stays Proposed (below). The
-first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md).
+first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
+second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md).
 
 One decision rests on an interpretation that the sources cannot settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node

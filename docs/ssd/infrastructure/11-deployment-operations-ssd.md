@@ -164,7 +164,7 @@ Three kinds of settings exist, and they must not be mixed:
 
 | Kind | Examples | Where it lives | Changed by | Effect of a change |
 |---|---|---|---|---|
-| **Profile** | chunk sizes, the embedding model, extractor labels and threshold, growth parameters, degree caps, analytics resolution, prompts | `pipeline.profiles`, immutable, bound per corpus | an operator, through the coordinator's API | new work uses it; existing data is reprocessed only by a campaign ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
+| **Profile** | chunk sizes, the embedding model, extractor labels and threshold, growth parameters, degree caps, analytics resolution, prompts | `pipeline.profiles`, immutable, bound per corpus | an operator, through the coordinator's API | new work uses it; after a corpus's first sealed batch a per-batch kind changes only by a campaign, which also reprocesses existing data ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
 | **Deployment configuration** | URLs, pool sizes, concurrency, timeouts, limits, log level | environment variables and mounted files | a deployment | behaviour of the process, never the content of derived data |
 | **Secret** | database credentials, service tokens, provider keys | the platform's secret store, injected as environment variables or files | a rotation | none on data |
 
@@ -328,7 +328,7 @@ proven on the latter and scale on the former; neither replaces the other.
 |---|---|
 | Deploy or upgrade | apply the migrations, one forward-only sequence (section 5.1); start the new version of producers before consumers when a contract gains a field, consumers before producers when a field is dropped after its deprecation period; workers drain: they finish or release their job on shutdown and the lease covers a crash |
 | Roll back | images roll back; migrations do not. A migration must keep the previous version working (expand, then contract in a later release). The rule holds from the first deployed release: before it no previous version runs, and a migration may contract at once (IM-44). |
-| Restore | point-in-time recovery of the cluster; restart workers; the scheduler resumes from the restored cursor, which the restored jobs match. Files written to the blob store after the recovery point are orphans and are harmless. |
+| Restore | point-in-time recovery of the cluster; restart workers; the scheduler resumes from the restored positions, which the restored jobs match. Files written to the blob store after the recovery point are orphans and are harmless. |
 | A dead job | inspect the error; fix the cause; retry through the operations API. For an ordered stage, later batches of that corpus wait behind it. |
 | Reprocessing | campaigns only ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); each is rehearsed in staging on a copy of the reference corpus |
 | Removing a corpus | set its registry row `removed` (the row stays) and cancel its jobs; drop its partitions in every schema; delete a blob only when no document version of another corpus has its content hash; mentions are shared across corpora by `text_hash` and are kept |

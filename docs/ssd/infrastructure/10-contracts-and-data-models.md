@@ -154,7 +154,7 @@ campaign. Defined in [09 §4](09-orchestration-messaging-ssd.md#4-job-lifecycle)
 | `succeeded` | terminal; the result and its events are recorded |
 | `failed` | the attempt failed; transient state before the retry decision |
 | `dead` | terminal until an operator acts: retries exhausted or the error is not retryable |
-| `cancelled` | cancelled by an operator or superseded by a campaign; terminal, except that a job without an ordering key or a campaign can be retried (09 §3.1) |
+| `cancelled` | cancelled by an operator, by `pipeline.cancel_campaign` before the campaign's switch, or by a document's deletion (`pipeline.cancel_document_job`); terminal, except that a job without an ordering key or a campaign can be retried (09 §3.1) |
 
 ### 4.2 Document version
 
@@ -309,7 +309,8 @@ Every event has at least one consumer. The coordinator consumes all events for t
 ## 7. Error model
 
 One error object is used in HTTP error responses, in `job.error` and in failure events. Schema: `common.schema.json`,
-`#/$defs/error`.
+`#/$defs/error`. [Proposed] The reverse proxy's own refusals (no token, no route, upstream down, timeout) use the
+same object (section 9; PL-36).
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
@@ -422,7 +423,7 @@ Rules:
 | Bounded retrieval | every endpoint that returns graph structure enforces `max_nodes` and `max_edges` and reports `truncated: true` when it cut the result |
 | Correlation | requests carry `traceparent` and MAY carry `X-Correlation-Id`; a missing correlation id is created at the first hop and returned in the response header |
 | Caller identity between services | `Authorization: Bearer <service token>` and `X-Caller: <service id>` |
-| User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity per role from its configuration, chosen by the bearer token the caller sends ([11 §6](11-deployment-operations-ssd.md#6-security)). Before the proxy is deployed (Stage 4), APIs listen on the loopback interface only and the caller sends both headers. [Decided, PL-36] In the single-node Compose project the trust boundary is the project: the APIs publish no port, the proxy is the only way in from outside, and an API has one listener, which the project's other services also reach; a second listener per API is due with the first shared environment. `X-User-Roles` lists role names, separated by commas; until O-5 a role holds for every corpus ([11 §6](11-deployment-operations-ssd.md#6-security)) |
+| User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity per role from its configuration, chosen by the bearer token the caller sends ([11 §6](11-deployment-operations-ssd.md#6-security)). Before the proxy is deployed (Stage 4), APIs listen on the loopback interface only and the caller sends both headers. [Proposed, PL-36] In the single-node Compose project the trust boundary is the project: the APIs publish no port, the proxy is the only way in from outside, and an API has one listener, which the project's other services also reach; a second listener per API is due with the first shared environment. `X-User-Roles` lists role names, separated by commas; until O-5 a role holds for every corpus ([11 §6](11-deployment-operations-ssd.md#6-security)) |
 | Timestamps | RFC 3339, UTC |
 | Freshness | read responses that depend on derived data carry `basis`: `{epoch, run_id?}`; `epoch` is null for a corpus that has no epoch, such as one without a `growth` profile (PL-33), and such a response carries no `ETag`. An event that carries a basis keeps an integer epoch |
 | Errors | section 7; the proxy's own refusals (no token, no route, upstream down, timeout) use the same body and carry `X-Correlation-Id` |

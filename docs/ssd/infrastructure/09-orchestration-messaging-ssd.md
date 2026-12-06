@@ -65,7 +65,7 @@ Upstream: every service (as event producer). Downstream: every service (as job c
 synchronous dependency other than the database.
 
 If the coordinator process is down, workers keep claiming and completing jobs that are already queued and events keep
-being appended; only the creation of new jobs waits. When it restarts it continues from its cursor.
+being appended; only the creation of new jobs waits. When it restarts it continues from its positions (the corpus cursor, or an open campaign's `event_position`).
 
 ---
 
@@ -162,9 +162,9 @@ stateDiagram-v2
     failed --> queued: retryable and attempts left (available_at = now + back-off)
     failed --> dead: not retryable or attempts exhausted
     dead --> queued: operator retry
-    dead --> cancelled: operator cancel
-    queued --> cancelled: operator cancel or campaign cancel
-    running --> cancelled: operator cancel (worker stops at next heartbeat)
+    dead --> cancelled: operator, campaign or document cancel
+    queued --> cancelled: operator, campaign or document cancel
+    running --> cancelled: operator, campaign or document cancel (worker stops at next heartbeat)
     cancelled --> queued: document retry (a job without an ordering key or a campaign)
     succeeded --> [*]
     cancelled --> [*]
@@ -265,7 +265,10 @@ Until the stages that run the coalesced job types (Stages 6 and 7), the same req
 | join | several events, one job; the rule fires when its last input is seen. The inputs match on a key (the same `batch_seq`) or on a bound (an epoch at or beyond another) | `graph.latent.grown.v1` and `graph.structural.built.v1` with the same `batch_seq` → `graph.publish_epoch`; `analytics.run.completed.v1` and a concept `description.passports.updated.v1` at or beyond the run's epoch → `description.refresh_communities` |
 | coalesced | at most one queued job per corpus; a newer trigger raises the queued job's scope to its epoch; a trigger at or below the queued scope changes nothing | `graph.epoch.published.v1` → `analytics.detect_communities` |
 | conditional | the rule has a predicate over the corpus's configuration or state | `description.prewarm` only if a `summary` profile is bound; analytics only if the run policy is met |
-| timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence | `entity.consolidate`, `graph.consolidate_concepts` |
+| timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence. [Proposed] Timers fire from Stage 5 (PL-27) | `entity.consolidate`, `graph.consolidate_concepts` |
+
+[Proposed] A job that a rule derives from an event of a campaign carries the same campaign, up to the campaign's
+epoch (section 8, rules 3 and 4; PL-22).
 
 ### 6.2 Analytics run policy
 
@@ -325,9 +328,9 @@ idempotency keys.
 
 | Need | Procedure |
 |---|---|
-| Resume after a crash of any process | nothing: leases expire, the scheduler resumes from its cursor |
+| Resume after a crash of any process | nothing: leases expire, the scheduler resumes from its positions (section 6) |
 | Re-run a dead job | operator retry |
-| Re-derive missing jobs | none go missing: a pass enqueues an event's jobs with its cursor (section 6) |
+| Re-derive missing jobs | none go missing: a pass enqueues an event's jobs with the position that consumed it (section 6) |
 | Replay events to a new consumer | create a cursor at 0; the consumer reads the retained log |
 | Restore the database | all schemas return to one point in time; jobs that were `running` at that point are reclaimed |
 
@@ -483,7 +486,8 @@ Acceptance criteria:
 
 1. With the scheduler stopped, queued jobs are still processed; with it restarted, no trigger is lost.
 2. For an ordered job type, the completion events of one corpus are in `sequence` order.
-3. A dead ordered job stops later jobs of its key and nothing else.
+3. A dead ordered job stops later jobs of its key and nothing else; during a campaign a dead job of the campaign
+   holds the corpus's scheduling (section 8, rules 2 and 6).
 4. The progress contract shows, for any chunk, which stages its batch has completed.
 5. A `reresolve` campaign on the reference corpus ends with the same structural counts as before it.
 

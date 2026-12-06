@@ -87,7 +87,7 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 
 | Parameter | Prototype value |
 |---|---|
-| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Decided, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches) |
+| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches) |
 | `routing` | language → model |
 | `labels` | person, organization, location, event, creative work, product, date |
 | `threshold` | 0.5 |
@@ -99,7 +99,7 @@ precision, inference runtime. [Existing] The prototype keys its cache on model, 
 (`mentions.py`, `MENTION_KEYS`). A change of runtime or precision must be shown to leave the extracted forms within an
 agreed tolerance before it is rolled out (section 10).
 
-[Decided, PL-28] The built-in model `stub` marks every run of capitalised words as a span, with one label and a fixed
+[Proposed, PL-28] The built-in model `stub` marks every run of capitalised words as a span, with one label and a fixed
 score. It needs no model files and no GPU; the `dev` and `ci` profile sets use it, so that no test needs a model.
 
 ### 3.2 Resolution profiles
@@ -119,7 +119,7 @@ characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro
 `lexical`; `lexical` from Stage 5, PL-29), and `retro_max`, the most earlier chunks one new form is projected onto
 (unset in the parity profile).
 
-[Decided, PL-27] Until Stage 5 every resolution profile keys entities as `exact` does and merges nothing; `normalised`
+[Proposed, PL-27] Until Stage 5 every resolution profile keys entities as `exact` does and merges nothing; `normalised`
 and `blocked`, `merge` changes, `entity.consolidate`, `redirects` and `cooccurrence` arrive with the first profile that
 merges.
 
@@ -284,7 +284,7 @@ the corpus's lock.
 
 Equivalence required with the prototype: steps 3 and 4 together must yield exactly the links that `projected_forms`
 yields when run over the whole corpus ([Existing] `mentions.py`, `projected_forms`: the intersection of each text's
-word n-grams of up to six words with the vocabulary). [Decided, PL-25] The oracle is the projection of the registry's
+word n-grams of up to six words with the vocabulary). [Proposed, PL-25] The oracle is the projection of the registry's
 projectable forms onto the current chunks. It equals the prototype's result wherever no chunk has retired; after a
 retirement the registry keeps the forms of the retired chunk, whereas the prototype's vocabulary, rebuilt from the
 current chunks, would drop a form whose only mention retired.
@@ -378,7 +378,7 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 | External dependencies | PostgreSQL; the model files | PostgreSQL |
 | Health | `/ready` after the model is loaded and a one-sentence inference succeeds | `/ready` when the database is reachable |
 
-[Decided, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
+[Proposed, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
 `stub` model; the real model is an optional dependency of the package, and a model run on the GPU is a host process
 that reads the model files from a local cache, offline.
 
@@ -418,7 +418,7 @@ Acceptance criteria:
 
 | Topic | Note |
 |---|---|
-| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Decided, PL-29] The word functions live once in the shared library (`ig_common`), which `entity` and `navigation` import: a question is normalised by the same function as a text |
+| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Proposed, PL-29] The word functions live once in the shared library (`ig_common`), which `entity` and `navigation` import: a question is normalised by the same function as a text |
 | Replaced | the single-file cache (`read_cache`, `refresh`) by the `mentions` table; the n-gram set intersection by a multi-pattern automaton with word-boundary checks (Stage 5; Stages 3 and 4 keep the intersection and `scan`, PL-29); first-appearance ids by registry ids |
 | New | language routing; the registry; redirects; the change feed; retro-projection; consolidation |
 | Extraction speed-ups named by the proposal | precomputed label embeddings for the bi-encoder model; length-sorted batches; half precision; an exported runtime. Each is an execution change validated by the model test above. |

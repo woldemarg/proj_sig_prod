@@ -312,7 +312,7 @@ system of record; the in-memory copy is a cache of one writer.
 6. Write pending changes and the job's `structural_log` row with the counters after it, advance `applied_change_seq`
    (and `applied_batch_seq` when `cause = batch`), append `graph.structural.built.v1`, complete the job.
 
-[Decided, PL-24] The log row, not the change offset, marks an applied build: a batch without link changes, a threshold
+[Proposed, PL-24] The log row, not the change offset, marks an applied build: a batch without link changes, a threshold
 sweep and a `reresolve` without a net change all arrive with `through_change_seq` equal to the applied offset, and
 each must still run, once. `current_chunks` and `applied_batch_seq` move only for cause `batch`.
 
@@ -456,7 +456,7 @@ descriptions and communities are recomputed.
 | `ingestion` | reads batch contents and vectors | a vector missing for a chunk of a sealed batch violates the sealing contract: the job fails as not retryable (`not_found`; `profile_mismatch` when the chunk has a vector under another embedding profile only) and the stage waits for an operator |
 | `entity` | reads the change feed up to a high-water mark | the feed was truncated below the applied offset: harmless. Retention never truncates above it ([03 §5](03-entity-ssd.md#5-data-model-and-persistence)): a `reresolve` appends only its net change against the entity service's own links, so it does not restore changes the graph has not read |
 | `analytics`, `description`, `navigation` | they read `graph_api` | none at run time |
-| `coordinator` | jobs, events, the join for epochs | a dead job in one layer stops epochs for the corpus; the other layer continues to apply batches |
+| `coordinator` | jobs, events, the join for epochs | a dead job in one layer stops epochs for the corpus; outside a campaign the other layer continues to apply batches ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rules 2 and 6) |
 
 Sequence: the two graph branches and the epoch in
 [01 §9.1](../01-target-architecture.md#91-normal-flow-one-document-to-an-explorable-graph).

@@ -223,7 +223,7 @@
           "campaign_id": { "$ref": "common.schema.json#/$defs/uuid" },
           "kind": { "type": "string" },
           "jobs_succeeded": { "$ref": "common.schema.json#/$defs/count" },
-          "jobs_dead": { "description": "Always 0: a campaign with a dead job is not completed.", "$ref": "common.schema.json#/$defs/count" }
+          "jobs_dead": { "description": "Always 0: a campaign with a dead job is not completed.", "const": 0 }
         }
       }
     }
