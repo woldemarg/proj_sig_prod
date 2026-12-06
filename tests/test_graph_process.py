@@ -7,13 +7,17 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 
 import httpx
+import ig_graph.__main__ as graph
+import pytest
 from fastapi.testclient import TestClient
 from ig_common import settings
+from ig_common.worker import Task
 from ig_graph.__main__ import Settings, create
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import until
+from pipelinetest import GROW, enqueue, job, until
 from test_grow_latent import ROWS, run, schedule, sealed, write
 from test_ingestion_store import EMBEDDING
 
@@ -45,6 +49,30 @@ def test_the_process_ends_with_a_log_line_when_its_worker_cannot_reach_the_datab
     lines = [json.loads(line) for line in result.stdout.decode().splitlines()]
     assert all(line["service.name"] == "graph" for line in lines)
     assert any(line["message"] == "the worker stopped" for line in lines)
+
+
+@needs_database
+def test_the_process_releases_its_running_job_when_its_server_stops(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 11 §9: on SIGTERM the server returns; the worker claims nothing more and its job goes back to the queue unspent
+    started, finish = threading.Event(), threading.Event()
+
+    def handler(task: Task) -> None:
+        started.set()
+        finish.wait(10)
+
+    with connect(url, "coordinator") as conn:
+        enqueue(conn, job(1))
+    monkeypatch.setenv("IG_DATABASE_URL", role_url(url, "graph"))
+    monkeypatch.setenv("IG_GRAPH_POLL_SECONDS", "0.05")
+    monkeypatch.setattr(graph, "HANDLERS", {GROW: handler})
+    monkeypatch.setattr(graph.logs, "configure", lambda service: None)
+    monkeypatch.setattr(graph.uvicorn, "run", lambda *args, **kwargs: started.wait(10))
+    graph.main()
+    finish.set()  # the handler returns unfinished: its failure is refused as well
+    for thread in threading.enumerate():
+        if thread.name == "worker":
+            thread.join(10)
+    assert rows(url, "SELECT status, attempt, lease_owner FROM pipeline.jobs") == [("queued", 0, None)]
 
 
 @needs_database

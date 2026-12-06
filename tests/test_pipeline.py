@@ -208,6 +208,86 @@ def test_an_expired_lease_is_reclaimed_and_its_old_owner_is_refused(url: str) ->
         )
 
 
+def test_a_worker_that_shuts_down_releases_its_job_with_its_attempt_unspent(url: str) -> None:
+    # 11 §9: workers finish or release their job on shutdown; the lease covers only a crash
+    release, state = "SELECT pipeline.release_job(%s, %s)", "SELECT status, attempt, lease_owner FROM pipeline.jobs"
+    with connect(url, "coordinator") as coordinator, connect(url, "graph") as worker, connect(url) as admin:
+        [job_id] = enqueue(coordinator, job(1))
+        assert claim(worker, "old")["attempt"] == 1  # type: ignore[index]
+        assert worker.execute(release, (job_id, "other")).fetchone() == (False,)
+        assert worker.execute(release, (job_id, "old")).fetchone() == (True,)
+        assert admin.execute(state).fetchall() == [("queued", 0, None)]
+        assert worker.execute(release, (job_id, "old")).fetchone() == (False,)
+        with pytest.raises(errors.ObjectNotInPrerequisiteState):
+            complete(worker, job_id, "old")
+        assert claim(worker, "new")["attempt"] == 1  # type: ignore[index]
+
+
+def test_a_succeeded_job_has_no_error_and_an_error_without_a_correlation_id_takes_the_jobs(url: str) -> None:
+    error = {"code": "internal_error", "message": "m", "retryable": True, "correlation_id": None}
+    read = "SELECT status, error->>'correlation_id', error IS NULL FROM pipeline.jobs"
+    with connect(url, "coordinator") as coordinator, connect(url, "graph") as worker, connect(url) as admin:
+        [job_id] = enqueue(coordinator, job(1))
+        claim(worker, "w")
+        assert worker.execute("SELECT pipeline.fail_job(%s, 'w', %s)", (job_id, Jsonb(error))).fetchone() == ("queued",)
+        assert admin.execute(read).fetchall() == [("queued", CORRELATION, False)]  # IM-19: the job's
+        admin.execute("UPDATE pipeline.jobs SET available_at = now()")
+        claim(worker, "w")
+        complete(worker, job_id, "w")
+        assert admin.execute(read).fetchall() == [("succeeded", None, True)]  # 10 §5: an error when failed or dead
+
+
+def test_cancel_job_cancels_a_job_without_an_ordering_key_and_returns_any_other_unchanged(url: str) -> None:
+    with connect(url, "coordinator") as coordinator:
+        ordered, free, done = enqueue(
+            coordinator, job(1), job(2, key=None, kind="corpus", scope_id="f"), job(3, key=None, kind="corpus")
+        )
+        coordinator.execute("UPDATE pipeline.jobs SET status = 'succeeded' WHERE job_id = %s", (done,))
+        cancel = "SELECT pipeline.cancel_job(%s)"
+        cancelled = [coordinator.execute(cancel, (j,)).fetchone()[0] for j in (ordered, free, done)]
+    assert [(c["status"], c["finished_at"] is not None) for c in cancelled] == [
+        ("queued", False),
+        ("cancelled", True),
+        ("succeeded", False),
+    ]
+
+
+def test_ingestion_enqueues_and_retries_its_document_jobs_and_no_other(url: str) -> None:
+    # 09 §3.1's Caller column: ingestion for ingestion.process_document only
+    document = job(1, key=None, kind="document_version", scope_id="d:1") | {"job_type": "ingestion.process_document"}
+    with connect(url, "ingestion") as ingestion, connect(url, "coordinator") as coordinator:
+        [(job_id,)] = ingestion.execute("SELECT pipeline.enqueue_document_job(%s)", (Jsonb(document),)).fetchall()
+        refused = [
+            ("SELECT pipeline.enqueue_document_job(%s)", Jsonb(job(1))),
+            ("SELECT pipeline.enqueue_job(%s)", Jsonb(document)),
+            ("SELECT pipeline.retry_job(%s)", job_id),
+        ]
+        for statement, argument in refused:
+            with pytest.raises(errors.InsufficientPrivilege):
+                ingestion.execute(statement, (argument,))
+        [grow] = enqueue(coordinator, job(1))
+        coordinator.execute("UPDATE pipeline.jobs SET status = 'dead'")
+        retry = "SELECT pipeline.retry_document_job(%s)->>'status'"
+        assert ingestion.execute(retry, (grow,)).fetchone() == (None,)
+        assert ingestion.execute(retry, (job_id,)).fetchone() == ("queued",)
+
+
+def test_the_claim_its_rules_and_a_jobs_events_read_indexes_not_the_whole_queue_or_log(url: str) -> None:
+    # without them a claim sorts every queued job under the claim lock: 598 ms at 100,000 queued (the system review)
+    with connect(url) as admin:
+        indexes = dict(admin.execute("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'pipeline'"))
+    expected = {
+        "jobs_queued_idx": "jobs USING btree (enqueue_seq) WHERE (status = 'queued'::text)",
+        "jobs_unfinished_idx": "jobs USING btree (ordering_key, sequence, enqueue_seq)"
+        " WHERE (status <> ALL (ARRAY['succeeded'::text, 'cancelled'::text]))",
+        "jobs_batch_idx": "jobs USING btree (ordering_key, ((scope ->> 'id'::text)))"
+        " WHERE ((scope ->> 'kind'::text) = 'batch'::text)",
+        "events_job_idx": "events USING btree (job_id) WHERE (job_id IS NOT NULL)",
+    }
+    for name, definition in expected.items():
+        assert indexes.get(name, "").endswith(definition), name
+
+
 def test_event_seq_is_gapless_under_concurrent_publishers_and_no_lower_sequence_appears_later(url: str) -> None:
     observed_gaps: list[tuple[int, int]] = []
     publishing = threading.Event()
@@ -421,8 +501,8 @@ def test_the_append_and_the_claim_refuse_a_snapshot_taken_before_their_lock(url:
 
 
 # The callers of 09 §3.1 where they are not every service role.
-CALLERS = {"enqueue_job": {"coordinator", "ingestion"}, "retry_job": {"coordinator", "ingestion"}}
-CALLERS["reclaim_expired_leases"] = {"coordinator"}
+CALLERS = {name: {"coordinator"} for name in ("enqueue_job", "retry_job", "reclaim_expired_leases", "cancel_job")}
+CALLERS |= {"lock_events": {"coordinator"}, "enqueue_document_job": {"ingestion"}, "retry_document_job": {"ingestion"}}
 
 
 def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_queue(url: str) -> None:
@@ -434,7 +514,7 @@ def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_
             " JOIN pg_proc p USING (oid), unnest(%s::text[]) r"
         )
         rights = admin.execute(executable.encode(), (services,)).fetchall()
-        assert len(rights) == 9 * len(services)  # the nine functions of 09 §3.1
+        assert len(rights) == 14 * len(services)  # the fourteen functions of 09 §3.1
         for name, role, allowed in rights:
             assert allowed == (role in CALLERS.get(name, set(services))), (name, role)
         public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"

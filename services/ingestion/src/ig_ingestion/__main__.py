@@ -8,15 +8,19 @@ runs either alone comes when a deployment splits them.
 """
 
 import dataclasses
-import threading
+import logging
+import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
 import uvicorn
 from ig_common import logs, settings
+from ig_common.worker import Worker
 
 from ig_ingestion import api, worker
+
+log = logging.getLogger("ig_ingestion")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -62,7 +66,12 @@ def main() -> None:
     process = worker.handler(
         blobs, gateway, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds
     )
-    threading.Thread(target=worker.run, args=(config.database_url, process), name="worker", daemon=True).start()
+    try:  # a database out of reach at the start ends the process, so that it is restarted with a worker
+        loop = Worker(config.database_url, "ingestion", {worker.JOB: process})
+    except Exception:
+        log.exception("the worker stopped")
+        sys.exit(1)
+    loop.start(1.0, after=worker.sweep)  # one job at a time; the sweep after each attempt to claim one
     app = api.create(
         config.database_url,
         blobs,
@@ -72,6 +81,7 @@ def main() -> None:
         worker.routes_ready(config.database_url, gateway),
     )
     uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
+    loop.release()  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
 
 
 if __name__ == "__main__":

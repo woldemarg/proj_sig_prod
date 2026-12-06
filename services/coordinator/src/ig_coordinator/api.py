@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from ig_coordinator.rules import SEALED
 from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
 
-SCHEMA_VERSION = 8  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
+SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 # Batch-scoped ordered stages: which of them a corpus binds is fixed by its first sealed batch (09 §6)
@@ -263,7 +263,7 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
     kinds, profiles = list(body.profiles), list(body.profiles.values())
     with conn.transaction():
         # The append lock of publish_event: no batch of this corpus is sealed until this commits (09 §5).
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext('pipeline.events'), hashtext(%s))", (corpus_id,))
+        conn.execute("SELECT pipeline.lock_events(%s)", (corpus_id,))
         if conn.execute("SELECT FROM pipeline.corpus_aliases WHERE alias = %s", (corpus_id,)).fetchone() is not None:
             raise http.ApiError("conflict", f"{corpus_id} is a corpus alias")
         known = conn.execute("SELECT profile_id, kind FROM pipeline.profiles WHERE profile_id = ANY(%s)", (profiles,))
@@ -279,10 +279,15 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
             message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
             raise http.ApiError("conflict", message, {"kinds": rebuilt})
-        changed = sorted(PER_BATCH & (bound.keys() ^ set(kinds)))
+        growth = bound.get("growth")
+        regrown = {"growth"} if growth is not None and body.profiles.get("growth", growth) != growth else set()
+        changed = sorted(PER_BATCH & (bound.keys() ^ set(kinds)) | regrown)
         query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
         if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
-            message = "the corpus has a sealed batch: its per-batch kinds change only with a rebuild (09 §6)"
+            message = (
+                "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
+                " and its growth profile changes only with a regrow campaign (09 §8)"
+            )
             raise http.ApiError("conflict", message, {"kinds": changed})
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
@@ -374,13 +379,9 @@ def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Requ
         if job["status"] not in ("queued", "running", "dead"):
             raise http.ApiError("conflict", f"the job is {job['status']}")
         # A running job's worker finds it no longer leased at its next heartbeat and stops (09 §4).
-        cancel = sql.SQL(
-            "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL"
-            " WHERE job_id = %s RETURNING {}"
-        ).format(JOB)
-        [row] = conn.execute(cancel, (job_id,)).fetchall()
+        [row] = conn.execute("SELECT pipeline.cancel_job(%s) AS job", (job_id,)).fetchall()
         _audit(conn, request, who, "cancel_job", str(job_id))
-        return Job(**row).model_dump(mode="json")
+        return Job(**row["job"]).model_dump(mode="json")
 
     return Job(**http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, run))
 

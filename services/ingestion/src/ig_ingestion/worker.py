@@ -13,9 +13,6 @@ version locks the document's row first, as the API's retry does.
 
 import functools
 import hashlib
-import logging
-import os
-import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,7 +20,7 @@ from typing import Any
 
 import httpx
 import psycopg
-from ig_common.worker import JobFailed, Task, Worker, envelope
+from ig_common.worker import JobFailed, Task, envelope
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
@@ -33,7 +30,6 @@ JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
 FAILED = "ingestion.document.failed.v1"
 PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before a gateway request is sent again inside a job, doubling
-log = logging.getLogger("ig_ingestion.worker")
 
 Cursor = psycopg.Cursor[DictRow]
 Call = Callable[..., dict[str, Any]]  # the gateway's answer to (method, path, body)
@@ -373,15 +369,3 @@ def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
         return passed
 
     return ready
-
-
-def run(url: str, process: Callable[[Task], None]) -> None:
-    """The worker loop of `python -m ig_ingestion`: one job at a time, polling every second, the sweep after each
-    attempt to claim one; it ends with the process. An error the loop does not absorb ends the process, so that it is
-    restarted rather than serve without a worker."""
-    try:
-        with Worker(url, "ingestion", {JOB: process}) as worker:
-            worker.run(threading.Event(), 1.0, after=sweep)
-    except Exception:
-        log.exception("the worker stopped")
-        os._exit(1)

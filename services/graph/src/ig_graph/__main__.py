@@ -1,6 +1,6 @@
-"""The graph process (04 §9; plan decision 11): `python -m ig_graph` serves `/health`, `/ready` and `/metrics` on the
-main thread and runs the `graph-latent` worker on a daemon thread, which registers the service's profile set (09 §3.1)
-and ends with the process: a batch stopped part-way rolls back.
+"""The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile set (09 §3.1),
+serves `/health`, `/ready` and `/metrics` on the main thread and runs the `graph-latent` worker on a daemon thread,
+which ends with the process: a batch stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `graph`. `/metrics` gives the statistics that `growth_log` holds of each corpus's
 latest batch (04 §4). ponytail: one worker thread, one job at a time; the epoch lag is the coordinator's corpus metric.
@@ -9,8 +9,7 @@ latest batch (04 §4). ponytail: one worker thread, one job at a time; the epoch
 import dataclasses
 import json
 import logging
-import os
-import threading
+import sys
 from importlib.resources import files
 from typing import Any
 
@@ -25,7 +24,7 @@ from psycopg_pool import ConnectionPool
 from ig_graph import epochs, latent
 
 log = logging.getLogger("ig_graph")
-SCHEMA_VERSION = 16  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond
 HANDLERS: dict[str, Handler] = {latent.JOB: latent.grow, epochs.JOB: epochs.publish}
 LATEST = """
 SELECT DISTINCT ON (r.corpus_id) r.corpus_id, l.statistics
@@ -76,24 +75,21 @@ def create(url: str) -> FastAPI:
     )
 
 
-def run(url: str, poll_seconds: float) -> None:
-    """The service's profile set registered, then the worker loop. A database out of reach at the start, or an error
-    the loop does not absorb, ends the process, so that it is restarted rather than serve without a worker."""
-    try:
-        with Worker(url, "graph", HANDLERS) as worker:
-            register(worker.conn)
-            worker.run(threading.Event(), poll_seconds)
-    except Exception:
-        log.exception("the worker stopped")
-        os._exit(1)
-
-
 def main() -> None:
+    """The profile set registered, the worker started, then the server; a database out of reach at the start ends the
+    process, so that it is restarted rather than serve without a worker. On SIGTERM the server returns and the job
+    being run goes back to the queue (11 §9)."""
     config = settings.load(Settings)
     logs.configure("graph")
-    loop = (config.database_url, config.graph_poll_seconds)
-    threading.Thread(target=run, args=loop, name="worker", daemon=True).start()
+    try:
+        worker = Worker(config.database_url, "graph", HANDLERS)
+        register(worker.conn)
+    except Exception:
+        log.exception("the worker stopped")
+        sys.exit(1)
+    worker.start(config.graph_poll_seconds)
     uvicorn.run(create(config.database_url), host=config.graph_http_host, port=config.graph_http_port, log_config=None)
+    worker.release()
 
 
 if __name__ == "__main__":

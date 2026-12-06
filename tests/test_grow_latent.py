@@ -267,7 +267,7 @@ def test_a_worker_whose_lease_was_reclaimed_while_it_computed_writes_nothing_and
     engine.run_batch(memory, ROWS[0], chunks, CONFIG, 1)
     assert arrays(loaded(url)) == arrays(memory)
     assert (len(grown(url)), len(rows(url, "SELECT FROM graph.growth_log"))) == (1, 1)
-    assert jobs(url) == [("succeeded", 2, "lease_lost")]  # the reclaimed attempt's error stays on the job
+    assert jobs(url) == [("succeeded", 2, None)]  # the reclaimed attempt's error leaves with the success (10 §5)
 
 
 def test_a_run_that_changed_while_the_batch_was_computed_is_read_and_the_batch_computed_again(
@@ -310,7 +310,7 @@ def test_a_crash_inside_the_write_transaction_leaves_nothing_and_the_retry_appli
     memory = engine.ConceptStore()
     engine.run_batch(memory, ROWS[0], chunks, CONFIG, 1)
     assert arrays(loaded(url)) == arrays(memory)
-    assert jobs(url) == [("succeeded", 2, "lease_lost")]
+    assert jobs(url) == [("succeeded", 2, None)]
 
 
 FIRST_BATCH = 93.7  # seconds: the reference corpus's first batch as a job in the image (docs/reports)

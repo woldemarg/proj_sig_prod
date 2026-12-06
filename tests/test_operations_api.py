@@ -179,6 +179,21 @@ def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(c
     assert kept.json()["profiles"] == {"extractor": other, "growth": PROFILE}
 
 
+def test_a_bound_growth_profile_changes_after_the_first_sealed_batch_only_with_its_campaign(
+    client: TestClient, url: str
+) -> None:
+    # 09 §8: the change is a regrow (Stage 3). In place, the next batch's job dies with profile_mismatch, neither a
+    # retry (the job keeps its profile) nor a cancel (it is ordered) mends it, and the corpus stops growing.
+    with connect(url, "coordinator") as conn:
+        [(other,)] = conn.execute("SELECT pipeline.register_profile('growth', 'other', '{}')").fetchall()
+    assert corpus(client, "c", {"growth": other}).status_code == 200  # before any batch: free
+    assert corpus(client, "c", {"growth": PROFILE}).status_code == 200
+    sealed(url, 1)
+    refused = corpus(client, "c", {"growth": other})
+    assert (error(refused), refused.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["growth"]})
+    assert corpus(client, "c", {"growth": PROFILE}, title="U").json()["profiles"] == {"growth": PROFILE}
+
+
 def test_a_bound_chunking_or_embedding_profile_changes_only_with_a_new_corpus(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         register = "SELECT pipeline.register_profile(%s, %s, '{}')"

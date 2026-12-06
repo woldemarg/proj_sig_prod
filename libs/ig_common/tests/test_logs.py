@@ -1,8 +1,18 @@
 import json
 import logging
+from collections.abc import Iterator
 
 import pytest
 from ig_common.logs import configure
+
+
+@pytest.fixture(autouse=True)
+def root() -> Iterator[None]:
+    """The root logger as it was: `configure` binds a handler to this test's captured stdout, closed after it."""
+    handlers, level = logging.root.handlers[:], logging.root.level
+    yield
+    logging.root.handlers[:] = handlers
+    logging.root.setLevel(level)
 
 
 def last_line(capsys: pytest.CaptureFixture[str]) -> dict[str, object]:

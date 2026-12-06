@@ -14,10 +14,11 @@ from typing import Any
 import psycopg
 import pytest
 from contracts import validate
+from ig_common import worker as library
 from ig_common.worker import Event, JobFailed, Task, Worker
 from ig_coordinator.rules import GROWN
 from pgtest import connect, needs_database, role_url
-from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events
+from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events, until
 
 pytestmark = needs_database
 
@@ -79,8 +80,9 @@ def reclaim(admin: psycopg.Connection, job_id: str) -> None:
 
 
 def cancel(admin: psycopg.Connection, job_id: str) -> None:
-    """What an operator's cancel does to the row (09 §4); its endpoint arrives with the operations API."""
-    admin.execute("UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now() WHERE job_id = %s", (job_id,))
+    """What `pipeline.cancel_job` does to the row (09 §4), which it refuses for an ordered job such as these tests'."""
+    cancelled = "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL"
+    admin.execute(cancelled + " WHERE job_id = %s", (job_id,))
 
 
 def test_a_worker_stopped_after_its_data_commit_leaves_one_output_and_one_event_after_the_retry(probe: str) -> None:
@@ -133,6 +135,44 @@ def test_a_lost_or_cancelled_lease_stops_the_handler_before_it_writes(
     assert output(probe) == [] and logged_events(probe) == []
     assert state(probe, job_id)[0] == after
     assert worker_log(caplog) == ["lease lost; the job's uncommitted work is dropped"]
+
+
+def test_a_worker_released_at_shutdown_hands_its_job_back_unspent_and_its_completion_is_refused(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    started, released = threading.Event(), threading.Event()
+
+    def handler(task: Task) -> None:
+        started.set()
+        assert released.wait(10)
+        with task.finish(grown(task)):  # too late: the job is no longer this worker's
+            pass
+
+    with connect(url, "coordinator") as coordinator:
+        enqueue(coordinator, job(1))
+    with worker(url, handler) as only:
+        assert not only.release()  # nothing runs yet
+        running = threading.Thread(target=only.run_once)
+        running.start()
+        assert started.wait(10)
+        assert only.release()  # 11 §9, from the process's main thread
+        released.set()
+        running.join(10)
+        assert not only.release()
+    with connect(url) as admin:
+        state = admin.execute("SELECT status, attempt, lease_owner FROM pipeline.jobs").fetchall()
+    assert state == [("queued", 0, None)]
+    assert logged_events(url) == []
+    assert worker_log(caplog) == ["lease lost; the job's uncommitted work is dropped"]
+
+
+def test_a_worker_loop_that_fails_ends_the_process(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    exits: list[int] = []
+    monkeypatch.setattr(library.os, "_exit", exits.append)
+    with worker(url, lambda task: None) as only:
+        monkeypatch.setattr(only, "run_once", lambda: 1 / 0)  # an error the loop does not absorb
+        only.start(0.01)
+        assert until(lambda: exits == [1])
 
 
 def test_a_failure_after_the_lease_is_lost_changes_nothing(url: str) -> None:

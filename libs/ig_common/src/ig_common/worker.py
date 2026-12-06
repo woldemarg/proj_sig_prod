@@ -8,6 +8,7 @@ own transactions, must be idempotent (09 §7.1): a repeated job finds it. A hand
 `JobFailed`; any other exception, its own SQL errors included, is a retryable `internal_error` (10 §7).
 
 The worker holds two connections, one for the handler and one for the heartbeat thread; each is reopened after a drop.
+A process that serves HTTP runs it with `start` and calls `release` once its server returns (11 §9).
 It validates the claimed job and the events it emits when given a `validate` callable (tests and CI, 10 §11).
 `envelope` is the event envelope of every producer, a job's events or not.
 """
@@ -154,6 +155,8 @@ class Worker:
         self.worker_id = f"{producer}@{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.conn = psycopg.connect(url, autocommit=True)
         self.beat = psycopg.connect(url, autocommit=True)
+        self.current: str | None = None  # the job last claimed; `release_job` refuses one that no longer runs
+        self.stopping = threading.Event()
 
     def __enter__(self) -> "Worker":
         return self
@@ -184,12 +187,36 @@ class Worker:
                 log.warning("the database is out of reach", exc_info=True)
             stop.wait(poll_seconds)
 
+    def start(self, poll_seconds: float, after: Callable[[psycopg.Connection], object] | None = None) -> None:
+        """`run` on a daemon thread beside the process's HTTP server (plan decision 11) until `release`. An error the
+        loop does not absorb ends the process, so that it is restarted rather than serve without a worker."""
+
+        def loop() -> None:
+            try:
+                self.run(self.stopping, poll_seconds, after)
+            except Exception:
+                log.exception("the worker stopped")
+                os._exit(1)
+
+        threading.Thread(target=loop, name="worker", daemon=True).start()
+
+    def release(self) -> bool:
+        """At shutdown (11 §9): no further claim, and the job being run, if any, back to the queue with its attempt
+        unspent; its handler's completion is then refused. True if a job went back."""
+        self.stopping.set()
+        if (job_id := self.current) is None:
+            return False
+        with psycopg.connect(self.url, autocommit=True) as conn:
+            [(released,)] = conn.execute("SELECT pipeline.release_job(%s, %s)", (job_id, self.worker_id)).fetchall()
+        return bool(released)
+
     def run_once(self) -> bool:
         """Claim one job and run it to completion or failure; False if none was claimable."""
         claimed = "SELECT pipeline.claim_job(%s, %s, %s)"
         [(job,)] = self.conn.execute(claimed, (list(self.handlers), self.worker_id, self.lease_seconds)).fetchall()
         if job is None:
             return False
+        self.current = job["job_id"]
         context = {"job_id": job["job_id"], "corpus_id": job["corpus_id"], "correlation_id": job["correlation_id"]}
         lease = datetime.fromisoformat(job["lease_expires_at"]) - datetime.fromisoformat(job["started_at"])
         lost, stop = threading.Event(), threading.Event()

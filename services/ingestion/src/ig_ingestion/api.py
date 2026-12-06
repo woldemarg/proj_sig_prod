@@ -29,7 +29,7 @@ from pydantic import BaseModel, Field
 
 from ig_ingestion import sealing
 
-SCHEMA_VERSION = 14  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -316,7 +316,7 @@ def register_document(
                 "causation_id": cause,
                 "traceparent": trace if TRACEPARENT.match(trace) else None,
             }
-            conn.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(job),))
+            conn.execute("SELECT pipeline.enqueue_document_job(%s)", (Jsonb(job),))
         registered = {"document_id": document, "document_version": version, "state": state}
         return {"status": 202, "registered": registered}
 
@@ -377,7 +377,7 @@ def retry_document(
             raise http.ApiError("conflict", f"the current version is {row['state']}; it has no job to retry")
         # its dead job, or the one an operator cancelled, back to the queue; one claimed meanwhile comes back unchanged
         query = (
-            "SELECT pipeline.retry_job(job_id)->>'status' AS status FROM pipeline_api.jobs_v1"
+            "SELECT pipeline.retry_document_job(job_id)->>'status' AS status FROM pipeline_api.jobs_v1"
             " WHERE job_type = 'ingestion.process_document' AND scope->>'id' = %s AND profile_id = %s"
             " AND status IN ('dead', 'cancelled')"
         )
