@@ -11,10 +11,12 @@ it is. A digest is the SHA-256 of the compact JSON of a sorted list of pairs (`[
 `[chunk row, ordinal]`, co-mention `[lower ordinal, higher ordinal]`, name incidence `[chunk row, name id]`.
 
 A bridge case holds the prototype's draws (its two seeds, the chunk whose first sentence is the question, the names
-that sentence holds, the chunks bridged from the seeds) and the bridge ranking of the stand-in query x[s] + x[s + 1].
-The ranking's own seeds are the base's best two (`ranking_seeds`, in the prototype's order); its top keeps ties in
-chunk-row order. Since s and s + 1 tie in exact arithmetic, a case whose second and third base scores differ by less
-than 1e-6 is marked `seed_tie`: a comparison takes its `ranking_seeds` as given.
+that sentence holds, the chunks bridged from the seeds) and the bridge ranking of the stand-in query x[s] + x[s + 1]:
+its six best chunks and their scores, ties in chunk-row order (plan decision 14). The ranking's own seeds, the base's
+best two, lead it (`top[:2]`): their score is the base plus `lam` + 1, a bonus at most `lam`. Chunks s and s + 1 tie
+in exact arithmetic; float32 orders their base scores, which changes no score of the ranking. A case whose second and
+third base scores differ by less than 1e-6 is marked `seed_tie`: float32 then picks the second seed, and a comparison
+takes `top[:2]` as the seeds.
 """
 
 from __future__ import annotations
@@ -132,6 +134,8 @@ def capture() -> int:
     print(json.dumps({"names": layer}), flush=True)
 
     x = np.load(FIXTURE / "vectors.npy")
+    if hashlib.sha256(x.tobytes()).hexdigest() != JOURNAL_SHA256["embeddings.mmap"]:  # the rankings' vectors
+        sys.exit("vectors.npy: SHA-256 differs from the recorded journal")
     rng = np.random.default_rng(0)
     cases = []
     for _ in range(CASES):  # the recipe of the prototype's check, draw by draw
@@ -142,7 +146,7 @@ def capture() -> int:
         q = x[seeds[0]] + x[(seeds[0] + 1) % len(x)]  # the stand-in query vector
         q /= np.linalg.norm(q)
         base = x @ q
-        top = np.argsort(-base)[:2][None, :]
+        top = np.argsort(-base, kind="stable")[:2][None, :]
         scores = query_code.bridge_ranking(names, x, base[None, :], top, q[None, :], [asked], LAM)[0]
         best = np.argsort(-scores, kind="stable")[:TOP]
         cases.append(
@@ -151,7 +155,6 @@ def capture() -> int:
                 "question_chunk": question_chunk,
                 "asked": sorted({int(name_column[j]) for j in asked}),
                 "bridged": bridged.tolist(),
-                "ranking_seeds": top[0].tolist(),
                 "seed_tie": bool(np.sort(base)[-2] - np.sort(base)[-3] < 1e-6),
                 "top": best.tolist(),
                 "scores": scores[best].tolist(),

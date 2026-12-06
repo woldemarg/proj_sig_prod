@@ -1,4 +1,5 @@
 import hashlib
+import itertools
 import json
 from typing import Any
 
@@ -26,7 +27,7 @@ def load(name: str) -> Any:
 def test_the_capture_reproduces_the_prototype_after_every_batch_and_names_815_forms() -> None:
     captured, mentions = load("entities.json"), load("mentions.json")
     assert [tuple(batch[key] for key in entities.COUNTS) for batch in captured["batches"]] == PROTOTYPE_LOG
-    assert captured["names"]["bridging_anchors"] == 815
+    assert captured["names"]["bridging_anchors"] == captured["names"]["names_bridging"] == 815  # forms, entities
     assert len(mentions["chunks"]) == load("fixture.json")["batch_ends"][-1] == 3115
     assert mentions["forms"] == 2396 and mentions["cache"]["rows"] == 3552 and mentions["cache"]["stale_rows"] == 450
 
@@ -79,5 +80,6 @@ def test_the_bridge_cases_hold_their_seeds_and_a_ranked_top_five() -> None:
     assert len(cases) == 200 and sum(case["seed_tie"] for case in cases) == 2
     for case in cases:
         assert set(case["seeds"]) <= set(case["bridged"]) and len(case["top"]) == 6
-        assert set(case["top"][:2]) == set(case["ranking_seeds"])  # the ranking's seeds stay first
-        assert case["scores"] == sorted(case["scores"], reverse=True)
+        assert case["scores"] == sorted(case["scores"], reverse=True) and case["scores"][1] > case["scores"][2]
+        ranked = list(zip(case["top"], case["scores"], strict=True))  # the ranking's seeds lead it (top[:2])
+        assert all(a < b for (a, x), (b, y) in itertools.pairwise(ranked) if x == y)  # ties in chunk-row order
