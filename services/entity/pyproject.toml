@@ -5,6 +5,9 @@ description = "The entity service: mentions, the entity registry and the link-ch
 requires-python = "==3.12.*"
 dependencies = ["ig-common", "uvicorn>=0.55.0"]
 
+[project.optional-dependencies]
+model = ["gliner==0.2.29"]  # the extractor library that profiles.json pins (03 §9)
+
 [tool.uv.sources]
 ig-common = { workspace = true }
 

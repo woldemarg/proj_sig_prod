@@ -238,19 +238,28 @@ stateDiagram-v2
 ### 7.2 Extraction (`entity.extract`)
 
 1. Select the distinct `text_hash` values of the batch's added chunks that have no row in `mentions` for the profile
-   and no row in `extraction_failures` above the attempt limit.
-2. Group by model according to the profile's routing; order by length; run the model in batches.
+   and no row in `extraction_failures` at the attempt limit (three attempts, PL-28); a text at the limit counts as
+   failed and is not tried again.
+2. Group by model according to the profile's routing; order by length; run the model in batches. [Proposed, PL-28]
+   Until a profile names a second model, `models.default` reads every text and `routing` is empty.
 3. For each text keep, per canonical form, the best-scored span.
-4. Insert mention rows with `ON CONFLICT DO NOTHING`, in portions, with a heartbeat between portions.
-5. A text that makes the model fail is recorded in `extraction_failures`; the job continues. If failed texts exceed
-   `failure_ratio` of a batch of at least 20 texts, or, in a smaller batch, if every text failed, the job fails with
-   `content_rejected` (PL-28). A text without spans gets a mention row with no spans, not a failure row.
+4. Insert mention rows with `ON CONFLICT DO NOTHING`, in portions, with a heartbeat between portions. A text with more
+   words than `max_tokens`, as the extractor library splits words, is marked `truncated`.
+5. A text that makes the model fail is recorded in `extraction_failures` with the error `{code: content_rejected,
+   message}`, whose message is the error's class and never the text; a portion that fails is tried again text by text,
+   and the job continues. If failed texts exceed `failure_ratio` of a batch of at least 20 distinct texts (those
+   extracted before included), or, in a smaller batch, if every text failed, the job fails with `content_rejected`
+   (PL-28). A text without spans gets a mention row with no spans, not a failure row. A fault of the device (its
+   memory exhausted, the accelerator lost) is no text's failure: the job fails as a retryable `internal_error` and
+   records no failure row.
 
 Precondition: the batch is sealed. Postcondition: every text of the batch has a mention row (possibly with no spans)
 or a failure row. Idempotent by key; a repeated job extracts only what is missing.
 
-A worker loads a profile's model only when it has a text to extract (PL-28): a batch whose texts all have mention rows
-completes on a worker that does not hold the profile's model, and a batch with a missing text fails there with
+A worker holds the one model that its configuration names, loaded at start-up, and needs a profile's model only when
+it has a text to extract (PL-28). Its model serves a profile whose models, routing and extractor library equal those
+of the profile it was loaded for; labels and threshold are read per job. A batch whose texts all have mention rows
+completes on a worker whose model does not serve the profile, and a batch with a missing text fails there with
 `profile_mismatch`. A corpus whose mentions were imported therefore runs on a worker with the `stub` model only.
 Model files are read from a local cache, offline; a worker never downloads them.
 
@@ -384,8 +393,11 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 | Health | `/ready` after the model is loaded and a one-sentence inference succeeds | `/ready` when the database is reachable |
 
 [Proposed, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
-`stub` model; the real model is an optional dependency of the package, and a model run on the GPU is a host process
-that reads the model files from a local cache, offline.
+`stub` model; the real model is the package's `model` extra, and a model run on the GPU is a host process that reads
+the model files from a local cache, offline. Its configuration is `IG_ENTITY_MODEL` (the `models.default` name of an
+extractor profile of the set, `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16)
+and `IG_ENTITY_POLL_SECONDS`; precision and runtime are the library's defaults, and the cache is the model hub
+library's own. `/ready` follows the start-up, which runs one sentence through the model before the worker starts.
 
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). On CPU the same code runs more slowly; the throughput is to be

@@ -16,17 +16,16 @@ import argparse
 import hashlib
 import json
 import sys
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import psycopg
 from ig_common import placeholder_text, settings
-from ig_common.profiles import register
+from ig_common.profiles import profile_set, register
 from psycopg.types.json import Jsonb
 
 Rows = list[list[Any]]  # [surface, label, score] per canonical form of a text
-PROFILES = json.loads(files("ig_entity").joinpath("profiles.json").read_text(encoding="utf-8"))
+PROFILES = profile_set("ig_entity")
 INSERT = """
 INSERT INTO entity.mentions (text_hash, extractor_profile, spans)
 SELECT text_hash, %s, spans FROM unnest(%s::text[], %s::jsonb[]) u(text_hash, spans)

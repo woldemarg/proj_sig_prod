@@ -1,5 +1,5 @@
-"""The entity process (03 §9; PL-28): `python -m ig_entity` registers the service's profile set and serves `/health`,
-`/ready` and `/metrics`, configured by `IG_*` variables (11 §4)."""
+"""The entity process (03 §9; PL-28): `python -m ig_entity` loads its model, registers the service's profile set,
+serves `/health`, `/ready` and `/metrics` and runs the extractor worker, configured by `IG_*` variables (11 §4)."""
 
 import json
 import os
@@ -10,6 +10,7 @@ from typing import Any
 import ig_entity.__main__ as entity
 import pytest
 from fastapi.testclient import TestClient
+from ig_common import settings
 from pgtest import needs_database, role_url, rows
 
 UNREACHABLE = "postgresql://entity:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port: refused, or a timeout
@@ -21,7 +22,32 @@ def test_the_process_ends_with_a_log_line_when_it_cannot_reach_its_database() ->
     assert result.returncode == 1  # its restart policy starts it again
     lines = [json.loads(line) for line in result.stdout.decode().splitlines()]
     assert all(line["service.name"] == "entity" for line in lines)
-    assert any(line["message"] == "the profile set was not registered" for line in lines)
+    assert any(line["message"] == "the worker did not start" for line in lines)
+
+
+def test_the_process_ends_when_its_model_does_not_answer_a_sentence(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(texts: list[str], labels: list[str], threshold: float) -> list[Any]:
+        raise RuntimeError("no such device")
+
+    monkeypatch.setenv("IG_DATABASE_URL", UNREACHABLE)
+    monkeypatch.setattr(entity.extract, "load", lambda *args: broken)
+    monkeypatch.setattr(entity.logs, "configure", lambda service: None)
+    with pytest.raises(SystemExit) as stopped:
+        entity.main()
+    assert stopped.value.code == 1 and "no such device" in caplog.text  # before it connects or serves
+
+
+def test_the_process_holds_only_a_model_that_a_profile_of_its_set_names() -> None:
+    config = settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_MODEL": "other"})
+    with pytest.raises(ValueError, match="uses the model other"):
+        entity.held(config)
+
+
+def test_the_process_refuses_a_batch_size_below_one() -> None:
+    with pytest.raises(settings.SettingsError, match="IG_ENTITY_BATCH_SIZE is invalid"):
+        settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_BATCH_SIZE": "0"})
 
 
 @needs_database

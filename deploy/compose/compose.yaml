@@ -105,7 +105,7 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
-  entity:  # the extractor and resolver arrive with their jobs; /health, /ready and /metrics are internal (11 §6)
+  entity:  # the extractor on the `stub` model; the resolver arrives with its job; its HTTP is internal (11 §6)
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-entity } }
     command: ["python", "-m", "ig_entity"]
