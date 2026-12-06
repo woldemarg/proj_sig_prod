@@ -6,18 +6,14 @@ When the server stops, the job being run goes back to the queue (11 §9); a batc
 latest batch (04 §4). ponytail: one worker thread, one job at a time; the epoch lag is the coordinator's corpus metric.
 """
 
-import json
 import logging
 import sys
-from importlib.resources import files
-from typing import Any
 
-import psycopg
 import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
+from ig_common.profiles import register
 from ig_common.worker import Handler, Worker
-from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from ig_graph import epochs, latent
@@ -37,16 +33,6 @@ class Settings(settings.Settings):
     graph_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
     graph_http_port: settings.Port = 8082
     graph_poll_seconds: settings.Seconds = 1.0
-
-
-def register(conn: psycopg.Connection[Any]) -> list[str]:
-    """The service's default profile set registered (idempotent: a profile is its content's hash); their ids."""
-    profiles = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))
-    query, ids = "SELECT pipeline.register_profile(%s, %s, %s)", []
-    for profile in profiles:
-        [(profile_id,)] = conn.execute(query, (profile["kind"], profile["name"], Jsonb(profile["config"]))).fetchall()
-        ids.append(profile_id)
-    return ids
 
 
 def _metrics(pool: ConnectionPool[http.Conn]) -> str:
@@ -81,7 +67,7 @@ def main() -> None:
     logs.configure("graph")
     try:
         worker = Worker(config.database_url, "graph", HANDLERS)
-        register(worker.conn)
+        register(worker.conn, "ig_graph")
     except Exception:
         log.exception("the worker stopped")
         sys.exit(1)
