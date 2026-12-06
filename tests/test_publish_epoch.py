@@ -1,9 +1,9 @@
 """`graph.publish_epoch` on a migrated database (04 §7.5, §7.8). While no structural profile is bound, the latent
 layer's event alone triggers a batch's epoch; once one is, both layers' events do, in either order. An epoch records
 the counters and the threshold that each layer's log holds for its batch, and files the changes of its batches only;
-an epoch of another cause takes the lower marker and is published once per job. Each is published once, atomically,
-under its corpus's lock. The scheduler queues the jobs, and graph and entity workers that validate their jobs and
-events run them."""
+an epoch of another cause takes the lower marker and is published once per job, such as the epoch of a `restructure`
+campaign's threshold sweep. Each is published once, atomically, under its corpus's lock. The scheduler queues the
+jobs, and graph and entity workers that validate their jobs and events run them."""
 
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -11,12 +11,15 @@ from typing import Any
 import psycopg
 import pytest
 from entitytest import bound, settle
+from fastapi.testclient import TestClient
 from graphtest import EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, write
 from ig_common.profiles import profile_set
 from ig_common.worker import Task
+from ig_coordinator import api
 from ig_graph import epochs
-from pgtest import connect, needs_database, rows
+from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim, until
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 EIGHT = [*ROWS, *(around(centre, seed) for centre, seed in ((0, 11), (1, 12), (2, 13), (0, 14)))]
@@ -365,3 +368,37 @@ def test_an_epoch_of_another_cause_on_a_latent_only_corpus_takes_the_latent_mark
     """
     assert rows(url, query, swept) == [(2, None, None, counts, thresholds)]
     assert rows(url, PENDING) == []
+
+
+def test_a_restructure_campaign_sweeps_under_its_profile_into_one_epoch_and_the_next_batch_builds_under_it(
+    url: str, growth: str
+) -> None:
+    layered(url)
+    for seq in (1, 2):
+        sealed_with_names(url, seq)
+        applied(url, "latent", "structural")
+        assert run(url, epochs.JOB)
+    caps = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
+    with connect(url, "coordinator") as conn:  # caps under which the corpus has hubs
+        lower = "SELECT pipeline.register_profile('structural', 'lower', %s)"
+        [(profile,)] = conn.execute(lower, (Jsonb(caps | {"max_degree": 5, "link_degree": 3}),)).fetchall()
+    operator = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
+    with TestClient(api.create(role_url(url, "coordinator"))) as client:
+        started = client.post(
+            "/v1/corpora/c/campaigns", json={"kind": "restructure", "to_profile": profile}, headers=operator
+        )
+    assert started.status_code == 202
+    assert settle(url) == 1  # the sweep; the pass after it rebinds the corpus and queues the campaign's epoch
+    assert rows(url, STRUCTURAL) == [(profile,)]
+    assert run(url, epochs.JOB)
+    assert rows(url, PENDING) == []  # the sweep's status changes are the epoch's
+    schedule(url)  # its event closes the campaign
+    assert rows(url, "SELECT status FROM pipeline.campaigns") == [("completed",)]
+    *batches, sweep = rows(url, EPOCHS)
+    assert sweep[1:5] == ("threshold_sweep", 2, 1, profile)  # through the lower marker, under the new profile
+    assert sweep[5]["hub_anchors"] > 0 == batches[-1][5]["hub_anchors"]
+    assert {change for epoch, _, change in rows(url, FILED) if epoch == sweep[0]} == {"status_changed"}
+    sealed_with_names(url, 3)
+    applied(url, "latent", "structural")
+    assert run(url, epochs.JOB)
+    assert rows(url, EPOCHS)[-1][1:5] == ("batch", 3, 1, profile)  # the next batch, built under the bound profile

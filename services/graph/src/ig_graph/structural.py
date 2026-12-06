@@ -16,7 +16,11 @@ and name layers, one job a transaction, in set-based statements.
    node `created`, a changed status `status_changed` (04 §7.5 files them into the epoch of the batch); the log row
    under the job's key, with the counters after it; the markers; `graph.structural.built.v1`.
 
-Only cause `batch` is built until the threshold sweep (plan WP3.8) and `reresolve` (WP3.10) arrive.
+A threshold sweep (cause `threshold_sweep`, the job of a `restructure` campaign) applies no link changes: under its own
+profile's caps it evaluates every entity of the corpus again and derives all its co-mention edges again, files the
+status changes at the layer's batch marker (the lower marker of 04 §5: a campaign runs on a quiet corpus, whose two
+layers have applied the same batch), records the profile, and moves neither the batch marker nor `current_chunks`.
+A build of cause `reresolve` arrives with WP3.10.
 """
 
 from typing import Any
@@ -72,7 +76,7 @@ WITH due AS (
                 ELSE 'hub' END AS anchor,
            CASE WHEN name_degree < 2 THEN 'singleton' WHEN name_degree <= %(bridge_degree)s THEN 'bridging'
                 ELSE 'hub' END AS name
-    FROM graph.entity_nodes WHERE entity_id = ANY(%(entities)s)
+    FROM graph.entity_nodes WHERE corpus_id = %(corpus)s AND (%(every)s OR entity_id = ANY(%(entities)s))
 )
 UPDATE graph.entity_nodes n SET anchor_status = due.anchor, name_status = due.name
 FROM due WHERE n.entity_id = due.entity_id AND (n.anchor_status, n.name_status) IS DISTINCT FROM (due.anchor, due.name)
@@ -80,12 +84,13 @@ RETURNING n.entity_id
 """  # the entities whose status changed
 PENDING = """
 INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
-SELECT %(corpus)s, %(seq)s, 'entity:' || e, c FROM unnest(%(refs)s::bigint[], %(changes)s::text[]) AS u (e, c)
+SELECT %(corpus)s, coalesce(%(seq)s, %(applied_batch)s), 'entity:' || e, c
+FROM unnest(%(refs)s::bigint[], %(changes)s::text[]) AS u (e, c)
 WHERE EXISTS (SELECT FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %(corpus)s AND kind = 'growth')
-"""  # an epoch files them, and a corpus without a growth profile has none (PL-33)
+"""  # an epoch files them, and a corpus without a growth profile has none (PL-33); a sweep's at the layer's marker
 UNLINK = """
 DELETE FROM graph.entity_comention
-WHERE corpus_id = %(corpus)s AND (entity_lo = ANY(%(entities)s) OR entity_hi = ANY(%(entities)s))
+WHERE corpus_id = %(corpus)s AND (%(every)s OR entity_lo = ANY(%(entities)s) OR entity_hi = ANY(%(entities)s))
 """
 LINK = """
 INSERT INTO graph.entity_comention (corpus_id, entity_lo, entity_hi)
@@ -94,7 +99,7 @@ FROM graph.chunk_entities a
 JOIN graph.chunk_entities b ON (b.corpus_id, b.chunk_id, b.link_type) = (a.corpus_id, a.chunk_id, 'mention')
 JOIN graph.entity_nodes na ON na.entity_id = a.entity_id
 JOIN graph.entity_nodes nb ON nb.entity_id = b.entity_id
-WHERE a.corpus_id = %(corpus)s AND a.link_type = 'mention' AND a.entity_id = ANY(%(entities)s)
+WHERE a.corpus_id = %(corpus)s AND a.link_type = 'mention' AND (%(every)s OR a.entity_id = ANY(%(entities)s))
   AND b.entity_id <> a.entity_id
   AND na.anchor_status = 'bridging' AND na.mention_degree <= %(link_degree)s
   AND nb.anchor_status = 'bridging' AND nb.mention_degree <= %(link_degree)s
@@ -106,7 +111,9 @@ WHERE corpus_id = %(corpus)s AND batch_seq = %(seq)s
 """
 ADVANCE = """
 UPDATE graph.structural_state
-SET applied_change_seq = %(through)s, applied_batch_seq = %(seq)s, current_chunks = current_chunks + %(chunks)s
+SET applied_change_seq = %(through)s, applied_batch_seq = coalesce(%(seq)s, applied_batch_seq),
+    current_chunks = current_chunks + %(chunks)s, structural_profile = %(profile)s, max_degree = %(max_degree)s,
+    link_degree = %(link_degree)s, bridge_degree = %(bridge_degree)s
 WHERE corpus_id = %(corpus)s
 """
 # ponytail: the counters are counted over the corpus's entity nodes in each job, linear in its entities; they are kept
@@ -133,9 +140,9 @@ def build(task: Task) -> None:
     job, conn = task.job, task.conn
     params = {"corpus": job["corpus_id"], "profile": job["profile_id"], "key": job["idempotency_key"]}
     params |= {"cause": job["input"]["cause"], "seq": job["input"].get("batch_seq")}
-    params |= {"through": job["input"]["through_change_seq"]}
-    if params["cause"] != "batch":
-        message = f"a build of cause {params['cause']} arrives with its campaign (plan WP3.8, WP3.10)"
+    params |= {"through": job["input"]["through_change_seq"], "every": params["cause"] == "threshold_sweep"}
+    if params["cause"] not in ("batch", "threshold_sweep"):
+        message = f"a build of cause {params['cause']} arrives with its campaign (plan WP3.10)"
         raise JobFailed("invalid_request", message, False)
     [(config,)] = conn.execute(CONFIG, params).fetchall()
     if config.get("mode") != "absolute":
@@ -146,10 +153,14 @@ def build(task: Task) -> None:
         [(profile, applied, applied_batch)] = conn.execute(STATE, params).fetchall()
         if logged := conn.execute(LOGGED, params).fetchone():
             return _finish(task, params, logged[0])
-        if profile != params["profile"]:
-            raise JobFailed("profile_mismatch", "the corpus's layers were built under another profile", False)
-        if applied_batch != params["seq"] - 1:
-            raise JobFailed("conflict", f"batch {params['seq'] - 1} of the corpus is not built yet", True)
+        # ponytail: a sweep evaluates every entity and derives every edge again, not only those between an old and a
+        # new cap (04 §7.3 step 4); the same result, linear in the corpus; a degree range scan if a sweep is too slow
+        if not params["every"]:  # a sweep takes its own profile: it is the campaign's new one (09 §8)
+            if profile != params["profile"]:
+                raise JobFailed("profile_mismatch", "the corpus's layers were built under another profile", False)
+            if applied_batch != params["seq"] - 1:
+                raise JobFailed("conflict", f"batch {params['seq'] - 1} of the corpus is not built yet", True)
+        params["applied_batch"] = applied_batch
         mentioned = _apply(conn, params, conn.execute(FEED, params | {"applied": applied}).fetchall())
         conn.execute(UNLINK, params | {"entities": mentioned})
         conn.execute(LINK, params | {"entities": mentioned})
@@ -190,5 +201,6 @@ def _finish(task: Task, params: dict[str, Any], counts: dict[str, int]) -> None:
     result = {"batch_seq": params["seq"], "cause": params["cause"], "through_change_seq": params["through"]}
     result |= {"anchors_bridging": counts["bridging_anchors"], "names_bridging": counts["names_bridging"]}
     result |= {"comention_edges": counts["comention_edges"], "structural_profile": params["profile"]}
-    with task.finish([(BUILT, f"batch:{params['seq']}", result)]):
+    subject = f"batch:{params['seq']}" if params["seq"] else f"corpus:{params['corpus']}"
+    with task.finish([(BUILT, subject, result)]):
         pass

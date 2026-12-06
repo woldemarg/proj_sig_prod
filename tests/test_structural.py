@@ -1,9 +1,12 @@
 """`graph.build_structural` (04 §7.3, §7.8, §10; PL-24; plan WP3.6): the structural and name layers built from the
 entity feed batch by batch; against the prototype's reference after every batch (the text-free fixture), and against
-a whole-corpus build of the resolver's current links on a generated corpus whose entities cross each cap both ways."""
+a whole-corpus build of the resolver's current links on a generated corpus whose entities cross each cap both ways.
+A threshold sweep (plan WP3.8) builds the layers again under another profile's caps, equal to a whole-corpus build
+under them."""
 
 import json
 import math
+import uuid
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +16,7 @@ import pytest
 from contracts import validate
 from entities import pairs_sha256
 from entitytest import bound, document, links, sealed, settle
+from graphtest import REQUEUE
 from ig_common.profiles import profile_set
 from ig_common.worker import JobFailed, Worker
 from ig_entity import mentions
@@ -20,12 +24,15 @@ from ig_graph import structural
 from ig_ingestion import journal
 from ingestiontest import bind_parity
 from pgtest import connect, needs_database, role_url, rows
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
 ABSOLUTE = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
 SMALL = ABSOLUTE | {"max_degree": 3, "link_degree": 2, "bridge_degree": 4}
+LOWER = SMALL | {"max_degree": 2, "link_degree": 2, "bridge_degree": 2}
+HUBS = ABSOLUTE | {"max_degree": 10, "link_degree": 5, "bridge_degree": 20}  # caps that make hubs of the reference
 TABLES = ["entity_nodes", "chunk_entities", "entity_comention", "structural_state", "structural_log"]
 STATES = """
 SELECT input->>'batch_seq', status, error->>'code', error->>'retryable' FROM pipeline.jobs
@@ -52,6 +59,19 @@ WHERE c.link_type = 'mention' AND n.anchor_status = 'bridging'
 """
 IN_ORDER = "SELECT chunk_id FROM ingestion.chunks ORDER BY batch_seq, chunk_id"
 PENDING = "SELECT node_ref, change FROM graph.pending_changes WHERE corpus_id = %s AND batch_seq = %s"
+STEPS = [  # a chunk per text
+    [("a", 1, "Ada Ito met Bo Lund."), ("b", 1, "Ada Ito saw Cy Dee."), ("c", 1, "Bo Lund and Cy Dee.")],
+    [("d", 1, "Ada Ito."), ("e", 1, "Ada Ito and Di Fo."), ("f", 1, "with ada ito and bo lund.")],
+    [("d", 2, "Di Fo."), ("g", 1, "Bo Lund.")],  # retires d's first chunk
+    [("e", 2, "Eve Gil and Cy Dee."), ("f", 2, "plain text."), ("g", 2, "Cy Dee.")],
+    [("a", 2, "Ada Ito.", "Bo Lund and Eve Gil.")],  # Ada and Bo lose a chunk and gain one: no net change
+    [("h", 1, "plain words only.")],  # no link changes
+    [("i", 1, "Eve Gil."), ("d", 3, "plain.")],  # Eve alone leaves the edge it holds as `entity_hi`; Di drops to 0
+]
+STATE_OF = """
+SELECT structural_profile, max_degree, link_degree, bridge_degree FROM graph.structural_state WHERE corpus_id = %s
+"""
+NEWEST = "SELECT cause, batch_seq, counts FROM graph.structural_log WHERE corpus_id = %s ORDER BY logged_at DESC"
 Layers = tuple[dict[int, tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[int, int]]]
 
 
@@ -99,6 +119,29 @@ def counted(layers: Layers) -> dict[str, int]:
     }
 
 
+def swept(url: str, caps: dict[str, Any], corpus: str = "c") -> str:
+    """A threshold sweep to a structural profile of `caps`, enqueued as a `restructure` campaign enqueues it (09 §8,
+    rule 3) and run; the profile's id. The changes of earlier builds are filed first, as the epochs before a campaign
+    file them."""
+    with connect(url) as admin:
+        admin.execute("DELETE FROM graph.pending_changes WHERE corpus_id = %s", (corpus,))
+    with connect(url, "coordinator") as conn:
+        register = "SELECT pipeline.register_profile('structural', 'swept', %s)"
+        [(profile,)] = conn.execute(register, (Jsonb(caps),)).fetchall()
+        key = f"{structural.JOB}|{corpus}"
+        highest = "SELECT max(sequence) FROM pipeline.jobs WHERE ordering_key = %s"
+        [(highest,)] = conn.execute(highest, (key,)).fetchall()
+        cause = str(uuid.uuid4())
+        sweep = {"job_type": structural.JOB, "corpus_id": corpus, "profile_id": profile, "ordering_key": key}
+        sweep |= {"scope": {"kind": "corpus", "id": cause}, "sequence": highest}
+        sweep |= {"correlation_id": cause, "causation_id": cause}
+        sweep["input"] = {"batch_seq": None, "through_change_seq": highest, "cause": "threshold_sweep"}
+        conn.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(sweep),))
+    with Worker(role_url(url, "graph"), "graph", {structural.JOB: structural.build}, validate=validate) as builder:
+        assert builder.run_once()
+    return profile
+
+
 def tables(url: str) -> list[list[tuple[Any, ...]]]:
     return [rows(url, f"SELECT * FROM graph.{name} ORDER BY 1, 2") for name in TABLES]
 
@@ -128,6 +171,13 @@ def test_the_reference_corpus_builds_to_the_prototype_s_structural_layer_after_e
     assert after == reference["batches"]  # criterion 2 of 04 §10, after each of the eight batches
     assert built(url) == whole(url, ABSOLUTE)
     assert rows(url, STATE, "c") == [(8, rows(url, "SELECT max(change_seq) FROM entity.link_changes")[0][0], 3115)]
+    original = built(url)
+    swept(url, HUBS)  # a sweep to caps under which the reference corpus has hubs (plan WP3.8)
+    layers = built(url)
+    assert layers == whole(url, HUBS) and layers[2] != original[2]  # fewer co-mention edges, too
+    assert counted(layers)["hub_anchors"] > 0 == after[-1]["hub_anchors"]
+    swept(url, ABSOLUTE)
+    assert built(url) == original
 
 
 def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_cap_both_ways(
@@ -137,17 +187,8 @@ def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_ca
     bound(url, structural=SMALL, corpus="o")  # another corpus, built beside it, without a growth profile or an epoch
     document(url, "x", ["Ada Ito met Bo Lund.", "Bo Lund saw Ada Ito."], corpus="o")
     sealed(url, "o")
-    steps = [
-        [("a", 1, "Ada Ito met Bo Lund."), ("b", 1, "Ada Ito saw Cy Dee."), ("c", 1, "Bo Lund and Cy Dee.")],
-        [("d", 1, "Ada Ito."), ("e", 1, "Ada Ito and Di Fo."), ("f", 1, "with ada ito and bo lund.")],
-        [("d", 2, "Di Fo."), ("g", 1, "Bo Lund.")],  # retires d's first chunk
-        [("e", 2, "Eve Gil and Cy Dee."), ("f", 2, "plain text."), ("g", 2, "Cy Dee.")],
-        [("a", 2, "Ada Ito.", "Bo Lund and Eve Gil.")],  # Ada and Bo lose a chunk and gain one: no net change
-        [("h", 1, "plain words only.")],  # no link changes
-        [("i", 1, "Eve Gil."), ("d", 3, "plain.")],  # Eve alone leaves the edge it holds as `entity_hi`; Di drops to 0
-    ]
     seen, before = [], {}
-    for seq, step in enumerate(steps, start=1):
+    for seq, step in enumerate(STEPS, start=1):
         for name, version, *texts in step:  # a chunk per text
             document(url, name, texts, version)
         sealed(url)
@@ -240,9 +281,50 @@ def test_a_profile_of_another_mode_or_other_than_the_layers_was_built_under_is_r
 
 def test_a_build_of_another_cause_and_a_merge_change_are_refused_until_their_stages() -> None:
     job = {"corpus_id": "c", "profile_id": "p", "idempotency_key": "k"}
-    job |= {"input": {"cause": "threshold_sweep", "batch_seq": None, "through_change_seq": 0}}
-    with pytest.raises(JobFailed) as sweep:
+    job |= {"input": {"cause": "reresolve", "batch_seq": None, "through_change_seq": 0}}
+    with pytest.raises(JobFailed) as reresolve:
         structural.build(SimpleNamespace(job=job, conn=None))  # type: ignore[arg-type]
     with pytest.raises(JobFailed) as merge:
         structural._apply(None, {}, [("merge", 1, 2, "mention", None, None)])  # type: ignore[arg-type]
-    assert [(e.value.code, e.value.retryable) for e in (sweep, merge)] == [("invalid_request", False)] * 2
+    assert [(e.value.code, e.value.retryable) for e in (reresolve, merge)] == [("invalid_request", False)] * 2
+
+
+def test_a_threshold_sweep_equals_a_whole_corpus_build_under_its_caps_and_the_sweep_back_the_original(
+    url: str, growth: str
+) -> None:
+    bound(url, structural=SMALL)  # with the growth profile, so the sweep files its status changes
+    bound(url, structural=SMALL, corpus="o")  # another corpus, whose Ada would be a hub under the lower caps
+    document(url, "x", ["Ada Ito met Bo Lund.", "Bo Lund saw Ada Ito.", "Ada Ito."], corpus="o")
+    document(url, "y", ["Gus Ho met Ian Jo.", "Ian Jo and Gus Ho."], corpus="o")  # an edge a sweep of `c` keeps
+    sealed(url, "o")
+    for step in STEPS:
+        for name, version, *texts in step:
+            document(url, name, texts, version)
+        sealed(url)
+        settle(url, corpora=("c", "o"))
+    original, markers, other = built(url), rows(url, STATE, "c"), built(url, "o")
+    assert other[2]
+    lower = swept(url, LOWER)
+    layers = built(url)
+    assert layers == whole(url, LOWER) and counted(layers) != counted(original) and built(url, "o") == other
+    assert rows(url, STATE, "c") == markers  # no batch and no chunk: the batch marker and the chunk count stay
+    assert rows(url, STATE_OF, "c") == [(lower, 2, 2, 2)]
+    assert rows(url, NEWEST, "c")[0] == ("threshold_sweep", None, counted(layers))
+    moved = {(f"entity:{e}", "status_changed") for e, node in layers[0].items() if node[2:] != original[0][e][2:]}
+    assert moved and set(rows(url, PENDING, "c", len(STEPS))) == moved  # at the layer's batch marker
+    [(result,)] = rows(url, "SELECT result FROM pipeline.jobs WHERE profile_id = %s", lower)
+    assert (result["cause"], result["batch_seq"], result["structural_profile"]) == ("threshold_sweep", None, lower)
+    subject = "SELECT subject FROM pipeline.events WHERE corpus_id = %s AND payload->>'cause' = 'threshold_sweep'"
+    assert rows(url, subject, "c") == [("corpus:c",)]  # it has no batch
+    swept(url, SMALL)  # back
+    assert built(url) == original
+    logged = len(rows(url, LOGGED, "c"))
+    same = swept(url, SMALL | {"note": "the same caps"})  # moves no cap
+    assert built(url) == original and rows(url, PENDING, "c", len(STEPS)) == []
+    assert len(rows(url, LOGGED, "c")) == logged + 1 and rows(url, STATE_OF, "c")[0][0] == same
+    with connect(url) as admin:  # every build delivered again: each answers from its log row and writes nothing
+        admin.execute(REQUEUE, (structural.JOB,))
+    with Worker(role_url(url, "graph"), "graph", {structural.JOB: structural.build}, validate=validate) as builder:
+        while builder.run_once():
+            pass
+    assert built(url) == original and len(rows(url, LOGGED, "c")) == logged + 1

@@ -157,7 +157,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `entity_nodes` | `entity_id` | `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status` (`singleton`, `bridging`, `hub`), `status` |
 | `chunk_entities` | (`corpus_id`, `chunk_id`, `entity_id`, `link_type`) | `label`, `score` |
 | `entity_comention` | (`corpus_id`, `entity_lo`, `entity_hi`) | — (`corpus_id` in the key, as `entity_comention_v1` publishes it, so a corpus's edges are counted and read without a join; PL-24) |
-| `structural_state` | `corpus_id` | `structural_profile`, `applied_change_seq`, `applied_batch_seq`, current `max_degree`, `link_degree`, `bridge_degree`, `current_chunks` |
+| `structural_state` | `corpus_id` | `structural_profile`, `applied_change_seq`, `applied_batch_seq`, current `max_degree`, `link_degree`, `bridge_degree` (the profile and caps of the newest build: a threshold sweep replaces them), `current_chunks` |
 | `structural_log` | the job's `idempotency_key` | `corpus_id`, `cause`, `batch_seq` (null for a cause other than `batch`), `through_change_seq`, the counters after the job (an epoch's structural `counts`, and a repeated completion's result with the job's input); the marker of an applied build (section 7.8; PL-24). Its durations are the job's own times in `pipeline.jobs` (PL-38) |
 
 **Publication**
@@ -165,7 +165,7 @@ graph service's default profile set: a file shipped with the service and registe
 | Table | Key | Main columns |
 |---|---|---|
 | `epochs` | (`corpus_id`, `epoch`) | `cause`, `through_batch_seq`, `through_change_seq`, `growth_run`, `structural_profile`, `job_id` (for a cause other than `batch`: the publishing job, part of the epoch's unique key, section 7.5), `published_at`, `counts` (jsonb), `thresholds` (jsonb) |
-| `pending_changes` | (`corpus_id`, `batch_seq`, `node_ref`) | `change`; `batch_seq` is the batch whose application produced the change (for a consolidation or a threshold sweep: the lower of the two layers' applied `batch_seq` at that moment, the latent one alone while no structural profile is bound, so the epoch that the job triggers, whose `through_batch_seq` is that lower marker, carries the change); written by both roles, moved into `epoch_changes` at publication (section 7.5); none is written for a corpus that binds no `growth` profile, which has no epoch (PL-33) |
+| `pending_changes` | (`corpus_id`, `batch_seq`, `node_ref`) | `change`; `batch_seq` is the batch whose application produced the change (for a consolidation or a threshold sweep: the lower of the two layers' applied `batch_seq` at that moment, the latent one alone while no structural profile is bound; a threshold sweep takes the structural one, which on the quiet corpus its campaign needs is that lower marker, so the epoch that the job triggers, whose `through_batch_seq` is that lower marker, carries the change); written by both roles, moved into `epoch_changes` at publication (section 7.5); none is written for a corpus that binds no `growth` profile, which has no epoch (PL-33) |
 | `epoch_changes` | (`corpus_id`, `epoch`, `node_ref`) | `change` |
 
 Notes:
@@ -324,7 +324,7 @@ order `entity` emitted their changes. Three causes other than `batch` use the sa
 | `cause` | Trigger | What differs |
 |---|---|---|
 | `consolidation` | `entity.batch.resolved.v1` from `entity.consolidate` (Stage 5) | the link changes are `merge` changes; `applied_batch_seq` does not move |
-| `threshold_sweep` | a `restructure` campaign ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | no link changes; the job runs on the stage's normal ordering key with the key's highest sequence as its sequence and its `through_change_seq`, and runs steps 3 to 6 under the new `structural` profile, so step 4 re-evaluates every entity whose degree lies between an old and a new cap |
+| `threshold_sweep` | a `restructure` campaign ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | no link changes; the job runs on the stage's normal ordering key with the key's highest sequence as its sequence and its `through_change_seq`, and runs steps 3 to 6 under the new `structural` profile, the campaign's, which is not checked against the layer's: step 4 re-evaluates every entity of the corpus and step 5 derives every co-mention edge again (the same result as re-evaluating only the entities whose degree lies between an old and a new cap, linear in the corpus); step 6 files the status changes at the layer's `applied_batch_seq` and records the new profile and caps in `structural_state`; `applied_batch_seq` and `current_chunks` do not move; the event's subject is the corpus (PL-40) |
 | `reresolve` | `entity.batch.resolved.v1` of cause `reresolve` (PL-21) | the link changes are the replay's net change; scope corpus; `applied_batch_seq` does not move |
 
 Each ends with an epoch of the same cause (section 7.5).
