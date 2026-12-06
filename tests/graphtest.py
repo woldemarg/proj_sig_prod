@@ -12,11 +12,11 @@ from typing import Any
 
 import numpy as np
 from contracts import validate
-from ig_common.worker import Handler, JobFailed, Task, Worker
+from ig_common.worker import Handler, JobFailed, Task, Worker, register
 from ig_coordinator import scheduler
 from ig_coordinator.rules import EPOCH, GROWN
 from ig_graph import engine, latent, store
-from ig_graph.__main__ import HANDLERS, register
+from ig_graph.__main__ import HANDLERS
 from ingestiontest import add, seal, supersede
 from pgtest import connect, role_url, rows
 from pipelinetest import GROW, PUBLISH, Crash
@@ -121,7 +121,7 @@ def tables(url: str) -> list[list[tuple[Any, ...]]]:
 def start_graph(url: str) -> str:
     """What the graph service does at start-up (09 §3.1): register its default profile set, as `graph`."""
     with connect(url, "graph") as conn:
-        [profile_id] = register(conn)
+        [profile_id] = register(conn, "ig_graph")
     return profile_id
 
 
