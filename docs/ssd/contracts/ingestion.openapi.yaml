@@ -38,7 +38,8 @@ paths:
       operationId: ready
       description: >
         The database is reachable and its migration ledger is at the last migration this release reads, or beyond;
-        the blob store is a writable directory.
+        the blob store is a writable directory; and the worker's route check passes: the gateway reports a route
+        for every bound embedding profile the worker embeds under or, with none bound, answers (02 §9).
       responses:
         '200':
           description: Ready.
@@ -51,7 +52,9 @@ paths:
     get:
       tags: [operations]
       operationId: metrics
-      description: Metrics in the Prometheus text format; none yet.
+      description: >
+        Metrics in the Prometheus text format: documents by state, as the gauge `ig_ingestion_documents`
+        labelled `state` (02 §4; IM-41).
       responses:
         '200':
           description: Metrics.

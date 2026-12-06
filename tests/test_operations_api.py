@@ -5,19 +5,17 @@ event contract before they are appended, as their producers would append them.
 """
 
 import hashlib
-import time
 import uuid
-from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from contracts import validator
 from fastapi.testclient import TestClient
 from ig_coordinator import api
-from ig_coordinator.rules import EPOCH, RUN, SEALED
-from pgtest import connect, needs_database, role_url
-from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish
+from ig_coordinator.rules import EPOCH, RUN
+from pgtest import connect, held, needs_database, role_url
+from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish, sealed_event
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -31,31 +29,14 @@ def client(url: str) -> Iterator[TestClient]:
         yield client
 
 
-def seal(seq: int) -> dict[str, Any]:
-    payload = {"batch_id": str(uuid.uuid4()), "batch_seq": seq, "chunks_added": 3, "chunks_retired": 0, "documents": 1}
-    payload |= {"chunking_profile": "chunking:p@000000000000", "embedding_profile": "embedding:p@000000000000"}
-    return envelope(SEALED, f"batch:{seq}", payload)
-
-
 def sealed(url: str, seq: int) -> int:
-    return publish(url, seal(seq))
+    return publish(url, sealed_event(seq))
 
 
 def epoch(url: str, number: int, through: int) -> int:
     payload = {"epoch": number, "cause": "batch", "through_batch_seq": through, "growth_run": 1, "counts": {}}
     payload |= {"changed_concepts": 4, "changed_entities": 0}
     return publish(url, envelope(EPOCH, f"epoch:{number}", payload))
-
-
-def racing(url: str, role: str, statement: str, params: tuple[Any, ...], request: Callable[[], Any]) -> Any:
-    """The response to `request`, sent while another transaction holds the locks of `statement` and committed after."""
-    with ThreadPoolExecutor(1) as pool:
-        with connect(url, role) as holder, holder.transaction():
-            holder.execute(statement, params)
-            response = pool.submit(request)
-            time.sleep(0.5)
-            assert not response.done()  # it waits for the holder
-        return response.result()
 
 
 def audit(url: str) -> list[tuple[str, str, str]]:
@@ -179,6 +160,21 @@ def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(c
     assert kept.json()["profiles"] == {"extractor": other, "growth": PROFILE}
 
 
+def test_a_bound_growth_profile_changes_after_the_first_sealed_batch_only_with_its_campaign(
+    client: TestClient, url: str
+) -> None:
+    # 09 §8: the change is a regrow (Stage 3). In place, the next batch's job dies with profile_mismatch, neither a
+    # retry (the job keeps its profile) nor a cancel (it is ordered) mends it, and the corpus stops growing.
+    with connect(url, "coordinator") as conn:
+        [(other,)] = conn.execute("SELECT pipeline.register_profile('growth', 'other', '{}')").fetchall()
+    assert corpus(client, "c", {"growth": other}).status_code == 200  # before any batch: free
+    assert corpus(client, "c", {"growth": PROFILE}).status_code == 200
+    sealed(url, 1)
+    refused = corpus(client, "c", {"growth": other})
+    assert (error(refused), refused.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["growth"]})
+    assert corpus(client, "c", {"growth": PROFILE}, title="U").json()["profiles"] == {"growth": PROFILE}
+
+
 def test_a_bound_chunking_or_embedding_profile_changes_only_with_a_new_corpus(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         register = "SELECT pipeline.register_profile(%s, %s, '{}')"
@@ -224,8 +220,8 @@ def test_a_corpus_change_stopped_after_its_writes_stores_nothing(
 def test_binding_a_per_batch_kind_waits_for_a_batch_being_sealed(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         [(extractor,)] = conn.execute("SELECT pipeline.register_profile('extractor', 'x', '{}')").fetchall()
-    statement, event = "SELECT pipeline.publish_event(%s)", Jsonb(seal(1))
-    bind = racing(url, "ingestion", statement, (event,), lambda: corpus(client, "c", {"extractor": extractor}))
+    sealing = ("SELECT pipeline.publish_event(%s)", (Jsonb(sealed_event(1)),))
+    [bind] = held(url, [sealing], lambda: corpus(client, "c", {"extractor": extractor}), role="ingestion")
     assert error(bind) == (409, "conflict")
 
 
@@ -332,10 +328,8 @@ def test_a_retry_waits_for_a_cancel_in_progress_and_then_conflicts(client: TestC
     with connect(url, "coordinator") as conn:
         (job_id,) = enqueue(conn, job(1, key=None, kind="corpus", scope_id="1"))
         conn.execute("UPDATE pipeline.jobs SET status = 'dead' WHERE job_id = %s", (job_id,))
-    cancel = "UPDATE pipeline.jobs SET status = 'cancelled' WHERE job_id = %s"
-    retry = racing(
-        url, "coordinator", cancel, (job_id,), lambda: client.post(f"/v1/jobs/{job_id}:retry", headers=OPERATOR)
-    )
+    cancel = ("UPDATE pipeline.jobs SET status = 'cancelled' WHERE job_id = %s", (job_id,))
+    [retry] = held(url, [cancel], lambda: client.post(f"/v1/jobs/{job_id}:retry", headers=OPERATOR))
     assert error(retry) == (409, "conflict")
 
 
@@ -367,10 +361,8 @@ def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(
 def test_a_cancel_waits_for_a_job_being_completed_and_then_conflicts(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         (job_id,) = enqueue(conn, job(1, key=None, kind="corpus", scope_id="1"))
-    complete = "UPDATE pipeline.jobs SET status = 'succeeded' WHERE job_id = %s"
-    cancel = racing(
-        url, "coordinator", complete, (job_id,), lambda: client.post(f"/v1/jobs/{job_id}:cancel", headers=OPERATOR)
-    )
+    complete = ("UPDATE pipeline.jobs SET status = 'succeeded' WHERE job_id = %s", (job_id,))
+    [cancel] = held(url, [complete], lambda: client.post(f"/v1/jobs/{job_id}:cancel", headers=OPERATOR))
     assert error(cancel) == (409, "conflict")
     assert status(url, job_id) == ("succeeded", 0)
 

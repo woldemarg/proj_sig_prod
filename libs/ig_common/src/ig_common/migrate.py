@@ -34,8 +34,7 @@ class Migration:
     sha256: str
 
 
-@dataclasses.dataclass(frozen=True)
-class Settings:
+class Settings(settings.Settings):
     admin_database_url: str  # not the services' IG_DATABASE_URL: no service runs as the administrator (11 §6)
     migrations: str = "deploy/postgres/migrations"
 

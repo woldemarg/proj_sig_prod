@@ -7,7 +7,8 @@ InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cl
 
 Once per checkout: `uv sync --all-packages`. Before every commit that changes code: `uv run python scripts/check.py`
 (stages lint, types, tests, contracts; name stages to run fewer, e.g. `check.py lint types`). A docs-only change runs
-`check.py contracts`. CI runs the same script and also builds the images and starts the Compose project.
+`check.py contracts`. CI runs the same script; the parity workflow also builds the images and runs the Compose
+project end to end.
 
 Run pytest in one process (no parallel workers). The database tests run when `IG_TEST_DATABASE_URL` names an
 administrator of a server you can spare, such as the Compose project's; they create and drop their own database and
@@ -21,13 +22,13 @@ the journal's text; CI has none.
 |---|---|
 | `libs/ig_common` | code shared by services, added when its first caller needs it |
 | `services/coordinator` | the coordinator; `ig_coordinator.rules` is the trigger table and its evaluator, `ig_coordinator.scheduler` the loop that applies it, `ig_coordinator.api` the operations API; `python -m ig_coordinator` runs the API and the scheduler loop in one process |
-| `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch, `ig_ingestion.api` is the ingestion API, `ig_ingestion.worker` processes documents (`ig_ingestion.splitter` is the prototype's splitter, ported); `python -m ig_ingestion` serves the API and runs the worker (`IG_BLOB_STORE_URL`: the upload directory; `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN`: the gateway); `python -m ig_ingestion.journal` imports the reference corpus from the fixture (with `IG_REFERENCE_JOURNAL`, the local journal's text); `profiles.json` is its parity profile set |
+| `services/ingestion` | the ingestion service; `ig_ingestion.sealing` seals a corpus's pending changes as its next batch, `ig_ingestion.api` is the ingestion API, `ig_ingestion.worker` processes documents (`ig_ingestion.splitter` is the prototype's splitter, ported; `ig_ingestion.gateway` its client of the LLM gateway; `ig_ingestion.blobstore` the uploads by content hash); `python -m ig_ingestion` serves the API and runs the worker (`IG_BLOB_STORE_URL`: the upload directory; `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN`: the gateway); `python -m ig_ingestion.journal` imports the reference corpus from the fixture (with `IG_REFERENCE_JOURNAL`, the local journal's text); `python -m ig_ingestion.loader` loads a directory of text files, or article titles fetched from their source, through the API and seals them; `profiles.json` is its parity profile set |
 | `services/llm_gateway` | the LLM gateway; `python -m ig_llm_gateway` serves embeddings behind route keys (`IG_GATEWAY_CONFIG`: the routes file); `python -m ig_llm_gateway.stub` is the deterministic embedding model server of `dev` and `ci` |
-| `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine, copied once from the prototype; `profiles.json` is its default profile set |
-| `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture |
+| `services/graph` | the graph service; `ig_graph.engine` is the latent growth engine and `ig_graph.snapshot` its snapshot and membership weights, copied once from the prototype; `ig_graph.store` loads a growth run's concepts into the engine and writes back those a batch changed; `ig_graph.latent` is the `graph.grow_latent` handler, which applies a sealed batch to the corpus's active run; `ig_graph.epochs` is the `graph.publish_epoch` handler, which publishes a grown batch as the corpus's next epoch; `python -m ig_graph` registers its default profile set (`profiles.json`), serves `/health`, `/ready` and `/metrics` (each corpus's latest batch statistics) and runs the worker of both handlers |
+| `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture. `tests/test_latent_parity.py` grows the fixture through the service path (marker `parity`: the parity workflow runs it, the gate does not); `tools/compose/m1.py` grows it through the Compose project to eight epochs |
 | `scripts` | the gate |
-| `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator, the ingestion API (its uploads on a volume), the LLM gateway (`gateway.json`, its routes file) and the embedding stub |
-| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator) |
+| `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator, the ingestion API (its uploads on a volume), the LLM gateway (`gateway.json`, its routes file), the embedding stub and the graph worker |
+| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator). `deploy/postgres/routines.sql` is every function's live body, written by `tests/test_database.py` when it is stale; commit it with the migration, written on the PostgreSQL image that Compose and CI pin (another server version may print a body differently) |
 | `docs/ssd` | specifications, decision records, contracts |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
 
@@ -45,5 +46,5 @@ the journal's text; CI has none.
 - Wording is data-agnostic: no example-topic words in code, tests, documents or PR text; test data is synthetic.
 - No machine paths, folders outside the repository or environment names in the repository. Local inputs (the
   prototype, the reference journal) are reached through environment variables.
-- No module grows past 1,000 lines. The growth engine stays its own module and its arithmetic does not change: a change
-  to `services/graph`, `tools/parity`, the fixture or `uv.lock` runs the parity workflow, which must stay green.
+- No module grows past 1,000 lines. The growth engine stays its own module and its arithmetic does not change: the
+  parity workflow runs on every change beside the gate, and must stay green.

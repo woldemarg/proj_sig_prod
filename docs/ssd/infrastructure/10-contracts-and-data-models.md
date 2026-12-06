@@ -362,7 +362,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (question names) |
 | `entity_api.link_changes_v1` | `entity` | `change_seq`, `corpus_id`, `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type`, `label`, `score`, `resolution_profile`, `from_entity_id`, `to_entity_id` (both for `merge` only) | `graph` |
 | `graph_api.concepts_v1` | `graph` | `concept_id`, `corpus_id`, `centroid`, `member_count`, `status`, `redirect_to`, `created_batch_seq`, `updated_batch_seq` (active growth run only) | `analytics`, `description`, `navigation` |
-| `graph_api.chunk_concepts_v1` | `graph` | `chunk_id`, `concept_id`, `corpus_id`, `weight`, `activation`, `assigned_batch_seq` | `analytics`, `description`, `navigation` |
+| `graph_api.chunk_concepts_v1` | `graph` | `chunk_id`, `concept_id`, `corpus_id`, `weight`, `activation` (a cosine or a scaled dictionary coefficient, 04 §7.2: rank and threshold on `weight`), `assigned_batch_seq` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_related_v1` | `graph` | `concept_lo`, `concept_hi`, `corpus_id`, `weight` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_redirects_v1` | `graph` | `from_concept_id`, `to_concept_id`, `corpus_id`, `kind` (`merge` or `split`), `epoch` | `description`, `navigation` |
 | `graph_api.entity_nodes_v1` | `graph` | `entity_id`, `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status`, `specificity` | `analytics`, `description`, `navigation` |
@@ -415,7 +415,7 @@ Rules:
 | Base path | `/v1/...`; a breaking change creates `/v2` next to it |
 | Media type | `application/json`; streaming responses use `text/event-stream` |
 | Corpus scope | `/v1/corpora/{corpus_id}/...` for every corpus-scoped resource; `{corpus_id}` may be a corpus alias, which the API resolves once at request entry through `pipeline_api.corpora_v1` and replaces by the `corpus_id` for the rest of the request; responses name the `corpus_id`. Exception: the coordinator's jobs are addressed by `job_id` (`/v1/jobs/...`, [09 §3](09-orchestration-messaging-ssd.md#3-interfaces)) |
-| Idempotency | every `POST` that creates a resource or starts work accepts `Idempotency-Key` (≤ 128 characters); the same key from the same user with the same body returns the first response; with a different body or from another user, `409 conflict`. Each API keeps these records in its own schema |
+| Idempotency | every `POST` that creates a resource or starts work accepts `Idempotency-Key` (≤ 128 characters); the same key from the same user with the same body returns the first response (a request answered with an error stores nothing, so the same key runs it again); with a different body or from another user, `409 conflict`. Each API keeps these records in its own schema |
 | Pagination | `limit` (bounded per endpoint) and an opaque `cursor`; responses carry `next_cursor` or null |
 | Bounded retrieval | every endpoint that returns graph structure enforces `max_nodes` and `max_edges` and reports `truncated: true` when it cut the result |
 | Correlation | requests carry `traceparent` and MAY carry `X-Correlation-Id`; a missing correlation id is created at the first hop and returned in the response header |

@@ -90,13 +90,18 @@ They run with the rights of the coordinator's migration role, and no other role 
 | Function | Caller | Effect | Idempotency |
 |---|---|---|---|
 | `publish_event(event jsonb)` | any service, inside its own transaction | validates the envelope, takes the per-corpus append lock, assigns `event_seq`, inserts the row | unique `event_id`: a repeated call is a no-op |
-| `enqueue_job(job jsonb)` | `coordinator`; `ingestion` for `ingestion.process_document` (the API on registration, the worker in `ingestion.copy_documents`) | inserts a job in `queued` | unique `idempotency_key`: a repeated call returns the existing `job_id` |
+| `lock_events(corpus_id text)` | `coordinator` (a request that must exclude seals) | takes the per-corpus append lock of `publish_event` until the transaction ends | — |
+| `enqueue_job(job jsonb)` | `coordinator` | inserts a job in `queued` | unique `idempotency_key`: a repeated call returns the existing `job_id` |
+| `enqueue_document_job(job jsonb)` | `ingestion` (the API on registration, the worker in `ingestion.copy_documents`) | `enqueue_job` for a job of type `ingestion.process_document`; any other type raises `insufficient_privilege` (IM-34) | as `enqueue_job` |
 | `claim_job(job_types text[], worker_id text, lease_seconds int)` | workers | returns one claimable job and marks it `running`, or returns nothing | row lock with skip-locked semantics |
 | `heartbeat(job_id uuid, worker_id text, lease_seconds int)` | workers | extends the lease; returns false if the lease is no longer the caller's | — |
-| `complete_job(job_id uuid, worker_id text, result jsonb, events jsonb[])` | workers | marks `succeeded`, stores `result`, appends the events, all in the caller's transaction | lease owner check; deterministic event ids |
-| `fail_job(job_id uuid, worker_id text, error jsonb)` | workers | records the error, which needs `code`, `message` and `retryable` and takes the job's `correlation_id` when it carries none (IM-19); decides `queued` with back-off or `dead` | lease owner check |
+| `complete_job(job_id uuid, worker_id text, result jsonb, events jsonb[])` | workers | marks `succeeded`, stores `result`, clears the error of an earlier attempt, appends the events, all in the caller's transaction | lease owner check; deterministic event ids |
+| `fail_job(job_id uuid, worker_id text, error jsonb)` | workers | records the error, which needs `code`, `message` and `retryable` and takes the job's `correlation_id` when it carries none or null (IM-19); decides `queued` with back-off or `dead` | lease owner check |
+| `release_job(job_id uuid, worker_id text)` | workers, at shutdown (section 4) | `running` → `queued`, available now, with the attempt the claim counted given back; returns false if the lease is no longer the caller's | lease owner check |
 | `reclaim_expired_leases()` | `coordinator` (scheduler loop) | fails every `running` job whose lease has expired as its owner would, with `error.code = lease_lost` (retryable); returns how many | a reclaimed job is no longer `running` |
-| `retry_job(job_id uuid)` | `coordinator` (operations API); `ingestion-api` (document retry) | `dead` → `queued`, attempt counter reset; so is a `cancelled` job without an `ordering_key` or a `campaign_id`, whose key refuses a new job (IM-27) | any other job is returned unchanged |
+| `retry_job(job_id uuid)` | `coordinator` (operations API) | `dead` → `queued`, attempt counter reset; so is a `cancelled` job without an `ordering_key` or a `campaign_id`, whose key refuses a new job (IM-27) | any other job is returned unchanged |
+| `retry_document_job(job_id uuid)` | `ingestion-api` (document retry) | `retry_job` for a job of type `ingestion.process_document`; returns null for any other (IM-34) | as `retry_job` |
+| `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
 | `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
@@ -166,6 +171,7 @@ stateDiagram-v2
 |---|---|
 | Lease | set by `claim_job`; the worker heartbeats at one third of the lease length; a worker whose heartbeat returns false stops and discards uncommitted work |
 | Lease expiry | the scheduler loop calls `reclaim_expired_leases()`, which fails expired `running` jobs with `error.code = lease_lost` (retryable) |
+| Shutdown | a worker told to stop claims no further job and calls `release_job` for the one it runs: the job is `queued` again at once with its attempt unspent, and its handler's later completion or failure is refused. A crash leaves the job to its lease ([11 §9](11-deployment-operations-ssd.md#9-operations)) |
 | `failed` | the moment of the retry decision inside `fail_job`; the job leaves it in the same statement, to `queued` or `dead`, so no job is stored as `failed` |
 | Back-off | exponential with jitter from a base delay to a cap; base, cap and `max_attempts` are configured per job type |
 | Non-retryable errors | `retryable = false` goes straight to `dead` |
@@ -226,6 +232,9 @@ structural build. The per-batch kinds `extractor`, `resolution`, `structural` an
 batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpora/{corpus_id}` refuses with
 `conflict` to bind one that was unbound, because the earlier batches would lack the stage, and to unbind one that was
 bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
+From the same point a bound `growth` profile is not changed in place either: the corpus's run was grown under it, a
+later batch's job under another fails with `profile_mismatch` and blocks its key, and the change is a `regrow`
+campaign (section 8; IM-34).
 A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
 that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
 Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with

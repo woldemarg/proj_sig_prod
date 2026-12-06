@@ -25,16 +25,19 @@ ORDER BY d.document_id FOR UPDATE
 
 # Ready versions not sealed yet, of the documents locked, in registration order, with their chunk counts: the first
 # one, then the next ones while the running total stays within `max` (no `max`: all). A version is never split. A
-# version of a deleted document, or one older than a sealed version of its document, is never added (02 §7.3).
+# version of a deleted document (its current version is `deleted`), or one older than a sealed version of its
+# document, is never added (02 §7.3).
 ADDED = """
 SELECT document_id, document_version, chunks FROM (
     SELECT v.document_id, v.document_version, v.registered_seq, count(c.chunk_id) AS chunks,
            sum(count(c.chunk_id)) OVER w AS total, row_number() OVER w AS n
     FROM ingestion.document_versions v
     JOIN ingestion.documents d USING (document_id)
+    JOIN ingestion.document_versions cur
+        ON (cur.document_id, cur.document_version) = (d.document_id, d.current_version)
     LEFT JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version, c.chunking_profile)
                                   = (d.corpus_id, v.document_id, v.document_version, v.chunking_profile)
-    WHERE d.corpus_id = %(corpus)s AND d.document_id = ANY(%(locked)s::uuid[]) AND d.state <> 'deleted'
+    WHERE d.corpus_id = %(corpus)s AND d.document_id = ANY(%(locked)s::uuid[]) AND cur.state <> 'deleted'
       AND v.state = 'ready' AND v.sealed_batch_seq IS NULL
       AND NOT EXISTS (SELECT FROM ingestion.document_versions s WHERE s.document_id = v.document_id
                       AND s.document_version > v.document_version AND s.sealed_batch_seq IS NOT NULL)
@@ -51,10 +54,11 @@ RETIRED = """
 SELECT v.document_id, v.document_version, count(c.chunk_id) AS chunks
 FROM ingestion.document_versions v
 JOIN ingestion.documents d USING (document_id)
+JOIN ingestion.document_versions cur ON (cur.document_id, cur.document_version) = (d.document_id, d.current_version)
 JOIN ingestion.chunks c
     ON (c.corpus_id, c.document_id, c.document_version) = (d.corpus_id, v.document_id, v.document_version)
 WHERE d.corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
-  AND (d.state = 'deleted' OR EXISTS (
+  AND (cur.state = 'deleted' OR EXISTS (
       SELECT FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]) a(document_id, document_version)
       WHERE a.document_id = v.document_id AND a.document_version > v.document_version))
 GROUP BY v.document_id, v.document_version

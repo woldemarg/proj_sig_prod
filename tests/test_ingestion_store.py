@@ -6,7 +6,6 @@ on one axis under the profile `EMBEDDING`.
 
 import hashlib
 import threading
-from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -14,78 +13,13 @@ import psycopg
 import pytest
 from ig_ingestion import sealing
 from ig_ingestion.sealing import SEALED
-from pgtest import connect, needs_database
-from pipelinetest import logged_events
+from ingestiontest import CHUNKING, EMBEDDING, OTHER, VECTOR, add, seal, supersede, unit
+from pgtest import connect, held, needs_database
+from pipelinetest import bind, logged_events
 from psycopg import errors
 from psycopg.rows import dict_row
-from test_ingestion_api import held
 
 pytestmark = needs_database
-
-CHUNKING = "chunking:p@000000000000"
-EMBEDDING = "embedding:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
-OTHER = "embedding:q@000000000000"
-VECTOR = "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector) VALUES (%s, %s, %s, %s)"
-
-
-def unit(axis: int, scale: float = 1.0) -> str:
-    return str([scale if i == axis else 0.0 for i in range(4)])
-
-
-def add(
-    conn: psycopg.Connection,
-    external_id: str,
-    axes: Sequence[int],
-    version: int = 1,
-    state: str = "ready",
-    corpus: str = "c",
-) -> list[int]:
-    """Version `version` of document `external_id`, its current one, in `state`, with a chunk per axis; their ids by
-    ordinal. The ids descend with the ordinal, so an order by id is not the order of `position`."""
-    [(document,)] = conn.execute(
-        "INSERT INTO ingestion.documents (corpus_id, external_id, title, state, current_version)"
-        " VALUES (%s, %s, 't', %s, %s) ON CONFLICT (corpus_id, external_id)"
-        " DO UPDATE SET state = excluded.state, current_version = excluded.current_version RETURNING document_id",
-        (corpus, external_id, state, version),
-    ).fetchall()
-    digest = hashlib.sha256(f"{external_id}/{version}".encode()).hexdigest()
-    conn.execute(
-        "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state, chunking_profile,"
-        " embedding_profile) VALUES (%s, %s, %s, %s, %s, %s)",
-        (document, version, digest, state, CHUNKING, EMBEDDING),
-    )
-    [(section,)] = conn.execute(
-        "INSERT INTO ingestion.sections (document_id, document_version, chunking_profile, section_ordinal, text,"
-        " token_count, char_start, char_end) VALUES (%s, %s, %s, 0, 'section', 1, 0, 7) RETURNING section_id",
-        (document, version, CHUNKING),
-    ).fetchall()
-    chunks = []
-    for ordinal, axis in reversed(list(enumerate(axes))):
-        [(chunk,)] = conn.execute(
-            "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal,"
-            " section_id, text, token_count, char_start, char_end) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 0, 1)"
-            " RETURNING chunk_id",
-            (corpus, document, version, CHUNKING, ordinal, section, f"{external_id}/{version}/{ordinal}/é"),
-        ).fetchall()
-        conn.execute(VECTOR, (corpus, chunk, EMBEDDING, unit(axis)))
-        chunks.append(chunk)
-    return chunks[::-1]
-
-
-def supersede(conn: psycopg.Connection, external_id: str, axes: Sequence[int], version: int) -> list[int]:
-    """The version before `version` superseded, then `version` ready, as the worker does it (02 §7.2)."""
-    conn.execute(
-        "UPDATE ingestion.document_versions SET state = 'superseded' WHERE document_version = %s AND document_id ="
-        " (SELECT document_id FROM ingestion.documents WHERE external_id = %s)",
-        (version - 1, external_id),
-    )
-    return add(conn, external_id, axes, version)
-
-
-def seal(conn: psycopg.Connection, corpus: str, max_chunks: int | None = None) -> tuple[str, int] | None:
-    """A seal in a transaction of its own, as a request to seal makes one."""
-    with conn.transaction():
-        return sealing.seal(conn, corpus, max_chunks)
 
 
 def batch(conn: psycopg.Connection, seq: int) -> tuple[dict[str, Any], list[tuple[int, str, int | None]]]:
@@ -197,8 +131,7 @@ def test_a_deleted_document_retires_its_sealed_chunks_and_nothing_else(url: str)
     with connect(url, "ingestion") as conn:
         old = add(conn, "a", [0, 1])
         assert seal(conn, "c") is not None
-        supersede(conn, "a", [2], version=2)  # never sealed: deleted first
-        conn.execute("UPDATE ingestion.documents SET state = 'deleted' WHERE external_id = 'a'")
+        supersede(conn, "a", [2], version=2)  # never sealed: deleted first, the document with it (IM-36)
         conn.execute("UPDATE ingestion.document_versions SET state = 'deleted' WHERE document_version = 2")
         assert seal(conn, "c") is not None
         row, members = batch(conn, 2)
@@ -211,7 +144,7 @@ def test_a_deleted_document_retires_its_sealed_chunks_and_nothing_else(url: str)
 def test_a_document_deleted_before_its_first_seal_is_never_added(url: str) -> None:
     with connect(url, "ingestion") as conn:
         add(conn, "a", [0, 1])
-        conn.execute("UPDATE ingestion.documents SET state = 'deleted' WHERE external_id = 'a'")  # 02 §7.4
+        add(conn, "a", [2], version=2, state="deleted")  # its current version deleted: the document (02 §7.4)
         assert seal(conn, "c") is None  # its ready version is never published, so never retired either
 
 
@@ -252,11 +185,9 @@ def test_batch_seq_is_gapless_from_1_under_concurrent_sealing(url: str) -> None:
 
 def test_dense_search_returns_the_nearest_current_chunks_of_the_bound_embedding_profile(url: str) -> None:
     with connect(url, "coordinator") as conn:
-        assert conn.execute("SELECT pipeline.register_profile('embedding', 'p', '{}')").fetchone() == (EMBEDDING,)
         conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 'another')")
-        bind = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES (%s, 'embedding', %s)"
-        for corpus in ("c", "d"):
-            conn.execute(bind, (corpus, EMBEDDING))
+    for corpus in ("c", "d"):
+        assert bind(url, corpus, "p", embedding={}) == {"embedding": EMBEDDING}
     with connect(url, "ingestion") as conn:
         near, far = add(conn, "a", [0, 1])
         [retired] = add(conn, "b", [0])

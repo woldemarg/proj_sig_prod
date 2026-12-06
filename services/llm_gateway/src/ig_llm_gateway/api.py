@@ -1,11 +1,11 @@
 """The LLM gateway's API (08): embeddings behind route keys, for the callers each route names (GW-3 to GW-7, GW-9 to
 GW-12). Chat, streaming and fallback arrive with Stage 8.
 
-`create(config, environ, max_body_bytes)` builds the app from a routes file (08 §3.1) and the environment, which holds
-the callers' service tokens and the backends' keys under the variables the file names. At start-up every route is
-probed once, and `/ready` holds only while every probe returned a vector of its route's `dimensions`. A request makes
-exactly one upstream attempt, never retried, and a caller that disconnects cancels it. No text, vector or credential
-is logged.
+`create(config, environ, max_body_bytes)` builds the app on a `Gateway`, the state that a routes file (08 §3.1) and the
+environment give: the callers' service tokens and the backends' keys, under the variables the file names. At start-up
+every route is probed once, and `/ready` holds only while every probe returned a vector of its route's `dimensions`. A
+request makes exactly one upstream attempt, never retried, and a caller that disconnects cancels it. No text, vector or
+credential is logged.
 """
 
 import asyncio
@@ -164,36 +164,35 @@ def _unit(vector: list[float]) -> list[float]:
     return [value / norm for value in vector]
 
 
-def create(
-    config: Config,
-    environ: Mapping[str, str],
-    max_body_bytes: int,
-    transport: httpx.AsyncBaseTransport | None = None,
-) -> FastAPI:
-    """The gateway on `config`, refusing bodies above `max_body_bytes`; `transport` carries its upstream requests (a
-    test's provider)."""
-    variables = [backend.key_variable for backend in config.backends.values()] + list(config.callers.values())
-    if missing := sorted({name for name in variables if not environ.get(name, "").strip()}):
-        raise SystemExit("invalid configuration: " + "; ".join(f"{name} is not set" for name in missing))
-    keys = {name: environ[backend.key_variable] for name, backend in config.backends.items()}
-    tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
-    if len(set(tokens.values())) < len(tokens):  # one caller could pass for another
-        raise SystemExit("invalid configuration: two callers have the same service token")
-    client = httpx.AsyncClient(transport=transport)
-    probed = dict.fromkeys(config.routes, False)
-    in_flight: Counter[str] = Counter()
-    counts: defaultdict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)  # by metric, labels
+class Gateway:
+    """The gateway's state on `config`: the backends' keys and the callers' tokens from `environ`, the upstream client
+    (`transport` carries its requests: a test's provider), each route's probe and requests in flight, and the counters
+    of `/metrics`."""
+
+    def __init__(self, config: Config, environ: Mapping[str, str], transport: httpx.AsyncBaseTransport | None) -> None:
+        variables = [backend.key_variable for backend in config.backends.values()] + list(config.callers.values())
+        if missing := sorted({name for name in variables if not environ.get(name, "").strip()}):
+            raise SystemExit("invalid configuration: " + "; ".join(f"{name} is not set" for name in missing))
+        self.config = config
+        self.keys = {name: environ[backend.key_variable] for name, backend in config.backends.items()}
+        self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
+        if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
+            raise SystemExit("invalid configuration: two callers have the same service token")
+        self.client = httpx.AsyncClient(transport=transport)
+        self.probed = dict.fromkeys(config.routes, False)
+        self.in_flight: Counter[str] = Counter()
+        self.counts: defaultdict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)  # metric, labels
 
     async def upstream(
-        route: Route, texts: list[str], headers: dict[str, str]
+        self, route: Route, texts: list[str], headers: dict[str, str]
     ) -> tuple[list[list[float]], str, EmbeddingsUsage]:
         """One request to the route's backend: its vectors in input order, its model name and its usage."""
-        backend = config.backends[route.backend]
+        backend = self.config.backends[route.backend]
         try:
-            response = await client.post(
+            response = await self.client.post(
                 f"{backend.base_url}/embeddings",
                 json={"model": route.model, "input": texts},
-                headers={"Authorization": f"Bearer {keys[route.backend]}", **headers},
+                headers={"Authorization": f"Bearer {self.keys[route.backend]}", **headers},
                 timeout=httpx.Timeout(**route.timeouts.model_dump()),
             )
         except httpx.TimeoutException:
@@ -221,18 +220,21 @@ def create(
         return vectors, model, used
 
     @contextlib.asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        for key, route in config.routes.items():  # rule 1 of 08 §7: a failed probe keeps /ready false
+    async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
+        for key, route in self.config.routes.items():  # rule 1 of 08 §7: a failed probe keeps /ready false
             try:
-                await upstream(route, [PROBE], {})
-                probed[key] = True
+                await self.upstream(route, [PROBE], {})
+                self.probed[key] = True
             except ApiError as error:
                 log.error("route %s failed its start-up probe: %s", key, error.message)
         yield
-        await client.aclose()
+        await self.client.aclose()
 
-    def metrics() -> str:
-        snapshot = sorted(counts.items())  # one step: this runs in a worker thread while requests add counters
+    def ready(self) -> bool:
+        return all(self.probed.values())
+
+    def metrics(self) -> str:
+        snapshot = sorted(self.counts.items())  # one step: this runs in a worker thread while requests add counters
         lines = []
         for name in sorted({metric for (metric, _), _ in snapshot}):
             lines.append(f"# TYPE {name} counter")
@@ -242,27 +244,22 @@ def create(
                 if metric == name
             )
         lines.append("# TYPE ig_gateway_in_flight gauge")
-        lines.extend(f'ig_gateway_in_flight{{route="{key}"}} {in_flight[key]}' for key in config.routes)
+        lines.extend(f'ig_gateway_in_flight{{route="{key}"}} {self.in_flight[key]}' for key in self.config.routes)
         return "\n".join(lines) + "\n"
 
-    app = http.create_app(
-        "InsightGraph LLM Gateway", "1.0.0", lambda: all(probed.values()), metrics, lifespan, max_body_bytes
-    )
-
     def authenticated(
+        self,
         caller: Annotated[Caller, Header(alias="X-Caller", description="Service id of the caller.")],
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(BEARER)],
     ) -> Caller:
-        token = tokens.get(caller)
-        sent = (
-            credentials.credentials.encode("latin-1") if credentials else b""
-        )  # the bytes as sent (no token is blank)
+        token = self.tokens.get(caller)
+        sent = credentials.credentials.encode("latin-1") if credentials else b""  # as sent; no token is blank
         if token is None or not hmac.compare_digest(sent, token):
             raise ApiError("unauthenticated", "the request needs the service token of its X-Caller")
         return caller
 
-    async def embed(body: EmbeddingsRequest, caller: Caller, headers: dict[str, str]) -> EmbeddingsResponse:
-        route = config.routes.get(body.model)
+    async def embed(self, body: EmbeddingsRequest, caller: Caller, headers: dict[str, str]) -> EmbeddingsResponse:
+        route = self.config.routes.get(body.model)
         if route is None:
             raise ApiError("not_found", f"no route {body.model}")
         if caller not in route.callers:
@@ -270,15 +267,15 @@ def create(
         texts = [body.input] if isinstance(body.input, str) else body.input
         if len(texts) > route.max_batch:
             raise ApiError("payload_too_large", f"route {body.model} takes at most {route.max_batch} inputs")
-        if in_flight[body.model] >= route.max_concurrency:
+        if self.in_flight[body.model] >= route.max_concurrency:
             message = f"route {body.model} has {route.max_concurrency} requests in flight"
             raise ApiError("rate_limited", message, headers={"Retry-After": "1"})
         prefix = route.query_prefix if body.input_type == "query" else route.passage_prefix
-        in_flight[body.model] += 1
+        self.in_flight[body.model] += 1
         try:
-            vectors, model, used = await upstream(route, [prefix + text for text in texts], headers)
+            vectors, model, used = await self.upstream(route, [prefix + text for text in texts], headers)
         finally:
-            in_flight[body.model] -= 1
+            self.in_flight[body.model] -= 1
         return EmbeddingsResponse(
             object="list",
             data=[Embedding(index=i, embedding=_unit(v) if route.normalize else v) for i, v in enumerate(vectors)],
@@ -289,6 +286,21 @@ def create(
             usage=used,
         )
 
+
+def create(
+    config: Config,
+    environ: Mapping[str, str],
+    max_body_bytes: int,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> FastAPI:
+    """The gateway on `config`, refusing bodies above `max_body_bytes`; `transport` carries its upstream requests (a
+    test's provider)."""
+    gateway = Gateway(config, environ, transport)
+    app = http.create_app(
+        "InsightGraph LLM Gateway", "1.0.0", gateway.ready, gateway.metrics, gateway.lifespan, max_body_bytes
+    )
+    Authenticated = Annotated[Caller, Depends(gateway.authenticated)]
+
     @app.post(
         "/v1/embeddings",
         tags=["inference"],
@@ -298,7 +310,7 @@ def create(
     async def embeddings(
         request: Request,
         body: EmbeddingsRequest,
-        caller: Annotated[Caller, Depends(authenticated)],
+        caller: Authenticated,
         traceparent: Annotated[str | None, Header(description="W3C trace context.")] = None,
     ) -> EmbeddingsResponse | Response:
         """One vector per input, in input order. Embedding routes have no fallback."""
@@ -307,7 +319,7 @@ def create(
         trace = (traceparent or "").split("-")  # version, trace id, parent id, flags
         route = config.routes.get(body.model)
         started, outcome, used = time.monotonic(), "internal_error", 0
-        work = asyncio.ensure_future(embed(body, caller, headers))
+        work = asyncio.ensure_future(gateway.embed(body, caller, headers))
         gone = asyncio.ensure_future(request.receive())  # the body is read, so the next message is a disconnect
         try:
             await asyncio.wait((work, gone), return_when=asyncio.FIRST_COMPLETED)
@@ -325,9 +337,10 @@ def create(
             gone.cancel()
             seconds = time.monotonic() - started
             key = body.model if route else UNKNOWN
-            counts["ig_gateway_requests_total", (("route", key), ("caller", caller), ("outcome", outcome))] += 1
-            counts["ig_gateway_tokens_total", (("route", key), ("caller", caller))] += used
-            counts["ig_gateway_request_seconds_total", (("route", key), ("caller", caller))] += seconds
+            labels = (("route", key), ("caller", caller), ("outcome", outcome))
+            gateway.counts["ig_gateway_requests_total", labels] += 1
+            gateway.counts["ig_gateway_tokens_total", labels[:2]] += used
+            gateway.counts["ig_gateway_request_seconds_total", labels] += seconds
             log.info(
                 "embeddings route=%s caller=%s provider=%s model=%s outcome=%s seconds=%.3f tokens=%d",
                 key,
@@ -341,7 +354,7 @@ def create(
             )
 
     @app.get("/v1/routes", tags=["introspection"], responses=http.errors(400, 401), response_model_exclude_none=True)
-    def routes(caller: Annotated[Caller, Depends(authenticated)]) -> Routes:
+    def routes(caller: Authenticated) -> Routes:
         """What each route resolves to. Callers compare it with their bound profile at start-up."""
         return Routes(
             routes=[

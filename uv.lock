@@ -333,16 +333,20 @@ name = "ig-graph"
 version = "0.1.0"
 source = { editable = "services/graph" }
 dependencies = [
+    { name = "ig-common" },
     { name = "numpy" },
     { name = "scikit-learn" },
     { name = "scipy" },
+    { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "ig-common", editable = "libs/ig_common" },
     { name = "numpy", specifier = "==2.4.6" },
     { name = "scikit-learn", specifier = "==1.9.0" },
     { name = "scipy", specifier = "==1.18.0" },
+    { name = "uvicorn", specifier = ">=0.55.0" },
 ]
 
 [[package]]

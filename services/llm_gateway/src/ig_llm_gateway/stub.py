@@ -1,10 +1,9 @@
 """A deterministic embedding model server for `dev` and `ci` (11 §3): `python -m ig_llm_gateway.stub`.
 
 It answers the OpenAI-compatible `POST /v1/embeddings` for any model with, for each text, a unit vector seeded by the
-text, of `IG_STUB_DIMENSIONS` dimensions. It is no model: equal texts get equal vectors, and nothing else holds.
+text, of the parity route's 384 dimensions. It is no model: equal texts get equal vectors, and nothing else holds.
 """
 
-import dataclasses
 import hashlib
 import math
 import random
@@ -46,17 +45,14 @@ def create(dimensions: int) -> FastAPI:
     return app
 
 
-@dataclasses.dataclass(frozen=True)
-class Settings:
-    stub_dimensions: int = 384
+class Settings(settings.Settings):
     stub_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0
-    stub_http_port: int = 8000
 
 
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("embedding-stub")
-    uvicorn.run(create(config.stub_dimensions), host=config.stub_http_host, port=config.stub_http_port, log_config=None)
+    uvicorn.run(create(384), host=config.stub_http_host, port=8000, log_config=None)  # the parity route's dimension
 
 
 if __name__ == "__main__":

@@ -1,21 +1,13 @@
 name: parity
 
-# The latent engine against the prototype's reference run, batch by batch (tools/parity, 04 §10). It takes minutes,
-# so it runs when the engine, the fixture, the tool or the numeric stack changes, and nightly.
+# Latent parity, batch by batch (04 §10; docs/reports/m1-latent-parity.md): the engine against the reference run, the
+# service path against the engine, and the reference corpus through the Compose project. The last two pass through
+# every service, so it runs on every change, beside the gate, and nightly.
 on:
   push:
     branches: [main, develop]
-    paths: &engine
-      - "services/graph/**"
-      - "tools/parity/**"
-      - "fixtures/reference/**"
-      - "uv.lock"
-      - "Dockerfile"
-      - ".dockerignore"
-      - ".github/workflows/parity.yml"
   pull_request:
     branches: [main, develop]
-    paths: *engine
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -24,10 +16,54 @@ permissions:
   contents: read
 
 jobs:
-  replay:
+  replay:  # layer (b): the engine in the graph image equals the image's reference run
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - run: docker build --build-arg PACKAGE=ig-graph -t ig-graph .
       - run: docker run --rm --read-only -v "$PWD:/repo:ro" -w /repo ig-graph python tools/parity/parity.py replay
+
+  service:  # layer (a): the service path equals the engine in memory, batch by batch (tests/test_latent_parity.py)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg17-bookworm
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres" --health-interval 2s --health-timeout 3s
+          --health-retries 30
+    env:
+      IG_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.10"
+      - run: uv sync --all-packages --locked
+      - run: uv run --no-sync pytest -m parity tests/test_latent_parity.py
+
+  stack:  # the images on read-only root file systems, an upload end to end, then the M1 demonstration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.10"
+      - name: build the images and start the Compose project
+        run: |
+          docker compose -f deploy/compose/compose.yaml up --wait --build
+          curl -fsS -H "X-User-Id: ci" -H "X-User-Roles: operator" http://127.0.0.1:8080/v1/corpora
+      - name: end to end through the stack (12 Stage 1)
+        run: docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
+      - name: the reference corpus through the stack to eight epochs
+        run: uv run --no-project --with httpx python tools/compose/m1.py
+      - name: the services' logs
+        if: failure()
+        run: docker compose -f deploy/compose/compose.yaml logs
+      - run: docker compose -f deploy/compose/compose.yaml down -v

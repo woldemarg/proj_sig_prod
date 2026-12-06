@@ -83,8 +83,8 @@ def _register(
 ) -> None:
     """A ready document whose version's content is its one section: the chunk texts joined (02 §7.6)."""
     [(document,)] = conn.execute(
-        "INSERT INTO ingestion.documents (corpus_id, external_id, title, state, current_version)"
-        " VALUES (%s, %s, %s, 'ready', 1) RETURNING document_id",
+        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
+        " VALUES (%s, %s, %s, 1) RETURNING document_id",
         (corpus_id, name, name),
     ).fetchall()
     text = SEPARATOR.join(texts)
@@ -165,8 +165,7 @@ def load(conn: psycopg.Connection, corpus_id: str, source: Source) -> list[int]:
     return added
 
 
-@dataclasses.dataclass(frozen=True)
-class Settings:
+class Settings(settings.Settings):
     database_url: str
     reference_journal: str = ""  # the journal's directory: its texts and titles instead of the placeholders
 

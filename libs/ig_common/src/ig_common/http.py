@@ -125,6 +125,15 @@ def migrated(pool: ConnectionPool[Conn], version: int) -> bool:
     return row["version"] is not None and row["version"] >= version
 
 
+def corpus(conn: Conn, name: str) -> str:
+    """The corpus `name` names, as its id or one of its aliases (10 §9); `not_found` if none."""
+    query = "SELECT corpus_id FROM pipeline_api.corpora_v1 WHERE corpus_id = %s OR %s = ANY(aliases)"
+    row = conn.execute(query, (name, name)).fetchone()
+    if row is None:
+        raise ApiError("not_found", f"no corpus or alias {name}")
+    return str(row["corpus_id"])
+
+
 def _connection(request: Request) -> Iterator[Conn]:
     with request.app.state.pool.connection() as conn:
         yield conn
@@ -151,17 +160,19 @@ def role(needed: str) -> Callable[..., str]:
     return identity
 
 
-def idempotent(
+def idempotent[M: BaseModel](
     conn: psycopg.Connection[Any],
     table: sql.Composable,
     user: str,
     key: str | None,
     request: object,
-    run: Callable[[], Any],
-) -> Any:
-    """Run `run` in one transaction on `conn` and return its JSON-ready answer. With a key, the answer is stored in
-    `table` (columns `key`, `fingerprint`, `response`) in that transaction, and the same key from the same user with
-    the same `request` returns it again; with anything else, `conflict`. A request that raises stores nothing."""
+    model: type[M],
+    run: Callable[[], M],
+) -> M:
+    """Run `run` in one transaction on `conn` and return its answer. With a key, the answer is stored in `table`
+    (columns `key`, `fingerprint`, `response`) in that transaction, and the same key from the same user with the
+    same `request` returns it again, as a `model`; with anything else, `conflict`. A request that raises stores
+    nothing."""
     fingerprint = hashlib.sha256(json.dumps([user, request], sort_keys=True, default=str).encode()).hexdigest()
     with conn.transaction():
         if key is not None:
@@ -171,11 +182,11 @@ def idempotent(
                 [(stored, response)] = conn.cursor(row_factory=tuple_row).execute(query, (key,)).fetchall()
                 if stored != fingerprint:
                     raise ApiError("conflict", "the Idempotency-Key was used with another request")
-                return response
+                return model.model_validate(response)
         answer = run()
         if key is not None:
             store = sql.SQL("UPDATE {} SET response = %s WHERE key = %s").format(table)
-            conn.execute(store, (Jsonb(answer), key))
+            conn.execute(store, (Jsonb(answer.model_dump(mode="json")), key))
         return answer
 
 

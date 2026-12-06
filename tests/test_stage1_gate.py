@@ -10,12 +10,11 @@ from collections import defaultdict
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from graphtest import start_graph, stubs, working
 from ig_ingestion import api
+from ingestiontest import DIMENSIONS, DOCUMENTS, OPERATOR, READER, ROUTED, SPLITTING, TEXT, Gateway, register, run
 from pgtest import connect, needs_database, role_url
-from pipelinetest import running, until
-from test_ingestion_api import OPERATOR, READER, register
-from test_ingestion_worker import DIMENSIONS, DOCUMENTS, TEXT, Gateway, bind, run
-from test_stub_pipeline import GROW, PUBLISH, start_graph, working
+from pipelinetest import GROW, PUBLISH, bind, running, until
 
 pytestmark = needs_database
 SEAL = "/v1/corpora/c/batches:seal"
@@ -44,17 +43,15 @@ def stages(url: str) -> dict[int, set[tuple[str, str]]]:
 
 
 def test_uploads_become_sealed_batches_that_a_graph_consumer_reads_with_their_stages(url: str, tmp_path: Path) -> None:
-    bind(url)
-    with connect(url, "coordinator") as coordinator:
-        growth = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', 'growth', %s)"
-        coordinator.execute(growth, (start_graph(url),))
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
+    bind(url, growth=start_graph(url))
     gateway = Gateway()
     app = api.create(role_url(url, "ingestion"), tmp_path, 2**16, {"text/plain"}, 400)
     with TestClient(app) as client:
         first = [register(client, name, f"{name} {TEXT}".encode()).json() for name in ("a", "b")]
         while run(url, tmp_path, gateway):
             pass
-        with running(url), working(url):
+        with running(url), working(url, stubs()):
             assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 1
             assert until(lambda: stages(url) == {1: {(GROW, "succeeded"), (PUBLISH, "succeeded")}})
         register(client, "a", b"a new version")

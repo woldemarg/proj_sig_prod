@@ -2,8 +2,10 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from graphtest import start_graph
+from ingestiontest import EMBEDDING
 from pgtest import connect, migrated
-from pipelinetest import PROFILE
+from pipelinetest import PROFILE, bind
 
 
 @pytest.fixture(scope="module")
@@ -28,3 +30,12 @@ def url() -> Iterator[str]:
         conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('c', 'test')")
         assert conn.execute("SELECT pipeline.register_profile('growth', 'test', '{}')").fetchone() == (PROFILE,)
         yield url
+
+
+@pytest.fixture
+def growth(url: str) -> str:
+    """Corpus `c` binds the growth parity profile and the embedding profile of the chunks `add` writes; the growth
+    profile's id."""
+    profile = start_graph(url)
+    assert bind(url, name="p", growth=profile, embedding={})["embedding"] == EMBEDDING
+    return profile
