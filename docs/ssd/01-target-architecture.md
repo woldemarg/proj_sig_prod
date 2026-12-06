@@ -369,14 +369,13 @@ rule fires only for a corpus with a bound profile of its job's kind
 |---|---|---|
 | `ingestion.batch.sealed.v1` | `entity.extract` (batch) and `graph.grow_latent` (batch) | extract: parallel; grow: ordered by `batch_seq` |
 | `entity.batch.extracted.v1` | `entity.resolve` (batch) | ordered by `batch_seq` |
-| `entity.batch.resolved.v1` | `graph.build_structural` (through `through_change_seq`; batch, or corpus for a consolidation) | ordered by `through_change_seq` |
+| `entity.batch.resolved.v1` | `graph.build_structural` (through `through_change_seq`; batch, or corpus for a consolidation or a `reresolve`) | ordered by `through_change_seq` |
 | `graph.latent.grown.v1` and `graph.structural.built.v1` for the same batch | `graph.publish_epoch` (batch) | join; ordered; while no `structural` profile is bound (Stage 2), the latent event alone ([04 §7.5](services/04-graph-ssd.md#75-epoch-publication)) |
-| `graph.latent.grown.v1` or `graph.structural.built.v1` with a `cause` other than `batch` (`consolidation`, `threshold_sweep`, `rebuild`) | `graph.publish_epoch` (corpus) | ordered |
-| `pipeline.campaign.completed.v1` of a `reextract` or `reresolve` campaign | `graph.publish_epoch` (corpus, `cause = reresolve`) | ordered; events of campaign jobs take no part in the batch join ([09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
+| `graph.latent.grown.v1` or `graph.structural.built.v1` with a `cause` other than `batch` (`consolidation`, `threshold_sweep`, `rebuild`, `reresolve`) | `graph.publish_epoch` (corpus, the same cause; the key's highest sequence) | ordered; a campaign's switch event leads here to the epoch that closes the campaign, a job of the campaign; events of campaign jobs take no part in the batch join, and `pipeline.campaign.completed.v1` starts no job ([09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns); PL-22) |
 | `graph.epoch.published.v1` | `analytics.detect_communities` (epoch), if the run policy says so; `description.refresh_concepts` (epoch) | both coalesced |
 | `analytics.run.completed.v1`, and `description.passports.updated.v1` with `scope = concepts` whose `basis` is at or beyond the run's `based_on_epoch` | `description.refresh_communities` (run) | join: fires on whichever of the two arrives second; community passports are built from concept passports |
 | `description.passports.updated.v1` with `scope = communities` | `navigation.build_layout` (run); `description.prewarm` (run), if a `summary` profile is bound | the layout follows the passports, so a run reaches the map with its titles |
-| timer | `entity.consolidate`, `graph.consolidate_concepts` | per-corpus schedule in `pipeline.timers`; skipped while the same ordering key has queued or running work; the job takes the key's highest sequence, so the next batch waits for it |
+| timer (from Stage 5) | `entity.consolidate`, `graph.consolidate_concepts` | per-corpus schedule in `pipeline.timers`; skipped while the same ordering key has queued or running work; the job takes the key's highest sequence, so the next batch waits for it |
 
 ```mermaid
 flowchart LR
@@ -400,7 +399,9 @@ What runs concurrently: the entity branch (`extract` → `resolve` → `build_st
 concept passports of the run's epoch; the layout waits for the community passports. What is serial: `grow_latent`, `resolve` and `build_structural` each process
 the batches of one corpus in order.
 
-The details (leases, retries, dead jobs, campaigns) are in [09](infrastructure/09-orchestration-messaging-ssd.md).
+A campaign's events are evaluated by the same table; every job derived from one, up to the campaign's epoch, carries
+the campaign, and while a campaign is open its corpus's other events wait. The details (leases, retries, dead jobs, campaigns) are in
+[09](infrastructure/09-orchestration-messaging-ssd.md).
 
 ---
 

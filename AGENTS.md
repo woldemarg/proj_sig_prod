@@ -1,7 +1,7 @@
 # AGENTS.md
 
 InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cluster. The specification is in
-`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/m1-latent-parity.md`.
+`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/m2-prototype-parity.md`.
 
 ## Rule 0: the gate
 
@@ -35,7 +35,8 @@ the journal's text; CI has none.
 ## Rules
 
 - English for code, comments, documentation, commits and pull requests; Ukrainian for issue text.
-- One issue, one branch (`m1/<id>-<slug>`), one PR into `develop`. The owner merges.
+- One issue, one branch (`m<milestone>/<id>-<slug>`, e.g. `m2/wp3.1-reference-capture`), one PR into `develop`. The
+  owner merges.
 - Names of jobs, events, read contracts and identifiers are defined only in
   `docs/ssd/infrastructure/10-contracts-and-data-models.md`. A deviation from a specification found while coding is
   fixed in that specification in the same PR and recorded in `docs/ssd/traceability-matrix.md`.

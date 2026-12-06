@@ -65,7 +65,7 @@ Upstream: every service (as event producer). Downstream: every service (as job c
 synchronous dependency other than the database.
 
 If the coordinator process is down, workers keep claiming and completing jobs that are already queued and events keep
-being appended; only the creation of new jobs waits. When it restarts it continues from its cursor.
+being appended; only the creation of new jobs waits. When it restarts it continues from its positions (the corpus cursor, or an open campaign's `event_position`).
 
 ---
 
@@ -102,6 +102,8 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `retry_job(job_id uuid)` | `coordinator` (operations API) | `dead` → `queued`, attempt counter reset; so is a `cancelled` job without an `ordering_key` or a `campaign_id`, whose key refuses a new job (IM-27) | any other job is returned unchanged |
 | `retry_document_job(job_id uuid)` | `ingestion-api` (document retry) | `retry_job` for a job of type `ingestion.process_document`; returns null for any other (IM-34) | as `retry_job` |
 | `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
+| `cancel_document_job(job_id uuid)` | `ingestion-api` (document deletion) | `cancel_job` for a job of type `ingestion.process_document`; returns null for any other (PL-35) | as `cancel_job` |
+| `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled campaign is returned unchanged |
 | `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
@@ -132,8 +134,9 @@ of section 7.1 holds regardless.
 | `GET /v1/jobs/{job_id}` | one job with its error and events |
 | `POST /v1/jobs/{job_id}:retry` | `dead` → `queued` (attempt counter reset) |
 | `POST /v1/jobs/{job_id}:cancel` | `queued`, `running` or `dead` → `cancelled` |
-| `POST /v1/corpora/{corpus_id}/campaigns` | start a reprocessing campaign (section 8) |
+| `POST /v1/corpora/{corpus_id}/campaigns` | start a reprocessing campaign (section 8); body `{kind, to_profile}`; `conflict` unless the corpus is quiet and the campaign's kind can run on it |
 | `GET /v1/corpora/{corpus_id}/campaigns/{campaign_id}` | campaign progress |
+| `POST /v1/corpora/{corpus_id}/campaigns/{campaign_id}:cancel` | cancel a campaign before its switch (section 8); `conflict` after it |
 | `POST /v1/corpora/{corpus_id}/analytics:run` | request an analytics run on the latest epoch regardless of policy |
 | `GET /v1/corpora/{corpus_id}/events?after_seq=&limit=` | read the event log |
 | `GET /v1/corpora/{corpus_id}/events:stream` | server-sent events from a cursor, for progress displays |
@@ -159,9 +162,9 @@ stateDiagram-v2
     failed --> queued: retryable and attempts left (available_at = now + back-off)
     failed --> dead: not retryable or attempts exhausted
     dead --> queued: operator retry
-    dead --> cancelled: operator cancel
-    queued --> cancelled: operator cancel or superseded by campaign
-    running --> cancelled: operator cancel (worker stops at next heartbeat)
+    dead --> cancelled: operator, campaign or document cancel
+    queued --> cancelled: operator, campaign or document cancel
+    running --> cancelled: operator, campaign or document cancel (worker stops at next heartbeat)
     cancelled --> queued: document retry (a job without an ordering key or a campaign)
     succeeded --> [*]
     cancelled --> [*]
@@ -177,7 +180,7 @@ stateDiagram-v2
 | Non-retryable errors | `retryable = false` goes straight to `dead` |
 | Dead jobs | emit `pipeline.job.dead.v1`; stay until an operator retries or cancels them |
 | Ordered jobs | a `dead` job blocks later jobs with the same `ordering_key`. This is deliberate: a serial stage must not skip a batch silently. |
-| Cancellation of ordered jobs | allowed only through a campaign that replaces the stage's output for the affected scope; the API rejects a plain cancel of an ordered job with `conflict` |
+| Cancellation of ordered jobs | the API rejects a plain cancel of an ordered job with `conflict`; a campaign's jobs are cancelled together, by cancelling the campaign before its switch (section 8) |
 | Item-level failures | a job that processes many items records failed items in its service's failure table and still succeeds, reporting `items_failed`; if the ratio exceeds the profile's limit, the job fails |
 | Long jobs | a job either commits its work in portions, heartbeating between them, and is resumable from its own committed state; or it computes outside any write transaction while a heartbeat runs beside it, then applies its whole result and completes in one transaction that first re-checks its marker under a row lock |
 
@@ -211,20 +214,33 @@ contract does not change.
 
 The scheduler loop, per corpus:
 
-1. Read events above the scheduler's cursor, in order.
+1. Read the corpus's unread events, in order, by one of the two reads below.
 2. For each event, look up the **trigger table** ([01 §8](../01-target-architecture.md#8-orchestration-strategy)) and
    call `enqueue_job` for each rule. The idempotency key makes a repeated pass harmless.
-3. Advance the cursor in the same transaction as the enqueues.
+3. Advance the read's position in the same transaction as the enqueues.
 4. Reclaim expired leases.
-5. Fire due timers (from Stage 3, whose `resolution` profiles bring the first timed job type, `entity.consolidate`;
-   IM-21).
+5. Fire due timers (from Stage 5, whose merging `resolution` profiles bring the first timed job type,
+   `entity.consolidate`; IM-21, PL-27).
 
 Steps 1 to 3 of a corpus are one transaction, under a per-corpus advisory lock that another replica skips. Commit
-order equals sequence order (section 5), so the cursor never passes an event whose jobs are not enqueued. There is
-no separate reconcile: a scheduler stopped at any point resumes from its cursor and reads the same events again,
+order equals sequence order (section 5), so a position never passes an event whose jobs are not enqueued. There is
+no separate reconcile: a scheduler stopped at any point resumes from its positions and reads the same events again,
 and evaluating an event again gives the same jobs, whose idempotency keys repeat. A pass that fails rolls back; its
 corpus is retried at the next poll, and the other corpora go on. This makes the trigger table declarative: the
 ledger converges to it even if the scheduler crashed between reading an event and enqueuing its jobs.
+
+**Two reads.** Each event is consumed by exactly one of two reads (PL-19):
+
+| Corpus state | The pass reads | Position it advances |
+|---|---|---|
+| a campaign is open (`status = running`, section 8) | the rows with `campaign_id` = that campaign and `event_seq` above the campaign's `event_position` | the campaign's `event_position`; the corpus cursor does not move |
+| no campaign is open | the rows above the corpus cursor, skipping every row that carries a campaign: that campaign's read has consumed it | the corpus cursor |
+
+An event appended during a campaign that is not the campaign's own (a seal, a document's events) therefore stays above
+the frozen cursor: it is neither lost nor evaluated early, and its jobs are created after the campaign, under the
+binding then in force. The cursor is the only source of a corpus's jobs outside document processing (there is no
+reconcile pass, and no timer fires before Stage 5), so the campaign's hold on its corpus is complete, across a
+scheduler restart too. A job source added later MUST honour it.
 
 **Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind
 ([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
@@ -232,9 +248,9 @@ structural build. The per-batch kinds `extractor`, `resolution`, `structural` an
 batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpora/{corpus_id}` refuses with
 `conflict` to bind one that was unbound, because the earlier batches would lack the stage, and to unbind one that was
 bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
-From the same point a bound `growth` profile is not changed in place either: the corpus's run was grown under it, a
-later batch's job under another fails with `profile_mismatch` and blocks its key, and the change is a `regrow`
-campaign (section 8; IM-34).
+From the same point no bound per-batch profile is changed in place either: the earlier batches were processed under
+it, and the change is a campaign (`reextract`, `reresolve`, `restructure` or `regrow`, section 8), which rebinds the
+corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20).
 A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
 that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
 Until the stages that run the coalesced job types (Stages 6 and 7), the same request refuses with
@@ -249,7 +265,10 @@ Until the stages that run the coalesced job types (Stages 6 and 7), the same req
 | join | several events, one job; the rule fires when its last input is seen. The inputs match on a key (the same `batch_seq`) or on a bound (an epoch at or beyond another) | `graph.latent.grown.v1` and `graph.structural.built.v1` with the same `batch_seq` → `graph.publish_epoch`; `analytics.run.completed.v1` and a concept `description.passports.updated.v1` at or beyond the run's epoch → `description.refresh_communities` |
 | coalesced | at most one queued job per corpus; a newer trigger raises the queued job's scope to its epoch; a trigger at or below the queued scope changes nothing | `graph.epoch.published.v1` → `analytics.detect_communities` |
 | conditional | the rule has a predicate over the corpus's configuration or state | `description.prewarm` only if a `summary` profile is bound; analytics only if the run policy is met |
-| timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence | `entity.consolidate`, `graph.consolidate_concepts` |
+| timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence. [Proposed] Timers fire from Stage 5 (PL-27) | `entity.consolidate`, `graph.consolidate_concepts` |
+
+[Proposed] A job that a rule derives from an event of a campaign carries the same campaign, up to the campaign's
+epoch (section 8, rules 3 and 4; PL-22).
 
 ### 6.2 Analytics run policy
 
@@ -262,8 +281,8 @@ are configuration; the first measured values come from the Stage 6 benchmark. [P
 ### 6.3 Concurrency limits
 
 Per job type, `pipeline.job_type_config` holds a maximum number of `running` jobs per corpus and per deployment (for
-example to match the number of GPUs). `claim_job` enforces the limits from Stage 3, the first stage that needs them;
-until then the columns exist and are not read (IM-21).
+example to match the number of GPUs). `claim_job` enforces the limits from Stage 5, with the first deployment that
+runs more extractors than GPUs; until then the columns exist and are not read (IM-21, PL-27).
 
 ---
 
@@ -272,13 +291,12 @@ until then the columns exist and are not read (IM-21).
 ### 7.1 Idempotency
 
 Every job handler MUST satisfy: *running the job twice, in full or after any partial run, leaves the same state as
-running it once.* Three techniques cover all stages.
+running it once.* Two techniques cover all stages.
 
 | Technique | Used by | How |
 |---|---|---|
 | **Keyed upsert** | `ingestion.process_document`, `entity.extract`, passports, summaries, layouts | rows are inserted on their natural key with `ON CONFLICT DO NOTHING` or `DO UPDATE`; a repeated job finds the rows |
-| **Applied marker** | `graph.grow_latent`, `graph.consolidate_concepts`, `entity.resolve`, `entity.consolidate` | the stage's whole effect and its marker commit in one transaction: the growth run's applied `batch_seq` ([04 §7.8](../services/04-graph-ssd.md#78-idempotency-and-recovery)), or a row holding the job's `idempotency_key` ([03 §7.5](../services/03-entity-ssd.md#75-idempotency-retry-recovery)); a repeated job sees the marker and only completes. The key carries the profile and the campaign, so a campaign's replay is never taken for a repeat. |
-| **Consumer offset** | `graph.build_structural` | the applied `change_seq` is stored in the same transaction as the changes it covers |
+| **Applied marker** | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.build_structural`, `entity.resolve`, `entity.consolidate` | the stage's whole effect and its marker commit in one transaction: the growth run's applied `batch_seq` ([04 §7.8](../services/04-graph-ssd.md#78-idempotency-and-recovery)), or a row holding the job's `idempotency_key` ([03 §7.5](../services/03-entity-ssd.md#75-idempotency-retry-recovery); for the structural build, `graph.structural_log`, PL-24); a repeated job sees the marker and only completes. The key carries the profile and the campaign, so a campaign's replay is never taken for a repeat. |
 
 ### 7.2 The failure the brief asks about
 
@@ -310,9 +328,9 @@ idempotency keys.
 
 | Need | Procedure |
 |---|---|
-| Resume after a crash of any process | nothing: leases expire, the scheduler resumes from its cursor |
+| Resume after a crash of any process | nothing: leases expire, the scheduler resumes from its positions (section 6) |
 | Re-run a dead job | operator retry |
-| Re-derive missing jobs | none go missing: a pass enqueues an event's jobs with its cursor (section 6) |
+| Re-derive missing jobs | none go missing: a pass enqueues an event's jobs with the position that consumed it (section 6) |
 | Replay events to a new consumer | create a cursor at 0; the consumer reads the retained log |
 | Restore the database | all schemas return to one point in time; jobs that were `running` at that point are reclaimed |
 
@@ -324,7 +342,7 @@ idempotency keys.
 | extraction | the mention rows already present for the batch's texts |
 | resolution | the resolved-batch marker and `change_seq` |
 | latent growth | the applied-batch marker |
-| structural build | the consumer offset |
+| structural build | the `graph.structural_log` row under the job's idempotency key |
 | analytics | none within a run (a run is all-or-nothing; the previous run stays current) |
 | passports, pre-warming | the rows already present for the basis |
 
@@ -332,38 +350,82 @@ idempotency keys.
 
 ## 8. Reprocessing campaigns
 
-A campaign is a set of jobs with a common `campaign_id`, created by an operator, that recomputes existing data under a
-new profile. Changing a corpus's active profile only affects new work; the campaign brings old data up to it.
+A campaign is a set of jobs with a common `campaign_id`, created by an `operator`, that recomputes existing data under a
+new profile of one kind (`to_profile`, replacing `from_profile`). After its first sealed batch a corpus changes a
+per-batch profile only by a campaign (section 6); the campaign brings the old data up to the new profile and binds it.
 
 | What changed | Campaign | Scope of recomputation | Model cost | Result |
 |---|---|---|---|---|
 | A document's content | none: registering the new content is the normal flow | the document's chunks | embedding and extraction of changed texts | [01 §9.3](../01-target-architecture.md#93-alternative-flow-incremental-update-of-a-changed-document) |
 | `chunking` profile | `rebuild_corpus` | everything | embedding and extraction of every new text | a new `corpus_id`, built beside the old one: the campaign creates the corpus with the new profiles and enqueues `ingestion.copy_documents`, which registers the current version of every document of the old corpus from its stored source file; the operator switches the corpus alias (`PUT /v1/aliases/{alias}`) once the new corpus has an epoch and a run |
 | `embedding` profile | `rebuild_corpus` | vectors, the latent layer, communities, descriptions | embedding of every chunk | as above; mentions are reused by `text_hash` if the chunking profile is unchanged |
-| `extractor` profile | `reextract` | mentions, entities, the structural and name layers | extraction of every distinct text | in place: `entity.extract` jobs per batch under the new profile, then `reresolve` |
-| `resolution` profile | `reresolve` | entities, forms, link changes, the structural and name layers | none | in place: the resolver re-resolves stored mentions in `batch_seq` order, keeping entity identity by canonical key ([03 §7.4](../services/03-entity-ssd.md#74-consolidation-entityconsolidate)), and emits link changes; `graph.build_structural` applies them; one closing epoch with `cause = reresolve` publishes them (also for `reextract`) |
-| `structural` profile | `restructure` | entity statuses, `CO_MENTIONED` | none | in place, set-based: one `graph.build_structural` job with `cause = threshold_sweep` under the new profile ([04 §7.3](../services/04-graph-ssd.md#73-structural-build)); one epoch with the same cause |
-| `growth` profile | `regrow` | the latent layer, then communities and descriptions | none (stored vectors) | a shadow `growth_run`, created by the first replay job: one `graph.grow_latent` job per sealed batch, with the campaign in its idempotency and ordering keys, replays the batches in order into rows of the new run; the job of the last batch switches the active run and emits `graph.latent.grown.v1` with `cause = rebuild`; one epoch with that cause ([04 §7.7](../services/04-graph-ssd.md#77-regrowing)) |
+| `extractor` profile | `reextract` (Stage 5) | mentions, entities, the structural and name layers | extraction of every distinct text | in place: `entity.extract` jobs per batch under the new profile, then `reresolve` |
+| `resolution` profile | `reresolve` | entities, forms, link changes, the structural and name layers | none | in place: one `entity.resolve` job of scope `corpus` and cause `reresolve` replays every resolved batch in `batch_seq` order into temporary copies of `forms` and `links`, keeping entity identity by canonical key, and at its commit applies the net change to the live tables and the feed ([03 §7.4](../services/03-entity-ssd.md#74-consolidation-entityconsolidate)); `graph.build_structural` applies the changes; one closing epoch with `cause = reresolve` publishes them (also for `reextract`) |
+| `structural` profile | `restructure` | entity statuses, `CO_MENTIONED` | none | in place, set-based: one `graph.build_structural` job with `cause = threshold_sweep` under the new profile, on the stage's normal ordering key with the key's highest sequence ([04 §7.3](../services/04-graph-ssd.md#73-structural-build)); one epoch with the same cause |
+| `growth` profile | `regrow` | the latent layer, then communities and descriptions | none (stored vectors) | a shadow `growth_run`, created by the first replay job, which first removes a run that a cancelled `regrow` left `building`: one `graph.grow_latent` job per batch that the active run has applied, on the ordering key `graph.grow_latent\|<corpus_id>\|<campaign_id>`, replays the batches in order into rows of the new run, without an event or a pending change; the job of the last batch (`switch = true`) switches the active run, writes `created` pending changes for the new run's concepts and emits `graph.latent.grown.v1` with `cause = rebuild`; one epoch with that cause ([04 §7.7](../services/04-graph-ssd.md#77-regrowing)) |
 | `analytics` profile | `reanalyse` | communities, lineage, layouts, staleness | none | a new run on the latest epoch |
 | `passport` profile | `repassport` | passports | none | in place |
 | `summary` profile (prompt or model route) | none by default | summaries | LLM, lazily | summaries of another profile than the bound one are read as `stale` (no job runs); regeneration happens on demand and by pre-warming |
 
-Rules:
+Rules (PL-19 to PL-22):
 
 1. A campaign never deletes the data it replaces before the replacement is complete.
-2. Campaign jobs use the same job types as normal work; `campaign_id` is part of their idempotency key. Jobs that the
-   scheduler derives from a campaign job's events carry the same `campaign_id`. Events of campaign jobs take no part
-   in the batch join for epochs; a campaign's changes are published by the epoch that closes it (above).
-3. A campaign on an ordered stage pauses normal jobs of that stage for the corpus (they stay `queued`) and resumes them
-   when the campaign's own jobs of that stage are done (`succeeded` or `cancelled`); for `regrow` that is the switch.
-   For `regrow` this pauses latent growth only; its replay jobs have their own ordering key, and
-   readers keep the active run until the switch.
-4. `rebuild_corpus` needs storage for both corpora at once. This is the price of not migrating chunk identity in place.
+2. **A campaign runs on a quiet corpus and holds its scheduling.** Creation is one coordinator transaction under the
+   corpus's scheduler lock and its event lock (`lock_events`). It first schedules the corpus's unread events
+   (section 6), then refuses with `conflict` unless the corpus has no unfinished job (`queued`, `running` or `dead`)
+   outside document processing and no open campaign; the campaign's kind is bound and its stage has applied a batch
+   (before the first sealed batch `PUT` changes the binding, and the campaign would have no job to switch on); and
+   the corpus binds a `growth` profile, since every campaign ends with an epoch, a job of that kind, whose row names
+   a growth run. It inserts the campaign with `status = running` and its jobs, which carry `campaign_id` and
+   `to_profile`. A partial unique index allows one open campaign per corpus. While it is open, the scheduler reads
+   only the campaign's events and the corpus cursor is frozen (section 6): no normal job is created beside a
+   campaign, and none is paused, superseded or re-profiled. `paused_job_types` (section 9) is therefore not used.
+   A campaign delays every stage of its corpus, not only its own; a per-stage pause arrives if a long campaign must
+   not delay the other branch.
+3. **Jobs.** Campaign jobs use the same job types as normal work; `campaign_id` is part of their idempotency key.
+   The jobs of each kind are those of the table above: a `regrow` has one replay job per applied batch on its own
+   ordering key and switches on the last; a `reresolve` is one job of scope `corpus`, its own switch, whose ordering
+   key carries the campaign (`entity.resolve|<corpus_id>|<campaign_id>`), since a batch scope would wait for a
+   predecessor that the key never has (claim rule 3); a `restructure` is one job on the normal key. A replay job
+   emits no event and writes no pending change, also when it is run again: only a switch job does. What follows an
+   event without a batch has scope `corpus`: the build after a `reresolve`, and an epoch of any cause but `batch`,
+   which takes its key's highest sequence and a null `through_batch_seq` that its handler resolves from the markers
+   (PL-21).
+4. **Events.** Only a completed job stamps its campaign on its events. Every job that the scheduler derives from a
+   campaign event carries the same `campaign_id`, except those derived from the campaign's epoch event, which are
+   normal work. The first event of a campaign is its switch event (`graph.latent.grown.v1` with cause `rebuild`,
+   `graph.structural.built.v1` with cause `threshold_sweep`, `entity.batch.resolved.v1` with cause `reresolve`).
+   When the campaign's read meets it, it binds `to_profile` to the corpus before it evaluates the event, so the
+   rules find `to_profile` bound. The switch event leads through the trigger table to one epoch of its cause, a job
+   of the campaign (for `reresolve` through the closing build); events of campaign jobs take no part in the batch
+   join for epochs, and the campaign's completion event starts no epoch (PL-22). The epoch's event is the campaign's
+   last.
+5. **The point of no return is the switch job's commit** (PL-20). Before it, an operator may cancel the campaign:
+   `pipeline.cancel_campaign` (section 3.1) waits for the scheduler lock, locks the campaign's jobs, then refuses if
+   the campaign has an event, and otherwise cancels its unfinished jobs and sets the campaign `cancelled`, binding
+   nothing. The lock and the check are separate statements, so that the check sees what the lock waited for. A
+   switch job that is running at that moment cannot commit: it completes in the transaction of its writes, and
+   `complete_job` refuses a job that is no longer `running`, which rolls the switch back. The event of a dead job
+   (`pipeline.job.dead.v1`) belongs to no campaign, so a campaign whose replay died can still be cancelled. After the
+   switch a campaign can only complete; its remaining jobs can be retried. A campaign's jobs are created while the
+   corpus still binds `from_profile`: their worker checks the job's profile against the registry and its own
+   stage's state (the run being built), never against the corpus's binding. Between the switch job's commit and the
+   rebinding nothing else is scheduled and a cancel is refused, so no state mixes the two profiles. The run that a
+   cancelled `regrow` was building is removed by the first job of the next `regrow`; no other kind leaves anything
+   behind.
+6. A campaign is `completed` when all its jobs are `succeeded` and its events are read: the read that meets its epoch
+   event sets `status = completed` and appends `pipeline.campaign.completed.v1` (with `jobs_dead = 0`) in the same
+   transaction. A `dead` job keeps it open until the job is retried or, before the switch, the campaign is cancelled.
+   When the campaign is `completed` or `cancelled`, the corpus cursor moves again, and a batch sealed during the
+   campaign gets its jobs under the binding then in force: `to_profile` after completion, `from_profile` after a
+   cancel.
+7. `rebuild_corpus` needs storage for both corpora at once. This is the price of not migrating chunk identity in place.
    Documents registered or changed on the old corpus after `ingestion.copy_documents` has started may not be carried over; the
    operator stops registration on the old corpus for the campaign. [Open] Whether the campaign should enforce that.
-5. A campaign is complete when every job with its `campaign_id` is `succeeded` or `cancelled` and the scheduler's
-   cursor is past every event those jobs emitted, so no derived job is still to be created. A `dead` job keeps it
-   open. `pipeline.campaign.completed.v1` reports the outcome.
+
+Stages 3 and 4 build `reresolve`, `restructure` and `regrow`. Re-keying or merging entities in a `reresolve`
+(a resolution profile that does not key as `exact` does), `reextract` and `rebuild_corpus` arrive with Stage 5;
+`reanalyse` and `repassport` with the stages that bind those kinds.
 
 `regrow` reproduces the prototype's only mode of operation, a deterministic replay (lac:
 `v3_combined_graph/engine.py`, `replay`), as an explicit maintenance operation.
@@ -382,7 +444,7 @@ Rules:
 | `pipeline.job_type_config` | `job_type` | `max_attempts`, back-off base and cap, lease length, the two concurrency limits of section 6.3 (enforced from the first job type that needs them) |
 | `pipeline.events` | (`corpus_id`, `event_seq`); unique `event_id` | the envelope of [10 §6.1](10-contracts-and-data-models.md#61-envelope); internal columns, not in `events_v1`: `job_id` and `campaign_id` of the producing job (null for an event no job emitted); an index on (`corpus_id`, `event_type`, `subject`); the joins of section 6.1 read, by its corpus and type, the newest event outside campaigns whose payload holds given fields (`batch_seq` and `cause`, or `scope`) |
 | `pipeline.consumer_cursors` | (`consumer`, `corpus_id`) | `event_seq`, `updated_at` |
-| `pipeline.campaigns` | `campaign_id` | `corpus_id`, `kind`, `from_profile`, `to_profile`, `status`, `created_by`, counters, `paused_job_types` (the normal job types `claim_job` holds back while the campaign runs: rule 3 of section 8) |
+| `pipeline.campaigns` | `campaign_id`; a partial unique index on `corpus_id` where `status = running` | `corpus_id`, `kind`, `from_profile`, `to_profile`, `status` (`running`, `completed`, `cancelled`), `event_position` (the campaign's read, section 6; starts at 0), `created_by`, counters; `paused_job_types` stays unused: a campaign holds its corpus's scheduling instead of pausing job types (rule 2 of section 8) |
 | `pipeline.timers` | (`corpus_id`, `job_type`) | `schedule`, `last_fired_at` |
 | `pipeline.audit` | `audit_id` | operator, action, target, time, `correlation_id` |
 | `pipeline.idempotency_keys` | `key` | `fingerprint` (SHA-256 of the request), `response`, `created_at`: the `Idempotency-Key` records of the operations API ([10 §9](10-contracts-and-data-models.md#9-http-api-conventions)) |
@@ -415,7 +477,7 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 | Level | What is tested |
 |---|---|
 | Unit | claimability predicate; back-off schedule; trigger rule evaluation, including both kinds of join and coalesce; a coalesced trigger at or below the key's newest job enqueues nothing |
-| Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later |
+| Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later; a batch sealed during a campaign, before or after its switch, gets its jobs only after the campaign ends, and the campaign ends with exactly one epoch; a cancel that commits while the switch job runs rolls that job back, and a cancel after the switch job's commit is refused |
 | Contract | every job and event produced in tests validates against the schema files |
 | Failure injection | stop a worker abruptly after its data commit and before completion: the stage's output is unchanged after the retry and exactly one completion event exists; stop the scheduler between reading an event and enqueuing: the next pass creates the job |
 | End-to-end | a three-batch corpus runs to an epoch (from Stage 2) and to an epoch and a run (from Stage 6) with every job `succeeded`; stopping each process abruptly once during the run still ends in the same final counts |
@@ -424,7 +486,8 @@ Acceptance criteria:
 
 1. With the scheduler stopped, queued jobs are still processed; with it restarted, no trigger is lost.
 2. For an ordered job type, the completion events of one corpus are in `sequence` order.
-3. A dead ordered job stops later jobs of its key and nothing else.
+3. A dead ordered job stops later jobs of its key and nothing else; during a campaign a dead job of the campaign
+   holds the corpus's scheduling (section 8, rules 2 and 6).
 4. The progress contract shows, for any chunk, which stages its batch has completed.
 5. A `reresolve` campaign on the reference corpus ends with the same structural counts as before it.
 
@@ -439,4 +502,4 @@ Acceptance criteria:
 | Q-3 | **Per-document events.** At very large submissions the per-corpus append lock is taken once per document. Measure in Stage 1; if it contends, aggregate. | Measured in Stage 1 ([report](../../reports/stage1-ingestion.md)): about 900 events a second on one corpus against about 4 documents a second from a worker; per-document events stay |
 | Q-4 | **Skipping a poisoned batch in an ordered stage.** Not offered initially. If operations need it, it must be a stage-specific operation that leaves an explicit gap marker. | Deferred |
 | R-1 | Risk: the coordinator becomes a place for domain logic. Mitigation: it may only read `ingestion_api.batches_v1` and its own schema; trigger predicates use event payloads. | — |
-| R-2 | Risk: a campaign on an ordered stage blocks ingestion for its duration. Mitigation: `regrow` builds in a shadow run: readers keep the active run, and latent growth of new batches waits until the switch; `reresolve` blocks the entity branch for its duration. Both should be scheduled. | — |
+| R-2 | Risk: a campaign holds its corpus's scheduling for its duration (section 8, rule 2): documents are still processed and batches sealed, but no stage runs on them until the campaign ends. Mitigation: readers keep what they read until the switch (`regrow` builds in a shadow run, `reresolve` in temporary copies); campaigns are scheduled by an operator; a per-stage pause arrives if a long campaign must not delay the other branch. | — |

@@ -36,7 +36,8 @@
   },
   "allOf": [
     { "if": { "properties": { "job_type": { "const": "ingestion.process_document" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/ingestion.process_document" } } } },
-    { "if": { "properties": { "job_type": { "enum": ["entity.extract", "entity.resolve"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/batch" } } } },
+    { "if": { "properties": { "job_type": { "const": "entity.extract" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/batch" } } } },
+    { "if": { "properties": { "job_type": { "const": "entity.resolve" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/entity.resolve" } } } },
     { "if": { "properties": { "job_type": { "const": "ingestion.copy_documents" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/ingestion.copy_documents" } } } },
     { "if": { "properties": { "job_type": { "const": "graph.grow_latent" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/graph.grow_latent" } } } },
     { "if": { "properties": { "job_type": { "enum": ["entity.consolidate", "graph.consolidate_concepts"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/corpus" } } } },
@@ -93,13 +94,25 @@
           "batch_seq": { "$ref": "common.schema.json#/$defs/sequence" }
         }
       },
+      "entity.resolve": {
+        "description": "A batch, or, for the one job of a reresolve campaign (scope corpus), the cause reresolve and no batch.",
+        "oneOf": [
+          { "$ref": "#/$defs/inputs/batch" },
+          {
+            "type": "object",
+            "required": ["cause"],
+            "additionalProperties": false,
+            "properties": { "cause": { "const": "reresolve" } }
+          }
+        ]
+      },
       "ingestion.copy_documents": {
         "type": "object",
         "required": ["from_corpus_id"],
         "properties": { "from_corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" } }
       },
       "graph.grow_latent": {
-        "description": "A regrow replay job carries its campaign in the job's campaign_id; the job of its last batch has switch = true.",
+        "description": "A regrow replay job carries its campaign in the job's campaign_id and emits no event and no pending change; the job of its last batch has switch = true.",
         "type": "object",
         "required": ["batch_id", "batch_seq"],
         "properties": {
@@ -124,7 +137,7 @@
         "properties": {
           "batch_seq": { "oneOf": [{ "$ref": "common.schema.json#/$defs/sequence" }, { "type": "null" }] },
           "through_change_seq": { "$ref": "common.schema.json#/$defs/sequence" },
-          "cause": { "enum": ["batch", "consolidation", "threshold_sweep"] }
+          "cause": { "enum": ["batch", "consolidation", "threshold_sweep", "reresolve"] }
         }
       },
       "epoch": {
