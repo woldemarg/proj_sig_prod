@@ -430,7 +430,7 @@ tolerance of section 10.
 | Integration | repeated and concurrent extraction of one batch leaves one mention row per text; resolver crash rolls back the batch; `change_seq` is gapless; the importer of the prototype's cache format, on generated texts; a cache of another configuration is refused |
 | Contract | events, job results and the three read contracts |
 | Equivalence | incremental projection (steps 3 and 4 over a sequence of batches) equals the projection of the registry's projectable forms onto the current chunks (section 7.3), on the reference corpus (locally, with its texts) and on a generated corpus with planted forms, including a form whose only mention retires and returns (in CI) |
-| Model | a changed runtime or precision reproduces the canonical forms of a fixed sample within the agreed tolerance; the tolerance is set when the first optimised runtime is introduced |
+| Model | a changed runtime or precision reproduces the canonical forms of a fixed sample within the agreed tolerance; the tolerance is set when the first optimised runtime is introduced. Stage 3 ran the service's extraction under the `parity` profile on the whole reference corpus: the cache's forms and labels, unchanged ([report](../../reports/stage3-fresh-extraction.md)) |
 | End-to-end | a batch flows from sealed to resolved and the graph applies its changes |
 
 Acceptance criteria:
