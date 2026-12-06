@@ -10,6 +10,7 @@ from ig_common.profiles import register
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions, resolve
+from ig_graph import structural
 from ig_ingestion import journal
 from ingestiontest import add, bind_parity, seal, supersede
 from pgtest import connect, role_url, rows
@@ -30,17 +31,24 @@ def holding(predict: extract.Predict) -> extract.Models:
     return {extract.key(CONFIGS["stub"]): predict}
 
 
-def bound(url: str, extractor: str = "stub", corpus: str = "c", resolution: dict[str, Any] | None = None) -> str:
+def bound(
+    url: str,
+    extractor: str = "stub",
+    corpus: str = "c",
+    resolution: dict[str, Any] | None = None,
+    structural: dict[str, Any] | None = None,
+) -> str:
     """The entity service's profile set registered, its `extractor` profile and the `exact` resolution, or a profile
-    of the `resolution` configuration, bound to `corpus`, registered if new, before its first seal; the extractor's
-    id."""
+    of the `resolution` configuration, bound to `corpus`, registered if new, before its first seal, with a profile
+    of the `structural` configuration if one is given; the extractor's id."""
     with connect(url) as admin:
         admin.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, 't') ON CONFLICT DO NOTHING", (corpus,)
         )
     with connect(url, "entity") as conn:
         ids = dict(zip((p["name"] for p in mentions.PROFILES), register(conn, "ig_entity"), strict=True))
-    bind(url, corpus, "other", extractor=ids[extractor], resolution=resolution or ids["exact"])
+    kinds = {"structural": structural} if structural else {}
+    bind(url, corpus, "other", extractor=ids[extractor], resolution=resolution or ids["exact"], **kinds)
     return ids[extractor]
 
 
@@ -77,16 +85,21 @@ def sealed(url: str, corpus: str = "c") -> None:
         scheduler.schedule(conn, corpus)
 
 
-def settle(url: str, models: extract.Models = STUB, corpora: tuple[str, ...] = ("c",)) -> int:
-    """A scheduler pass and one job at a time, extraction or resolution, until nothing is claimable; the jobs run."""
+def settle(url: str, models: extract.Models = STUB, corpora: tuple[str, ...] = ("c",), build: bool = True) -> int:
+    """A scheduler pass and one job at a time, extraction, resolution or, if `build`, the structural build, until
+    nothing is claimable; the jobs run."""
     handlers = {extract.JOB: extract.handler(models, 16), resolve.JOB: resolve.resolve}
+    builds = {structural.JOB: structural.build} if build else {}
     count = 0
-    with Worker(role_url(url, "entity"), "entity", handlers, validate=validate) as worker:
+    with (
+        Worker(role_url(url, "entity"), "entity", handlers, validate=validate) as worker,
+        Worker(role_url(url, "graph"), "graph", builds, validate=validate) as builder,
+    ):
         while True:
             with connect(url, "coordinator") as conn:
                 for corpus in corpora:
                     scheduler.schedule(conn, corpus)
-            if not worker.run_once():
+            if not (worker.run_once() or builds and builder.run_once()):
                 return count
             count += 1
 

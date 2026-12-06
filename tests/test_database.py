@@ -250,5 +250,11 @@ def test_the_tables_that_grow_with_a_corpus_are_partitioned_by_it_with_one_defau
             " JOIN pg_inherits i ON i.inhparent = t.partrelid JOIN pg_class c ON c.oid = i.inhrelid GROUP BY 1, 2, 3"
         ).fetchall()
     )
-    tables = ["entity.links", "graph.chunk_concepts", "ingestion.chunk_vectors", "ingestion.chunks"]
+    tables = [
+        "entity.links",
+        "graph.chunk_concepts",
+        "graph.chunk_entities",
+        "ingestion.chunk_vectors",
+        "ingestion.chunks",
+    ]
     assert partitioned == [(table, "l", "corpus_id", ["DEFAULT"]) for table in tables]

@@ -1,9 +1,10 @@
 """The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile set (09 §3.1),
-serves `/health`, `/ready` and `/metrics` on the main thread and runs the `graph-latent` worker on a daemon thread.
-When the server stops, the job being run goes back to the queue (11 §9); a batch stopped part-way rolls back.
+serves `/health`, `/ready` and `/metrics` on the main thread and runs two workers on daemon threads, `graph-latent`
+and `graph-structural` (04 §9), so that a structural build never waits behind a growth. When the server stops, the
+jobs being run go back to the queue (11 §9); a batch stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `graph`. `/metrics` gives the statistics that `growth_log` holds of each corpus's
-latest batch (04 §4). ponytail: one worker thread, one job at a time; the epoch lag is the coordinator's corpus metric.
+latest batch (04 §4). ponytail: one job at a time a role; the epoch lag is the coordinator's corpus metric.
 """
 
 import logging
@@ -16,11 +17,11 @@ from ig_common.profiles import register
 from ig_common.worker import Handler, Worker, serving
 from psycopg_pool import ConnectionPool
 
-from ig_graph import epochs, latent
+from ig_graph import epochs, latent, structural
 
 log = logging.getLogger("ig_graph")
-SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond
-HANDLERS: dict[str, Handler] = {latent.JOB: latent.grow, epochs.JOB: epochs.publish}
+SCHEMA_VERSION = 21  # the last migration this release reads; `/ready` needs the database at it or beyond
+HANDLERS: dict[str, Handler] = {latent.JOB: latent.grow, epochs.JOB: epochs.publish}  # `graph-latent`
 LATEST = """
 SELECT DISTINCT ON (r.corpus_id) r.corpus_id, l.statistics
 FROM graph.growth_log l JOIN graph.growth_runs r USING (growth_run)
@@ -60,20 +61,22 @@ def create(url: str) -> FastAPI:
 
 
 def main() -> None:
-    """The profile set registered, the worker started, then the server; a database out of reach at the start ends the
-    process, so that it is restarted rather than serve without a worker. On SIGTERM the server returns and the job
-    being run goes back to the queue (11 §9)."""
+    """The profile set registered, the workers started, then the server; a database out of reach at the start ends
+    the process, so that it is restarted rather than serve without its workers. On SIGTERM the server returns and the
+    jobs being run go back to the queue (11 §9)."""
     config = settings.load(Settings)
     logs.configure("graph")
     try:
-        worker = Worker(config.database_url, "graph", HANDLERS)
-        register(worker.conn, "ig_graph")
+        latent_worker = Worker(config.database_url, "graph", HANDLERS)
+        structural_worker = Worker(config.database_url, "graph", {structural.JOB: structural.build})
+        register(latent_worker.conn, "ig_graph")
     except Exception:
         log.exception("the worker stopped")
         sys.exit(1)
-    worker.start(config.graph_poll_seconds)
+    latent_worker.start(config.graph_poll_seconds)
+    structural_worker.start(config.graph_poll_seconds)
     app = create(config.database_url)
-    with serving(worker):
+    with serving(latent_worker, structural_worker):
         uvicorn.run(app, host=config.graph_http_host, port=config.graph_http_port, log_config=None)
 
 
