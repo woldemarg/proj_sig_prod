@@ -74,20 +74,26 @@ def write(path: Path, head: dict[str, Any], key: str, items: list[Any]) -> None:
     path.write_text(json.dumps(head)[:-1] + f', "{key}": [\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
 
 
-def capture() -> int:
-    journal = Path(os.environ["IG_REFERENCE_JOURNAL"])
+def journal() -> tuple[list[str], dict[str, Any], dict[str, list[Any]], list[str]]:
+    """The journal's chunk texts, the mention cache's header, its rows by key and each chunk's key, checksums
+    verified and no chunk without a row."""
+    folder = Path(os.environ["IG_REFERENCE_JOURNAL"])
     for name, expected in (JOURNAL_SHA256 | {"mentions.jsonl": CACHE_SHA256}).items():
-        if hashlib.sha256((journal / name).read_bytes()).hexdigest() != expected:
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() != expected:
             sys.exit(f"{name}: SHA-256 differs from the recorded journal")
-    with (journal / "chunks.jsonl").open(encoding="utf-8") as lines:
+    with (folder / "chunks.jsonl").open(encoding="utf-8") as lines:
         texts = [json.loads(line)["text"] for line in lines]
-    cache_lines = (journal / "mentions.jsonl").read_text(encoding="utf-8").splitlines()
+    cache_lines = (folder / "mentions.jsonl").read_text(encoding="utf-8").splitlines()
     header, *rows = (json.loads(line) for line in cache_lines if line.strip())
     cache = {row["id"]: row["mentions"] for row in rows}
     keys = [hashlib.sha1(text.encode("utf-8")).hexdigest()[:16] for text in texts]  # the prototype's cache key
     if missing := sum(key not in cache for key in keys):
         sys.exit(f"{missing} chunks have no row in the mention cache")
+    return texts, header, cache, keys
 
+
+def capture() -> int:
+    texts, header, cache, keys = journal()
     graph_code, mention_code, query_code = (
         prototype(f"v4_entity_bridges.{name}") for name in ("graph", "mentions", "query")
     )
@@ -165,7 +171,7 @@ def capture() -> int:
     write(
         FIXTURE / "mentions.json",
         {
-            "cache": {"sha256": CACHE_SHA256, "header": header, "rows": len(rows), "stale_rows": stale},
+            "cache": {"sha256": CACHE_SHA256, "header": header, "rows": len(cache), "stale_rows": stale},
             "forms": len(ordinal),
         },
         "chunks",
