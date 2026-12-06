@@ -3,8 +3,8 @@ one model its settings name and runs a sentence through it, then serves `/health
 thread and runs the extractor worker on a daemon thread. The resolver arrives with its job (plan WP3.5). When the
 server stops, the job being run goes back to the queue (11 §9). `IG_DATABASE_URL` connects as role `entity`.
 
-The worker holds the model of an extractor profile of the set whose `models.default` its `IG_ENTITY_MODEL` names:
-`stub` by default, a real model where the `model` extra and the model's files are installed (03 §7.2).
+The worker holds the model of the extractor profile of the set that `IG_ENTITY_MODEL` names, by the profile's name or
+its model's: `stub` by default, a real model where the `model` extra and the model's files are installed (03 §7.2).
 """
 
 import logging
@@ -30,17 +30,19 @@ class Settings(settings.Settings):
     entity_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
     entity_http_port: settings.Port = 8083
     entity_poll_seconds: settings.Seconds = 1.0
-    entity_model: str = "stub"  # the `models.default` name of an extractor profile of the set
+    entity_model: str = "stub"  # an extractor profile of the set, by its name or its `models.default` name
     entity_device: str = "cpu"  # or `cuda`: deployment configuration, never part of a profile (03 §3.1)
     entity_batch_size: Annotated[int, pydantic.Field(gt=0)] = 16  # texts a portion
 
 
 def held(config: Settings) -> extract.Models:
     """The model `entity_model` names, at the revisions the profile set pins, once a sentence ran through it."""
-    extractors = [p["config"] for p in profile_set("ig_entity") if p["kind"] == "extractor"]
-    found = [c for c in extractors if c["models"]["default"]["name"] == config.entity_model]
+    extractors = [p for p in profile_set("ig_entity") if p["kind"] == "extractor"]
+    found = [
+        p["config"] for p in extractors if config.entity_model in (p["name"], p["config"]["models"]["default"]["name"])
+    ]
     if not found:
-        raise ValueError(f"no extractor profile of this release uses the model {config.entity_model}")
+        raise ValueError(f"no extractor profile of this release is or uses {config.entity_model}")
     profile = found[0]
     predict = extract.load(profile, config.entity_device, config.entity_batch_size)
     predict([CHECK], profile["labels"], profile["threshold"])

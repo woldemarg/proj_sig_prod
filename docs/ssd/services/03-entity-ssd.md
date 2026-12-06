@@ -394,10 +394,12 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 
 [Proposed, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
 `stub` model; the real model is the package's `model` extra, and a model run on the GPU is a host process that reads
-the model files from a local cache, offline. Its configuration is `IG_ENTITY_MODEL` (the `models.default` name of an
-extractor profile of the set, `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16)
+the model files from a local cache, offline. Its configuration is `IG_ENTITY_MODEL` (an extractor profile of the set,
+by its name or its model's name; `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16)
 and `IG_ENTITY_POLL_SECONDS`; precision and runtime are the library's defaults, and the cache is the model hub
-library's own. `/ready` follows the start-up, which runs one sentence through the model before the worker starts.
+library's own. The extractor library reads a bi-encoder's label encoder at the cache's `main`, without a revision: the
+start-up checks that `main` is the pinned revision. `/ready` follows the start-up, which runs one sentence through the
+model before the worker starts.
 
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). On CPU the same code runs more slowly; the throughput is to be

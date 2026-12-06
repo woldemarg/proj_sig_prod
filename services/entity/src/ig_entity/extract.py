@@ -93,10 +93,10 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
     if library is None or library["version"] not in versions:
         raise RuntimeError(f"the profile pins {library}; the model extra installs {versions or 'none'}")
     os.environ["HF_HUB_OFFLINE"] = "1"  # never a download (03 §7.2)
-    if encoder := model.get("labels_encoder"):
+    if encoder := model.get("labels_encoder"):  # the library reads it at the cache's `main`, never at a revision
         cached = importlib.import_module("huggingface_hub").snapshot_download(encoder["name"], local_files_only=True)
         if Path(cached).name != encoder["revision"]:
-            raise RuntimeError(f"the cached label encoder {encoder['name']} is not the pinned revision")
+            raise RuntimeError(f"the cache's `main` of the label encoder {encoder['name']} is not the pinned revision")
     gliner = importlib.import_module(library["name"]).GLiNER.from_pretrained(
         model["name"], revision=model["revision"], local_files_only=True, map_location=device
     )

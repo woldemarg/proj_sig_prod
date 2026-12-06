@@ -11,6 +11,7 @@ import ig_entity.__main__ as entity
 import pytest
 from fastapi.testclient import TestClient
 from ig_common import settings
+from ig_entity import mentions
 from pgtest import needs_database, role_url, rows
 
 UNREACHABLE = "postgresql://entity:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port: refused, or a timeout
@@ -39,9 +40,23 @@ def test_the_process_ends_when_its_model_does_not_answer_a_sentence(
     assert stopped.value.code == 1 and "no such device" in caplog.text  # before it connects or serves
 
 
-def test_the_process_holds_only_a_model_that_a_profile_of_its_set_names() -> None:
+def test_the_process_holds_the_model_of_the_extractor_profile_named_by_itself_or_by_its_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    [parity] = [p["config"] for p in mentions.PROFILES if p["name"] == "parity"]
+    loaded: list[Any] = []
+
+    def load(config: dict[str, Any], device: str, batch_size: int) -> Any:
+        loaded.append((config, device, batch_size))
+        return lambda texts, labels, threshold: [[] for _ in texts]
+
+    monkeypatch.setattr(entity.extract, "load", load)
+    for name in ("parity", parity["models"]["default"]["name"]):
+        config = settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_MODEL": name})
+        assert list(entity.held(config)) == [entity.extract.key(parity)]
+    assert loaded == [(parity, "cpu", 16)] * 2
     config = settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_MODEL": "other"})
-    with pytest.raises(ValueError, match="uses the model other"):
+    with pytest.raises(ValueError, match="is or uses other"):
         entity.held(config)
 
 
