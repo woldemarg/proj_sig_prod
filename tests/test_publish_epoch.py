@@ -7,21 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
-from contracts import validate
-from ig_common.worker import Task, Worker
-from ig_coordinator import scheduler
-from ig_graph import epochs, latent
-from pgtest import connect, needs_database, role_url
-from pipelinetest import enqueue, job, logged_events, until
-from test_grow_latent import ROWS, around, rows, sealed, write
-from test_worker import Crash, cancel, reclaim
+from graphtest import EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, write
+from ig_common.worker import Task
+from ig_graph import epochs
+from pgtest import connect, needs_database, rows
+from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim, until
 
 pytestmark = needs_database
 EIGHT = [*ROWS, *(around(centre, seed) for centre, seed in ((0, 11), (1, 12), (2, 13), (0, 14)))]
-EPOCHS = """
-SELECT epoch, cause, through_batch_seq, growth_run, structural_profile, counts, thresholds FROM graph_api.epochs_v1
-ORDER BY epoch
-"""
 FILED = "SELECT epoch, node_ref, change FROM graph_api.epoch_changes_v1 ORDER BY 1, 2"
 WAITING = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'"
 PENDING = "SELECT batch_seq, node_ref, change FROM graph.pending_changes ORDER BY 1, 2"
@@ -30,26 +23,13 @@ SELECT (SELECT count(*) FROM graph.concepts), (SELECT count(*) FROM graph.chunk_
        (SELECT count(*) FROM graph.concept_related),
        (SELECT threshold FROM graph.growth_log ORDER BY batch_seq DESC LIMIT 1)
 """
-REQUEUE = "UPDATE pipeline.jobs SET status = 'queued', available_at = now(), result = NULL WHERE job_type = %s"
 Batch = tuple[dict[str, int], dict[str, float | None], list[tuple[str, str]]]
-
-
-def run(url: str, job_type: str) -> bool:
-    """One job of this type, if one is claimable, by a graph worker that validates its jobs and events."""
-    handler = {latent.JOB: latent.grow, epochs.JOB: epochs.publish}[job_type]
-    with Worker(role_url(url, "graph"), "graph", {job_type: handler}, validate=validate) as worker:
-        return worker.run_once()
-
-
-def schedule(url: str) -> None:
-    with connect(url, "coordinator") as conn:
-        scheduler.schedule(conn, "c")
 
 
 def grown(url: str, seq: int) -> Batch:
     """Batch `seq` of `EIGHT` sealed and grown: the run's counters and threshold then, and the batch's changes."""
     write(url, (f"d{seq}", EIGHT[seq - 1]))
-    assert (sealed(url), run(url, latent.JOB)) == (seq, True)
+    assert (sealed(url), run(url)) == (seq, True)
     [(concepts, memberships, related, threshold)] = rows(url, NOW)
     counts = {"concepts": concepts, "memberships": memberships, "related_to_edges": related}
     return counts, {"assign_threshold": threshold}, [(n, c) for s, n, c in rows(url, PENDING) if s == seq]
@@ -57,11 +37,6 @@ def grown(url: str, seq: int) -> Batch:
 
 def published(url: str) -> list[tuple[str, dict[str, Any]]]:
     return [(e["subject"], e["payload"]) for e in logged_events(url) if e["event_type"] == epochs.PUBLISHED]
-
-
-def jobs(url: str) -> list[tuple[str, int, str | None]]:
-    query = "SELECT status, attempt, error->>'code' FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
-    return rows(url, query, epochs.JOB)
 
 
 def publication(seq: int, growth: str) -> dict[str, Any]:
@@ -87,7 +62,7 @@ def test_each_batch_the_latent_layer_grows_is_published_as_the_next_epoch_with_i
     assert rows(url, FILED) == filed
     assert rows(url, PENDING) == []
     assert published(url) == payloads
-    assert jobs(url) == [("succeeded", 1, None)] * 8
+    assert jobs(url, epochs.JOB) == [("succeeded", 1, None)] * 8
 
 
 def test_a_batch_grown_before_the_epoch_of_the_batch_before_it_is_published_stays_out_of_that_epoch(
@@ -171,7 +146,7 @@ def test_a_publication_delivered_again_returns_its_epoch_and_files_no_change_tha
     assert rows(url, PENDING) == [(1, "concept:1", "members_changed")]
     assert published(url) == events
     query = "SELECT result FROM pipeline.jobs WHERE job_type = %s"
-    assert (rows(url, query, epochs.JOB), jobs(url)) == ([(events[0][1],)], [("succeeded", 2, None)])
+    assert (rows(url, query, epochs.JOB), jobs(url, epochs.JOB)) == ([(events[0][1],)], [("succeeded", 2, None)])
 
 
 def test_a_crash_before_the_completion_leaves_no_epoch_and_the_retry_publishes_it(
@@ -180,13 +155,9 @@ def test_a_crash_before_the_completion_leaves_no_epoch_and_the_retry_publishes_i
     counts, thresholds, changes = grown(url, 1)
     schedule(url)
 
-    def crashed(self: Task, events: Any) -> None:
-        raise Crash
-
-    with monkeypatch.context() as patched:
-        patched.setattr(Task, "finish", crashed)
-        with pytest.raises(Crash):
-            run(url, epochs.JOB)
+    once(monkeypatch, Task, "finish")  # the publication stops before its completion's transaction opens
+    with pytest.raises(Crash):
+        run(url, epochs.JOB)
     assert (rows(url, EPOCHS), rows(url, FILED), published(url)) == ([], [], [])
     assert len(rows(url, PENDING)) == len(changes)
     with connect(url) as admin:
@@ -234,5 +205,5 @@ def test_a_publication_the_corpus_cannot_take_fails_for_good_and_publishes_nothi
             enqueue(conn, job(1, key=None, kind="corpus", scope_id="c") | other)
     pending = rows(url, PENDING)
     assert run(url, epochs.JOB)
-    assert jobs(url)[-1] == ("dead", 1, code)
+    assert jobs(url, epochs.JOB)[-1] == ("dead", 1, code)
     assert (rows(url, EPOCHS), rows(url, PENDING), published(url)) == ([], pending, [])

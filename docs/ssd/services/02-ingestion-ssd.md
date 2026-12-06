@@ -111,7 +111,7 @@ settings. They go into the first `adaptive_parent_child` profile and are tuned i
 | `expected_model` | the `provider/model` label the route must report |
 | `dimensions` | vector dimension |
 | `normalise` | unit length (always true) |
-| `query_prefix`, `passage_prefix` | the text the model expects before a question and before a passage; the gateway applies them, and the start-up check compares them with the route ([08 §8](08-llm-gateway-ssd.md#8-integration-requirements)) |
+| `query_prefix`, `passage_prefix` | the text the model expects before a question and before a passage, empty when left out; the gateway applies them, and the start-up check compares them with the route ([08 §8](08-llm-gateway-ssd.md#8-integration-requirements)) |
 | `centring` | `none`, or `running_mean` for the journal import only |
 | `storage` | full or half precision |
 
@@ -143,7 +143,7 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 
 | Table | Key | Main columns |
 |---|---|---|
-| `documents` | `document_id`; unique (`corpus_id`, `external_id`) | `title`, `source_uri`, `media_type`, `metadata` (jsonb), `current_version`, `state`, `duplicate_of`, `submission_id`, `registered_at` |
+| `documents` | `document_id`; unique (`corpus_id`, `external_id`) | `title`, `source_uri`, `media_type`, `metadata` (jsonb), `current_version`, `duplicate_of`, `submission_id`, `registered_at` |
 | `document_versions` | (`document_id`, `document_version`) | `content_hash`, `byte_size`, `state`, `stage`, `error` (jsonb), `chunking_profile`, `embedding_profile`, `registered_seq`, `ready_at`, `sealed_batch_seq`, `retired_batch_seq` |
 | `sections` | `section_id`; unique (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) | `heading_path` (text[]), `text`, `token_count`, `char_start`, `char_end` |
 | `chunks` | (`corpus_id`, `chunk_id`); unique (`corpus_id`, `document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
@@ -152,6 +152,8 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
 | `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at` |
 | `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
+
+A document's state is its current version's: no column of `documents` copies it, and its readers join the current version (IM-36).
 
 A chunk is current once sealed and until retired (`batch_seq IS NOT NULL AND retired_batch_seq IS NULL`): a chunk
 never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23). A
@@ -199,7 +201,7 @@ writes, `reader` for reads.
 | `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
 | `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
 | `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
-| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_job`, same job and key) |
+| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
@@ -230,7 +232,8 @@ whose current version has no dead or cancelled job to retry; idempotency key reu
   `media_type` field, or else the file part's content type, without its parameters. A field with a NUL character, or
   an empty title, is `invalid_request`; so is a submission whose label holds one or whose `declared_documents` is
   above 2,147,483,647. A body longer than `IG_INGESTION_MAX_UPLOAD_BYTES` and 64 KiB for the other fields, or one
-  without a length, is `payload_too_large` before it is read.
+  without a length, is `payload_too_large` before it is read. An empty file is `invalid_request` (IM-35); a file of
+  white space only is a document without text, `ready` with no chunks (section 7.2).
 - An upload is written to the blob store as `<content_hash>` in the transaction that registers its version, through
   a temporary file and a rename. A registration that fails after the write leaves an unreferenced file under its
   content hash, which a later upload of that content overwrites. Until an object store is needed the blob store is a
@@ -385,6 +388,10 @@ The sealing transaction:
 4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
 5. publishes `ingestion.batch.sealed.v1`, whose `documents` counts the versions the batch adds (IM-23).
 
+A version without chunks (a file of white space only, section 6.1) is added like any other and counted in
+`documents`. A batch may therefore add and retire no chunk; the latent growth applies it as it applies a batch of
+retirements only (IM-35).
+
 `seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
 latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range
 of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
@@ -395,9 +402,9 @@ submission or an operator seals the rest.
 
 ### 7.4 Deletion
 
-`DELETE` sets the document `deleted`; its current chunks are retired by the next seal. A version not yet `ready` is
-set `deleted` too, and its job is cancelled (a running worker stops at its next heartbeat). Text and vectors remain
-until retention removes them.
+`DELETE` sets the document's current version `deleted`, so the document reads as `deleted` (section 5); its current
+chunks are retired by the next seal. A version not yet `ready` is set `deleted` too, and its job is cancelled (a
+running worker stops at its next heartbeat). Text and vectors remain until retention removes them.
 
 ### 7.5 How the states of the brief are distinguished
 
@@ -457,7 +464,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 | External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
 | Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
-| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway |
+| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route, once, after which the check holds; while no such profile is bound, the gateway answers `GET /v1/routes` (IM-35) |
 
 Common variables and conventions: [11 §4](../infrastructure/11-deployment-operations-ssd.md#4-configuration).
 

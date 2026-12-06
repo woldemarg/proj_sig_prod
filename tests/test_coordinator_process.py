@@ -9,10 +9,11 @@ import subprocess
 import sys
 
 import httpx
+import pytest
 from ig_common import settings
 from ig_coordinator.__main__ import Settings
-from pgtest import connect, needs_database, role_url
-from pipelinetest import PROFILE, seal, until
+from pgtest import needs_database, role_url
+from pipelinetest import PROFILE, bind, seal, until
 
 OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
 
@@ -29,6 +30,19 @@ def test_the_process_listens_on_loopback_unless_its_container_says_otherwise() -
     assert config.coordinator_http_host == "127.0.0.1"  # plan decision 12: no open port before the proxy
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("IG_COORDINATOR_POLL_SECONDS", "0"),  # it would spin the loop
+        ("IG_COORDINATOR_POLL_SECONDS", "inf"),  # a wait too long for `Event.wait`
+        ("IG_COORDINATOR_HTTP_PORT", "65536"),
+    ],
+)
+def test_the_process_refuses_a_value_outside_its_bounds(name: str, value: str) -> None:
+    with pytest.raises(settings.SettingsError, match=f"{name} is invalid"):
+        settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused", name: value})
+
+
 def ready(port: int) -> bool:
     try:
         return httpx.get(f"http://127.0.0.1:{port}/ready", timeout=2).status_code == 200
@@ -38,10 +52,7 @@ def ready(port: int) -> bool:
 
 @needs_database
 def test_the_process_serves_the_api_and_schedules_the_event_log(url: str) -> None:
-    with connect(url, "coordinator") as conn:
-        conn.execute(
-            "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', 'growth', %s)", (PROFILE,)
-        )
+    bind(url, growth=PROFILE)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]

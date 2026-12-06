@@ -294,7 +294,7 @@ proven on the latter and scale on the former; neither replaces the other.
 | Procedure | Outline |
 |---|---|
 | Deploy or upgrade | apply the migrations, one forward-only sequence (section 5.1); start the new version of producers before consumers when a contract gains a field, consumers before producers when a field is dropped after its deprecation period; workers drain: they finish or release their job on shutdown and the lease covers a crash |
-| Roll back | images roll back; migrations do not. A migration must keep the previous version working (expand, then contract in a later release). |
+| Roll back | images roll back; migrations do not. A migration must keep the previous version working (expand, then contract in a later release). The rule holds from the first deployed release: before it no previous version runs, and a migration may contract at once (IM-44). |
 | Restore | point-in-time recovery of the cluster; restart workers; the scheduler resumes from the restored cursor, which the restored jobs match. Files written to the blob store after the recovery point are orphans and are harmless. |
 | A dead job | inspect the error; fix the cause; retry through the operations API. For an ordered stage, later batches of that corpus wait behind it. |
 | Reprocessing | campaigns only ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); each is rehearsed in staging on a copy of the reference corpus |
@@ -309,7 +309,7 @@ proven on the latter and scale on the former; neither replaces the other.
 |---|---|
 | Configuration | every process refuses an invalid configuration at start-up, with a message naming the variable |
 | Database grants | an automated test acts as each service role and verifies that it cannot read a table outside `*_api` schemas or write outside its own |
-| Migration | every migration runs on an empty database and on the previous release's populated database; the previous release's tests still pass against the migrated schema |
+| Migration | every migration runs on an empty database and on the previous release's populated database; the previous release's tests still pass against the migrated schema (from the first deployed release, IM-44) |
 | Resilience | stopping each process abruptly, once, during a three-batch run still ends with the same final counts ([09 §11](09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria)) |
 | Restore | a restore to a moment in the middle of a run completes the run after restart |
 | Observability | one trace links an upload to its epoch; no log line of a full run contains fixture text |

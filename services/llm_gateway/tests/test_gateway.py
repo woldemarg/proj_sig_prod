@@ -162,6 +162,11 @@ def test_the_token_usage_of_each_request_is_in_its_response_and_in_the_metrics()
     assert 'ig_gateway_requests_total{route="_unknown",caller="ingestion",outcome="not_found"} 1' in metrics
     assert 'ig_gateway_requests_total{route="emb",caller="ingestion",outcome="ok"} 2' in metrics
     assert 'ig_gateway_in_flight{route="emb"} 0' in metrics
+    seconds = {line.rsplit(" ", 1)[0] for line in metrics if line.startswith("ig_gateway_request_seconds_total")}
+    assert seconds == {  # latency by outcome too (08 §4)
+        'ig_gateway_request_seconds_total{route="_unknown",caller="ingestion",outcome="not_found"}',
+        'ig_gateway_request_seconds_total{route="emb",caller="ingestion",outcome="ok"}',
+    }
 
 
 def fails(status: int, **headers: str) -> Callable[[httpx.Request], httpx.Response]:

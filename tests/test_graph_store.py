@@ -1,49 +1,21 @@
 """The graph schema's latent tables and read contracts, and the concept store that loads a growth run into the engine
 and writes back what a batch changed (04 §5, §11)."""
 
-import dataclasses
-import json
-from importlib.resources import files
-
 import numpy as np
 import pytest
+from graphtest import arrays, batches
 from ig_graph import engine, store
 from pgtest import connect, needs_database
 from psycopg import errors
 
 pytestmark = needs_database
 
-[PARITY] = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))
-CONFIG = engine.EngineConfig(**{f.name: PARITY["config"][f.name] for f in dataclasses.fields(engine.EngineConfig)})
-# a threshold no row reaches, so rows are orphans; an existing concept absorbs their atoms; every step is clamped
-EDGES = dataclasses.replace(
-    CONFIG, min_assign_threshold=0.99, max_assign_threshold=0.99, soft_merge_low=0.9, max_centroid_step=1e-3
-)
 RUN = (
     "INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state)"
     " VALUES (%s, 'growth:g@000000000000', 'embedding:e@000000000000', %s) RETURNING growth_run"
 )
 WRITTEN = "SELECT run_ordinal, xmin::text FROM graph.concepts WHERE growth_run = %s"
 CREATED = "SELECT created_batch_seq FROM graph.concepts WHERE growth_run = %s ORDER BY run_ordinal"
-
-
-def arrays(concepts: engine.ConceptStore) -> list[tuple[str, tuple[int, ...], bytes]]:
-    """Each array of a store as dtype, shape and bytes: equal means bit-exact."""
-    return [(a.dtype.str, a.shape, a.tobytes()) for a in vars(concepts).values()]
-
-
-def batches(dim: int = 32) -> list[tuple[np.ndarray, engine.EngineConfig]]:
-    """Unit rows around four random centres: three at the cold start, then batches that touch some concepts only;
-    last, under `EDGES`, orphans that an existing concept absorbs and a lone orphan."""
-    rng = np.random.default_rng(0)
-    centres = rng.normal(size=(4, dim))
-
-    def rows(*around: int) -> np.ndarray:
-        x = np.vstack([centres[c] + rng.normal(0, 0.3, (6, dim)) for c in around])
-        return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
-
-    grown = [(rows(0, 1, 2), CONFIG), (rows(0), CONFIG), (rows(3, 1), CONFIG), (rows(2), CONFIG)]
-    return [*grown, (rows(1), EDGES), (rows(0)[:1], EDGES)]
 
 
 def test_a_grown_run_reloads_bit_exact_in_the_engines_row_order_and_a_batch_writes_only_what_it_changed(

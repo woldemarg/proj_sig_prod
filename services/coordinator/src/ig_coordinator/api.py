@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from ig_coordinator.rules import SEALED
 from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
 
-SCHEMA_VERSION = 8  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
+SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 # Batch-scoped ordered stages: which of them a corpus binds is fixed by its first sealed batch (09 §6)
@@ -212,17 +212,6 @@ def _audit(conn: Conn, request: Request, who: str, action: str, target: str) -> 
     conn.execute(query, (who, action, target, request.state.correlation_id))
 
 
-def _resolve(conn: Conn, name: str) -> str:
-    query = (
-        "SELECT corpus_id FROM pipeline.corpora WHERE corpus_id = %s"
-        " UNION ALL SELECT corpus_id FROM pipeline.corpus_aliases WHERE alias = %s"
-    )
-    row = conn.execute(query, (name, name)).fetchone()
-    if row is None:
-        raise http.ApiError("not_found", f"no corpus or alias {name}")
-    return str(row["corpus_id"])
-
-
 def _corpora(conn: Conn, corpus_id: str | None = None) -> list[Corpus]:
     return [Corpus(**row) for row in conn.execute(CORPORA, {"corpus_id": corpus_id})]
 
@@ -239,13 +228,13 @@ def _job(conn: Conn, job_id: uuid.UUID, lock: bool = False) -> dict[str, Any]:
 def register_profile(
     who: Admin, body: ProfileRequest, conn: Connection, request: Request, key: IdempotencyKey = None
 ) -> Profile:
-    def run() -> dict[str, Any]:
+    def run() -> Profile:
         query = "SELECT pipeline.register_profile(%s, %s, %s) AS profile_id"
         [row] = conn.execute(query, (body.kind, body.name, Jsonb(body.config))).fetchall()
         _audit(conn, request, who, "register_profile", row["profile_id"])
-        return row
+        return Profile(**row)
 
-    return Profile(**http.idempotent(conn, IDEMPOTENCY, who, key, {"register_profile": body.model_dump()}, run))
+    return http.idempotent(conn, IDEMPOTENCY, who, key, {"register_profile": body.model_dump()}, Profile, run)
 
 
 @router.get("/corpora", tags=["registry"], responses=http.errors(401, 403))
@@ -255,7 +244,7 @@ def list_corpora(who: Operator, conn: Connection) -> CorpusList:
 
 @router.get("/corpora/{corpus_id}", tags=["registry"], responses=http.errors(400, 401, 403, 404))
 def get_corpus(who: Operator, corpus_id: CorpusId, conn: Connection) -> Corpus:
-    return _corpora(conn, _resolve(conn, corpus_id))[0]
+    return _corpora(conn, http.corpus(conn, corpus_id))[0]
 
 
 @router.put("/corpora/{corpus_id}", tags=["registry"], responses=http.errors(400, 401, 403, 409))
@@ -263,7 +252,7 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
     kinds, profiles = list(body.profiles), list(body.profiles.values())
     with conn.transaction():
         # The append lock of publish_event: no batch of this corpus is sealed until this commits (09 §5).
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext('pipeline.events'), hashtext(%s))", (corpus_id,))
+        conn.execute("SELECT pipeline.lock_events(%s)", (corpus_id,))
         if conn.execute("SELECT FROM pipeline.corpus_aliases WHERE alias = %s", (corpus_id,)).fetchone() is not None:
             raise http.ApiError("conflict", f"{corpus_id} is a corpus alias")
         known = conn.execute("SELECT profile_id, kind FROM pipeline.profiles WHERE profile_id = ANY(%s)", (profiles,))
@@ -279,10 +268,15 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
             message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
             raise http.ApiError("conflict", message, {"kinds": rebuilt})
-        changed = sorted(PER_BATCH & (bound.keys() ^ set(kinds)))
+        growth = bound.get("growth")
+        regrown = {"growth"} if growth is not None and body.profiles.get("growth", growth) != growth else set()
+        changed = sorted(PER_BATCH & (bound.keys() ^ set(kinds)) | regrown)
         query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
         if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
-            message = "the corpus has a sealed batch: its per-batch kinds change only with a rebuild (09 §6)"
+            message = (
+                "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
+                " and its growth profile changes only with a regrow campaign (09 §8)"
+            )
             raise http.ApiError("conflict", message, {"kinds": changed})
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
@@ -304,7 +298,7 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
 
 @router.get("/corpora/{corpus_id}/progress", tags=["registry"], responses=http.errors(400, 401, 403, 404))
 def progress(who: Operator, corpus_id: CorpusId, conn: Connection) -> Progress:
-    corpus_id = _resolve(conn, corpus_id)
+    corpus_id = http.corpus(conn, corpus_id)
     query = "SELECT * FROM pipeline_api.batch_progress_v1 WHERE corpus_id = %s ORDER BY batch_seq, job_type, job_id"
     batches: dict[int, list[ProgressJob]] = {}
     for row in conn.execute(query, (corpus_id,)):
@@ -319,7 +313,7 @@ def list_events(
     who: Operator, corpus_id: CorpusId, conn: Connection, after_seq: Annotated[int, Query(ge=0)] = 0, limit: Limit = 100
 ) -> EventList:
     query = "SELECT * FROM pipeline_api.events_v1 WHERE corpus_id = %s AND event_seq > %s ORDER BY event_seq LIMIT %s"
-    items = [Event(**row) for row in conn.execute(query, (_resolve(conn, corpus_id), after_seq, limit))]
+    items = [Event(**row) for row in conn.execute(query, (http.corpus(conn, corpus_id), after_seq, limit))]
     return EventList(items=items, next_after_seq=items[-1].event_seq if len(items) == limit else None)
 
 
@@ -355,34 +349,30 @@ def get_job(who: Operator, job_id: uuid.UUID, conn: Connection) -> JobDetail:
 
 @router.post("/jobs/{job_id}:retry", tags=["jobs"], responses=http.errors(400, 401, 403, 404, 409))
 def retry_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Request, key: IdempotencyKey = None) -> Job:
-    def run() -> dict[str, Any]:
+    def run() -> Job:
         if (status := _job(conn, job_id, lock=True)["status"]) != "dead":
             raise http.ApiError("conflict", f"the job is {status}; only a dead job is retried")
         [row] = conn.execute("SELECT pipeline.retry_job(%s) AS job", (job_id,)).fetchall()
         _audit(conn, request, who, "retry_job", str(job_id))
-        return Job(**row["job"]).model_dump(mode="json")
+        return Job(**row["job"])
 
-    return Job(**http.idempotent(conn, IDEMPOTENCY, who, key, {"retry_job": str(job_id)}, run))
+    return http.idempotent(conn, IDEMPOTENCY, who, key, {"retry_job": str(job_id)}, Job, run)
 
 
 @router.post("/jobs/{job_id}:cancel", tags=["jobs"], responses=http.errors(400, 401, 403, 404, 409))
 def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Request, key: IdempotencyKey = None) -> Job:
-    def run() -> dict[str, Any]:
+    def run() -> Job:
         job = _job(conn, job_id, lock=True)
         if job["ordering_key"] is not None:
             raise http.ApiError("conflict", "an ordered job is replaced only by a campaign (09 §4)")
         if job["status"] not in ("queued", "running", "dead"):
             raise http.ApiError("conflict", f"the job is {job['status']}")
         # A running job's worker finds it no longer leased at its next heartbeat and stops (09 §4).
-        cancel = sql.SQL(
-            "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL"
-            " WHERE job_id = %s RETURNING {}"
-        ).format(JOB)
-        [row] = conn.execute(cancel, (job_id,)).fetchall()
+        [row] = conn.execute("SELECT pipeline.cancel_job(%s) AS job", (job_id,)).fetchall()
         _audit(conn, request, who, "cancel_job", str(job_id))
-        return Job(**row).model_dump(mode="json")
+        return Job(**row["job"])
 
-    return Job(**http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, run))
+    return http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, Job, run)
 
 
 def _metrics(pool: ConnectionPool[Conn]) -> str:

@@ -132,7 +132,7 @@ graph service's default profile set: a file shipped with the service and registe
 | Determinism | With a fixed profile, the same batches in the same order yield the same latent layer on the same platform (the prototype's property: `random_seed`, fixed row order). The result also depends on the build of the BLAS behind scipy and on its thread count: the image pins one thread and the Haswell kernels, under which every run measured gives the same result (Windows and Linux on one workstation, with all its cores or four); the prototype's own environment, with other builds of the same versions, differs from the first batch on ([Stage 0 parity spike](../../reports/stage0-parity-spike.md)). Parity is checked against a fresh prototype run on the same environment. |
 | Performance | No target is set here. The proposal's gates for this area are quoted in the [roadmap](../12-implementation-roadmap.md): more than 95% of evidence completeness kept up to a million chunks and beyond, and p95 graph expansion under 10 ms. To measure: job duration per batch against the number of concepts and chunks; memory of the centroid state. |
 | Security | No external network access. Reads `ingestion_api` and `entity_api` only. |
-| Observability | Metrics per batch, from the prototype's own statistics (`run_batch` `stats`): rows, threshold, orphans, extracted, kept, lone-orphan assignments, largest centroid step, clamped centroids. Plus: link changes applied, status changes, co-mention edges, epoch lag behind the newest sealed batch. The values are also stored in `growth_log`. |
+| Observability | Metrics per batch, from the prototype's own statistics (`run_batch` `stats`): rows, threshold, orphans, extracted, kept, lone-orphan assignments, largest centroid step, clamped centroids; the threshold and the step are rounded to four places, and the step (`max_step`) is the one a centroid was asked to take, before the trust region pulls it back to `max_centroid_step`, so it can exceed that limit while every applied step stays within it. Plus: link changes applied, status changes, co-mention edges, epoch lag behind the newest sealed batch. The values are also stored in `growth_log`. `/metrics` serves every number of each corpus's latest batch in its active run, as `growth_log` holds them with the batch's counters, as the gauge `ig_graph_batch_<name>` labelled `corpus_id`; the epoch lag is the coordinator's `pipeline_lag_batches` ([09 §10](../infrastructure/09-orchestration-messaging-ssd.md#10-deployment-and-configuration)). |
 | Maintainability | The growth step is a pure function of (state, batch, profile) with the persistence around it; the prototype's functions are ported one to one and tested against recorded inputs and outputs. |
 
 ---
@@ -177,8 +177,8 @@ Notes:
   attachments, co-mention edges. Connected components, isolated nodes and degree distributions are corpus-wide work
   and belong to the analytics health report ([05 §7.4](05-analytics-ssd.md#74-health-reports)). The latent layer's
   counters are `concepts`, `memberships` (no prototype key) and `related_to_edges`; `growth_log` records them after
-  each batch. `thresholds` holds `assign_threshold`, the assignment threshold the batch applied (null at a cold
-  start and for a batch of retirements only). Until the counters are kept incrementally, `memberships` is counted
+  each batch. `thresholds` holds `assign_threshold`, the assignment threshold the batch applied, rounded to four
+  places (null at a cold start and for a batch of retirements only). Until the counters are kept incrementally, `memberships` is counted
   in each batch's transaction.
 - `specificity` is not stored. `graph_api.entity_nodes_v1` computes it from the degree and `current_chunks`.
 - A concept's vector index (for the `ann` mode) is an index on `concepts.centroid` restricted to the active run.
@@ -274,7 +274,11 @@ Properties that the port must keep:
   records them when it seals, the growth log records each batch's size, and a regrow replays the recorded batches.
 - **Seed.** The dictionary learner is seeded by `random_seed`.
 - **Activation.** The stored `activation` is the cosine at assignment time, or the absolute dictionary coefficient for
-  minted memberships; it is never rewritten. `weight` is the derived value of step 9.
+  minted memberships; it is never rewritten. `weight` is the derived value of step 9. The two kinds are in
+  different units: a coefficient is computed on rows scaled by `dictionary_input_scale` (10 in the parity
+  profile) and runs above 1 (median 3.6, at most 10.2, in the reference corpus's first batch), while a cosine
+  is at most 1. A chunk's memberships are all of one kind, and step 9 normalises them per chunk, so a
+  consumer that ranks or thresholds memberships across chunks or batches reads `weight`, not `activation`.
 
 Working state. [Proposed] Until Stage 5 the worker keeps no cache: it loads the run's centroids and counts from the
 tables for every job, so every batch proves the round trip. From Stage 5 the worker holds the centroid matrix and member counts of the active run in memory between jobs and
@@ -439,10 +443,10 @@ Sequence: the two graph branches and the epoch in
 | Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
 | Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
 | Replicas | one or more; the ordering key allows one active job per corpus | the same |
-| Configuration | `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
+| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
 | Secrets | database credential (role `graph`) | the same |
 | External dependencies | PostgreSQL with the vector extension | PostgreSQL |
-| Health | `/ready` when the database is reachable | the same |
+| Health | `/ready` when the database is reachable and at the release's last migration or beyond; a database out of reach when the worker starts ends the process, which its restart policy starts again | the same |
 
 Everything that changes the graph's content is in the `growth` and `structural` profiles, not in deployment
 configuration, with one exception: the batch boundaries. `ingestion` sets them by its seal thresholds and records
