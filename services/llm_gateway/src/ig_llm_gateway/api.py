@@ -253,9 +253,7 @@ class Gateway:
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(BEARER)],
     ) -> Caller:
         token = self.tokens.get(caller)
-        sent = (
-            credentials.credentials.encode("latin-1") if credentials else b""
-        )  # the bytes as sent (no token is blank)
+        sent = credentials.credentials.encode("latin-1") if credentials else b""  # as sent; no token is blank
         if token is None or not hmac.compare_digest(sent, token):
             raise ApiError("unauthenticated", "the request needs the service token of its X-Caller")
         return caller

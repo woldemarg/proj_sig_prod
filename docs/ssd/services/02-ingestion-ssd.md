@@ -201,7 +201,7 @@ writes, `reader` for reads.
 | `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
 | `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
 | `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
-| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_job`, same job and key) |
+| `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
@@ -388,6 +388,10 @@ The sealing transaction:
 4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
 5. publishes `ingestion.batch.sealed.v1`, whose `documents` counts the versions the batch adds (IM-23).
 
+A version without chunks (a file of white space only, section 6.1) is added like any other and counted in
+`documents`. A batch may therefore add and retire no chunk; the latent growth applies it as it applies a batch of
+retirements only (IM-35).
+
 `seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
 latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range
 of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
@@ -398,9 +402,9 @@ submission or an operator seals the rest.
 
 ### 7.4 Deletion
 
-`DELETE` sets the document `deleted`; its current chunks are retired by the next seal. A version not yet `ready` is
-set `deleted` too, and its job is cancelled (a running worker stops at its next heartbeat). Text and vectors remain
-until retention removes them.
+`DELETE` sets the document's current version `deleted`, so the document reads as `deleted` (section 5); its current
+chunks are retired by the next seal. A version not yet `ready` is set `deleted` too, and its job is cancelled (a
+running worker stops at its next heartbeat). Text and vectors remain until retention removes them.
 
 ### 7.5 How the states of the brief are distinguished
 

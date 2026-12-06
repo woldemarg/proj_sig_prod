@@ -4,6 +4,7 @@ Workers act as `graph` and write the table `graph.probe`. Every job they claim a
 the contract validator, as outside production.
 """
 
+import signal
 import threading
 import time
 import uuid
@@ -17,7 +18,7 @@ from contracts import validate
 from ig_common import worker as library
 from ig_common.worker import Event, JobFailed, Task, Worker
 from ig_coordinator.rules import GROWN
-from pgtest import connect, needs_database, role_url
+from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import CORRELATION, GROW, PROFILE, Crash, cancel, enqueue, job, logged_events, reclaim, until
 
 pytestmark = needs_database
@@ -119,19 +120,72 @@ def test_a_worker_released_at_shutdown_hands_its_job_back_unspent_and_its_comple
     with connect(url, "coordinator") as coordinator:
         enqueue(coordinator, job(1))
     with worker(url, handler) as only:
-        assert not only.release()  # nothing runs yet
         running = threading.Thread(target=only.run_once)
         running.start()
         assert started.wait(10)
         assert only.release()  # 11 §9, from the process's main thread
         released.set()
         running.join(10)
-        assert not only.release()
+        assert not only.release()  # nothing runs any more
+        assert not only.run_once()  # and a released worker claims nothing, though its job is queued again
     with connect(url) as admin:
         state = admin.execute("SELECT status, attempt, lease_owner FROM pipeline.jobs").fetchall()
     assert state == [("queued", 0, None)]
     assert logged_events(url) == []
     assert worker_log(caplog) == ["lease lost; the job's uncommitted work is dropped"]
+
+
+def test_a_release_during_a_claim_sends_back_the_job_that_claim_takes(url: str) -> None:
+    claiming, go, released = threading.Event(), threading.Event(), threading.Event()
+    with connect(url, "coordinator") as coordinator:
+        enqueue(coordinator, job(1))
+    with worker(url, lambda task: released.wait(10)) as only:
+        real = only.conn
+
+        class Held:  # the claim reaches the database once the test lets it
+            def execute(self, query: str, params: Any = None) -> Any:
+                if "claim_job" in query:
+                    claiming.set()
+                    assert go.wait(10)
+                return real.execute(query, params)
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(real, name)
+
+        only.conn = Held()  # type: ignore[assignment]
+        running = threading.Thread(target=only.run_once)
+        running.start()
+        assert claiming.wait(10)
+        answers: list[bool] = []
+        releasing = threading.Thread(target=lambda: answers.append(only.release()))
+        releasing.start()
+        releasing.join(0.5)  # a release that does not wait for the claim answers now, with nothing to send back
+        go.set()
+        releasing.join(10)
+        released.set()
+        running.join(10)
+    assert answers == [True]  # 11 §9: the job the claim took goes back
+    assert rows(url, "SELECT status, attempt, lease_owner FROM pipeline.jobs") == [("queued", 0, None)]
+
+
+@pytest.mark.parametrize("ending", ["SIGTERM", "KeyboardInterrupt"])
+def test_serving_releases_the_job_however_the_server_ends(url: str, ending: str) -> None:
+    def default_action(signum: int, frame: object) -> None:  # in place of SIGTERM's, which would end the test run
+        raise AssertionError("SIGTERM reached the process's default action, before the release")
+
+    calls: list[str] = []
+    previous = signal.signal(signal.SIGTERM, default_action)
+    try:
+        with worker(url, lambda task: None) as only:
+            only.release = lambda: calls.append("release") or False  # type: ignore[method-assign]
+            with pytest.raises(SystemExit if ending == "SIGTERM" else KeyboardInterrupt), only.serving():
+                if ending == "SIGTERM":  # uvicorn raises the signal it caught again once it returns
+                    signal.raise_signal(signal.SIGTERM)
+                raise KeyboardInterrupt  # SIGINT, raised inside uvicorn.run
+        assert signal.getsignal(signal.SIGTERM) is default_action  # restored
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert calls == ["release"]
 
 
 def test_a_worker_loop_that_fails_ends_the_process(url: str, monkeypatch: pytest.MonkeyPatch) -> None:

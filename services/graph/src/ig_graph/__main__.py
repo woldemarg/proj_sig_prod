@@ -1,6 +1,6 @@
 """The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile set (09 §3.1),
-serves `/health`, `/ready` and `/metrics` on the main thread and runs the `graph-latent` worker on a daemon thread,
-which ends with the process: a batch stopped part-way rolls back.
+serves `/health`, `/ready` and `/metrics` on the main thread and runs the `graph-latent` worker on a daemon thread.
+When the server stops, the job being run goes back to the queue (11 §9); a batch stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `graph`. `/metrics` gives the statistics that `growth_log` holds of each corpus's
 latest batch (04 §4). ponytail: one worker thread, one job at a time; the epoch lag is the coordinator's corpus metric.
@@ -19,7 +19,6 @@ from ig_common import http, logs, settings
 from ig_common.worker import Handler, Worker
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import PositiveFloat
 
 from ig_graph import epochs, latent
 
@@ -36,8 +35,8 @@ WHERE r.state = 'active' AND l.batch_seq IS NOT NULL ORDER BY r.corpus_id, l.bat
 class Settings(settings.Settings):
     database_url: str
     graph_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
-    graph_http_port: int = 8082
-    graph_poll_seconds: PositiveFloat = 1.0
+    graph_http_port: settings.Port = 8082
+    graph_poll_seconds: settings.Seconds = 1.0
 
 
 def register(conn: psycopg.Connection[Any]) -> list[str]:
@@ -87,8 +86,9 @@ def main() -> None:
         log.exception("the worker stopped")
         sys.exit(1)
     worker.start(config.graph_poll_seconds)
-    uvicorn.run(create(config.database_url), host=config.graph_http_host, port=config.graph_http_port, log_config=None)
-    worker.release()
+    app = create(config.database_url)
+    with worker.serving():
+        uvicorn.run(app, host=config.graph_http_host, port=config.graph_http_port, log_config=None)
 
 
 if __name__ == "__main__":

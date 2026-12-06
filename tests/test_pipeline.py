@@ -17,7 +17,7 @@ import psycopg
 import pytest
 from contracts import validator
 from pgtest import connect, needs_database
-from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events
+from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events, sealed_event
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
@@ -25,20 +25,9 @@ pytestmark = needs_database
 
 
 def event(seq: int, event_id: str = "", **changes: Any) -> dict[str, Any]:
-    payload = {"batch_id": str(uuid.uuid4()), "batch_seq": seq, "chunks_added": 1, "chunks_retired": 0}
-    payload |= {"documents": 1, "chunking_profile": "chunking:test@000000000000"}
-    payload |= {"embedding_profile": "embedding:test@000000000000"}
-    return {
-        "event_id": event_id or str(uuid.uuid4()),
-        "event_type": "ingestion.batch.sealed.v1",
-        "occurred_at": "2026-01-01T00:00:00Z",
-        "producer": "ingestion",
-        "corpus_id": "c",
-        "subject": f"batch:{seq}",
-        "correlation_id": CORRELATION,
-        "causation_id": CORRELATION,
-        "payload": payload,
-    } | changes
+    """Batch `seq`'s sealed event under the test's correlation id, with `changes` to its envelope."""
+    ids = {"correlation_id": CORRELATION, "causation_id": CORRELATION} | ({"event_id": event_id} if event_id else {})
+    return sealed_event(seq) | ids | changes
 
 
 def claim(conn: psycopg.Connection, worker: str, lease: int | None = 60) -> dict[str, Any] | None:

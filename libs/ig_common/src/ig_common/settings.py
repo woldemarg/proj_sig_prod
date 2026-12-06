@@ -7,8 +7,12 @@ its value.
 
 import os
 from collections.abc import Mapping
+from typing import Annotated
 
 import pydantic
+
+Seconds = Annotated[float, pydantic.Field(gt=0, allow_inf_nan=False)]  # a wait: `Event.wait` refuses infinity
+Port = Annotated[int, pydantic.Field(ge=0, le=65535)]  # 0: any free port
 
 
 class SettingsError(SystemExit):

@@ -9,7 +9,6 @@ import threading
 
 import uvicorn
 from ig_common import logs, settings
-from pydantic import PositiveFloat
 
 from ig_coordinator import api, scheduler
 
@@ -17,8 +16,8 @@ from ig_coordinator import api, scheduler
 class Settings(settings.Settings):
     database_url: str
     coordinator_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0 and publishes the port on loopback
-    coordinator_http_port: int = 8080
-    coordinator_poll_seconds: PositiveFloat = 1.0
+    coordinator_http_port: settings.Port = 8080
+    coordinator_poll_seconds: settings.Seconds = 1.0
 
 
 def main() -> None:

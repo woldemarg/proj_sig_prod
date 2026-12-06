@@ -35,9 +35,17 @@ def test_the_process_listens_on_loopback_unless_its_container_says_otherwise() -
     assert config.graph_http_host == "127.0.0.1"  # plan decision 12: no open port before the proxy
 
 
-def test_the_process_refuses_a_poll_interval_that_would_spin_its_worker() -> None:
-    with pytest.raises(settings.SettingsError, match="IG_GRAPH_POLL_SECONDS is invalid"):
-        settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_GRAPH_POLL_SECONDS": "-1"})
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("IG_GRAPH_POLL_SECONDS", "-1"),  # it would spin the worker
+        ("IG_GRAPH_POLL_SECONDS", "inf"),  # a wait too long for `Event.wait`
+        ("IG_GRAPH_HTTP_PORT", "65536"),
+    ],
+)
+def test_the_process_refuses_a_value_outside_its_bounds(name: str, value: str) -> None:
+    with pytest.raises(settings.SettingsError, match=f"{name} is invalid"):
+        settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused", name: value})
 
 
 def test_the_app_is_not_ready_while_its_database_is_out_of_reach() -> None:

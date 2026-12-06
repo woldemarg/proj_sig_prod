@@ -1,6 +1,8 @@
 """The ingestion process (02 §9): the blob store is a directory of this host; the worker's job goes back to the queue
 when the server stops (11 §9)."""
 
+import contextlib
+from collections.abc import Iterator
 from pathlib import Path
 
 import ig_ingestion.__main__ as process
@@ -24,6 +26,8 @@ REQUIRED = {
         ("IG_INGESTION_SEAL_MAX_CHUNKS", "0"),
         ("IG_INGESTION_EMBED_REQUEST_TEXTS", "-2"),
         ("IG_INGESTION_EMBED_DEADLINE_SECONDS", "-1"),
+        ("IG_INGESTION_EMBED_DEADLINE_SECONDS", "inf"),  # a job that retries the gateway for ever
+        ("IG_INGESTION_HTTP_PORT", "65536"),
         ("IG_INGESTION_ALLOWED_MEDIA_TYPES", " , "),
     ],
 )
@@ -44,9 +48,10 @@ def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_serve
         def start(self, *args: object, **kwargs: object) -> None:
             calls.append("start")
 
-        def release(self) -> bool:
+        @contextlib.contextmanager
+        def serving(self) -> Iterator[None]:
+            yield
             calls.append("release")
-            return True
 
     for name, value in (REQUIRED | {"IG_BLOB_STORE_URL": tmp_path.as_uri()}).items():
         monkeypatch.setenv(name, value)
@@ -55,6 +60,21 @@ def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_serve
     monkeypatch.setattr(process.uvicorn, "run", lambda *args, **kwargs: calls.append("serve"))
     process.main()
     assert calls == ["connect", "start", "serve", "release"]
+
+
+def test_a_database_out_of_reach_at_the_start_ends_the_process(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    environ = REQUIRED | {
+        "IG_BLOB_STORE_URL": tmp_path.as_uri(),
+        "IG_DATABASE_URL": "postgresql://127.0.0.1:1/none?connect_timeout=2",
+    }
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(process.logs, "configure", lambda service: None)
+    with pytest.raises(SystemExit) as stopped:  # so that it is restarted rather than serve without a worker
+        process.main()
+    assert stopped.value.code == 1 and "the worker stopped" in caplog.messages
 
 
 def test_a_file_url_names_a_directory_and_any_other_url_stops_the_process(tmp_path: Path) -> None:

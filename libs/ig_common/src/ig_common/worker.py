@@ -17,7 +17,9 @@ import contextlib
 import dataclasses
 import logging
 import os
+import signal
 import socket
+import sys
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -155,8 +157,9 @@ class Worker:
         self.worker_id = f"{producer}@{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.conn = psycopg.connect(url, autocommit=True)
         self.beat = psycopg.connect(url, autocommit=True)
-        self.current: str | None = None  # the job last claimed; `release_job` refuses one that no longer runs
+        self.current: str | None = None  # the job being run
         self.stopping = threading.Event()
+        self.claiming = threading.Lock()  # `release` waits for a claim in flight, so it sees the job claimed
 
     def __enter__(self) -> "Worker":
         return self
@@ -203,20 +206,38 @@ class Worker:
     def release(self) -> bool:
         """At shutdown (11 §9): no further claim, and the job being run, if any, back to the queue with its attempt
         unspent; its handler's completion is then refused. True if a job went back."""
-        self.stopping.set()
-        if (job_id := self.current) is None:
+        with self.claiming:
+            self.stopping.set()
+            job_id = self.current
+        if job_id is None:
             return False
         with psycopg.connect(self.url, autocommit=True) as conn:
             [(released,)] = conn.execute("SELECT pipeline.release_job(%s, %s)", (job_id, self.worker_id)).fetchall()
         return bool(released)
 
+    @contextlib.contextmanager
+    def serving(self) -> Iterator[None]:
+        """The process's HTTP server runs inside; `release` follows however it ends. uvicorn raises the signal it
+        caught again once it returns, and SIGTERM's default action would end the process before the release: inside,
+        SIGTERM ends it as `SystemExit`."""
+        previous = signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+        try:
+            yield
+        finally:
+            self.release()
+            signal.signal(signal.SIGTERM, previous)
+
     def run_once(self) -> bool:
-        """Claim one job and run it to completion or failure; False if none was claimable."""
+        """Claim one job and run it to completion or failure; False if none was claimable or the worker was
+        released."""
         claimed = "SELECT pipeline.claim_job(%s, %s, %s)"
-        [(job,)] = self.conn.execute(claimed, (list(self.handlers), self.worker_id, self.lease_seconds)).fetchall()
-        if job is None:
-            return False
-        self.current = job["job_id"]
+        with self.claiming:
+            if self.stopping.is_set():
+                return False
+            [(job,)] = self.conn.execute(claimed, (list(self.handlers), self.worker_id, self.lease_seconds)).fetchall()
+            if job is None:
+                return False
+            self.current = job["job_id"]
         context = {"job_id": job["job_id"], "corpus_id": job["corpus_id"], "correlation_id": job["correlation_id"]}
         lease = datetime.fromisoformat(job["lease_expires_at"]) - datetime.fromisoformat(job["started_at"])
         lost, stop = threading.Event(), threading.Event()
@@ -238,6 +259,7 @@ class Worker:
         finally:
             stop.set()
             heart.join()
+            self.current = None
         return True
 
     def _fail(self, job: dict[str, Any], code: str, message: str, retryable: bool, context: dict[str, str]) -> None:

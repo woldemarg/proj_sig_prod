@@ -28,7 +28,7 @@ the journal's text; CI has none.
 | `tools/parity`, `fixtures/reference` | latent parity against the prototype's reference run; the text-free fixture. `tests/test_latent_parity.py` grows the fixture through the service path (marker `parity`: the parity workflow runs it, the gate does not); `tools/compose/m1.py` grows it through the Compose project to eight epochs |
 | `scripts` | the gate |
 | `deploy/compose` | the single-node Compose project: PostgreSQL, the migrations, the runtime roles' passwords (`deploy/postgres/credentials.sql`), the coordinator, the ingestion API (its uploads on a volume), the LLM gateway (`gateway.json`, its routes file), the embedding stub and the graph worker |
-| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator). `deploy/postgres/routines.sql` is every function's live body, written by `tests/test_database.py` when it is stale; commit it with the migration |
+| `deploy/postgres/migrations` | every service's schema as forward-only SQL in one global order; `uv run python -m ig_common.migrate` applies it (`IG_ADMIN_DATABASE_URL`: an administrator). `deploy/postgres/routines.sql` is every function's live body, written by `tests/test_database.py` when it is stale; commit it with the migration, written on the PostgreSQL image that Compose and CI pin (another server version may print a body differently) |
 | `docs/ssd` | specifications, decision records, contracts |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
 

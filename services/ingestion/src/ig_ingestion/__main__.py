@@ -1,5 +1,6 @@
 """The ingestion process (02 §9; plan decision 11): `python -m ig_ingestion` serves the ingestion API on the main thread
-and runs the worker on a daemon thread, which ends with the process: a step stopped part-way rolls back.
+and runs the worker on a daemon thread. When the server stops, the job being run goes back to the queue (11 §9); a
+step stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `ingestion`; `IG_BLOB_STORE_URL` is a `file://` URL of the blob directory;
 `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller `ingestion`. ponytail: one worker thread,
@@ -17,7 +18,7 @@ from typing import Annotated
 import uvicorn
 from ig_common import logs, settings
 from ig_common.worker import Worker
-from pydantic import Field, NonNegativeFloat, PositiveInt
+from pydantic import Field, PositiveInt
 
 from ig_ingestion import api, gateway, worker
 
@@ -33,9 +34,9 @@ class Settings(settings.Settings):
     ingestion_allowed_media_types: Annotated[str, Field(pattern=r"[^\s,]")] = "text/plain,text/markdown"
     ingestion_seal_max_chunks: PositiveInt = 400  # 02 §7.3: the size of the prototype's batches
     ingestion_embed_request_texts: PositiveInt = 32  # half the parity route's max_batch
-    ingestion_embed_deadline_seconds: NonNegativeFloat = 120.0
+    ingestion_embed_deadline_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 120.0
     ingestion_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0 and publishes the port on loopback
-    ingestion_http_port: int = 8081
+    ingestion_http_port: settings.Port = 8081
 
 
 def directory(url: str) -> Path:
@@ -69,8 +70,8 @@ def main() -> None:
         config.ingestion_seal_max_chunks,
         gateway.routes_ready(config.database_url, client),
     )
-    uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
-    loop.release()  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
+    with loop.serving():  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
+        uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
 
 
 if __name__ == "__main__":
