@@ -325,9 +325,10 @@ def create(
             gone.cancel()
             seconds = time.monotonic() - started
             key = body.model if route else UNKNOWN
-            counts["ig_gateway_requests_total", (("route", key), ("caller", caller), ("outcome", outcome))] += 1
-            counts["ig_gateway_tokens_total", (("route", key), ("caller", caller))] += used
-            counts["ig_gateway_request_seconds_total", (("route", key), ("caller", caller))] += seconds
+            labels = (("route", key), ("caller", caller), ("outcome", outcome))
+            counts["ig_gateway_requests_total", labels] += 1
+            counts["ig_gateway_tokens_total", labels[:2]] += used
+            counts["ig_gateway_request_seconds_total", labels] += seconds
             log.info(
                 "embeddings route=%s caller=%s provider=%s model=%s outcome=%s seconds=%.3f tokens=%d",
                 key,

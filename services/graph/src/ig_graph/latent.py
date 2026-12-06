@@ -71,7 +71,7 @@ ADVANCE = """
 UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
 WHERE growth_run = %(run)s AND (applied_batch_seq, state_version) = (%(applied)s, %(version)s)
 """
-# Step 10 after the touched concepts are saved, in this order, with the parameters `_compute` returns.
+# Step 10 after the touched concepts are saved, in this order, with the job's parameters and `_Grown.writes()`.
 WRITES = (
     """
 DELETE FROM graph.chunk_concepts m USING graph.concepts c
@@ -114,6 +114,33 @@ VALUES (%(key)s, %(run)s, %(seq)s, %(threshold)s, jsonb_set(%(statistics)s, '{co
 )
 
 
+@dataclasses.dataclass(frozen=True)
+class _Grown:
+    """What steps 2 to 9 leave for step 10: the run's concepts as the batch leaves them, the job's result, and the
+    columns of the rows step 10 writes."""
+
+    concepts: engine.ConceptStore
+    result: dict[str, Any]
+    retired: list[int]  # the batch's retired chunks
+    chunks: list[int]  # a membership a position, old and new: its chunk, concept, activation, multiplicity, weight
+    ordinals: list[int]
+    activations: list[float]
+    multiplicities: list[int]
+    weights: list[float]
+    sources: list[int]  # a relation a position: its two concepts and its weight
+    targets: list[int]
+    related: list[float]
+    changed: list[int]  # a touched concept a position, and its pending change
+    changes: list[str]
+    threshold: float | None
+    statistics: dict[str, Any]
+
+    def writes(self) -> dict[str, Any]:
+        """The parameters of `WRITES` beside the job's."""
+        columns = {f.name: getattr(self, f.name) for f in dataclasses.fields(self) if f.name != "concepts"}
+        return columns | {"statistics": Jsonb(self.statistics), "result": Jsonb(self.result)}
+
+
 class _Stale(Exception):
     """The run changed between the read and the write (04 §7.2): the result is discarded and computed again."""
 
@@ -143,11 +170,12 @@ def _grow(task: Task) -> None:
             return
     if params["seq"] > applied + 1:
         raise JobFailed("conflict", f"batch {params['seq']} does not follow the applied batch {applied}", False)
-    concepts, writes, result = _compute(conn, config, params | {"key": job["idempotency_key"]})
-    with task.finish([(GROWN, subject, result)]):
+    grown = _compute(conn, config, params)
+    with task.finish([(GROWN, subject, grown.result)]):
         if conn.execute(ADVANCE, params).rowcount != 1:
             raise _Stale
-        store.save(conn, run, concepts, params["seq"])
+        store.save(conn, run, grown.concepts, params["seq"])
+        writes = params | {"key": job["idempotency_key"]} | grown.writes()
         for query in WRITES:
             conn.execute(query, writes)
 
@@ -160,11 +188,8 @@ def _config(conn: psycopg.Connection[Any], profile: str) -> engine.EngineConfig:
     return engine.EngineConfig(**{f.name: config[f.name] for f in dataclasses.fields(engine.EngineConfig)})
 
 
-def _compute(
-    conn: psycopg.Connection[Any], config: engine.EngineConfig, params: dict[str, Any]
-) -> tuple[engine.ConceptStore, dict[str, Any], dict[str, Any]]:
-    """Steps 2 to 9 on a read of the batch and the run: the run's concepts as the batch leaves them, the parameters of
-    step 10's writes and the job's result."""
+def _compute(conn: psycopg.Connection[Any], config: engine.EngineConfig, params: dict[str, Any]) -> _Grown:
+    """Steps 2 to 9 on a read of the batch and the run."""
     started, seq = time.perf_counter(), params["seq"]
     batch = conn.execute(BATCH, params, binary=True).fetchall()
     added = [(chunk, vector) for op, chunk, vector in batch if op == "add"]
@@ -206,22 +231,23 @@ def _compute(
     numeric = {name: os.environ.get(name) for name in NUMERIC}
     counts = {"concepts": len(concepts.chunk_counts), "related_to_edges": len(edges)}  # and the memberships, in SQL
     statistics = stats | {"seconds": round(time.perf_counter() - started, 3), "numeric": numeric, "counts": counts}
-    writes = params | {
-        "chunks": [member[0] for member in members],
-        "ordinals": [member[1] for member in members],
-        "activations": [member[2] for member in members],
-        "multiplicities": [member[3] for member in members],
-        "weights": _weights(members, concepts.embeddings),
-        "sources": grown.edge_src.tolist(),
-        "targets": grown.edge_tgt.tolist(),
-        "related": grown.edge_weight.tolist(),
-        "changed": touched.tolist(),
-        "changes": [_change(ordinal, before, concepts.chunk_counts) for ordinal in touched.tolist()],
-        "threshold": stats["threshold"],
-        "statistics": Jsonb(statistics),
-        "result": Jsonb(result),
-    }
-    return concepts, writes, result
+    return _Grown(
+        concepts=concepts,
+        result=result,
+        retired=params["retired"],
+        chunks=[member[0] for member in members],
+        ordinals=[member[1] for member in members],
+        activations=[member[2] for member in members],
+        multiplicities=[member[3] for member in members],
+        weights=_weights(members, concepts.embeddings),
+        sources=grown.edge_src.tolist(),
+        targets=grown.edge_tgt.tolist(),
+        related=grown.edge_weight.tolist(),
+        changed=touched.tolist(),
+        changes=[_change(ordinal, before, concepts.chunk_counts) for ordinal in touched.tolist()],
+        threshold=stats["threshold"],
+        statistics=statistics,
+    )
 
 
 def _weights(members: list[tuple[Any, ...]], centroids: np.ndarray) -> list[float]:
