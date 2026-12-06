@@ -412,7 +412,8 @@ Rules (PL-19 to PL-22):
    (`pipeline.job.dead.v1`) belongs to no campaign, so a campaign whose replay died can still be cancelled. After the
    switch a campaign can only complete; its remaining jobs can be retried. A campaign's jobs are created while the
    corpus still binds `from_profile`: their worker checks the job's profile against the registry and its own
-   stage's state (the run being built), never against the corpus's binding. Between the switch job's commit and the
+   stage's state (the run being built; a threshold sweep, which replaces the layer's profile, against the registry
+   only, PL-40), never against the corpus's binding. Between the switch job's commit and the
    rebinding nothing else is scheduled and a cancel is refused, so no state mixes the two profiles. The run that a
    cancelled `regrow` was building is removed by the first job of the next `regrow`; no other kind leaves anything
    behind.
