@@ -50,12 +50,17 @@ def error(response: Any) -> tuple[int, str]:
 
 def test_every_operation_refuses_a_request_without_the_identity_headers(client: TestClient) -> None:
     operations = [
-        (method, path.replace("{corpus_id}", "c").replace("{job_id}", str(uuid.uuid4())))
+        (
+            method,
+            path.replace("{corpus_id}", "c")
+            .replace("{job_id}", str(uuid.uuid4()))
+            .replace("{campaign_id}", str(uuid.uuid4())),
+        )
         for path, item in client.app.openapi()["paths"].items()
         if path.startswith("/v1/")
         for method in item
     ]
-    assert len(operations) == 10
+    assert len(operations) == 13
     for method, path in operations:
         assert error(client.request(method, path)) == (401, "unauthenticated"), (method, path)
     reader = {"X-User-Id": "reader-1", "X-User-Roles": "reader"}
@@ -149,15 +154,17 @@ def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(c
         [(summary,)] = conn.execute("SELECT pipeline.register_profile('summary', 'm', '{}')").fetchall()
     assert corpus(client, "c", {"extractor": extractor, "growth": PROFILE}).status_code == 200  # before any batch
     sealed(url, 1)
-    profiles = {"extractor": other, "growth": PROFILE, "summary": summary}  # rebinding; other kinds stay free
+    swapped = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # a bound one changes by a campaign
+    assert (error(swapped), swapped.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["extractor"]})
+    profiles = {"extractor": extractor, "growth": PROFILE, "summary": summary}  # other kinds stay free
     assert corpus(client, "c", profiles).json()["profiles"] == profiles
-    refused = corpus(client, "c", {"extractor": other, "resolution": resolution, "structural": structural})
+    refused = corpus(client, "c", {"extractor": extractor, "resolution": resolution, "structural": structural})
     assert error(refused) == (409, "conflict")
     assert refused.json()["error"]["details"] == {"kinds": ["growth", "resolution", "structural"]}  # one left out
     unbinding = corpus(client, "c", {"growth": PROFILE})  # an unbound per-batch kind could never be bound again
     assert (error(unbinding), unbinding.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["extractor"]})
-    kept = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # another kind is unbound as before
-    assert kept.json()["profiles"] == {"extractor": other, "growth": PROFILE}
+    kept = corpus(client, "c", {"extractor": extractor, "growth": PROFILE})  # another kind is unbound as before
+    assert kept.json()["profiles"] == {"extractor": extractor, "growth": PROFILE}
 
 
 def test_a_bound_growth_profile_changes_after_the_first_sealed_batch_only_with_its_campaign(

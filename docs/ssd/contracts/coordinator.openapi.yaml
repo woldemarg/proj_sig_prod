@@ -234,8 +234,11 @@ paths:
     post:
       tags: [campaigns]
       operationId: startCampaign
-      x-implemented-in: Stage 3
-      description: (`operator`) Start a reprocessing campaign (09 §8).
+      description: >
+        (`operator`) Start a reprocessing campaign (09 §8). `conflict` unless the corpus is quiet, has no open campaign,
+        binds the campaign's kind and a `growth` profile (a `reresolve` also a `structural` one), and its stage has
+        applied a batch; `invalid_request` for a kind of a later stage, or a `to_profile` that is not a registered
+        profile of the campaign's kind.
       security:
         - userId: []
           userRoles: []
@@ -269,7 +272,6 @@ paths:
     get:
       tags: [campaigns]
       operationId: getCampaign
-      x-implemented-in: Stage 3
       security:
         - userId: []
           userRoles: []
@@ -280,9 +282,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Campaign'
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/campaigns/{campaign_id}:cancel:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - name: campaign_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [campaigns]
+      operationId: cancelCampaign
+      description: >
+        (`operator`) Cancel a campaign before its switch job commits: its unfinished jobs and the campaign become
+        `cancelled`, and nothing is rebound (09 §8, rule 5). A cancelled campaign is returned unchanged. `conflict`
+        once the campaign has an event, or is completed.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The campaign after the cancellation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/analytics:run:
     parameters:
       - $ref: '#/components/parameters/CorpusId'

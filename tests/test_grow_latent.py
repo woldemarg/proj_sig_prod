@@ -5,11 +5,13 @@ validates its jobs and events runs them."""
 
 import math
 import os
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 from graphtest import CENTRES, CONFIG, REQUEUE, ROWS, around, arrays, jobs, loaded, run, sealed, tables, write
+from ig_common.worker import JobFailed
 from ig_graph import engine, latent, store
 from ig_graph.snapshot import GraphSnapshot, concept_weights
 from ingestiontest import OTHER
@@ -305,3 +307,10 @@ def test_a_batch_the_run_cannot_take_fails_for_good_with_its_code_and_grows_noth
     assert run(url)
     assert jobs(url)[-1] == ("dead", 1, code)
     assert tables(url)[1:] == [[]] * 5
+
+
+def test_a_regrow_s_job_is_refused_until_its_replay_arrives() -> None:
+    job = {"job_id": "j", "campaign_id": "a", "input": {"batch_id": "b", "batch_seq": 1, "switch": True}}
+    with pytest.raises(JobFailed) as refused:
+        latent.grow(SimpleNamespace(job=job, conn=None))  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.retryable) == ("invalid_request", False)

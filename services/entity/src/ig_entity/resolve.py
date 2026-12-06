@@ -105,6 +105,8 @@ def projectable(form: str, config: dict[str, Any]) -> bool:
 def resolve(task: Task) -> None:
     """Resolve the job's batch, once, after its predecessor."""
     job, conn = task.job, task.conn
+    if job.get("campaign_id"):  # a corpus-scoped replay has no batch
+        raise JobFailed("invalid_request", "a reresolve arrives with plan WP3.10", False)
     params = {"corpus": job["corpus_id"], "seq": job["input"]["batch_seq"], "profile": job["profile_id"]}
     params |= {"key": job["idempotency_key"], "campaign": job.get("campaign_id")}
     with conn.transaction():
