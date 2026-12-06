@@ -1,25 +1,52 @@
-"""The entity process (03 §9; PL-28): `python -m ig_entity` registers the service's profile set (09 §3.1) and serves
-`/health`, `/ready` and `/metrics` on the main thread. The extractor and resolver threads arrive with their jobs
-(plan WP3.4, WP3.5). `IG_DATABASE_URL` connects as role `entity`.
+"""The entity process (03 §9; PL-28): `python -m ig_entity` registers the service's profile set (09 §3.1), loads the
+one model its settings name and runs a sentence through it, then serves `/health`, `/ready` and `/metrics` on the main
+thread and runs the extractor worker on a daemon thread. The resolver arrives with its job (plan WP3.5). When the
+server stops, the job being run goes back to the queue (11 §9). `IG_DATABASE_URL` connects as role `entity`.
+
+The worker holds the model of the extractor profile of the set that `IG_ENTITY_MODEL` names, by the profile's name or
+its model's: `stub` by default, a real model where the `model` extra and the model's files are installed (03 §7.2).
 """
 
 import logging
 import sys
+from typing import Annotated
 
-import psycopg
+import pydantic
 import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
-from ig_common.profiles import register
+from ig_common.profiles import profile_set, register
+from ig_common.worker import Worker
+
+from ig_entity import extract
 
 log = logging.getLogger("ig_entity")
 SCHEMA_VERSION = 20  # the last migration this release reads; `/ready` needs the database at it or beyond
+CHECK = "A sentence that a worker's model reads before the worker starts."
 
 
 class Settings(settings.Settings):
     database_url: str
     entity_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
     entity_http_port: settings.Port = 8083
+    entity_poll_seconds: settings.Seconds = 1.0
+    entity_model: str = "stub"  # an extractor profile of the set, by its name or its `models.default` name
+    entity_device: str = "cpu"  # or `cuda`: deployment configuration, never part of a profile (03 §3.1)
+    entity_batch_size: Annotated[int, pydantic.Field(gt=0)] = 16  # texts a portion
+
+
+def held(config: Settings) -> extract.Models:
+    """The model `entity_model` names, at the revisions the profile set pins, once a sentence ran through it."""
+    extractors = [p for p in profile_set("ig_entity") if p["kind"] == "extractor"]
+    found = [
+        p["config"] for p in extractors if config.entity_model in (p["name"], p["config"]["models"]["default"]["name"])
+    ]
+    if not found:
+        raise ValueError(f"no extractor profile of this release is or uses {config.entity_model}")
+    profile = found[0]
+    predict = extract.load(profile, config.entity_device, config.entity_batch_size)
+    predict([CHECK], profile["labels"], profile["threshold"])
+    return {extract.key(profile): predict}
 
 
 def create(url: str) -> FastAPI:
@@ -31,19 +58,22 @@ def create(url: str) -> FastAPI:
 
 
 def main() -> None:
-    """The profile set registered, then the server; a database out of reach at the start ends the process, so that it
-    is restarted."""
+    """The model loaded, the profile set registered, the worker started, then the server; a model that does not load
+    or a database out of reach at the start ends the process, so that it is restarted rather than serve without a
+    worker. On SIGTERM the server returns and the job being run goes back to the queue (11 §9)."""
     config = settings.load(Settings)
     logs.configure("entity")
     try:
-        with psycopg.connect(config.database_url, autocommit=True) as conn:
-            register(conn, "ig_entity")
+        handlers = {extract.JOB: extract.handler(held(config), config.entity_batch_size)}
+        worker = Worker(config.database_url, "entity", handlers)
+        register(worker.conn, "ig_entity")
     except Exception:
-        log.exception("the profile set was not registered")
+        log.exception("the worker did not start")
         sys.exit(1)
-    uvicorn.run(
-        create(config.database_url), host=config.entity_http_host, port=config.entity_http_port, log_config=None
-    )
+    worker.start(config.entity_poll_seconds)
+    app = create(config.database_url)
+    with worker.serving():
+        uvicorn.run(app, host=config.entity_http_host, port=config.entity_http_port, log_config=None)
 
 
 if __name__ == "__main__":
