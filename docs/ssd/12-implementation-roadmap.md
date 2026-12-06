@@ -119,10 +119,10 @@ Stage 7.
 |---|---|
 | **Objectives** | Mentions, the registry and the change feed exist; the structural and name layers are built incrementally and match the prototype. |
 | **Components** | `entity` (extractor, resolver); `graph` (structural role) |
-| **Prerequisites** | Stage 1 (not Stage 2: the branches are independent; only `regrow` needs the latent layer of Stage 2); ADR [0004](adr/0004-entity-service-boundary.md); the prototype's mention cache as a fixture; a GPU for the extractor's own tests (the CPU device suffices for small corpora) |
+| **Prerequisites** | Stage 1 (not Stage 2: the branches are independent; only `regrow` needs the latent layer of Stage 2); ADR [0004](adr/0004-entity-service-boundary.md); the prototype's mention cache as a fixture, saved with checksums before any work; a GPU for the real model's runs (the CPU device suffices for small corpora). [Proposed] No test needs a model: `dev` and `ci` use the extractor's built-in `stub` model ([11 §3](infrastructure/11-deployment-operations-ssd.md#3-environments)) |
 | **Required contracts** | `entity.*` jobs and events; `entity_api.*`; `graph.build_structural`; the structural part of `graph_api.*` |
-| **Implementation dependencies** | `ingestion_api.lexical_search_v1` if the `lexical` retro-projection mode is used; otherwise `scan` |
-| **Expected outputs** | the mention store with the import of the prototype's cache; the `exact` resolution profile; two-sided name projection; link changes; incidence, degrees, statuses, co-mention; real epochs; the `regrow`, `reresolve` and `restructure` campaigns |
+| **Implementation dependencies** | `ingestion_api.lexical_search_v1` if the `lexical` retro-projection mode is used; otherwise `scan`. [Proposed] Stages 3 and 4 use `scan` with the n-gram intersection; the automaton and the `lexical` mode arrive with Stage 5 (PL-29) |
+| **Expected outputs** | the mention store with the import of the prototype's cache; the `exact` resolution profile; two-sided name projection; link changes; incidence, degrees, statuses, co-mention; real epochs; the `regrow`, `reresolve` and `restructure` campaigns. [Proposed] The import maps the cache's keys through the stored chunk texts, stores null offsets and refuses a cache of another extractor configuration; CI imports a text-free mention fixture instead (PL-26). `merge` changes, `entity.consolidate`, timer firing and the queue's running limits arrive with Stage 5 (PL-27); a fresh extraction is reported, not gated |
 | **Integration requirements** | both graph branches complete for a batch and the epoch joins them |
 | **Validation** | [03 §10](services/03-entity-ssd.md#10-testing-and-acceptance-criteria) and [04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria), criteria 2 and 3: 2,396 entities, 522 bridging anchors, 1,681 attachments, 1,198 co-mention edges, 815 bridging name forms; incremental projection equals whole-corpus projection; criterion 5 of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) (a `reresolve` keeps the structural counts); criterion 5 of [04 §10](services/04-graph-ssd.md#10-testing-and-acceptance-criteria) (a `regrow` keeps the latent counts) |
 | **Main risks** | the incremental name projection is the least direct port in the system; the equivalence test is its guard. Extractor output can differ from the cached mentions across library versions: parity uses the imported cache, and a separate test reports the difference of a fresh extraction. |
@@ -132,14 +132,14 @@ Stage 7.
 | | |
 |---|---|
 | **Objectives** | The graph is readable through an API; the confirmed retrieval result is reproduced by the service. |
-| **Components** | `navigation` (API without map and layout); the lexical index in `ingestion`; the gateway for query embeddings; the reverse proxy ([11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)) |
-| **Prerequisites** | Stages 2 and 3; ADR [0010](adr/0010-graph-navigation-and-visualisation.md); the evaluation corpus and question set of the confirmed result, with its embedding model |
-| **Required contracts** | the node, neighbours, subgraph, chunk, search and status endpoints of [07 §6](services/07-navigation-ssd.md#6-interfaces-and-contracts) |
-| **Implementation dependencies** | `dense_search_v1`, `lexical_search_v1` in their real form |
-| **Expected outputs** | bounded expansion in SQL; hybrid and bridge search; reference resolution; the evaluation harness pointed at the service |
+| **Components** | `navigation` (API without map and layout); the lexical index and document deletion in `ingestion`; the gateway for query embeddings; the reverse proxy ([11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)) |
+| **Prerequisites** | Stages 2 and 3; ADR [0010](adr/0010-graph-navigation-and-visualisation.md); the evaluation corpus and question set of the confirmed result, with its embedding model, saved with checksums before any work. [Proposed] The evaluation corpus binds no `growth` profile, so it has no latent layer and no epoch ([07 §7.1](services/07-navigation-ssd.md#71-which-run-is-on-the-map)); its latent layer is Stage 5's scale work. The lexical spike, the evaluation corpus's import, document deletion and the edge need nothing from the Stage 3 gate and may run beside it |
+| **Required contracts** | the node, neighbours, subgraph, chunk, search and status endpoints of [07 §6](services/07-navigation-ssd.md#6-interfaces-and-contracts), committed as `navigation.openapi.yaml` before any code; `basis.epoch` an integer or null (PL-33) |
+| **Implementation dependencies** | `dense_search_v1`, `lexical_search_v1` in their real form. [Proposed] Dense search stays the exact scan; the per-corpus vector index needs run-time DDL and arrives with Stage 5 (PL-30) |
+| **Expected outputs** | bounded expansion in SQL; hybrid and bridge search; reference resolution; the evaluation harness pointed at the service. [Proposed] Also: the lexical index of [02 §5](services/02-ingestion-ssd.md#5-data-model-and-persistence); `DELETE` of a document; the edge proxy with one development token per role ([11 §6](infrastructure/11-deployment-operations-ssd.md#6-security)); a report of the lexical spike and the milestone report |
 | **Integration requirements** | the retrieval suite of the prototype runs against the service instead of in-process arrays |
-| **Validation** | [07 §10](services/07-navigation-ssd.md#10-testing-and-acceptance-criteria): bridge expansion parity on 200 seed sets; the proposal's Phase 1 gate, quoted: "zero recall@5 regression on MuSiQue (31,869 passages) and Wikipedia". [Proposed] On MuSiQue it is measured on the prototype's 1,600-question test set; the Wikipedia measure is named in Stage 0 from the prototype's evaluation suites. |
-| **Main risks** | the candidate-list approximation of the base ranking loses part of the gain; the built-in full-text rank is not the evaluation kit's BM25. Mitigation: both are measured by the same gate; the fallbacks are a larger candidate list and a BM25 extension (O-3). |
+| **Validation** | [07 §10](services/07-navigation-ssd.md#10-testing-and-acceptance-criteria): bridge expansion parity on 200 seed sets; the proposal's Phase 1 gate, quoted: "zero recall@5 regression on MuSiQue (31,869 passages) and Wikipedia". [Proposed] The owner named both measures on 2026-12-06 (PL-32). The Wikipedia measure is expansion parity on the reference corpus: for 200 random seed sets the service's bridge step returns exactly the prototype's chunks, and with the same base scores the same top 5 (IM-40). On MuSiQue, "zero regression" is judged on the prototype's 1,600 test questions, through the proxy, as no significant regression: the 95 % paired-bootstrap interval of (service − in-process) recall@5 is not wholly below zero, and `bridge` stays above `hybrid`. Everything is tuned on the 1,600 development questions; the test split is run once per frozen configuration, and every test run is reported. |
+| **Main risks** | the candidate-list approximation of the base ranking loses part of the gain; the built-in full-text rank is not the evaluation kit's BM25. Mitigation: [Proposed] a lexical spike measures both on the development split before any endpoint is built; if the gate fails while expansion parity holds, the remedies come in a fixed order: find in process which part costs recall, raise the candidate count on the development split, then the owner chooses between a BM25 score computed in SQL and a BM25 extension (O-3). |
 
 **M2 ends here.** From this point the prototype's graph database mirror has no remaining role, and the prototype
 itself is needed only as a regression reference.
@@ -149,7 +149,7 @@ itself is needed only as a regression reference.
 | | |
 |---|---|
 | **Objectives** | Remove every cost that grows with the corpus per batch; adopt the proposal's Phase 2 mechanisms one at a time, each validated against the parity profile. |
-| **Components** | `ingestion` (document parsers, adaptive chunker, vector index), `entity` (extractor optimisations, language routing, `normalised` and `blocked` resolution, automaton projection), `graph` (`ann` and `sampled` modes, corpus-relative caps) |
+| **Components** | `ingestion` (document parsers, adaptive chunker, the per-corpus vector index and partitions, created at run time: PL-30), `entity` (extractor optimisations, language routing, `normalised` and `blocked` resolution, automaton projection), `graph` (`ann` and `sampled` modes, corpus-relative caps) |
 | **Prerequisites** | M2; **a scale corpus** (P-1 in [11 §11](infrastructure/11-deployment-operations-ssd.md#11-open-questions-and-prerequisites)); GPU capacity for a full extraction |
 | **Required contracts** | none new; new profiles of existing kinds |
 | **Implementation dependencies** | benchmarks of Stages 1–4 on the reference corpus as the baseline |
@@ -227,7 +227,7 @@ itself is needed only as a regression reference.
 | **Expected outputs** | deployment files for the chosen platform; dashboards and alerts; run books; a rehearsed restore; each campaign kind rehearsed; consolidation of concepts enabled or explicitly deferred |
 | **Integration requirements** | the full path, upload to map, on the production platform |
 | **Validation** | [11 §10](infrastructure/11-deployment-operations-ssd.md#10-testing-and-acceptance-criteria) in full |
-| **Main risks** | document-level access control (C-1), if it was not decided at Stage 4, is a cross-cutting change to every read contract. |
+| **Main risks** | document-level access control (C-1) is not in this version; adding it later is a cross-cutting change to every read contract. |
 
 ---
 
@@ -262,8 +262,8 @@ itself is needed only as a regression reference.
 | Stage 0 | ADRs 0001, 0002, 0003, 0011, accepted 2026-12-04 (the extension spike remains a Stage 0 exit check of 0002) | owner |
 | Stage 1 | ADR 0008 (accepted 2026-12-04); before any non-fixture corpus: the embedding model and centring rule (O-2) and whether corpus text may go to a hosted embedding endpoint (L-5) | owner, operator |
 | Stage 2 | ADRs 0005, 0007 (accepted 2026-12-04) | owner |
-| Stage 3 | ADR 0004 (accepted 2026-12-04) | owner |
-| Stage 4 | ADR 0010 (accepted 2026-12-04); a BM25 extension and its licence (O-3), only if the built-in full-text search fails the retrieval gate; identity provider for any shared environment (O-5); document-level access (C-1), decided here so that no read contract is built twice | owner, operator |
+| Stage 3 | ADR 0004 (accepted 2026-12-04); the models that may run (decided 2026-12-06: the extractor's model and the evaluation's embedding model, locally; M2 calls no LLM) | owner |
+| Stage 4 | ADR 0010 (accepted 2026-12-04); the gate's measures, decided 2026-12-06: the Wikipedia measure is expansion parity on the reference corpus (IM-40), and "zero regression" on MuSiQue is no significant regression ([Stage 4](#stage-4-read-path-v0-and-the-retrieval-gate)); a BM25 score in SQL or a BM25 extension and its licence (O-3), only if the lexical spike or the retrieval gate asks for one; identity provider for any shared environment (O-5; M2 has none, and its proxy carries fixed development identities); document-level access (C-1), decided 2026-12-06: corpus-level access only in this version (PL-37) | owner, operator |
 | Stage 5 | a scale corpus (P-1); GPU inventory (P-4) | owner, operator |
 | Stage 6 | ADR 0006 (accepted 2026-12-04; the library check remains); wanted level sizes for the map | owner |
 | Stage 7 | **ADR 0009** (the meaning of "Model Relationship and Reconciliation") | owner |
@@ -301,6 +301,10 @@ Not needed for M1: the BM25 decision, a scale corpus, the answer on ADR 0009, an
 The implementation plan of M1, with its work packages and gates:
 [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md).
 
+**M2: prototype parity (Stages 3 and 4)** follows M1. Its implementation plan, with its work packages, its gates and
+the owner's decisions of 2026-12-06 (the models that may run, the measures of the retrieval gate, IM-40 among them,
+and C-1; section 5): [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md).
+
 ---
 
 ## 7. Risks across stages
@@ -313,4 +317,4 @@ The implementation plan of M1, with its work packages and gates:
 | Parameters without validated values (caps, weights, resolutions, staleness) | Stages 5, 6, 8 | each is a profile parameter, calibrated in its stage; none is hard-coded |
 | The meaning of "Model Relationship and Reconciliation" differs from the reading taken | Stage 7 | ADR 0009; the cost of a different answer is bounded |
 | Scope growth into question answering | after Stage 9 | kept out explicitly (O-6) |
-| Access control per document | all read contracts | decide early (C-1) |
+| Access control per document | all read contracts | decided early: corpus-level access only in this version (C-1, 2026-12-06) |

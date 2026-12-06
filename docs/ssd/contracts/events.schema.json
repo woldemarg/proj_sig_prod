@@ -103,7 +103,7 @@
         "required": ["batch_seq", "cause", "through_change_seq", "entities_created", "entities_merged", "links_added", "links_removed", "resolution_profile"],
         "properties": {
           "batch_seq": { "$ref": "#/$defs/nullable_seq" },
-          "cause": { "enum": ["batch", "consolidation"] },
+          "cause": { "enum": ["batch", "consolidation", "reresolve"] },
           "through_change_seq": { "$ref": "common.schema.json#/$defs/sequence" },
           "entities_created": { "$ref": "common.schema.json#/$defs/count" },
           "entities_merged": { "$ref": "common.schema.json#/$defs/count" },
@@ -131,7 +131,7 @@
         "required": ["batch_seq", "cause", "through_change_seq", "anchors_bridging", "names_bridging", "comention_edges", "structural_profile"],
         "properties": {
           "batch_seq": { "$ref": "#/$defs/nullable_seq" },
-          "cause": { "enum": ["batch", "consolidation", "threshold_sweep"] },
+          "cause": { "enum": ["batch", "consolidation", "threshold_sweep", "reresolve"] },
           "through_change_seq": { "$ref": "common.schema.json#/$defs/sequence" },
           "anchors_bridging": { "$ref": "common.schema.json#/$defs/count" },
           "names_bridging": { "$ref": "common.schema.json#/$defs/count" },
@@ -223,7 +223,7 @@
           "campaign_id": { "$ref": "common.schema.json#/$defs/uuid" },
           "kind": { "type": "string" },
           "jobs_succeeded": { "$ref": "common.schema.json#/$defs/count" },
-          "jobs_dead": { "$ref": "common.schema.json#/$defs/count" }
+          "jobs_dead": { "description": "Always 0: a campaign with a dead job is not completed.", "$ref": "common.schema.json#/$defs/count" }
         }
       }
     }

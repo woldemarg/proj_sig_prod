@@ -35,7 +35,7 @@ in an ordered batch. This service is the only producer of chunks and the only co
 - Deciding when downstream stages run (the coordinator does).
 - Tracking how far downstream a chunk has got. That is derived: a chunk's batch and the job states of that batch
   ([section 7.5](#75-how-the-states-of-the-brief-are-distinguished)).
-- Access control decisions beyond the corpus (open: C-1).
+- Access control decisions beyond the corpus (none in this version: C-1, decided by the owner on 2026-12-06).
 
 ---
 
@@ -162,10 +162,14 @@ never sealed, of a version deleted, superseded or failed before its seal, is nev
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
 current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`), and on
-`document_versions.content_hash` for the duplicate lookup of ING-2. The vector
+`document_versions.content_hash` for the duplicate lookup of ING-2. [Proposed] The lexical index is a generated
+`tsvector` column on `chunks`, computed from `text` under the text search configuration `simple`, with a GIN index on
+it; the search function restricts it to current chunks (Stage 4; PL-30). The vector
 index is one per corpus and embedding profile: a partial expression index that casts to the profile's dimension. The
 column has no dimension, and one index over a partition that several corpora share would refuse rows of another
 dimension and starve a filtered search ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)).
+[Proposed] Creating that index for a corpus is run-time DDL, which arrives with Stage 5's per-corpus partitions; until
+then dense search is the exact scan, which also keeps an approximate index out of the Stage 4 retrieval gate (PL-30).
 
 `chunks` and `chunk_vectors` grow with the corpus and are list-partitioned by `corpus_id`, so their keys include it;
 until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
@@ -200,7 +204,7 @@ writes, `reader` for reads.
 | `POST /v1/corpora/{corpus_id}/documents` | JSON `{external_id, title, source_uri, content_hash, media_type?, metadata?, submission_id?}` or multipart with the same fields (without `source_uri` and `content_hash`) and a `file` part | `202` `{document_id, document_version, state}`; `200` with the same body when the same content is already registered |
 | `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
 | `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
-| `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
+| `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`, also when repeated; chunks are retired in the next batch (section 7.4) |
 | `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
@@ -215,7 +219,8 @@ SHA-256 of the source bytes), because the API does not read the source synchrono
 at registration. The fetch step verifies it; a mismatch fails the version as not retryable.
 
 Errors: `invalid_request`, `payload_too_large`, `unsupported_media_type`, `not_found`, `conflict` (retry of a document
-whose current version has no dead or cancelled job to retry; idempotency key reused with another body).
+whose current version has no dead or cancelled job to retry; deletion of a document whose current version is a
+`duplicate`; idempotency key reused with another body).
 
 [Proposed] Settled with the first implementation (IM-27):
 
@@ -245,6 +250,8 @@ whose current version has no dead or cancelled job to retry; idempotency key reu
 - `batches:seal` takes an `Idempotency-Key` like every `POST` that starts work (10 §9): the seal runs in the request's
   transaction, which records the key, and cuts at `seal.max_chunks` like every seal (section 7.3), so one call seals
   one batch. Its sealed event carries the request's correlation id as `correlation_id` and `causation_id`.
+- `DELETE` (Stage 4) follows section 7.4: a repeat answers `202` again and changes nothing, and a document whose
+  current version is a `duplicate`, which has no chunk and no job, is `conflict` (PL-35).
 
 ### 6.2 Consumed APIs
 
@@ -272,8 +279,8 @@ exposes `position`), and two functions:
 
 | Function | Semantics |
 |---|---|
-| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
-| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). |
+| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank: the query is an OR of the question's words under the index's configuration `simple` (section 5), ranked by `ts_rank_cd` with the normalisation that the Stage 4 lexical spike selects on the development split ([12 Stage 4](../12-implementation-roadmap.md#stage-4-read-path-v0-and-the-retrieval-gate); PL-30). If the spike or the retrieval gate asks for more, the owner chooses between a BM25 score computed in SQL from a per-corpus document-frequency table and a BM25 extension (O-3). If the spike selects exact lexical scores for chunks outside the candidate list ([07 §7.3](07-navigation-ssd.md#73-search)), a keyed score function, named in [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) when it is added, returns the score of given chunks. The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
+| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). [Proposed] Until Stage 5 creates the per-corpus vector index (section 5), it is the exact scan (PL-30). |
 
 ### 6.5 Corpus loader (tool)
 
@@ -323,13 +330,14 @@ stateDiagram-v2
     ready --> deleted: DELETE
     registered --> deleted: DELETE (job cancelled)
     processing --> deleted: DELETE (job cancelled)
-    failed --> deleted: DELETE
+    failed --> deleted: DELETE (dead job cancelled)
     superseded --> [*]
     duplicate --> [*]
     deleted --> [*]
 ```
 
-While `processing`, the `stage` column moves through `fetch` → `parse` → `chunk` → `embed`.
+While `processing`, the `stage` column moves through `fetch` → `parse` → `chunk` → `embed`. [Proposed] A `duplicate`
+has no transition to `deleted`, and a repeated `DELETE` leaves a `deleted` version as it is (section 7.4; PL-35).
 
 ### 7.2 `ingestion.process_document`
 
@@ -403,8 +411,24 @@ submission or an operator seals the rest.
 ### 7.4 Deletion
 
 `DELETE` sets the document's current version `deleted`, so the document reads as `deleted` (section 5); its current
-chunks are retired by the next seal. A version not yet `ready` is set `deleted` too, and its job is cancelled (a
-running worker stops at its next heartbeat). Text and vectors remain until retention removes them.
+chunks are retired by the next seal. A version not yet `ready` is set `deleted` too, and its job is cancelled. Text and
+vectors remain until retention removes them.
+
+[Proposed] Settled for the first implementation (Stage 4; PL-35):
+
+- Under the document's lock, `DELETE` sets `deleted` the document's current version and, when that version is still
+  in flight (`registered`, `processing` or `failed`), an older version that is `ready`.
+- The job of an in-flight version is cancelled through `pipeline.cancel_document_job`, the caller-scoped twin of
+  `pipeline.retry_document_job` ([09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)):
+  it sets a `queued`, `running` or `dead` job of type `ingestion.process_document` `cancelled`, as `cancel_job` does,
+  in the transaction that sets the version `deleted`.
+- A running worker re-checks its version under the document's lock, where it checks for a newer version (section 7.2),
+  and stops when it finds it `deleted`. Its completion is refused as on a lost lease, since the job is no longer
+  `running`, so the job neither waits for its lease to expire nor runs again.
+- A repeated `DELETE` answers `202` again. A document whose current version is a `duplicate` cannot be deleted
+  (`conflict`).
+- The current chunks of a sealed version retire at the next seal (section 7.3, step 3); nothing of the in-flight
+  version is ever sealed (step 2).
 
 ### 7.5 How the states of the brief are distinguished
 

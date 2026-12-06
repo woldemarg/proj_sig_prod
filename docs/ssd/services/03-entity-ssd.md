@@ -87,17 +87,20 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 
 | Parameter | Prototype value |
 |---|---|
-| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation |
+| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Decided, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches) |
 | `routing` | language → model |
 | `labels` | person, organization, location, event, creative work, product, date |
 | `threshold` | 0.5 |
 | `max_tokens` | the model's window; longer texts are truncated and counted |
-| `failure_ratio` | — (new) |
+| `failure_ratio` | — (new); applies to a batch of at least 20 texts; below that the job fails only when every text failed (section 7.2) |
 
 Execution parameters (deployment configuration, not part of the profile): batch size (prototype: 16), numeric
 precision, inference runtime. [Existing] The prototype keys its cache on model, labels and threshold only
 (`mentions.py`, `MENTION_KEYS`). A change of runtime or precision must be shown to leave the extracted forms within an
 agreed tolerance before it is rolled out (section 10).
+
+[Decided, PL-28] The built-in model `stub` marks every run of capitalised words as a span, with one label and a fixed
+score. It needs no model files and no GPU; the `dev` and `ci` profile sets use it, so that no test needs a model.
 
 ### 3.2 Resolution profiles
 
@@ -113,7 +116,12 @@ adding them adds `llm-gateway` to the resolver's dependencies and is decided whe
 
 Projection parameters, in every profile: `max_form_words` (prototype: 6), minimum form length (prototype: more than two
 characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro-projection mode (`scan` or
-`lexical`), and `retro_max`, the most earlier chunks one new form is projected onto (unset in the parity profile).
+`lexical`; `lexical` from Stage 5, PL-29), and `retro_max`, the most earlier chunks one new form is projected onto
+(unset in the parity profile).
+
+[Decided, PL-27] Until Stage 5 every resolution profile keys entities as `exact` does and merges nothing; `normalised`
+and `blocked`, `merge` changes, `entity.consolidate`, `redirects` and `cooccurrence` arrive with the first profile that
+merges.
 
 ---
 
@@ -141,20 +149,30 @@ characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro
 | `redirects` | (`from_entity_id`) | `to_entity_id`, `reason`, `change_seq`, `evidence` (jsonb) |
 | `link_changes` | (`corpus_id`, `change_seq`) | `batch_seq`, `op` (`add`, `remove`, `merge`), `chunk_id`, `entity_id`, `link_type` (`mention`, `name`), `label`, `score`, `resolution_profile`; for `merge`: `from_entity_id`, `to_entity_id` |
 | `links` | (`corpus_id`, `chunk_id`, `entity_id`, `link_type`) | the links emitted and not withdrawn; written in the transaction that appends their changes; partitioned by corpus |
-| `applied` | the job's `idempotency_key` | `corpus_id`, `stage`, `batch_seq`, `campaign_id`, `through_change_seq`, `applied_at` |
-| `cooccurrence` | (`corpus_id`, `entity_lo`, `entity_hi`) | `texts` (count); used only by the `blocked` profile |
+| `applied` | the job's `idempotency_key` | `corpus_id`, `stage`, `batch_seq` (null for a corpus-scoped job: a `reresolve` or a consolidation), `campaign_id`, `through_change_seq`, `applied_at` |
+| `cooccurrence` | (`corpus_id`, `entity_lo`, `entity_hi`) | `texts` (count); used only by the `blocked` profile (Stage 5 or later, as `redirects`) |
 
 Notes:
 
 - `mentions` is not scoped by corpus: the same text in two corpora is extracted once. It is the service's most
   expensive artefact (GPU time) and is included in backups.
-- A mention's span offsets refer to the chunk text; any chunk with that `text_hash` has the same text.
+- A mention's span offsets refer to the chunk text; any chunk with that `text_hash` has the same text. Mentions
+  imported from the prototype's cache have null offsets (PL-26): the cache stores, per text, rows
+  `[surface, label, score]` under the first 16 hexadecimal digits of the SHA-1 of the text, after a header with the
+  model, labels and threshold. The import maps the keys through the stored chunk texts and refuses a cache whose
+  header names another configuration than the extractor profile. The text-free fixture of the reference corpus holds,
+  per chunk, form ordinals with label and score, imported under placeholder surfaces.
 - `forms.form_words` is the word normal form shared by forms, texts and questions: lower-case words, possessives and
-  the punctuation between words dropped ([Existing] `mentions.py`, `words`). Under the `exact` profile several entities
-  may share one `form_words` (the prototype's `by_words` maps a form to several anchor columns); under the other
-  profiles a form belongs to one entity.
+  the punctuation between words dropped ([Existing] `mentions.py`, `words`). An entity has one name form,
+  `words(canonical form)`. Under the `exact` profile several entities may share one `form_words` (the prototype's
+  `by_words` maps a form to several anchor columns): a name match then links the chunk to every entity that has the
+  form (PL-25). Under the other profiles a form belongs to one entity.
+- A form stays projectable after the last chunk that mentioned it retires: the registry outlives chunks (PL-25).
+- A chunk has at most one link per entity and link type (the key of `links`): two spans of one chunk that resolve to
+  one entity give one `mention` link, with the higher score (PL-23).
 - `link_changes` is a feed, not a store of record. It may be truncated below the graph's applied offset once the
-  retention window has passed, and regenerated by a `reresolve` campaign.
+  retention window has passed; a `reresolve` campaign recomputes the links from stored mentions and appends only
+  the net change.
 
 **Identifier relationships.** `text_hash` (from `ingestion`) → `mentions`; a mention's surface → `canonical_key` →
 `entity_id`; `entity_id` is the node identity the graph uses for both the structural and the name layer
@@ -172,8 +190,8 @@ The service has no HTTP API.
 | Direction | Name | Contract |
 |---|---|---|
 | consumes job | `entity.extract` | scope: batch; input `{batch_id, batch_seq}`; result `{texts_extracted, texts_cached, items_failed}` |
-| consumes job | `entity.resolve` | scope: batch; ordered; input `{batch_id, batch_seq}`; result `{through_change_seq, entities_created, entities_merged, links_added, links_removed}` |
-| consumes job | `entity.consolidate` | scope: corpus; shares the ordering key of `entity.resolve`; result as `entity.resolve` with `cause = consolidation` |
+| consumes job | `entity.resolve` | scope: batch; ordered; input `{batch_id, batch_seq}`; result `{through_change_seq, entities_created, entities_merged, links_added, links_removed}`. The one job of a `reresolve` campaign: scope corpus, input `{cause: reresolve}`, on a key of its campaign; result with `cause = reresolve` and no batch (PL-21) |
+| consumes job | `entity.consolidate` | scope: corpus; shares the ordering key of `entity.resolve`; result as `entity.resolve` with `cause = consolidation` (Stage 5, PL-27) |
 | emits | `entity.batch.extracted.v1` | |
 | emits | `entity.batch.resolved.v1` | carries `through_change_seq`, the high-water mark the graph must reach |
 | reads | `ingestion_api.batch_chunks_v1`, `chunks_v1`, `lexical_search_v1` | |
@@ -220,38 +238,56 @@ stateDiagram-v2
 3. For each text keep, per canonical form, the best-scored span.
 4. Insert mention rows with `ON CONFLICT DO NOTHING`, in portions, with a heartbeat between portions.
 5. A text that makes the model fail is recorded in `extraction_failures`; the job continues. If failed texts exceed
-   `failure_ratio` of the batch, the job fails.
+   `failure_ratio` of a batch of at least 20 texts, or, in a smaller batch, if every text failed, the job fails with
+   `content_rejected` (PL-28). A text without spans gets a mention row with no spans, not a failure row.
 
 Precondition: the batch is sealed. Postcondition: every text of the batch has a mention row (possibly with no spans)
 or a failure row. Idempotent by key; a repeated job extracts only what is missing.
 
+A worker loads a profile's model only when it has a text to extract (PL-28): a batch whose texts all have mention rows
+completes on a worker that does not hold the profile's model, and a batch with a missing text fails there with
+`profile_mismatch`. A corpus whose mentions were imported therefore runs on a worker with the `stub` model only.
+Model files are read from a local cache, offline; a worker never downloads them.
+
 ### 7.3 Resolution
 
-Job `entity.resolve`. One transaction per batch, ending with the `applied` marker.
+Job `entity.resolve`. One transaction per batch, ending with the `applied` marker. The resolver reads the corpus as
+of its batch: a chunk that a later seal retired is still current for it, so a resolver that lags behind later seals
+appends the same feed (PL-25).
 
 0. **Order.** If the job's `idempotency_key` has an `applied` row, complete with its stored `through_change_seq`.
-   Otherwise the preceding batch must have an `applied` row of the same `campaign_id` (none for normal work; the
-   first batch excepted), or the job fails with `conflict` (retryable). The claim rule of
+   Otherwise the preceding batch must have an `applied` row (the first batch excepted), or the job fails with
+   `conflict` (retryable). The claim rule of
    [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service) makes this
    rare; the check makes it safe.
 1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each
-   surface under the profile; look up or create the entity; register the surface's `form_words` in `forms`.
-2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity).
-3. **Name links for new chunks.** Match the automaton of all projectable forms against the word-normalised lines of
-   each added chunk. A match is a form occurring as a sequence of whole words, of at most `max_form_words` words,
-   within one line. Append `add` changes of type `name`.
+   surface under the profile; look up or create the entity; register its name form, `words(canonical form)`, in
+   `forms`.
+2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity), one per pair, with the best score of
+   the chunk's spans that resolve to the entity.
+3. **Name links for new chunks.** Find the projectable forms among the word-normalised lines of each added chunk. A
+   match is a form occurring as a sequence of whole words, of at most `max_form_words` words, within one line; it
+   links the chunk to every entity that has the form. Append `add` changes of type `name`. Until Stage 5 the match is
+   the prototype's: the intersection of each line's word n-grams with the projectable forms; Stage 5 replaces it by a
+   multi-pattern automaton (PL-29).
 4. **Name links for new forms.** For every form that became projectable in this batch, find earlier current chunks
-   that contain it: candidates from `ingestion_api.lexical_search_v1` (mode `lexical`) or from a scan of the corpus
-   (mode `scan`), each verified by the same word-sequence match. Append `add` changes of type `name`.
+   that contain it: candidates from `ingestion_api.lexical_search_v1` (mode `lexical`, from Stage 5) or from a scan of
+   the corpus (mode `scan`), each verified by the same word-sequence match. This covers a new entity whose form is
+   already known: its earlier chunks are linked to it as well. Append `add` changes of type `name`.
 5. **Retirements.** For every retired chunk of the batch, append `remove` changes for its rows in `links`.
 6. **Marker.** Insert the `applied` row for the job's `idempotency_key`, with `batch_seq` and `through_change_seq`;
    complete the job.
 
-Every `add` inserts a `links` row and every `remove` deletes one, in the same transaction.
+Every `add` inserts a `links` row and every `remove` deletes one, in the same transaction. The steps write in sets
+(array-bound statements or `COPY`), never one statement per row. `change_seq` is gapless per corpus, assigned under
+the corpus's lock.
 
-Equivalence required with the prototype: steps 3 and 4 together must yield, for any corpus state, exactly the links
-that `projected_forms` yields when run over the whole corpus ([Existing] `mentions.py`, `projected_forms`:
-the intersection of each text's word n-grams of up to six words with the vocabulary).
+Equivalence required with the prototype: steps 3 and 4 together must yield exactly the links that `projected_forms`
+yields when run over the whole corpus ([Existing] `mentions.py`, `projected_forms`: the intersection of each text's
+word n-grams of up to six words with the vocabulary). [Decided, PL-25] The oracle is the projection of the registry's
+projectable forms onto the current chunks. It equals the prototype's result wherever no chunk has retired; after a
+retirement the registry keeps the forms of the retired chunk, whereas the prototype's vocabulary, rebuilt from the
+current chunks, would drop a form whose only mention retired.
 
 Retro-projection (step 4) stops for a form after `retro_max` earlier chunks, a `resolution` profile parameter, so the
 resolver's work per batch is bounded by the profile, not by the corpus. The equivalence above holds for forms under
@@ -267,12 +303,34 @@ the graph service's tables; this keeps the dependency graph acyclic
 
 Runs on a timer under the same ordering key as `entity.resolve`, so the two never interleave. It evaluates merge
 candidates under the `blocked` profile, writes `redirects`, sets the absorbed entity's status to `merged`, moves its
-forms, and appends one `merge` change per merged pair. With the `exact` and `normalised` profiles it does nothing but
-the clean-up after a re-resolution (below).
+forms, and appends one `merge` change per merged pair. With the `exact` and `normalised` profiles it has nothing to do.
+It arrives in Stage 5 with the first profile that merges (PL-27).
 
-**Re-resolution** (the `reresolve` campaign, [09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)).
-`entity.resolve` runs again over every sealed batch in order, from the stored mentions, under the new profile. Entity
-identity is the canonical key, not the profile:
+**Re-resolution** (the `reresolve` campaign, [09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns);
+PL-23). One `entity.resolve` job of scope `corpus` and cause `reresolve` replays the corpus under the new profile in
+its own transaction:
+
+1. Create temporary copies of `forms` and `links` from the live tables' definitions, dropped at commit
+   (`ON COMMIT DROP`: a temporary table otherwise lives as long as the worker's connection, and the next `reresolve`
+   on it would meet the old one).
+2. Run steps 1 to 5 of section 7.3 for every resolved batch in `batch_seq` order, from the stored mentions, on the
+   corpus as it was at that batch, with the statements of a normal batch pointed at the copies: no feed row, no
+   `applied` row and no event per batch.
+3. Compare the copy of `links` with the corpus's rows of `links`; append the net `remove` and `add` changes to the
+   feed and apply them to `links`; set `forms.projectable` and `forms.resolution_profile` from the copy; stamp the
+   entities with the new `resolution_profile`.
+4. Write the job's `applied` row, without a batch, and complete with `entity.batch.resolved.v1` of cause `reresolve`.
+
+The copies hold one corpus and the live tables every corpus: every statement of the comparison and of the change is
+bound to the corpus. `forms_v1` and `links` change only at the commit, so a reader never sees two profiles mixed, and
+a cancel or a crash leaves nothing to clean. No link is removed and added back; with an unchanged profile the net
+change is empty. `graph.build_structural` applies the changes as usual, and one epoch of cause `reresolve` publishes
+them. The replay is one transaction under one lease and is not resumable; per-batch jobs with kept staging arrive when
+a corpus is too large for that, with `reextract` (Stage 5).
+
+Entity identity is the canonical key, not the profile. Every resolution profile of Stages 3 and 4 keys entities as
+`exact` does, so an entity's key is unchanged and it keeps its id. A `reresolve` to a profile that keys otherwise is
+refused until Stage 5, which brings these effects:
 
 | The entity's key under the new profile | Effect |
 |---|---|
@@ -280,23 +338,19 @@ identity is the canonical key, not the profile:
 | held by another entity | merged into that entity: a redirect and one `merge` change |
 | new to the corpus | the entity is re-keyed in place and keeps its id |
 
-Links in `links` that the new profile no longer yields get `remove` changes, new ones `add` changes; `graph.build_structural`
-applies them as usual. The replay matches mentions and projects names against forms of the new profile only; forms
-of the old profile stay readable until the campaign completes; the first `entity.consolidate` after it deletes them.
-While the campaign runs, `entities_v1` and `forms_v1` mix two profiles and show which
-([10 §3](../infrastructure/10-contracts-and-data-models.md#3-processing-profiles-and-versions), rule 4). A profile
-whose keys are finer than the current one would need splits, which the change feed does not have: such a change is
-a `rebuild_corpus`.
+A profile whose keys are finer than the current one would need splits, which the change feed does not have: such a
+change is a `rebuild_corpus`.
 
 ### 7.5 Idempotency, retry, recovery
 
 | Stage | Key | Repeat behaviour |
 |---|---|---|
 | extract | (`text_hash`, `extractor_profile`) | extracts only missing texts |
-| resolve | `applied` row for the job's `idempotency_key` (it carries the profile and the campaign, so a campaign's replay is new work) | sees the marker; completes with the stored `through_change_seq` |
+| resolve | `applied` row for the job's `idempotency_key` (it carries the profile and the campaign, so a campaign's replay is new work; a `reresolve` row has no batch) | sees the marker; completes with the stored `through_change_seq` |
 | consolidate | `applied` row for the job's `idempotency_key` | as resolve |
 
-A resolver that crashes mid-batch rolls back the whole batch: no partial link changes become visible.
+A resolver that crashes mid-batch rolls back the whole batch: no partial link changes become visible. A `reresolve`
+that crashes rolls back the whole replay, and its temporary copies vanish with the transaction.
 
 ---
 
@@ -324,6 +378,10 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 | External dependencies | PostgreSQL; the model files | PostgreSQL |
 | Health | `/ready` after the model is loaded and a one-sentence inference succeeds | `/ready` when the database is reachable |
 
+[Decided, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
+`stub` model; the real model is an optional dependency of the package, and a model run on the GPU is a host process
+that reads the model files from a local cache, offline.
+
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). On CPU the same code runs more slowly; the throughput is to be
 measured. A slow batch does not lose its lease, because mentions are written in portions with a heartbeat between
@@ -336,19 +394,20 @@ tolerance of section 10.
 
 | Level | Expectation |
 |---|---|
-| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported); projection matching; link-change generation for add, retire and merge |
-| Integration | repeated and concurrent extraction of one batch leaves one mention row per text; resolver crash rolls back the batch; `change_seq` is gapless |
+| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
+| Integration | repeated and concurrent extraction of one batch leaves one mention row per text; resolver crash rolls back the batch; `change_seq` is gapless; the importer of the prototype's cache format, on generated texts; a cache of another configuration is refused |
 | Contract | events, job results and the three read contracts |
-| Equivalence | incremental projection (steps 3 and 4 over a sequence of batches) equals whole-corpus projection, on the reference corpus and on a generated corpus with planted forms |
+| Equivalence | incremental projection (steps 3 and 4 over a sequence of batches) equals the projection of the registry's projectable forms onto the current chunks (section 7.3), on the reference corpus (locally, with its texts) and on a generated corpus with planted forms, including a form whose only mention retires and returns (in CI) |
 | Model | a changed runtime or precision reproduces the canonical forms of a fixed sample within the agreed tolerance; the tolerance is set when the first optimised runtime is introduced |
 | End-to-end | a batch flows from sealed to resolved and the graph applies its changes |
 
 Acceptance criteria:
 
 1. **Parity.** With the `exact` profile, the prototype's extractor profile and the prototype's mention cache imported
-   for the reference corpus, the registry holds 2,396 entities after the eighth batch, and the feed's net `mention`
-   links are those of the prototype's forms (lac: `docs/v4-entity-bridges/health-markers.md`).
-2. **No model in CI.** The full test suite runs with imported or stubbed mentions.
+   for the reference corpus (locally; in CI the text-free fixture of section 5), the registry holds 2,396 entities
+   after the eighth batch, and the feed's net `mention` links are those of the prototype's forms
+   (lac: `docs/v4-entity-bridges/health-markers.md`).
+2. **No model in CI.** The full test suite runs with imported mentions or the `stub` model.
 3. A second extraction job for the same batch reports `texts_extracted = 0`.
 4. Net `name` links after eight incremental batches equal the links of one whole-corpus projection.
 5. Retiring a chunk removes exactly its links.
@@ -359,8 +418,8 @@ Acceptance criteria:
 
 | Topic | Note |
 |---|---|
-| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract` |
-| Replaced | the single-file cache (`read_cache`, `refresh`) by the `mentions` table; the n-gram set intersection by a multi-pattern automaton with word-boundary checks; first-appearance ids by registry ids |
+| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Decided, PL-29] The word functions live once in the shared library (`ig_common`), which `entity` and `navigation` import: a question is normalised by the same function as a text |
+| Replaced | the single-file cache (`read_cache`, `refresh`) by the `mentions` table; the n-gram set intersection by a multi-pattern automaton with word-boundary checks (Stage 5; Stages 3 and 4 keep the intersection and `scan`, PL-29); first-appearance ids by registry ids |
 | New | language routing; the registry; redirects; the change feed; retro-projection; consolidation |
 | Extraction speed-ups named by the proposal | precomputed label embeddings for the bi-encoder model; length-sorted batches; half precision; an exported runtime. Each is an execution change validated by the model test above. |
 | Risk | the candidate generator of retro-projection (`lexical` mode) must return a superset of the true matches; a BM25 tokeniser that splits words differently from `words` could miss a chunk. The equivalence test is the guard; `scan` mode is the fallback. |
