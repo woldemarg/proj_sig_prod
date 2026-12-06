@@ -5,6 +5,11 @@ heartbeat keeps the lease. Step 10 is one transaction: it advances the run's app
 if neither changed since the read (a change discards the result, which is computed again), writes what the batch
 changed and completes the job with `graph.latent.grown.v1`. A batch already applied completes with its logged result.
 A concept is addressed by (`growth_run`, `run_ordinal`), the engine's row; its id is resolved in SQL.
+
+A `regrow` campaign's jobs (04 §7.7) replay the batches into the campaign's own run, which the first creates, state
+`building`, after removing a run that a cancelled regrow left. A replay adds only the chunks that no batch up to the
+active run's marker retires, so the run grows as if they had never been, and emits no event and no pending change.
+The last job switches the runs, files `created` for every concept of the new one and emits the `rebuild` event.
 """
 
 import dataclasses
@@ -16,7 +21,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.worker import JobFailed, Task
+from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
 from ig_graph import engine, store
@@ -28,8 +33,8 @@ NUMERIC = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "OPENBLAS_CORETYPE")  # pi
 log = logging.getLogger("ig_graph.latent")
 
 CONFIG = "SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
-# The corpus's first run, under its embedding profile; a regrow's run is its campaign's (Stage 3). An insert that
-# finds the run spends an identity value.
+# The corpus's first run, under its embedding profile; a regrow's run is its campaign's. An insert that finds the run
+# spends an identity value.
 FIRST_RUN = """
 INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state)
 SELECT corpus_id, %(profile)s, profile_id, 'active' FROM pipeline_api.corpus_profiles_v1
@@ -38,15 +43,35 @@ ON CONFLICT (corpus_id) WHERE state = 'active' DO NOTHING
 """
 RUN = """
 SELECT growth_run, growth_profile, embedding_profile, applied_batch_seq, state_version FROM graph.growth_runs
+WHERE corpus_id = %(corpus)s AND (campaign_id = %(campaign)s::uuid OR %(campaign)s::uuid IS NULL AND state = 'active')
+"""  # a campaign's job grows its campaign's run, any other job the active one
+BUILDING = "SELECT growth_run FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'building'"
+# a run that a cancelled regrow left, removed with its rows, then the campaign's run beside the active one
+REPLACE = (
+    "DELETE FROM graph.chunk_concepts m USING graph.concepts c WHERE m.corpus_id = %(corpus)s"
+    f" AND c.concept_id = m.concept_id AND c.growth_run IN ({BUILDING})",
+    "DELETE FROM graph.concept_related r USING graph.concepts c WHERE c.concept_id = r.concept_lo"
+    f" AND c.growth_run IN ({BUILDING})",
+    f"DELETE FROM graph.growth_log WHERE growth_run IN ({BUILDING})",
+    f"DELETE FROM graph.concepts WHERE growth_run IN ({BUILDING})",
+    "DELETE FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'building'",
+    """
+INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state, campaign_id)
+SELECT corpus_id, %(profile)s, embedding_profile, 'building', %(campaign)s FROM graph.growth_runs
 WHERE corpus_id = %(corpus)s AND state = 'active'
-"""
+""",
+)
+ACTIVE = "SELECT applied_batch_seq FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'active'"
 LOGGED = "SELECT result FROM graph.growth_log WHERE growth_run = %(run)s AND batch_seq = %(seq)s"
 BATCH = """
 SELECT b.op, b.chunk_id, v.vector::real[] FROM ingestion_api.batch_chunks_v1 b
 LEFT JOIN ingestion_api.chunk_vectors_v1 v
        ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, %(embedding)s)
-WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s ORDER BY b.position
-"""
+WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s
+  AND (%(current)s::bigint IS NULL OR b.op = 'add' AND NOT EXISTS (
+      SELECT FROM ingestion_api.chunks_v1 c WHERE c.chunk_id = b.chunk_id AND c.retired_batch_seq <= %(current)s))
+ORDER BY b.position
+"""  # a replay (`current` set): the adds of the chunks still current at the active run's marker
 ELSEWHERE = """
 SELECT EXISTS (SELECT FROM ingestion_api.chunk_vectors_v1 WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(missing)s))
 """
@@ -71,7 +96,8 @@ ADVANCE = """
 UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
 WHERE growth_run = %(run)s AND (applied_batch_seq, state_version) = (%(applied)s, %(version)s)
 """
-# Step 10 after the touched concepts are saved, in this order, with the job's parameters and `_Grown.writes()`.
+# Step 10 after the touched concepts are saved, in this order, with the job's parameters and `_Grown.writes()`; then
+# a batch's pending changes, or a switch's.
 WRITES = (
     """
 DELETE FROM graph.chunk_concepts m USING graph.concepts c
@@ -98,18 +124,26 @@ FROM unnest(%(sources)s::integer[], %(targets)s::integer[], %(related)s::float8[
 JOIN graph.concepts lo ON (lo.growth_run, lo.run_ordinal) = (%(run)s, e.source)
 JOIN graph.concepts hi ON (hi.growth_run, hi.run_ordinal) = (%(run)s, e.target)
 """,
-    """
-INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
-SELECT %(corpus)s, %(seq)s, 'concept:' || c.concept_id, x.change
-FROM unnest(%(changed)s::integer[], %(changes)s::text[]) AS x (ordinal, change)
-JOIN graph.concepts c ON (c.growth_run, c.run_ordinal) = (%(run)s, x.ordinal)
-""",
     # ponytail: the run's memberships counted per batch, for the epoch's counters; kept incrementally if it costs
     """
 INSERT INTO graph.growth_log (idempotency_key, growth_run, batch_seq, threshold, statistics, result)
 VALUES (%(key)s, %(run)s, %(seq)s, %(threshold)s, jsonb_set(%(statistics)s, '{counts,memberships}', (
     SELECT to_jsonb(count(*)) FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
     WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s)), %(result)s)
+""",
+)
+PENDING = """
+INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
+SELECT %(corpus)s, %(seq)s, 'concept:' || c.concept_id, x.change
+FROM unnest(%(changed)s::integer[], %(changes)s::text[]) AS x (ordinal, change)
+JOIN graph.concepts c ON (c.growth_run, c.run_ordinal) = (%(run)s, x.ordinal)
+"""
+SWITCH = (  # one active run a corpus: the old one retires first; `ADVANCE` moved the new one's `state_version`
+    "UPDATE graph.growth_runs SET state = 'retired' WHERE corpus_id = %(corpus)s AND state = 'active'",
+    "UPDATE graph.growth_runs SET state = 'active' WHERE growth_run = %(run)s",
+    """
+INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
+SELECT %(corpus)s, %(seq)s, 'concept:' || concept_id, 'created' FROM graph.concepts WHERE growth_run = %(run)s
 """,
 )
 
@@ -146,9 +180,7 @@ class _Stale(Exception):
 
 
 def grow(task: Task) -> None:
-    """Apply the job's batch to its corpus's active growth run, once."""
-    if task.job.get("campaign_id"):  # a replay would apply as a batch, and its event would be the campaign's
-        raise JobFailed("invalid_request", "a regrow's replay and switch arrive with plan WP3.9", False)
+    """Apply the job's batch to its corpus's active growth run, or a regrow's replay to its campaign's run, once."""
     while True:
         try:
             return _grow(task)
@@ -159,26 +191,41 @@ def grow(task: Task) -> None:
 def _grow(task: Task) -> None:
     job, conn = task.job, task.conn
     params = {"corpus": job["corpus_id"], "seq": job["input"]["batch_seq"], "profile": job["profile_id"]}
+    params |= {"campaign": job.get("campaign_id"), "current": None}
+    switch = job["input"].get("switch", False)
     config = _config(conn, job["profile_id"])
-    conn.execute(FIRST_RUN, params)
+    if params["campaign"] is None:
+        conn.execute(FIRST_RUN, params)
+    else:  # a replay grows the chunks still current at the active run's marker, which stays until the switch
+        with conn.transaction():
+            if conn.execute(RUN, params).fetchone() is None:
+                # still the job's owner, its row locked: a job of a cancelled campaign removes and makes no run
+                beat = conn.execute("SELECT pipeline.heartbeat(%s, %s, NULL)", (job["job_id"], task.worker_id))
+                if not beat.fetchone()[0]:  # type: ignore[index]
+                    raise LeaseLost(job["job_id"])
+                for query in REPLACE:
+                    conn.execute(query, params)
+        [(params["current"],)] = conn.execute(ACTIVE, params).fetchall()
     [(run, growth, embedding, applied, version)] = conn.execute(RUN, params).fetchall()
-    if growth != job["profile_id"]:  # another growth profile grows a new run: a regrow (04 §7.7, Stage 3)
+    if growth != job["profile_id"]:  # another growth profile grows a new run: a regrow (04 §7.7)
         raise JobFailed("profile_mismatch", "the corpus's run was grown under another growth profile", False)
     params |= {"run": run, "embedding": embedding, "applied": applied, "version": version}
     subject = f"batch:{params['seq']}"
-    if params["seq"] <= applied:  # applied already (04 §7.8): the same completion again
+    if params["seq"] <= applied:  # applied already (04 §7.8): the same completion again, a replay's without an event
         [(result,)] = conn.execute(LOGGED, params).fetchall()
-        with task.finish([(GROWN, subject, result)]):
+        with task.finish([(GROWN, subject, result)] if switch or not params["campaign"] else []):
             return
     if params["seq"] > applied + 1:
         raise JobFailed("conflict", f"batch {params['seq']} does not follow the applied batch {applied}", False)
     grown = _compute(conn, config, params)
-    with task.finish([(GROWN, subject, grown.result)]):
+    events = [(GROWN, subject, grown.result)] if switch or not params["campaign"] else []  # a replay: none
+    then = SWITCH if switch else () if params["campaign"] else (PENDING,)  # a replay files no change
+    with task.finish(events):
         if conn.execute(ADVANCE, params).rowcount != 1:
             raise _Stale
         store.save(conn, run, grown.concepts, params["seq"])
         writes = params | {"key": job["idempotency_key"]} | grown.writes()
-        for query in WRITES:
+        for query in WRITES + then:
             conn.execute(query, writes)
 
 
@@ -222,7 +269,7 @@ def _compute(conn: psycopg.Connection[Any], config: engine.EngineConfig, params:
     members = [*old, *new]
     result = {
         "batch_seq": seq,
-        "cause": "batch",
+        "cause": "rebuild" if params["campaign"] else "batch",
         "growth_run": params["run"],
         "concepts_total": len(concepts.chunk_counts),
         "concepts_minted": len(concepts.chunk_counts) - len(before),
