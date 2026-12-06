@@ -158,7 +158,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `chunk_entities` | (`corpus_id`, `chunk_id`, `entity_id`, `link_type`) | `label`, `score` |
 | `entity_comention` | (`corpus_id`, `entity_lo`, `entity_hi`) | — (`corpus_id` in the key, as `entity_comention_v1` publishes it, so a corpus's edges are counted and read without a join; PL-24) |
 | `structural_state` | `corpus_id` | `structural_profile`, `applied_change_seq`, `applied_batch_seq`, current `max_degree`, `link_degree`, `bridge_degree`, `current_chunks` |
-| `structural_log` | the job's `idempotency_key` | `corpus_id`, `cause`, `batch_seq` (null for a cause other than `batch`), `through_change_seq`, the counters after the job (an epoch's structural `counts`), durations; the marker of an applied build (section 7.8; PL-24) |
+| `structural_log` | the job's `idempotency_key` | `corpus_id`, `cause`, `batch_seq` (null for a cause other than `batch`), `through_change_seq`, the counters after the job (an epoch's structural `counts`, and a repeated completion's result with the job's input); the marker of an applied build (section 7.8; PL-24). Its durations are the job's own times in `pipeline.jobs` (PL-38) |
 
 **Publication**
 
@@ -182,7 +182,7 @@ Notes:
   `bridging_anchors`, `attachments` and `comention_edges`, and `names_bridging` (PL-24); `structural_log` records them
   after each job. They are integers of set logic, so one reference serves every platform. `thresholds` holds `assign_threshold`, the assignment threshold the batch applied, rounded to four
   places (null at a cold start and for a batch of retirements only). Until the counters are kept incrementally, `memberships` is counted
-  in each batch's transaction.
+  in each batch's transaction, and the structural counters over the corpus's entity nodes in each build's (PL-38).
 - `specificity` is not stored. `graph_api.entity_nodes_v1` computes it from the degree and `current_chunks`.
 - A concept's vector index (for the `ann` mode) is an index on `concepts.centroid` restricted to the active run.
 - Tables that grow with the corpus (`chunk_concepts`, `chunk_entities`) are partitioned by corpus; until Stage 5 each has
@@ -470,7 +470,7 @@ Sequence: the two graph branches and the epoch in
 | Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
 | Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
 | Replicas | one or more; the ordering key allows one active job per corpus | the same |
-| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
+| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | the same: both workers run in the one graph process, each on its own thread (PL-38); no statement timeout, since a long build keeps its lease by the worker's heartbeat |
 | Secrets | database credential (role `graph`) | the same |
 | External dependencies | PostgreSQL with the vector extension | PostgreSQL |
 | Health | `/ready` when the database is reachable and at the release's last migration or beyond; a database out of reach when the worker starts ends the process, which its restart policy starts again | the same |

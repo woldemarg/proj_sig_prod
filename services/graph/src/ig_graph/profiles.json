@@ -28,5 +28,10 @@
       "threshold_estimate": "exact",
       "weight_refresh_epsilon": 0
     }
+  },
+  {
+    "kind": "structural",
+    "name": "absolute",
+    "config": {"mode": "absolute", "max_degree": 50, "link_degree": 10, "bridge_degree": 100}
   }
 ]

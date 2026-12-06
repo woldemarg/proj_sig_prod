@@ -52,6 +52,7 @@ def main() -> int:
         profile["kind"]: call("POST", "/profiles", json=profile)["profile_id"]  # the same content: the same id
         for name in PROFILES
         for profile in json.loads((ROOT / name).read_text(encoding="utf-8"))
+        if profile["kind"] != "structural"  # the corpus is latent-only: no entity profile, so no structural layer
     }
     call("PUT", f"/corpora/{CORPUS}", json={"title": "the reference corpus", "profiles": profiles})
     started = time.monotonic()

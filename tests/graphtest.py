@@ -22,7 +22,7 @@ from ingestiontest import add, seal, supersede
 from pgtest import connect, role_url, rows
 from pipelinetest import GROW, PUBLISH, Crash
 
-[PARITY] = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))
+PARITY = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))[0]  # growth, first
 CONFIG = engine.EngineConfig(**{f.name: PARITY["config"][f.name] for f in dataclasses.fields(engine.EngineConfig)})
 # a threshold no row reaches, so rows are orphans; an existing concept absorbs their atoms; every step is clamped
 EDGES = dataclasses.replace(
@@ -122,8 +122,8 @@ def tables(url: str) -> list[list[tuple[Any, ...]]]:
 def start_graph(url: str) -> str:
     """What the graph service does at start-up (09 §3.1): register its default profile set, as `graph`."""
     with connect(url, "graph") as conn:
-        [profile_id] = register(conn, "ig_graph")
-    return profile_id
+        growth, _ = register(conn, "ig_graph")
+    return growth
 
 
 def stubs(*failing: tuple[str, int]) -> dict[str, Handler]:
