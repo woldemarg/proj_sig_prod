@@ -147,6 +147,8 @@ class _Stale(Exception):
 
 def grow(task: Task) -> None:
     """Apply the job's batch to its corpus's active growth run, once."""
+    if task.job.get("campaign_id"):  # a replay would apply as a batch, and its event would be the campaign's
+        raise JobFailed("invalid_request", "a regrow's replay and switch arrive with plan WP3.9", False)
     while True:
         try:
             return _grow(task)

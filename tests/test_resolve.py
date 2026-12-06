@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,7 +26,7 @@ from entitytest import (
     settle,
 )
 from ig_common.forms import canon, words
-from ig_common.worker import Worker
+from ig_common.worker import JobFailed, Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions, resolve
 from ig_ingestion import journal
@@ -384,3 +385,10 @@ def test_the_reference_corpus_s_name_layer_equals_the_prototype_s(url: str) -> N
         "incidence_sha256": hashlib.sha256(json.dumps(pairs, separators=(",", ":")).encode()).hexdigest(),
     }
     assert layer == recorded  # the 815 of criterion 3 of 04 §10 among them
+
+
+def test_a_reresolve_s_job_is_refused_until_its_replay_arrives() -> None:
+    job = {"job_id": "j", "campaign_id": "a", "input": {"cause": "reresolve"}}
+    with pytest.raises(JobFailed) as refused:
+        resolve.resolve(SimpleNamespace(job=job, conn=None))  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.retryable) == ("invalid_request", False)
