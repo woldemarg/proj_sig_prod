@@ -4,8 +4,9 @@
 CREATE TABLE entity.mentions (
     text_hash text NOT NULL,
     extractor_profile text NOT NULL,
-    spans jsonb NOT NULL CHECK (jsonb_typeof(spans) = 'array'),  -- {surface, label, score, start, end}; null offsets
-    lang text,                                                     -- for an imported cache (PL-26)
+    -- {surface, label, score, start, end}; the offsets are null in mentions imported from a cache (PL-26)
+    spans jsonb NOT NULL CHECK (jsonb_typeof(spans) = 'array'),
+    lang text,
     truncated boolean NOT NULL DEFAULT false,
     extracted_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (text_hash, extractor_profile)
@@ -30,7 +31,8 @@ CREATE TABLE entity.entities (
     redirect_to bigint REFERENCES entity.entities,
     resolution_profile text NOT NULL,  -- the profile that last resolved it
     created_change_seq bigint NOT NULL CHECK (created_change_seq >= 1),
-    UNIQUE (corpus_id, canonical_key)
+    UNIQUE (corpus_id, canonical_key),
+    CHECK ((status = 'merged') = (redirect_to IS NOT NULL))
 );
 
 -- Under `exact` several entities may share a `form_words` (PL-25): the key holds the entity.

@@ -55,3 +55,19 @@ def test_a_batch_is_resolved_once(db_url: str) -> None:
         conn.execute(APPLIED, ("k3", None, uuid.uuid4()))
         with pytest.raises(psycopg.errors.UniqueViolation):
             conn.execute(APPLIED, ("k4", 1, None))
+
+
+def test_an_entity_is_one_key_of_its_corpus_and_redirects_exactly_when_merged(db_url: str) -> None:
+    with connect(db_url, "entity") as conn:
+        [(bo,)] = conn.execute(ENTITY, ("bo", "bo")).fetchall()
+        with pytest.raises(psycopg.errors.UniqueViolation):  # the natural key a resolver looks up (03 §7.3 step 1)
+            conn.execute(ENTITY, ("bo", "Bo"))
+        conn.execute(ENTITY.replace("'c'", "'d'"), ("bo", "bo"))  # another corpus has its own
+        [(cy,)] = conn.execute(ENTITY, ("cy", "cy")).fetchall()
+        conn.execute("UPDATE entity.entities SET status = 'merged', redirect_to = %s WHERE entity_id = %s", (bo, cy))
+        for status, redirect in [("merged", None), ("active", bo), ("dormant", bo)]:
+            with pytest.raises(psycopg.errors.CheckViolation):
+                conn.execute(
+                    "UPDATE entity.entities SET status = %s, redirect_to = %s WHERE entity_id = %s",
+                    (status, redirect, bo),
+                )

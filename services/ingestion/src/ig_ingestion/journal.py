@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 import psycopg
-from ig_common import settings
+from ig_common import placeholder_text, settings
 from psycopg.types.json import Jsonb
 
 from ig_ingestion.sealing import LOCK, seal
@@ -60,7 +60,7 @@ def fixture(directory: Path) -> Source:
     recorded = json.loads((directory / "fixture.json").read_text(encoding="utf-8"))
     vectors = np.load(directory / "vectors.npy")
     names = [f"document-{n:02d}" for n in range(1, len(recorded["document_ends"]) + 1)]
-    texts = [f"chunk {row} ·" for row in range(len(vectors))]  # not ASCII: its characters and bytes differ
+    texts = [placeholder_text(row) for row in range(len(vectors))]
     return Source(names, texts, vectors, recorded["document_ends"], recorded["batch_ends"])
 
 
