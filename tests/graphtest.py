@@ -67,14 +67,20 @@ def around(centre: int, seed: int, count: int = 6) -> np.ndarray:
     return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
 
 
-def write(url: str, *documents: tuple[str, np.ndarray], version: int = 1) -> list[int]:
-    """Each document ready as `version` (superseding the version before), a chunk per row with that row as its vector;
-    the chunks' ids in the order of their positions in the next batch."""
+def write(
+    url: str, *documents: tuple[str, np.ndarray] | tuple[str, np.ndarray, list[str]], version: int = 1
+) -> list[int]:
+    """Each document ready as `version` (superseding the version before), a chunk per row with that row as its vector
+    and, if given, a text per row; the chunks' ids in the order of their positions in the next batch."""
     chunks = []
     with connect(url, "ingestion") as conn:
-        for name, vectors in documents:
-            axes = [0] * len(vectors)
-            ids = add(conn, name, axes) if version == 1 else supersede(conn, name, axes, version)
+        for name, vectors, *texts in documents:
+            axes, given = [0] * len(vectors), texts[0] if texts else None
+            ids = (
+                add(conn, name, axes, texts=given)
+                if version == 1
+                else supersede(conn, name, axes, version, texts=given)
+            )
             for chunk, row in zip(ids, vectors, strict=True):
                 conn.execute(SET_VECTOR, (str(row.tolist()), chunk))
             chunks += ids

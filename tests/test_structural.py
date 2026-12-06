@@ -51,6 +51,7 @@ SELECT c.chunk_id, c.entity_id FROM graph.chunk_entities c JOIN graph.entity_nod
 WHERE c.link_type = 'mention' AND n.anchor_status = 'bridging'
 """
 IN_ORDER = "SELECT chunk_id FROM ingestion.chunks ORDER BY batch_seq, chunk_id"
+PENDING = "SELECT node_ref, change FROM graph.pending_changes WHERE corpus_id = %s AND batch_seq = %s"
 Layers = tuple[dict[int, tuple[Any, ...]], set[tuple[Any, ...]], set[tuple[int, int]]]
 
 
@@ -129,9 +130,11 @@ def test_the_reference_corpus_builds_to_the_prototype_s_structural_layer_after_e
     assert rows(url, STATE, "c") == [(8, rows(url, "SELECT max(change_seq) FROM entity.link_changes")[0][0], 3115)]
 
 
-def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_cap_both_ways(url: str) -> None:
-    bound(url, structural=SMALL)  # caps 3 / 2 / 4
-    bound(url, structural=SMALL, corpus="o")  # another corpus, built beside it
+def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_cap_both_ways(
+    url: str, growth: str
+) -> None:
+    bound(url, structural=SMALL)  # caps 3 / 2 / 4; with the growth profile, so its builds file pending changes
+    bound(url, structural=SMALL, corpus="o")  # another corpus, built beside it, without a growth profile or an epoch
     document(url, "x", ["Ada Ito met Bo Lund.", "Bo Lund saw Ada Ito."], corpus="o")
     sealed(url, "o")
     steps = [
@@ -143,17 +146,24 @@ def test_incremental_layers_equal_a_whole_corpus_build_as_entities_cross_each_ca
         [("h", 1, "plain words only.")],  # no link changes
         [("i", 1, "Eve Gil."), ("d", 3, "plain.")],  # Eve alone leaves the edge it holds as `entity_hi`; Di drops to 0
     ]
-    seen = []
-    for step in steps:
+    seen, before = [], {}
+    for seq, step in enumerate(steps, start=1):
         for name, version, *texts in step:  # a chunk per text
             document(url, name, texts, version)
         sealed(url)
         settle(url, corpora=("c", "o"))
         layers = built(url)
         assert layers == whole(url, SMALL)
+        nodes = layers[0]  # 04 §7.5: a new node is `created`, a node whose anchor or name status moved `status_changed`
+        changed = [e for e, node in nodes.items() if e not in before or before[e][2:] != node[2:]]
+        filed = {(f"entity:{e}", "status_changed" if e in before else "created") for e in changed}
+        assert set(rows(url, PENDING, "c", seq)) == filed
+        before = nodes
         assert rows(url, STATE, "c")[0][2] == rows(url, CURRENT, "c")[0][0]
         seen.append(counted(layers))
     assert [counts for (counts,) in rows(url, LOGGED, "c")] == seen
+    changes = "SELECT corpus_id, change FROM graph.pending_changes"
+    assert set(rows(url, changes)) == {("c", "created"), ("c", "status_changed")}  # and none of corpus `o`
     # Ada's anchor degree 2, 4, 3, 2 crosses `max_degree` up and down and `link_degree` down; Bo's 2, 2, 3, 2 crosses
     # `link_degree` both ways; the name "ada ito" (2, 5, 4, 2) crosses `bridge_degree` both ways; the Ada-Bo edge goes
     # while both keep degree 2

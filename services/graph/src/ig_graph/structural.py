@@ -12,10 +12,11 @@ and name layers, one job a transaction, in set-based statements.
    layer, `bridge_degree` for the name layer (the `absolute` mode until Stage 5).
 5. The co-mention edges of the entities whose `mention` links changed are deleted and derived again from
    `chunk_entities`: two bridging anchors, each held by at most `link_degree` chunks, that share a chunk.
-6. The log row under the job's key, with the counters after it; the markers; `graph.structural.built.v1`.
+6. The pending changes of the batch's entities, if the corpus binds a growth profile and so publishes epochs: a new
+   node `created`, a changed status `status_changed` (04 §7.5 files them into the epoch of the batch); the log row
+   under the job's key, with the counters after it; the markers; `graph.structural.built.v1`.
 
-Only cause `batch` is built until the threshold sweep (plan WP3.8) and `reresolve` (WP3.10) arrive; status changes
-become pending changes with the epochs that join both layers (WP3.7).
+Only cause `batch` is built until the threshold sweep (plan WP3.8) and `reresolve` (WP3.10) arrive.
 """
 
 from typing import Any
@@ -57,6 +58,7 @@ NODES = """
 INSERT INTO graph.entity_nodes (entity_id, corpus_id, anchor_status, name_status)
 SELECT e, %(corpus)s, 'singleton', 'singleton' FROM unnest(%(entities)s::bigint[]) AS e
 ON CONFLICT (entity_id) DO NOTHING
+RETURNING entity_id
 """  # degrees move in a second statement: a candidate row's CHECK fails on a negative change before any conflict
 DEGREES = """
 UPDATE graph.entity_nodes n SET mention_degree = n.mention_degree + u.m, name_degree = n.name_degree + u.k
@@ -64,13 +66,23 @@ FROM unnest(%(entities)s::bigint[], %(mention)s::integer[], %(name)s::integer[])
 WHERE n.entity_id = u.e
 """
 STATUS = """
-UPDATE graph.entity_nodes SET
-    anchor_status = CASE WHEN mention_degree < 2 THEN 'singleton' WHEN mention_degree <= %(max_degree)s THEN 'bridging'
-                         ELSE 'hub' END,
-    name_status = CASE WHEN name_degree < 2 THEN 'singleton' WHEN name_degree <= %(bridge_degree)s THEN 'bridging'
-                       ELSE 'hub' END
-WHERE entity_id = ANY(%(entities)s)
-"""
+WITH due AS (
+    SELECT entity_id,
+           CASE WHEN mention_degree < 2 THEN 'singleton' WHEN mention_degree <= %(max_degree)s THEN 'bridging'
+                ELSE 'hub' END AS anchor,
+           CASE WHEN name_degree < 2 THEN 'singleton' WHEN name_degree <= %(bridge_degree)s THEN 'bridging'
+                ELSE 'hub' END AS name
+    FROM graph.entity_nodes WHERE entity_id = ANY(%(entities)s)
+)
+UPDATE graph.entity_nodes n SET anchor_status = due.anchor, name_status = due.name
+FROM due WHERE n.entity_id = due.entity_id AND (n.anchor_status, n.name_status) IS DISTINCT FROM (due.anchor, due.name)
+RETURNING n.entity_id
+"""  # the entities whose status changed
+PENDING = """
+INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
+SELECT %(corpus)s, %(seq)s, 'entity:' || e, c FROM unnest(%(refs)s::bigint[], %(changes)s::text[]) AS u (e, c)
+WHERE EXISTS (SELECT FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %(corpus)s AND kind = 'growth')
+"""  # an epoch files them, and a corpus without a growth profile has none (PL-33)
 UNLINK = """
 DELETE FROM graph.entity_comention
 WHERE corpus_id = %(corpus)s AND (entity_lo = ANY(%(entities)s) OR entity_hi = ANY(%(entities)s))
@@ -149,7 +161,8 @@ def build(task: Task) -> None:
 
 
 def _apply(conn: psycopg.Connection[Any], params: dict[str, Any], changes: list[tuple[Any, ...]]) -> list[int]:
-    """Steps 2 and 4: the changes applied, each entity's degrees moved by its changes, the statuses evaluated again;
+    """Steps 2 and 4, and the pending changes of step 6: the changes applied, each entity's degrees moved by its
+    changes, the statuses evaluated again; a new entity node is `created`, one whose status changed `status_changed`;
     the entities whose `mention` links changed."""
     net: dict[int, dict[str, int]] = {}
     for op, _, entity, link_type, _, _ in changes:
@@ -160,9 +173,11 @@ def _apply(conn: psycopg.Connection[Any], params: dict[str, Any], changes: list[
     conn.execute(DELETE, params | _columns([change for change in changes if change[0] == "remove"]))
     entities = list(net)
     degrees = {kind: [net[entity][kind] for entity in entities] for kind in ("mention", "name")}
-    conn.execute(NODES, params | {"entities": entities})
+    created = [entity for (entity,) in conn.execute(NODES, params | {"entities": entities})]
     conn.execute(DEGREES, params | degrees | {"entities": entities})
-    conn.execute(STATUS, params | {"entities": entities})
+    filed = {entity: "status_changed" for (entity,) in conn.execute(STATUS, params | {"entities": entities})}
+    filed |= dict.fromkeys(created, "created")
+    conn.execute(PENDING, params | {"refs": list(filed), "changes": list(filed.values())})
     return sorted({entity for _, _, entity, link_type, _, _ in changes if link_type == "mention"})
 
 
