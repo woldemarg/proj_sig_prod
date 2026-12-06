@@ -1,7 +1,8 @@
 """`entity.extract` (03 §7.2, PL-28): the mentions of a sealed batch's texts, extracted once per text and profile.
 
-1. The batch's distinct added texts that have no mention row under the job's extractor profile and fewer than
-   `ATTEMPTS` failed attempts; a text at the limit counts as failed and is not tried again.
+1. The batch's distinct added texts that have neither a mention row nor a failure row under the job's extractor
+   profile. A failure is final: a failed text counts as failed in every later batch and is not tried again, so its
+   rows never change once a batch that holds it is extracted, whenever the batch is resolved (PL-28).
 2. The profile's one model (`models.default`; routing arrives with a second model), texts in order of length, in
    portions of the worker's batch size.
 3. Per text, the best-scored span per canonical form, with its offsets (the prototype's `extract`).
@@ -34,9 +35,9 @@ from ig_common.worker import JobFailed, Task
 from psycopg.types.json import Jsonb
 
 JOB, EXTRACTED = "entity.extract", "entity.batch.extracted.v1"
-ATTEMPTS, FLOOR = 3, 20  # a text's failed attempts before it is given up, as a job's (09 §4); the guard's floor
+FLOOR = 20  # the guard's floor: a smaller batch fails only when every text failed
 DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError"}  # faults of the device, not of a text: a retry
-# ponytail: device faults known by class name; any other fault counts against the texts it met, up to `ATTEMPTS`
+# ponytail: device faults known by class name; any other fault fails the texts it met for good
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
 Predict = Callable[[list[str], list[str], float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
 Models = dict[str, Predict]  # by the `key` of the profile configuration they serve
@@ -48,7 +49,7 @@ SEALED = """
 SELECT batch_id FROM ingestion_api.batches_v1 WHERE (corpus_id, batch_seq, state) = (%(corpus)s, %(seq)s, 'sealed')
 """
 TEXTS = """
-SELECT t.text_hash, CASE WHEN m.text_hash IS NULL THEN t.text END, m.text_hash IS NOT NULL, coalesce(f.attempts, 0)
+SELECT t.text_hash, CASE WHEN m.text_hash IS NULL THEN t.text END, m.text_hash IS NOT NULL, f.text_hash IS NOT NULL
 FROM (SELECT DISTINCT c.text_hash, c.text FROM ingestion_api.batch_chunks_v1 b
       JOIN ingestion_api.chunks_v1 c USING (corpus_id, chunk_id)
       WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s AND b.op = 'add') t
@@ -65,8 +66,7 @@ FAILED = """
 INSERT INTO entity.extraction_failures (text_hash, extractor_profile, error)
 SELECT text_hash, %(profile)s, jsonb_build_object('code', 'content_rejected', 'message', message)
 FROM unnest(%(hashes)s::text[], %(messages)s::text[]) AS u (text_hash, message)
-ON CONFLICT (text_hash, extractor_profile) DO UPDATE
-SET attempts = extraction_failures.attempts + 1, error = excluded.error, last_attempt_at = now()
+ON CONFLICT DO NOTHING
 """
 
 
@@ -138,8 +138,8 @@ def handler(models: Models, batch_size: int) -> Callable[[Task], None]:
             raise JobFailed("not_found", f"batch {params['seq']} of corpus {params['corpus']} is not sealed", False)
         [(config,)] = conn.execute(CONFIG, (job["profile_id"],)).fetchall()
         texts = conn.execute(TEXTS, params).fetchall()
-        todo = sorted(((len(text), h, text) for h, text, cached, tried in texts if not cached and tried < ATTEMPTS))
-        given_up = sum(not cached and tried >= ATTEMPTS for _, _, cached, tried in texts)
+        todo = sorted(((len(text), h, text) for h, text, cached, gone in texts if not (cached or gone)))
+        given_up = sum(gone and not cached for _, _, cached, gone in texts)
         stored = failed = 0
         if todo:
             predict = models.get(key(config))
