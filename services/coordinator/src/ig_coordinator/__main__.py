@@ -5,21 +5,20 @@ pass stopped part-way rolls back (09 §6). `IG_DATABASE_URL` connects as role `c
 both; a flag that runs either alone comes when a deployment splits them.
 """
 
-import dataclasses
 import threading
 
 import uvicorn
 from ig_common import logs, settings
+from pydantic import PositiveFloat
 
 from ig_coordinator import api, scheduler
 
 
-@dataclasses.dataclass(frozen=True)
-class Settings:
+class Settings(settings.Settings):
     database_url: str
     coordinator_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0 and publishes the port on loopback
     coordinator_http_port: int = 8080
-    coordinator_poll_seconds: float = 1.0
+    coordinator_poll_seconds: PositiveFloat = 1.0
 
 
 def main() -> None:

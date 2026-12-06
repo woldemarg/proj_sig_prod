@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import httpx
+import pytest
 from ig_common import settings
 from ig_coordinator.__main__ import Settings
 from pgtest import connect, needs_database, role_url
@@ -27,6 +28,11 @@ def test_the_process_refuses_to_start_without_its_database() -> None:
 def test_the_process_listens_on_loopback_unless_its_container_says_otherwise() -> None:
     config = settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused"})
     assert config.coordinator_http_host == "127.0.0.1"  # plan decision 12: no open port before the proxy
+
+
+def test_the_process_refuses_a_poll_interval_that_would_spin_its_loop() -> None:
+    with pytest.raises(settings.SettingsError, match="IG_COORDINATOR_POLL_SECONDS is invalid"):
+        settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_COORDINATOR_POLL_SECONDS": "0"})
 
 
 def ready(port: int) -> bool:

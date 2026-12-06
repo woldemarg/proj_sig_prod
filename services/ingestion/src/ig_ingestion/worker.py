@@ -16,13 +16,14 @@ import hashlib
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 import psycopg
 from ig_common.worker import JobFailed, Task, envelope
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ValidationError
 
 from ig_ingestion import splitter
 
@@ -95,6 +96,33 @@ WHERE b.kind = 'embedding'
 """
 
 
+class Chunking(BaseModel):
+    """A chunking profile of the one type this worker applies, `recursive_char` (02 §3.1)."""
+
+    type: Literal["recursive_char"]
+    chunk_size: int
+    chunk_overlap: int
+    separators: list[str]
+
+
+class Embedding(BaseModel):
+    """An embedding profile (02 §3.2). A prefix it leaves out is empty, as the gateway reports a route without one."""
+
+    route: str
+    expected_model: str
+    dimensions: int
+    normalise: bool
+    query_prefix: str = ""
+    passage_prefix: str = ""
+    centring: str
+    storage: str
+
+    @property
+    def embeddable(self) -> bool:
+        """Whether this worker embeds under it: not the journal import's running mean, and in full precision."""
+        return (self.centring, self.storage) == ("none", "full")
+
+
 def gateway(url: str, token: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """A client of the LLM gateway at `url`, as caller `ingestion` with its service token (08 §6)."""
     headers = {"Authorization": f"Bearer {token}", "X-Caller": "ingestion"}
@@ -123,9 +151,9 @@ def handler(
             _stage(task, cur, key, "parse")
             text = _parse(data)
             _stage(task, cur, key, "chunk")
-            chunks = _chunk(task, cur, scope, _config(cur, given["chunking_profile"]), text)
+            chunks = _chunk(task, cur, scope, _profile(cur, given["chunking_profile"], Chunking), text)
             _stage(task, cur, key, "embed")
-            embedding = _config(cur, given["embedding_profile"])
+            embedding = _profile(cur, given["embedding_profile"], Embedding)
             _embed(task, cur, scope, embedding, given["embedding_profile"], client, texts_per_request, deadline_seconds)
             fields = ("document_id", "document_version", "chunking_profile", "embedding_profile")
             payload = {name: given[name] for name in fields} | {"chunk_count": chunks}
@@ -160,9 +188,17 @@ def _stage(task: Task, cur: Cursor, key: tuple[str, int], stage: str) -> None:
         cur.execute("UPDATE ingestion.documents SET state = 'processing' WHERE document_id = %s", key[:1])
 
 
-def _config(cur: Cursor, profile_id: str) -> dict[str, Any]:
+def _profile[P: BaseModel](cur: Cursor, profile_id: str, model: type[P]) -> P:
     [row] = cur.execute("SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %s", (profile_id,)).fetchall()
-    return dict(row["config"])
+    return _parsed(model, row["config"])
+
+
+def _parsed[P: BaseModel](model: type[P], config: dict[str, Any]) -> P:
+    try:
+        return model.model_validate(config)
+    except ValidationError:
+        message = f"the {model.__name__.lower()} profile is not one this worker applies"
+        raise JobFailed("profile_mismatch", message, retryable=False) from None
 
 
 def _fetch(blobs: Path, content_hash: str) -> bytes:
@@ -190,11 +226,9 @@ def _parse(data: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _chunk(task: Task, cur: Cursor, scope: tuple[str, str, int, str], config: dict[str, Any], text: str) -> int:
+def _chunk(task: Task, cur: Cursor, scope: tuple[str, str, int, str], config: Chunking, text: str) -> int:
     """One section, the whole text, and its chunks (02 §3.1 `recursive_char`), in one transaction; how many chunks."""
-    if config.get("type") != "recursive_char":
-        raise JobFailed("profile_mismatch", "the chunking profile is of a type this worker does not apply", False)
-    pieces = splitter.split(text, config["chunk_size"], config["chunk_overlap"], config["separators"])
+    pieces = splitter.split(text, config.chunk_size, config.chunk_overlap, config.separators)
     corpus, document, version, profile = scope
     task.check()
     with cur.connection.transaction():
@@ -213,7 +247,7 @@ def _embed(
     task: Task,
     cur: Cursor,
     scope: tuple[str, str, int, str],
-    config: dict[str, Any],
+    profile: Embedding,
     profile_id: str,
     client: httpx.Client,
     texts_per_request: int,
@@ -222,7 +256,7 @@ def _embed(
     """A vector for every chunk of the version still without one, a request at a time, each request's committed. Every
     request carries the job's correlation id and trace context (10 §9); one that fails retryably, the route check's
     too, is sent again while the step's deadline lasts (02 §8)."""
-    if (config.get("centring"), config.get("storage")) != ("none", "full"):
+    if not profile.embeddable:
         message = "the embedding profile is the journal import's, or not stored in full precision"
         raise JobFailed("profile_mismatch", message, retryable=False)
     job = task.job
@@ -230,40 +264,40 @@ def _embed(
         {"traceparent": job["traceparent"]} if job.get("traceparent") else {}
     )
     call = functools.partial(_call, client, headers=headers, deadline=time.monotonic() + deadline_seconds)
-    size = min(texts_per_request, _check_route(call, config).get("max_batch") or texts_per_request)
+    size = min(texts_per_request, _check_route(call, profile).get("max_batch") or texts_per_request)
     missing = cur.execute(MISSING, (*scope, profile_id)).fetchall()
     for start in range(0, len(missing), size):
         batch = missing[start : start + size]
-        vectors = _vectors(call, config, [row["text"] for row in batch])
+        vectors = _vectors(call, profile, [row["text"] for row in batch])
         task.check()
         literals = [str(vector) for vector in vectors]
         cur.execute(VECTORS, (scope[0], profile_id, [row["chunk_id"] for row in batch], literals))
 
 
-def _check_route(call: Call, config: dict[str, Any]) -> dict[str, Any]:
+def _check_route(call: Call, profile: Embedding) -> dict[str, Any]:
     """ING-9: the gateway's route that reports the model, dimension, normalisation and prefixes of the embedding
     profile. Its `max_batch`, if it has one, bounds a request (08 §7)."""
     expected = {
-        "route": config.get("route"),
+        "route": profile.route,
         "capability": "embeddings",
-        "model": config.get("expected_model"),
-        "dimensions": config.get("dimensions"),
-        "normalize": config.get("normalise"),
-        "query_prefix": config.get("query_prefix"),
-        "passage_prefix": config.get("passage_prefix"),
+        "model": profile.expected_model,
+        "dimensions": profile.dimensions,
+        "normalize": profile.normalise,
+        "query_prefix": profile.query_prefix,
+        "passage_prefix": profile.passage_prefix,
     }
     routes: list[dict[str, Any]] = call("GET", "/v1/routes")["routes"]
     for route in routes:
         if {name: route.get(name) for name in expected} == expected:
             return route
-    raise JobFailed("profile_mismatch", f"route {expected['route']} does not report the embedding profile", False)
+    raise JobFailed("profile_mismatch", f"route {profile.route} does not report the embedding profile", False)
 
 
-def _vectors(call: Call, config: dict[str, Any], texts: list[str]) -> list[list[float]]:
+def _vectors(call: Call, profile: Embedding, texts: list[str]) -> list[list[float]]:
     """The passages' vectors."""
-    answer = call("POST", "/v1/embeddings", {"model": config["route"], "input": texts, "input_type": "passage"})
+    answer = call("POST", "/v1/embeddings", {"model": profile.route, "input": texts, "input_type": "passage"})
     vectors = [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
-    if len(vectors) != len(texts) or any(len(vector) != config["dimensions"] for vector in vectors):
+    if len(vectors) != len(texts) or any(len(vector) != profile.dimensions for vector in vectors):
         raise JobFailed("profile_mismatch", "the gateway's vectors do not have the profile's dimension", False)
     return vectors
 
@@ -352,20 +386,27 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
 
 def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
     """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
-    profile bound to a corpus. Each job checks its own profile again."""
+    profile bound to a corpus that this worker embeds under, and from then on. While none is bound, true whenever the
+    gateway answers. Each job checks its own profile again."""
     passed = False
 
     def ready() -> bool:
         nonlocal passed
-        if not passed:
-            with psycopg.connect(url) as conn:
-                configs = [config for (config,) in conn.execute(BOUND)]
-            try:
-                for config in configs:
-                    _check_route(functools.partial(_call, client), config)  # one request
-            except JobFailed:
-                return False
-            passed = True
-        return passed
+        if passed:
+            return True
+        call = functools.partial(_call, client)  # one request each
+        with psycopg.connect(url) as conn:
+            configs = [config for (config,) in conn.execute(BOUND)]
+        try:
+            profiles = [profile for profile in (_parsed(Embedding, c) for c in configs) if profile.embeddable]
+            if not profiles:
+                call("GET", "/v1/routes")
+                return True
+            for profile in profiles:
+                _check_route(call, profile)
+        except JobFailed:
+            return False
+        passed = True
+        return True
 
     return ready

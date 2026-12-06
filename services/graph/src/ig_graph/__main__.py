@@ -6,7 +6,6 @@ which ends with the process: a batch stopped part-way rolls back.
 latest batch (04 §4). ponytail: one worker thread, one job at a time; the epoch lag is the coordinator's corpus metric.
 """
 
-import dataclasses
 import json
 import logging
 import sys
@@ -20,6 +19,7 @@ from ig_common import http, logs, settings
 from ig_common.worker import Handler, Worker
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
+from pydantic import PositiveFloat
 
 from ig_graph import epochs, latent
 
@@ -33,12 +33,11 @@ WHERE r.state = 'active' AND l.batch_seq IS NOT NULL ORDER BY r.corpus_id, l.bat
 """  # a consolidation logs no batch; a run being built is not the corpus's (Stage 3)
 
 
-@dataclasses.dataclass(frozen=True)
-class Settings:
+class Settings(settings.Settings):
     database_url: str
     graph_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
     graph_http_port: int = 8082
-    graph_poll_seconds: float = 1.0
+    graph_poll_seconds: PositiveFloat = 1.0
 
 
 def register(conn: psycopg.Connection[Any]) -> list[str]:

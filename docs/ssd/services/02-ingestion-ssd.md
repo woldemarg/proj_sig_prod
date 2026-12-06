@@ -111,7 +111,7 @@ settings. They go into the first `adaptive_parent_child` profile and are tuned i
 | `expected_model` | the `provider/model` label the route must report |
 | `dimensions` | vector dimension |
 | `normalise` | unit length (always true) |
-| `query_prefix`, `passage_prefix` | the text the model expects before a question and before a passage; the gateway applies them, and the start-up check compares them with the route ([08 §8](08-llm-gateway-ssd.md#8-integration-requirements)) |
+| `query_prefix`, `passage_prefix` | the text the model expects before a question and before a passage, empty when left out; the gateway applies them, and the start-up check compares them with the route ([08 §8](08-llm-gateway-ssd.md#8-integration-requirements)) |
 | `centring` | `none`, or `running_mean` for the journal import only |
 | `storage` | full or half precision |
 
@@ -230,7 +230,8 @@ whose current version has no dead or cancelled job to retry; idempotency key reu
   `media_type` field, or else the file part's content type, without its parameters. A field with a NUL character, or
   an empty title, is `invalid_request`; so is a submission whose label holds one or whose `declared_documents` is
   above 2,147,483,647. A body longer than `IG_INGESTION_MAX_UPLOAD_BYTES` and 64 KiB for the other fields, or one
-  without a length, is `payload_too_large` before it is read.
+  without a length, is `payload_too_large` before it is read. An empty file is `invalid_request` (IM-35); a file of
+  white space only is a document without text, `ready` with no chunks (section 7.2).
 - An upload is written to the blob store as `<content_hash>` in the transaction that registers its version, through
   a temporary file and a rename. A registration that fails after the write leaves an unreferenced file under its
   content hash, which a later upload of that content overwrites. Until an object store is needed the blob store is a
@@ -457,7 +458,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 | External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
 | Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
-| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway |
+| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route, once, after which the check holds; while no such profile is bound, the gateway answers `GET /v1/routes` (IM-35) |
 
 Common variables and conventions: [11 §4](../infrastructure/11-deployment-operations-ssd.md#4-configuration).
 

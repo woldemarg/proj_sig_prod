@@ -302,6 +302,7 @@ def test_the_error_cases_of_registration(client: TestClient, url: str, blobs: Pa
     assert register(client, "charset", b"y", media="text/plain; charset=utf-8").status_code == 202
     assert error(register(client, "big", b"x" * (MAX_UPLOAD + 1))) == (413, "payload_too_large")
     assert register(client, "limit", b"z" * MAX_UPLOAD).status_code == 202
+    assert error(register(client, "empty", b"")) == (400, "invalid_request")  # no content to register (IM-35)
     # refused before it is read: even its media type is not looked at
     whole = {"file": ("upload.bin", b"x" * (MAX_UPLOAD + 2**16 + 1), "application/pdf")}
     assert error(client.post(DOCUMENTS, data={"external_id": "a", "title": "t"}, files=whole, headers=CURATOR)) == (

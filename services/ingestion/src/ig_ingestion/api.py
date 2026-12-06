@@ -262,6 +262,8 @@ def register_document(
     data = file.file.read(config.max_upload_bytes + 1)
     if len(data) > config.max_upload_bytes:
         raise http.ApiError("payload_too_large", f"the file is larger than {config.max_upload_bytes} bytes")
+    if not data:
+        raise http.ApiError("invalid_request", "the file is empty", {"fields": ["file"]})
     digest = hashlib.sha256(data).hexdigest()
     fields = {
         "external_id": external_id,

@@ -5,8 +5,31 @@ from pathlib import Path
 
 import ig_ingestion.__main__ as process
 import pytest
+from ig_common import settings
 from ig_common.settings import SettingsError
 from ig_ingestion.__main__ import directory
+
+REQUIRED = {
+    "IG_DATABASE_URL": "postgresql://unused",
+    "IG_BLOB_STORE_URL": "file:///blobs",
+    "IG_LLM_GATEWAY_URL": "http://127.0.0.1:1",
+    "IG_SERVICE_TOKEN": "t",
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("IG_INGESTION_MAX_UPLOAD_BYTES", "0"),
+        ("IG_INGESTION_SEAL_MAX_CHUNKS", "0"),
+        ("IG_INGESTION_EMBED_REQUEST_TEXTS", "-2"),
+        ("IG_INGESTION_EMBED_DEADLINE_SECONDS", "-1"),
+        ("IG_INGESTION_ALLOWED_MEDIA_TYPES", " , "),
+    ],
+)
+def test_a_value_outside_its_bounds_stops_the_process(name: str, value: str) -> None:
+    with pytest.raises(SettingsError, match=f"{name} is invalid"):
+        settings.load(process.Settings, REQUIRED | {name: value})
 
 
 def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_server_returns(
@@ -25,13 +48,7 @@ def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_serve
             calls.append("release")
             return True
 
-    variables = {
-        "IG_DATABASE_URL": "postgresql://unused",
-        "IG_BLOB_STORE_URL": tmp_path.as_uri(),
-        "IG_LLM_GATEWAY_URL": "http://127.0.0.1:1",
-        "IG_SERVICE_TOKEN": "t",
-    }
-    for name, value in variables.items():
+    for name, value in (REQUIRED | {"IG_BLOB_STORE_URL": tmp_path.as_uri()}).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(process, "Worker", Worker)
     monkeypatch.setattr(process.logs, "configure", lambda service: None)

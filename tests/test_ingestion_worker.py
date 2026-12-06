@@ -280,6 +280,30 @@ def test_the_worker_is_ready_once_the_gateway_reports_every_bound_embedding_prof
         assert process.get("/ready").status_code == 200  # checked until it passes once; each job checks again
 
 
+def test_with_no_profile_it_embeds_under_bound_the_worker_is_ready_while_the_gateway_answers(url: str) -> None:
+    gateway = Gateway()
+    gateway.route["model"] = "provider/model-b"  # the route reports no profile of this test
+    ready = worker.routes_ready(role_url(url, "ingestion"), client_of(gateway))
+    gateway.down = 1
+    assert not ready()  # the gateway does not answer
+    assert ready()  # nothing bound to compare with
+    journal = bind(url, EMBEDDING | {"centring": "running_mean"})  # the journal import's: never embedded under
+    assert ready()
+    with connect(url, "coordinator") as conn:  # criterion 6 of 02 §10: a profile bound later is checked
+        register = "SELECT pipeline.register_profile('embedding', 'w', %s::jsonb)"
+        [(profile,)] = conn.execute(register, (json.dumps(EMBEDDING),)).fetchall()
+        rebind = "UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE profile_id = %s"
+        conn.execute(rebind, (profile, journal["embedding"]))
+    assert not ready()
+    gateway.route["model"] = MODEL
+    assert ready()
+
+
+def test_a_bound_profile_without_prefixes_matches_a_route_without_them(url: str) -> None:
+    bind(url, {name: value for name, value in EMBEDDING.items() if not name.endswith("_prefix")})
+    assert worker.routes_ready(role_url(url, "ingestion"), client_of(Gateway()))()
+
+
 FAILURES: dict[str, tuple[str, str, dict[str, Any]]] = {  # case: stage, code, what differs from a clean run
     "not utf-8": ("parse", "content_rejected", {"content": b"\xff\xfe not text"}),
     "a NUL character": ("parse", "content_rejected", {"content": b"one\x00two"}),

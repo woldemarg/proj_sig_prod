@@ -165,8 +165,7 @@ def load(conn: psycopg.Connection, corpus_id: str, source: Source) -> list[int]:
     return added
 
 
-@dataclasses.dataclass(frozen=True)
-class Settings:
+class Settings(settings.Settings):
     database_url: str
     reference_journal: str = ""  # the journal's directory: its texts and titles instead of the placeholders
 
