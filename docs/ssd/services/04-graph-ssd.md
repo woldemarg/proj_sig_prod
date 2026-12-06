@@ -358,7 +358,8 @@ A retired chunk leaves the graph in the batch that lists it as `retire`.
 
 Consequence: after many retirements a centroid still carries the influence of chunks that are gone. The drift is
 bounded per batch by the trust region but not corrected. The remedy is a `regrow` campaign; the ratio of retired to
-current chunks since the last regrow is exported as a metric so that an operator can decide (section 12, G-4).
+current chunks since the last regrow is exported as a metric (`ig_graph_retired_ratio`, PL-41) so that an operator
+can decide (section 12, G-4).
 
 ### 7.5 Epoch publication
 
@@ -422,18 +423,22 @@ only on a quiet corpus, and while it is open no normal job of the corpus is crea
 never meet normal work (PL-19, PL-21).
 
 - **The run.** The coordinator cannot write this service's schema, so the first replay job creates the new
-  `growth_run` (state `building`, `campaign_id` set) in its transaction, after removing a run that a cancelled
-  `regrow` left `building`, with its rows in `concepts`, `chunk_concepts`, `concept_related` and `growth_log`; later
-  replay jobs find the run by `campaign_id`. A replay job checks its profile against the registry and the run it
-  builds, never against the corpus's binding, which still names the old profile.
-- **Replay.** A replay job runs section 7.2 into rows of the new run. It emits no event and writes no pending change,
-  also when it is run again for a batch that the run has applied.
+  `growth_run` (state `building`, `campaign_id` set, the active run's `embedding_profile`) in its transaction, after
+  removing a run that a cancelled `regrow` left `building`, with its rows in `concepts`, `chunk_concepts`,
+  `concept_related` and `growth_log`; later replay jobs find the run by `campaign_id`. That transaction first renews
+  the job's lease, which locks the job's row against a cancel, so a job of a cancelled campaign removes and creates no
+  run. A replay job checks its profile against the registry and the run it builds, never against the corpus's
+  binding, which still names the old profile.
+- **Replay.** A replay job runs section 7.2 into rows of the new run, on the chunks its batch added that no batch up
+  to the active run's marker retires: the new run grows as if the retired chunks had never been, so their drift
+  (section 7.4) is gone (PL-41). It emits no event and writes no pending change, also when it is run again for a
+  batch that the run has applied.
 - **Switch.** The job of the last batch (`switch = true`) in its transaction switches the states (`building` →
   `active`, `active` → `retired`), increments `state_version`, writes `created` pending changes for the concepts of the
   run it activates, and emits `graph.latent.grown.v1` with `cause = rebuild`. The coordinator then binds the new
   profile and the event triggers an epoch with that cause, which closes the campaign. A crash before this commit
   leaves the old run active. Because only the switch writes pending changes, a cancelled `regrow` leaves none for
-  the next batch's epoch to file.
+  the next batch's epoch to file. Run again, the switch job emits its event again, which the event log keeps once.
 
 Readers keep the active run until the switch. A batch sealed during the campaign is grown after it, on the new run
 (or on the old one after a cancel). Concept ids of the new run are new; there are no redirects from the old run, and
@@ -505,7 +510,8 @@ Acceptance criteria:
 3. **Name parity.** 815 distinct `form_words` among name-bridging entities, and the passages reached by a bridge
    expansion equal the prototype's in-process result on 200 random seed sets.
 4. Every epoch satisfies invariant 3 of [01 §15](../01-target-architecture.md#15-invariants).
-5. A `regrow` with an unchanged profile ends with the same counts as the active run.
+5. A `regrow` with an unchanged profile ends with the same counts, centroids, memberships and relations as the active
+   run when no chunk has retired, and otherwise with those of a growth of the current chunks alone (PL-41).
 
 ---
 

@@ -26,7 +26,19 @@ LATEST = """
 SELECT DISTINCT ON (r.corpus_id) r.corpus_id, l.statistics
 FROM graph.growth_log l JOIN graph.growth_runs r USING (growth_run)
 WHERE r.state = 'active' AND l.batch_seq IS NOT NULL ORDER BY r.corpus_id, l.batch_seq DESC
-"""  # a consolidation logs no batch; a run being built is not the corpus's (Stage 3)
+"""  # a consolidation logs no batch; a run being built is not the corpus's
+# the chunks retired since the active run's last regrow (whose jobs log cause `rebuild`), to the current chunks: the
+# drift its centroids carry, which a regrow removes (04 §7.4)
+RETIRED = """
+SELECT r.corpus_id, (
+    SELECT count(*) FILTER (WHERE c.retired_batch_seq <= r.applied_batch_seq AND c.retired_batch_seq > coalesce((
+               SELECT max(l.batch_seq) FROM graph.growth_log l
+               WHERE l.growth_run = r.growth_run AND l.result->>'cause' = 'rebuild'), 0))::float8
+           / nullif(count(*) FILTER (WHERE c.retired_batch_seq IS NULL OR c.retired_batch_seq > r.applied_batch_seq), 0)
+    FROM ingestion_api.chunks_v1 c WHERE c.corpus_id = r.corpus_id AND c.batch_seq <= r.applied_batch_seq
+) AS ratio
+FROM graph.growth_runs r WHERE r.state = 'active'
+"""
 
 
 class Settings(settings.Settings):
@@ -37,7 +49,8 @@ class Settings(settings.Settings):
 
 
 def _metrics(pool: ConnectionPool[http.Conn]) -> str:
-    """Every number of each corpus's latest batch statistics and counts, one gauge family per name."""
+    """Every number of each corpus's latest batch statistics and counts, one gauge family per name, and its retired
+    ratio (IM-38)."""
     families: dict[str, list[str]] = {}
     with pool.connection() as conn:
         for row in conn.execute(LATEST):
@@ -45,7 +58,13 @@ def _metrics(pool: ConnectionPool[http.Conn]) -> str:
                 if isinstance(value, int | float):  # not the numeric settings, nor a cold start's threshold
                     sample = f'ig_graph_batch_{name}{{corpus_id="{row["corpus_id"]}"}} {value}'
                     families.setdefault(name, []).append(sample)
-    return "".join(f"# TYPE ig_graph_batch_{name} gauge\n" + "\n".join(s) + "\n" for name, s in families.items())
+        retired = [
+            f'ig_graph_retired_ratio{{corpus_id="{r["corpus_id"]}"}} {r["ratio"]}'
+            for r in conn.execute(RETIRED)
+            if r["ratio"] is not None
+        ]
+    gauges = "".join(f"# TYPE ig_graph_batch_{name} gauge\n" + "\n".join(s) + "\n" for name, s in families.items())
+    return gauges + ("# TYPE ig_graph_retired_ratio gauge\n" + "\n".join(retired) + "\n" if retired else "")
 
 
 def create(url: str) -> FastAPI:
