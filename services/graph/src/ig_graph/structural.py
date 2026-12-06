@@ -20,7 +20,8 @@ A threshold sweep (cause `threshold_sweep`, the job of a `restructure` campaign)
 profile's caps it evaluates every entity of the corpus again and derives all its co-mention edges again, files the
 status changes at the layer's batch marker (the lower marker of 04 §5: a campaign runs on a quiet corpus, whose two
 layers have applied the same batch), records the profile, and moves neither the batch marker nor `current_chunks`.
-A build of cause `reresolve` arrives with WP3.10.
+A build of cause `reresolve` (after a `reresolve` campaign's job) applies the job's net change as a batch's build
+applies its changes, after no particular batch, and moves neither marker of a batch either.
 """
 
 from typing import Any
@@ -87,7 +88,7 @@ INSERT INTO graph.pending_changes (corpus_id, batch_seq, node_ref, change)
 SELECT %(corpus)s, coalesce(%(seq)s, %(applied_batch)s), 'entity:' || e, c
 FROM unnest(%(refs)s::bigint[], %(changes)s::text[]) AS u (e, c)
 WHERE EXISTS (SELECT FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %(corpus)s AND kind = 'growth')
-"""  # an epoch files them, and a corpus without a growth profile has none (PL-33); a sweep's at the layer's marker
+"""  # an epoch files them; a corpus without a growth profile has none (PL-33); a sweep's, a reresolve's: at the marker
 UNLINK = """
 DELETE FROM graph.entity_comention
 WHERE corpus_id = %(corpus)s AND (%(every)s OR entity_lo = ANY(%(entities)s) OR entity_hi = ANY(%(entities)s))
@@ -141,9 +142,8 @@ def build(task: Task) -> None:
     params = {"corpus": job["corpus_id"], "profile": job["profile_id"], "key": job["idempotency_key"]}
     params |= {"cause": job["input"]["cause"], "seq": job["input"].get("batch_seq")}
     params |= {"through": job["input"]["through_change_seq"], "every": params["cause"] == "threshold_sweep"}
-    if params["cause"] not in ("batch", "threshold_sweep"):
-        message = f"a build of cause {params['cause']} arrives with its campaign (plan WP3.10)"
-        raise JobFailed("invalid_request", message, False)
+    if params["cause"] not in ("batch", "threshold_sweep", "reresolve"):  # a consolidation's: Stage 5 (PL-27)
+        raise JobFailed("invalid_request", f"a build of cause {params['cause']} arrives with Stage 5", False)
     [(config,)] = conn.execute(CONFIG, params).fetchall()
     if config.get("mode") != "absolute":
         raise JobFailed("profile_mismatch", "this release builds under the `absolute` caps only (04 §3.2)", False)
@@ -158,7 +158,7 @@ def build(task: Task) -> None:
         if not params["every"]:  # a sweep takes its own profile: it is the campaign's new one (09 §8)
             if profile != params["profile"]:
                 raise JobFailed("profile_mismatch", "the corpus's layers were built under another profile", False)
-            if applied_batch != params["seq"] - 1:
+            if params["cause"] == "batch" and applied_batch != params["seq"] - 1:
                 raise JobFailed("conflict", f"batch {params['seq'] - 1} of the corpus is not built yet", True)
         params["applied_batch"] = applied_batch
         mentioned = _apply(conn, params, conn.execute(FEED, params | {"applied": applied}).fetchall())

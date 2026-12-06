@@ -279,14 +279,14 @@ def test_a_profile_of_another_mode_or_other_than_the_layers_was_built_under_is_r
     ]
 
 
-def test_a_build_of_another_cause_and_a_merge_change_are_refused_until_their_stages() -> None:
+def test_a_consolidation_s_build_and_a_merge_change_are_refused_until_stage_5() -> None:
     job = {"corpus_id": "c", "profile_id": "p", "idempotency_key": "k"}
-    job |= {"input": {"cause": "reresolve", "batch_seq": None, "through_change_seq": 0}}
-    with pytest.raises(JobFailed) as reresolve:
+    job |= {"input": {"cause": "consolidation", "batch_seq": None, "through_change_seq": 0}}
+    with pytest.raises(JobFailed) as consolidation:
         structural.build(SimpleNamespace(job=job, conn=None))  # type: ignore[arg-type]
     with pytest.raises(JobFailed) as merge:
         structural._apply(None, {}, [("merge", 1, 2, "mention", None, None)])  # type: ignore[arg-type]
-    assert [(e.value.code, e.value.retryable) for e in (reresolve, merge)] == [("invalid_request", False)] * 2
+    assert [(e.value.code, e.value.retryable) for e in (consolidation, merge)] == [("invalid_request", False)] * 2
 
 
 def test_a_threshold_sweep_equals_a_whole_corpus_build_under_its_caps_and_the_sweep_back_the_original(
