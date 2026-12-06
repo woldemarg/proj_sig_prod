@@ -160,11 +160,13 @@ Notes:
   imported from the prototype's cache have null offsets (PL-26): the cache stores, per text, rows
   `[surface, label, score]` under the first 16 hexadecimal digits of the SHA-1 of the text, after a header with the
   model, labels, threshold and library version. The import maps the keys through the source's own texts (the
-  journal's chunk texts), so it needs no corpus and runs before the corpus's first seal: the `entity.extract` job of
-  each sealed batch then finds its texts extracted. It stores the rows under the parity extractor profile and refuses
-  a source made with another model, labels, threshold or library version than that profile's, and a text without a
-  row. The text-free fixture of the reference corpus holds, per chunk, form ordinals with label and score, imported
-  under the chunk's placeholder text with placeholder surfaces.
+  journal's chunk texts), so it needs no corpus and runs before the corpus's first seal. It stores the rows under the
+  parity extractor profile and refuses a source made with another model, labels, threshold or library version than
+  that profile's, and a text without a row. A corpus that takes imported mentions binds that parity extractor, not
+  `stub`: its `entity.extract` jobs then find every text extracted, and complete on a worker that holds the `stub`
+  model only (section 7.2); `stub` is bound by the corpora that import none. The text-free fixture of the reference
+  corpus holds, per chunk, form ordinals with label and score, imported under the chunk's placeholder text with
+  placeholder surfaces.
 - `forms.form_words` is the word normal form shared by forms, texts and questions: lower-case words, possessives and
   the punctuation between words dropped ([Existing] `mentions.py`, `words`). An entity has one name form,
   `words(canonical form)`. Under the `exact` profile several entities may share one `form_words` (the prototype's

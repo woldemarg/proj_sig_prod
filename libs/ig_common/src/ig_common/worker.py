@@ -15,7 +15,6 @@ It validates the claimed job and the events it emits when given a `validate` cal
 
 import contextlib
 import dataclasses
-import json
 import logging
 import os
 import signal
@@ -25,7 +24,6 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
-from importlib.resources import files
 from typing import Any
 
 import psycopg
@@ -140,14 +138,6 @@ def _checked(validate: Validate | None, contract: str, document: dict[str, Any],
         validate(contract, document)
     except Exception as refused:  # the message names the contract only: a document may hold text
         raise JobFailed(code, f"the {contract} contract refuses it", retryable) from refused
-
-
-def register(conn: psycopg.Connection[Any], package: str) -> list[str]:
-    """The default profile set of `package` (its `profiles.json`) registered, as the service's role (09 §3.1;
-    idempotent: a profile is its content's hash); their ids."""
-    profiles = json.loads(files(package).joinpath("profiles.json").read_text(encoding="utf-8"))
-    query = "SELECT pipeline.register_profile(%s, %s, %s)"
-    return [conn.execute(query, (p["kind"], p["name"], Jsonb(p["config"]))).fetchall()[0][0] for p in profiles]
 
 
 class Worker:

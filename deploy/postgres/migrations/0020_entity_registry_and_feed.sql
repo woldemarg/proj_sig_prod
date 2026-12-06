@@ -52,13 +52,13 @@ CREATE TABLE entity.link_changes (
     batch_seq bigint,  -- null for a corpus-scoped job: a `reresolve`
     op text NOT NULL CHECK (op IN ('add', 'remove', 'merge')),
     chunk_id bigint,
-    entity_id bigint,
+    entity_id bigint REFERENCES entity.entities,
     link_type text CHECK (link_type IN ('mention', 'name')),
     label text,
     score double precision,
     resolution_profile text NOT NULL,
-    from_entity_id bigint,
-    to_entity_id bigint,
+    from_entity_id bigint REFERENCES entity.entities,
+    to_entity_id bigint REFERENCES entity.entities,
     PRIMARY KEY (corpus_id, change_seq),
     CHECK (CASE WHEN op = 'merge' THEN from_entity_id IS NOT NULL AND to_entity_id IS NOT NULL
                 ELSE chunk_id IS NOT NULL AND entity_id IS NOT NULL AND link_type IS NOT NULL END)

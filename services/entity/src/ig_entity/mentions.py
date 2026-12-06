@@ -3,13 +3,13 @@ extractor profile, without a model and without a corpus.
 
     python -m ig_entity.mentions <fixture>
 
-Run it before the journal import (`ig_ingestion.journal`), so that the `entity.extract` job of each sealed batch finds
-every text extracted. `<fixture>` is the text-free fixture (`fixtures/reference`): per chunk, form ordinals with label
-and score, stored under the chunk's placeholder text with placeholder surfaces. Where `IG_REFERENCE_JOURNAL` names the
-journal's directory, its chunk texts and mention cache instead, once both files match the fixtures' checksums: the
-cache keys a text by the first 16 hexadecimal digits of its SHA-1. Either way the source must be made with the
-profile's model, labels, threshold and library version, every text must have a row, offsets are null, and a second
-run changes nothing. `IG_DATABASE_URL` connects as role `entity`.
+Run it before the journal import (`ig_ingestion.journal`) of a corpus that binds the parity extractor, not `stub`,
+so that the `entity.extract` job of each sealed batch finds every text extracted. `<fixture>` is the text-free fixture
+(`fixtures/reference`): per chunk, form ordinals with label and score, stored under the chunk's placeholder text with
+placeholder surfaces. Where `IG_REFERENCE_JOURNAL` names the journal's directory, its chunk texts and mention cache
+instead, once both files match the fixtures' checksums: the cache keys a text by the first 16 hexadecimal digits of
+its SHA-1. Either way the source must be made with the profile's model, labels, threshold and library version, every
+text must have a row, offsets are null, and a second run changes nothing. `IG_DATABASE_URL` connects as role `entity`.
 """
 
 import argparse
@@ -22,7 +22,7 @@ from typing import Any
 
 import psycopg
 from ig_common import placeholder_text, settings
-from ig_common.worker import register
+from ig_common.profiles import register
 from psycopg.types.json import Jsonb
 
 Rows = list[list[Any]]  # [surface, label, score] per canonical form of a text

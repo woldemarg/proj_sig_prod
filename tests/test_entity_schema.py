@@ -35,17 +35,33 @@ def test_forms_v1_publishes_the_projectable_forms_only(db_url: str) -> None:
         assert conn.execute("SELECT form_words, entity_id FROM entity_api.forms_v1").fetchall() == [("ada", one)]
 
 
-def test_a_change_names_its_link_or_for_a_merge_both_entities(db_url: str) -> None:
+def test_a_change_names_its_link_or_for_a_merge_both_entities_and_only_registered_ones(db_url: str) -> None:
     with connect(db_url, "entity") as conn:
-        conn.execute(CHANGE, (1, "add", 7, 1, "mention", None, None))
-        conn.execute(CHANGE, (2, "merge", None, None, None, 1, 2))
-        for seq, op, chunk, entity, link_type, lo, hi in [
-            (3, "add", None, 1, "mention", None, None),
-            (3, "remove", 7, 1, None, None, None),
-            (3, "merge", None, None, None, 1, None),
+        [(eve,)] = conn.execute(ENTITY, ("eve", "eve")).fetchall()
+        [(fay,)] = conn.execute(ENTITY, ("fay", "fay")).fetchall()
+        conn.execute(CHANGE, (1, "add", 7, eve, "mention", None, None))
+        conn.execute(CHANGE, (2, "merge", None, None, None, eve, fay))
+        for refused, cases in [
+            (
+                psycopg.errors.CheckViolation,
+                [
+                    (3, "add", None, eve, "mention", None, None),
+                    (3, "remove", 7, eve, None, None, None),
+                    (3, "merge", None, None, None, eve, None),
+                ],
+            ),
+            (  # an entity id is an identity value, never 0
+                psycopg.errors.ForeignKeyViolation,
+                [
+                    (3, "add", 7, 0, "mention", None, None),
+                    (3, "merge", None, None, None, 0, fay),
+                    (3, "merge", None, None, None, eve, 0),
+                ],
+            ),
         ]:
-            with pytest.raises(psycopg.errors.CheckViolation):
-                conn.execute(CHANGE, (seq, op, chunk, entity, link_type, lo, hi))
+            for seq, op, chunk, entity, link_type, lo, hi in cases:
+                with pytest.raises(refused):
+                    conn.execute(CHANGE, (seq, op, chunk, entity, link_type, lo, hi))
 
 
 def test_a_batch_is_resolved_once(db_url: str) -> None:

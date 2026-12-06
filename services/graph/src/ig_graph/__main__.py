@@ -12,7 +12,8 @@ import sys
 import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
-from ig_common.worker import Handler, Worker, register
+from ig_common.profiles import register
+from ig_common.worker import Handler, Worker
 from psycopg_pool import ConnectionPool
 
 from ig_graph import epochs, latent

@@ -12,7 +12,8 @@ from typing import Any
 
 import numpy as np
 from contracts import validate
-from ig_common.worker import Handler, JobFailed, Task, Worker, register
+from ig_common.profiles import register
+from ig_common.worker import Handler, JobFailed, Task, Worker
 from ig_coordinator import scheduler
 from ig_coordinator.rules import EPOCH, GROWN
 from ig_graph import engine, latent, store

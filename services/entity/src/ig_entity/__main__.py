@@ -10,7 +10,7 @@ import psycopg
 import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
-from ig_common.worker import register
+from ig_common.profiles import register
 
 log = logging.getLogger("ig_entity")
 SCHEMA_VERSION = 20  # the last migration this release reads; `/ready` needs the database at it or beyond
