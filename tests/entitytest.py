@@ -1,6 +1,8 @@
 """Helpers of the entity service's tests: corpora bound to the service's profiles, documents of chosen texts sealed
 batch by batch, the extractor and the resolver run until nothing is claimable, and the oracle of 03 §7.3."""
 
+import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -12,12 +14,21 @@ from ig_coordinator import scheduler
 from ig_entity import extract, mentions, resolve
 from ig_graph import structural
 from ig_ingestion import journal
-from ingestiontest import add, bind_parity, seal, supersede
+from ingestiontest import FIXTURE, JOURNAL, add, bind_parity, seal, supersede
 from pgtest import connect, role_url, rows
 from pipelinetest import bind
 
 CONFIGS = {p["name"]: p["config"] for p in mentions.PROFILES}
 STUB: extract.Models = {extract.key(CONFIGS["stub"]): extract.stub}
+NAMED = """
+SELECT c.text, e.canonical_key, l.link_type FROM entity.links l
+JOIN ingestion.chunks c USING (chunk_id) JOIN entity.entities e USING (entity_id) WHERE l.corpus_id = %s
+"""  # comparable across corpora
+STATES = """
+SELECT input->>'batch_seq', status, error->>'code', error->>'retryable' FROM pipeline.jobs
+WHERE job_type = %s ORDER BY 1
+"""
+IN_ORDER = "SELECT chunk_id FROM ingestion.chunks ORDER BY batch_seq, chunk_id"
 CURRENT = """
 SELECT c.chunk_id, c.text, m.spans FROM ingestion_api.chunks_v1 c
 JOIN pipeline_api.corpus_profiles_v1 p ON (p.corpus_id, p.kind) = (c.corpus_id, 'extractor')
@@ -57,15 +68,38 @@ def corpus(url: str, batches: list[list[str]], extractor: str = "stub") -> str:
     and scheduled; the extractor's id."""
     profile = bound(url, extractor)
     bind_parity(url)
+    with connect(url, "ingestion") as conn:
+        journal.load(conn, "c", generated(batches))
+    with connect(url, "coordinator") as conn:
+        scheduler.schedule(conn, "c")
+    return profile
+
+
+def generated(batches: list[list[str]]) -> journal.Source:
+    """A journal of a document of `texts` a batch, with random unit vectors of the parity dimension."""
     texts = [text for batch in batches for text in batch]
     ends = list(np.cumsum([len(batch) for batch in batches]))
     vectors = np.random.default_rng(0).standard_normal((len(texts), 384)).astype(np.float32)
     vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    return journal.Source([f"d{n}" for n in range(len(ends))], texts, vectors, ends, ends)
+
+
+def reference_corpus(url: str, texts: bool = False, structural: dict[str, Any] | None = None) -> None:
+    """Corpus `c` bound to the `parity` extractor (and `structural`), the reference corpus's mentions imported and its
+    eight batches sealed: from the journal's texts and mention cache if `texts`, else from the text-free fixture."""
+    with connect(url, "entity") as conn:
+        if texts:
+            header, cache = mentions.read_cache((Path(JOURNAL) / "mentions.jsonl").read_bytes())
+            source = journal.journal(FIXTURE, Path(JOURNAL))
+            mentions.load(conn, header, mentions.from_cache(source.texts, cache))
+        else:
+            recorded = json.loads((FIXTURE / "mentions.json").read_text(encoding="utf-8"))
+            source = journal.fixture(FIXTURE)
+            mentions.load(conn, recorded["cache"]["header"], mentions.from_fixture(recorded["chunks"]))
+    bound(url, "parity", structural=structural)
+    bind_parity(url)
     with connect(url, "ingestion") as conn:
-        journal.load(conn, "c", journal.Source([f"d{n}" for n in range(len(ends))], texts, vectors, ends, ends))
-    with connect(url, "coordinator") as conn:
-        scheduler.schedule(conn, "c")
-    return profile
+        journal.load(conn, "c", source)
 
 
 def document(url: str, name: str, texts: list[str], version: int = 1, corpus: str = "c") -> None:

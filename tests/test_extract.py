@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from contracts import validate
 from entitytest import CONFIGS, STUB, bound, corpus, holding
+from graphtest import REQUEUE
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions
@@ -55,9 +56,7 @@ def jobs(url: str) -> dict[int, tuple[Any, ...]]:
 
 def requeue(url: str) -> None:
     with connect(url) as conn:
-        conn.execute(
-            "UPDATE pipeline.jobs SET status = 'queued', available_at = now() WHERE job_type = 'entity.extract'"
-        )
+        conn.execute(REQUEUE, (extract.JOB,))
 
 
 def flaky(texts: list[str], labels: list[str], threshold: float) -> list[list[extract.Entity]]:

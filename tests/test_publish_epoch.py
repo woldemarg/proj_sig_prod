@@ -11,13 +11,11 @@ from typing import Any
 import psycopg
 import pytest
 from entitytest import bound, settle
-from fastapi.testclient import TestClient
-from graphtest import EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, write
+from graphtest import ABSOLUTE, EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, started, write
 from ig_common.profiles import profile_set
 from ig_common.worker import Task
-from ig_coordinator import api
 from ig_graph import epochs
-from pgtest import connect, needs_database, role_url, rows
+from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim, until
 from psycopg.types.json import Jsonb
 
@@ -378,16 +376,10 @@ def test_a_restructure_campaign_sweeps_under_its_profile_into_one_epoch_and_the_
         sealed_with_names(url, seq)
         applied(url, "latent", "structural")
         assert run(url, epochs.JOB)
-    caps = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
     with connect(url, "coordinator") as conn:  # caps under which the corpus has hubs
         lower = "SELECT pipeline.register_profile('structural', 'lower', %s)"
-        [(profile,)] = conn.execute(lower, (Jsonb(caps | {"max_degree": 5, "link_degree": 3}),)).fetchall()
-    operator = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
-    with TestClient(api.create(role_url(url, "coordinator"))) as client:
-        started = client.post(
-            "/v1/corpora/c/campaigns", json={"kind": "restructure", "to_profile": profile}, headers=operator
-        )
-    assert started.status_code == 202
+        [(profile,)] = conn.execute(lower, (Jsonb(ABSOLUTE | {"max_degree": 5, "link_degree": 3}),)).fetchall()
+    started(url, "restructure", profile)
     assert settle(url) == 1  # the sweep; the pass after it rebinds the corpus and queues the campaign's epoch
     assert rows(url, STRUCTURAL) == [(profile,)]
     assert run(url, epochs.JOB)

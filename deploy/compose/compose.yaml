@@ -91,7 +91,7 @@ services:
       credentials: { condition: service_completed_successfully }
       llm-gateway: { condition: service_healthy }  # the worker is ready once the gateway reports the bound profiles
 
-  graph:  # the latent worker; its /health, /ready and /metrics are internal until the proxy (11 §6)
+  graph:  # the latent and the structural workers; /health, /ready and /metrics are internal until the proxy (11 §6)
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-graph } }
     command: ["python", "-m", "ig_graph"]
@@ -105,7 +105,7 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
-  entity:  # the extractor on the `stub` model; the resolver arrives with its job; its HTTP is internal (11 §6)
+  entity:  # the extractor on the `stub` model and the resolver; its HTTP is internal until the proxy (11 §6)
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-entity } }
     command: ["python", "-m", "ig_entity"]

@@ -137,8 +137,8 @@ BEGIN
     IF job.status = 'succeeded' THEN
         RETURN;
     END IF;
-    UPDATE pipeline.jobs j SET status = 'succeeded', result = complete_job.result, error = NULL, finished_at = now(),
-                               lease_expires_at = NULL
+    UPDATE pipeline.jobs j SET status = 'succeeded', result = complete_job.result, error = NULL,
+                               finished_at = clock_timestamp(), lease_expires_at = NULL
     WHERE j.job_id = complete_job.job_id;
     FOREACH event IN ARRAY coalesce(complete_job.events, '{}') LOOP
         PERFORM pipeline.publish_event(event);

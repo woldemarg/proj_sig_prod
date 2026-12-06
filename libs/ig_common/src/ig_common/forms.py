@@ -21,7 +21,7 @@ def canon(text: str) -> str:
 
 def words(text: str) -> str:
     """The word normal form: lower-case words, possessives and the punctuation between words dropped, single-spaced
-    ("Washington, D.C." and "washington, d.c" both give "washington d.c")."""
+    ("Bransk, Q.V." and "bransk, q.v" both give "bransk q.v")."""
     return " ".join(WORD.findall(POSSESSIVE.sub("", text.lower())))
 
 

@@ -39,12 +39,11 @@ class Settings(settings.Settings):
 def held(config: Settings) -> extract.Models:
     """The model `entity_model` names, at the revisions the profile set pins, once a sentence ran through it."""
     extractors = [p for p in profile_set("ig_entity") if p["kind"] == "extractor"]
-    found = [
+    names = (
         p["config"] for p in extractors if config.entity_model in (p["name"], p["config"]["models"]["default"]["name"])
-    ]
-    if not found:
+    )
+    if (profile := next(names, None)) is None:
         raise ValueError(f"no extractor profile of this release is or uses {config.entity_model}")
-    profile = found[0]
     predict = extract.load(profile, config.entity_device, config.entity_batch_size)
     predict([CHECK], profile["labels"], profile["threshold"])
     return {extract.key(profile): predict}

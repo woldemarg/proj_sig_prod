@@ -81,6 +81,23 @@ def test_a_worker_stopped_after_its_data_commit_leaves_one_output_and_one_event_
     assert completion["event_id"] == str(uuid.uuid5(uuid.UUID(job_id), f"{GROWN}|0"))
 
 
+def test_a_job_finishes_when_it_completes_not_when_the_transaction_of_its_writes_began(url: str) -> None:
+    def handler(task: Task) -> None:
+        with task.conn.transaction():  # it completes inside the transaction of its writes, as the resolver does
+            time.sleep(0.3)
+            with task.finish(grown(task)):
+                pass
+
+    with connect(url, "coordinator") as coordinator:
+        (job_id,) = enqueue(coordinator, job(1))
+    with worker(url, handler) as first:
+        assert first.run_once()
+    [(took,)] = rows(
+        url, "SELECT extract(epoch FROM finished_at - started_at) FROM pipeline.jobs WHERE job_id = %s", job_id
+    )
+    assert took >= 0.3
+
+
 @pytest.mark.parametrize(("lose", "after"), [(reclaim, "queued"), (cancel, "cancelled")])
 def test_a_lost_or_cancelled_lease_stops_the_handler_before_it_writes(
     probe: str, lose: Callable[[psycopg.Connection, str], None], after: str, caplog: pytest.LogCaptureFixture

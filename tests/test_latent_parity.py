@@ -13,14 +13,12 @@ import json
 import numpy as np
 import parity
 import pytest
-from fastapi.testclient import TestClient
-from graphtest import EPOCHS, run, schedule, start_graph
-from ig_coordinator import api
+from graphtest import EPOCHS, run, schedule, start_graph, started
 from ig_graph import engine, epochs, latent, store
 from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import journal
 from ingestiontest import bind_parity
-from pgtest import connect, needs_database, role_url, rows
+from pgtest import connect, needs_database, rows
 from pipelinetest import bind
 
 pytestmark = [needs_database, pytest.mark.parity]
@@ -84,10 +82,7 @@ def test_the_service_path_grows_the_reference_corpus_as_the_engine_grows_it_in_m
         counts.append({key: expected[name] for key, name in names.items()})
     published = [(row[0], row[1], row[2], row[5]) for row in rows(url, EPOCHS)]
     assert published == [(seq, "batch", seq, c) for seq, c in enumerate(counts, start=1)]
-    operator = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
-    with TestClient(api.create(role_url(url, "coordinator"))) as client:  # a regrow under the same profile
-        body = {"kind": "regrow", "to_profile": profile}
-        assert client.post("/v1/corpora/c/campaigns", json=body, headers=operator).status_code == 202
+    started(url, "regrow", profile)  # under the same profile
     while run(url, latent.JOB):
         pass
     schedule(url)

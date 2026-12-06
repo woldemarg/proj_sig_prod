@@ -2,17 +2,17 @@
 batch by batch, against the projection of the registry onto the current chunks; on generated corpora with planted
 forms, and on the reference corpus (its text-free fixture in CI, its texts locally)."""
 
-import hashlib
 import json
-import os
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
 from contracts import validate
+from entities import pairs_sha256
 from entitytest import (
     CONFIGS,
+    IN_ORDER,
+    STATES,
     STUB,
     bound,
     document,
@@ -20,6 +20,7 @@ from entitytest import (
     holding,
     links,
     projection,
+    reference_corpus,
     replayed,
     sealed,
     settle,
@@ -28,23 +29,15 @@ from ig_common.forms import canon, words
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions, resolve
-from ig_ingestion import journal
-from ingestiontest import bind_parity
+from ingestiontest import FIXTURE, JOURNAL
 from pgtest import connect, held, needs_database, role_url, rows
 from pipelinetest import Crash, reclaim
 
 pytestmark = needs_database
 
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
-JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 SURFACES = ["Ada Ito", "Bo Lund", "Oslo Fjord", "Cy Dee", "Ito's", "Ito", "Di Fo's", "Di Fo"]
-STATES = """
-SELECT input->>'batch_seq', status, error->>'code', error->>'retryable' FROM pipeline.jobs
-WHERE job_type = %s ORDER BY 1
-"""
 REMOVED = "SELECT chunk_id, entity_id, link_type FROM entity.link_changes WHERE op = 'remove' AND batch_seq = %s"
 RETIRED = "SELECT chunk_id FROM ingestion.chunks WHERE retired_batch_seq = %s"
-IN_ORDER = "SELECT chunk_id FROM ingestion.chunks ORDER BY batch_seq, chunk_id"
 SPANS_IN_ORDER = """
 SELECT m.spans FROM ingestion.chunks c JOIN entity.mentions m USING (text_hash) ORDER BY c.batch_seq, c.chunk_id
 """
@@ -321,12 +314,7 @@ def test_the_projectable_forms_are_long_enough_short_enough_and_not_numbers() ->
 
 def test_the_reference_corpus_resolves_to_the_fixture_s_entities_and_mention_links(url: str) -> None:
     recorded = json.loads((FIXTURE / "mentions.json").read_text(encoding="utf-8"))
-    with connect(url, "entity") as conn:
-        mentions.load(conn, recorded["cache"]["header"], mentions.from_fixture(recorded["chunks"]))
-    bound(url, "parity")
-    bind_parity(url)
-    with connect(url, "ingestion") as conn:
-        journal.load(conn, "c", journal.fixture(FIXTURE))
+    reference_corpus(url)
     settle(url)
     assert [r["batch_seq"] for (r,) in rows(url, RESULTS)] == list(range(1, 9))
     assert rows(url, "SELECT count(*) FROM entity.entities")[0][0] == recorded["forms"] == 2396  # criterion 1
@@ -345,15 +333,7 @@ def test_the_reference_corpus_resolves_to_the_fixture_s_entities_and_mention_lin
 @pytest.mark.skipif(not JOURNAL, reason="IG_REFERENCE_JOURNAL is not set: the texts are local only")
 def test_the_reference_corpus_s_name_layer_equals_the_prototype_s(url: str) -> None:
     recorded = json.loads((FIXTURE / "entities.json").read_text(encoding="utf-8"))["names"]
-    journal_dir = Path(JOURNAL)
-    header, cache = mentions.read_cache((journal_dir / "mentions.jsonl").read_bytes())
-    source = journal.journal(FIXTURE, journal_dir)
-    with connect(url, "entity") as conn:
-        mentions.load(conn, header, mentions.from_cache(source.texts, cache))
-    bound(url, "parity")
-    bind_parity(url)
-    with connect(url, "ingestion") as conn:
-        journal.load(conn, "c", source)
+    reference_corpus(url, texts=True)
     settle(url)
     assert links(url) == replayed(url) == projection(url)  # criterion 4 on the reference corpus
     assert rows(url, "SELECT count(*) FROM entity.entities")[0][0] == 2396
@@ -373,7 +353,7 @@ def test_the_reference_corpus_s_name_layer_equals_the_prototype_s(url: str) -> N
             chunks_of.setdefault(form_of[entity], set()).add(row[chunk])
     degree = {form: len(chunks) for form, chunks in chunks_of.items()}
     bridging = {form for form, d in degree.items() if 2 <= d <= 100}
-    pairs = sorted((r, name_id[form]) for form in bridging for r in chunks_of[form])
+    pairs = [(r, name_id[form]) for form in bridging for r in chunks_of[form]]
     layer = {
         "anchors": len(degree),
         "singleton_anchors": sum(d < 2 for d in degree.values()),
@@ -381,6 +361,6 @@ def test_the_reference_corpus_s_name_layer_equals_the_prototype_s(url: str) -> N
         "bridging_anchors": len(bridging),
         "attachments": len(pairs),
         "names_bridging": sum(form_of[e] in bridging for e in form_of),
-        "incidence_sha256": hashlib.sha256(json.dumps(pairs, separators=(",", ":")).encode()).hexdigest(),
+        "incidence_sha256": pairs_sha256(pairs),
     }
     assert layer == recorded  # the 815 of criterion 3 of 04 §10 among them

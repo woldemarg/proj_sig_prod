@@ -4,23 +4,20 @@ import needs no corpus; a corpus imported afterwards finds its texts' mentions t
 
 import hashlib
 import json
-import os
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import psycopg
 import pytest
+from entitytest import generated
 from ig_common.forms import canon
 from ig_entity import mentions
 from ig_ingestion import journal
-from ingestiontest import bind_parity
+from ingestiontest import FIXTURE, JOURNAL, bind_parity
 from pgtest import connect, needs_database, rows
 
 pytestmark = needs_database
 
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
-JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 TEXTS = ["Ada Ito met Bo Lund.", "Bo Lund left Cara.", "Ada Ito met Bo Lund.", "Nothing named here."]
 [PARITY] = [p for p in mentions.PROFILES if p["name"] == "parity"]
 REACHED = """
@@ -83,12 +80,6 @@ def corpus(url: str, source: journal.Source) -> None:
         journal.load(conn, "c", source)
 
 
-def generated(texts: list[str]) -> journal.Source:
-    vectors = np.random.default_rng(0).standard_normal((len(texts), 384)).astype(np.float32)
-    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-    return journal.Source(["d"], texts, vectors, [len(texts)], [len(texts)])
-
-
 def stored(url: str) -> list[tuple[Any, ...]]:
     return rows(url, "SELECT text_hash, extractor_profile, spans, lang, truncated FROM entity.mentions ORDER BY 1")
 
@@ -105,7 +96,7 @@ def test_a_journal_s_cache_reaches_every_chunk_once_with_null_offsets_and_a_seco
     first = stored(url)
     assert imported(url, fixture, directory, monkeypatch, capsys)["texts_stored"] == 0
     assert stored(url) == first
-    corpus(url, generated(TEXTS))  # the corpus comes after its mentions, as a sealed batch's extraction needs
+    corpus(url, generated([TEXTS]))  # the corpus comes after its mentions, as a sealed batch's extraction needs
     [(parity,)] = rows(
         url, "SELECT profile_id FROM pipeline_api.profiles_v1 WHERE config = %s::jsonb", json.dumps(PARITY["config"])
     )
@@ -171,5 +162,5 @@ def test_the_fixture_s_rows_reach_no_chunk_of_real_texts(url: str) -> None:
     recorded = json.loads((FIXTURE / "mentions.json").read_text(encoding="utf-8"))
     with connect(url, "entity") as conn:
         assert mentions.load(conn, recorded["cache"]["header"], mentions.from_fixture(recorded["chunks"])) == 3115
-    corpus(url, generated(TEXTS))  # each row is keyed by its placeholder text, never by a position
+    corpus(url, generated([TEXTS]))  # each row is keyed by its placeholder text, never by a position
     assert {spans for spans, _ in rows(url, REACHED)} == {None}

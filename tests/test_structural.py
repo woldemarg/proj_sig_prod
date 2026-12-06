@@ -8,36 +8,27 @@ import json
 import math
 import uuid
 from collections import Counter
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from contracts import validate
 from entities import pairs_sha256
-from entitytest import bound, document, links, sealed, settle
-from graphtest import REQUEUE
-from ig_common.profiles import profile_set
+from entitytest import IN_ORDER, STATES, bound, document, links, reference_corpus, sealed, settle
+from graphtest import ABSOLUTE, REQUEUE
 from ig_common.worker import JobFailed, Worker
 from ig_entity import mentions
 from ig_graph import structural
-from ig_ingestion import journal
-from ingestiontest import bind_parity
+from ingestiontest import FIXTURE
 from pgtest import connect, needs_database, role_url, rows
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
-ABSOLUTE = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
 SMALL = ABSOLUTE | {"max_degree": 3, "link_degree": 2, "bridge_degree": 4}
 LOWER = SMALL | {"max_degree": 2, "link_degree": 2, "bridge_degree": 2}
 HUBS = ABSOLUTE | {"max_degree": 10, "link_degree": 5, "bridge_degree": 20}  # caps that make hubs of the reference
 TABLES = ["entity_nodes", "chunk_entities", "entity_comention", "structural_state", "structural_log"]
-STATES = """
-SELECT input->>'batch_seq', status, error->>'code', error->>'retryable' FROM pipeline.jobs
-WHERE job_type = %s ORDER BY 1
-"""
 STATE = "SELECT applied_batch_seq, applied_change_seq, current_chunks FROM graph.structural_state WHERE corpus_id = %s"
 CURRENT = """
 SELECT count(*) FROM ingestion_api.chunks_v1 WHERE corpus_id = %s AND batch_seq > 0 AND retired_batch_seq IS NULL
@@ -57,7 +48,6 @@ INCIDENCE = """
 SELECT c.chunk_id, c.entity_id FROM graph.chunk_entities c JOIN graph.entity_nodes n USING (entity_id)
 WHERE c.link_type = 'mention' AND n.anchor_status = 'bridging'
 """
-IN_ORDER = "SELECT chunk_id FROM ingestion.chunks ORDER BY batch_seq, chunk_id"
 PENDING = "SELECT node_ref, change FROM graph.pending_changes WHERE corpus_id = %s AND batch_seq = %s"
 STEPS = [  # a chunk per text
     [("a", 1, "Ada Ito met Bo Lund."), ("b", 1, "Ada Ito saw Cy Dee."), ("c", 1, "Bo Lund and Cy Dee.")],
@@ -149,12 +139,7 @@ def tables(url: str) -> list[list[tuple[Any, ...]]]:
 def test_the_reference_corpus_builds_to_the_prototype_s_structural_layer_after_every_batch(url: str) -> None:
     recorded = json.loads((FIXTURE / "mentions.json").read_text(encoding="utf-8"))
     reference = json.loads((FIXTURE / "entities.json").read_text(encoding="utf-8"))
-    with connect(url, "entity") as conn:
-        mentions.load(conn, recorded["cache"]["header"], mentions.from_fixture(recorded["chunks"]))
-    bound(url, "parity", structural=ABSOLUTE)
-    bind_parity(url)
-    with connect(url, "ingestion") as conn:
-        journal.load(conn, "c", journal.fixture(FIXTURE))
+    reference_corpus(url, structural=ABSOLUTE)
     settle(url, build=False)  # every batch resolved before its build: a build reads its own batch's changes only
     ordinal = {mentions.placeholder(n): n for n in range(recorded["forms"])}
     form = {entity: ordinal[key] for entity, key in rows(url, "SELECT entity_id, canonical_key FROM entity.entities")}

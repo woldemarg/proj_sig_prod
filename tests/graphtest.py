@@ -12,13 +12,14 @@ from typing import Any
 
 import numpy as np
 from contracts import validate
-from ig_common.profiles import register
+from fastapi.testclient import TestClient
+from ig_common.profiles import profile_set, register
 from ig_common.worker import Handler, JobFailed, Task, Worker
-from ig_coordinator import scheduler
+from ig_coordinator import api, scheduler
 from ig_coordinator.rules import EPOCH, GROWN
 from ig_graph import engine, latent, store
 from ig_graph.__main__ import HANDLERS
-from ingestiontest import add, seal, supersede
+from ingestiontest import OPERATOR, add, seal, supersede
 from pgtest import connect, role_url, rows
 from pipelinetest import GROW, PUBLISH, Crash
 
@@ -53,6 +54,7 @@ FIRST, SECOND, *LATER = [x for x, config in batches() if config == CONFIG]  # la
 BRIDGE = FIRST[6] + FIRST[12]  # between two clusters: the second batch gives this row two concepts
 ROWS = [FIRST, np.vstack([SECOND, BRIDGE / np.linalg.norm(BRIDGE)]).astype(np.float32), *LATER]
 CENTRES = np.random.default_rng(1).normal(size=(3, 32))
+ABSOLUTE = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
 REQUEUE = "UPDATE pipeline.jobs SET status = 'queued', available_at = now(), result = NULL WHERE job_type = %s"
 SET_VECTOR = "UPDATE ingestion.chunk_vectors SET vector = %s WHERE corpus_id = 'c' AND chunk_id = %s"
 EPOCHS = """
@@ -90,6 +92,14 @@ def write(
 def schedule(url: str) -> None:
     with connect(url, "coordinator") as conn:
         scheduler.schedule(conn, "c")
+
+
+def started(url: str, kind: str, profile: str) -> str:
+    """A campaign of `kind` on corpus `c` to `profile`, started by an operator; its id."""
+    with TestClient(api.create(role_url(url, "coordinator"))) as client:
+        response = client.post("/v1/corpora/c/campaigns", json={"kind": kind, "to_profile": profile}, headers=OPERATOR)
+    assert response.status_code == 202, response.text
+    return str(response.json()["campaign_id"])
 
 
 def sealed(url: str) -> int:
@@ -162,13 +172,13 @@ def stubs(*failing: tuple[str, int]) -> dict[str, Handler]:
 
 
 @contextlib.contextmanager
-def working(url: str, handlers: dict[str, Handler], count: int = 3) -> Iterator[None]:
-    """`count` workers of `handlers` on threads, as `graph`, polling every 20 ms; stopped on exit. A crash leaves its
+def working(url: str, handlers: dict[str, Handler], count: int = 3, role: str = "graph") -> Iterator[None]:
+    """`count` workers of `handlers` on threads, as `role`, polling every 20 ms; stopped on exit. A crash leaves its
     worker's `with`, so its connection closes and its transaction rolls back, as when its process dies."""
     stop = threading.Event()
 
     def work() -> None:
-        with contextlib.suppress(Crash), Worker(role_url(url, "graph"), "graph", handlers, validate=validate) as worker:
+        with contextlib.suppress(Crash), Worker(role_url(url, role), role, handlers, validate=validate) as worker:
             worker.run(stop, 0.02)
 
     threads = [threading.Thread(target=work) for _ in range(count)]

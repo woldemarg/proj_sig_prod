@@ -40,10 +40,12 @@ INSERT INTO graph.structural_state (corpus_id, structural_profile, max_degree, l
 VALUES (%(corpus)s, %(profile)s, %(max_degree)s, %(link_degree)s, %(bridge_degree)s)
 ON CONFLICT (corpus_id) DO NOTHING
 """
+# No lock: a corpus's builds share one ordering key, which claim rule 1 runs one at a time, and a second run of a job
+# (a lost lease) rolls back at its log row's key
 STATE = """
 SELECT structural_profile, applied_change_seq, applied_batch_seq FROM graph.structural_state
 WHERE corpus_id = %(corpus)s
-"""  # no lock: a second run of a job (a lost lease) rolls back at its log row's key
+"""
 LOGGED = "SELECT counts FROM graph.structural_log WHERE idempotency_key = %(key)s"
 FEED = """
 SELECT op, chunk_id, entity_id, link_type, label, score FROM entity_api.link_changes_v1

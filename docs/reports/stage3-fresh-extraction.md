@@ -19,7 +19,7 @@ The report gates nothing. Parity uses the imported cache (plan decision 12).
 | Failures | no text failed, and none exceeded the model's 2,048-word window |
 
 **Speed and memory.**
-- On one 8 GB laptop GPU, the extractor reads 58 texts a second in portions of 16. That is about a third of the Stage 5
+- On one 8 GB GPU, the extractor reads 58 texts a second in portions of 16. That is about a third of the Stage 5
   gate's lower bound, 150 chunks a second on one GPU
   ([12 Stage 5](../ssd/12-implementation-roadmap.md#stage-5-scale-mechanics)).
 - Its tensors need at most 2.4 GiB.
@@ -68,7 +68,7 @@ changed by 0.0001. Which scores move in the last decimal depends on the portions
 - **The worker keeps its model loaded from job to job.** On a host like this one its reserved memory can therefore
   creep past the card, as in the batch-by-batch run.
 - **For Stage 5**, the GPU image and the throughput gate measure on their own driver.
-  - The gap to the gate's 150 chunks a second is a factor of two to three on this laptop GPU.
+  - The gap to the gate's 150 chunks a second is a factor of two to three on this GPU.
   - Releasing the allocator's cache between jobs is the first remedy to try if the reserved memory grows there too.
 - **The result holds for the versions above.** Another build of torch, transformers or CUDA needs its own run, which
   takes about a minute.
