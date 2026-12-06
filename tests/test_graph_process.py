@@ -103,7 +103,8 @@ def test_the_process_builds_the_structural_layer_while_its_latent_worker_holds_a
 
     def serve(app: object, **options: object) -> None:  # 04 §9: a build never waits behind a growth
         assert started.wait(10)
-        entitytest.bound(url, structural=profile_set("ig_graph")[1]["config"])
+        config = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
+        entitytest.bound(url, structural=config)
         entitytest.document(url, "a", ["Ada Ito met Bo Lund."])
         entitytest.sealed(url)
         entitytest.settle(url, build=False)  # resolved here; the process's own worker builds it
