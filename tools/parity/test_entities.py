@@ -1,3 +1,4 @@
+import hashlib
 import json
 from typing import Any
 
@@ -47,7 +48,7 @@ def test_ordinals_number_the_forms_by_first_appearance() -> None:
 
 
 def test_the_reference_build_applies_both_caps() -> None:
-    # form 0 in three chunks (a hub at max_degree 2), 1 and 2 in two, 3 in one; 2 is too broad to co-mention at 1
+    # form 0 in three chunks (a hub at max_degree 2), 1 and 2 in two, 3 in one; at link_degree 1 none co-mentions
     chunks = [[[0, "l", 1.0], [1, "l", 1.0]], [[0, "l", 1.0], [1, "l", 1.0], [2, "l", 1.0]], [[0, "l", 1.0]]]
     chunks += [[[2, "l", 1.0], [3, "l", 1.0]]]
     got = structural(chunks, 4, max_degree=2, link_degree=2)
@@ -64,11 +65,19 @@ def test_the_reference_build_applies_both_caps() -> None:
     narrow = structural(chunks, 4, max_degree=2, link_degree=1)
     assert narrow["comention_edges"] == 0 and narrow["comention_sha256"] == pairs_sha256([])
     assert structural(chunks, 2, max_degree=2, link_degree=2)["hub_anchors"] == 0  # a prefix of the corpus
+    mixed = structural(chunks, 4, max_degree=3, link_degree=2)  # 0 bridges but is too broad to co-mention
+    assert (mixed["bridging_anchors"], mixed["hub_anchors"], mixed["attachments"]) == (3, 0, 7)
+    assert mixed["comention_sha256"] == pairs_sha256([(1, 2)])
+
+
+def test_a_digest_is_the_sha256_of_the_sorted_pairs_as_compact_json() -> None:
+    assert pairs_sha256([(1, 2), (0, 1)]) == hashlib.sha256(b"[[0,1],[1,2]]").hexdigest()
 
 
 def test_the_bridge_cases_hold_their_seeds_and_a_ranked_top_five() -> None:
     cases = load("entities.json")["cases"]
-    assert len(cases) == 200
+    assert len(cases) == 200 and sum(case["seed_tie"] for case in cases) == 2
     for case in cases:
-        assert set(case["seeds"]) <= set(case["bridged"]) and len(case["top"]) == 5
+        assert set(case["seeds"]) <= set(case["bridged"]) and len(case["top"]) == 6
+        assert set(case["top"][:2]) == set(case["ranking_seeds"])  # the ranking's seeds stay first
         assert case["scores"] == sorted(case["scores"], reverse=True)

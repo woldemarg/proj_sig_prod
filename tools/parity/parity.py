@@ -111,7 +111,7 @@ def grow(engine: Any) -> Iterator[tuple[int, float, dict[str, Any]]]:
         yield number, seconds, digest(snapshot)
 
 
-def _prototype(module: str) -> Any:
+def prototype(module: str) -> Any:
     sys.path.insert(0, os.environ["IG_PROTOTYPE_DIR"])
     return importlib.import_module(module)
 
@@ -134,7 +134,7 @@ def capture() -> int:
         "journal_sha256": JOURNAL_SHA256,
         "document_ends": document_ends,
         "batch_ends": batch_ends,
-        "engine": asdict(_prototype("v3_combined_graph.settings").load_settings().engine),
+        "engine": asdict(prototype("v3_combined_graph.settings").load_settings().engine),
     }
     (FIXTURE / "fixture.json").write_text(json.dumps(fixture, indent=1) + "\n", encoding="utf-8")
     return 0
@@ -142,7 +142,7 @@ def capture() -> int:
 
 def reference(name: str) -> int:
     batches = []
-    for number, seconds, got in grow(_prototype("v3_combined_graph.engine")):
+    for number, seconds, got in grow(prototype("v3_combined_graph.engine")):
         print(
             json.dumps({"batch": number, "seconds": round(seconds, 1)} | {key: got[key] for key in COUNTS}), flush=True
         )

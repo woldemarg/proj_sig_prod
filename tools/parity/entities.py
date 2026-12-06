@@ -5,9 +5,16 @@
                           `fixtures/reference`: `mentions.json`, per chunk `[form ordinal, label, score]`, and
                           `entities.json`, the structural layer after every batch, the name layer and the bridge cases
 
-A form ordinal numbers the canonical forms by first appearance (chunk order, then mention order), which are the
-prototype's anchor ids for every prefix of the corpus. A name's id is the lowest ordinal whose word form it is. Pairs
-are hashed as the SHA-256 of their sorted JSON list, so any implementation can recompute a digest.
+A form ordinal numbers the canonical forms by first appearance (chunk order, then the cache row's mention order),
+which are the prototype's anchor ids for every prefix of the corpus. A name's id is the lowest ordinal whose word form
+it is. A digest is the SHA-256 of the compact JSON of a sorted list of pairs (`[[0,1],[1,2]]`, no spaces): incidence
+`[chunk row, ordinal]`, co-mention `[lower ordinal, higher ordinal]`, name incidence `[chunk row, name id]`.
+
+A bridge case holds the prototype's draws (its two seeds, the chunk whose first sentence is the question, the names
+that sentence holds, the chunks bridged from the seeds) and the bridge ranking of the stand-in query x[s] + x[s + 1].
+The ranking's own seeds are the base's best two (`ranking_seeds`, in the prototype's order); its top keeps ties in
+chunk-row order. Since s and s + 1 tie in exact arithmetic, a case whose second and third base scores differ by less
+than 1e-6 is marked `seed_tie`: a comparison takes its `ranking_seeds` as given.
 """
 
 from __future__ import annotations
@@ -23,12 +30,13 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from parity import FIXTURE, JOURNAL_SHA256, _prototype, environment
+from parity import FIXTURE, JOURNAL_SHA256, environment, prototype
 
 CACHE_SHA256 = "dc9f494e09b59c4a091ef4f0342e0f9c613acf800310b1bfe5df4ac275916cdd"  # mentions.jsonl of the journal
 CAPS = {"max_degree": 50, "link_degree": 10, "bridge_degree": 100}  # the prototype's defaults (`absolute` profile)
 COUNTS = ("anchors", "singleton_anchors", "hub_anchors", "bridging_anchors", "attachments", "comention_edges")
-CASES, LAM, TOP = 200, 0.2, 5  # as the prototype's own check of the bridge expansion ran
+CASES, LAM = 200, 0.2  # as the prototype's own check of the bridge expansion ran
+TOP = 6  # the top 5 and the score below the cut, for the 1e-6 swap rule (plan decision 16)
 
 
 def pairs_sha256(pairs: Iterable[tuple[Any, Any]]) -> str:
@@ -39,7 +47,8 @@ def pairs_sha256(pairs: Iterable[tuple[Any, Any]]) -> str:
 def structural(chunks: list[list[list[Any]]], n: int, max_degree: int, link_degree: int) -> dict[str, Any]:
     """The counts and digests of the prototype's `EntityGraph.build` over the first `n` chunks, from form ordinals
     alone: the tests' reference implementation of the structural layer (04 §7.3)."""
-    held = [sorted({mention[0] for mention in chunk}) for chunk in chunks[:n]]
+    assert n <= len(chunks), "a prefix of the corpus"
+    held = [{mention[0] for mention in chunk} for chunk in chunks[:n]]
     degree = Counter(form for forms in held for form in forms)
     bridging = {form for form, count in degree.items() if 2 <= count <= max_degree}
     incidence = [(row, form) for row, forms in enumerate(held) for form in forms if form in bridging]
@@ -60,7 +69,7 @@ def structural(chunks: list[list[list[Any]]], n: int, max_degree: int, link_degr
 def write(path: Path, head: dict[str, Any], key: str, items: list[Any]) -> None:
     """`head` with `key` holding `items`, one item per line (reviewable diffs)."""
     lines = ",\n".join(json.dumps(item, separators=(",", ":")) for item in items)
-    path.write_text(json.dumps(head)[:-1] + f', "{key}": [\n{lines}\n]}}\n', encoding="utf-8")
+    path.write_text(json.dumps(head)[:-1] + f', "{key}": [\n{lines}\n]}}\n', encoding="utf-8", newline="\n")
 
 
 def capture() -> int:
@@ -78,7 +87,7 @@ def capture() -> int:
         sys.exit(f"{missing} chunks have no row in the mention cache")
 
     graph_code, mention_code, query_code = (
-        _prototype(f"v4_entity_bridges.{name}") for name in ("graph", "mentions", "query")
+        prototype(f"v4_entity_bridges.{name}") for name in ("graph", "mentions", "query")
     )
     forms = mention_code.anchor_forms(cache, keys)
     ordinal: dict[str, int] = {}
@@ -115,8 +124,10 @@ def capture() -> int:
         name_id.setdefault(mention_code.words(form), number)
     name_column = np.array([name_id[name] for name in names.anchors], dtype=np.int64)
     held = names.incidence.tocoo()
-    layer = {key: names.counts[key] for key in COUNTS[:5]} | {
-        "incidence_sha256": pairs_sha256(zip(held.row, name_column[held.col], strict=True))
+    bridging_names = set(name_column.tolist())
+    layer = {key: names.counts[key] for key in COUNTS if key != "comention_edges"} | {
+        "names_bridging": sum(name_id[mention_code.words(form)] in bridging_names for form in ordinal),  # entities
+        "incidence_sha256": pairs_sha256(zip(held.row, name_column[held.col], strict=True)),
     }
     print(json.dumps({"names": layer}), flush=True)
 
@@ -140,6 +151,8 @@ def capture() -> int:
                 "question_chunk": question_chunk,
                 "asked": sorted({int(name_column[j]) for j in asked}),
                 "bridged": bridged.tolist(),
+                "ranking_seeds": top[0].tolist(),
+                "seed_tie": bool(np.sort(base)[-2] - np.sort(base)[-3] < 1e-6),
                 "top": best.tolist(),
                 "scores": scores[best].tolist(),
             }
