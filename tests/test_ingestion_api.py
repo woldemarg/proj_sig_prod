@@ -7,10 +7,8 @@ Corpus `c` binds a chunking and an embedding profile. An upload is at most `MAX_
 import functools
 import hashlib
 import json
-import time
 import uuid
-from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,56 +17,21 @@ from contracts import validator
 from fastapi.testclient import TestClient
 from ig_ingestion import api
 from ig_ingestion.sealing import SEALED
-from pgtest import connect, needs_database, role_url
-from pipelinetest import logged_events
+from ingestiontest import CHUNKING, CURATOR, DOCUMENTS, EMBEDDING, NEW_VERSION, OPERATOR, READER, TRACEPARENT, register
+from pgtest import connect, held, needs_database, role_url
+from pipelinetest import bind, logged_events
 
 pytestmark = needs_database
-CURATOR = {"X-User-Id": "curator-1", "X-User-Roles": "curator"}
-READER = {"X-User-Id": "reader-1", "X-User-Roles": "reader"}
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
-CHUNKING = "chunking:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
-EMBEDDING = "embedding:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
 MAX_UPLOAD = 64
 MAX_CHUNKS = 3
-DOCUMENTS = "/v1/corpora/c/documents"
-TRACEPARENT = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
-NEW_VERSION = [  # what registering a second version of the one document writes
-    "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state, chunking_profile,"
-    " embedding_profile) SELECT document_id, 2, repeat('0', 64), 'registered', chunking_profile, embedding_profile"
-    " FROM ingestion.document_versions",
-    "UPDATE ingestion.documents SET current_version = 2",
-]
-
-
-def bind(url: str, corpus: str = "c") -> None:
-    """Corpus `corpus` binds the chunking profile `CHUNKING` and the embedding profile `EMBEDDING`."""
-    with connect(url, "coordinator") as conn:
-        for kind, profile in (("chunking", CHUNKING), ("embedding", EMBEDDING)):
-            assert conn.execute("SELECT pipeline.register_profile(%s, 'p', '{}')", (kind,)).fetchone() == (profile,)
-            bound = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES (%s, %s, %s)"
-            conn.execute(bound, (corpus, kind, profile))
 
 
 @pytest.fixture
 def client(url: str, blobs: Path) -> Iterator[TestClient]:
-    bind(url)
+    assert bind(url, name="p", chunking={}, embedding={}) == {"chunking": CHUNKING, "embedding": EMBEDDING}
     app = api.create(role_url(url, "ingestion"), blobs, MAX_UPLOAD, {"text/plain", "text/markdown"}, MAX_CHUNKS)
     with TestClient(app) as client:
         yield client
-
-
-def register(
-    client: TestClient,
-    external_id: str,
-    content: bytes,
-    headers: dict[str, str] = CURATOR,
-    media: str = "text/plain",
-    corpus: str = "c",
-    **fields: str,
-) -> Any:
-    data = {"external_id": external_id, "title": f"title {external_id}"} | fields
-    files = {"file": ("upload.bin", content, media)}
-    return client.post(f"/v1/corpora/{corpus}/documents", data=data, files=files, headers=headers)
 
 
 def error(response: Any) -> tuple[int, str]:
@@ -360,22 +323,6 @@ def test_a_registration_whose_job_cannot_be_enqueued_leaves_no_document(
         assert admin.execute("SELECT count(*) FROM ingestion.documents").fetchone() == (0,)
 
 
-def held(url: str, statements: list[str], *requests: Callable[[], Any]) -> list[Any]:
-    """The responses to `requests`, sent together while another transaction has run `statements`. It commits once
-    every request waits on a lock, none having finished before."""
-    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
-    with ThreadPoolExecutor(len(requests)) as pool, connect(url) as watcher:
-        with connect(url) as holder, holder.transaction():
-            for statement in statements:
-                holder.execute(statement)
-            responses = [pool.submit(request) for request in requests]
-            deadline = time.monotonic() + 10
-            while watcher.execute(waiting).fetchone() != (len(requests),):
-                assert time.monotonic() < deadline and not any(r.done() for r in responses)
-                time.sleep(0.05)
-        return [r.result() for r in responses]
-
-
 def test_concurrent_registrations_of_one_content_make_one_document_and_one_job(client: TestClient, url: str) -> None:
     lock = "SELECT pg_advisory_xact_lock(hashtext('ingestion.documents'), hashtext('c'))"
     same = [lambda: register(client, "a", b"same")] * 3
@@ -501,7 +448,7 @@ def test_a_submission_counts_its_documents_by_the_state_of_their_current_version
     with connect(url, "coordinator") as conn:
         conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 't')")
     assert error(client.get(f"/v1/corpora/d/submissions/{submission}", headers=READER)) == (404, "not_found")
-    bind(url, "d")
+    bind(url, "d", "p", chunking={}, embedding={})
     assert error(register(client, "a", b"one", corpus="d", submission_id=submission)) == (400, "invalid_request")
 
 

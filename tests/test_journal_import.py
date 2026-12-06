@@ -15,30 +15,15 @@ import psycopg
 import pytest
 from ig_ingestion import journal
 from ig_ingestion.sealing import SEALED
+from ingestiontest import bind_parity
 from pgtest import connect, needs_database, role_url
 from pipelinetest import logged_events, until
-from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
 CUMULATIVE = [382, 668, 1034, 1584, 2083, 2435, 2802, 3115]  # 02 §10 criterion 1
 JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
-
-
-def bind(url: str, corpus: str = "c") -> None:
-    """The operator binds the ingestion service's parity profiles to `corpus` (09 §3.2), here as `coordinator`."""
-    with connect(url, "coordinator") as conn:
-        conn.execute(
-            "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, 't') ON CONFLICT DO NOTHING", (corpus,)
-        )
-        for profile in json.loads(journal.PROFILES.read_text(encoding="utf-8")):
-            given = (profile["kind"], profile["name"], Jsonb(profile["config"]))
-            [(profile_id,)] = conn.execute("SELECT pipeline.register_profile(%s, %s, %s)", given).fetchall()
-            conn.execute(
-                "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES (%s, %s, %s)",
-                (corpus, profile["kind"], profile_id),
-            )
 
 
 def stored(url: str) -> list[tuple[str, list[float], str, str]]:
@@ -101,7 +86,7 @@ def check(url: str, source: journal.Source) -> None:
 def test_the_fixture_import_yields_the_reference_corpus_and_a_second_run_changes_nothing(
     url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    bind(url)
+    bind_parity(url)
     source = journal.fixture(FIXTURE)
     assert len(set(source.texts)) == len(source.texts) == 3115  # placeholders, one per journal row
     assert all(len(text.encode()) > len(text) for text in source.texts)  # characters and bytes differ
@@ -121,7 +106,7 @@ def test_the_fixture_import_yields_the_reference_corpus_and_a_second_run_changes
 def test_the_journal_import_keeps_the_journals_text_and_vectors(
     url: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    bind(url)
+    bind_parity(url)
     source = journal.journal(FIXTURE, Path(JOURNAL))
     monkeypatch.setenv("IG_DATABASE_URL", role_url(url, "ingestion"))
     monkeypatch.setattr(sys, "argv", ["journal", "c", str(FIXTURE)])
@@ -135,7 +120,7 @@ def test_the_journal_import_keeps_the_journals_text_and_vectors(
 
 
 def test_an_import_stopped_inside_a_batch_leaves_none_of_it_pending(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    bind(url)
+    bind_parity(url)
     source, seal, calls = journal.fixture(FIXTURE), journal.seal, []
 
     def stopping(conn: psycopg.Connection, corpus_id: str) -> tuple[str, int] | None:
@@ -155,7 +140,7 @@ def test_an_import_stopped_inside_a_batch_leaves_none_of_it_pending(url: str, mo
 
 
 def test_two_imports_into_one_corpus_take_its_batches_in_turn(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    bind(url)
+    bind_parity(url)
     source, seal, pids, threads, errors = journal.fixture(FIXTURE), journal.seal, [], [], []
     renamed = dataclasses.replace(source, names=[f"other-{n:02d}" for n in range(1, 41)])
 
@@ -185,7 +170,7 @@ def test_two_imports_into_one_corpus_take_its_batches_in_turn(url: str, monkeypa
 
 
 def test_an_import_never_commits_a_batch_other_than_the_journals(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    bind(url)
+    bind_parity(url)
     source, seal = journal.fixture(FIXTURE), journal.seal
     monkeypatch.setattr(journal, "seal", lambda conn, corpus_id: seal(conn, corpus_id, max_chunks=100))
     with connect(url, "ingestion") as conn, pytest.raises(ValueError, match=r"batches of \[94\] chunks"):
@@ -203,7 +188,7 @@ def test_an_import_refuses_a_corpus_without_the_parity_profiles_or_with_other_do
     source = journal.fixture(FIXTURE)
     with connect(url, "ingestion") as conn, pytest.raises(ValueError, match="PUT /v1/corpora/c"):
         journal.load(conn, "c", source)  # corpus c binds no chunking or embedding profile
-    bind(url)
+    bind_parity(url)
     with connect(url, "ingestion") as conn:
         conn.execute(
             "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"

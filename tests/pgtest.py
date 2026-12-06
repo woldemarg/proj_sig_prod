@@ -5,8 +5,10 @@ The roles that the migrations create belong to the server and outlive each datab
 
 import contextlib
 import os
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +51,28 @@ def rows(url: str, query: str, *params: Any) -> list[tuple[Any, ...]]:
     """The query's rows, read as the administrator."""
     with connect(url) as conn:
         return conn.execute(query, params).fetchall()
+
+
+def held(
+    url: str,
+    statements: Sequence[str | tuple[str, tuple[Any, ...]]],
+    *requests: Callable[[], Any],
+    role: str | None = None,
+) -> list[Any]:
+    """The responses to `requests`, sent together while another transaction, as `role`, has run `statements` (a
+    statement or a statement and its parameters). It commits once every request waits on a lock, none having finished
+    before."""
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    with ThreadPoolExecutor(len(requests)) as pool, connect(url) as watcher:
+        with connect(url, role) as holder, holder.transaction():
+            for statement in statements:
+                holder.execute(*((statement, None) if isinstance(statement, str) else statement))
+            responses = [pool.submit(request) for request in requests]
+            deadline = time.monotonic() + 10
+            while watcher.execute(waiting).fetchone() != (len(requests),):
+                assert time.monotonic() < deadline and not any(r.done() for r in responses)
+                time.sleep(0.05)
+        return [r.result() for r in responses]
 
 
 @contextlib.contextmanager

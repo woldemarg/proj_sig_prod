@@ -9,51 +9,37 @@ import json
 import math
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-import yaml
-from contracts import validate
 from fastapi.testclient import TestClient
-from ig_common.worker import Worker
 from ig_ingestion import api, splitter, worker
-from jsonschema import Draft202012Validator
-from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import logged_events, until
-from test_ingestion_api import CURATOR, NEW_VERSION, OPERATOR, READER, TRACEPARENT, held, register
+from ingestiontest import (
+    CURATOR,
+    DOCUMENTS,
+    MODEL,
+    NEW_VERSION,
+    OPERATOR,
+    PER_REQUEST,
+    READER,
+    ROUTED,
+    SPLITTING,
+    TEXT,
+    TRACEPARENT,
+    Gateway,
+    client_of,
+    embedded,
+    register,
+    run,
+    sweep,
+)
+from pgtest import connect, held, needs_database, role_url, rows
+from pipelinetest import bind, logged_events, until
 
 pytestmark = needs_database
-ROUTE, MODEL, DIMENSIONS = "embedding_test", "provider/model-a", 4
-# separators other than the splitter's usual ones: the worker applies the profile's
-CHUNKING = {"type": "recursive_char", "chunk_size": 40, "chunk_overlap": 8, "separators": ["\n\n", " ", ""]}
-EMBEDDING = {
-    "route": ROUTE,
-    "expected_model": MODEL,
-    "dimensions": DIMENSIONS,
-    "normalise": True,
-    "query_prefix": "",
-    "passage_prefix": "",
-    "centring": "none",
-    "storage": "full",
-}
-TEXT = "\ufeffFirst paragraph of the synthetic document, with words.\r\n\r\nSecond paragraph, ü and ж,\r\nlonger" + (
-    " word" * 20
-)
-PER_REQUEST = 2
-DOCUMENTS = "/v1/corpora/c/documents"
-_contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/llm-gateway.openapi.yaml").read_text())
-EMBEDDINGS_REQUEST = Draft202012Validator(
-    {"$ref": "#/components/schemas/EmbeddingsRequest", "components": _contract["components"]}
-)
-
-
-def unit(text: str) -> list[float]:
-    values = [b - 127.5 for b in hashlib.sha256(text.encode()).digest()[:DIMENSIONS]]
-    norm = math.sqrt(sum(v * v for v in values))
-    return [v / norm for v in values]
 
 
 def error(status: int, code: str, retryable: bool) -> httpx.Response:
@@ -62,84 +48,12 @@ def error(status: int, code: str, retryable: bool) -> httpx.Response:
     return httpx.Response(status, json={"error": body})
 
 
-class Gateway:
-    """The gateway's routes and embeddings, `vector` a text's vector. `failures` are answered first, one an
-    embeddings request: a response, or an exception raised as the transport's."""
-
-    def __init__(self) -> None:
-        self.route = {"route": ROUTE, "capability": "embeddings", "provider": "stub", "model": MODEL}
-        self.route |= {"dimensions": DIMENSIONS, "normalize": True, "query_prefix": "", "passage_prefix": ""}
-        self.vector = unit
-        self.failures: list[httpx.Response | Exception] = []
-        self.requests: list[list[str]] = []
-        self.during: Callable[[], None] | None = None  # called once, inside the first embeddings request
-        self.down = 0  # requests of any kind refused first, as by a gateway that is not up
-        self.heard: list[tuple[str | None, str | None]] = []  # each request's correlation id and traceparent
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert (request.headers["Authorization"], request.headers["X-Caller"]) == ("Bearer token", "ingestion")
-        self.heard.append((request.headers.get("X-Correlation-Id"), request.headers.get("traceparent")))
-        if self.down:
-            self.down -= 1
-            raise httpx.ConnectError("refused")
-        if request.url.path == "/v1/routes":
-            return httpx.Response(200, json={"routes": [self.route]})
-        assert request.url.path == "/v1/embeddings"
-        body = json.loads(request.content)
-        EMBEDDINGS_REQUEST.validate(body)
-        assert (body["model"], body["input_type"]) == (ROUTE, "passage")
-        if self.during:
-            self.during, during = None, self.during
-            during()
-        if self.failures:
-            failure = self.failures.pop(0)
-            if isinstance(failure, Exception):
-                raise failure
-            return failure
-        self.requests.append(body["input"])
-        # in reverse order: a vector's index places it
-        data = [{"index": i, "embedding": self.vector(text)} for i, text in enumerate(body["input"])][::-1]
-        usage = {"prompt_tokens": 0, "total_tokens": 0}
-        answer = {"object": "list", "data": data, "model": MODEL, "route": ROUTE, "provider": "stub"}
-        return httpx.Response(200, json=answer | {"dimensions": DIMENSIONS, "usage": usage})
-
-
-def client_of(gateway: Gateway) -> httpx.Client:
-    return worker.gateway("http://gateway", "token", httpx.MockTransport(gateway))
-
-
-def bind(url: str, embedding: dict[str, Any] = EMBEDDING) -> dict[str, str]:
-    """Corpus `c` binds a chunking and an embedding profile of these configurations; their ids by kind."""
-    profiles = {}
-    with connect(url, "coordinator") as conn:
-        for kind, config in (("chunking", CHUNKING), ("embedding", embedding)):
-            [(profile,)] = conn.execute(
-                "SELECT pipeline.register_profile(%s, 'w', %s::jsonb)", (kind, json.dumps(config))
-            ).fetchall()
-            bound = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', %s, %s)"
-            conn.execute(bound, (kind, profile))
-            profiles[kind] = profile
-    return profiles
-
-
 @pytest.fixture
 def client(url: str, blobs: Path) -> Iterator[TestClient]:
-    bind(url)
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain", "text/markdown"}, 400)
     with TestClient(app) as client:
         yield client
-
-
-def run(url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0) -> bool:
-    """One job, if one is claimable, by a worker that validates its jobs and events."""
-    process = worker.handler(blobs, client_of(gateway), PER_REQUEST, deadline)
-    with Worker(role_url(url, "ingestion"), "ingestion", {worker.JOB: process}, validate=validate) as one:
-        return one.run_once()
-
-
-def sweep(url: str) -> int:
-    with connect(url, "ingestion") as conn:
-        return worker.sweep(conn)
 
 
 def tables(url: str) -> list[list[tuple[Any, ...]]]:
@@ -170,7 +84,7 @@ def test_a_registered_document_is_chunked_embedded_and_made_ready_with_its_event
     gateway.route["max_batch"] = 64  # above the worker's texts a request, which bound the requests
     assert run(url, blobs, gateway) and not run(url, blobs, gateway)
     text = TEXT.removeprefix("\ufeff").replace("\r\n", "\n")
-    expected = splitter.split(text, 40, 8, CHUNKING["separators"])
+    expected = splitter.split(text, 40, 8, SPLITTING["separators"])
     assert len(expected) > 2 * PER_REQUEST
     chunks = rows(
         url,
@@ -180,7 +94,7 @@ def test_a_registered_document_is_chunked_embedded_and_made_ready_with_its_event
         text,
     )
     assert [row[:6] for row in chunks] == [(i, t, s, s + len(t), True, True) for i, (t, s) in enumerate(expected)]
-    stored, sent = [x for row in chunks for x in row[6]], [x for t, _ in expected for x in unit(t)]
+    stored, sent = [x for row in chunks for x in row[6]], [x for t, _ in expected for x in embedded(t)]
     assert all(math.isclose(a, b, rel_tol=1e-6) for a, b in zip(stored, sent, strict=True))  # stored as float4
     assert [len(texts) for texts in gateway.requests] == [
         min(PER_REQUEST, len(expected) - i) for i in range(0, len(expected), PER_REQUEST)
@@ -286,11 +200,13 @@ def test_with_no_profile_it_embeds_under_bound_the_worker_is_ready_while_the_gat
     gateway.down = 1
     assert not ready()  # the gateway does not answer
     assert ready()  # nothing bound to compare with
-    journal = bind(url, EMBEDDING | {"centring": "running_mean"})  # the journal import's: never embedded under
+    journal = bind(
+        url, chunking=SPLITTING, embedding=ROUTED | {"centring": "running_mean"}
+    )  # the journal import's: never embedded under
     assert ready()
     with connect(url, "coordinator") as conn:  # criterion 6 of 02 §10: a profile bound later is checked
         register = "SELECT pipeline.register_profile('embedding', 'w', %s::jsonb)"
-        [(profile,)] = conn.execute(register, (json.dumps(EMBEDDING),)).fetchall()
+        [(profile,)] = conn.execute(register, (json.dumps(ROUTED),)).fetchall()
         rebind = "UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE profile_id = %s"
         conn.execute(rebind, (profile, journal["embedding"]))
     assert not ready()
@@ -299,7 +215,11 @@ def test_with_no_profile_it_embeds_under_bound_the_worker_is_ready_while_the_gat
 
 
 def test_a_bound_profile_without_prefixes_matches_a_route_without_them(url: str) -> None:
-    bind(url, {name: value for name, value in EMBEDDING.items() if not name.endswith("_prefix")})
+    bind(
+        url,
+        chunking=SPLITTING,
+        embedding={name: value for name, value in ROUTED.items() if not name.endswith("_prefix")},
+    )
     assert worker.routes_ready(role_url(url, "ingestion"), client_of(Gateway()))()
 
 
@@ -311,7 +231,7 @@ FAILURES: dict[str, tuple[str, str, dict[str, Any]]] = {  # case: stage, code, w
     "another model": ("embed", "profile_mismatch", {"route": {"model": "provider/model-b"}}),
     "route not normalised": ("embed", "profile_mismatch", {"route": {"normalize": False}}),
     "another passage prefix": ("embed", "profile_mismatch", {"route": {"passage_prefix": "passage: "}}),
-    "vectors of another dimension": ("embed", "profile_mismatch", {"vector": lambda text: unit(text)[1:]}),
+    "vectors of another dimension": ("embed", "profile_mismatch", {"vector": lambda text: embedded(text)[1:]}),
     "refused by the gateway": ("embed", "forbidden", {"failures": [error(403, "forbidden", False)]}),
 }
 
@@ -330,7 +250,7 @@ def test_a_failure_no_retry_can_mend_kills_the_job_and_the_sweep_fails_the_versi
             blob.write_bytes(given["blob"])
     gateway = Gateway()
     gateway.route |= given.get("route", {})
-    gateway.vector = given.get("vector", unit)
+    gateway.vector = given.get("vector", embedded)
     gateway.failures += given.get("failures", [])
     assert run(url, blobs, gateway)
     assert job_state(url) == [("dead", 1)]
@@ -359,7 +279,9 @@ def test_a_failure_no_retry_can_mend_kills_the_job_and_the_sweep_fails_the_versi
 
 
 def test_a_profile_the_worker_cannot_honour_kills_the_job_at_its_step(url: str, blobs: Path) -> None:
-    bind(url, EMBEDDING | {"centring": "running_mean"})  # the journal import's profile (02 §3.2)
+    bind(
+        url, chunking=SPLITTING, embedding=ROUTED | {"centring": "running_mean"}
+    )  # the journal import's profile (02 §3.2)
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
     with TestClient(app) as client:
         register(client, "a", TEXT.encode())

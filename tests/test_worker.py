@@ -18,29 +18,9 @@ from ig_common import worker as library
 from ig_common.worker import Event, JobFailed, Task, Worker
 from ig_coordinator.rules import GROWN
 from pgtest import connect, needs_database, role_url
-from pipelinetest import CORRELATION, GROW, PROFILE, enqueue, job, logged_events, until
+from pipelinetest import CORRELATION, GROW, PROFILE, Crash, cancel, enqueue, job, logged_events, reclaim, until
 
 pytestmark = needs_database
-
-
-class Crash(BaseException):
-    """The process dies here: nothing of the worker runs after it, not even its error handling."""
-
-
-def once(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> threading.Event:
-    """`owner.name` raises `Crash` when its first call returns, so that its caller stops before it commits, as when
-    its process dies; the event is set by then. Later calls pass through."""
-    original, crashed = getattr(owner, name), threading.Event()
-
-    def crash(*args: Any) -> Any:
-        result = original(*args)
-        if not crashed.is_set():
-            crashed.set()
-            raise Crash
-        return result
-
-    monkeypatch.setattr(owner, name, crash)
-    return crashed
 
 
 def grown(task: Task) -> list[Event]:
@@ -71,18 +51,6 @@ def output(url: str) -> list[tuple[str, int]]:
 def state(url: str, job_id: str) -> tuple[str, str | None]:
     with connect(url) as conn:
         return conn.execute("SELECT status, error->>'code' FROM pipeline.jobs WHERE job_id = %s", (job_id,)).fetchone()
-
-
-def reclaim(admin: psycopg.Connection, job_id: str) -> None:
-    """The lease runs out and the scheduler reclaims the job."""
-    admin.execute("UPDATE pipeline.jobs SET lease_expires_at = now() - interval '1 s' WHERE job_id = %s", (job_id,))
-    assert admin.execute("SELECT pipeline.reclaim_expired_leases()").fetchone() == (1,)
-
-
-def cancel(admin: psycopg.Connection, job_id: str) -> None:
-    """What `pipeline.cancel_job` does to the row (09 §4), which it refuses for an ordered job such as these tests'."""
-    cancelled = "UPDATE pipeline.jobs SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL"
-    admin.execute(cancelled + " WHERE job_id = %s", (job_id,))
 
 
 def test_a_worker_stopped_after_its_data_commit_leaves_one_output_and_one_event_after_the_retry(probe: str) -> None:

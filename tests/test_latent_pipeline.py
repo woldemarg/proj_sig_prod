@@ -1,28 +1,26 @@
 """09 §11 on the graph's real handlers (plan WP2.4).
 
 The end-to-end row: a three-batch corpus runs to its three epochs with every job `succeeded` while each process is
-stopped abruptly once: the sealer before its commit, the scheduler in the middle of a pass, and a graph worker inside
-its write transaction, whose job the other worker then runs. Batches 2 and 3 are queued together, so their jobs'
-order is the claim's doing. With the scheduler stopped the queued growths still run, and once it is back their epochs
-follow (criterion 1); the completion events of each ordered job type are in batch order (criterion 2). A batch applied
-twice changes nothing, and the run ends in the state the engine grows in memory.
+stopped once, each stop simulated in-process (`pipelinetest.once`): the sealer before its commit, the scheduler in the
+middle of a pass, and a graph worker inside its write transaction, whose job the other worker then runs. Batches 2
+and 3 are queued together, so their jobs' order is the claim's doing. With the scheduler stopped the queued growths
+still run, and once it is back their epochs follow (criterion 1); the completion events of each ordered job type are
+in batch order (criterion 2). A batch applied twice changes nothing, and the run ends in the state the engine grows in
+memory.
 
 Criterion 3: a dead growth stops the later growths of its corpus, and the publication of an earlier batch still runs."""
 
 import pytest
+from graphtest import CONFIG, REQUEUE, ROWS, arrays, loaded, tables, working, write
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_graph import engine, epochs, latent, store
 from ig_graph.__main__ import HANDLERS
 from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import sealing
+from ingestiontest import seal
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import logged_events, running, until
-from test_graph_store import CONFIG, arrays
-from test_grow_latent import REQUEUE, ROWS, loaded, tables, write
-from test_ingestion_store import seal
-from test_stub_pipeline import working
-from test_worker import Crash, once, reclaim
+from pipelinetest import Crash, logged_events, once, reclaim, running, until
 
 pytestmark = needs_database
 JOBS = "SELECT job_type, scope->>'id', status, attempt FROM pipeline.jobs ORDER BY job_type, (scope->>'id')::int"

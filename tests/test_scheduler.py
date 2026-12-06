@@ -5,33 +5,20 @@ against the job contract.
 """
 
 import threading
-import uuid
 from typing import Any
 
 import pytest
 from contracts import validator
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, GROWN, SEALED, Key
+from ig_coordinator.rules import BUILT, GROWN, Key
 from pgtest import connect, needs_database
-from pipelinetest import LOOP, envelope, publish, running, until
+from pipelinetest import LOOP, bind, envelope, publish, running, sealed_event, until
 
 pytestmark = needs_database
 
 
-def bind(url: str, *kinds: str) -> None:
-    with connect(url, "coordinator") as conn:
-        for kind in kinds:
-            [(profile,)] = conn.execute("SELECT pipeline.register_profile(%s, 'test', '{}')", (kind,)).fetchall()
-            conn.execute(
-                "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', %s, %s)",
-                (kind, profile),
-            )
-
-
 def sealed(url: str, seq: int) -> int:
-    batch = {"batch_id": str(uuid.uuid4()), "batch_seq": seq, "chunks_added": 3, "chunks_retired": 0, "documents": 1}
-    profiles = {"chunking_profile": "chunking:p@000000000000", "embedding_profile": "embedding:p@000000000000"}
-    return publish(url, envelope(SEALED, f"batch:{seq}", batch | profiles))
+    return publish(url, sealed_event(seq))
 
 
 def graph_event(url: str, event_type: str, seq: int) -> int:
@@ -73,7 +60,7 @@ GROW_1 = grow(1)
 
 
 def test_a_pass_enqueues_what_the_rules_ask_for_moves_the_cursor_and_a_second_pass_adds_nothing(url: str) -> None:
-    bind(url, "growth")  # no extractor profile: extraction is an unbound stage
+    bind(url, growth={})  # no extractor profile: extraction is an unbound stage
     sealed(url, 1)
     seq = sealed(url, 2)
     assert schedule(url) == 2
@@ -86,7 +73,7 @@ def test_a_pass_enqueues_what_the_rules_ask_for_moves_the_cursor_and_a_second_pa
 
 
 def test_the_epoch_of_a_batch_waits_for_both_graph_events(url: str) -> None:
-    bind(url, "growth", "structural")
+    bind(url, growth={}, structural={})
     graph_event(url, GROWN, 1)
     schedule(url)
     assert jobs(url) == []
@@ -98,7 +85,7 @@ def test_the_epoch_of_a_batch_waits_for_both_graph_events(url: str) -> None:
 def test_a_pass_stopped_part_way_commits_nothing_and_the_next_pass_enqueues(
     url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bind(url, "growth")
+    bind(url, growth={})
     sealed(url, 1)
     sealed(url, 2)
     evaluate = scheduler.evaluate
@@ -118,7 +105,7 @@ def test_a_pass_stopped_part_way_commits_nothing_and_the_next_pass_enqueues(
 
 
 def test_an_event_of_a_campaign_job_is_refused_until_campaigns_arrive(url: str) -> None:
-    bind(url, "growth")
+    bind(url, growth={})
     seq = sealed(url, 1)
     with connect(url) as admin:
         admin.execute("UPDATE pipeline.events SET campaign_id = gen_random_uuid() WHERE event_seq = %s", (seq,))
@@ -128,7 +115,7 @@ def test_an_event_of_a_campaign_job_is_refused_until_campaigns_arrive(url: str) 
 
 
 def test_the_store_reads_the_newest_matching_event_outside_campaigns_and_the_state_of_a_key(url: str) -> None:
-    bind(url, "growth")  # structural events alone ask for nothing: the only job is the sealed batch's
+    bind(url, growth={})  # structural events alone ask for nothing: the only job is the sealed batch's
     graph_event(url, BUILT, 1)
     second = graph_event(url, BUILT, 2)
     sealed(url, 1)
@@ -156,7 +143,7 @@ def test_the_store_reads_the_newest_matching_event_outside_campaigns_and_the_sta
 
 
 def test_a_corpus_another_replica_holds_is_skipped(url: str) -> None:
-    bind(url, "growth")
+    bind(url, growth={})
     sealed(url, 1)
     with connect(url, "coordinator") as other, other.transaction():
         other.execute("SELECT pg_advisory_xact_lock(hashtext('pipeline.scheduler'), hashtext('c'))")
@@ -167,7 +154,7 @@ def test_a_corpus_another_replica_holds_is_skipped(url: str) -> None:
 def test_run_follows_the_log_reclaims_leases_while_a_pass_fails_and_retries_that_pass(
     url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    bind(url, "growth")
+    bind(url, growth={})
     sealed(url, 1)
     schedule(url)
     with connect(url, "graph") as worker:
@@ -201,7 +188,7 @@ def test_run_follows_the_log_reclaims_leases_while_a_pass_fails_and_retries_that
 
 
 def test_run_reopens_a_connection_the_database_dropped(url: str, caplog: pytest.LogCaptureFixture) -> None:
-    bind(url, "growth")
+    bind(url, growth={})
     terminate = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = %s"
     with running(url), connect(url) as admin:
         assert until(lambda: admin.execute(terminate, (LOOP,)).fetchall() != [])

@@ -13,13 +13,12 @@ import httpx
 import ig_graph.__main__ as graph
 import pytest
 from fastapi.testclient import TestClient
+from graphtest import ROWS, run, schedule, sealed, write
 from ig_common import settings
 from ig_common.worker import Task
 from ig_graph.__main__ import Settings, create
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import GROW, enqueue, job, until
-from test_grow_latent import ROWS, run, schedule, sealed, write
-from test_ingestion_store import EMBEDDING
+from pipelinetest import GROW, bind, enqueue, job, until
 
 UNREACHABLE = "postgresql://graph:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port: refused, or a timeout
 
@@ -129,11 +128,7 @@ def test_the_process_registers_its_profiles_grows_and_publishes_a_sealed_batch_a
             registered = "SELECT profile_id FROM pipeline_api.profiles_v1 WHERE kind = 'growth' AND name = 'parity'"
             assert until(lambda: len(rows(url, registered)) == 1, 30)  # the worker registers it before its first job
             [(growth,)] = rows(url, registered)
-            with connect(url, "coordinator") as conn:  # the corpus binds the profile the process registered
-                conn.execute("SELECT pipeline.register_profile('embedding', 'p', '{}')")
-                bind = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', %s, %s)"
-                conn.execute(bind, ("growth", growth))
-                conn.execute(bind, ("embedding", EMBEDDING))
+            bind(url, name="p", growth=growth, embedding={})  # the corpus binds the profile the process registered
             write(url, ("a", ROWS[0]))
             sealed(url)
 

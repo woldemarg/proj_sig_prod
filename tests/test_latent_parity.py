@@ -12,14 +12,13 @@ import json
 import numpy as np
 import parity
 import pytest
+from graphtest import EPOCHS, run, schedule, start_graph
 from ig_graph import engine, epochs, latent, store
 from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import journal
+from ingestiontest import bind_parity
 from pgtest import connect, needs_database, rows
-from test_grow_latent import run, schedule
-from test_journal_import import bind
-from test_publish_epoch import EPOCHS
-from test_stub_pipeline import start_graph
+from pipelinetest import bind
 
 pytestmark = [needs_database, pytest.mark.parity]
 ROWS = """
@@ -60,10 +59,8 @@ def grown(url: str, starts: list[int]) -> tuple[GraphSnapshot, list[int]]:
 def test_the_service_path_grows_the_reference_corpus_as_the_engine_grows_it_in_memory_after_every_batch(
     url: str,
 ) -> None:
-    bind(url)  # the corpus binds the parity profiles, as an operator's PUT /v1/corpora does, and the graph's
-    with connect(url, "coordinator") as conn:
-        growth = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', 'growth', %s)"
-        conn.execute(growth, (start_graph(url),))
+    bind_parity(url)  # the corpus binds the parity profiles, as an operator's PUT /v1/corpora does, and the graph's
+    bind(url, growth=start_graph(url))
     source = journal.fixture(parity.FIXTURE)
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", source) == list(range(1, 9))

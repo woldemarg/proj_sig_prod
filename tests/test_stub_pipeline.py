@@ -7,87 +7,23 @@ its default profile set, the growth parity profile, and the corpora bind it. Eve
 the contracts.
 """
 
-import contextlib
-import threading
 import time
-from collections.abc import Iterator
 
-from contracts import validate, validator
-from ig_common.worker import Handler, JobFailed, Task, Worker
+from contracts import validator
+from graphtest import start_graph, stubs, working
 from ig_coordinator.rules import EPOCH, GROWN
-from ig_graph.__main__ import register
-from pgtest import connect, needs_database, role_url
-from pipelinetest import logged_events, running, seal, until
-from test_worker import Crash
+from pgtest import connect, needs_database
+from pipelinetest import GROW, PUBLISH, bind, logged_events, running, seal, until
 
 pytestmark = needs_database
-GROW, PUBLISH = "graph.grow_latent", "graph.publish_epoch"
-
-
-def start_graph(url: str) -> str:
-    """What the graph service does at start-up (09 §3.1): register its default profile set, as `graph`."""
-    with connect(url, "graph") as conn:
-        [profile_id] = register(conn)
-    return profile_id
 
 
 def corpora(url: str, *names: str) -> None:
     profile = start_graph(url)
-    with connect(url, "coordinator") as conn:
-        for name in names:
+    for name in names:
+        with connect(url, "coordinator") as conn:
             conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, 'stub')", (name,))
-            bind = "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES (%s, 'growth', %s)"
-            conn.execute(bind, (name, profile))
-
-
-def stubs(*failing: tuple[str, int]) -> dict[str, Handler]:
-    """The stub handlers; a growth job of a (corpus, batch) in `failing` fails for good."""
-
-    def grow(task: Task) -> None:
-        seq = task.job["input"]["batch_seq"]
-        if (task.job["corpus_id"], seq) in failing:
-            raise JobFailed("invalid_request", "the stub refuses this batch", retryable=False)
-        time.sleep(0.05 * (4 - seq))  # an earlier batch takes longer: completions in order come from the claim rules
-        payload = {"batch_seq": seq, "cause": "batch", "growth_run": 1, "concepts_total": 4 * seq}
-        payload |= {
-            "concepts_minted": 4,
-            "concepts_merged": 0,
-            "related_edges": 2,
-            "growth_profile": task.job["profile_id"],
-        }
-        with task.finish([(GROWN, f"batch:{seq}", payload)]):
-            pass
-
-    def publish(task: Task) -> None:
-        seq = task.job["input"]["through_batch_seq"]
-        payload = {"epoch": seq, "cause": "batch", "through_batch_seq": seq, "growth_run": 1}
-        payload |= {"counts": {"concepts": 4 * seq}, "changed_concepts": 4, "changed_entities": 0}
-        with task.finish([(EPOCH, f"epoch:{seq}", payload)]):
-            pass
-
-    return {GROW: grow, PUBLISH: publish}
-
-
-@contextlib.contextmanager
-def working(url: str, handlers: dict[str, Handler], count: int = 3) -> Iterator[None]:
-    """`count` workers of `handlers` on threads, as `graph`, polling every 20 ms; stopped on exit. A crash leaves its
-    worker's `with`, so its connection closes and its transaction rolls back, as when its process dies."""
-    stop = threading.Event()
-
-    def work() -> None:
-        with contextlib.suppress(Crash), Worker(role_url(url, "graph"), "graph", handlers, validate=validate) as worker:
-            worker.run(stop, 0.02)
-
-    threads = [threading.Thread(target=work) for _ in range(count)]
-    for thread in threads:
-        thread.start()
-    try:
-        yield
-    finally:
-        stop.set()
-        for thread in threads:
-            thread.join(60)
-    assert not any(thread.is_alive() for thread in threads)
+        bind(url, name, growth=profile)
 
 
 def jobs(url: str, corpus_id: str) -> list[tuple[str, int, str]]:

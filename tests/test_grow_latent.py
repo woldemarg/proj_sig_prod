@@ -9,28 +9,17 @@ from typing import Any
 
 import numpy as np
 import pytest
-from contracts import validate
-from ig_common.worker import Worker
-from ig_coordinator import scheduler
+from graphtest import CENTRES, CONFIG, REQUEUE, ROWS, around, arrays, jobs, loaded, run, sealed, tables, write
 from ig_graph import engine, latent, store
-from ig_graph.__main__ import HANDLERS
 from ig_graph.snapshot import GraphSnapshot, concept_weights
-from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import enqueue, job, logged_events
+from ingestiontest import OTHER
+from pgtest import connect, needs_database, rows
+from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim
 from psycopg import pq
 from psycopg.types.json import Jsonb
-from test_graph_store import CONFIG, arrays, batches
-from test_ingestion_store import OTHER, add, seal, supersede
-from test_worker import Crash, cancel, once, reclaim
 
 pytestmark = needs_database
 GROWN = "graph.latent.grown.v1"
-FIRST, SECOND, *LATER = [x for x, config in batches() if config == CONFIG]  # later batches touch some concepts
-BRIDGE = FIRST[6] + FIRST[12]  # between two clusters: the second batch gives this row two concepts
-ROWS = [FIRST, np.vstack([SECOND, BRIDGE / np.linalg.norm(BRIDGE)]).astype(np.float32), *LATER]
-CENTRES = np.random.default_rng(1).normal(size=(3, 32))
-REQUEUE = "UPDATE pipeline.jobs SET status = 'queued', available_at = now(), result = NULL WHERE job_type = %s"
-SET_VECTOR = "UPDATE ingestion.chunk_vectors SET vector = %s WHERE corpus_id = 'c' AND chunk_id = %s"
 ACTIVE = "JOIN graph.growth_runs r ON r.growth_run = c.growth_run AND r.state = 'active'"
 MEMBERS = f"""
 SELECT m.chunk_id, c.run_ordinal, m.activation, m.weight, m.assigned_batch_seq
@@ -52,66 +41,8 @@ FROM graph.pending_changes p JOIN graph.concepts c ON p.node_ref = 'concept:' ||
 """
 
 
-def around(centre: int, seed: int, count: int = 6) -> np.ndarray:
-    """`count` unit rows around one of `CENTRES`."""
-    x = CENTRES[centre] + np.random.default_rng(seed).normal(0, 0.3, (count, CENTRES.shape[1]))
-    return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
-
-
-def write(url: str, *documents: tuple[str, np.ndarray], version: int = 1) -> list[int]:
-    """Each document ready as `version` (superseding the version before), a chunk per row with that row as its vector;
-    the chunks' ids in the order of their positions in the next batch."""
-    chunks = []
-    with connect(url, "ingestion") as conn:
-        for name, rows in documents:
-            axes = [0] * len(rows)
-            ids = add(conn, name, axes) if version == 1 else supersede(conn, name, axes, version)
-            for chunk, row in zip(ids, rows, strict=True):
-                conn.execute(SET_VECTOR, (str(row.tolist()), chunk))
-            chunks += ids
-    return chunks
-
-
-def sealed(url: str) -> int:
-    """The corpus's pending changes sealed as its next batch, and a scheduler pass that queues its growth."""
-    with connect(url, "ingestion") as conn:
-        sealing = seal(conn, "c")
-    schedule(url)
-    assert sealing is not None
-    return sealing[1]
-
-
-def schedule(url: str) -> None:
-    with connect(url, "coordinator") as conn:
-        scheduler.schedule(conn, "c")
-
-
-def run(url: str, job_type: str = latent.JOB) -> bool:
-    """One job of this type, if one is claimable, by a graph worker that validates its jobs and events."""
-    with Worker(role_url(url, "graph"), "graph", {job_type: HANDLERS[job_type]}, validate=validate) as worker:
-        return worker.run_once()
-
-
-def loaded(url: str) -> engine.ConceptStore:
-    with connect(url) as conn:
-        [(growth_run,)] = conn.execute("SELECT growth_run FROM graph.growth_runs WHERE state = 'active'").fetchall()
-        return store.load(conn, growth_run)
-
-
-def jobs(url: str, job_type: str = latent.JOB) -> list[tuple[str, int, str | None]]:
-    """The jobs of this type; a scheduler pass after a growth also queues the batch's epoch."""
-    query = "SELECT status, attempt, error->>'code' FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
-    return rows(url, query, job_type)
-
-
 def grown(url: str) -> list[dict[str, Any]]:
     return [event["payload"] for event in logged_events(url) if event["event_type"] == GROWN]
-
-
-def tables(url: str) -> list[list[tuple[Any, ...]]]:
-    """Every row of the latent layer's tables, in a fixed order."""
-    names = ("growth_runs", "concepts", "chunk_concepts", "concept_related", "growth_log", "pending_changes")
-    return [rows(url, f"SELECT * FROM graph.{name} ORDER BY 1, 2, 3") for name in names]
 
 
 def weights(snapshot: GraphSnapshot, vectors: dict[int, np.ndarray]) -> list[float]:

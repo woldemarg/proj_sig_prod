@@ -7,19 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
+from graphtest import EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, write
 from ig_common.worker import Task
 from ig_graph import epochs
 from pgtest import connect, needs_database, rows
-from pipelinetest import enqueue, job, logged_events, until
-from test_grow_latent import REQUEUE, ROWS, around, jobs, run, schedule, sealed, write
-from test_worker import Crash, cancel, once, reclaim
+from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim, until
 
 pytestmark = needs_database
 EIGHT = [*ROWS, *(around(centre, seed) for centre, seed in ((0, 11), (1, 12), (2, 13), (0, 14)))]
-EPOCHS = """
-SELECT epoch, cause, through_batch_seq, growth_run, structural_profile, counts, thresholds FROM graph_api.epochs_v1
-ORDER BY epoch
-"""
 FILED = "SELECT epoch, node_ref, change FROM graph_api.epoch_changes_v1 ORDER BY 1, 2"
 WAITING = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'"
 PENDING = "SELECT batch_seq, node_ref, change FROM graph.pending_changes ORDER BY 1, 2"

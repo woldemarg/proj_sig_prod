@@ -10,8 +10,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from ig_ingestion import api, loader
+from ingestiontest import ROUTED, SPLITTING, Gateway, run, sweep
 from pgtest import connect, needs_database, role_url
-from test_ingestion_worker import Gateway, bind, run, sweep
+from pipelinetest import bind
 
 QUERY = {
     "action": "query",
@@ -42,7 +43,7 @@ def test_a_directory_loaded_again_finishes_what_a_stopped_run_left_and_then_regi
     (source / "part" / "two.MD").write_text("# Heading\n\nSynthetic markup.", encoding="utf-8")
     (source / "skipped.bin").write_bytes(b"\x00\x01")
     (source / "folder.txt").mkdir()
-    bind(url)
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
     # a seal adds at most two chunks: copy.txt has two, two.MD one, so the corpus is sealed in two batches
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain", "text/markdown"}, 2)
     waits: list[float] = []
@@ -88,7 +89,7 @@ def test_a_directory_loaded_again_finishes_what_a_stopped_run_left_and_then_regi
 
 @needs_database
 def test_a_registration_the_api_refuses_stops_the_loader(url: str, blobs: Path) -> None:
-    bind(url)
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
     with TestClient(app) as client, pytest.raises(httpx.HTTPStatusError, match="415.*unsupported_media_type"):
         loader.load(client, "c", "source", [("a", "a", b"text", "text/markdown")])

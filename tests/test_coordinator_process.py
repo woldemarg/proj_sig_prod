@@ -12,8 +12,8 @@ import httpx
 import pytest
 from ig_common import settings
 from ig_coordinator.__main__ import Settings
-from pgtest import connect, needs_database, role_url
-from pipelinetest import PROFILE, seal, until
+from pgtest import needs_database, role_url
+from pipelinetest import PROFILE, bind, seal, until
 
 OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
 
@@ -44,10 +44,7 @@ def ready(port: int) -> bool:
 
 @needs_database
 def test_the_process_serves_the_api_and_schedules_the_event_log(url: str) -> None:
-    with connect(url, "coordinator") as conn:
-        conn.execute(
-            "INSERT INTO pipeline.corpus_profiles (corpus_id, kind, profile_id) VALUES ('c', 'growth', %s)", (PROFILE,)
-        )
+    bind(url, growth=PROFILE)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
