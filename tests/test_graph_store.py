@@ -1,6 +1,8 @@
 """The graph schema's latent tables and read contracts, and the concept store that loads a growth run into the engine
 and writes back what a batch changed (04 §5, §11)."""
 
+import uuid
+
 import numpy as np
 import pytest
 from graphtest import arrays, batches
@@ -85,11 +87,11 @@ def test_a_run_logs_a_batch_once_and_a_corpus_has_one_epoch_per_batch_and_more_f
         conn.execute(log, ("first", run))
         with pytest.raises(errors.UniqueViolation):
             conn.execute(log, ("second", run))
-        epoch = (
-            "INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)"
-            " VALUES ('e', %s, %s, 1, %s, '{}', '{}')"
+        epoch = (  # an epoch of another cause is keyed by its job (04 §7.5)
+            "INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, job_id, counts,"
+            " thresholds) VALUES ('e', %s, %s, 1, %s, %s, '{}', '{}')"
         )
         for number, cause in enumerate(("batch", "consolidation", "consolidation"), start=1):
-            conn.execute(epoch, (number, cause, run))
+            conn.execute(epoch, (number, cause, run, None if cause == "batch" else uuid.uuid4()))
         with pytest.raises(errors.UniqueViolation):
-            conn.execute(epoch, (4, "batch", run))
+            conn.execute(epoch, (4, "batch", run, None))

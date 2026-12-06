@@ -165,7 +165,7 @@ graph service's default profile set: a file shipped with the service and registe
 | Table | Key | Main columns |
 |---|---|---|
 | `epochs` | (`corpus_id`, `epoch`) | `cause`, `through_batch_seq`, `through_change_seq`, `growth_run`, `structural_profile`, `job_id` (for a cause other than `batch`: the publishing job, part of the epoch's unique key, section 7.5), `published_at`, `counts` (jsonb), `thresholds` (jsonb) |
-| `pending_changes` | (`corpus_id`, `batch_seq`, `node_ref`) | `change`; `batch_seq` is the batch whose application produced the change (for a consolidation or a threshold sweep: the lower of the two layers' applied `batch_seq` at that moment, the latent one alone while no structural profile is bound, so the epoch that the job triggers, whose `through_batch_seq` is that lower marker, carries the change); written by both roles, moved into `epoch_changes` at publication (section 7.5) |
+| `pending_changes` | (`corpus_id`, `batch_seq`, `node_ref`) | `change`; `batch_seq` is the batch whose application produced the change (for a consolidation or a threshold sweep: the lower of the two layers' applied `batch_seq` at that moment, the latent one alone while no structural profile is bound, so the epoch that the job triggers, whose `through_batch_seq` is that lower marker, carries the change); written by both roles, moved into `epoch_changes` at publication (section 7.5); none is written for a corpus that binds no `growth` profile, which has no epoch (PL-33) |
 | `epoch_changes` | (`corpus_id`, `epoch`, `node_ref`) | `change` |
 
 Notes:
@@ -226,7 +226,7 @@ and degrees cannot. Section 12, G-5, records why this is accepted.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model). `profile_mismatch` when a chunk
 vector of the batch is not of the growth run's `embedding_profile`; `conflict` when a job's `batch_seq` is not the
-successor of the applied one, and when `graph.publish_epoch` asks for a batch the latent layer has not applied
+successor of the applied one, and when `graph.publish_epoch` asks for a batch that a bound layer has not applied
 (section 7.5).
 
 ---
@@ -309,8 +309,10 @@ system of record; the in-memory copy is a cache of one writer.
 5. Maintain `entity_comention` for the entities whose anchor status or eligibility changed, and for the entities
    that gained or lost a `mention` link: delete their edges and re-derive them from `chunk_entities` (two bridging
    anchors, each held by at most `link_degree` chunks, sharing a chunk through `mention` links).
-6. Write pending changes and the job's `structural_log` row with the counters after it, advance `applied_change_seq`
-   (and `applied_batch_seq` when `cause = batch`), append `graph.structural.built.v1`, complete the job.
+6. Write pending changes if the corpus binds a `growth` profile (`created` for a new entity node, `status_changed` for
+   an entity whose anchor or name status moved) and the job's `structural_log` row with the counters after it,
+   advance `applied_change_seq` (and `applied_batch_seq` when `cause = batch`), append `graph.structural.built.v1`,
+   complete the job.
 
 [Proposed, PL-24] The log row, not the change offset, marks an applied build: a batch without link changes, a threshold
 sweep and a `reresolve` without a net change all arrive with `through_change_seq` equal to the applied offset, and
@@ -374,7 +376,8 @@ highest sequence and a null `through_batch_seq`, which step 1 resolves (PL-21).
    interleave; for cause `batch`, copy into `counts` the counters that `growth_log` and `structural_log` recorded for
    `through_batch_seq`, so that a later batch already applied by either layer adds nothing to them (another cause
    copies the newest of each, a consolidation's included); record the thresholds in force, the active `growth_run`,
-   the `structural_profile` and, for a cause other than `batch`, the job's id.
+   the `structural_profile` the layer was built under, the `through_change_seq` of the `structural_log` row it
+   copies and, for a cause other than `batch`, the job's id.
 3. Move the `pending_changes` rows with `batch_seq` at or below `through_batch_seq` into `epoch_changes`, one row per
    node: `merged` or `split` if any of its rows says so, else `created`, else `status_changed`, else
    `members_changed`. Rows of later batches stay for a later epoch, so a change is never filed under an epoch whose
@@ -390,9 +393,7 @@ job id (`epochs.job_id`) is part of the key, so each such job publishes once.
 **Before the structural layer exists** (Stage 2, [12](../12-implementation-roadmap.md)): while the corpus has no
 `structural` profile bound, `graph.latent.grown.v1` alone triggers the epoch, step 1 checks the latent marker only,
 and the epoch records no structural profile. Invariant 3 of
-[01 §15](../01-target-architecture.md#15-invariants) covers the layers that are bound. In Stage 2 an epoch's cause is
-`batch`: a job of another cause fails with `invalid_request`, not retryable, because its key needs the job id, which
-`epochs` stores from Stage 3 (PL-24).
+[01 §15](../01-target-architecture.md#15-invariants) covers the layers that are bound.
 
 ### 7.6 Consolidation
 
