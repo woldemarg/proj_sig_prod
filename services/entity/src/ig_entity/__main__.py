@@ -1,10 +1,11 @@
 """The entity process (03 §9; PL-28): `python -m ig_entity` registers the service's profile set (09 §3.1), loads the
 one model its settings name and runs a sentence through it, then serves `/health`, `/ready` and `/metrics` on the main
-thread and runs the extractor worker on a daemon thread. The resolver arrives with its job (plan WP3.5). When the
-server stops, the job being run goes back to the queue (11 §9). `IG_DATABASE_URL` connects as role `entity`.
+thread and runs two workers on daemon threads: the extractor (`entity.extract`) and the resolver (`entity.resolve`), so
+that a long extraction never holds a resolution back. When the server stops, the jobs being run go back to the queue
+(11 §9). `IG_DATABASE_URL` connects as role `entity`.
 
-The worker holds the model of the extractor profile of the set that `IG_ENTITY_MODEL` names, by the profile's name or
-its model's: `stub` by default, a real model where the `model` extra and the model's files are installed (03 §7.2).
+The extractor holds the model of the extractor profile of the set that `IG_ENTITY_MODEL` names, by the profile's name
+or its model's: `stub` by default, a real model where the `model` extra and the model's files are installed (03 §7.2).
 """
 
 import logging
@@ -16,9 +17,9 @@ import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
 from ig_common.profiles import profile_set, register
-from ig_common.worker import Worker
+from ig_common.worker import Worker, serving
 
-from ig_entity import extract
+from ig_entity import extract, resolve
 
 log = logging.getLogger("ig_entity")
 SCHEMA_VERSION = 20  # the last migration this release reads; `/ready` needs the database at it or beyond
@@ -58,21 +59,23 @@ def create(url: str) -> FastAPI:
 
 
 def main() -> None:
-    """The model loaded, the profile set registered, the worker started, then the server; a model that does not load
-    or a database out of reach at the start ends the process, so that it is restarted rather than serve without a
-    worker. On SIGTERM the server returns and the job being run goes back to the queue (11 §9)."""
+    """The model loaded, the profile set registered, the workers started, then the server; a model that does not load
+    or a database out of reach at the start ends the process, so that it is restarted rather than serve without its
+    workers. On SIGTERM the server returns and the jobs being run go back to the queue (11 §9)."""
     config = settings.load(Settings)
     logs.configure("entity")
     try:
         handlers = {extract.JOB: extract.handler(held(config), config.entity_batch_size)}
-        worker = Worker(config.database_url, "entity", handlers)
-        register(worker.conn, "ig_entity")
+        extractor = Worker(config.database_url, "entity", handlers)
+        resolver = Worker(config.database_url, "entity", {resolve.JOB: resolve.resolve})
+        register(extractor.conn, "ig_entity")
     except Exception:
         log.exception("the worker did not start")
         sys.exit(1)
-    worker.start(config.entity_poll_seconds)
+    extractor.start(config.entity_poll_seconds)
+    resolver.start(config.entity_poll_seconds)
     app = create(config.database_url)
-    with worker.serving():
+    with serving(extractor, resolver):
         uvicorn.run(app, host=config.entity_http_host, port=config.entity_http_port, log_config=None)
 
 

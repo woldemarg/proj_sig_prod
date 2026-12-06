@@ -217,7 +217,9 @@ twice without a `remove` between.
 
 Errors: job errors use [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model);
 `profile_mismatch` when stored mentions of a batch belong to another extractor profile than the one the resolver was
-asked to use.
+asked to use: [Proposed, PL-25] a text of the batch has neither a mention row nor a failure row under the corpus's
+extractor profile; and, until Stage 5, when the resolution profile keys otherwise than `exact` or projects otherwise
+than by `scan` (PL-27, PL-29). A text whose extraction failed resolves without spans.
 
 Versioning: [10 §10](../infrastructure/10-contracts-and-data-models.md#10-versioning-and-compatibility).
 
@@ -238,8 +240,9 @@ stateDiagram-v2
 ### 7.2 Extraction (`entity.extract`)
 
 1. Select the distinct `text_hash` values of the batch's added chunks that have no row in `mentions` for the profile
-   and no row in `extraction_failures` at the attempt limit (three attempts, PL-28); a text at the limit counts as
-   failed and is not tried again.
+   and no row in `extraction_failures`. [Proposed, PL-28] A failure is final: a failed text counts as failed in every
+   later batch and is not tried again, and `attempts` stays 1. So a text's rows do not change once a batch that holds
+   it is extracted, and its resolution does not depend on when the resolver runs (section 7.3).
 2. Group by model according to the profile's routing; order by length; run the model in batches. [Proposed, PL-28]
    Until a profile names a second model, `models.default` reads every text and `routing` is empty.
 3. For each text keep, per canonical form, the best-scored span.
@@ -276,9 +279,10 @@ appends the same feed (PL-25).
    rare; the check makes it safe.
 1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each
    surface under the profile; look up or create the entity; register its name form, `words(canonical form)`, in
-   `forms`.
+   `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key. A new entity takes the label and the
+   `change_seq` (as `created_change_seq`) of its first mention link in the batch.
 2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity), one per pair, with the best score of
-   the chunk's spans that resolve to the entity.
+   the chunk's spans that resolve to the entity and that span's label; of equal scores the earlier span is kept.
 3. **Name links for new chunks.** Find the projectable forms among the word-normalised lines of each added chunk. A
    match is a form occurring as a sequence of whole words, of at most `max_form_words` words, within one line; it
    links the chunk to every entity that has the form. Append `add` changes of type `name`. Until Stage 5 the match is
@@ -287,14 +291,16 @@ appends the same feed (PL-25).
 4. **Name links for new forms.** For every form that became projectable in this batch, find earlier current chunks
    that contain it: candidates from `ingestion_api.lexical_search_v1` (mode `lexical`, from Stage 5) or from a scan of
    the corpus (mode `scan`), each verified by the same word-sequence match. This covers a new entity whose form is
-   already known: its earlier chunks are linked to it as well. Append `add` changes of type `name`.
+   already known: its earlier chunks are linked to it as well. Append `add` changes of type `name`. A `name` change
+   carries no label and no score.
 5. **Retirements.** For every retired chunk of the batch, append `remove` changes for its rows in `links`.
 6. **Marker.** Insert the `applied` row for the job's `idempotency_key`, with `batch_seq` and `through_change_seq`;
    complete the job.
 
 Every `add` inserts a `links` row and every `remove` deletes one, in the same transaction. The steps write in sets
 (array-bound statements or `COPY`), never one statement per row. `change_seq` is gapless per corpus, assigned under
-the corpus's lock.
+the corpus's lock: [Proposed, PL-25] the transaction-level advisory lock on (`hashtext('entity.links')`,
+`hashtext(corpus_id)`), which every writer of a corpus's feed takes before it reads the feed's last `change_seq`.
 
 Equivalence required with the prototype: steps 3 and 4 together must yield exactly the links that `projected_forms`
 yields when run over the whole corpus ([Existing] `mentions.py`, `projected_forms`: the intersection of each text's
@@ -303,10 +309,11 @@ projectable forms onto the current chunks. It equals the prototype's result wher
 retirement the registry keeps the forms of the retired chunk, whereas the prototype's vocabulary, rebuilt from the
 current chunks, would drop a form whose only mention retired.
 
-Retro-projection (step 4) stops for a form after `retro_max` earlier chunks, a `resolution` profile parameter, so the
-resolver's work per batch is bounded by the profile, not by the corpus. The equivalence above holds for forms under
-the bound and fully in the parity profile, which sets none. The resolver does not count degrees or read the graph's
-profile; over-cap incidence is the graph's concern ([04 §3.2](04-graph-ssd.md#32-structural-profile)).
+Retro-projection (step 4) stops for a form after `retro_max` earlier chunks, in order of batch and chunk id, a
+`resolution` profile parameter, so the resolver's work per batch is bounded by the profile, not by the corpus. The
+equivalence above holds for forms under the bound and fully in the parity profile, which sets none. The resolver does
+not count degrees or read the graph's profile; over-cap incidence is the graph's concern
+([04 §3.2](04-graph-ssd.md#32-structural-profile)).
 
 **Co-occurrence without the graph.** The `blocked` profile needs to know whether two candidate entities appear among
 the same other entities. The resolver maintains `cooccurrence` from the mention spans it processes. It does not read
@@ -399,7 +406,7 @@ by its name or its model's name; `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENT
 and `IG_ENTITY_POLL_SECONDS`; precision and runtime are the library's defaults, and the cache is the model hub
 library's own. The extractor library reads a bi-encoder's label encoder at the cache's `main`, without a revision: the
 start-up checks that `main` is the pinned revision. `/ready` follows the start-up, which runs one sentence through the
-model before the worker starts.
+model before the workers start.
 
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). On CPU the same code runs more slowly; the throughput is to be

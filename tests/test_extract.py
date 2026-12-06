@@ -8,25 +8,20 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
-import ig_entity.__main__ as entity
-import numpy as np
 import pytest
 from contracts import validate
-from ig_common.profiles import register
+from entitytest import CONFIGS, STUB, bound, corpus, holding
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions
-from ig_ingestion import journal
-from ingestiontest import add, bind_parity, seal, supersede
+from ingestiontest import add, seal, supersede
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import Crash, bind, enqueue, reclaim, until
+from pipelinetest import Crash, enqueue, reclaim, until
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
-CONFIGS = {p["name"]: p["config"] for p in mentions.PROFILES}
 PARITY = CONFIGS["parity"]
-STUB: extract.Models = {extract.key(CONFIGS["stub"]): extract.stub}
 STATES = "SELECT status, error->>'code', error->>'retryable' FROM pipeline.jobs WHERE job_type = 'entity.extract'"
 JOBS = """
 SELECT (input->>'batch_seq')::int, status, result, error->>'code', error->>'retryable' FROM pipeline.jobs
@@ -36,30 +31,6 @@ SPANS = """
 SELECT c.ordinal, m.spans, m.truncated FROM ingestion.chunks c
 JOIN entity.mentions m ON (m.text_hash, m.extractor_profile) = (c.text_hash, %s) ORDER BY c.chunk_id
 """
-
-
-def corpus(url: str, batches: list[list[str]], extractor: str = "stub") -> str:
-    """Corpus `c` with a document of `texts` a batch, the entity service's `extractor` profile bound before the first
-    seal, every batch sealed and scheduled; the profile's id."""
-    profile = bound(url, extractor)
-    bind_parity(url)
-    texts = [text for batch in batches for text in batch]
-    ends = list(np.cumsum([len(batch) for batch in batches]))
-    vectors = np.random.default_rng(0).standard_normal((len(texts), 384)).astype(np.float32)
-    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
-    with connect(url, "ingestion") as conn:
-        journal.load(conn, "c", journal.Source([f"d{n}" for n in range(len(ends))], texts, vectors, ends, ends))
-    with connect(url, "coordinator") as conn:
-        scheduler.schedule(conn, "c")
-    return profile
-
-
-def bound(url: str, extractor: str) -> str:
-    """The entity service's profile set registered and its `extractor` profile bound to corpus `c`; its id."""
-    with connect(url, "entity") as conn:
-        ids = dict(zip((p["name"] for p in mentions.PROFILES), register(conn, "ig_entity"), strict=True))
-    bind(url, extractor=ids[extractor])
-    return ids[extractor]
 
 
 def worker(url: str, models: extract.Models, batch_size: int, lease_seconds: int | None = None) -> Worker:
@@ -80,11 +51,6 @@ def run(url: str, models: extract.Models = STUB, batch_size: int = 16) -> int:
 def jobs(url: str) -> dict[int, tuple[Any, ...]]:
     """Each batch's extraction job: status, result, error code, retryable."""
     return {row[0]: row[1:] for row in rows(url, JOBS)}
-
-
-def holding(predict: extract.Predict) -> extract.Models:
-    """A worker's models: `predict` in place of the `stub` model."""
-    return {extract.key(CONFIGS["stub"]): predict}
 
 
 def requeue(url: str) -> None:
@@ -280,22 +246,23 @@ def test_a_failing_text_is_recorded_and_the_job_fails_only_past_the_ratio_or_bel
     }
 
 
-def test_a_text_given_up_after_its_attempts_is_not_tried_again_but_still_counts(url: str) -> None:
-    corpus(url, [["Ab Cd.", "Fail One."]])
+def test_a_failed_text_is_not_tried_again_but_still_counts(url: str) -> None:
+    corpus(url, [["Ab Cd.", "Fail One."], ["Fail One.", "Ef Gh."]])
     tried: list[str] = []
 
     def counting(texts: list[str], labels: list[str], threshold: float) -> list[list[extract.Entity]]:
         tried.extend(texts)
         return flaky(texts, labels, threshold)
 
-    for _ in range(extract.ATTEMPTS + 1):
-        requeue(url)
-        tried.clear()
-        run(url, holding(counting))
-    assert tried == []  # the fourth attempt finds the text given up and the other stored
-    assert rows(url, "SELECT attempts FROM entity.extraction_failures") == [(extract.ATTEMPTS,)]
-    status, result, _, _ = jobs(url)[1]
-    assert (status, result["items_failed"], result["texts_cached"]) == ("succeeded", 1, 1)
+    assert run(url, holding(counting)) == 2
+    assert sorted(set(tried)) == ["Ab Cd.", "Ef Gh.", "Fail One."]
+    assert tried.count("Fail One.") == 2  # in a portion, then alone, by one batch only: a failure is final (PL-28)
+    requeue(url)
+    tried.clear()
+    assert run(url, holding(counting)) == 2
+    assert tried == []  # a repeat finds every text failed or stored
+    assert rows(url, "SELECT attempts FROM entity.extraction_failures") == [(1,)]
+    assert [jobs(url)[seq][1]["items_failed"] for seq in (1, 2)] == [1, 1]
 
 
 def test_portions_are_stored_as_they_are_extracted_and_a_rerun_extracts_only_the_missing(url: str) -> None:
@@ -376,16 +343,3 @@ def test_a_text_longer_than_the_profile_s_window_is_marked_truncated(url: str) -
 
     assert run(url, {extract.key(PARITY): silent}) == 1
     assert [truncated for _, _, truncated in rows(url, SPANS, profile)] == [True, False]
-
-
-def test_the_entity_process_extracts_a_sealed_batch_on_its_worker_thread(
-    url: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    corpus(url, [["Ada Ito met Bo Lund."]])
-    monkeypatch.setenv("IG_DATABASE_URL", role_url(url, "entity"))
-    monkeypatch.setenv("IG_ENTITY_POLL_SECONDS", "0.05")
-    monkeypatch.setattr(entity.logs, "configure", lambda service: None)
-    monkeypatch.setattr(entity.uvicorn, "run", lambda *args, **kwargs: until(lambda: jobs(url)[1][0] == "succeeded"))
-    entity.main()
-    status, result, _, _ = jobs(url)[1]
-    assert (status, result["texts_extracted"]) == ("succeeded", 1)

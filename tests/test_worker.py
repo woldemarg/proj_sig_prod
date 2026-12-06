@@ -16,7 +16,7 @@ import psycopg
 import pytest
 from contracts import validate
 from ig_common import worker as library
-from ig_common.worker import Event, JobFailed, Task, Worker
+from ig_common.worker import Event, JobFailed, Task, Worker, serving
 from ig_coordinator.rules import GROWN
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import CORRELATION, GROW, PROFILE, Crash, cancel, enqueue, job, logged_events, reclaim, until
@@ -183,23 +183,24 @@ def test_the_heartbeat_does_not_hold_the_process_open(url: str) -> None:
 
 
 @pytest.mark.parametrize("ending", ["SIGTERM", "KeyboardInterrupt"])
-def test_serving_releases_the_job_however_the_server_ends(url: str, ending: str) -> None:
+def test_serving_releases_every_worker_s_job_however_the_server_ends(url: str, ending: str) -> None:
     def default_action(signum: int, frame: object) -> None:  # in place of SIGTERM's, which would end the test run
         raise AssertionError("SIGTERM reached the process's default action, before the release")
 
     calls: list[str] = []
     previous = signal.signal(signal.SIGTERM, default_action)
     try:
-        with worker(url, lambda task: None) as only:
-            only.release = lambda: calls.append("release") or False  # type: ignore[method-assign]
-            with pytest.raises(SystemExit if ending == "SIGTERM" else KeyboardInterrupt), only.serving():
+        with worker(url, lambda task: None) as one, worker(url, lambda task: None) as two:
+            one.release = lambda: calls.append("one") or False  # type: ignore[method-assign]
+            two.release = lambda: calls.append("two") or False  # type: ignore[method-assign]
+            with pytest.raises(SystemExit if ending == "SIGTERM" else KeyboardInterrupt), serving(one, two):
                 if ending == "SIGTERM":  # uvicorn raises the signal it caught again once it returns
                     signal.raise_signal(signal.SIGTERM)
                 raise KeyboardInterrupt  # SIGINT, raised inside uvicorn.run
         assert signal.getsignal(signal.SIGTERM) is default_action  # restored
     finally:
         signal.signal(signal.SIGTERM, previous)
-    assert calls == ["release"]
+    assert sorted(calls) == ["one", "two"]
 
 
 def test_a_worker_loop_that_fails_ends_the_process(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
