@@ -1,5 +1,6 @@
 # Single-node reference deployment (11 §2.1): docker compose -f deploy/compose/compose.yaml up --wait --build
-# Development only. Ports are published on the loopback interface; the default passwords are not secrets.
+# Development only. The proxy is the way in (11 §6): its port and PostgreSQL's are the only ones published, on the
+# loopback interface; the default passwords and tokens are not secrets.
 name: insightgraph
 
 x-hardened: &hardened  # the hardening of 11 §2.1
@@ -60,8 +61,6 @@ services:
     environment:
       IG_DATABASE_URL: postgresql://coordinator:${IG_COORDINATOR_DB_PASSWORD:-coordinator}@postgres:5432/insightgraph
       IG_COORDINATOR_HTTP_HOST: 0.0.0.0
-    ports:
-      - "127.0.0.1:${IG_COORDINATOR_PORT:-8080}:8080"
     restart: unless-stopped
     healthcheck:
       <<: *probe
@@ -79,8 +78,6 @@ services:
       IG_INGESTION_HTTP_HOST: 0.0.0.0
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
-    ports:
-      - "127.0.0.1:${IG_INGESTION_PORT:-8081}:8081"
     volumes:
       - blobs:/var/lib/insightgraph/blobs  # the image makes the directory the service user's, and so the new volume
     tmpfs: [/tmp]  # an upload above 1 MiB is spooled to a file while its request is read
@@ -92,7 +89,7 @@ services:
       credentials: { condition: service_completed_successfully }
       llm-gateway: { condition: service_healthy }  # the worker is ready once the gateway reports the bound profiles
 
-  graph:  # the latent and the structural workers; /health, /ready and /metrics are internal until the proxy (11 §6)
+  graph:  # the latent and the structural workers; /health, /ready and /metrics are internal (11 §6)
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-graph } }
     command: ["python", "-m", "ig_graph"]
@@ -106,7 +103,7 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
-  entity:  # the extractor on the `stub` model and the resolver; its HTTP is internal until the proxy (11 §6)
+  entity:  # the extractor on the `stub` model and the resolver; its HTTP is internal (11 §6)
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-entity } }
     command: ["python", "-m", "ig_entity"]
@@ -129,14 +126,33 @@ services:
       IG_NAVIGATION_HTTP_HOST: 0.0.0.0
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # a search's question; without the gateway, search is lexical
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
-    ports:
-      - "127.0.0.1:${IG_NAVIGATION_PORT:-8084}:8084"
     restart: unless-stopped
     healthcheck:  # ready once the read contracts hold what the release reads (07 §8)
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/ready')"]
     depends_on:
       credentials: { condition: service_completed_successfully }
+
+  proxy:  # the edge (11 §6, PL-36): a token per role names a fixed identity; routes to the three APIs and diagnostics
+    <<: *hardened
+    image: caddy:2.11.4-alpine
+    user: "65534:65534"  # nobody: the image names no user of its own
+    cap_add: [NET_BIND_SERVICE]  # held by the image's binary, without which it does not start; it listens on 8080
+    environment:
+      IG_PROXY_TOKEN_ADMIN: ${IG_PROXY_TOKEN_ADMIN:-dev-admin}
+      IG_PROXY_TOKEN_OPERATOR: ${IG_PROXY_TOKEN_OPERATOR:-dev-operator}
+      IG_PROXY_TOKEN_CURATOR: ${IG_PROXY_TOKEN_CURATOR:-dev-curator}
+      IG_PROXY_TOKEN_READER: ${IG_PROXY_TOKEN_READER:-dev-reader}
+      IG_PROXY_TIMEOUT: ${IG_PROXY_TIMEOUT:-120s}  # for the first byte of a service's answer
+    ports:
+      - "127.0.0.1:${IG_PROXY_PORT:-8080}:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    tmpfs: ["/data:uid=65534,gid=65534"]
+    restart: unless-stopped
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
 
   embedding-stub:  # deterministic unit vectors for dev and ci (11 §3); a model server takes its place elsewhere
     <<: *hardened

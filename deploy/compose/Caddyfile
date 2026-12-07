@@ -1,0 +1,91 @@
+# The edge of the Compose project (11 §6, PL-36), development only: one token per role in place of an identity
+# provider (the tokens and their defaults come from compose.yaml), routes by the path segment after the corpus, and
+# the proxy's own refusals in the error body of 10 §7.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+(refuse) {
+	header Content-Type application/json
+	header X-Correlation-Id {http.request.header.X-Correlation-Id}
+	respond `{"error": {"code": "{args[0]}", "message": "{args[1]}", "retryable": {args[2]}, "correlation_id": "{http.request.header.X-Correlation-Id}"}}` {args[3]}
+}
+
+(upstream) {
+	reverse_proxy {args[0]} {
+		# which service answered: the route tests read it
+		header_down X-Upstream {http.reverse_proxy.upstream.hostport}
+		transport http {
+			response_header_timeout {$IG_PROXY_TIMEOUT}
+		}
+	}
+}
+
+:8080 {
+	# A token names a fixed identity; whatever identity the request carries is replaced, or removed without a token.
+	map {http.request.header.Authorization} {user} {roles} {
+		"Bearer {$IG_PROXY_TOKEN_ADMIN}" dev-admin admin
+		"Bearer {$IG_PROXY_TOKEN_OPERATOR}" dev-operator operator
+		"Bearer {$IG_PROXY_TOKEN_CURATOR}" dev-curator curator
+		"Bearer {$IG_PROXY_TOKEN_READER}" dev-reader reader
+		default "" ""
+	}
+	# The segment after the corpus ends at `/`, at `:` or at the end of the path, so a custom verb goes with its resource.
+	@ingestion path_regexp ^/v1/corpora/[^/]+/(documents|submissions|batches)([/:]|$)
+	@navigation path_regexp ^/v1/corpora/[^/]+/(nodes|subgraph|chunks|search|status|map|health-report)([/:]|$)
+	@diagnostics path_regexp diagnostics ^/diagnostics/(coordinator|ingestion|graph|entity|navigation|llm-gateway)$
+	# One id that is a UUID, or a new one: the placeholder joins every value of the header, so two never match
+	@uncorrelated not expression `{http.request.header.X-Correlation-Id}.matches("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")`
+	@anonymous expression {user} == ""
+	map {re.diagnostics.1} {diagnosed} {
+		coordinator coordinator:8080
+		ingestion ingestion:8081
+		graph graph:8082
+		entity entity:8083
+		navigation navigation:8084
+		llm-gateway llm-gateway:8080
+	}
+
+	route {
+		request_header @uncorrelated X-Correlation-Id {http.request.uuid}
+		# the proxy's own liveness, for the Compose health check
+		handle /health {
+			respond "ok"
+		}
+		handle @anonymous {
+			import refuse unauthenticated "the request carries no role token" false 401
+		}
+		request_header X-User-Id {user}
+		request_header X-User-Roles {roles}
+		# the role token stays at the edge; only now, since the map reads it when used
+		request_header -Authorization
+		handle @ingestion {
+			import upstream ingestion:8081
+		}
+		handle @navigation {
+			import upstream navigation:8084
+		}
+		handle /v1/* {
+			import upstream coordinator:8080
+		}
+		handle @diagnostics {
+			rewrite * /diagnostics
+			import upstream {diagnosed}
+		}
+		handle {
+			import refuse not_found "no route for this path" false 404
+		}
+	}
+
+	handle_errors {
+		@timeout expression {err.status_code} == 504
+		handle @timeout {
+			import refuse upstream_timeout "the service did not answer in time" true 504
+		}
+		handle {
+			import refuse dependency_unavailable "the service is unavailable" true 503
+		}
+	}
+}

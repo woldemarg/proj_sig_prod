@@ -24,8 +24,8 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "deploy" / "compose" / "compose.yaml")]
-API = f"http://127.0.0.1:{os.environ.get('IG_COORDINATOR_PORT', '8080')}/v1"  # as Compose
-HEADERS = {"X-User-Id": "corpus", "X-User-Roles": "admin"}
+API = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1"  # the proxy, as Compose publishes it
+HEADERS = {"Authorization": f"Bearer {os.environ.get('IG_API_TOKEN', 'dev-admin')}"}  # the proxy's admin token
 SERVICES = ("ingestion", "graph", "entity")  # the services whose default profile sets a corpus binds
 
 
@@ -62,11 +62,12 @@ def main() -> int:
         return 0
     path = (args.titles or args.directory).resolve()
     mount, inside = (path.parent, f"/source/{path.name}") if args.titles else (path, "/source")
-    loader = ["python", "-m", "ig_ingestion.loader", "http://ingestion:8081", args.corpus_id]
+    loader = ["python", "-m", "ig_ingestion.loader", "http://proxy:8080", args.corpus_id]
     loader += ["--titles" if args.titles else "--directory", inside]
     if args.user_agent:
         loader += ["--user-agent", args.user_agent]
-    run = [*COMPOSE, "run", "--rm", "--no-deps", "-v", f"{mount}:/source:ro", "ingestion", *loader]
+    token = ["-e", f"IG_API_TOKEN={HEADERS['Authorization'].removeprefix('Bearer ')}"]
+    run = [*COMPOSE, "run", "--rm", "--no-deps", *token, "-v", f"{mount}:/source:ro", "ingestion", *loader]
     return subprocess.run(run).returncode
 
 

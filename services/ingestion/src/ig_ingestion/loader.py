@@ -2,15 +2,16 @@
 them, registered as uploads through the ingestion API under one submission; once none of those documents is waiting
 for the worker, the corpus is sealed until nothing is pending.
 
-    python -m ig_ingestion.loader <ingestion API URL> <corpus_id> (--directory DIR | --titles FILE)
+    IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id> (--directory DIR | --titles FILE)
 
 It holds no state: run again on an unchanged source, it registers nothing new (ING-1), and it finishes what a stopped
-run left. Until the edge proxy arrives (Stage 4) it sends the identity headers itself, as user `corpus-loader` with role
-`operator`.
+run left. It calls the API through the edge proxy (11 §6) with the proxy's token of a role that registers and seals,
+`operator` or `admin`, and sends no identity header.
 """
 
 import argparse
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -33,7 +34,6 @@ QUERY = {
 USER_AGENT = "corpus-loader/1.0"
 DELAY, RETRIES = 1.5, 3  # the prototype's fetch: the pause before a request, doubled at each retry; tries a title
 POLL, WAITING = 2.0, {"registered", "processing"}  # seconds between two reads of the documents still waiting
-HEADERS = {"X-User-Id": "corpus-loader", "X-User-Roles": "operator"}
 MEDIA_TYPES = {".txt": "text/plain", ".md": "text/markdown"}
 Document = tuple[str, str, bytes, str]  # external id, title, content, media type
 
@@ -75,7 +75,7 @@ def articles(
 
 def _call(api: httpx.Client, method: str, path: str, **request: Any) -> Any:
     """The ingestion API's JSON answer, or None for 204; an error answer raises `httpx.HTTPStatusError` with it."""
-    response = api.request(method, path, headers=HEADERS, **request)
+    response = api.request(method, path, **request)
     if response.is_error:
         message = f"{method} {path}: {response.status_code} {response.text}"
         raise httpx.HTTPStatusError(message, request=response.request, response=response)
@@ -114,7 +114,7 @@ def load(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("api", help="the ingestion API's base URL")
+    parser.add_argument("api", help="the API's base URL: the edge proxy's")
     parser.add_argument("corpus_id")
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument("--directory", type=Path, help="loads its .txt and .md files")
@@ -125,10 +125,12 @@ def main() -> None:
     args = parser.parse_args()
     if args.directory and not args.directory.is_dir():
         parser.error(f"no directory {args.directory}")
+    if not (token := os.environ.get("IG_API_TOKEN", "").strip()):
+        parser.error("IG_API_TOKEN is not set: the proxy's token of a role that registers and seals")
     given = (args.directory or args.titles).resolve()
     try:
         with (
-            httpx.Client(base_url=args.api, timeout=60) as api,
+            httpx.Client(base_url=args.api, headers={"Authorization": f"Bearer {token}"}, timeout=60) as api,
             httpx.Client(headers={"User-Agent": args.user_agent}, timeout=60) as source,
         ):
             if args.directory:

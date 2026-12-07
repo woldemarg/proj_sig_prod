@@ -25,8 +25,8 @@ import httpx
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "reference"
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "deploy" / "compose" / "compose.yaml")]
-API, CORPUS = f"http://127.0.0.1:{os.environ.get('IG_COORDINATOR_PORT', '8080')}/v1", "reference"  # as Compose
-HEADERS = {"X-User-Id": "m1", "X-User-Roles": "admin"}
+API, CORPUS = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1", "reference"  # the proxy
+HEADERS = {"Authorization": f"Bearer {os.environ.get('IG_API_TOKEN', 'dev-admin')}"}  # the proxy's admin token
 PROFILES = ("services/ingestion/src/ig_ingestion/profiles.json", "services/graph/src/ig_graph/profiles.json")
 COUNTS = {"concepts": "concepts", "memberships": "memberships", "related_to_edges": "relations"}  # epoch: reference
 

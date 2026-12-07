@@ -30,8 +30,8 @@ import httpx
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "reference"
 COMPOSE = ["docker", "compose", "-f", str(ROOT / "deploy" / "compose" / "compose.yaml")]
-API, CORPUS = f"http://127.0.0.1:{os.environ.get('IG_COORDINATOR_PORT', '8080')}/v1", "dual"  # as Compose
-HEADERS = {"X-User-Id": "m2", "X-User-Roles": "admin"}
+API, CORPUS = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1", "dual"  # the proxy
+HEADERS = {"Authorization": f"Bearer {os.environ.get('IG_API_TOKEN', 'dev-admin')}"}  # the proxy's admin token
 JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 PROFILES = ("ingestion", "graph", "entity")
 LATENT = {"concepts": "concepts", "memberships": "memberships", "related_to_edges": "relations"}  # epoch: reference

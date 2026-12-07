@@ -1,0 +1,33 @@
+"""The edge of the Compose project (11 §6, PL-36), as far as it is read from the files: the proxy is the only way into
+the APIs, and no process reports a credential in its diagnostics (11 §4). tools/compose/edge.py checks the running
+proxy: tokens, identities, routes and refusals."""
+
+from pathlib import Path
+
+import yaml
+from ig_common import migrate
+from ig_coordinator import __main__ as coordinator
+from ig_entity import __main__ as entity
+from ig_entity import mentions
+from ig_graph import __main__ as graph
+from ig_ingestion import __main__ as ingestion
+from ig_ingestion import journal
+from ig_llm_gateway import __main__ as gateway
+from ig_llm_gateway import stub
+from ig_navigation import __main__ as navigation
+
+COMPOSE = Path(__file__).resolve().parents[1] / "deploy" / "compose" / "compose.yaml"
+PROCESSES = (coordinator, entity, mentions, graph, ingestion, journal, gateway, stub, navigation, migrate)
+
+
+def test_only_the_proxy_and_the_database_publish_a_port() -> None:
+    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    assert {name for name, service in services.items() if "ports" in service} == {"proxy", "postgres"}
+
+
+def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out() -> None:
+    credentials = ("database_url", "token", "password", "secret", "key")
+    for process in PROCESSES:
+        fields = process.Settings.model_fields
+        named = {name for name in fields if any(word in name for word in credentials)}
+        assert {name for name in named if not fields[name].exclude} == set(), process.__name__

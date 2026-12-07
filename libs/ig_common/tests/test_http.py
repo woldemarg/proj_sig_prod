@@ -1,12 +1,13 @@
 """The HTTP base (10 §7, §9; 09 §10) on a toy app: errors, identity, correlation, health, readiness and metrics."""
 
+import importlib.metadata
 import uuid
 from typing import Annotated, Literal
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from ig_common import http
+from ig_common import http, settings
 from pydantic import BaseModel
 
 ADMIN = {"X-User-Id": "u1", "X-User-Roles": "admin"}
@@ -158,3 +159,24 @@ def test_a_readiness_check_that_raises_is_not_ready() -> None:
 
     app = http.create_app("toy", "0", ready=broken, metrics=lambda: "")
     assert TestClient(app).get("/ready").status_code == 503
+
+
+def test_diagnostics_give_an_operator_the_build_and_the_settings_but_every_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Toy(settings.Settings):
+        database_url: settings.Secret
+        service_token: settings.Secret
+        toy_url: str
+        toy_port: settings.Port = 1
+
+    monkeypatch.setattr(settings, "EFFECTIVE", {})
+    env = {"IG_DATABASE_URL": "postgresql://u:pw-1@db/x", "IG_SERVICE_TOKEN": "tok-2", "IG_TOY_URL": "http://gw"}
+    loaded = settings.load(Toy, env)
+    client = TestClient(toy())
+    assert client.get("/diagnostics").status_code == 401
+    assert client.get("/diagnostics", headers={"X-User-Id": "u1", "X-User-Roles": "curator"}).status_code == 403
+    answer = client.get("/diagnostics", headers={"X-User-Id": "u1", "X-User-Roles": "operator"})
+    assert answer.json()["settings"] == {"toy_url": "http://gw", "toy_port": 1}
+    assert answer.json()["build"]["ig-common"] == importlib.metadata.version("ig-common")
+    assert "pw-1" not in answer.text + repr(loaded) and "tok-2" not in answer.text + repr(loaded)

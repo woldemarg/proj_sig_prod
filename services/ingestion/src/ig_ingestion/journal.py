@@ -171,7 +171,7 @@ def load(
 
 
 class Settings(settings.Settings):
-    database_url: str
+    database_url: settings.Secret
     reference_journal: str = ""  # the journal's directory: its texts and titles instead of the placeholders
 
 
