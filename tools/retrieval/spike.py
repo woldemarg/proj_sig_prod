@@ -4,8 +4,11 @@ the prototype's BM25 on the MuSiQue development questions.
     spike.py lexical <database url> <out.npz>  the workspace's interpreter: the passages into a table of their own,
                                                every development question's exact `ts_rank_cd` per normalisation, the
                                                chunks its query matches and the time of the top-n query
+    spike.py sql <database url> <corpus> <out.npz>
+                                               the workspace's interpreter: the same from `lexical_search_v1`, the BM25
+                                               of WP4.4, on a gate corpus that the stack has built (tools/retrieval)
     spike.py compare <lexical.npz> <out.json>  the prototype's interpreter: the reference and its checks, the harness
-                                               check and the grid; prints the JSON it writes
+                                               check and the grid of the file's scorers; prints the JSON it writes
 
 `IG_RETRIEVAL_DATA` is the saved MuSiQue set, checked against its `SHA256SUMS`; `IG_PROTOTYPE_DIR` the prototype.
 """
@@ -40,6 +43,11 @@ RANKS = ", ".join(f"ts_rank_cd(tsv, q, {r})" for r in NORMS)
 SCORES = f"SELECT row, {RANKS} FROM {TABLE}, {QUERY} AS x(q) WHERE tsv @@ q"  # every match, each normalisation
 BEST = (
     f"SELECT row FROM {TABLE}, {QUERY} AS x(q) WHERE tsv @@ q ORDER BY ts_rank_cd(tsv, q, %(r)s) DESC, row LIMIT %(n)s"
+)
+SEARCH = "SELECT chunk_id, score FROM ingestion_api.lexical_search_v1(%s, %s, %s)"
+CHUNKS = (  # a gate corpus's current chunks, the passage each holds (its document's external id) and its text's hash
+    "SELECT c.chunk_id, d.external_id, c.text_hash FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d"
+    " USING (document_id) WHERE c.corpus_id = %s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL"
 )
 
 
@@ -120,6 +128,64 @@ def lexical(url: str, out: Path) -> int:
     return 0
 
 
+def searched(
+    url: str, corpus: str, rows: np.ndarray, questions: list[str], scores: np.ndarray, part: np.ndarray
+) -> None:
+    """Fill `scores` (question, passage row) with every match of the questions numbered `part`."""
+    import psycopg
+
+    with psycopg.connect(url, autocommit=True) as conn:
+        for i in part:
+            found: np.ndarray = np.array(conn.execute(SEARCH, (corpus, questions[i], rows.size)).fetchall()).reshape(
+                -1, 2
+            )
+            scores[i, rows[found[:, 0].astype(np.int64)]] = found[:, 1]
+
+
+def sql(url: str, corpus: str, out: Path) -> int:
+    import psycopg
+
+    root = data()
+    passages = list(jsonl(root / "passages.jsonl"))
+    dev = [q for q in jsonl(root / "questions.jsonl") if q["split"] == "dev"]
+    questions = [q["question"] for q in dev]
+    with psycopg.connect(url, autocommit=True) as conn:
+        held_by = conn.execute(CHUNKS, (corpus,)).fetchall()
+        version = conn.info.server_version
+    expected = {p["passage_id"]: hashlib.sha256(text(p).encode()).hexdigest() for p in passages}
+    if sorted((passage, digest) for _, passage, digest in held_by) != sorted(expected.items()):
+        sys.exit(f"{corpus}: its current chunks are not the passages' texts, one per passage")
+    row_of = {p["passage_id"]: row for row, p in enumerate(passages)}
+    rows = np.full(max(chunk for chunk, _, _ in held_by) + 1, -1)
+    for chunk, passage, _ in held_by:
+        rows[chunk] = row_of[passage]
+    scores = np.zeros((len(dev), len(passages)))  # BM25 in double precision, as the function returns it
+    with ThreadPoolExecutor(WORKERS) as pool:
+        list(
+            pool.map(
+                partial(searched, url, corpus, rows, questions, scores), np.array_split(np.arange(len(dev)), WORKERS)
+            )
+        )
+    print("searched", flush=True)
+    seconds = np.zeros((1, len(SIZES), TIMED))
+    with psycopg.connect(url, autocommit=True) as conn:  # as `lexical` times its query
+        for i, question in enumerate(questions[:: len(dev) // TIMED][:TIMED]):
+            for s, n in enumerate(SIZES):
+                start = time.perf_counter()
+                conn.execute(SEARCH, (corpus, question, n)).fetchall()
+                seconds[0, s, i] = time.perf_counter() - start
+    np.savez(
+        out,
+        scores=scores[None],
+        matched=(scores > 0).sum(axis=1),
+        seconds=seconds,
+        query_ids=np.array([q["query_id"] for q in dev]),
+        version=np.array(version),
+        names=np.array(["sql"]),
+    )
+    return 0
+
+
 def best(scores: np.ndarray, id_order: np.ndarray, k: int) -> np.ndarray:
     """(rows, k): each row's k best chunks, best first, ties in passage order (the prototype's `order`)."""
     return np.stack([np.lexsort((id_order, -row))[:k] for row in scores])
@@ -166,12 +232,12 @@ def passes(point: dict[str, Any]) -> bool:
 
 
 def choice(grid: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The report's rule: of the built-in configurations that pass, the best `bridge`; ties to zero before exact (b,
+    """The report's rule: of the service's configurations that pass, the best `bridge`; ties to zero before exact (b,
     then h), the smaller n, the lower normalisation."""
     passing = [g for g in grid if g["scorer"] != "bm25" and g["passes"]]
     if not passing:
         return None
-    return max(passing, key=lambda g: (g["bridge"], g["b"] == "zero", g["h"] == "zero", -g["n"], -int(g["scorer"][1:])))
+    return min(passing, key=lambda g: (-g["bridge"], g["b"] != "zero", g["h"] != "zero", g["n"], g["scorer"]))
 
 
 def compare(lexical_npz: Path, out: Path) -> int:
@@ -223,6 +289,7 @@ def compare(lexical_npz: Path, out: Path) -> int:
         built_in, matched, seconds, query_ids, version = (
             f[k] for k in ("scores", "matched", "seconds", "query_ids", "version")
         )
+        names_in = f["names"] if "names" in f else np.array([f"r{r}" for r in NORMS])  # `lexical` writes none
     dev = np.flatnonzero([question["split"] == "dev" for question in questions])
     test = np.flatnonzero([question["split"] == "test" for question in questions])
     assert [questions[i]["query_id"] for i in dev] == query_ids.tolist()
@@ -231,7 +298,7 @@ def compare(lexical_npz: Path, out: Path) -> int:
         golds = (suite.gold_ranks(s, gold[i], id_order)[0] for s, i in zip(scores, at, strict=True))
         return np.array([suite.evidence(g, [TOP])[f"recall@{TOP}"] for g in golds])
 
-    scorers: dict[str, int | None] = {"bm25": None, **{f"r{r}": k for k, r in enumerate(NORMS)}}
+    scorers: dict[str, int | None] = {"bm25": None, **{str(name): k for k, name in enumerate(names_in)}}
     grid = [(name, n, h, b) for name in scorers for n in SIZES for h in (False, True) for b in (False, True)]
     grid.append(HARNESS := ("bm25", len(ids), True, True))  # every passage a candidate: the reference itself
     reference = {method: np.zeros(len(questions)) for method in labels}
@@ -311,8 +378,8 @@ def compare(lexical_npz: Path, out: Path) -> int:
         "choice": choice(grid_rows),
         "matched": {p: float(np.percentile(matched, p)) for p in (50, 95, 100)},
         "milliseconds": {
-            f"r{r},n{n}": {p: round(float(np.percentile(seconds[k, s], p)) * 1000, 1) for p in (50, 95, 100)}
-            for k, r in enumerate(NORMS)
+            f"{name},n{n}": {p: round(float(np.percentile(seconds[k, s], p)) * 1000, 1) for p in (50, 95, 100)}
+            for k, name in enumerate(names_in)
             for s, n in enumerate(SIZES)
         },
         "names": {
@@ -332,6 +399,8 @@ def main() -> int:
     command, *args = sys.argv[1:]
     if command == "lexical":
         return lexical(args[0], Path(args[1]))
+    if command == "sql":
+        return sql(args[0], args[1], Path(args[2]))
     if command == "compare":
         return compare(Path(args[0]), Path(args[1]))
     sys.exit(f"unknown command {command!r}")

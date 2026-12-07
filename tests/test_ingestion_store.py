@@ -5,7 +5,10 @@ on one axis under the profile `EMBEDDING`.
 """
 
 import hashlib
+import math
+import random
 import threading
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -14,7 +17,7 @@ import pytest
 from ig_ingestion import sealing
 from ig_ingestion.sealing import SEALED
 from ingestiontest import CHUNKING, EMBEDDING, OTHER, VECTOR, add, seal, supersede, unit
-from pgtest import connect, held, needs_database
+from pgtest import connect, held, needs_database, rows
 from pipelinetest import bind, logged_events
 from psycopg import errors
 from psycopg.rows import dict_row
@@ -209,6 +212,91 @@ def test_a_seal_refuses_to_run_outside_a_transaction(url: str) -> None:
         sealing.seal(conn, "c")  # each statement would commit alone, and the seal lock with it
 
 
-def test_lexical_search_is_not_available_before_stage_4(url: str) -> None:
-    with connect(url, "entity") as conn, pytest.raises(errors.FeatureNotSupported):
-        conn.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', 'word', 5)")
+def bm25(texts: list[str], query: str) -> list[float]:
+    """The evaluation kit's BM25 (k1 1.5, b 0.75, its non-negative IDF, a query word counted as often as it occurs) on
+    texts of lower-case words, whose word tokens are the configuration `simple`'s lexemes."""
+    docs = [Counter(text.split()) for text in texts]
+    lengths = [sum(doc.values()) for doc in docs]
+    avgdl, df = sum(lengths) / len(docs), Counter(word for doc in docs for word in doc)
+    scores = [0.0] * len(docs)
+    for word in query.split():
+        if word in df:
+            idf = math.log(1.0 + (len(docs) - df[word] + 0.5) / (df[word] + 0.5))
+            for i, doc in enumerate(docs):
+                f = doc[word]
+                scores[i] += idf * f * 2.5 / (f + 1.5 * (0.25 + 0.75 * lengths[i] / avgdl))
+    return scores
+
+
+def test_lexical_search_ranks_the_current_chunks_of_its_corpus_by_bm25(url: str) -> None:
+    words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+    pick = random.Random(7)
+    texts = [" ".join(pick.choices(words, k=pick.randint(1, 12))) for _ in range(40)]
+    with connect(url, "ingestion") as conn:
+        current = add(conn, "a", [0] * 30, texts=texts[:30])
+        retired = add(conn, "b", [0] * 10, texts=texts[30:])
+        add(conn, "a", [0] * 5, corpus="d", texts=["alpha"] * 5)  # another corpus: its chunks count nowhere here
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+        conn.execute("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE chunk_id = ANY(%s)", (retired,))
+        add(conn, "e", [0], texts=["alpha alpha beta"])  # ready, not sealed yet: not current
+    query = "alpha beta alpha omega"  # a repeated word counts twice; an unknown one adds nothing
+    expected = sorted(
+        ((chunk, score) for chunk, score in zip(current, bm25(texts[:30], query), strict=True) if score > 0),
+        key=lambda found: (-found[1], found[0]),
+    )
+    notices: list[str] = []
+    with connect(url, "navigation") as conn, conn.cursor() as cur:
+        conn.add_notice_handler(lambda notice: notices.append(notice.message_primary or ""))
+        found = cur.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', %s, 100)", (query,)).fetchall()
+        assert [column.name for column in cur.description or ()] == ["chunk_id", "score"]
+        folded = cur.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', 'Alpha BETA alpha', 3)").fetchall()
+        assert cur.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', ' ?! ', 5)").fetchall() == []
+        assert cur.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', 'omega', 5)").fetchall() == []
+    assert notices == []  # a question without a word is no query: no scan, no notice of an empty one
+    assert [chunk for chunk, _ in found] == [chunk for chunk, _ in expected]  # neither the retired nor the unsealed
+    assert [score for _, score in found] == [pytest.approx(score, rel=1e-12) for _, score in expected]
+    assert all(a[1] >= b[1] for a, b in zip(found, found[1:], strict=False))
+    assert folded == found[:3]  # the configuration folds case
+
+
+def test_lexical_search_is_planned_for_its_question_and_takes_the_index_for_a_rare_word(url: str) -> None:
+    """The function plans its statement on each call with the question's words, which a generic plan cannot read (the
+    Stage 4 lexical spike): a word that one chunk of 2,001 holds is found through the GIN index. The statement is never
+    compiled, at any cost: compiling took about as long as an ordinary question's query (WP4.4)."""
+    with connect(url, "ingestion") as conn:
+        [rare] = add(conn, "a", [0], texts=["alpha beta"])
+        conn.execute(
+            "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal,"
+            " section_id, text, token_count, char_start, char_end) SELECT corpus_id, document_id, document_version,"
+            " chunking_profile, g, section_id, 'gamma delta', 1, 0, 1"
+            " FROM ingestion.chunks, generate_series(1, 2000) g WHERE chunk_id = %s",
+            (rare,),
+        )
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+    plans: list[str] = []
+    with connect(url) as conn:  # the administrator loads the module and its settings; the caller's role then calls
+        conn.execute("ANALYZE ingestion.chunks")
+        conn.add_notice_handler(lambda notice: plans.append(notice.message_primary or ""))
+        conn.execute("LOAD 'auto_explain'")
+        for setting in ("log_min_duration = 0", "log_nested_statements = on", "log_level = notice"):
+            conn.execute(f"SET auto_explain.{setting}")
+        conn.execute("SET plan_cache_mode = force_generic_plan")  # a cached plan of the statement would be generic
+        conn.execute("SET jit_above_cost = 0")  # every statement of the session is compiled, unless it says otherwise
+        conn.execute("SET ROLE navigation")
+        found = conn.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', 'alpha', 5)").fetchall()
+    assert [chunk for chunk, _ in found] == [rare]
+    [plan] = [plan for plan in plans if "@@" in plan]
+    assert "Bitmap Index Scan on chunks_default_lexemes_idx" in plan
+    assert "@@ '''alpha'''::tsquery" in plan  # the question's words, not a parameter of a generic plan
+    assert "JIT" not in plan
+
+
+def test_lexical_search_is_called_by_its_callers_only(url: str) -> None:
+    """It reads the table with its owner's rights, so only the roles of 10 §8 may call it, not PUBLIC."""
+    allowed = rows(
+        url,
+        "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND"
+        " has_function_privilege(rolname, 'ingestion_api.lexical_search_v1(text, text, integer)', 'EXECUTE')",
+        ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation"],
+    )
+    assert sorted(role for (role,) in allowed) == ["entity", "navigation"]
