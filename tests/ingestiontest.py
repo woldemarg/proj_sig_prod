@@ -227,5 +227,5 @@ def sweep(url: str) -> int:
 
 def bind_parity(url: str, corpus: str = "c") -> None:
     """The operator binds the ingestion service's parity profiles to `corpus` (09 §3.2), here as `coordinator`."""
-    for profile in json.loads(journal.PROFILES.read_text(encoding="utf-8")):
+    for profile in journal.PARITY:
         bind(url, corpus, profile["name"], **{profile["kind"]: profile["config"]})

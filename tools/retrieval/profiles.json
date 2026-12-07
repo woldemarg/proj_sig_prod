@@ -1,0 +1,21 @@
+[
+  {
+    "kind": "chunking",
+    "name": "passage",
+    "config": {"type": "recursive_char", "chunk_size": 4096, "chunk_overlap": 0, "separators": ["\n\n", "\n", " ", ""]}
+  },
+  {
+    "kind": "embedding",
+    "name": "qwen3",
+    "config": {
+      "route": "embedding_qwen3",
+      "expected_model": "Qwen/Qwen3-Embedding-0.6B",
+      "dimensions": 1024,
+      "normalise": true,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "passage_prefix": "",
+      "centring": "none",
+      "storage": "full"
+    }
+  }
+]
