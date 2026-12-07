@@ -146,7 +146,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run) |
 | `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq`, `multiplicity` (the engine's activations of the pair: two atoms that an existing concept absorbs can give one chunk that concept twice) |
-| `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
+| `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine); an index on `concept_hi` serves a concept's relations from that side ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion); PL-44) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
 | `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, the counters after the batch (an epoch's `counts`), durations, the job's result (a repeated completion returns it) |
 

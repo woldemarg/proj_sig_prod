@@ -108,7 +108,6 @@ paths:
     get:
       tags: [graph]
       operationId: getNode
-      x-implemented-in: Stage 4
       description: >
         (`reader`) A node's details. A `merged` or `split` node answers with its status and `redirect`; a `retired` or
         `dormant` node with its last known details and its status; an unknown one is `not_found`.
@@ -173,7 +172,6 @@ paths:
     get:
       tags: [graph]
       operationId: getNeighbors
-      x-implemented-in: Stage 4
       description: >
         (`reader`) The node's neighbours over one relation (07 §7.4). A node with more neighbours than the bound
         returns the heaviest, by weight descending, nulls last, then the neighbour's id, and `truncated`.
@@ -211,7 +209,6 @@ paths:
     get:
       tags: [graph]
       operationId: getSubgraph
-      x-implemented-in: Stage 4
       description: >
         (`reader`) The nodes within one or two hops of the seeds over the named relations, at most `max_nodes` nodes
         and `max_edges` edges (07 §7.4).
@@ -274,7 +271,6 @@ paths:
     get:
       tags: [graph]
       operationId: getChunk
-      x-implemented-in: Stage 4
       description: >
         (`reader`) A chunk's text, its document, its concepts and entities; with `context = section`, its section's
         text too. A retired chunk is returned with `retired`.
@@ -378,7 +374,6 @@ paths:
     get:
       tags: [operations]
       operationId: getStatus
-      x-implemented-in: Stage 4
       description: >
         (`reader`) The corpus's newest sealed batch, its epoch and the lag between them, the served run and layout, the
         bound profiles, and whether dense and bridge search are refused for the embedding profile.
