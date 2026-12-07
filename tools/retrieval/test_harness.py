@@ -53,3 +53,11 @@ def test_live_vectors_agree_with_the_recorded_ones_under_the_profile_s_prefix(
     assert harness.vectors(served, tmp_path / "out.json") == (0 if agree else 1)
     report = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
     assert (report["questions"], report["unknown_texts"], report["agree"]) == (2, ["c", "probe"], agree)
+
+
+def test_a_log_without_any_question_does_not_agree(saved: SimpleNamespace, tmp_path: Path) -> None:
+    served = tmp_path / "served.jsonl"
+    served.write_text(json.dumps({"text": "a b", "vector": [1.0, 0.0]}) + "\n", encoding="utf-8")  # no prefix bytes
+    assert harness.vectors(served, tmp_path / "out.json") == 1
+    report = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
+    assert (report["questions"], report["unknown_texts"], report["agree"]) == (0, ["a b"], False)

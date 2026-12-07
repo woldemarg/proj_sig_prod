@@ -133,7 +133,8 @@ gate ([07 §10](../services/07-navigation-ssd.md#10-testing-and-acceptance-crite
 with the recorded question vectors: `IG_STUB_REPLAY` names a file of one model's vectors by the text the gateway
 sends, and a text the file lacks, such as the gateway's start-up probe, gets a seeded vector of their dimension. For
 the live-question run an embeddings server on the host answers it, reached at the host's address
-(`host.docker.internal:host-gateway`, which Linux needs). The base file is unchanged (PL-36, PL-48).
+(`host.docker.internal:host-gateway`, which Linux needs; there the server listens on the bridge's address, while
+Docker Desktop forwards the name to the host's loopback). The base file is unchanged (PL-36, PL-48).
 
 The single-node reference is a Compose project; the cluster form is a chart per deployable. ADS, the
 reference project, ships both forms for its services, with the gateway hardened in each (read-only root file system,

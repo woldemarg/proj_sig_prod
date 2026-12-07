@@ -394,7 +394,7 @@ uv run python scripts/check.py lint types   # лише названі стаді
 
   ```bash
   uv run python tools/retrieval/harness.py replay <файл>   # записані вектори запитань для заглушки
-  IG_GATE_REPLAY=<файл> docker compose -f deploy/compose/compose.yaml -f deploy/compose/gate.yaml up --wait --build
+  IG_GATE_REPLAY=<абсолютний шлях до файлу> docker compose -f deploy/compose/compose.yaml -f deploy/compose/gate.yaml up --wait --build
   uv run python tools/retrieval/harness.py run test gate test.json   # recall@5, бутстреп і правило власника
   ```
 

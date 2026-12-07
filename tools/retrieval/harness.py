@@ -173,8 +173,8 @@ def run(split: str, corpus: str, out: Path) -> int:
         answers = pool.map(lambda pair: search(*pair[1:]), pairs)
         found = {(i, mode): hits for (i, _, mode), hits in zip(pairs, answers, strict=True)}
         chunks = sorted({hit["chunk_id"] for hits in found.values() for hit in hits})
-        external = pool.map(lambda chunk: api.get(f"/chunks/{chunk}").json()["document"]["external_id"], chunks)
-        passage = dict(zip(chunks, external, strict=True))
+        documents = pool.map(lambda chunk: api.get(f"/chunks/{chunk}").raise_for_status().json()["document"], chunks)
+        passage = {chunk: document["external_id"] for chunk, document in zip(chunks, documents, strict=True)}
     dense = max(  # the dense part against the recorded vectors: equal when the stub replays them
         abs(hit["scores"]["dense"] - float(r.q[i] @ r.x[passage[hit["chunk_id"]]]))
         for (i, _), hits in found.items()
@@ -220,7 +220,7 @@ def run(split: str, corpus: str, out: Path) -> int:
     }
     out.write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(json.dumps({k: v for k, v in report.items() if k != "differences"}, indent=1))
-    return 0
+    return 0 if report["passes"] else 1
 
 
 def vectors(served: Path, out: Path) -> int:
@@ -231,13 +231,13 @@ def vectors(served: Path, out: Path) -> int:
     unknown = sorted(
         text for text in live if text not in row
     )  # the start-up probe, and any text with other prefix bytes
-    cosines = np.array([float(np.dot(r.q[row[text]], vector)) for text, vector in live.items() if text in row])
-    report = {
-        "questions": len(cosines),
+    cosines = [float(np.dot(r.q[row[text]], vector)) for text, vector in live.items() if text in row] or [0.0]
+    report = {  # no question at all among the texts: other prefix bytes, which cannot agree
+        "questions": len(live) - len(unknown),
         "unknown_texts": unknown,
-        "mean_cosine": float(cosines.mean()),
-        "min_cosine": float(cosines.min()),
-        "agree": bool(cosines.mean() >= LIVE),
+        "mean_cosine": float(np.mean(cosines)),
+        "min_cosine": min(cosines),
+        "agree": bool(np.mean(cosines) >= LIVE),
     }
     out.write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(json.dumps(report, indent=1))

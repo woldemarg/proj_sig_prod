@@ -424,7 +424,7 @@ Acceptance criteria:
    configuration, and every test run is reported. The evaluation corpus is imported with its recorded vectors and
    mentions and binds no `growth` profile, since the bridge query reads no concept (section 7.1). The report gives
    both bounds of the interval, the differences per question, the service's `bridge` minus the in-process `hybrid`,
-   and whether that difference lies inside the prototype's parity margin of 0.02. The verdict run uses the recorded
+   and whether the service's `bridge` lies within the prototype's parity margin of 0.02 of the in-process `bridge`. The verdict run uses the recorded
    question vectors; a second run embeds the questions live and first checks that their mean cosine to the recorded
    ones is at least 0.999. If the candidate approximation of section 7.3 fails the gate while criterion 1 holds, the
    remedies come in a fixed order before the endpoint is released: find in process which part costs recall, raise

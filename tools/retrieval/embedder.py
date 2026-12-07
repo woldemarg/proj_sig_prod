@@ -2,11 +2,13 @@
 server on the host's GPU, made as the saved vectors were (float32, at most 1,024 tokens, unit length), from a local
 copy of the model, offline:
 
-    <the prototype's interpreter> tools/retrieval/embedder.py <model folder> <served.jsonl>
+    <the prototype's interpreter> tools/retrieval/embedder.py <model folder> <served.jsonl> [<address>]
 
-It serves `POST /v1/embeddings` and `GET /health` on 127.0.0.1:8090, the port of `deploy/compose/gateway.live.json`,
-and appends every text it embeds, with its vector, to `served.jsonl` (`harness.py vectors` reads it). It loads the
-model only if the GPU has `FREE` bytes free, and embeds one request at a time.
+It serves `POST /v1/embeddings` and `GET /health` on port 8090, the port of `deploy/compose/gateway.live.json`, at
+127.0.0.1, where Docker Desktop forwards `host.docker.internal`. A Linux engine resolves that name to its bridge's
+address, which is then the address to give. It appends every text it embeds, with its vector, to `served.jsonl`
+(`harness.py vectors` reads it), loads the model only if the GPU has `FREE` bytes free, and embeds one request at a
+time.
 """
 
 import importlib
@@ -22,7 +24,7 @@ FREE, PORT, BATCH = 4 * 2**30, 8090, 16
 
 
 def main() -> int:
-    folder, log = sys.argv[1], Path(sys.argv[2])
+    folder, log, address = sys.argv[1], Path(sys.argv[2]), (sys.argv[3:] or ["127.0.0.1"])[0]
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     torch = importlib.import_module("torch")  # the prototype's interpreter has them; the workspace's has not
     transformers = importlib.import_module("sentence_transformers")
@@ -65,8 +67,8 @@ def main() -> int:
         def log_message(self, *_: Any) -> None:  # the log is the served texts
             pass
 
-    print(f"serving on 127.0.0.1:{PORT}", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    print(f"serving on {address}:{PORT}", flush=True)
+    ThreadingHTTPServer((address, PORT), Handler).serve_forever()
     return 0
 
 
