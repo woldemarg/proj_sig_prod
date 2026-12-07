@@ -79,7 +79,8 @@ any other service.
 | No streaming | **added** (for on-demand summaries) |
 | HTTP metrics only | **added**: token usage per route and caller |
 | Route names of an agent pipeline; per-request model override from an allow-list; cost field | **not carried over**: specific to ADS |
-| Several backend types (two hosted providers, a proxy library, a local server) | **reduced** to one type at first: an OpenAI-compatible HTTP endpoint, which model servers and proxies commonly expose |
+| Several backend types (two hosted providers, a proxy library, a local server) | **reduced** to two types: an OpenAI-compatible HTTP endpoint, which model servers and proxies commonly expose, and the Anthropic Messages API for chat (PL-62) |
+| A provider configured by a block of environment variables, documented in a committed sample file | **kept** (section 9; PL-62) |
 
 The gateway is written for this system following those patterns. It does not import or deploy ADS code: the two
 projects have different route sets and release cycles ([ADR 0008](../adr/0008-llm-gateway.md)).
@@ -107,12 +108,13 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 
 | Field | Meaning |
 |---|---|
-| `capability` | `chat` or `embeddings` |
+| `capability` | `chat` or `embeddings`. [Proposed] A route is a chat route or an embeddings route, tagged by this field; a field of the other kind is refused at start-up (PL-62) |
 | `backend` | name of a configured backend (`type`, `base_url`, name of the environment variable holding its key) |
 | `model` | the provider's model identifier |
 | `timeouts` | connect, read, write, pool |
 | `max_concurrency` | requests in flight; beyond it the gateway answers `429` |
 | `fallback` | chat only: further (`backend`, `model`) pairs |
+| `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) |
 | `dimensions`, `normalize`, `query_prefix`, `passage_prefix`, `max_input_tokens`, `max_batch` | embeddings only |
 | `callers` | services allowed to use the route |
 
@@ -123,6 +125,16 @@ The routes file is JSON with three keys: `backends` (a name, then `type`, `base_
 environment variable that holds the provider key), `callers` (a service id, then the environment variable that holds
 its service token) and `routes` (a route key, then the fields above). A route names a backend of the file, and every
 variable the file names is set, or the gateway does not start.
+
+[Proposed] Inside the parsed string values of the file, `${NAME}` is replaced by the environment variable `NAME`, so a
+deployment sets a backend's address or a route's model from its environment (section 9); a name that is unset
+refuses the start. The replacement acts on values after parsing, so a variable cannot change the file's structure
+(PL-62).
+
+Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, or `anthropic`, the Anthropic
+Messages API. A backend type is one adapter (section 4). The `anthropic` adapter serves chat only, since the provider
+serves no embeddings; a chat adapter for `openai` arrives with the first self-hosted chat server, so until then a chat
+route names an `anthropic` backend and an embeddings route an `openai` one (PL-62).
 
 ---
 
@@ -136,20 +148,23 @@ variable the file names is set, or the gateway does not start.
 | Performance | No target is set here. The proposal's Phase 4 gate for interactive summaries (time to first token under 0.5 seconds) includes this hop; it is quoted in the [roadmap](../12-implementation-roadmap.md). To measure: added latency of the hop; time to first token; embedding throughput at the batch sizes ingestion uses. |
 | Security | Service tokens per caller; provider keys only in the gateway's environment; outbound access restricted to configured endpoints; request and response bodies are never logged; limits on body size, batch size and `max_tokens`. |
 | Observability | Metrics by route, caller and outcome: requests, latency, time to first token, tokens in and out, upstream errors by backend, in-flight requests, rejected requests. Logs: one line per request with route, caller, provider, model, status, duration, usage, correlation id. |
-| Maintainability | A backend is one adapter with three operations (chat, chat stream, embed). A route is configuration. |
+| Maintainability | A backend type is one adapter with the operations its type supports (chat, chat stream, embed; the `anthropic` type has no embed). A route is configuration. |
 
 ---
 
 ## 5. Data model and persistence
 
 None. The gateway stores nothing. Its configuration (routes, backends, caller permissions) is a file mounted at
-start-up; secrets come from the environment. A configuration change is a restart.
+start-up; secrets come from the environment. A configuration change is a restart. [Proposed] The file's string values
+may name environment variables (`${NAME}`, section 3.1), so the provider block of section 9 sets a chat backend's
+address and model without an edit of the file (PL-62).
 
 ---
 
 ## 6. Interfaces and contracts
 
-Machine-readable: [`llm-gateway.openapi.yaml`](../contracts/llm-gateway.openapi.yaml).
+Machine-readable: [`llm-gateway.openapi.yaml`](../contracts/llm-gateway.openapi.yaml). [Proposed] The document the
+service generates keeps the `422` the contract declares for chat, so the two still compare equal (PL-62).
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -157,7 +172,7 @@ Machine-readable: [`llm-gateway.openapi.yaml`](../contracts/llm-gateway.openapi.
 | `POST /v1/embeddings` | `model` (route key), `input` (string or array of strings), `input_type` (`query` or `passage`) | `data[]` `{index, embedding}`, `model`, `route`, `provider`, `dimensions`, `usage` |
 | `GET /v1/routes` | — | `routes[]` `{route, capability, provider, model, dimensions?, normalize?, query_prefix?, passage_prefix?, max_input_tokens?, max_batch?}` |
 | `GET /health` | — | process is alive |
-| `GET /ready` | — | configuration valid and every backend of a route reachable at start-up |
+| `GET /ready` | — | configuration valid and every embeddings route's probe passed at start-up; [Proposed] a chat route has no probe (section 7, rule 1; PL-62) |
 | `GET /metrics` | — | Prometheus text format |
 
 Headers: `Authorization: Bearer <service token>`, `X-Caller: <service id>`, `traceparent`, optional
@@ -168,7 +183,30 @@ reports it.
 
 Streaming (`stream: true`): `text/event-stream`; each event is a chunk in the OpenAI streaming shape; the last chunk
 before `[DONE]` carries `usage`. A failure after the first chunk is sent as an `error` event with the common error
-object, and the stream ends.
+object, and the stream ends. [Proposed] The gateway's first byte follows the provider's first text, so a failure
+before any text is still a plain error and may fall back. A streamed answer cut off by `max_tokens` before any text
+is one closing chunk with `finish_reason = length` and the usage, then `[DONE]` (PL-62).
+
+Chat on an `anthropic` backend. [Proposed] The gateway's contract above does not change; the adapter translates
+(PL-62). It calls the provider's Messages API through the provider's official SDK, with a client of its own, the
+SDK's retries off (section 7, rule 2) and the route's timeouts. What it sends and refuses:
+
+- `system` messages are joined, in their order, into the provider's `system` parameter; the other messages are sent
+  as they come.
+- A request that ends with an `assistant` message is `invalid_request`: the model refuses a prefill.
+- `temperature` is not sent, since the model refuses a value other than its default. `max_tokens` is sent; the
+  provider has no default, so a request without it is `invalid_request`.
+- The route's `effort` and `thinking` are sent. Thinking blocks are not passed on: only text reaches the caller.
+
+What it maps back:
+
+| Provider's answer | Gateway's answer |
+|---|---|
+| `stop_reason` `end_turn` or `stop_sequence` | `finish_reason = stop` |
+| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap) | `finish_reason = length` |
+| `stop_reason` `refusal` | before any byte: `422 content_rejected`; after the first: an `error` event with `content_rejected` |
+| no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected` |
+| usage | the Messages usage under the names above: `prompt_tokens` counts every input token, those read from or written to the provider's cache included; `completion_tokens` counts the output tokens, thinking included; `cached_prompt_tokens` the input read from the cache |
 
 **Error mapping**
 
@@ -178,11 +216,18 @@ object, and the stream ends.
 | missing or wrong token; caller not allowed on the route | 401 / 403 | `unauthenticated` / `forbidden` | false |
 | unknown route | 404 | `not_found` | false |
 | body or batch above the limit | 413 | `payload_too_large` | false |
-| the model returned no content, or refused | 422 | `content_rejected` | false |
-| route at `max_concurrency`; provider answered 429 | 429 | `rate_limited` | true, with `Retry-After` |
-| provider rejected the request as invalid (4xx other than 408 and 429) | 400 (the provider's status in `details`) | `invalid_request` | false |
-| provider error, connection failure, or provider authentication failure | 502 | `upstream_error` | true (false for authentication) |
+| the model returned no content and no fallback is left, or refused before the first byte | 422 | `content_rejected` | false |
+| route at `max_concurrency`; provider answered 429 | 429 | `rate_limited` | true, with `Retry-After`; [Proposed] false when the provider says a spend limit is reached (PL-62) |
+| provider rejected the request as invalid (4xx other than 408 and 429; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
+| provider error, connection failure, or provider authentication failure (an `anthropic` backend: also 402 and 404) | 502 | `upstream_error` | true (false for authentication and, on an `anthropic` backend, for 402 and 404) |
 | provider timeout | 504 | `upstream_timeout` | true |
+
+[Proposed] An `anthropic` backend's failures are mapped by the SDK's exception class and the provider's error type,
+not by status alone, since an error inside a stream carries no useful status: a timeout and a 504 are
+`upstream_timeout`; a connection failure and any other 5xx, an overload included, are `upstream_error`; 401, 402, 403
+and 404 are `upstream_error`, not retryable, since they concern the gateway's configuration, not the caller's request;
+400 and 413 are `invalid_request`; 429 is `rate_limited`, not retryable when the provider's error says a spend limit
+is reached. A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62).
 
 Versioning: `/v1`; [10 §10](../infrastructure/10-contracts-and-data-models.md#10-versioning-and-compatibility).
 
@@ -212,11 +257,17 @@ Rules:
 
 1. **Start-up validation.** Every route names an existing backend; every backend's key variable is set; every
    embedding route is probed once and the returned vector length must equal `dimensions`. A failure keeps `/ready`
-   false.
-2. **No retries.** One attempt per backend in the route's list.
+   false. [Proposed] A chat route has no probe: `/ready` stays the embedding probes, so a refused key or an
+   unreachable chat provider never stops ingestion, which waits for `/ready`. An unset key variable, or an unset
+   `${NAME}` of the routes file, refuses the start, as for every backend; a wrong key is a non-retryable
+   `upstream_error` on the first request (PL-62).
+2. **No retries.** One attempt per backend in the route's list. [Proposed] An `anthropic` backend's SDK client has its
+   own retries off (PL-62).
 3. **Fallback** applies to chat routes only, only on `upstream_error`, `upstream_timeout` or an empty completion, and
    only before any byte of a stream has been sent. The response's `provider` and `model` name the backend that
-   answered.
+   answered. [Proposed] It is never tried on a refusal; an empty completion with no fallback left is
+   `content_rejected`. The gateway's first byte follows the provider's first text, which is what lets a failure
+   before any text fall back (PL-62).
 4. **Embeddings.** The prefix for the `input_type` is applied; the batch is sent as one upstream request when it fits
    `max_batch`, otherwise it is rejected (the caller chooses its batch size from `GET /v1/routes`); vectors are
    normalised to unit length when the route says so; the order of `data` follows the order of `input`.
@@ -258,15 +309,26 @@ Several corpora with different embedding models need several embedding routes; t
 |---|---|
 | Runtime | CPU container, read-only file system, no capabilities, non-root |
 | Replicas | one or more, stateless |
-| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL` |
-| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names |
+| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL`. [Proposed] The chat provider's block: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`, supplied by the deployment, since an unset name refuses the start), `IG_ANTHROPIC_BASE_URL` (PL-62) |
+| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names. [Proposed] The chat provider's key is `IG_ANTHROPIC_API_KEY` (PL-62) |
 | Network | inbound from the four callers only; outbound to the configured model endpoints only |
 | External dependencies | the model endpoints |
 | Health | `/health` (liveness), `/ready` (start-up validation passed) |
 
 Model servers. [Intended] The proposal recommends a self-hosted inference server with continuous batching for the
 chat model and warns against a single-user runtime for production (§5). Which servers and models are deployed is an
-operational decision outside this contract; the gateway requires only an OpenAI-compatible endpoint.
+operational decision outside this contract; the gateway requires an OpenAI-compatible endpoint, or for chat the
+Anthropic Messages API.
+
+Chat provider. [Proposed] In this version the `summary` route calls Claude Haiku through the Anthropic API (owner,
+2026-12-07; L-2 and L-5 in section 12; PL-62). The provider is configured as the reference project configures one: a
+block of environment variables, `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` and `IG_ANTHROPIC_BASE_URL`, which the
+routes file names as `${NAME}` (section 3.1). A committed `env.sample` documents every variable the deployment reads;
+the real values live in an environment file that is never committed. The route starts at effort `low` with thinking
+`disabled`: the output is a title and a few sentences, and the proposal's target is a first token within half a
+second. Stage 8 measures both settings of `thinking`, the adaptive one under a larger cap, and keeps the one the
+numbers and the owner's sample support. In the Compose project's base file the `summary` route names the stub,
+which answers the Messages shape, so tests call no model.
 
 ---
 
@@ -311,8 +373,8 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
-| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Open; operational, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) for the embedding model |
+| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9). The embedding model stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |
-| L-5 | Hosted providers at all: may corpus text leave the deployment? | Open; a data-protection decision of the owner. The design works either way; the proposal assumes on-premises models. |
+| L-5 | Hosted providers at all: may corpus text leave the deployment? | Decided for chat by the owner on 2026-12-07 (PL-62): chunk text in summary contexts goes to a hosted provider. A corpus whose text may not leave binds no `summary` profile and keeps its passports. Embeddings and entity extraction stay local; for them the question stays open, and the proposal assumes on-premises models. |
 | L-6 | Priority between interactive and batch requests on one model server. | Open; decided after measuring pre-warm under interactive load |

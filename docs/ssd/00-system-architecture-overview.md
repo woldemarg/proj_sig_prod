@@ -289,8 +289,8 @@ questions that need the owner before work can start on the stage they block:
 
 | # | Question | Blocks |
 |---|---|---|
-| O-1 | Scope of the "Model Relationship and Reconciliation" component | Stage 7 |
-| O-2 | Embedding model and centring rule for production corpora (recommended: the evaluation suites' Qwen3-Embedding-0.6B, uncentred) | Stage 1 for new corpora |
+| O-1 | Scope of the "Model Relationship and Reconciliation" component: decided 2026-12-07, reading C, the description service (ADR 0009, PL-50) | Stage 7 |
+| O-2 | Embedding model and centring rule for production corpora (recommended: the evaluation suites' Qwen3-Embedding-0.6B, uncentred); decided for M-demo's live corpus: Qwen3, uncentred (PL-64) | Stage 1 for new corpora |
 | O-3 | BM25 scoring: decided 2026-12-07, a BM25 score computed in SQL, no extension (PL-42) | Stage 4 |
 | O-5 | Identity provider and roles | any shared environment |
 

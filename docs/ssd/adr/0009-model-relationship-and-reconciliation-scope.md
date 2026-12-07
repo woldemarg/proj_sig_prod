@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Status** | Proposed; **rests on an unresolved interpretation** |
-| **Date** | 2026-12-04 |
+| **Status** | Accepted: the owner answered reading C on 2026-12-07 (PL-50) |
+| **Date** | 2026-12-04; accepted 2026-12-07 |
 | **Specified in** | [06](../services/06-description-reconciliation-ssd.md) |
 
 ## Context
@@ -48,8 +48,8 @@ descriptions need not be generated again"; redirect tables for merged concepts a
 3. **Reading B is a cross-cutting rule, owned by every service through profile stamps and by the coordinator through
    campaigns** ([ADR 0011](0011-identifiers-profiles-and-reprocessing.md)).
 4. **Reading D is not adopted.**
-5. **The interpretation is not treated as settled.** The specification of the component carries both names, and this
-   record stays Proposed until the owner confirms the meaning.
+5. **The interpretation is settled.** The owner confirmed reading C on 2026-12-07 (PL-50). The specification of the
+   component keeps both names, the brief's and the service's.
 
 ## Alternatives considered
 
@@ -69,17 +69,15 @@ another source"; "what needs to be reconstructed after graph updates or model ch
 
 ## Consequences
 
-- If the owner confirms reading C: the record becomes Accepted and nothing else changes.
-- If the owner intends A or B: that responsibility is already specified where it belongs; the description service
-  keeps its function under its second name, and the traceability matrix is updated. No specification is invalidated.
-- If the owner intends something else: a new record supersedes this one. The affected scope is Stage 7 of the
-  roadmap; Stages 0 to 6 do not depend on the answer.
+- The owner confirmed reading C, so the record is Accepted and nothing else changes: Stage 7 builds the description
+  service as specified in [06](../services/06-description-reconciliation-ssd.md).
+- Readings A and B stay where they were specified: A in `graph`, B in the profile stamps and campaigns.
 
 ## What must be decided, and by whom
 
-The owner of the brief: **which of A, B, C (or what else) the "Model Relationship and Reconciliation" component was
-meant to be.** One sentence is enough.
+Decided. The owner of the brief answered on 2026-12-07: the "Model Relationship and Reconciliation" component is
+reading C, the description service (D-1, O-1, T-05 and G-14 closed).
 
 ## Status
 
-Proposed. Not to be marked Accepted on the strength of this analysis alone.
+Accepted on the owner's answer of 2026-12-07, not on the strength of this analysis.

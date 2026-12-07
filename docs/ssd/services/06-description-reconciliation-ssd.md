@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **Status** | Proposed; **the scope needs the owner's confirmation** (section 1.3) |
+| **Status** | Proposed; the scope is the owner's answer of 2026-12-07, reading C (section 1.3) |
 | **Service id** | `description` |
 | **Deployables** | `description-worker`, `description-api` |
 | **Schema** | `description`; read contracts in `description_api` |
+| **Contract** | `description.openapi.yaml`, committed in Stage 8 before the API is built (PL-63) |
 | **Decision record** | [ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
@@ -42,16 +43,17 @@ relation types) to be reconciled with the graph. No such schema exists or is int
 ontology without a predefined schema", and the prototype has no typed relations
 ([00 §7](../00-system-architecture-overview.md#7-key-architectural-constraints)).
 
-### 1.3 What remains to be decided
+### 1.3 The owner's answer
 
 The evidence cannot tell which reading the author of the brief had in mind. It does show that under every reading the
-work has an owner, and that reading C is the only one that needs a component. **The owner is asked to confirm that the
-component named "Model Relationship and Reconciliation" is this description service** ([ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md),
-O-1 in [01 §16](../01-target-architecture.md#16-open-questions)).
+work has an owner, and that reading C is the only one that needs a component. The owner was asked to confirm that the
+component named "Model Relationship and Reconciliation" is this description service. **The owner answered on
+2026-12-07: reading C. The brief's component is this description service** ([ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md);
+PL-50). D-1 (section 12) and O-1 in [01 §16](../01-target-architecture.md#16-open-questions) are closed, and Stage 7
+of the [roadmap](../12-implementation-roadmap.md) is no longer blocked.
 
-If the answer is another reading, the consequences are limited: readings A and B are already specified where they
-belong, and the functions below are required by the proposal in any case; only the name and the traceability to the
-brief change. Nothing before Stage 7 of the [roadmap](../12-implementation-roadmap.md) depends on the answer.
+Another answer would have changed little: readings A and B are already specified where they belong, and the functions
+below are required by the proposal in any case; only the name and the traceability to the brief would have changed.
 
 ### 1.4 Scope under reading C
 
@@ -111,7 +113,18 @@ summaries through the same generation step and the same key, so they cannot prod
 | DE-12 | Record on every passport and summary the basis and the profile it was computed from. | Proposed |
 
 Terms of DE-2: `tf(x, c)` is the frequency of term `x` in the texts of node `c`; `f(x)` its frequency over all nodes of
-the same level; `A` the average number of terms per node.
+the same level; `A` the average number of terms per node. [Proposed, PL-57] Concepts are level 0; the community levels
+are 1 and 2, as analytics numbers them. `tf(x, c)` counts the occurrences of `x` in the current member chunks of a
+concept (section 7.2), and for a community it is the sum of its member concepts' stored counts (section 7.3). `f(x)` is
+`tf(x, ·)` summed over the nodes of the level (`term_totals.f`), and `A` is the level's terms per node: the sum of
+`tf` over the level's nodes and terms, divided by its nodes (`level_stats.terms_total / level_stats.nodes`).
+
+[Proposed, PL-57] Terms of DE-3 and DE-4: an entity's frequency in a node is the number of the node's chunks that
+mention it, and its rank is that frequency times the entity's `specificity` (`graph_api.entity_nodes_v1`). The
+representative chunks are chosen among the `medoids.candidates` member chunks nearest the node's centroid by cosine,
+by maximal marginal relevance: the next chunk is the candidate with the highest
+`(1 − diversity) · cos(chunk, centroid) − diversity · max cos(chunk, chosen)`, where `diversity` is
+`medoids.diversity`, until `medoids.count` are chosen; ties go to the lower `chunk_id`.
 
 ### 3.1 Passport profile
 
@@ -119,11 +132,32 @@ the same level; `A` the average number of terms per node.
 |---|---|---|
 | `terms.count` | terms kept in a passport | Intended: 5–8 |
 | `terms.ngrams` | n-gram range | Intended: 1–2 |
-| `terms.tokeniser`, `terms.stop_words` | per language | Open |
+| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries English and Ukrainian lists; another language is added as data when a corpus needs it |
+| `terms.no_language` | the languages whose lists apply to a chunk without a language | [Proposed, PL-57] the default profile applies the union of its lists, English and Ukrainian |
 | `terms.kept_per_node` | how many term counts are stored per node | Proposed; bounds storage, to calibrate |
 | `entities.count` | entities kept | Intended: 5 |
 | `medoids.count`, `medoids.candidates`, `medoids.diversity` | representative chunks | Intended: 3–5 chunks, diversity about 0.3; the candidate pool is Proposed |
 | `sketch.size` | size of the membership sketch | Proposed |
+
+[Proposed, PL-57] The profile's `config` nests the names above at their dots:
+
+```text
+{
+  "terms":    {"count": int, "ngrams": [1, 2], "kept_per_node": int,
+               "stop_words": {"<language>": ["<word>", ...], ...}, "no_language": ["<language>", ...]},
+  "entities": {"count": int},
+  "medoids":  {"count": int, "candidates": int, "diversity": number},
+  "sketch":   {"size": int}
+}
+```
+
+A language is named by the code `ingestion_api.chunks_v1.lang` carries, and a stop word is written in the shared word
+function's normal form. Terms are the unigrams and bigrams of the shared word function's word list (`words` in
+`ig_common.forms`, which `entity` and `navigation` use), taken line by line as `word_grams` takes them and counted from
+the list, since `word_grams` gives a set. There is no tokeniser parameter. A unigram that is a stop word of the chunk's
+language, and a bigram that holds one, is not counted. No chunk has a language yet (ingestion writes none), so a chunk
+without one takes the lists `terms.no_language` names. A language without a list is not filtered: tokenisation and stop
+words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)).
 
 ### 3.2 Summary profile
 
@@ -132,11 +166,14 @@ the same level; `A` the average number of terms per node.
 | `route` | gateway route for generation | `summary` |
 | `prompt` | prompt template and its version | Open (to be written and evaluated) |
 | `context.chunks`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens |
-| `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes |
-| `language` | language of the summary | Open: the corpus language or the reader's |
-| `stale_shift` | membership shift that makes a summary stale | Intended: 15–20% (proposal §5) |
+| `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
+| `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2) |
+| `language` | language of the summary | Open: the corpus language or the reader's. [Proposed, PL-63] The first: the prompt asks for the language of the passages in the context |
+| `stale_shift` | membership shift that makes a summary stale | Intended: 15–20% (proposal §5). [Proposed, PL-58] It stays in this profile: the passport jobs read it from the profile a summary row names, so they need no `summary` binding |
 | `prewarm.levels`, `prewarm.top_n` | what is generated in advance | Intended: all of L2 and the largest nodes below; the proposal's example is about 5% of the nodes |
-| `concurrency` | parallel generations per corpus | deployment-dependent |
+
+[Proposed, PL-63] The number of parallel generations is not a profile parameter: it depends on the deployment and is
+the setting `IG_DESCRIPTION_PREWARM_CONCURRENCY` only (section 9).
 
 ---
 
@@ -148,7 +185,7 @@ the same level; `A` the average number of terms per node.
 | Scalability | Passport work follows the nodes that changed, not the corpus. Summary generation is bounded by the gateway route's concurrency limit. `description-api` is stateless. |
 | Reliability | Keyed upserts on (`node_ref`) with a basis; a repeated job recomputes nothing that is current. One node's failed generation does not fail a pre-warm job. |
 | Performance | No target is set here. The proposal's Phase 4 gates are quoted in the [roadmap](../12-implementation-roadmap.md): pre-warming under 40 minutes, time to first token under 0.5 seconds, a summary within 3–5 seconds. To measure: passport refresh time per changed node; tokens in and out per summary; time to first token; generation time; share of on-demand requests served from cache. |
-| Security | Chunk text is untrusted input to the model: it is delimited in the prompt and the output is stored and served as plain text. A summary discloses corpus content and has the same access level as the corpus. Prompts and completions are not logged; token counts are. |
+| Security | Chunk text is untrusted input to the model: it is delimited in the prompt and the output is stored and served as plain text. A summary discloses corpus content and has the same access level as the corpus. Prompts and completions are not logged; token counts are. With a hosted chat provider (L-5, decided for chat in [08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)) a summary's context, chunk text included, leaves the deployment; a corpus whose text may not leave binds no `summary` profile and keeps its passports (PL-62). |
 | Observability | Metrics: passports refreshed; summaries by state; generations by origin and outcome; staleness transitions by cause; gateway errors by code. Every generation records usage from the gateway response. |
 | Maintainability | Reconciliation rules are a table of (change → action), tested case by case. The generation step is one function used by both deployables. |
 
@@ -159,17 +196,33 @@ the same level; `A` the average number of terms per node.
 | Table | Key | Main columns |
 |---|---|---|
 | `node_terms` | (`corpus_id`, `node_ref`, `term`) | `tf` |
-| `term_totals` | (`corpus_id`, `level`, `term`) | `f` |
+| `term_totals` | (`corpus_id`, `level`, `term`) | `f`; `level` is 0 for concepts and 1 or 2 for a community level (PL-57) |
 | `level_stats` | (`corpus_id`, `level`) | `nodes`, `terms_total` (for `A`) |
 | `passports` | (`corpus_id`, `node_ref`) | `top_terms`, `top_entities`, `medoid_chunks` (jsonb), `member_count`, `members_sketch`, `basis` (jsonb `{epoch, run_id?}`: the epoch for a concept, the run and its `based_on_epoch` for a community), `passport_profile`, `updated_at` |
-| `summaries` | (`corpus_id`, `node_ref`) | `state`, `title`, `text`, `links` (jsonb), `members_sketch`, `basis`, `summary_profile`, `origin`, `generated_at`, `generating_until`, `usage` (jsonb), `error` (jsonb), `requests` (count of on-demand requests) |
-| `applied` | (`corpus_id`, `stream`) | `epoch` or `run_id` last reconciled |
+| `summaries` | (`corpus_id`, `node_ref`) | `state`, `title`, `text`, `links` (jsonb), `members_sketch`, `basis`, `summary_profile`, `origin`, `generated_at`, `generating_until`, `usage` (jsonb), `error` (jsonb), `requests` (count of on-demand requests), `updated_at` (PL-58) |
+| `applied` | (`corpus_id`, `stream`) | `epoch` or `run_id` last reconciled; `stream` is `concepts` (an `epoch`) or `communities` (a `run_id`) (PL-57) |
 
 Notes:
 
 - `members_sketch` is a fixed-size signature of the node's member set (chunks for a concept, concepts for a
   community) from which the Jaccard similarity of two member sets can be estimated without storing the sets. The
   shift of DE-7 is one minus that estimate between the summary's sketch and the passport's current sketch.
+  [Proposed, PL-57] The sketch is the `sketch.size` smallest hashes of the member ids, ascending, by a 64-bit hash
+  that does not change between processes or versions. The estimate for two sketches is the share of the `sketch.size`
+  smallest hashes of their union that are in both. A node with fewer members than `sketch.size` keeps every hash, and
+  two such sketches give the exact value.
+- [Proposed, PL-57] The JSON shapes of a passport's parts, each an array in rank order:
+  `top_terms` is `[{"term": string, "weight": number}]`, at most `terms.count`, by weight descending, then by term;
+  `top_entities` is `[{"entity_id": id, "form": string, "chunks": int, "score": number}]`, at most `entities.count`,
+  where `form` is the entity's canonical form at the basis, `chunks` its frequency in the node and `score` its rank
+  (section 3), by score descending, then by `entity_id`; `medoid_chunks` is `[{"chunk_id": id, "cosine": number}]`,
+  at most `medoids.count`, in the order of selection, where `cosine` is the chunk's cosine to the node's centroid.
+- [Proposed, PL-58] `summaries.updated_at` is stamped on every change of the row, a change of state included, and
+  `summaries_v1` publishes it. The cool-down of a `failed` row counts from it (section 7.5). `passports` and
+  `summaries` each have an index on (`corpus_id`, `updated_at`), for the validator of navigation's answers, which reads
+  the count and the newest `updated_at` of a corpus's passports and of its summaries.
+- [Proposed, PL-63] `summaries.links` is an array of the node references the summary links to, resolved from the
+  numbers of its `Links:` line (section 7.5). An empty array is valid: a node without neighbours gives none.
 - A summary row is the cache. There is one current summary per node; a regenerated summary replaces the text in
   place, so readers never see a gap.
 - `node_terms` is derived and can be rebuilt from chunk texts. Summaries are the only data here that cost LLM time;
@@ -190,24 +243,43 @@ prompt version), the basis, and through the passport of that basis the chunks th
 |---|---|---|
 | `POST /v1/corpora/{corpus_id}/nodes/{node_ref}/summary` | body `{refresh?: boolean}`; `Accept: text/event-stream` or `application/json` | see below |
 
-Behaviour by state of the node's summary:
+Machine-readable: [Proposed, PL-63] `description.openapi.yaml` in the contracts folder, committed in Stage 8 before the
+API is built.
+
+Behaviour by state of the node's summary, as `summaries_v1` gives it ([Proposed, PL-63]; which states can be claimed
+is in section 7.5):
 
 | State | `text/event-stream` | `application/json` |
 |---|---|---|
 | `fresh` (and `refresh` not set) | one `summary` event, then `done` | `200` with the summary |
-| `stale` | a `summary` event with the stale text and `state: stale`; then `delta` events of the new text; then `done` | `200` with the stale summary and `state: stale`; generation continues in the background |
-| `absent`, `failed` | `meta` (passport, basis), `delta` events, `done` | `202` with the passport and `state: generating` |
-| `generating` (another request owns it) | `meta` with `state: generating`; the connection waits for the row to become `fresh` and sends `summary`, `done` | `202` |
+| `stale`, or `fresh` with `refresh` | a `summary` event with the current text and its state; then `delta` events of the new text; then the closing `summary` event; then `done` | `200` with the current summary and its state; generation continues in the background |
+| `absent`, or `failed` once its cool-down is over | `meta` (passport, basis), `delta` events, the closing `summary` event, `done`; a `failed` row that kept earlier text opens with that text, as `stale` does | `202` with the passport and `state: generating`; for a `failed` row that kept earlier text, `200` with that text and `state: generating` |
+| `failed` within its cool-down | the earlier text, if the row kept one, as one `summary` event with `state: failed`, then `done`; without it, `meta` and the stored error as an `error` event | `200` with the earlier text and `state: failed`; without it, the stored error with the passport in `details` |
+| `generating` (another caller holds an unexpired claim) | `meta` with `state: generating`, and a `summary` event with the earlier text if the row has one; the stream polls the row and ends as soon as it leaves `generating`: the closing `summary` event and `done` when it is `fresh`, `error` when it is `failed` or `closed`; `error` (`upstream_timeout`) when the claim's time ends first | `200` with the earlier text and `state: generating`, else `202` |
 
 Stream events: `meta`, `summary` `{title, text, links, state, basis, generated_at}`, `delta` `{text}`, `done`, `error`
 (the error object of [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)).
 
+[Proposed, PL-63] Order of events. `delta` events carry body text only: the closing `Title:` and `Links:` lines of the
+model's answer are held back line by line, so neither reaches a `delta` (section 7.5). Every generation closes with one
+`summary` event carrying the stored `{title, text, links, state, basis, generated_at}`, which replaces what the deltas
+showed; `links` are node references. A repair is not streamed: its result arrives as that `summary` event. A
+generation that fails sends `error`, which ends the stream; the reader then drops what the deltas showed, and the
+summary the stream opened with, if it sent one, stands: the row keeps its earlier text through `generating` and
+`failed` (section 7.1, DE-10). A generation is a task of the description process, not of the request: a reader that
+leaves does not stop it, which is also what "continues in the background" means for the JSON answer.
+
 Errors: `not_found` (unknown node or a node with a terminal status; the response names its successors when redirects
 or lineage give them), `dependency_unavailable` (gateway down: the passport is still returned in `details`),
-`rate_limited`, `content_rejected` (the model's output failed validation twice).
+`rate_limited`, `content_rejected` (the model's output failed validation twice, or the model declined).
+[Proposed, PL-63] Also `invalid_request` (a malformed body or node reference) and `unauthenticated` (no or a wrong
+service token).
 
 Authentication: service token of `navigation`; the user's identity and correlation id are forwarded for audit
-([10 §9](../infrastructure/10-contracts-and-data-models.md#9-http-api-conventions)).
+([10 §9](../infrastructure/10-contracts-and-data-models.md#9-http-api-conventions)). [Proposed, PL-63] Navigation is the
+only caller. It sends `Authorization: Bearer` with a service token that both processes are given (section 9),
+`X-Caller: navigation`, and the reader's identity headers (`X-User-Id`, `X-User-Roles`); a call without the token is
+refused. Navigation relays the stream as it comes.
 
 ### 6.2 Jobs, events, read contracts
 
@@ -220,8 +292,10 @@ Authentication: service token of `navigation`; the user's identity and correlati
 | emits | `description.summaries.generated.v1` | `origin`, `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | calls | `llm-gateway` `POST /v1/chat/completions`, route `summary` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | reads | `graph_api.epoch_changes_v1`, `concepts_v1`, `chunk_concepts_v1`, `chunk_entities_v1`, `entity_nodes_v1`, `concept_redirects_v1`, `concept_related_v1` | |
+| reads | `graph_api.epochs_v1` | the batch an epoch reaches, which bounds the concept refresh (section 7.2, PL-58) |
 | reads | `analytics_api.runs_v1`, `communities_v1`, `community_members_v1`, `community_edges_v1`, `lineage_v1` | |
 | reads | `ingestion_api.chunks_v1`, `chunk_vectors_v1`; `entity_api.entities_v1` | |
+| reads | `pipeline_api.profiles_v1`, `pipeline_api.corpus_profiles_v1` | the bound profiles, and the `summary` profile a summary row names (`stale_shift`, PL-58) |
 | publishes | `description_api.passports_v1`, `description_api.summaries_v1` | [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
 
 ---
@@ -244,6 +318,7 @@ stateDiagram-v2
     stale --> closed: node retired, merged or split
     generating --> closed: node retired, merged or split (the result is discarded)
     failed --> closed: node retired, merged or split
+    closed --> stale: a dormant concept is active again
     closed --> [*]: retention period ends
 ```
 
@@ -251,9 +326,27 @@ While a row with earlier text is `generating` or `failed`, readers of `summaries
 state. A summary of another `summary` profile than the bound one is read as `stale`: `summaries_v1` compares the
 row's `summary_profile` with the binding, so a profile change needs no job.
 
+[Proposed, PL-58] `summaries`, `summaries_v1` and the default `summary` profile exist from Stage 7. The passport jobs
+apply the reconciliation half of this machine (`stale`, `closed`) from then on; no row is generated before Stage 8, so
+until then the rows are those tests plant. Every change of a row stamps its `updated_at`, a change of state included.
+A summary closed because its concept became `dormant` is the only closed row that comes back: when the concept is
+`active` again, the concept refresh sets it `stale` (section 7.2), so it can be generated again.
+
+[Proposed, PL-63] What a request or pre-warming may generate is decided on the state as `summaries_v1` gives it, never
+on the stored `state` alone (section 7.5).
+
 ### 7.2 Passports of concepts (`description.refresh_concepts`)
 
-For the epochs above `applied.epoch`, from `graph_api.epoch_changes_v1`:
+For the epochs above `applied.epoch`, from `graph_api.epoch_changes_v1`.
+
+[Proposed, PL-58] The job works through the newest epoch it reads, not only the epoch of its scope, as analytics does,
+and stamps that epoch as its basis: on the passports it writes, on `applied.epoch` and on its event. It leaves out what
+is newer than that epoch's batch (`epochs_v1.through_batch_seq`): a concept created by a later batch, a membership
+assigned by a later batch and a chunk of a later batch. A chunk counts as current when it was not retired at or before
+that batch (`retired_batch_seq`). The latent layer applies the next batch before its epoch is published, so this is
+what keeps a concept of an unpublished batch without a passport, also in the repair below. Values the graph changes in
+place (statuses, centroids, member counts) are read as they are now, the lower bound of
+[04 §6](04-graph-ssd.md#6-interfaces-and-contracts).
 
 | Change | Action |
 |---|---|
@@ -261,10 +354,25 @@ For the epochs above `applied.epoch`, from `graph_api.epoch_changes_v1`:
 | `merged` | delete the absorbed concept's passport and term counts (their difference leaves `term_totals`); the surviving concept arrives as `members_changed`; the absorbed concept's summary is closed |
 | `split` | as `merged` for the original; the successors arrive as `created` and have no summary |
 | `status_changed` to `dormant` or `retired` | delete the passport; close the summary |
+| `status_changed` to `active` | [Proposed, PL-58] as `created`; a summary closed while the concept was dormant becomes `stale` (section 7.1) |
+| any change of an `entity:` reference | [Proposed, PL-58] ignored: entities have no passport |
+
+[Proposed, PL-57] A node's term counts are computed from its current member chunks as section 3.1 defines terms, with
+the stop words of each chunk's language. Its entities are the bridging anchors of those chunks, ranked as section 3
+says, and its representative chunks are chosen among them as section 3 says.
+
+[Proposed, PL-58] Each node is recomputed in its own transaction, which writes its term counts, changes `term_totals`
+and `level_stats` only by the difference of the node's old and new counts, and stores its passport. Concept passports
+are level 0.
 
 Then, for every node touched: compare the summary's sketch with the new passport's; beyond `stale_shift`, set the
-summary `stale`. Last, a set-based check repairs drift from any earlier failure: active concepts without a passport are
-recomputed, passports of concepts that are no longer active are removed. Emit
+summary `stale`. [Proposed, PL-58] The test applies to a `fresh` summary, and `stale_shift` is read from the summary
+row's own profile (`summary_profile`, through `pipeline_api.profiles_v1`), so the test needs no `summary` binding.
+Last, a set-based check repairs drift from any earlier failure: active concepts without a passport are recomputed,
+passports of concepts that are no longer active are removed. [Proposed, PL-58] The check obeys the same bound, and it
+removes a passport with its term counts (their difference leaves `term_totals`) and closes the node's summary. After
+a `regrow` the new run's concepts arrive as `created` and no change names the old run's concepts
+([04 §7.7](04-graph-ssd.md#77-regrowing)): this check removes their passports and closes their summaries. Emit
 `description.passports.updated.v1` (`scope = concepts`).
 
 Top terms are re-ranked for the touched nodes only. Because `f(x)` and `A` move with every batch, the terms of an
@@ -279,9 +387,17 @@ Precondition: `applied.epoch` of the concept stream is at or beyond the run's `b
 passport is built from its member concepts' stored term counts, entities and medoids. The trigger guarantees it; the
 job checks it and fails as retryable if it does not hold.
 
+[Proposed, PL-54, PL-58] A run whose rows analytics has already pruned has no communities to read: the job completes without
+work.
+
 1. Passport for every community of the run: term counts are the sums of the member concepts' stored counts; entities
    and medoids are chosen among the members' own; the centroid is the member-count-weighted mean of the member
-   concepts' centroids.
+   concepts' centroids. [Proposed, PL-58] The sums never go back to the chunks. A member concept without stored parts
+   (for example one that was dormant through the run's epoch and is active again) is left out of the sums and counted
+   in the job's result; the job does not fail for it. A community level's `term_totals` and `level_stats` are computed
+   over the run's communities only, not changed by difference, so the terms of a retired community leave the level's
+   weights. [Proposed, PL-57] An entity's frequency in a community is the sum of its frequencies in the members'
+   passports, and the representative chunks are chosen, by the rule of section 3, among the members' own.
 2. Apply lineage (`analytics_api.lineage_v1`) to summaries:
 
 | Lineage event | Summary of the community |
@@ -293,7 +409,11 @@ job checks it and fails as retryable if it does not hold.
 | `birth` | none |
 | `death` | closed |
 
-3. Emit `description.passports.updated.v1` (`scope = communities`), which triggers pre-warming.
+3. [Proposed, PL-58] Close, set-based, every summary whose community is no longer `active` (`communities_v1`), and
+   remove those communities' passports and term rows. The join enqueues a community refresh for the newest run only,
+   so a run that completed before the concept passports caught up gets no job of its own; step 2 applies only this
+   run's lineage, and this step is what keeps a community that an earlier run retired without a current summary.
+4. Emit `description.passports.updated.v1` (`scope = communities`), which triggers pre-warming.
 
 "Closed" means the row stays for the retention period with the node's terminal status and is no longer served as
 current.
@@ -301,8 +421,11 @@ current.
 ### 7.4 Pre-warming (`description.prewarm`)
 
 Select the nodes of the profile's `prewarm.levels`, plus the `prewarm.top_n` largest nodes below them, whose summary
-is `absent` or `stale`. Generate with the profile's concurrency. A node that fails is recorded and skipped. Emit one
-`description.summaries.generated.v1` with `origin = prewarm`.
+is `absent` or `stale`. Generate with the deployment's concurrency, `IG_DESCRIPTION_PREWARM_CONCURRENCY` (section 9;
+not a profile parameter, PL-63). A node that fails is recorded and skipped. Emit one
+`description.summaries.generated.v1` with `origin = prewarm`. [Proposed, PL-63] The selection reads the state as
+`summaries_v1` gives it, so a row of another `summary` profile than the bound one is selected as `stale`. Each node is
+claimed and generated by section 7.5, not streamed; a node whose claim another caller holds is skipped.
 
 [Intended] The proposal also pre-warms the most visited nodes. `summaries.requests` counts on-demand requests per
 node so that this can be added without a new data flow; it is not used in the first version (section 12, D-3).
@@ -310,24 +433,44 @@ node so that this can be added without a new data flow; it is not used in the fi
 ### 7.5 Generation step (shared)
 
 1. Claim the node: set `state = generating` and `generating_until` on the summary row if it is not already claimed and
-   unexpired. A caller that loses the claim waits or returns, as in section 6.1.
+   unexpired. A caller that loses the claim waits or returns, as in section 6.1. [Proposed, PL-63] A node can be
+   claimed in these states, as `summaries_v1` gives them: `absent`; `stale`, a row of another `summary` profile than
+   the bound one included; `failed` once its cool-down (`IG_DESCRIPTION_FAILED_COOLDOWN`) has passed since the row's
+   `updated_at`; `fresh` with `refresh`; `generating` whose `generating_until` has passed. The claim is one
+   insert-or-update that sets `generating` and `generating_until` where the row is absent, unclaimed or expired, and
+   returns the `generating_until` it wrote. A take-over writes a later one. A request and pre-warming claim alike.
 2. Build the context from the current passport: terms, entities, the texts of the representative chunks, and the
    titles or terms of the neighbouring nodes (related concepts, or communities joined by the heaviest edges; for a
-   community also its largest children). Trim to `context.max_input_tokens`.
+   community also its largest children). Trim to `context.max_input_tokens`. [Proposed, PL-63] The neighbours are a
+   numbered list. The prompt asks for three or four sentences in the language of the passages, then a line `Title:`
+   and a line `Links:` with the numbers of the neighbours the summary relates to.
 3. Call the gateway (`summary` route; streamed for a request, not streamed for pre-warming). The caller owns the
    deadline and the retries ([08 §7](08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions)).
+   [Proposed, PL-63] Of a streamed answer, body text goes out as `delta` events while it comes; the closing `Title:`
+   and `Links:` lines are held back line by line, so neither reaches a `delta`, however the gateway cuts its chunks.
 4. Validate the output shape. On failure, one repair attempt with the validation error in the prompt; then `failed`.
+   [Proposed, PL-63] The answer is parsed at its end and is valid when it has a title, a body within
+   `output.body_chars`, and only link numbers from the list. An empty `Links:` line is valid: a node without
+   neighbours can give none. Sentences are not counted, since an abbreviation's full stop would fail a good answer. A
+   `length` finish is invalid like any other. The repair request states what failed and is not streamed. A refusal
+   (`content_rejected` from the gateway) is `failed` without a repair.
 5. Store title, text, links, the passport's sketch and basis, the profile, usage; `state = fresh`. For a request,
-   append `description.summaries.generated.v1` with `origin = on_demand`.
+   append `description.summaries.generated.v1` with `origin = on_demand`. [Proposed, PL-63] Links are stored as the
+   node references their numbers stand for. The store, and the write of `failed` with its error, is conditional on the
+   row still being `generating` with the `generating_until` the claim returned, so a writer whose claim was taken
+   over, or whose node was closed meanwhile, stores nothing. A `failed` row keeps its earlier text. A request's
+   stream then closes with the `summary` event, or with `error` (section 6.1).
+
+[Proposed, PL-63] A generation is a task of the description process: a reader that leaves does not stop it.
 
 ### 7.6 Idempotency and recovery
 
 | Work | Key | Repeat behaviour |
 |---|---|---|
-| concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset |
-| community passports | (`node_ref`, `run_id`) | skips passports already on that basis |
-| pre-warming | summary state | generates only `absent` and `stale` |
-| generation | the claim on the row | an expired claim is taken over; a late writer that lost its claim discards its result |
+| concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset; [Proposed, PL-58] through the newest epoch it reads, which a coalesced job's later trigger may have raised; a node no epoch touched keeps the passport of its older basis |
+| community passports | (`node_ref`, `run_id`) | skips passports already on that basis; [Proposed, PL-58] the set-based close of section 7.3 runs again and changes nothing |
+| pre-warming | summary state | generates only `absent` and `stale` (as `summaries_v1` gives the state, PL-63) |
+| generation | the claim on the row | an expired claim is taken over; a late writer that lost its claim discards its result. [Proposed, PL-63] The claim's own `generating_until` is the token: a take-over writes a later one, and the store is conditional on the value the claim returned |
 
 ---
 
@@ -336,8 +479,8 @@ node so that this can be added without a new data flow; it is not used in the fi
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
 | `graph` | reads changes per epoch | this service is behind: passports name an older basis; readers can see it |
-| `analytics` | reads a run and its lineage | a run completes before the concept passports of its epoch exist: the community refresh is not enqueued until they do (the precondition of section 7.3), so community passports are never built from missing concept data |
-| `llm-gateway` | chat calls | down or rate-limited: requests return the passport with an error; pre-warming retries with back-off and reports the nodes it could not generate |
+| `analytics` | reads a run and its lineage | a run completes before the concept passports of its epoch exist: the community refresh is not enqueued until they do (the precondition of section 7.3), so community passports are never built from missing concept data. [Proposed, PL-58] Only the newest such run then gets a job; what an earlier one retired is closed by that job's set-based step (section 7.3) |
+| `llm-gateway` | chat calls | down or rate-limited: requests return the passport with an error; pre-warming skips a node that fails and reports the nodes it could not generate; the next pre-warm takes them again while they are `absent` or `stale` |
 | `navigation` | calls the API; reads both contracts | navigation shows the passport whenever there is no fresh summary |
 | `coordinator` | jobs and events | [09 §7](../infrastructure/09-orchestration-messaging-ssd.md#7-reliability) |
 
@@ -352,10 +495,14 @@ Sequence: the description branch of
 |---|---|---|
 | Runtime | CPU container | CPU container, stateless |
 | Replicas | one or more; passport jobs are one per corpus and ordered, so replicas serve several corpora at once, and pre-warming runs beside them | two or more for availability where required |
-| Configuration | `IG_DESCRIPTION_PREWARM_CONCURRENCY`, `IG_DESCRIPTION_RETENTION` | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_GENERATING_LEASE`, `IG_DESCRIPTION_FAILED_COOLDOWN` |
-| Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`) | the same |
+| Configuration | `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION` | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
+| Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`); `IG_DESCRIPTION_GENERATING_LEASE` (a claim's time, for requests and pre-warming alike, PL-63) | the same |
 | External dependencies | PostgreSQL; `llm-gateway` for pre-warming only | PostgreSQL; `llm-gateway` |
 | Health | `/ready` when the database is reachable | `/ready` when the database is reachable; the gateway's state is reported, not required |
+
+[Proposed, PL-63] Navigation reaches the API at `IG_DESCRIPTION_API_URL`, a setting of navigation
+([07 §9](07-navigation-ssd.md#9-deployment-and-configuration)), and sends its service token (`IG_SERVICE_TOKEN`), which
+description is given as `IG_DESCRIPTION_NAVIGATION_TOKEN`; a token is a secret of both processes.
 
 ---
 
@@ -364,15 +511,18 @@ Sequence: the description branch of
 | Level | Expectation |
 |---|---|
 | Unit | the term weight on hand-computed cases; medoid selection; the sketch's Jaccard estimate against exact sets; the reconciliation tables of sections 7.2 and 7.3, one case per row |
-| Integration | a merged concept leaves no passport behind; `term_totals` equals the sum of `node_terms` after any sequence of changes; two concurrent requests for one node cause one gateway call; a stale summary stays readable during regeneration |
-| Contract | the HTTP endpoint and its stream events; the two events; the two read contracts; the gateway call against the gateway's contract with a stub |
+| Integration | a merged concept leaves no passport behind; `term_totals` equals the sum of `node_terms` after any sequence of changes; two concurrent requests for one node cause one gateway call; a stale summary stays readable during regeneration. [Proposed, PL-58] A concept of a batch that is not yet published gets no passport; a community that a run without its own job retired keeps no current summary and no passport; after two runs, and after a `regrow`, a community level's `term_totals` equals the sum of the `node_terms` of the run's communities |
+| Contract | the HTTP endpoint and its stream events (against `description.openapi.yaml`, PL-63); the two events; the two read contracts; the gateway call against the gateway's contract with a stub |
 | Failure | gateway down, slow, rate-limited, returning an invalid shape: the states of section 7.1 are reached and nothing blocks |
+| Resilience | [Proposed, PL-53] the end-to-end run with each process stopped abruptly once ([09 §11](../infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria)) is compared on the graph's counts, one succeeded run on the last epoch, every job `succeeded` and a passport per active node, not on run or community counts: epochs published together are covered by one run, so how many runs there are depends on timing |
 | End-to-end | epoch → concept passports; run → community passports → pre-warmed summaries; a request for a cold node streams a summary and a second request is served from the cache |
 
 Acceptance criteria:
 
 1. After the refresh jobs for an epoch and a run have succeeded, every active concept and community has a passport on
-   that basis or a later one.
+   that basis or a later one. [Proposed, PL-58] Read as: every active concept and community has a passport, and the
+   newest `description.passports.updated.v1` of each stream (`concepts`, `communities`) names that epoch or run, or a
+   later one, as its basis. A concept that no epoch since has touched keeps the passport of its older basis.
 2. With no `summary` profile bound and no gateway deployed, criterion 1 still holds.
 3. No summary is served as current for a node whose status is not `active`.
 4. A run on an unchanged graph makes no summary stale.
@@ -401,8 +551,8 @@ Quality of the generated text is evaluated outside these criteria: a reviewed sa
 
 | # | Topic | Status |
 |---|---|---|
-| D-1 | Is this service what the brief means by "Model Relationship and Reconciliation"? | **Open; the owner decides** ([ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md)). Blocks Stage 7 only. |
-| D-2 | Model, prompt and language for summaries; acceptance of text quality. | Open; needs a model available behind the gateway and a reviewed sample |
+| D-1 | Is this service what the brief means by "Model Relationship and Reconciliation"? | **Decided 2026-12-07 by the owner: yes, reading C** ([ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md); section 1.3; PL-50). Stage 7 is no longer blocked. |
+| D-2 | Model, prompt and language for summaries; acceptance of text quality. | Open; needs a model available behind the gateway and a reviewed sample. The language: the prompt asks for the language of the passages (PL-63). The model is the one the gateway's `summary` route names ([08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)); the prompt and the reviewed sample remain for Stage 8 |
 | D-3 | Pre-warming by visits. | Deferred; the counter exists |
 | D-4 | Deep analysis of a large node on request (the proposal's map-reduce over claims). | Open; not in the first version; it is question answering in all but name and is decided with O-6 |
 | D-5 | Values of `stale_shift`, `prewarm.top_n`, `terms.kept_per_node`, `sketch.size`. | Open; starting values from the proposal where it gives them |

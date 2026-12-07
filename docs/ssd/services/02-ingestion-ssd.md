@@ -124,6 +124,15 @@ relevant passages that answer the query
 Query:"`, no `passage_prefix` (lac: `eval_singlehop/config.yaml`; model
 revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 
+[Proposed, PL-64] O-2 is decided for M-demo's live corpus, the articles uploaded through the edge and embedded live:
+it binds the Qwen3 profile above, 1,024 dimensions, without centring, the profile of the Stage 4 gate's live run. The
+parity profile centres vectors on a running mean and cannot embed live. The ingestion worker embeds through the
+gateway's route to an embeddings server on the host
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). The live corpus also binds its
+own growth profile, `qwen3`, fitted to these vectors
+([04 §3.1](04-graph-ssd.md#31-growth-profile)), since the parity growth profile's cosine-scale values belong to the
+centred 384-dimension vectors. O-2 stays open for production.
+
 ---
 
 ## 4. Non-functional requirements
@@ -541,7 +550,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | I-1 | **Parser** for PDF, DOCX and similar formats. The proposal requires one and names none. | Open; choose in Stage 5 by a comparison on sample documents |
-| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Open; needed before the first non-fixture corpus |
+| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Decided for M-demo's live corpus (PL-64): Qwen3-Embedding-0.6B, 1,024 dimensions, no centring, with its own growth profile `qwen3` (section 3.2); open for production |
 | I-3 | **BM25 scoring** (O-3) and whether it supports phrase queries. | Decided 2026-12-07: a BM25 score computed in SQL, no extension (PL-42); phrase matches are verified on the text (section 6.4) |
 | I-4 | **Vector index type and precision.** The proposal suggests a graph index in memory up to about 2 million chunks and a disk-based index above. | Open; decide from the Stage 5 benchmark |
 | I-5 | **Overlay mode**: the customer already holds chunks and vectors in a vector database [Intended, proposal §2]. `chunk_vectors_v1` and `dense_search_v1` would be backed by that store. | Deferred; not in the initial scope |

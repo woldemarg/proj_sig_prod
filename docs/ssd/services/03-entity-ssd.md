@@ -416,6 +416,17 @@ library's own. The extractor library reads a bi-encoder's label encoder at the c
 start-up checks that `main` is the pinned revision. `/ready` follows the start-up, which runs one sentence through the
 model before the workers start.
 
+[Proposed, PL-64] For M-demo's live corpus, extraction is a host run while the stack's entity process is stopped,
+in the corpus's own Compose project, so no recorded mention answers for a text the host did not extract
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). While a part of the upload is
+uploaded and sealed, the process is stopped and the extraction jobs wait. A host tool reads the sealed chunks' texts
+from `ingestion_api.chunks_v1`, extracts them with the service's own code under the parity extractor profile, and
+imports the rows by text hash (`ig_entity.mentions.load`); it reports the texts extracted against the rows found. The
+entity process is then started again and completes every job from the stored rows: a job whose texts all have rows
+needs no model. The host tools import only the repository's code; they need an interpreter that has this service's
+`model` extra with GPU support, named by a variable. The embeddings server on the host is stopped while they run, so
+one model holds the GPU at a time. The GPU image and the extractor inside the stack stay Stage 5.
+
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). On CPU the same code runs more slowly; the throughput is to be
 measured. A slow batch does not lose its lease, because mentions are written in portions with a heartbeat between
