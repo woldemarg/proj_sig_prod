@@ -6,10 +6,10 @@ cosine to the query, read by key for one that only the lexical list holds; its l
 one, 0 outside the list. `hybrid` adds `HYBRID` times the lexical share to the cosine, the prototype's fusion.
 `bridge` does the same with `BASE` for its base ranking. The base's best `SEEDS` chunks are the seeds. One statement
 finds the bridged chunks: those that share with a seed a bridging name the question does not hold. It also returns
-their inner products with the query and with the seeds' residual queries. A bridged chunk scores its base, or its
-cosine if it is no candidate, plus `LAM` times its best inner product with a residual query. The seeds stay first, and
-every other candidate keeps its base. Ties break by `chunk_id`. The constants are the validated configuration
-(07 §7.3; PL-45).
+their cosines to the query and their inner products with the seeds' residual queries. A bridged chunk scores its
+base, or its cosine if it is no candidate, plus `LAM` times its best inner product with a residual query. The seeds
+stay first, and every other candidate keeps its base. Ties break by `chunk_id`. The constants are the validated
+configuration (07 §7.3; PL-45).
 """
 
 import json
@@ -92,7 +92,9 @@ def probes(query: np.ndarray, seeds: np.ndarray) -> np.ndarray:
     zero (the prototype's `residual_queries` and `unit`)."""
     residual = query - (seeds @ query)[:, None] * seeds
     norm = np.linalg.norm(residual, axis=1, keepdims=True)
-    return np.divide(residual, norm, out=np.zeros_like(residual), where=norm > 0)
+    unit: np.ndarray = np.zeros_like(residual)
+    np.divide(residual, norm, out=unit, where=norm > 0)
+    return unit
 
 
 def pinned(

@@ -7,14 +7,17 @@ request whose `If-None-Match` names that `ETag` is answered `304`. A corpus with
 and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction at repeatable
 read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
 `dependency_unavailable`. A search embeds its question through the LLM gateway as caller `navigation`, within the
-gateway client's timeout, its deadline; where it cannot, it answers lexically (07 §8).
+gateway client's timeout, its deadline, and holds no database connection meanwhile; where it cannot, it answers
+lexically (07 §8).
 
 `/ready` needs the database and the contract check of 07 §8 and §9: every view this release reads has the columns it
 expects, and every function it calls exists. A gap keeps the process not ready, so that it fails the start-up check
 rather than a request, and is logged with the names it lacks when it changes (PL-34).
 """
 
+import contextlib
 import logging
+import math
 import uuid
 from collections.abc import Iterator
 from functools import partial
@@ -274,21 +277,24 @@ def graph(
 
 def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text: str) -> list[float] | None:
     """The question's vector under the corpus's embedding profile `config`; None where dense search is refused for
-    the profile (unbound, centring, not the gateway's route) or the gateway does not answer within its deadline (07
-    §8). ponytail: a search asks the gateway twice, the route and the vector, each within the deadline; keep the route
-    check per profile if its latency matters."""
+    the profile (unbound, centring, not the gateway's route) or the gateway does not answer with one within its
+    deadline (07 §8). ponytail: a search asks the gateway twice, the route and the vector, the deadline bounding the
+    connect and each read and write of each; keep the route check per profile if its latency matters."""
     try:
         profile = gateway.Embedding.model_validate(config)
     except ValidationError:
         return None
-    if embedder is None or not profile.embeddable:
+    if embedder is None or profile.centring != "none":
         return None
     call = partial(gateway.request, embedder)
     try:
         gateway.check_route(call, profile)
         [vector] = gateway.vectors(call, profile, [text], "query")
-    except JobFailed as failure:
-        log.warning("the question is not embedded: the search is lexical", extra={"code": failure.code})
+        if not all(math.isfinite(value) for value in vector):
+            raise ValueError("the vector is not finite")
+    except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
+        reason = failure.code if isinstance(failure, JobFailed) else type(failure).__name__
+        log.warning("the question is not embedded: the search is lexical", extra={"code": reason})
         return None
     return vector
 
@@ -303,6 +309,7 @@ def _snapshot(conn: Connection) -> Iterator[http.Conn]:
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
 Snapshot = Annotated[http.Conn, Depends(_snapshot)]
+snapshot = contextlib.contextmanager(_snapshot)
 Reader = Annotated[str, Depends(http.role("reader"))]
 NodePath = Annotated[str, Path(pattern=NODE_REF)]
 READ = http.errors(400, 401, 403, 404) | {304: {"description": "Unchanged since the `ETag` the request named."}}
@@ -434,29 +441,33 @@ def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus
     response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request
     responses=http.errors(400, 401, 403, 404),
 )
-def post_search(
-    who: Reader, corpus_id: CorpusId, body: SearchRequest, conn: Snapshot, request: Request
-) -> SearchResponse:
-    corpus = http.corpus(conn, corpus_id)
-    [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
-    bound = {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}
+def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
+    pool = request.app.state.pool
+    with pool.connection() as conn:  # released while the gateway embeds the question
+        corpus = http.corpus(conn, corpus_id)
+        bound = {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}
     embedding, resolution = bound.get("embedding", {}), bound.get("resolution", {})
     embedder, candidates = request.app.state.search
     query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query)
     mode = body.mode if query else "lexical"
     longest = resolution.get("config", {}).get("max_form_words")
-    hits = search.find(conn, corpus, body.query, mode, query, embedding.get("profile_id"), longest, candidates, body.k)
-    named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
-    snippets = {row["chunk_id"]: row["snippet"] for row in conn.execute(search.SNIPPETS, named)}
+    # The bound profiles cannot change meanwhile: a corpus changes them only before its first seal, with no chunk yet.
+    with pool.connection() as connection, snapshot(connection) as conn:
+        [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+        profile = embedding.get("profile_id")
+        hits = search.find(conn, corpus, body.query, mode, query, profile, longest, candidates, body.k)
+        named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
+        snippets = {row["chunk_id"]: row["snippet"] for row in conn.execute(search.SNIPPETS, named)}
     results = []
     for rank, hit in enumerate(hits, 1):
-        parts: dict[str, Any] = {}
-        if hit.via is not None:
-            parts["via"] = [f"entity:{entity}" for entity in hit.via]
+        result = SearchResult(
+            chunk_id=hit.chunk_id, score=hit.score, rank=rank, role=hit.role, snippet=snippets[hit.chunk_id]
+        )
+        if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
+            result.via = [f"entity:{entity}" for entity in hit.via]
         if body.explain:
-            parts["scores"] = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
-        found = {"chunk_id": hit.chunk_id, "score": hit.score, "rank": rank, "role": hit.role}
-        results.append(SearchResult(**found, snippet=snippets[hit.chunk_id], **parts))
+            result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
+        results.append(result)
     return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=None))
 
 

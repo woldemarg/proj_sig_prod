@@ -107,8 +107,8 @@ def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
             links,
         )
     bridging = held & np.array([s == "bridging" for s in status])
-    return SimpleNamespace(chunks=chunks, texts=texts, x=x, entities=entities, bridging=bridging, retired=retired,
-                           profile=profiles["embedding"], status=status)  # fmt: skip
+    return SimpleNamespace(chunks=chunks, texts=texts, x=x, entities=entities, held=held, bridging=bridging,
+                           retired=retired, profile=profiles["embedding"], status=status)  # fmt: skip
 
 
 def unit(v: np.ndarray) -> np.ndarray:
@@ -195,19 +195,25 @@ def test_a_residual_query_of_zero_length_stays_zero_and_ties_break_by_chunk() ->
 @needs_database
 @pytest.mark.parametrize("n", [3, 200])
 def test_every_mode_ranks_as_the_prototype_on_the_service_s_candidates(url: str, n: int) -> None:
-    """Questions with and without names and lexical matches, one whose vector is a chunk's (its residual query is
-    zero), at a candidate list shorter than the corpus and at one that holds it."""
+    """Questions with and without names and lexical matches, and one whose vector is a bridging chunk's, exactly, so
+    that its residual query is zero; at a candidate list shorter than the corpus and at one that holds it."""
     g = generated(url)
+    exact = next(row for row in range(len(g.chunks)) if g.bridging[row].any())
+    g.x[exact] = [0.0, 1.0, 0.0, 0.0]  # exact in single precision too
+    with connect(url) as admin:
+        admin.execute("UPDATE ingestion.chunk_vectors SET vector = '[0,1,0,0]' WHERE chunk_id = %s", (g.chunks[exact],))
     draw = np.random.default_rng(1)
     questions = [(text, unit(draw.normal(size=DIMENSIONS))) for text in ["alpha kappa", "Lambda Mu beta nu", "omega"]]
-    questions += [("theta xi omicron", unit(draw.normal(size=DIMENSIONS))), ("omega", g.x[7])]
+    questions += [("theta xi omicron", unit(draw.normal(size=DIMENSIONS))), ("omega", g.x[exact].copy())]
     fake = Gateway()
     with client(url, fake, n) as c:
         for text, q in questions:
             fake.vector = lambda _, q=q: q.tolist()
             for mode in ("hybrid", "bridge", "lexical"):
+                fake.requests.clear()
                 found = asked(c, text, mode, explain=True)
                 assert found["mode_used"] == mode and found["basis"] == {"epoch": None, "run_id": None}
+                assert fake.requests == ([] if mode == "lexical" else [[text]])  # the question, as asked
                 want = expected(g, text, q, lexical_scores(url, text), mode, n)
                 assert [r["chunk_id"] for r in found["results"]] == [w[0] for w in want], (text, mode)
                 assert [r["score"] for r in found["results"]] == pytest.approx([w[1] for w in want], abs=1e-6)
@@ -216,7 +222,8 @@ def test_every_mode_ranks_as_the_prototype_on_the_service_s_candidates(url: str,
                     None if w[3] is None else [f"entity:{e}" for e in w[3]] for w in want
                 ]
     seeded = once(client(url, fake, n), "omega", "bridge")["results"]
-    assert seeded[0]["chunk_id"] == g.chunks[7] and seeded[0]["role"] == "seed"  # the chunk the query equals
+    assert seeded[0]["chunk_id"] == g.chunks[exact] and seeded[0]["role"] == "seed"  # the chunk the query equals
+    assert "bridge" in {r["role"] for r in seeded}  # bridged, each by the other seed's residual query or by zero
 
 
 @needs_database
@@ -231,14 +238,26 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
         conn.row_factory = dict_row  # as the API reads
         found = {row["chunk_id"]: row for row in conn.execute(search.BRIDGE, named | {"grams": []})}
         held = {form for form, chunks in by_form.items() if holder in chunks}
-        assert set(found) == {holder}.union(*(by_form[form] for form in held))  # not the retired chunk, nor `d`'s
+        assert set(found) == {holder}.union(*(by_form[form] for form in held))  # not the retired chunk
         assert all(set(row["via"]) <= {e for e, form in g.entities if form in held} for row in found.values())
         assert found[holder]["via"] == sorted(e for e, form in g.entities if form in held)
         assert {nu, nu_again} <= set(found[holder]["via"])  # a form's every entity
         assert found[holder]["cosine"] == pytest.approx(1.0) and found[holder]["bonus"] == pytest.approx(1.0)
         without = {row["chunk_id"] for row in conn.execute(search.BRIDGE, named | {"grams": ["nu", "omega"]})}
         assert without == {holder}.union(*(by_form[form] for form in held - {"nu"}))  # an asked name bridges nothing
-        assert "pi" not in by_form or not by_form["pi"]  # a hub's name is no bridge, as `bridging` shows
+        pi = [form for _, form in g.entities].index("pi")
+        hub = g.chunks[int(np.flatnonzero(g.held[:, pi])[0])]
+        reached = conn.execute(search.BRIDGE, named | {"grams": [], "seeds": [hub]}).fetchall()
+        assert all(g.entities[pi][0] not in row["via"] for row in reached)  # a hub's name bridges nothing
+        bare = g.chunks[next(row for row in range(len(g.chunks)) if not g.held[row].any())]
+        bridging = next(e for (e, _), s in zip(g.entities, g.status, strict=True) if s == "bridging")
+        with connect(url) as admin:
+            admin.execute(
+                "INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, label, score)"
+                " VALUES ('c', %s, %s, 'mention', 'kind', NULL) ON CONFLICT DO NOTHING",
+                (bare, bridging),
+            )
+        assert conn.execute(search.BRIDGE, named | {"grams": [], "seeds": [bare]}).fetchall() == []  # nor a mention
         conn.execute("SET enable_seqscan = off")  # every statement reads through its indexes
         for name in ("PROFILES", "VECTORS", "BRIDGE", "SNIPPETS"):
             statement = getattr(search, name)
@@ -264,12 +283,14 @@ def test_a_corpus_of_one_chunk_has_one_seed(url: str) -> None:
         [only] = asked(c, "beta", "bridge", explain=True)["results"]
         assert (only["chunk_id"], only["role"]) == (chunk, "seed")
         assert only["score"] == pytest.approx(0.6 + 0.1 + 0.2 + 1)  # its cosine, its whole lexical share, the pin
-        assert only["scores"] == {"dense": pytest.approx(0.6), "lexical": pytest.approx(only["scores"]["lexical"]),
-                                  "bonus": pytest.approx(1.2)}  # fmt: skip
+        lexical = lexical_scores(url, "beta")[chunk]
+        assert only["scores"] == {"dense": pytest.approx(0.6), "lexical": lexical, "bonus": pytest.approx(1.2)}
 
 
 @needs_database
-def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_vectors_were(url: str) -> None:
+def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_vectors_were(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     g = generated(url)
     fake = Gateway()
     fake.vector = lambda _: g.x[0].tolist()
@@ -277,14 +298,30 @@ def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_v
     assert fake.heard == []  # lexical asks the gateway nothing
     assert lexical == [c for c, _ in sorted(lexical_scores(url, "alpha kappa").items(), key=lambda s: (-s[1], s[0]))]
 
-    def fallback(fake: Gateway) -> list[int]:
-        found = once(client(url, fake), "alpha kappa", "bridge")
+    def fallback(fake: Gateway | None, mode: str = "bridge") -> list[int]:
+        found = once(client(url, fake), "alpha kappa", mode)
         assert found["mode_used"] == "lexical" and {r["role"] for r in found["results"]} == {"base"}
         return [r["chunk_id"] for r in found["results"]]
 
+    in_use: list[int] = []
+    monkeypatch.setattr(api, "POOL_SIZE", 1)  # one connection, which a pool that grows does not count twice
+    with client(url, fake) as c:  # the gateway is asked with no database connection held
+        stats = c.app.state.pool.get_stats  # type: ignore[attr-defined]
+        fake.during = lambda: in_use.append(stats()["pool_size"] - stats()["pool_available"])
+        assert asked(c, "alpha kappa", "bridge")["mode_used"] == "bridge"
+    assert in_use == [0]
+    monkeypatch.undo()
     down = Gateway()
     down.down = 2
     assert fallback(down) == lexical
+    down.down = 2
+    assert fallback(down, "hybrid") == lexical
+    assert fallback(None, "hybrid") == lexical  # no gateway client
+    answer = {"object": "list", "data": [{"index": 0, "embedding": [float("nan"), 0.0, 0.0, 0.0]}]}
+    for body in ("<html>", json.dumps({"object": "list"}), json.dumps(answer)):  # not the gateway's contract
+        malformed = Gateway()
+        malformed.failures = [httpx.Response(200, text=body)]
+        assert fallback(malformed) == lexical
     slow = Gateway()
     slow.failures = [httpx.ReadTimeout("past the deadline")]
     slow.vector = fake.vector

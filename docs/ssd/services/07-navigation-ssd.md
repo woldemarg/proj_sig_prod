@@ -196,7 +196,7 @@ Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model
 |---|---|---|
 | consumes job | `navigation.build_layout` | scope: run; input `{run_id, based_on_epoch}`; result `{run_id, levels, nodes, layout_profile}` |
 | emits | `navigation.layout.built.v1` | the result, appended in the transaction that sets the layout `ready` and switches `served` |
-| calls | `llm-gateway` `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
+| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | calls | `description-api` | [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) |
 | reads | every `*_api` contract of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) | |
 
@@ -268,7 +268,8 @@ Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and com
    seed, the unit vector of the query with its component along that seed removed (`residual_queries`,
    `pinned_ranking`). Chunks that are neither seeds nor bridges keep their base score.
    [Proposed] Steps 4 and 5 are one SQL statement on the vector extension's inner product: it finds the bridged
-   chunks and returns their inner products with the query and with the residual queries of the seeds. The import
+   chunks and returns their cosines to the query and their inner products with the residual queries of the seeds,
+   a zero one among them for a residual query of zero length. The import
    asserts that stored vectors have unit length, so the inner product is the cosine. A negative bonus is not clamped
    (PL-31).
 6. Return the top `k`, each with its role and, for a bridge, the entities it came through.
@@ -279,8 +280,10 @@ configuration that the gate validated (PL-45).
 
 [Proposed] Ties in both modes break by `chunk_id`; the evaluation corpus of section 10 is imported in the reference's
 passage order, so that this is the prototype's tie order. The prototype's guards are ported with its functions and
-tested: equal lexical scores scale to 0, a residual query of zero length stays zero, and a corpus with fewer chunks
-than seeds has fewer seeds (PL-31).
+tested: a residual query of zero length stays zero, and a corpus with fewer chunks than seeds has fewer seeds (PL-31).
+The min-max guard becomes: a question that matches no chunk has no lexical part. With 0 as the minimum, equal lexical
+scores scale to 1, where the prototype's min-max over every passage gives 0 only if every passage scores the same
+(PL-45).
 
 **One deviation from the validated setup.** The evaluation scored every passage of the corpus for the base ranking; a
 service takes the top `n` candidates of each index. A bridged chunk outside both candidate lists has no base score:
@@ -353,11 +356,13 @@ Path finding between two nodes is not offered in the first version (section 12, 
 
 A start-up check compares the corpus's `embedding` profile with what the gateway's `embedding` route reports
 (`GET /v1/routes`); on a mismatch the dense and bridge modes are disabled and the status endpoint reports
-`profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] The comparison
-runs with each `hybrid` or `bridge` search, before its question is embedded, since corpora are bound after start-up; a
-search whose route does not match, or whose gateway does not answer within `IG_NAVIGATION_SEARCH_DEADLINE` for each of
-its two requests, is answered by `lexical`. The status endpoint reports what the database shows: an unbound or centring
-profile (PL-45). [Proposed] The same holds
+`profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] In place of the
+start-up check, the comparison runs with each `hybrid` or `bridge` search, before its question is embedded, since
+corpora are bound after start-up. A search is answered by `lexical` when the route does not match, when the gateway
+fails or answers outside its contract (a vector that is not finite among it), or when it does not answer within
+`IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests. The
+search holds no database connection while it waits. The status endpoint reports what the database shows, an unbound
+or centring profile, and not the route (PL-45). [Proposed] The same holds
 for a profile that centres vectors (`centring` other than `none`,
 [02 §3.2](02-ingestion-ssd.md#32-embedding-profile)): a query vector cannot be centred as the stored vectors were.
 The status endpoint then reports `profile_mismatch`, and a `hybrid` or `bridge` request is answered by `lexical`
