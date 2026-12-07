@@ -70,9 +70,10 @@ def main() -> int:
         claimed = bearer(TOKENS["reader"]) | forged
         refused(api.put(CORPUS, json={"title": "t", "profiles": {}}, headers=claimed), 403, "forbidden")
         refused(api.get("/elsewhere", headers=bearer(TOKENS["reader"])), 404, "not_found", by_proxy=True)
-        upload = {"files": {"file": ("a.txt", b"text", "text/plain")}, "data": {"external_id": "a", "title": "a"}}
-        refused(api.post(f"{CORPUS}/documents", headers=bearer(TOKENS["reader"]), **upload), 403, "forbidden")
-        refused(api.post(f"{CORPUS}/documents", headers=bearer(TOKENS["curator"]), **upload), 404, "not_found")
+        upload, fields = {"file": ("a.txt", b"text", "text/plain")}, {"external_id": "a", "title": "a"}
+        for role, status, code in (("reader", 403, "forbidden"), ("curator", 404, "not_found")):
+            register = api.post(f"{CORPUS}/documents", headers=bearer(TOKENS[role]), files=upload, data=fields)
+            refused(register, status, code)
         refused(api.post(f"{CORPUS}/batches:seal", headers=bearer(TOKENS["curator"])), 403, "forbidden")
         refused(api.post(f"{CORPUS}/batches:seal", headers=bearer(TOKENS["operator"])), 404, "not_found")
         for process in PROCESSES:
