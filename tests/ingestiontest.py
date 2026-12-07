@@ -14,8 +14,9 @@ import psycopg
 import yaml
 from contracts import validate
 from fastapi.testclient import TestClient
+from ig_common import gateway
 from ig_common.worker import Worker
-from ig_ingestion import gateway, journal, sealing, worker
+from ig_ingestion import journal, sealing, worker
 from jsonschema import Draft202012Validator
 from pgtest import connect, role_url
 from pipelinetest import bind
@@ -210,7 +211,7 @@ class Gateway:
 
 
 def client_of(fake: Gateway) -> httpx.Client:
-    return gateway.client("http://gateway", "token", httpx.MockTransport(fake))
+    return gateway.client("http://gateway", "token", "ingestion", httpx.MockTransport(fake))
 
 
 def run(url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0) -> bool:

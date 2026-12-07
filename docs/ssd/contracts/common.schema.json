@@ -61,11 +61,11 @@
       "properties": { "error": { "$ref": "#/$defs/error" } }
     },
     "basis": {
-      "description": "The derived state a read response was computed from.",
+      "description": "The derived state a read response was computed from; `epoch` is null for a corpus that has no epoch (PL-33).",
       "type": "object",
       "required": ["epoch"],
       "properties": {
-        "epoch": { "$ref": "#/$defs/sequence" },
+        "epoch": { "oneOf": [{ "$ref": "#/$defs/sequence" }, { "type": "null" }] },
         "run_id": { "oneOf": [{ "$ref": "#/$defs/uuid" }, { "type": "null" }] }
       }
     }

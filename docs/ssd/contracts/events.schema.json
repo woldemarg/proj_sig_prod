@@ -180,7 +180,15 @@
         "required": ["scope", "basis", "nodes_updated", "summaries_staled", "passport_profile"],
         "properties": {
           "scope": { "enum": ["concepts", "communities"] },
-          "basis": { "$ref": "common.schema.json#/$defs/basis" },
+          "basis": {
+            "description": "The epoch and run the passports were made from; unlike a read response's basis, never without an epoch (PL-33).",
+            "type": "object",
+            "required": ["epoch"],
+            "properties": {
+              "epoch": { "$ref": "common.schema.json#/$defs/sequence" },
+              "run_id": { "oneOf": [{ "$ref": "common.schema.json#/$defs/uuid" }, { "type": "null" }] }
+            }
+          },
           "nodes_updated": { "$ref": "common.schema.json#/$defs/count" },
           "summaries_staled": { "$ref": "common.schema.json#/$defs/count" },
           "passport_profile": { "$ref": "common.schema.json#/$defs/profile_id" }

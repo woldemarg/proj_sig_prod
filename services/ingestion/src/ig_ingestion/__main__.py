@@ -16,11 +16,11 @@ from pathlib import Path
 from typing import Annotated
 
 import uvicorn
-from ig_common import logs, settings
+from ig_common import gateway, logs, settings
 from ig_common.worker import Worker, serving
 from pydantic import Field, PositiveInt
 
-from ig_ingestion import api, gateway, worker
+from ig_ingestion import api, worker
 
 log = logging.getLogger("ig_ingestion")
 
@@ -52,7 +52,7 @@ def main() -> None:
     blobs = directory(config.blob_store_url)
     media_types = {m.strip().lower() for m in config.ingestion_allowed_media_types.split(",") if m.strip()}
     logs.configure("ingestion")
-    client = gateway.client(config.llm_gateway_url, config.service_token)
+    client = gateway.client(config.llm_gateway_url, config.service_token, "ingestion")
     process = worker.handler(
         blobs, client, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds
     )
@@ -68,7 +68,7 @@ def main() -> None:
         config.ingestion_max_upload_bytes,
         media_types,
         config.ingestion_seal_max_chunks,
-        gateway.routes_ready(config.database_url, client),
+        worker.routes_ready(config.database_url, client),
     )
     with serving(loop):  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
         uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
