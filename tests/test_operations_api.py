@@ -342,8 +342,8 @@ def test_a_retry_waits_for_a_cancel_in_progress_and_then_conflicts(client: TestC
 
 def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
-        ordered, queued, running, done, dead = enqueue(
-            conn, job(1), *(job(n, key=None, kind="corpus", scope_id=str(n)) for n in (2, 3, 4, 5))
+        ordered, queued, running, done, dead, batch = enqueue(
+            conn, job(1), *(job(n, key=None, kind="corpus", scope_id=str(n)) for n in (2, 3, 4, 5)), job(6, key=None)
         )
         conn.execute("UPDATE pipeline.jobs SET status = 'succeeded' WHERE job_id = %s", (done,))
         conn.execute("UPDATE pipeline.jobs SET status = 'dead' WHERE job_id = %s", (dead,))
@@ -352,8 +352,8 @@ def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(
             " lease_expires_at = now() + interval '1 min' WHERE job_id = %s",
             (running,),
         )
-    assert error(client.post(f"/v1/jobs/{ordered}:cancel", headers=OPERATOR)) == (409, "conflict")
-    assert error(client.post(f"/v1/jobs/{done}:cancel", headers=OPERATOR)) == (409, "conflict")
+    for refused in (ordered, batch, done):  # a later stage waits for a batch's job, ordered or not (an extraction)
+        assert error(client.post(f"/v1/jobs/{refused}:cancel", headers=OPERATOR)) == (409, "conflict")
     for job_id in (queued, running, dead):
         cancelled = client.post(f"/v1/jobs/{job_id}:cancel", headers=OPERATOR)
         assert (cancelled.status_code, cancelled.json()["status"]) == (200, "cancelled")
@@ -361,7 +361,7 @@ def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(
     with connect(url, "graph") as worker:
         [(alive,)] = worker.execute("SELECT pipeline.heartbeat(%s, 'w', 60)", (running,)).fetchall()
     assert alive is False
-    assert status(url, ordered) == ("queued", 0)
+    assert status(url, ordered) == status(url, batch) == ("queued", 0)
     assert audit(url) == [("operator-1", "cancel_job", job_id) for job_id in (queued, running, dead)]
 
 

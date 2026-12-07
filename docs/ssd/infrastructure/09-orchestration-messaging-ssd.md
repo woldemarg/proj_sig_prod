@@ -133,7 +133,7 @@ of section 7.1 holds regardless.
 | `GET /v1/jobs?corpus_id=&job_type=&status=&cursor=&limit=` | list jobs |
 | `GET /v1/jobs/{job_id}` | one job with its error and events |
 | `POST /v1/jobs/{job_id}:retry` | `dead` → `queued` (attempt counter reset) |
-| `POST /v1/jobs/{job_id}:cancel` | `queued`, `running` or `dead` → `cancelled` |
+| `POST /v1/jobs/{job_id}:cancel` | `queued`, `running` or `dead` → `cancelled`; `conflict` for an ordered job and for a batch's job, such as an extraction, since a later stage waits for it and a serial stage must not skip a batch (section 4; PL-49) |
 | `POST /v1/corpora/{corpus_id}/campaigns` | start a reprocessing campaign (section 8); body `{kind, to_profile}`; `conflict` unless the corpus is quiet and the campaign's kind can run on it |
 | `GET /v1/corpora/{corpus_id}/campaigns/{campaign_id}` | campaign progress |
 | `POST /v1/corpora/{corpus_id}/campaigns/{campaign_id}:cancel` | cancel a campaign before its switch (section 8); `conflict` after it |

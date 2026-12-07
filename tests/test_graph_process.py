@@ -14,9 +14,8 @@ import httpx
 import ig_graph.__main__ as graph
 import pytest
 from fastapi.testclient import TestClient
-from graphtest import ROWS, run, schedule, sealed, write
+from graphtest import ABSOLUTE, ROWS, run, schedule, sealed, write
 from ig_common import settings
-from ig_common.profiles import profile_set
 from ig_common.worker import Task
 from ig_graph import structural
 from ig_graph.__main__ import Settings, create
@@ -103,7 +102,7 @@ def test_the_process_builds_the_structural_layer_while_its_latent_worker_holds_a
 
     def serve(app: object, **options: object) -> None:  # 04 §9: a build never waits behind a growth
         assert started.wait(10)
-        config = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
+        config = ABSOLUTE
         entitytest.bound(url, structural=config)
         entitytest.document(url, "a", ["Ada Ito met Bo Lund."])
         entitytest.sealed(url)

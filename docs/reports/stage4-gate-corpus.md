@@ -118,6 +118,6 @@ journal import skip what the corpus holds.
 - **The ingestion worker is not ready on this corpus.** Its readiness waits until the LLM gateway has a route for
   every bound embedding profile (02 §9), and the stub serves 384 dimensions only, not the `qwen3` profile's 1,024. The
   import does not embed, so the build does not need it; but `docker compose up --wait` on a project that already binds
-  the gate corpus fails until WP4.9's stub replays the recorded vectors.
+  the gate corpus fails without the gate's override file, whose route WP4.9 added (`deploy/compose/gate.yaml`).
 - **Stage 5 starts from these numbers**: at 31,869 chunks a batch of about 4,000 resolves in under 14 s and builds in
   under 7 s, and both grow with the corpus.

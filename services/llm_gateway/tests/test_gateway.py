@@ -11,6 +11,7 @@ import math
 import threading
 import time
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -407,6 +408,20 @@ def test_an_unset_variable_or_a_shared_token_is_refused_at_start(environ: dict[s
     with pytest.raises(SystemExit, match=refusal) as refused:
         api.create(api.Config.model_validate(config()), environ, 4096)
     assert not {"k", "t-ingestion"} & set(str(refused.value).split())  # the variable, never a value
+
+
+def test_the_stub_replays_one_model_s_recorded_vectors_and_seeds_every_other(tmp_path: Path) -> None:
+    replay = tmp_path / "replay.json"
+    replay.write_text(json.dumps({"model": "m", "vectors": {"q: a": [0.6, 0.8]}}), encoding="utf-8")
+    with TestClient(stub.create(3, replay)) as client:
+
+        def embedded(model: str, text: str) -> list[float]:
+            answer = client.post("/v1/embeddings", json={"model": model, "input": [text]})
+            return list(answer.json()["data"][0]["embedding"])
+
+        assert embedded("m", "q: a") == [0.6, 0.8]
+        assert embedded("m", "probe") == pytest.approx(stub.vector("probe", 2))  # the recorded vectors' dimension
+        assert embedded("other", "q: a") == pytest.approx(stub.vector("q: a", 3))
 
 
 def test_the_stub_model_server_gives_deterministic_unit_vectors_through_the_gateway() -> None:

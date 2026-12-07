@@ -137,9 +137,9 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /map` | `level` (default: the top level); `parent` (a `node_ref`; children of that node); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state}`, `edges[]` `{source, target, weight}`, `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor`, `order` (`size` or `weight`) | community → child communities or concepts; concept → chunks by weight; entity → chunks |
-| `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated` |
+| `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
-| `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}` |
+| `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, pipeline lag, bound profiles |
@@ -424,7 +424,7 @@ Acceptance criteria:
    configuration, and every test run is reported. The evaluation corpus is imported with its recorded vectors and
    mentions and binds no `growth` profile, since the bridge query reads no concept (section 7.1). The report gives
    both bounds of the interval, the differences per question, the service's `bridge` minus the in-process `hybrid`,
-   and whether that difference lies inside the prototype's parity margin of 0.02. The verdict run uses the recorded
+   and whether the service's `bridge` lies within the prototype's parity margin of 0.02 of the in-process `bridge`. The verdict run uses the recorded
    question vectors; a second run embeds the questions live and first checks that their mean cosine to the recorded
    ones is at least 0.999. If the candidate approximation of section 7.3 fails the gate while criterion 1 holds, the
    remedies come in a fixed order before the endpoint is released: find in process which part costs recall, raise

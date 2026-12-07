@@ -335,7 +335,7 @@ HTTP responses wrap it as `{"error": {...}}`.
 | `rate_limited` | 429 | true | `llm-gateway`, public APIs; carries `Retry-After` |
 | `dependency_unavailable` | 503 | true | a required dependency is down |
 | `upstream_error` | 502 | true (false when the provider refuses the gateway's credentials) | `llm-gateway`: the model provider failed |
-| `upstream_timeout` | 504 | true | `llm-gateway` |
+| `upstream_timeout` | 504 | true | `llm-gateway`; the edge proxy, when a service does not answer in time |
 | `content_rejected` | 422 | false | `llm-gateway`: refusal or unfinished output; `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
 | `profile_mismatch` | 409 | false | a stored row or a model endpoint does not match the bound profile |
 | `lease_lost` | — (jobs only) | true | the worker lost its lease |
