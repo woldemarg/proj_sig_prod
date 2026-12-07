@@ -291,7 +291,7 @@ questions that need the owner before work can start on the stage they block:
 |---|---|---|
 | O-1 | Scope of the "Model Relationship and Reconciliation" component | Stage 7 |
 | O-2 | Embedding model and centring rule for production corpora (recommended: the evaluation suites' Qwen3-Embedding-0.6B, uncentred) | Stage 1 for new corpora |
-| O-3 | BM25 extension (licence); built-in full-text search until then | Stage 4, only if the built-in search fails the retrieval gate |
+| O-3 | BM25 scoring: decided 2026-12-07, a BM25 score computed in SQL, no extension (PL-42) | Stage 4 |
 | O-5 | Identity provider and roles | any shared environment |
 
 None of them blocks the first milestone (Stages 0–2).

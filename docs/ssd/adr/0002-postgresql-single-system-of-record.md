@@ -39,7 +39,8 @@ candidate except a graph database with an analytics library runs community detec
    functions in a sibling `*_api` schema, enforced by database roles.
 3. **Vector and lexical search run in PostgreSQL.** The vector extension must provide exact and approximate search.
    Lexical search starts on the built-in full-text search; a BM25 extension is adopted only if the Stage 4 retrieval
-   gate requires it (open question O-3: two candidates with different licences).
+   gate requires it (open question O-3: two candidates with different licences). O-3 was decided on 2026-12-07
+   (Status): the index stays the built-in one, its score is BM25 computed in SQL, and no extension is adopted.
 4. **No graph database and no in-database graph engine at the start.** Traversals are indexed joins
    ([ADR 0010](0010-graph-navigation-and-visualisation.md)). Whole-graph algorithms run outside the database
    ([ADR 0006](0006-community-detection-on-analytical-projection.md)).
@@ -92,3 +93,8 @@ candidate except a graph database with an analytics library runs community detec
 Accepted by the owner on 2026-12-04. The Stage 0 extension spike is an exit check of Stage 0: if it
 fails, this decision is reopened before Stage 1. The licence decision for a BM25 extension is needed only if the
 built-in full-text search fails the Stage 4 retrieval gate.
+
+On 2026-12-07 the Stage 4 lexical spike found that the built-in cover-density rank fails the owner's rule at every
+configuration, and the owner chose a BM25 score computed in SQL over the built-in index, with no extension (O-3;
+PL-42 of the traceability matrix). The licence decision is not needed. Whether BM25 on PostgreSQL's tokens passes
+the rule is measured in WP4.4; if it does not, the scorer returns to the owner.
