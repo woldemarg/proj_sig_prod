@@ -33,5 +33,9 @@ pythonpath = ["tools/parity", "tools/retrieval", "tests"]
 markers = ["parity: grows the reference corpus through the service path; the parity workflow runs it (-m parity)"]
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "threadpoolctl", "yaml"]  # ship no type information
+module = ["scipy.*", "sklearn.*", "threadpoolctl", "yaml"]  # ship no type information
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["graspologic_native", "igraph", "leidenalg"]  # the library check's candidates, outside the lock
 ignore_missing_imports = true

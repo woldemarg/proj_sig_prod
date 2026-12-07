@@ -46,16 +46,24 @@ def pairs_sha256(pairs: Iterable[tuple[Any, Any]]) -> str:
     return hashlib.sha256(json.dumps(ordered, separators=(",", ":")).encode()).hexdigest()
 
 
-def structural(chunks: list[list[list[Any]]], n: int, max_degree: int, link_degree: int) -> dict[str, Any]:
-    """The counts and digests of the prototype's `EntityGraph.build` over the first `n` chunks, from form ordinals
-    alone: the tests' reference implementation of the structural layer (04 §7.3)."""
+def layer(
+    chunks: list[list[list[Any]]], n: int, max_degree: int, link_degree: int
+) -> tuple[list[set[int]], Counter[int], set[int], set[tuple[int, int]]]:
+    """The forms each of the first `n` chunks holds, each form's chunk count, the bridging forms and the co-mention
+    pairs `(lower, higher)` of the prototype's `EntityGraph.build`, from form ordinals alone."""
     assert n <= len(chunks), "a prefix of the corpus"
     held = [{mention[0] for mention in chunk} for chunk in chunks[:n]]
     degree = Counter(form for forms in held for form in forms)
     bridging = {form for form, count in degree.items() if 2 <= count <= max_degree}
-    incidence = [(row, form) for row, forms in enumerate(held) for form in forms if form in bridging]
     linked = [[form for form in forms if form in bridging and degree[form] <= link_degree] for forms in held]
-    comention = {(a, b) for forms in linked for a in forms for b in forms if a < b}
+    return held, degree, bridging, {(a, b) for forms in linked for a in forms for b in forms if a < b}
+
+
+def structural(chunks: list[list[list[Any]]], n: int, max_degree: int, link_degree: int) -> dict[str, Any]:
+    """The counts and digests of the prototype's `EntityGraph.build` over the first `n` chunks, from form ordinals
+    alone: the tests' reference implementation of the structural layer (04 §7.3)."""
+    held, degree, bridging, comention = layer(chunks, n, max_degree, link_degree)
+    incidence = [(row, form) for row, forms in enumerate(held) for form in forms if form in bridging]
     return {
         "anchors": len(degree),
         "singleton_anchors": sum(count < 2 for count in degree.values()),
@@ -133,11 +141,11 @@ def capture() -> int:
     name_column = np.array([name_id[name] for name in names.anchors], dtype=np.int64)
     held = names.incidence.tocoo()
     bridging_names = set(name_column.tolist())
-    layer = {key: names.counts[key] for key in COUNTS if key != "comention_edges"} | {
+    name_layer = {key: names.counts[key] for key in COUNTS if key != "comention_edges"} | {
         "names_bridging": sum(name_id[mention_code.words(form)] in bridging_names for form in ordinal),  # entities
         "incidence_sha256": pairs_sha256(zip(held.row, name_column[held.col], strict=True)),
     }
-    print(json.dumps({"names": layer}), flush=True)
+    print(json.dumps({"names": name_layer}), flush=True)
 
     x = np.load(FIXTURE / "vectors.npy")
     if hashlib.sha256(x.tobytes()).hexdigest() != JOURNAL_SHA256["embeddings.mmap"]:  # the rankings' vectors
@@ -177,7 +185,7 @@ def capture() -> int:
         "chunks",
         mentions,
     )
-    head = {"caps": CAPS, "lam": LAM, "batches": batches, "names": layer, "environment": environment()}
+    head = {"caps": CAPS, "lam": LAM, "batches": batches, "names": name_layer, "environment": environment()}
     write(FIXTURE / "entities.json", head, "cases", cases)
     return 0
 
