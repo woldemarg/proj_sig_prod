@@ -14,20 +14,20 @@ every one of the 3,200 MuSiQue questions, as it does for the 200 seed sets of th
 
 | | |
 |---|---|
-| Layer (a), the port | the SQL bridge step's chunks equal the prototype's `EntityGraph.bridges` for 3,200 of 3,200 questions (development and test), from the reference's own seeds; on the reference corpus for the 200 seed sets, with the top 5 of the same base scores (WP4.6, criterion 1); the ranking functions equal the prototype's on recorded inputs (WP4.6) |
+| Layer (a), the port | the SQL bridge step's chunks equal the prototype's `EntityGraph.bridges` for 3,200 of 3,200 questions (development and test), from the reference's own seeds; on the reference corpus for the 200 seed sets, with the top 5 of the same base scores (WP4.6, criterion 1); in two of them, cases 35 and 81, the base's second and third scores differ by less than 1e-6, so the ranking takes the prototype's seeds and which of the two the base picks is not compared (decision 16); the ranking functions equal the prototype's on recorded inputs (WP4.6) |
 | Layer (b), the test split | `bridge` 0.6016 against 0.6028: −0.0011 [−0.0052, +0.0032]. `hybrid` 0.5817 against 0.5850: −0.0033 [−0.0067, +0.0003]. The service's `bridge` minus the in-process `hybrid` (0.585): +0.0166. The `bridge` difference lies inside the prototype's parity margin of 0.02 |
 | The rule | the interval of (service − in process) `bridge` is not wholly below zero, and the service's `bridge` is above its `hybrid`: both hold on the test split, run once, and on the development split |
 | Recorded vectors | each hit's dense score equals the recorded vectors' cosine to 2.5e-07: the stub replayed the recorded question vectors and the service read the recorded passage vectors |
-| Live question vectors | LIVE |
+| Live question vectors | agree with the recorded ones: mean cosine 1.00000005, lowest 0.99999991, over 1,600 questions. With them, `bridge` 0.6016 against 0.6028, −0.0011 [−0.0052, +0.0032]; `hybrid` 0.5817; the rule holds |
 | No graph database (E-22) | no service, tool, dependency or Compose service reads one; the gate corpus, its name layer and every search are PostgreSQL |
 
 ## How it ran
 
 ```text
+uv run python tools/retrieval/harness.py replay <IG_GATE_REPLAY, an absolute path>
 docker compose -f deploy/compose/compose.yaml -f deploy/compose/gate.yaml up --wait --build
 <the prototype's interpreter> tools/retrieval/harness.py bridges bridges.json
 uv run python tools/retrieval/harness.py sets <database URL> gate bridges.json sets.json
-uv run python tools/retrieval/harness.py replay <IG_GATE_REPLAY>
 uv run python tools/retrieval/harness.py run dev gate dev.json
 uv run python tools/retrieval/harness.py run test gate test.json
 <the prototype's interpreter> tools/retrieval/embedder.py <model folder> served.jsonl
@@ -88,12 +88,33 @@ the bridge's base does, and loses more.
 
 ## The live run
 
-LIVE
+The gateway's route reached Qwen3-Embedding-0.6B on the host's GPU, made as the recorded vectors were: the same
+revision of the model, float32, at most 1,024 tokens, unit length (`tools/retrieval/embedder.py`). The server loaded
+the model only after checking that the GPU had 4 GiB free; the GPU held less than 3 GiB in all while it ran. It
+logged every text it embedded; `harness.py vectors` compares each logged vector with the recorded one by its text, the
+profile's query prefix and the question.
+
+Two attempts stopped early, after about 650 and 290 searches: in one second, three embeddings waited past the 2 s
+that the gateway allows for a connection and navigation for a search's vector, while the others took 0.1 to 0.25 s,
+and their searches fell back to lexical, which the harness refuses to count. The server then spoke HTTP/1.0, so the
+gateway opened a connection to the host for every question, and a connection occasionally stalled. With HTTP/1.1 the
+gateway keeps its connections, and the run was repeated from the start under the same settings as the verdict run;
+its numbers are those below.
+
+| | |
+|---|---|
+| Questions embedded | 1,600; texts that are no question of the set: 1 (the gateway's start-up probe) |
+| Cosine to the recorded vector | mean 1.00000005, lowest 0.99999991: at least 0.999, so the prefix bytes are the ones the vectors were made with |
+| `bridge` | 0.6016 against 0.6028 in process: −0.0011 [−0.0052, +0.0032] |
+| `hybrid` | 0.5817 against 0.5850: −0.0033 [−0.0067, +0.0003] |
+| The owner's rule | holds; per question, `bridge` differs on 60 and `hybrid` on 47, the questions of the verdict run |
+| Dense scores | at most 8.5e-07 from the recorded cosines |
+| Search time, p50 / p95, ms | lexical, `hybrid`, `bridge`: 504 / 660; 1,127 / 1,380; 1,210 / 1,530; the model on the host adds about 192 ms to the verdict run's `hybrid` |
 
 ## Time
 
-Through the proxy, one request at a time, on 100 test questions with the recorded vectors;
-p50 / p95 in milliseconds.
+Through the proxy, one request at a time, on 100 questions of each split (every 16th), with the
+recorded vectors; p50 / p95 in milliseconds.
 
 | run | lexical | `hybrid` | `bridge` | one hop | two hops |
 |---|---:|---:|---:|---:|---:|
