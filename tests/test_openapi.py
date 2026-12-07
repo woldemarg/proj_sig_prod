@@ -30,11 +30,6 @@ LATER = {
     "ingestion": [("Stage 4", "delete /v1/corpora/{corpus_id}/documents/{document_id}")],
     "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
     "navigation": [
-        ("Stage 4", "get /v1/corpora/{corpus_id}/chunks/{chunk_id}"),
-        ("Stage 4", "get /v1/corpora/{corpus_id}/nodes/{node_ref}"),
-        ("Stage 4", "get /v1/corpora/{corpus_id}/nodes/{node_ref}/neighbors"),
-        ("Stage 4", "get /v1/corpora/{corpus_id}/status"),
-        ("Stage 4", "get /v1/corpora/{corpus_id}/subgraph"),
         ("Stage 4", "post /v1/corpora/{corpus_id}/search"),
         ("Stage 6", "get /v1/corpora/{corpus_id}/health-report"),
         ("Stage 6", "get /v1/corpora/{corpus_id}/nodes/{node_ref}/children"),
@@ -46,7 +41,7 @@ APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),
     "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
     "llm-gateway": lambda: gateway.create(gateway.Config(backends={}, callers={}, routes={}), {}, 4096),
-    "navigation": lambda: navigation.create("postgresql://unused"),
+    "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}
 KEYWORDS = ("pattern", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "default")

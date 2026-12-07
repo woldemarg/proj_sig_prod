@@ -152,6 +152,14 @@ arrive with Stages 6 to 9. Fields that later stages fill are null in v0: `parent
 
 Bounds. `limit`, `max_nodes` and `max_edges` have server-side maxima set in configuration. An expansion that meets a
 node with more neighbours than the bound returns the heaviest ones and `truncated: true` (order in section 7.4).
+[Proposed] `/neighbors` answers the node's neighbours without the node itself, at most `limit` of them; `/subgraph`
+answers the seeds and what they reach (PL-44).
+
+Node details. [Proposed] A node's `counts` are a chunk's concepts, mention links and name links; a concept's members
+and the batches that created and last changed it; an entity's mention and name degrees, their statuses and its
+specificity. `size` is a concept's member count and an entity's mention degree. A chunk becomes a node when it is
+sealed. A community is `not_found`, as is an id past the largest one, until Stage 6 (PL-44). `redirect` names a
+merged node's successor; release v0 records no successor of a split, so a split node's `redirect` is empty (PL-44).
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
@@ -162,7 +170,16 @@ Caching. `GET` responses carry an `ETag` derived from the basis (`epoch`, `run_i
 request, so a new epoch, run, passport or summary changes the `ETag` without a cache server and without the API
 consuming events. [Proposed] A corpus without an epoch answers with `basis.epoch = null` (section 7.1), and a response
 without an epoch carries no `ETag`: a validator made of a null basis would stay the same while the structural layer
-changes (PL-33).
+changes (PL-33). [Proposed] The `ETag` is `"<corpus_id>.<epoch>.<batch_seq>"`, the newest epoch and the newest
+sealed batch: a seal changes a chunk's details before the epoch that follows it (section 7.1). The graph's own changes
+between a seal and its epoch, by a growth, a resolution or a build, change the `ETag` with that epoch. An
+`If-None-Match` that names it, also as a weak validator, or that is `*`, is answered `304` before the read, once the
+request's parameters are valid. A request reads one snapshot: its statements run in one read-only transaction at
+repeatable read, so its basis and its data agree (PL-44).
+
+Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGATION_STATEMENT_TIMEOUT`, set on the
+API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
+retryable (PL-44).
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model).
 
@@ -273,8 +290,8 @@ dense and bridge search are refused for the corpus's embedding profile (section 
 
 ### 7.4 Bounded expansion
 
-`/neighbors` and `/subgraph` are fixed SQL statements over the read contracts: one statement per relation for one
-hop; for two hops a recursive query with a depth limit, `UNION` (not `UNION ALL`) so that cycles end, and a row limit.
+`/neighbors` and `/subgraph` are fixed SQL statements over the read contracts: a recursive query with a depth limit,
+`UNION` (not `UNION ALL`) so that cycles end, and a row limit (PL-44).
 Relations and their contracts:
 
 | Relation | From → to | Contract |
@@ -288,6 +305,22 @@ Relations and their contracts:
 
 [Proposed] Truncation of a hub follows a fixed order, so every call returns the same neighbours: weight descending,
 nulls last, then the neighbour's id. `BRIDGES` and `PART_OF` are refused until Stage 6 (section 6.1; PL-31, PL-34).
+
+[Proposed] As built in release v0 (PL-44), one recursive statement serves both endpoints, for one hop or two:
+
+- Each relation is a pair of arms, one per direction, guarded by the walked node's type and by the relations asked.
+  `MENTIONS` and `NAMES` reach only the entities that bridge in their layer, unless `names = all`; an entity reached
+  is filtered, an entity walked from is not.
+- Each node walks its `max_nodes` heaviest edges over the relations asked, in the order above; among neighbours of
+  several types, the type comes before the id, and the relation after it (a chunk and an entity can share a mention
+  and a name). `UNION` drops a row that an earlier one repeats. The
+  walk stops at a fixed number of rows (100,000), and the answer then says `truncated`.
+- The answer keeps the first `max_nodes` nodes: nearest hop first, then by the heaviest edge that reached them, in the
+  same order. It keeps the edges walked between them, each once, in the same order, at most `max_edges`.
+  `truncated` says whether a node's neighbours, the nodes, the edges or the rows were cut.
+- An edge's direction is its relation's: chunk to concept (`ACTIVATES`), chunk to entity (`MENTIONS`, `NAMES`),
+  the lower id to the higher (`RELATED_TO`, `CO_MENTIONED`).
+- `RELATED_TO` from the higher concept reads an index on `concept_hi` ([04 §5](04-graph-ssd.md#5-data-model-and-persistence)).
 
 Path finding between two nodes is not offered in the first version (section 12, N-4).
 
@@ -327,6 +360,9 @@ Sequence: the last steps of
 | Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] Before Stage 9 the `navigation` role owns no table, so `navigation-api` uses it and no separate read-only role is made (PL-34) | database credential (role `navigation`, the writer of its schema) | none |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
+
+[Proposed] Release v0's defaults: `IG_NAVIGATION_MAX_NODES` 200, `IG_NAVIGATION_MAX_EDGES` 1,000,
+`IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44).
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.

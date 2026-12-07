@@ -18,6 +18,9 @@ def test_the_process_serves_on_loopback_by_default_and_needs_its_database(monkey
     monkeypatch.setenv("IG_DATABASE_URL", "postgresql://unused")
     navigation.main()
     assert served == [{"host": "127.0.0.1", "port": 8084, "log_config": None}]
+    config = settings.load(navigation.Settings, {"IG_DATABASE_URL": "postgresql://unused"})
+    bounds = config.navigation_max_nodes, config.navigation_max_edges, config.navigation_statement_timeout
+    assert bounds == (200, 1000, 5.0)  # 07 §9
     with pytest.raises(settings.SettingsError, match="IG_DATABASE_URL is missing"):
         settings.load(navigation.Settings, {})
 
@@ -26,7 +29,7 @@ def test_the_process_serves_on_loopback_by_default_and_needs_its_database(monkey
 def test_the_api_is_ready_on_the_read_contracts_and_not_ready_while_one_lacks_what_it_reads(
     db_url: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    with TestClient(api.create(role_url(db_url, "navigation"))) as client:
+    with TestClient(api.create(role_url(db_url, "navigation"), 1, 1, 1.0)) as client:
         assert client.get("/ready").status_code == 200
         monkeypatch.setitem(api.READS, "graph_api.epochs_v1", api.READS["graph_api.epochs_v1"] + " basis")
         monkeypatch.setitem(api.READS, "graph_api.no_such_v1", "corpus_id")
