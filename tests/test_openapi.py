@@ -27,7 +27,7 @@ LATER = {
         ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
         ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),
     ],
-    "ingestion": [("Stage 4", "delete /v1/corpora/{corpus_id}/documents/{document_id}")],
+    "ingestion": [],
     "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
     "navigation": [
         ("Stage 6", "get /v1/corpora/{corpus_id}/health-report"),

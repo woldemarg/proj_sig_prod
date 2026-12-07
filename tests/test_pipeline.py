@@ -241,7 +241,7 @@ def test_cancel_job_cancels_a_job_without_an_ordering_key_and_returns_any_other_
     ]
 
 
-def test_ingestion_enqueues_and_retries_its_document_jobs_and_no_other(url: str) -> None:
+def test_ingestion_enqueues_retries_and_cancels_its_document_jobs_and_no_other(url: str) -> None:
     # 09 §3.1's Caller column: ingestion for ingestion.process_document only
     document = job(1, key=None, kind="document_version", scope_id="d:1") | {"job_type": "ingestion.process_document"}
     with connect(url, "ingestion") as ingestion, connect(url, "coordinator") as coordinator:
@@ -250,6 +250,7 @@ def test_ingestion_enqueues_and_retries_its_document_jobs_and_no_other(url: str)
             ("SELECT pipeline.enqueue_document_job(%s)", Jsonb(job(1))),
             ("SELECT pipeline.enqueue_job(%s)", Jsonb(document)),
             ("SELECT pipeline.retry_job(%s)", job_id),
+            ("SELECT pipeline.cancel_job(%s)", job_id),
         ]
         for statement, argument in refused:
             with pytest.raises(errors.InsufficientPrivilege):
@@ -259,6 +260,9 @@ def test_ingestion_enqueues_and_retries_its_document_jobs_and_no_other(url: str)
         retry = "SELECT pipeline.retry_document_job(%s)->>'status'"
         assert ingestion.execute(retry, (grow,)).fetchone() == (None,)
         assert ingestion.execute(retry, (job_id,)).fetchone() == ("queued",)
+        cancel = "SELECT pipeline.cancel_document_job(%s)->>'status'"
+        assert ingestion.execute(cancel, (grow,)).fetchone() == (None,)
+        assert ingestion.execute(cancel, (job_id,)).fetchone() == ("cancelled",)
 
 
 def test_the_claim_its_rules_and_a_jobs_events_read_indexes_not_the_whole_queue_or_log(url: str) -> None:
@@ -492,7 +496,9 @@ def test_the_append_and_the_claim_refuse_a_snapshot_taken_before_their_lock(url:
 # The callers of 09 §3.1 where they are not every service role.
 COORDINATOR = ("enqueue_job", "retry_job", "reclaim_expired_leases", "cancel_job", "cancel_campaign")
 CALLERS = {name: {"coordinator"} for name in COORDINATOR}
-CALLERS |= {"lock_events": {"coordinator"}, "enqueue_document_job": {"ingestion"}, "retry_document_job": {"ingestion"}}
+CALLERS |= {"lock_events": {"coordinator"}} | {
+    f"{verb}_document_job": {"ingestion"} for verb in ("enqueue", "retry", "cancel")
+}
 
 
 def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_queue(url: str) -> None:
@@ -504,7 +510,7 @@ def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_
             " JOIN pg_proc p USING (oid), unnest(%s::text[]) r"
         )
         rights = admin.execute(executable.encode(), (services,)).fetchall()
-        assert len(rights) == 15 * len(services)  # the fifteen functions of 09 §3.1
+        assert len(rights) == 16 * len(services)  # the sixteen functions of 09 §3.1
         for name, role, allowed in rights:
             assert allowed == (role in CALLERS.get(name, set(services))), (name, role)
         public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"
