@@ -12,6 +12,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from ig_common.migrate import apply
+from ig_entity import resolve
 from pgtest import MIGRATIONS, connect, database, needs_database
 from psycopg import errors, sql
 
@@ -187,6 +188,11 @@ def test_a_runtime_role_cannot_change_its_schemas_and_its_migration_role_can(db:
         assert not allowed(db, role, "CREATE TABLE graph.probe (x int)"), role
     consumer = "CREATE VIEW pipeline_api.probe AS SELECT batch_id FROM ingestion_api.batches_v1"
     assert allowed(db, "coordinator_migrator", consumer)
+
+
+def test_the_entity_role_may_make_a_reresolve_s_temporary_copies(db: psycopg.Connection) -> None:
+    for statement in resolve.COPY:  # a temporary table needs the database's TEMPORARY right (03 §7.4)
+        assert allowed(db, "entity", statement), statement
 
 
 def test_a_sealed_batch_has_its_sealing_time_and_an_open_one_has_none(db: psycopg.Connection) -> None:
