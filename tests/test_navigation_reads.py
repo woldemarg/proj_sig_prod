@@ -18,8 +18,13 @@ from ig_navigation import api, expand
 from ingestiontest import EMBEDDING, FIXTURE, READER, add
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
+from psycopg.conninfo import make_conninfo
 
 C = "/v1/corpora/c"
+BATCH = """
+INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired, documents)
+VALUES ('c', %s, 'sealed', now(), 0, 0, 0)
+"""
 EPOCH = """
 INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)
 VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')
@@ -194,10 +199,13 @@ def test_every_statement_reads_its_contracts_through_their_indexes(url: str) -> 
         for name in ("BASIS", "NODES", "WALK", "CHUNK", "STATUS"):
             plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + getattr(expand, name), named))
             assert "Seq Scan" not in plan, (name, plan)
+            lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
+            for at, line in enumerate(lines):
+                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
         conn.execute("RESET enable_seqscan")
-        twice = named | {"types": ["chunk", "chunk"], "ids": [g.a0, g.a0], "all": True}
-        walked = conn.execute(expand.WALK, twice).fetchall()
-        assert len(walked) == len({tuple(row) for row in walked})  # `UNION`: a node reached twice expands once
+        once = conn.execute(expand.WALK, named | {"types": ["chunk"], "ids": [g.a0], "all": True}).fetchall()
+        twice = conn.execute(expand.WALK, named | {"types": ["chunk"] * 2, "ids": [g.a0] * 2, "all": True}).fetchall()
+        assert Counter(map(tuple, twice)) == Counter(map(tuple, once))  # `UNION`: the rows a repeat adds are dropped
         one = conn.execute(
             expand.WALK, named | {"types": ["entity"], "ids": [g.hub], "fanout": 1, "hops": 1}
         ).fetchall()
@@ -272,6 +280,7 @@ def test_a_node_answers_with_its_details_its_status_and_its_successors(url: str)
         assert node(ref("entity", g.cy))["status"] == "dormant"
         assert [node(ref("entity", g.old))[k] for k in ("status", "redirect")] == ["merged", [ref("entity", g.ada)]]
         unknown = [ref("chunk", g.unsealed), ref("chunk", g.elsewhere), ref("concept", g.gone), "entity:999999"]
+        unknown += ["chunk:9223372036854775808"]  # past every id
         for name in [*unknown, "community:1"]:  # no community before Stage 6
             answer = c.get(f"{C}/nodes/{name}", headers=READER)
             assert (answer.status_code, answer.json()["error"]["code"]) == (404, "not_found"), name
@@ -405,7 +414,7 @@ def test_a_subgraph_reaches_the_nodes_within_its_hops_and_stays_within_its_bound
             ref("chunk", g.a1),
             ref("chunk", g.a2),
         }
-        for params in ({"seeds": [a0, "entity:999999"]}, {"seeds": ["community:1"]}):
+        for params in ({"seeds": [a0, "entity:999999"]}, {"seeds": ["community:1"]}, {"seeds": ["chunk:" + "9" * 30]}):
             assert c.get(f"{C}/subgraph", params=params, headers=READER).status_code == 404
         for params in (
             {"seeds": [a0] * 21},
@@ -476,10 +485,12 @@ def test_the_validator_follows_the_newest_epoch_and_a_request_that_names_it_is_a
             assert answer.status_code == 200 and "ETag" not in answer.headers, path  # no epoch: no validator (PL-33)
             assert c.get(path, headers=READER | {"If-None-Match": "*"}).status_code == 200
         with connect(url) as admin:
+            admin.execute(BATCH, (1,))
             admin.execute(EPOCH, (1, 1, g.run))
         for path in reads:
             answer = c.get(path, headers=READER)
             tag = answer.headers["ETag"]
+            assert tag == '"c.1.1"'
             assert (
                 answer.json()["basis"] == {"epoch": 1, "run_id": None} and answer.headers["Cache-Control"] == "private"
             )
@@ -487,6 +498,19 @@ def test_the_validator_follows_the_newest_epoch_and_a_request_that_names_it_is_a
             assert (unchanged.status_code, unchanged.content, unchanged.headers["ETag"]) == (304, b"", tag)
             assert c.get(path, headers=READER | {"If-None-Match": '"other"'}).status_code == 200
             assert c.get(path, headers=READER | {"If-None-Match": "*"}).status_code == 304
+        refused = c.get(
+            f"{C}/nodes/{ref('chunk', g.a0)}/neighbors?relation=BRIDGES", headers=READER | {"If-None-Match": "*"}
+        )
+        assert refused.status_code == 400  # refused before its basis
+        with connect(url) as admin:
+            admin.execute(BATCH, (2,))  # a seal retires b1 before the next epoch: chunk details change at once
+        for path in reads:
+            changed = c.get(path, headers=READER | {"If-None-Match": tag})
+            assert (changed.status_code, changed.headers["ETag"]) == (200, '"c.1.2"')
+        tag = '"c.1.2"'
+        with connect(url) as admin:  # an open batch changes nothing that a read shows
+            admin.execute(BATCH.replace("'sealed', now()", "'open', NULL"), (3,))
+        assert all(c.get(path, headers=READER | {"If-None-Match": tag}).status_code == 304 for path in reads)
         with connect(url) as admin:
             admin.execute(EPOCH, (2, 2, g.run))
         for path in reads:
@@ -549,9 +573,11 @@ def test_a_statement_past_the_timeout_is_cancelled_and_answered_as_a_retryable_u
     url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     written(url)
-    with client(url, timeout=0.2) as c:
+    own = make_conninfo(role_url(url, "navigation"), options="-c work_mem=7MB")  # options of the URL are kept
+    with TestClient(api.create(own, 50, 50, 0.2)) as c:
         with c.app.state.pool.connection() as conn:  # type: ignore[attr-defined]
             assert conn.execute("SHOW statement_timeout").fetchone() == {"statement_timeout": "200ms"}
+            assert conn.execute("SHOW work_mem").fetchone() == {"work_mem": "7MB"}
             with pytest.raises(psycopg.errors.QueryCanceled):
                 conn.execute("SELECT pg_sleep(2)")
         monkeypatch.setattr(expand, "BASIS", "SELECT NULL::bigint AS epoch FROM pg_sleep(2)")
@@ -561,6 +587,26 @@ def test_a_statement_past_the_timeout_is_cancelled_and_answered_as_a_retryable_u
             "dependency_unavailable",
             True,
         )
+
+
+@needs_database
+def test_a_read_sees_one_snapshot_while_the_active_run_retires_under_it(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    g = written(url)
+    walk = expand.walk
+
+    def retired(*args: Any) -> Any:  # between the walk and the nodes it shows
+        with connect(url) as admin:
+            admin.execute("UPDATE graph.growth_runs SET state = 'retired' WHERE growth_run = %s", (g.run,))
+        return walk(*args)
+
+    monkeypatch.setattr(expand, "walk", retired)
+    k1 = ref("concept", g.k1)
+    with client(url) as c:
+        answer = c.get(f"{C}/subgraph", params={"seeds": [k1]}, headers=READER)
+        assert answer.status_code == 200 and k1 in refs(answer.json()), answer.text
+        assert c.get(f"{C}/nodes/{k1}", headers=READER).status_code == 404  # the next read sees the change
 
 
 # The reference corpus.

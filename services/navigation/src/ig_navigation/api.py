@@ -2,9 +2,10 @@
 
 Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk and the
 corpus's status; search arrives with WP4.6, the rest with Stages 6 to 9. Each graph read names its `basis`, the
-corpus's newest epoch, and carries `Cache-Control: private` and an `ETag` of it; a request whose `If-None-Match` names
-that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch and no `ETag` (PL-33). Every
-statement runs under the statement timeout of the API's configuration; one that exceeds it is
+corpus's newest epoch, and carries `Cache-Control: private` and an `ETag` of that epoch and the newest sealed batch; a
+request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch
+and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction at repeatable
+read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
 `dependency_unavailable`.
 
 `/ready` needs the database and the contract check of 07 §8 and §9: every view this release reads has the columns it
@@ -14,12 +15,13 @@ rather than a request, and is logged with the names it lacks when it changes (PL
 
 import logging
 import uuid
+from collections.abc import Iterator
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request, Response
 from ig_common import http
 from ig_common.http import Connection, CorpusId
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import BaseModel, Field, StringConstraints
 
 from ig_navigation import expand
@@ -27,6 +29,7 @@ from ig_navigation.expand import Relation
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
+BIGINT = 2**63 - 1  # the largest id
 # The views release v0 reads (07 §6.1: node, neighbours, subgraph, chunk, search and status) and their columns (10 §8).
 READS = {
     "pipeline_api.corpora_v1": "corpus_id title status aliases created_at",
@@ -166,12 +169,12 @@ def missing(conn: http.Conn) -> list[str]:
 
 
 def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str | None) -> Basis:
-    """The read's basis, the corpus's newest epoch, and its cache headers on `response`; `NotModified` when
-    `If-None-Match` names the basis's `ETag`. Without an epoch there is no `ETag` (PL-33)."""
+    """The read's basis, the corpus's newest epoch, and its cache headers on `response`, the `ETag` of the newest epoch
+    and sealed batch; `NotModified` when `If-None-Match` names it. Without an epoch there is no `ETag` (PL-33)."""
     [row] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
     headers = {"Cache-Control": "private"}
-    if row["epoch"] is not None:
-        headers["ETag"] = f'"{corpus}.{row["epoch"]}"'
+    if row["epoch"] is not None:  # a seal changes a chunk's details before the next epoch (07 §7.1)
+        headers["ETag"] = f'"{corpus}.{row["epoch"]}.{row["batch_seq"]}"'
         named = {tag.strip().removeprefix("W/") for tag in (if_none_match or "").split(",")}
         if named & {"*", headers["ETag"]}:
             raise NotModified(headers)
@@ -181,6 +184,8 @@ def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str |
 
 def parsed(ref: str) -> expand.Ref:
     kind, _, number = ref.partition(":")
+    if int(number) > BIGINT:  # no id is larger, and the statements' `bigint[]` would refuse it
+        raise http.ApiError("not_found", f"no node {ref} in the corpus")
     return kind, int(number)
 
 
@@ -234,7 +239,16 @@ def graph(
     return [node(rows[ref]) for ref in refs], found, truncated
 
 
+def _snapshot(conn: Connection) -> Iterator[http.Conn]:
+    """The request's connection in one read-only transaction at repeatable read: its statements see one snapshot,
+    so a basis and the data read after it agree, and a node walked is a node shown."""
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield conn
+
+
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
+Snapshot = Annotated[http.Conn, Depends(_snapshot)]
 Reader = Annotated[str, Depends(http.role("reader"))]
 NodePath = Annotated[str, Path(pattern=NODE_REF)]
 READ = http.errors(400, 401, 403, 404) | {304: {"description": "Unchanged since the `ETag` the request named."}}
@@ -245,7 +259,7 @@ def get_node(
     who: Reader,
     corpus_id: CorpusId,
     node_ref: NodePath,
-    conn: Connection,
+    conn: Snapshot,
     response: Response,
     if_none_match: IfNoneMatch = None,
 ) -> NodeDetail:
@@ -273,16 +287,16 @@ def get_neighbors(
     corpus_id: CorpusId,
     node_ref: NodePath,
     relation: Relation,
-    conn: Connection,
+    conn: Snapshot,
     request: Request,
     response: Response,
     names: Names = "bridging",
     limit: Bound = None,
     if_none_match: IfNoneMatch = None,
 ) -> Graph:
+    relations = served([relation])  # a request the API refuses is refused before its basis
     corpus = http.corpus(conn, corpus_id)
     basis = based(conn, corpus, response, if_none_match)
-    relations = served([relation])
     bounds = request.app.state.bounds
     most = min(limit or bounds[0], bounds[0])
     nodes, edges, truncated = graph(conn, corpus, [parsed(node_ref)], 1, relations, names, most + 1, bounds[1])
@@ -294,7 +308,7 @@ def get_subgraph(
     who: Reader,
     corpus_id: CorpusId,
     seeds: Annotated[list[NodeRef], Query(min_length=1, max_length=20)],
-    conn: Connection,
+    conn: Snapshot,
     request: Request,
     response: Response,
     hops: Annotated[int, Query(ge=1, le=2)] = 1,
@@ -304,9 +318,9 @@ def get_subgraph(
     max_edges: Bound = None,
     if_none_match: IfNoneMatch = None,
 ) -> Graph:
+    chosen = served(relations or list(expand.RELATIONS))
     corpus = http.corpus(conn, corpus_id)
     basis = based(conn, corpus, response, if_none_match)
-    chosen = served(relations or list(expand.RELATIONS))
     refs = list(dict.fromkeys(parsed(seed) for seed in seeds))
     shown(conn, corpus, refs)
     most_nodes, most_edges = request.app.state.bounds
@@ -320,7 +334,7 @@ def get_chunk(
     who: Reader,
     corpus_id: CorpusId,
     chunk_id: Annotated[int, Path(ge=1)],
-    conn: Connection,
+    conn: Snapshot,
     response: Response,
     context: Literal["none", "section"] = "none",
     if_none_match: IfNoneMatch = None,
@@ -335,7 +349,7 @@ def get_chunk(
 
 
 @router.get("/status", tags=["operations"], responses=http.errors(400, 401, 403, 404))
-def get_status(who: Reader, corpus_id: CorpusId, conn: Connection) -> CorpusStatus:
+def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus:
     corpus = http.corpus(conn, corpus_id)
     [row] = conn.execute(expand.STATUS, {"corpus": corpus}).fetchall()
     embedding = row["embedding"]
@@ -362,8 +376,9 @@ def get_status(who: Reader, corpus_id: CorpusId, conn: Connection) -> CorpusStat
 def create(url: str, max_nodes: int, max_edges: int, statement_timeout: float) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation`: at most `max_nodes` nodes and
     `max_edges` edges an answer, each statement at most `statement_timeout` seconds."""
-    timeout = make_conninfo(url, options=f"-c statement_timeout={max(1, round(statement_timeout * 1000))}")
-    pool = http.pool(timeout, POOL_SIZE, POOL_WAIT)
+    milliseconds = max(1, round(statement_timeout * 1000))
+    options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
+    pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
     logged: list[str] = []
 
     def ready() -> bool:

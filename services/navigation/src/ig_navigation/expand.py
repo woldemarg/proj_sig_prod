@@ -2,9 +2,10 @@
 
 `WALK` is the one expansion, for `/neighbors` and `/subgraph`: a recursive query with `UNION`, a depth limit and a row
 limit (07 §7.4). Each relation has its arms, one per direction, guarded by the walked node's type and the relations
-asked, so one fixed statement serves every set of relations. Each node walks to its `fanout` heaviest neighbours, in
-the fixed order of 07 §7.4: weight descending, nulls last, then the neighbour's type and id. `walk` keeps the first
-`max_nodes` nodes and `max_edges` edges in the same order, nearest hop first.
+asked, so one fixed statement serves every set of relations. Each node walks its `fanout` heaviest edges, in the
+fixed order of 07 §7.4: weight descending, nulls last, then the neighbour's type and id, then the relation (a chunk
+and an entity can share a mention and a name). `walk` keeps the first `max_nodes` nodes and `max_edges` edges in the
+same order, nearest hop first.
 """
 
 import math
@@ -12,18 +13,17 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 Relation = Literal["ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED", "BRIDGES", "PART_OF"]
-RELATIONS: tuple[Relation, ...] = (
-    "ACTIVATES",
-    "RELATED_TO",
-    "MENTIONS",
-    "NAMES",
-    "CO_MENTIONED",
-)  # v0's; BRIDGES and PART_OF: Stage 6
+# Release v0's relations; `BRIDGES` and `PART_OF` arrive with Stage 6.
+RELATIONS: tuple[Relation, ...] = ("ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED")
 LINKS = {"MENTIONS": "mention", "NAMES": "name"}
 ROWS = 100_000  # ponytail: a fixed cap on a walk's rows; past it the walk stops where it is and says `truncated`
 
-# The newest epoch of a corpus: the basis of a read (10 §9).
-BASIS = "SELECT max(epoch) AS epoch FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s"
+# The newest epoch of a corpus, the basis of a read (10 §9), and its newest sealed batch, which the `ETag` names too.
+BASIS = """
+SELECT (SELECT max(epoch) FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s) AS epoch,
+       (SELECT max(batch_seq) FROM ingestion_api.batches_v1 WHERE corpus_id = %(corpus)s AND state = 'sealed')
+           AS batch_seq
+"""
 
 # Nodes of a corpus by type and id: what a graph answer and a node's details show of each. A chunk is a node once
 # sealed; a community is none before Stage 6.
@@ -88,8 +88,10 @@ WHERE w.type = 'entity' AND 'CO_MENTIONED' = ANY(%(relations)s::text[])
     AND e.corpus_id = %(corpus)s AND e.entity_hi = w.id
 """
 # `UNION` drops a row that an earlier one repeats, as a node reached twice expands twice into the same rows. `cut`
-# says that the node walked from has more neighbours than `fanout`: the window counts them before the limit, over
-# the rows that the sort reads anyway.
+# says that the node walked from has more edges than `fanout`: the window counts them before the limit, over the rows
+# that the sort reads anyway.
+# ponytail: a second hop expands every node of the first, also those that `walk` then cuts, and each expansion sorts
+# all of a node's edges; WP4.9 measures it, and a walk that spends the second hop on the room left arrives if it costs.
 WALK = f"""
 WITH RECURSIVE walk (type, id, depth, relation, weight, from_type, from_id, ahead, cut) AS (
     SELECT s.type, s.id, 0, NULL::text, NULL::float8, NULL::text, NULL::bigint, NULL::boolean, NULL::boolean
@@ -98,7 +100,7 @@ WITH RECURSIVE walk (type, id, depth, relation, weight, from_type, from_id, ahea
     SELECT n.type, n.id, w.depth + 1, n.relation, n.weight, w.type, w.id, n.ahead, n.around > %(fanout)s
     FROM walk w CROSS JOIN LATERAL (
         SELECT a.*, count(*) OVER () AS around FROM ({ARMS}) AS a (type, id, weight, relation, ahead)
-        ORDER BY a.weight DESC NULLS LAST, a.type, a.id
+        ORDER BY a.weight DESC NULLS LAST, a.type, a.id, a.relation
         LIMIT %(fanout)s
     ) n
     WHERE w.depth < %(hops)s
@@ -167,9 +169,8 @@ def walk(
             if key < edges.get(edge, (LAST, None))[0]:
                 edges[edge] = (key, row["weight"])
     ordered = sorted(edges, key=lambda edge: edges[edge][0])
-    truncated = len(rows) >= ROWS or any(row["cut"] for row in rows) or len(nodes) > max_nodes
-    truncated = truncated or len(ordered) > max_edges
-    return nodes[:max_nodes], [(edge, edges[edge][1]) for edge in ordered[:max_edges]], truncated
+    cut = any(row["cut"] for row in rows) or len(nodes) > max_nodes or len(ordered) > max_edges
+    return nodes[:max_nodes], [(edge, edges[edge][1]) for edge in ordered[:max_edges]], cut or len(rows) >= ROWS
 
 
 LAST = (math.inf,)  # after every order

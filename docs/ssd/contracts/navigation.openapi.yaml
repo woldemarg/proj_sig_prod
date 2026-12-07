@@ -457,11 +457,11 @@ components:
     IfNoneMatch:
       name: If-None-Match
       in: header
-      description: An `ETag` of an earlier response; the same basis answers `304`.
+      description: An `ETag` of an earlier response; the same basis and newest sealed batch answer `304`.
       schema: { type: string }
   headers:
     ETag:
-      description: Derived from the response's basis; absent when its epoch is null (PL-33).
+      description: Derived from the response's basis and the corpus's newest sealed batch; absent when its epoch is null (PL-33, PL-44).
       schema: { type: string }
     CacheControl:
       description: '`private`.'
