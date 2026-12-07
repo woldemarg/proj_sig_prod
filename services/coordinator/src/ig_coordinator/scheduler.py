@@ -22,7 +22,7 @@ from ig_common.worker import envelope
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
-from ig_coordinator.rules import CAMPAIGN, COALESCED, EPOCH, JOB_TYPES, Action, Event, Key, Raise, evaluate
+from ig_coordinator.rules import CAMPAIGN, EPOCH, Action, Event, Key, Raise, evaluate
 
 CONSUMER = "scheduler"
 Cursor = psycopg.Cursor[tuple[Any, ...]]
@@ -48,9 +48,18 @@ WHERE campaign_id = %(campaign)s::uuid
 RETURNING jobs_succeeded
 """  # a campaign with a job not succeeded has no epoch event yet: every one of its jobs succeeded
 KINDS = {"regrow": "growth", "reresolve": "resolution", "restructure": "structural"}  # what each campaign rebinds
-# The profile kinds of coalesced job types: `_apply` cannot raise a queued job's scope yet, so a corpus may not bind
-# them (IM-17).
-UNSUPPORTED_KINDS = frozenset(JOB_TYPES[job_type][0] for job_type in COALESCED)
+# The raise of a coalesced job (09 §6.1): the newer trigger's fields, under the key `enqueue_job` gives the trigger.
+RAISE = """
+UPDATE pipeline.jobs j
+SET scope = t.job->'scope', input = t.job->'input', sequence = (t.job->>'sequence')::bigint,
+    profile_id = t.job->>'profile_id', correlation_id = (t.job->>'correlation_id')::uuid,
+    causation_id = (t.job->>'causation_id')::uuid, traceparent = t.job->>'traceparent',
+    idempotency_key = concat_ws('|', t.job->>'job_type', t.job->>'corpus_id',
+                                (t.job->'scope'->>'kind') || ':' || (t.job->'scope'->>'id'), t.job->>'profile_id',
+                                (t.job->>'campaign_id')::uuid::text)
+FROM (SELECT %s::jsonb AS job) t
+WHERE j.job_id = %s::uuid AND j.status = 'queued'
+"""
 log = logging.getLogger("ig_coordinator.scheduler")
 
 
@@ -76,16 +85,18 @@ class Store:
 
     def key(self, ordering_key: str) -> Key:
         query = (
-            "SELECT max(sequence), (array_agg(job_id::text) FILTER (WHERE status = 'queued'))[1],"
+            "SELECT max(sequence),"
+            " (array_agg(job_id::text ORDER BY sequence DESC, enqueue_seq DESC) FILTER (WHERE status = 'queued'))[1],"
             " coalesce(bool_or(status = 'running'), false) FROM pipeline.jobs WHERE ordering_key = %s"
         )
         [(highest, queued, running)] = self.cur.execute(query, (ordering_key,)).fetchall()
         return Key(highest, queued, running)
 
 
-def _apply(cur: Cursor, action: Action) -> None:
-    if isinstance(action, Raise):  # no corpus binds the profile of a coalesced job type (UNSUPPORTED_KINDS)
-        raise NotImplementedError("raising a coalesced job's scope arrives with the first such profile (Stage 6)")
+def apply(cur: Cursor, action: Action) -> None:
+    """Enqueues the job, or raises the key's queued one; a raise that finds it claimed meanwhile enqueues."""
+    if isinstance(action, Raise) and cur.execute(RAISE, (Jsonb(action.job), action.job_id)).rowcount == 1:
+        return
     cur.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(action.job),))
 
 
@@ -113,7 +124,7 @@ def schedule(conn: psycopg.Connection[Any], corpus_id: str) -> int:
                 for action in evaluate(
                     Event(event_id, event_type, corpus_id, correlation_id, payload, traceparent), store
                 ):
-                    _apply(cur, action)
+                    apply(cur, action)
         if events:
             cur.execute(
                 "INSERT INTO pipeline.consumer_cursors (consumer, corpus_id, event_seq) VALUES (%s, %s, %s)"
@@ -134,7 +145,7 @@ def _campaign_pass(cur: Cursor, corpus_id: str, campaign: str, kind: str, to: st
         last = event_type == EPOCH  # what follows the campaign's epoch is normal work
         event = Event(event_id, event_type, corpus_id, correlation_id, payload, traceparent, None if last else campaign)
         for action in evaluate(event, store):
-            _apply(cur, action)
+            apply(cur, action)
         if last:
             [(succeeded,)] = cur.execute(CLOSE, {"position": seq, "campaign": campaign}).fetchall()
             payload = {"campaign_id": campaign, "kind": kind, "jobs_succeeded": succeeded, "jobs_dead": 0}

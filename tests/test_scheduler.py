@@ -13,7 +13,8 @@ from contracts import validator
 from ig_coordinator import scheduler
 from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, GROWN, Key
 from pgtest import connect, needs_database
-from pipelinetest import LOOP, bind, envelope, publish, running, sealed_event, until
+from pipelinetest import LOOP, bind, enqueue, envelope, publish, running, sealed_event, until
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
@@ -58,6 +59,29 @@ def grow(seq: int) -> tuple[str, str, str, int]:
 
 
 GROW_1 = grow(1)
+DETECT = "analytics.detect_communities"
+RUN_KEY = f"{DETECT}|c"
+
+
+def epoch(url: str, n: int, **fields: str) -> dict[str, Any]:
+    """Publishes epoch `n` of batch `n`, with the envelope `fields` given; the event."""
+    payload = {"epoch": n, "cause": "batch", "through_batch_seq": n, "growth_run": 1, "counts": {}}
+    event = envelope(EPOCH, f"epoch:{n}", payload | {"changed_concepts": 1, "changed_entities": 0}) | fields
+    publish(url, event)
+    return event
+
+
+def runs(url: str) -> list[tuple[str, str, int]]:
+    """The run key's jobs as (status, epoch, sequence), in enqueue order."""
+    with connect(url) as conn:
+        query = "SELECT status, scope->>'id', sequence FROM pipeline.jobs WHERE ordering_key = %s ORDER BY enqueue_seq"
+        return conn.execute(query, (RUN_KEY,)).fetchall()
+
+
+def claim_run(url: str) -> str:
+    with connect(url, "analytics") as worker:
+        [(claimed,)] = worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", ([DETECT],)).fetchall()
+    return str(claimed["job_id"])
 
 
 def test_a_pass_enqueues_what_the_rules_ask_for_moves_the_cursor_and_a_second_pass_adds_nothing(url: str) -> None:
@@ -186,6 +210,68 @@ def test_the_store_reads_the_newest_matching_event_outside_campaigns_and_the_sta
         with connect(url) as admin:  # the second event becomes a campaign's
             admin.execute("UPDATE pipeline.events SET campaign_id = gen_random_uuid() WHERE event_seq = %s", (second,))
         assert newest() == 1
+
+
+def test_a_newer_epoch_raises_the_queued_run_and_the_same_trigger_enqueued_again_returns_it(url: str) -> None:
+    profile = bind(url, analytics={})["analytics"]
+    epoch(url, 1, traceparent="00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+    schedule(url)
+    with connect(url) as admin:
+        [(job_id,)] = admin.execute("SELECT job_id::text FROM pipeline.jobs").fetchall()
+    epoch(url, 2)
+    third = epoch(url, 3)
+    schedule(url)  # epoch 2 raises the job, epoch 3 raises it again
+    assert jobs(url) == [(DETECT, "epoch:3", RUN_KEY, 3)]
+    with connect(url) as admin:
+        query = "SELECT job_id::text, input, causation_id::text, correlation_id::text, traceparent FROM pipeline.jobs"
+        raised = admin.execute(query).fetchone()
+    assert raised == (job_id, {"epoch": 3}, third["event_id"], third["correlation_id"], None)
+    again = {"job_type": DETECT, "corpus_id": "c", "scope": {"kind": "epoch", "id": "3"}, "profile_id": profile}
+    again |= {"ordering_key": RUN_KEY, "sequence": 3, "input": {"epoch": 3}}
+    with connect(url, "coordinator") as conn:  # the idempotency key is enqueue_job's own
+        assert enqueue(conn, again | {"correlation_id": job_id, "causation_id": job_id}) == [job_id]
+    epoch(url, 2)  # at or below the key's highest sequence: nothing changes
+    schedule(url)
+    assert runs(url) == [("queued", "3", 3)]
+
+
+def test_a_run_claimed_between_the_pass_s_read_and_its_raise_keeps_its_epoch_and_the_trigger_is_enqueued(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bind(url, analytics={})
+    epoch(url, 1)
+    schedule(url)
+    epoch(url, 2)
+    read = scheduler.Store.key
+
+    def claimed_after_the_read(store: scheduler.Store, ordering_key: str) -> Key:
+        key = read(store, ordering_key)
+        claim_run(url)
+        return key
+
+    monkeypatch.setattr(scheduler.Store, "key", claimed_after_the_read)
+    schedule(url)
+    assert runs(url) == [("running", "1", 1), ("queued", "2", 2)]
+
+
+def test_the_raise_moves_the_queued_run_of_highest_sequence_and_a_retried_dead_run_keeps_its_epoch(
+    url: str,
+) -> None:
+    bind(url, analytics={})
+    epoch(url, 1)
+    schedule(url)
+    dead = claim_run(url)
+    with connect(url, "analytics") as worker:
+        failure = {"retryable": False, "code": "internal_error", "message": "failed"}
+        worker.execute("SELECT pipeline.fail_job(%s, 'w', %s)", (dead, Jsonb(failure)))
+    epoch(url, 2)  # behind the dead run (claim rule 2)
+    schedule(url)
+    with connect(url, "coordinator") as conn:
+        conn.execute("SELECT pipeline.retry_job(%s)", (dead,))
+    for n in (3, 4):  # the retried run is queued below the newer one, whichever a scan meets first
+        epoch(url, n)
+        schedule(url)
+    assert runs(url) == [("queued", "1", 1), ("queued", "4", 4)]
 
 
 def test_a_corpus_another_replica_holds_is_skipped(url: str) -> None:
