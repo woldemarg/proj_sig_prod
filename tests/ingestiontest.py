@@ -181,9 +181,10 @@ class Gateway:
         self.during: Callable[[], None] | None = None  # called once, inside the first embeddings request
         self.down = 0  # requests of any kind refused first, as by a gateway that is not up
         self.heard: list[tuple[str | None, str | None]] = []  # each request's correlation id and traceparent
+        self.caller, self.input_type = "ingestion", "passage"  # whose requests, and for what
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert (request.headers["Authorization"], request.headers["X-Caller"]) == ("Bearer token", "ingestion")
+        assert (request.headers["Authorization"], request.headers["X-Caller"]) == ("Bearer token", self.caller)
         self.heard.append((request.headers.get("X-Correlation-Id"), request.headers.get("traceparent")))
         if self.down:
             self.down -= 1
@@ -193,7 +194,7 @@ class Gateway:
         assert request.url.path == "/v1/embeddings"
         body = json.loads(request.content)
         EMBEDDINGS_REQUEST.validate(body)
-        assert (body["model"], body["input_type"]) == (ROUTE, "passage")
+        assert (body["model"], body["input_type"]) == (ROUTE, self.input_type)
         if self.during:
             self.during, during = None, self.during
             during()

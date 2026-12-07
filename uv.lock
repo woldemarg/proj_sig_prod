@@ -558,12 +558,14 @@ version = "0.1.0"
 source = { editable = "services/navigation" }
 dependencies = [
     { name = "ig-common" },
+    { name = "numpy" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "ig-common", editable = "libs/ig_common" },
+    { name = "numpy", specifier = "==2.4.6" },
     { name = "uvicorn", specifier = ">=0.55.0" },
 ]
 

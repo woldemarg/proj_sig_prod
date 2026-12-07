@@ -13,16 +13,28 @@ from pgtest import needs_database, role_url
 
 def test_the_process_serves_on_loopback_by_default_and_needs_its_database(monkeypatch: pytest.MonkeyPatch) -> None:
     served: list[Any] = []
-    monkeypatch.setattr(navigation.uvicorn, "run", lambda app, **options: served.append(options))
+    monkeypatch.setattr(navigation.uvicorn, "run", lambda app, **options: served.append(options | {"app": app}))
     monkeypatch.setattr(navigation.logs, "configure", lambda service: None)
-    monkeypatch.setenv("IG_DATABASE_URL", "postgresql://unused")
+    needed = {"IG_DATABASE_URL": "postgresql://unused", "IG_LLM_GATEWAY_URL": "http://gateway", "IG_SERVICE_TOKEN": "t"}
+    for name, value in needed.items():
+        monkeypatch.setenv(name, value)
     navigation.main()
-    assert served == [{"host": "127.0.0.1", "port": 8084, "log_config": None}]
-    config = settings.load(navigation.Settings, {"IG_DATABASE_URL": "postgresql://unused"})
+    [options] = served
+    embedder, candidates = options.pop("app").state.search
+    assert options == {"host": "127.0.0.1", "port": 8084, "log_config": None}
+    assert (str(embedder.base_url), embedder.headers["X-Caller"], embedder.timeout.read) == (
+        "http://gateway",
+        "navigation",
+        2.0,
+    )
+    assert candidates == 200
+    config = settings.load(navigation.Settings, needed)
     bounds = config.navigation_max_nodes, config.navigation_max_edges, config.navigation_statement_timeout
     assert bounds == (200, 1000, 5.0)  # 07 §9
-    with pytest.raises(settings.SettingsError, match="IG_DATABASE_URL is missing"):
-        settings.load(navigation.Settings, {})
+    assert (config.navigation_search_candidates, config.navigation_search_deadline) == (200, 2.0)
+    for name in needed:
+        with pytest.raises(settings.SettingsError, match=f"{name} is missing"):
+            settings.load(navigation.Settings, {k: v for k, v in needed.items() if k != name})
 
 
 @needs_database

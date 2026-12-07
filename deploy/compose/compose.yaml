@@ -127,6 +127,8 @@ services:
     environment:
       IG_DATABASE_URL: postgresql://navigation:${IG_NAVIGATION_DB_PASSWORD:-navigation}@postgres:5432/insightgraph
       IG_NAVIGATION_HTTP_HOST: 0.0.0.0
+      IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # a search's question; without the gateway, search is lexical
+      IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
     ports:
       - "127.0.0.1:${IG_NAVIGATION_PORT:-8084}:8084"
     restart: unless-stopped

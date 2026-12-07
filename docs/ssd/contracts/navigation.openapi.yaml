@@ -304,7 +304,6 @@ paths:
     post:
       tags: [search]
       operationId: search
-      x-implemented-in: Stage 4
       description: >
         (`reader`) The chunks that answer the query (07 §7.3). `hybrid` fuses dense and lexical scores; `bridge` adds
         the chunks that share a bridging name with the two best; `lexical` uses the lexical score alone. When the
@@ -673,7 +672,9 @@ components:
         explain: { type: boolean, default: false }
     SearchScores:
       type: object
-      description: The parts of a result's score, with `explain`.
+      description: >
+        The parts of a result's score, with `explain` (07 §6.1): the cosine; the score of `lexical_search_v1`, null
+        outside its list; what the bridge adds, null for a chunk it does not rank.
       required: [dense, lexical, bonus]
       properties:
         dense: { type: [number, 'null'] }
@@ -692,7 +693,7 @@ components:
           description: For a bridge, the entities it came through.
           items:
             $ref: '#/components/schemas/NodeRef'
-        snippet: { type: string }
+        snippet: { type: string, description: The first 200 characters of the chunk's text. }
         scores:
           $ref: '#/components/schemas/SearchScores'
     SearchResponse:

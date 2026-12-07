@@ -1,30 +1,37 @@
 """The navigation API (07 §6.1), on the read contracts of 10 §8 only, connected as role `navigation`.
 
-Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk and the
-corpus's status; search arrives with WP4.6, the rest with Stages 6 to 9. Each graph read names its `basis`, the
+Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk, the corpus's
+status and search (`ig_navigation.search`); the rest arrives with Stages 6 to 9. Each graph read names its `basis`, the
 corpus's newest epoch, and carries `Cache-Control: private` and an `ETag` of that epoch and the newest sealed batch; a
 request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch
 and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction at repeatable
 read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
-`dependency_unavailable`.
+`dependency_unavailable`. A search embeds its question through the LLM gateway as caller `navigation`, within the
+gateway client's timeout, its deadline, and holds no database connection meanwhile; where it cannot, it answers
+lexically (07 §8).
 
 `/ready` needs the database and the contract check of 07 §8 and §9: every view this release reads has the columns it
 expects, and every function it calls exists. A gap keeps the process not ready, so that it fails the start-up check
 rather than a request, and is logged with the names it lacks when it changes (PL-34).
 """
 
+import contextlib
 import logging
+import math
 import uuid
 from collections.abc import Iterator
+from functools import partial
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request, Response
-from ig_common import http
+from ig_common import gateway, http
 from ig_common.http import Connection, CorpusId
+from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from ig_navigation import expand
+from ig_navigation import expand, search
 from ig_navigation.expand import Relation
 
 log = logging.getLogger("ig_navigation")
@@ -155,6 +162,35 @@ class CorpusStatus(BaseModel):
     profile_mismatch: str | None
 
 
+class SearchRequest(BaseModel):
+    query: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    mode: search.Mode
+    k: Annotated[int, Field(ge=1, le=100)] = 10
+    explain: bool = False
+
+
+class SearchScores(BaseModel):
+    dense: float | None
+    lexical: float | None
+    bonus: float | None
+
+
+class SearchResult(BaseModel):
+    chunk_id: int
+    score: float
+    rank: Annotated[int, Field(ge=1)]
+    role: Literal["seed", "bridge", "base"]
+    via: list[NodeRef] | None = None
+    snippet: str
+    scores: SearchScores | None = None
+
+
+class SearchResponse(BaseModel):
+    results: list[SearchResult]
+    mode_used: search.Mode
+    basis: Basis
+
+
 class NotModified(Exception):
     def __init__(self, headers: dict[str, str]) -> None:
         self.headers = headers
@@ -239,6 +275,30 @@ def graph(
     return [node(rows[ref]) for ref in refs], found, truncated
 
 
+def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text: str) -> list[float] | None:
+    """The question's vector under the corpus's embedding profile `config`; None where dense search is refused for
+    the profile (unbound, centring, not the gateway's route) or the gateway does not answer with one within its
+    deadline (07 §8). ponytail: a search asks the gateway twice, the route and the vector, the deadline bounding the
+    connect and each read and write of each; keep the route check per profile if its latency matters."""
+    try:
+        profile = gateway.Embedding.model_validate(config)
+    except ValidationError:
+        return None
+    if embedder is None or profile.centring != "none":
+        return None
+    call = partial(gateway.request, embedder)
+    try:
+        gateway.check_route(call, profile)
+        [vector] = gateway.vectors(call, profile, [text], "query")
+        if not all(math.isfinite(value) for value in vector):
+            raise ValueError("the vector is not finite")
+    except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
+        reason = failure.code if isinstance(failure, JobFailed) else type(failure).__name__
+        log.warning("the question is not embedded: the search is lexical", extra={"code": reason})
+        return None
+    return vector
+
+
 def _snapshot(conn: Connection) -> Iterator[http.Conn]:
     """The request's connection in one read-only transaction at repeatable read: its statements see one snapshot,
     so a basis and the data read after it agree, and a node walked is a node shown."""
@@ -249,6 +309,7 @@ def _snapshot(conn: Connection) -> Iterator[http.Conn]:
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
 Snapshot = Annotated[http.Conn, Depends(_snapshot)]
+snapshot = contextlib.contextmanager(_snapshot)
 Reader = Annotated[str, Depends(http.role("reader"))]
 NodePath = Annotated[str, Path(pattern=NODE_REF)]
 READ = http.errors(400, 401, 403, 404) | {304: {"description": "Unchanged since the `ETag` the request named."}}
@@ -373,9 +434,58 @@ def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus
     )
 
 
-def create(url: str, max_nodes: int, max_edges: int, statement_timeout: float) -> FastAPI:
+@router.post(
+    "/search",
+    tags=["search"],
+    response_model=SearchResponse,
+    response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request
+    responses=http.errors(400, 401, 403, 404),
+)
+def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
+    pool = request.app.state.pool
+
+    def bound(conn: http.Conn, kind: str) -> dict[str, Any]:
+        return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
+
+    with pool.connection() as conn:  # released while the gateway embeds the question
+        corpus = http.corpus(conn, corpus_id)
+        embedding = bound(conn, "embedding")
+    embedder, candidates = request.app.state.search
+    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query)
+    mode = body.mode if query else "lexical"
+    # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
+    # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
+    with pool.connection() as connection, snapshot(connection) as conn:
+        longest = bound(conn, "resolution").get("config", {}).get("max_form_words")
+        [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+        profile = embedding.get("profile_id")
+        hits = search.find(conn, corpus, body.query, mode, query, profile, longest, candidates, body.k)
+        named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
+        snippets = {row["chunk_id"]: row["snippet"] for row in conn.execute(search.SNIPPETS, named)}
+    results = []
+    for rank, hit in enumerate(hits, 1):
+        result = SearchResult(
+            chunk_id=hit.chunk_id, score=hit.score, rank=rank, role=hit.role, snippet=snippets[hit.chunk_id]
+        )
+        if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
+            result.via = [f"entity:{entity}" for entity in hit.via]
+        if body.explain:
+            result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
+        results.append(result)
+    return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=None))
+
+
+def create(
+    url: str,
+    max_nodes: int,
+    max_edges: int,
+    statement_timeout: float,
+    embedder: httpx.Client | None = None,
+    candidates: int = 200,
+) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation`: at most `max_nodes` nodes and
-    `max_edges` edges an answer, each statement at most `statement_timeout` seconds."""
+    `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its question with
+    `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list."""
     milliseconds = max(1, round(statement_timeout * 1000))
     options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
@@ -391,6 +501,7 @@ def create(url: str, max_nodes: int, max_edges: int, statement_timeout: float) -
 
     app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=lambda: "", pool=pool)
     app.state.bounds = (max_nodes, max_edges)
+    app.state.search = (embedder, candidates)
 
     @app.exception_handler(NotModified)
     async def unchanged(request: Request, error: NotModified) -> Response:

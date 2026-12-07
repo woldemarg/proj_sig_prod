@@ -161,6 +161,13 @@ specificity. `size` is a concept's member count and an entity's mention degree. 
 sealed. A community is `not_found`, as is an id past the largest one, until Stage 6 (PL-44). `redirect` names a
 merged node's successor; release v0 records no successor of a split, so a split node's `redirect` is empty (PL-44).
 
+Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; `via` names a
+bridge's entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's
+score: `dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge
+adds, 1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score
+is `dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score, plus `bonus`; a
+`lexical` score is `lexical` (PL-45).
+
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
 details with the status. An unknown reference is `404 not_found`.
@@ -189,7 +196,7 @@ Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model
 |---|---|---|
 | consumes job | `navigation.build_layout` | scope: run; input `{run_id, based_on_epoch}`; result `{run_id, levels, nodes, layout_profile}` |
 | emits | `navigation.layout.built.v1` | the result, appended in the transaction that sets the layout `ready` and switches `served` |
-| calls | `llm-gateway` `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
+| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | calls | `description-api` | [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) |
 | reads | every `*_api` contract of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) | |
 
@@ -239,13 +246,15 @@ Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and com
 2. Candidates: the union of `ingestion_api.dense_search_v1` top `n` and `ingestion_api.lexical_search_v1` top `n`.
    [Proposed] Every candidate gets its exact cosine by a keyed vector read, so a chunk of the lexical list alone has
    a dense score too (PL-31).
-3. Score: dense cosine plus 0.1 times the min-max-normalised lexical score, over the candidates. Equal lexical scores
-   scale to 0, as in the prototype's min-max.
+3. Score: dense cosine plus 0.3 times the min-max-normalised lexical score, over the candidates (the prototype's
+   `bm25_fusion` at its validated weight). [Proposed] The minimum is 0: the lexical score is divided by the question's
+   best one, a candidate outside the lexical list takes 0, and a question that matches no chunk has no lexical part
+   (PL-45).
 4. Return the top `k`.
 
 `mode = bridge` [Existing: lac `v4_entity_bridges/query.py`; `docs/v4-entity-bridges/query.md`]:
 
-1. Steps 1–3 of the hybrid mode give the base ranking.
+1. Steps 1–3 of the hybrid mode, with the lexical weight 0.1, give the base ranking.
 2. **Seeds**: the base ranking's top 2. They stay first, in base order.
 3. **Asked names**: the forms that occur in the question as word sequences of up to `max_form_words` words (from
    the corpus's `resolution` profile; 6 in the parity profile), looked up in `entity_api.forms_v1` (the prototype's
@@ -253,23 +262,28 @@ Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and com
    ([03 §5](03-entity-ssd.md#5-data-model-and-persistence)). [Proposed] `navigation` and `entity` import that
    function from the shared library, so neither holds a copy (PL-29).
 4. **Bridges**: chunks that share with a seed a name-layer entity (`link_type = name`, `name_status = bridging`) that
-   is not among the asked names (the prototype's `EntityGraph.bridges`).
+   is not among the asked names (the prototype's `EntityGraph.bridges`). [Proposed] Current chunks only: a chunk that
+   a seal retired keeps its links until its batch is resolved (PL-45).
 5. **Rank**: a bridged chunk's score is its base score plus 0.2 times its highest cosine to the *residual query* of a
    seed, the unit vector of the query with its component along that seed removed (`residual_queries`,
    `pinned_ranking`). Chunks that are neither seeds nor bridges keep their base score.
    [Proposed] Steps 4 and 5 are one SQL statement on the vector extension's inner product: it finds the bridged
-   chunks and returns their inner products with the query and with the residual queries of the seeds. The import
+   chunks and returns their cosines to the query and their inner products with the residual queries of the seeds,
+   a zero one among them for a residual query of zero length. The import
    asserts that stored vectors have unit length, so the inner product is the cosine. A negative bonus is not clamped
    (PL-31).
 6. Return the top `k`, each with its role and, for a bridge, the entities it came through.
 
-The constants (fusion weight 0.1, two seeds, bonus weight 0.2) are the validated configuration and are parameters of
-the service's configuration, not of a profile.
+The constants (lexical weights 0.3 for `hybrid` and 0.1 for the bridge's base, two seeds, bonus weight 0.2) are the
+validated configuration. [Proposed] They are constants of the service's code, not settings: changing one changes the
+configuration that the gate validated (PL-45).
 
 [Proposed] Ties in both modes break by `chunk_id`; the evaluation corpus of section 10 is imported in the reference's
 passage order, so that this is the prototype's tie order. The prototype's guards are ported with its functions and
-tested: equal lexical scores scale to 0, a residual query of zero length stays zero, and a corpus with fewer chunks
-than seeds has fewer seeds (PL-31).
+tested: a residual query of zero length stays zero, and a corpus with fewer chunks than seeds has fewer seeds (PL-31).
+The min-max guard becomes: a question that matches no chunk has no lexical part. With 0 as the minimum, equal lexical
+scores scale to 1, where the prototype's min-max over every passage gives 0 only if every passage scores the same
+(PL-45).
 
 **One deviation from the validated setup.** The evaluation scored every passage of the corpus for the base ranking; a
 service takes the top `n` candidates of each index. A bridged chunk outside both candidate lists has no base score:
@@ -282,7 +296,10 @@ argument, in the Stage 4 lexical spike on the development split of the evaluatio
 - whether the min-max needs the true minimum of the lexical scores or may take 0;
 - the candidate count `n`.
 
-The result is an approximation and must be shown not to lose the gain (section 10, criterion 2).
+The result is an approximation and must be shown not to lose the gain (section 10, criterion 2). [Proposed] The spike
+settled them for the BM25 score (PL-42, PL-45): a chunk outside the lexical list takes 0, a hybrid candidate and a
+bridged chunk alike, so no lexical score is read by key; the minimum is 0, which is exact on every development
+question; `n` is 200 (`IG_NAVIGATION_SEARCH_CANDIDATES`) until the gate's development runs fix it (WP4.9).
 
 `mode = lexical`: lexical candidates only. It is also the fallback when the gateway cannot embed the query, and when
 dense and bridge search are refused for the corpus's embedding profile (section 8); the response then has
@@ -339,7 +356,13 @@ Path finding between two nodes is not offered in the first version (section 12, 
 
 A start-up check compares the corpus's `embedding` profile with what the gateway's `embedding` route reports
 (`GET /v1/routes`); on a mismatch the dense and bridge modes are disabled and the status endpoint reports
-`profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] The same holds
+`profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] In place of the
+start-up check, the comparison runs with each `hybrid` or `bridge` search, before its question is embedded, since
+corpora are bound after start-up. A search is answered by `lexical` when the route does not match, when the gateway
+fails or answers outside its contract (a vector that is not finite among it), or when it does not answer within
+`IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests. The
+search holds no database connection while it waits. The status endpoint reports what the database shows, an unbound
+or centring profile, and not the route (PL-45). [Proposed] The same holds
 for a profile that centres vectors (`centring` other than `none`,
 [02 §3.2](02-ingestion-ssd.md#32-embedding-profile)): a query vector cannot be centred as the stored vectors were.
 The status endpoint then reports `profile_mismatch`, and a `hybrid` or `bridge` request is answered by `lexical`
@@ -356,13 +379,14 @@ Sequence: the last steps of
 |---|---|---|---|
 | Runtime | CPU container, stateless | CPU container | static files served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
-| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_FUSION_WEIGHT`, `IG_NAVIGATION_BRIDGE_SEEDS`, `IG_NAVIGATION_BRIDGE_WEIGHT`, `IG_NAVIGATION_STATEMENT_TIMEOUT` | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT` | the API base path |
+| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL` | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT` | the API base path |
 | Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] Before Stage 9 the `navigation` role owns no table, so `navigation-api` uses it and no separate read-only role is made (PL-34) | database credential (role `navigation`, the writer of its schema) | none |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 
 [Proposed] Release v0's defaults: `IG_NAVIGATION_MAX_NODES` 200, `IG_NAVIGATION_MAX_EDGES` 1,000,
-`IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44).
+`IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44), `IG_NAVIGATION_SEARCH_CANDIDATES` 200,
+`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45).
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.
