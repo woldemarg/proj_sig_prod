@@ -349,6 +349,12 @@ change is empty. `graph.build_structural` applies the changes as usual, and one 
 them. The replay is one transaction under one lease and is not resumable; per-batch jobs with kept staging arrive when
 a corpus is too large for that, with `reextract` (Stage 5).
 
+The replay reads every resolved batch's chunks, the retired ones included, with their texts and stored mentions, so a
+retention of retired chunks ([02 §12](02-ingestion-ssd.md#12-open-questions-and-decisions), I-6) must keep them while
+the corpus can be re-resolved. A replay that meets a key the registry lacks, a `mention` link in its net change, or a
+registered form it never met has read other mentions than its batches were resolved from: the job fails with
+`conflict`, is not retried, and changes nothing.
+
 Entity identity is the canonical key, not the profile. Every resolution profile of Stages 3 and 4 keys entities as
 `exact` does, so an entity's key is unchanged and it keeps its id. A `reresolve` to a profile that keys otherwise is
 refused until Stage 5, which brings these effects:
@@ -367,7 +373,7 @@ change is a `rebuild_corpus`.
 | Stage | Key | Repeat behaviour |
 |---|---|---|
 | extract | (`text_hash`, `extractor_profile`) | extracts only missing texts |
-| resolve | `applied` row for the job's `idempotency_key` (it carries the profile and the campaign, so a campaign's replay is new work; a `reresolve` row has no batch) | sees the marker; completes with the stored `through_change_seq` |
+| resolve | `applied` row for the job's `idempotency_key` (it carries the profile and the campaign, so a campaign's replay is new work; a `reresolve` row has no batch) | sees the marker; completes with the stored `through_change_seq`, and the counts that its batch's feed rows give (a `reresolve`'s rows have no batch, so its repeat reports none; no operation repeats a job that completed, which it did in the transaction of its writes) |
 | consolidate | `applied` row for the job's `idempotency_key` | as resolve |
 
 A resolver that crashes mid-batch rolls back the whole batch: no partial link changes become visible. A `reresolve`

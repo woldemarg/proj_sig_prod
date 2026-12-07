@@ -325,7 +325,7 @@ order `entity` emitted their changes. Three causes other than `batch` use the sa
 |---|---|---|
 | `consolidation` | `entity.batch.resolved.v1` from `entity.consolidate` (Stage 5) | the link changes are `merge` changes; `applied_batch_seq` does not move |
 | `threshold_sweep` | a `restructure` campaign ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | no link changes; the job runs on the stage's normal ordering key with the key's highest sequence as its sequence and its `through_change_seq`, and runs steps 3 to 6 under the new `structural` profile, the campaign's, which is not checked against the layer's: step 4 re-evaluates every entity of the corpus and step 5 derives every co-mention edge again (the same result as re-evaluating only the entities whose degree lies between an old and a new cap, linear in the corpus); step 6 files the status changes at the layer's `applied_batch_seq` and records the new profile and caps in `structural_state`; `applied_batch_seq` and `current_chunks` do not move; the event's subject is the corpus (PL-40) |
-| `reresolve` | `entity.batch.resolved.v1` of cause `reresolve` (PL-21) | the link changes are the replay's net change; scope corpus; `applied_batch_seq` does not move |
+| `reresolve` | `entity.batch.resolved.v1` of cause `reresolve` (PL-21) | the link changes are the replay's net change; scope corpus; `applied_batch_seq` and `current_chunks` do not move, and the pending changes are filed at `applied_batch_seq`, as a sweep's are |
 
 Each ends with an epoch of the same cause (section 7.5).
 
