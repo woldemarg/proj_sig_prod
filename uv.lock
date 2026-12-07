@@ -10,6 +10,7 @@ members = [
     "ig-graph",
     "ig-ingestion",
     "ig-llm-gateway",
+    "ig-navigation",
 ]
 
 [manifest.dependency-groups]
@@ -442,6 +443,7 @@ version = "0.1.0"
 source = { editable = "libs/ig_common" }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
 ]
@@ -449,6 +451,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.1" },
+    { name = "httpx", specifier = ">=0.29.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "psycopg-pool", specifier = ">=3.3.3" },
 ]
@@ -545,6 +548,21 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "ig-common", editable = "libs/ig_common" },
+    { name = "uvicorn", specifier = ">=0.55.0" },
+]
+
+[[package]]
+name = "ig-navigation"
+version = "0.1.0"
+source = { editable = "services/navigation" }
+dependencies = [
+    { name = "ig-common" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
     { name = "ig-common", editable = "libs/ig_common" },
     { name = "uvicorn", specifier = ">=0.55.0" },
 ]

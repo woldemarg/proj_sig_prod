@@ -1,23 +1,18 @@
-"""The ingestion worker's client of the LLM gateway (08 §6, §7): requests as caller `ingestion`, the route check of
-ING-9, the passages' vectors, and the worker's `/ready`."""
+"""A client of the LLM gateway (08 §6, §7), shared by its callers: requests as a caller with its service token, the
+route check of an embedding profile (ING-9; 07 §8, 08 §8), and the vectors of passages or a query."""
 
-import functools
 import time
 from collections.abc import Callable
 from typing import Any
 
 import httpx
-import psycopg
+from pydantic import BaseModel
+
 from ig_common.worker import JobFailed
-from pydantic import BaseModel, ValidationError
 
 PAUSE, MAX_PAUSE = 0.5, 30.0  # seconds before a gateway request is sent again inside a job, doubling
 
 Call = Callable[..., dict[str, Any]]  # the gateway's answer to (method, path, body)
-BOUND = """
-SELECT DISTINCT p.config FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
-WHERE b.kind = 'embedding'
-"""
 
 
 class Embedding(BaseModel):
@@ -34,14 +29,18 @@ class Embedding(BaseModel):
 
     @property
     def embeddable(self) -> bool:
-        """Whether this worker embeds under it: not the journal import's running mean, and in full precision."""
+        """Whether vectors are embedded under it: not the journal import's running mean, and in full precision."""
         return (self.centring, self.storage) == ("none", "full")
 
 
-def client(url: str, token: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """A client of the LLM gateway at `url`, as caller `ingestion` with its service token (08 §6)."""
-    headers = {"Authorization": f"Bearer {token}", "X-Caller": "ingestion"}
-    return httpx.Client(base_url=url, headers=headers, timeout=httpx.Timeout(90, connect=5), transport=transport)
+def client(
+    url: str, token: str, caller: str, transport: httpx.BaseTransport | None = None, timeout: float = 90.0
+) -> httpx.Client:
+    """A client of the LLM gateway at `url`, as `caller` with its service token (08 §6). A request not answered within
+    `timeout` seconds fails retryably, and the connection closes (08 §7): a search's deadline is its timeout."""
+    headers = {"Authorization": f"Bearer {token}", "X-Caller": caller}
+    limit = httpx.Timeout(timeout, connect=min(5.0, timeout))
+    return httpx.Client(base_url=url, headers=headers, timeout=limit, transport=transport)
 
 
 def check_route(call: Call, profile: Embedding) -> dict[str, Any]:
@@ -63,9 +62,9 @@ def check_route(call: Call, profile: Embedding) -> dict[str, Any]:
     raise JobFailed("profile_mismatch", f"route {profile.route} does not report the embedding profile", False)
 
 
-def vectors(call: Call, profile: Embedding, texts: list[str]) -> list[list[float]]:
-    """The passages' vectors."""
-    answer = call("POST", "/v1/embeddings", {"model": profile.route, "input": texts, "input_type": "passage"})
+def vectors(call: Call, profile: Embedding, texts: list[str], input_type: str = "passage") -> list[list[float]]:
+    """The vectors of `texts`, passages or (`input_type = query`) queries."""
+    answer = call("POST", "/v1/embeddings", {"model": profile.route, "input": texts, "input_type": input_type})
     found = [item["embedding"] for item in sorted(answer["data"], key=lambda item: item["index"])]
     if len(found) != len(texts) or any(len(vector) != profile.dimensions for vector in found):
         raise JobFailed("profile_mismatch", "the gateway's vectors do not have the profile's dimension", False)
@@ -111,31 +110,3 @@ def _attempt(
     except (ValueError, KeyError, TypeError):
         code, retryable = "upstream_error", response.status_code >= 500
     raise JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
-
-
-def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
-    """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
-    profile bound to a corpus that this worker embeds under, and from then on. While none is bound, true whenever the
-    gateway answers. Each job checks its own profile again."""
-    passed = False
-
-    def ready() -> bool:
-        nonlocal passed
-        if passed:
-            return True
-        call = functools.partial(request, client)  # one request each
-        with psycopg.connect(url) as conn:
-            configs = [config for (config,) in conn.execute(BOUND)]
-        try:
-            profiles = [profile for profile in map(Embedding.model_validate, configs) if profile.embeddable]
-            if not profiles:
-                call("GET", "/v1/routes")
-                return True
-            for profile in profiles:
-                check_route(call, profile)
-        except (JobFailed, ValidationError):
-            return False
-        passed = True
-        return True
-
-    return ready

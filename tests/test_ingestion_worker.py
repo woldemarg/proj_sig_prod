@@ -17,7 +17,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from ig_ingestion import api, splitter, worker
-from ig_ingestion.gateway import routes_ready
+from ig_ingestion.worker import routes_ready
 from ingestiontest import (
     CURATOR,
     DOCUMENTS,

@@ -19,12 +19,13 @@ from typing import Any, Literal
 
 import httpx
 import psycopg
+from ig_common import gateway
 from ig_common.worker import JobFailed, Task, envelope
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
 
-from ig_ingestion import blobstore, gateway, splitter
+from ig_ingestion import blobstore, splitter
 
 JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
@@ -264,3 +265,37 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
             cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
         swept += 1
     return swept
+
+
+BOUND = """
+SELECT DISTINCT p.config FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
+WHERE b.kind = 'embedding'
+"""
+
+
+def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
+    """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
+    profile bound to a corpus that this worker embeds under, and from then on. While none is bound, true whenever the
+    gateway answers. Each job checks its own profile again."""
+    passed = False
+
+    def ready() -> bool:
+        nonlocal passed
+        if passed:
+            return True
+        call = functools.partial(gateway.request, client)  # one request each
+        with psycopg.connect(url) as conn:
+            configs = [config for (config,) in conn.execute(BOUND)]
+        try:
+            profiles = [profile for profile in map(gateway.Embedding.model_validate, configs) if profile.embeddable]
+            if not profiles:
+                call("GET", "/v1/routes")
+                return True
+            for profile in profiles:
+                gateway.check_route(call, profile)
+        except (JobFailed, ValidationError):
+            return False
+        passed = True
+        return True
+
+    return ready

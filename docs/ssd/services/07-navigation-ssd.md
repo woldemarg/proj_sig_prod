@@ -7,6 +7,7 @@
 | **Deployables** | `navigation-api` (stateless), `navigation-layout` (worker), and the Mind Map web application (static files) |
 | **Schema** | `navigation` (layouts only) |
 | **Decision record** | [ADR 0010](../adr/0010-graph-navigation-and-visualisation.md) |
+| **Contract** | [`navigation.openapi.yaml`](../contracts/navigation.openapi.yaml) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
 

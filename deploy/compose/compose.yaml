@@ -41,7 +41,8 @@ services:
     image: pgvector/pgvector:0.8.7-pg17-bookworm
     command: ["psql", "-v", "ON_ERROR_STOP=1", "-v", "coordinator=${IG_COORDINATOR_DB_PASSWORD:-coordinator}",
               "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-v", "graph=${IG_GRAPH_DB_PASSWORD:-graph}",
-              "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}", "-f", "/credentials.sql"]
+              "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}",
+              "-v", "navigation=${IG_NAVIGATION_DB_PASSWORD:-navigation}", "-f", "/credentials.sql"]
     environment:
       PGHOST: postgres
       PGUSER: postgres
@@ -119,6 +120,22 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
+  navigation:  # the read API over the read contracts (07 §9)
+    <<: *hardened
+    build: { context: ../.., args: { PACKAGE: ig-navigation } }
+    command: ["python", "-m", "ig_navigation"]
+    environment:
+      IG_DATABASE_URL: postgresql://navigation:${IG_NAVIGATION_DB_PASSWORD:-navigation}@postgres:5432/insightgraph
+      IG_NAVIGATION_HTTP_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:${IG_NAVIGATION_PORT:-8084}:8084"
+    restart: unless-stopped
+    healthcheck:  # ready once the read contracts hold what the release reads (07 §8)
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8084/ready')"]
+    depends_on:
+      credentials: { condition: service_completed_successfully }
+
   embedding-stub:  # deterministic unit vectors for dev and ci (11 §3); a model server takes its place elsewhere
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-llm-gateway } }
@@ -139,6 +156,7 @@ services:
       IG_GATEWAY_HTTP_HOST: 0.0.0.0
       IG_EMBEDDING_STUB_KEY: stub
       IG_GATEWAY_TOKEN_INGESTION: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
+      IG_GATEWAY_TOKEN_NAVIGATION: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
     volumes:
       - ./gateway.json:/config/gateway.json:ro
     networks: [default, models]
