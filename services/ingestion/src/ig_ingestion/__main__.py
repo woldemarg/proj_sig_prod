@@ -26,16 +26,16 @@ log = logging.getLogger("ig_ingestion")
 
 
 class Settings(settings.Settings):
-    database_url: str
+    database_url: settings.Secret
     blob_store_url: str
     llm_gateway_url: str
-    service_token: str
+    service_token: settings.Secret
     ingestion_max_upload_bytes: PositiveInt = 16 * 2**20
     ingestion_allowed_media_types: Annotated[str, Field(pattern=r"[^\s,]")] = "text/plain,text/markdown"
     ingestion_seal_max_chunks: PositiveInt = 400  # 02 §7.3: the size of the prototype's batches
     ingestion_embed_request_texts: PositiveInt = 32  # half the parity route's max_batch
     ingestion_embed_deadline_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 120.0
-    ingestion_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0 and publishes the port on loopback
+    ingestion_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     ingestion_http_port: settings.Port = 8081
 
 

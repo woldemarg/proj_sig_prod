@@ -42,8 +42,8 @@ FROM graph.growth_runs r WHERE r.state = 'active'
 
 
 class Settings(settings.Settings):
-    database_url: str
-    graph_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
+    database_url: settings.Secret
+    graph_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published
     graph_http_port: settings.Port = 8082
     graph_poll_seconds: settings.Seconds = 1.0
 

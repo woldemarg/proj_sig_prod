@@ -2,7 +2,7 @@
 
     docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
 
-It runs through the coordinator and ingestion APIs, the ingestion worker, the LLM gateway and the embedding stub:
+It runs through the proxy, the coordinator and ingestion APIs, the ingestion worker, the LLM gateway and the stub:
 - two uploads become `ready` and a seal makes a batch;
 - a new version of one becomes `ready` and the next seal adds its chunks and retires the old ones;
 - a consumer connected as role `graph` reads both batches through `ingestion_api.batch_chunks_v1` and the vectors of
@@ -21,9 +21,9 @@ import httpx
 import psycopg
 from ig_ingestion.journal import PROFILES
 
-COORDINATOR, INGESTION = "http://coordinator:8080", "http://127.0.0.1:8081"
+API = os.environ.get("IG_API_URL", "http://proxy:8080")  # the proxy, as the project's containers reach it
 GRAPH = f"postgresql://graph:{os.environ.get('IG_GRAPH_DB_PASSWORD', 'graph')}@postgres:5432/insightgraph"
-HEADERS = {"X-User-Id": "e2e", "X-User-Roles": "admin"}
+HEADERS = {"Authorization": f"Bearer {os.environ.get('IG_API_TOKEN', 'dev-admin')}"}  # the proxy's admin token
 PARITY = {profile["kind"]: profile["config"] for profile in json.loads(PROFILES.read_text(encoding="utf-8"))}
 CHUNKING = PARITY["chunking"] | {"chunk_size": 200, "chunk_overlap": 20}  # smaller: more chunks a document
 EMBEDDING = PARITY["embedding"] | {"centring": "none"}  # the parity route, vectors kept as the model gives them
@@ -55,13 +55,11 @@ def ready(documents: str, document_id: str, versions: int) -> list[int]:
 def main() -> None:
     corpus = f"e2e-{uuid.uuid4().hex[:8]}"
     profiles = {
-        kind: call("POST", f"{COORDINATOR}/v1/profiles", json={"kind": kind, "name": corpus, "config": config})[
-            "profile_id"
-        ]
+        kind: call("POST", f"{API}/v1/profiles", json={"kind": kind, "name": corpus, "config": config})["profile_id"]
         for kind, config in (("chunking", CHUNKING), ("embedding", EMBEDDING))
     }
-    call("PUT", f"{COORDINATOR}/v1/corpora/{corpus}", json={"title": corpus, "profiles": profiles})
-    documents, seal = f"{INGESTION}/v1/corpora/{corpus}/documents", f"{INGESTION}/v1/corpora/{corpus}/batches:seal"
+    call("PUT", f"{API}/v1/corpora/{corpus}", json={"title": corpus, "profiles": profiles})
+    documents, seal = f"{API}/v1/corpora/{corpus}/documents", f"{API}/v1/corpora/{corpus}/batches:seal"
 
     def upload(external_id: str, text: str) -> str:
         files = {"file": ("upload.txt", text.encode(), "text/plain")}

@@ -304,8 +304,9 @@ them is `registered` or `processing`. It calls `batches:seal` until it answers `
 `seal.max_chunks` is sealed in several batches, and reports those documents by state and the batches it sealed.
 An error of the API ends it. It holds no state: run again on an unchanged source, it registers nothing new (ING-1)
 and finishes what a stopped run left. The exception is a duplicate whose original failed: the next run registers
-it as a version of its own (IM-27). Until the edge proxy arrives (Stage 4) it sends the identity headers itself,
-with role `operator`. Other sources get their own loader on the same API.
+it as a version of its own (IM-27). It calls the API through the edge proxy with the proxy's token of a role that
+registers and seals, read from `IG_API_TOKEN`, and sends no identity header (PL-47). Other sources get their own loader
+on the same API.
 
 ---
 

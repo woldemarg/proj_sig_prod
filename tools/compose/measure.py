@@ -27,8 +27,8 @@ from ig_ingestion import worker
 from ig_ingestion.journal import PROFILES
 from psycopg.types.json import Jsonb
 
-COORDINATOR, INGESTION = "http://coordinator:8080", "http://127.0.0.1:8081"
-HEADERS = {"X-User-Id": "measure", "X-User-Roles": "admin"}
+API = os.environ.get("IG_API_URL", "http://proxy:8080")  # the proxy, as the project's containers reach it
+HEADERS = {"Authorization": f"Bearer {os.environ.get('IG_API_TOKEN', 'dev-admin')}"}  # the proxy's admin token
 DATABASE = os.environ["IG_DATABASE_URL"]  # role ingestion
 PARITY = {profile["kind"]: profile["config"] for profile in json.loads(PROFILES.read_text(encoding="utf-8"))}
 EMBEDDING = PARITY["embedding"] | {"centring": "none"}  # the parity route, vectors kept as the model gives them
@@ -44,12 +44,10 @@ def call(method: str, url: str, **kwargs: Any) -> Any:
 def corpus(name: str) -> dict[str, str]:
     """A corpus bound to the parity chunking and a full-precision embedding profile; the profiles' ids by kind."""
     profiles = {
-        kind: call("POST", f"{COORDINATOR}/v1/profiles", json={"kind": kind, "name": name, "config": config})[
-            "profile_id"
-        ]
+        kind: call("POST", f"{API}/v1/profiles", json={"kind": kind, "name": name, "config": config})["profile_id"]
         for kind, config in (("chunking", PARITY["chunking"]), ("embedding", EMBEDDING))
     }
-    call("PUT", f"{COORDINATOR}/v1/corpora/{name}", json={"title": name, "profiles": profiles})
+    call("PUT", f"{API}/v1/corpora/{name}", json={"title": name, "profiles": profiles})
     return profiles
 
 
@@ -137,7 +135,7 @@ def documents(name: str) -> None:
     count, size = 40, 70_000  # the reference corpus: 40 documents, 3,115 parity chunks
     paragraph = (TEXT + ". ") * 4 + "\n\n"
     body = (paragraph * (size // len(paragraph) + 1))[:size]
-    documents = f"{INGESTION}/v1/corpora/{name}/documents"
+    documents = f"{API}/v1/corpora/{name}/documents"
     start = time.perf_counter()
     ids = []
     for i in range(count):

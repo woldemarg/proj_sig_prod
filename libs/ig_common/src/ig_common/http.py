@@ -1,16 +1,17 @@
 """The HTTP base of every API: the error model (10 §7), identity, correlation and idempotency (10 §9), health,
-readiness and metrics (09 §10).
+readiness and metrics (09 §10), diagnostics (11 §4).
 
-`create_app` returns a FastAPI app with `/health`, `/ready` and `/metrics`; a service adds its routes. An API on the
-database passes `pool(...)`, and a route takes a `Connection` from it. A route that needs an identity depends on
-`role(name)`, which gives it the user. A route raises `ApiError` to answer with an error;
-a database that cannot be reached is `dependency_unavailable`. Every response carries `X-Correlation-Id`: the
-request's, if it is a UUID, or a new one. With `max_body_bytes`, a request whose body may be longer is
-`payload_too_large` before it is read.
+`create_app` returns a FastAPI app with `/health`, `/ready`, `/metrics` and `/diagnostics`; a service adds its routes.
+An API on the database passes `pool(...)`, and a route takes a `Connection` from it. A route that needs an identity
+depends on `role(name)`, which gives it the user. A route raises `ApiError` to answer with an error; a database
+that cannot be reached is `dependency_unavailable`. Every response carries `X-Correlation-Id`: the request's, if it is
+a UUID, or a new one. With `max_body_bytes`, a request whose body may be longer is `payload_too_large` before it is
+read.
 """
 
 import contextlib
 import hashlib
+import importlib.metadata
 import json
 import logging
 import uuid
@@ -28,6 +29,8 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException
+
+from ig_common import settings
 
 log = logging.getLogger("ig_common.http")
 # The codes of 10 §7 that the APIs answer with so far, and their statuses; a code joins with its first caller.
@@ -86,6 +89,11 @@ class ErrorResponse(BaseModel):
 
 class Status(BaseModel):
     status: str
+
+
+class Diagnostics(BaseModel):
+    build: dict[str, str]  # the version of each of the process's own packages
+    settings: dict[str, Any]  # its effective configuration, every secret left out (11 §4)
 
 
 def errors(*statuses: int) -> dict[int | str, dict[str, Any]]:
@@ -292,5 +300,11 @@ def create_app(
     @app.get("/metrics", tags=["operations"], response_class=PlainTextResponse)
     def exposition() -> str:
         return metrics()
+
+    @app.get("/diagnostics", tags=["operations"], responses=errors(401, 403))
+    def diagnostics(_: Annotated[str, Depends(role("operator"))]) -> Diagnostics:
+        names = (d.metadata["Name"] for d in importlib.metadata.distributions())
+        build = {name: importlib.metadata.version(name) for name in names if name.startswith("ig-")}
+        return Diagnostics(build=build, settings=settings.EFFECTIVE)
 
     return app

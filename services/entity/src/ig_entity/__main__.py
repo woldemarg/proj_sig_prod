@@ -27,8 +27,8 @@ CHECK = "A sentence that a worker's model reads before the worker starts."
 
 
 class Settings(settings.Settings):
-    database_url: str
-    entity_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published before the proxy
+    database_url: settings.Secret
+    entity_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published
     entity_http_port: settings.Port = 8083
     entity_poll_seconds: settings.Seconds = 1.0
     entity_model: str = "stub"  # an extractor profile of the set, by its name or its `models.default` name

@@ -186,9 +186,11 @@ Conventions:
 - A process validates its configuration at start-up and refuses to start on an invalid or missing value.
 - A process reports its effective non-secret configuration and its build version on a diagnostics endpoint for
   operators ([Proposed] from Stage 4, with the edge; IM-20). [Proposed] Its answer leaves every secret out: database
-  URLs with their credentials, service tokens and the proxy's role tokens (PL-36).
+  URLs with their credentials, service tokens and the proxy's role tokens (PL-36). [Proposed] It is `GET /diagnostics`
+  of every process, for role `operator`, which the proxy routes at `/diagnostics/{service}`; it answers the version of
+  each of the process's own packages and every setting the process loaded but those it declares secret (PL-47).
 - [Proposed] The proxy's development tokens, one per role (section 6), are read from the environment with
-  development defaults, as the gateway's service tokens are (PL-36).
+  development defaults (`dev-<role>`), as the gateway's service tokens are (PL-36, PL-47).
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 
@@ -250,8 +252,14 @@ would change it).
   to the coordinator. A segment ends at `/`, at `:` or at the end of the path, so a custom verb such as
   `batches:seal` goes with its resource.
 - The proxy's own refusals (no token, no route, upstream down, timeout) use the error body of
-  [10 §7](10-contracts-and-data-models.md#7-error-model) and carry `X-Correlation-Id`.
-- The API ports are no longer published; tools on the host call the APIs through the proxy.
+  [10 §7](10-contracts-and-data-models.md#7-error-model) and carry `X-Correlation-Id`. [Proposed] A request without a
+  role token, or with another token, is `unauthenticated`; a path without a route `not_found`; a service that cannot
+  be reached `dependency_unavailable`; one that has not begun its answer after `IG_PROXY_TIMEOUT` (120 s)
+  `upstream_timeout`. The proxy's `/health` needs no token (PL-47).
+- [Proposed] Each token names the identity `dev-<role>`; the token itself is not passed on. Each answer of a service
+  names it in `X-Upstream`, which the route tests read; development only (PL-47).
+- The API ports are no longer published; tools on the host call the APIs through the proxy, at `IG_API_URL` with
+  the token in `IG_API_TOKEN` (PL-47).
 - Inside the Compose project the trust boundary is the project: each API has one listener, which the proxy and the
   project's other containers reach, not the proxy-facing listener of
   [10 §9](10-contracts-and-data-models.md#9-http-api-conventions). This deviation holds for development only; the

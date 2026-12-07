@@ -15,7 +15,7 @@ epoch. It imports the recorded mentions as role `entity`, then the passages as r
 the structural layer has applied the eighth, prints each batch's extraction, resolution and build times and feed rows,
 and compares the corpus's name layer, read from its links, with `names.json`: exit 1 on a difference. A second run
 imports nothing and checks again. `IG_ADMIN_DATABASE_URL` reaches the project's PostgreSQL as an administrator,
-`IG_COORDINATOR_PORT` its operations API.
+`IG_API_URL` the proxy (`http://127.0.0.1:8080` unless set), with the admin token in `IG_API_TOKEN`.
 """
 
 from __future__ import annotations
@@ -42,7 +42,8 @@ PROFILES: list[dict[str, Any]] = json.loads(Path(__file__).with_name("profiles.j
 SERVICE = {("extractor", "parity"), ("resolution", "exact"), ("structural", "absolute")}  # the services' own
 BATCHES, BRIDGE_DEGREE = 8, 100
 COUNTED = ("anchors", "singleton_anchors", "hub_anchors", "bridging_anchors", "attachments")  # the prototype's keys
-API = f"http://127.0.0.1:{os.environ.get('IG_COORDINATOR_PORT', '8080')}/v1"
+API = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1"
+HEADERS = {"Authorization": f"Bearer {os.environ.get('IG_API_TOKEN', 'dev-admin')}"}  # the proxy's admin token
 ADMIN = os.environ.get("IG_ADMIN_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/insightgraph")  # Compose
 TIMED = {"extraction": "entity.extract", "resolution": "entity.resolve", "build": "graph.build_structural"}
 NAMES = """
@@ -127,7 +128,7 @@ def names(out: Path) -> int:
 def call(method: str, path: str, **kwargs: Any) -> Any:
     import httpx
 
-    response = httpx.request(method, f"{API}{path}", headers={"X-User-Id": "gate", "X-User-Roles": "admin"}, **kwargs)
+    response = httpx.request(method, f"{API}{path}", headers=HEADERS, **kwargs)
     assert response.is_success, (method, path, response.status_code, response.text)
     return response.json()
 

@@ -10,8 +10,8 @@ from ig_navigation import api
 
 
 class Settings(settings.Settings):
-    database_url: str
-    navigation_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0 and publishes the port on loopback
+    database_url: settings.Secret
+    navigation_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     navigation_http_port: settings.Port = 8084
     navigation_max_nodes: PositiveInt = 200  # at most, an answer (07 §9)
     navigation_max_edges: PositiveInt = 1000
@@ -19,7 +19,7 @@ class Settings(settings.Settings):
     navigation_search_candidates: PositiveInt = 200  # of each list, dense and lexical (07 §7.3)
     navigation_search_deadline: settings.Seconds = 2.0  # for each gateway request of a search (07 §8)
     llm_gateway_url: str
-    service_token: str
+    service_token: settings.Secret
 
 
 def main() -> None:

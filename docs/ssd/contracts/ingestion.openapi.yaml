@@ -12,8 +12,8 @@ info:
     alias, resolved at request entry; responses name the `corpus_id`. Registration by `source_uri` (a JSON body with the
     caller's `content_hash`) arrives with Stage 5; operations marked `x-implemented-in` arrive with that stage.
 servers:
-  - url: http://127.0.0.1:8081
-    description: Loopback until the reverse proxy arrives (Stage 4)
+  - url: http://127.0.0.1:8080
+    description: The Compose project's edge proxy, with a role token (11 §6)
 tags:
   - name: documents
   - name: submissions
@@ -62,6 +62,25 @@ paths:
             text/plain:
               schema:
                 type: string
+  /diagnostics:
+    get:
+      tags: [operations]
+      operationId: diagnostics
+      description: >
+        (`operator`) The version of each of the process's own packages and its effective configuration, every
+        credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The diagnostics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Diagnostics'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/documents:
     parameters:
       - $ref: '#/components/parameters/CorpusId'
@@ -324,7 +343,7 @@ components:
       type: apiKey
       in: header
       name: X-User-Id
-      description: The verified subject, set by the reverse proxy; until Stage 4 the caller sends it.
+      description: The verified subject, set by the reverse proxy from the caller's role token (11 §6).
     userRoles:
       type: apiKey
       in: header
@@ -360,6 +379,17 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    Diagnostics:
+      type: object
+      required: [build, settings]
+      properties:
+        build:
+          type: object
+          additionalProperties: { type: string }
+          description: The version of each of the process's own packages.
+        settings:
+          type: object
+          description: The effective configuration by setting, its credentials left out.
     Status:
       type: object
       required: [status]

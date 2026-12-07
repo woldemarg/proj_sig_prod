@@ -84,7 +84,7 @@ def load(conn: psycopg.Connection, header: dict[str, Any], mentions: dict[str, R
 
 
 class Settings(settings.Settings):
-    database_url: str
+    database_url: settings.Secret
     reference_journal: str = ""  # the journal's directory: its texts and mention cache instead of the fixture's
 
 
