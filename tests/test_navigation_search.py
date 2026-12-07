@@ -270,6 +270,28 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
 
 
 @needs_database
+def test_a_resolution_profile_rebound_while_the_question_is_embedded_decides_its_names(url: str) -> None:
+    """A `reresolve` rebinds the resolution profile after the corpus's seals; one that commits while the gateway
+    embeds the question decides which of the question's names count as asked, as the forms read with it."""
+    g = generated(url)
+    lam = [form for _, form in g.entities].index("lambda mu")
+    fake = Gateway()
+    fake.vector = lambda _: g.x[int(np.flatnonzero(g.bridging[:, lam])[0])].tolist()  # a holder of the name: a seed
+
+    def rebound() -> None:
+        with connect(url) as admin:
+            admin.execute("UPDATE pipeline.profiles SET config = config || '{\"max_form_words\": 1}'"
+                          " WHERE kind = 'resolution'")  # fmt: skip
+
+    with client(url, fake) as c:
+        before = asked(c, "Lambda Mu", "bridge")  # two words: the name is asked, and bridges nothing
+        fake.during = rebound
+        during = asked(c, "Lambda Mu", "bridge")
+        assert during == asked(c, "Lambda Mu", "bridge") != before  # one word at most: the name bridges
+    assert any(f"entity:{g.entities[lam][0]}" in r.get("via", []) for r in during["results"])
+
+
+@needs_database
 def test_a_corpus_of_one_chunk_has_one_seed(url: str) -> None:
     profiles = bind(url, embedding=ROUTED)
     with connect(url, "ingestion") as conn:

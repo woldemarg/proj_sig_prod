@@ -443,16 +443,20 @@ def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus
 )
 def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
     pool = request.app.state.pool
+
+    def bound(conn: http.Conn, kind: str) -> dict[str, Any]:
+        return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
+
     with pool.connection() as conn:  # released while the gateway embeds the question
         corpus = http.corpus(conn, corpus_id)
-        bound = {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}
-    embedding, resolution = bound.get("embedding", {}), bound.get("resolution", {})
+        embedding = bound(conn, "embedding")
     embedder, candidates = request.app.state.search
     query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query)
     mode = body.mode if query else "lexical"
-    longest = resolution.get("config", {}).get("max_form_words")
-    # The bound profiles cannot change meanwhile: a corpus changes them only before its first seal, with no chunk yet.
+    # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
+    # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
     with pool.connection() as connection, snapshot(connection) as conn:
+        longest = bound(conn, "resolution").get("config", {}).get("max_form_words")
         [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
         profile = embedding.get("profile_id")
         hits = search.find(conn, corpus, body.query, mode, query, profile, longest, candidates, body.k)
