@@ -74,6 +74,10 @@ def processed(url: str, blobs: Path) -> None:
         pass
 
 
+def dense(url: str, vector: str) -> set[int]:
+    return {chunk for (chunk,) in rows(url, "SELECT chunk_id FROM ingestion_api.dense_search_v1('c', %s, 100)", vector)}
+
+
 def last_batch(client: TestClient) -> tuple[int, int, int]:
     *_, batch = client.get("/v1/corpora/c/batches", headers=READER).json()["items"]
     return batch["chunks_added"], batch["chunks_retired"], batch["documents"]
@@ -92,6 +96,8 @@ def test_a_deleted_document_s_chunks_retire_at_the_next_seal_with_exactly_their_
     before, degrees = links(url), {entity: (m, n) for entity, m, n in rows(url, DEGREES)}
     lost = Counter((entity, kind) for chunk, entity, kind in before if chunk in gone)
     assert gone and lost
+    [(vector,)] = rows(url, "SELECT vector::text FROM ingestion.chunk_vectors WHERE chunk_id = %s", min(gone))
+    assert gone <= {chunk for chunk, _ in rows(url, LEXICAL, texts["a"])} and gone <= dense(url, vector)
     delete(client, ids["a"])
     delete(client, ids["a"])  # a repeat answers 202 again and changes nothing
     assert states(client, ids["a"]) == ("deleted", ["deleted"])
@@ -108,9 +114,7 @@ def test_a_deleted_document_s_chunks_retire_at_the_next_seal_with_exactly_their_
     for question in texts.values():  # search finds the other documents' chunks, none of the deleted one's
         found = {chunk for chunk, _ in rows(url, LEXICAL, question)}
         assert found and not found & gone
-    [(vector,)] = rows(url, "SELECT vector::text FROM ingestion.chunk_vectors WHERE chunk_id = %s", min(gone))
-    dense = rows(url, "SELECT chunk_id FROM ingestion_api.dense_search_v1('c', %s::public.vector, 100)", vector)
-    assert dense and not {chunk for (chunk,) in dense} & gone
+    assert dense(url, vector) and not dense(url, vector) & gone
     assert client.post(SEAL, headers=OPERATOR).status_code == 204  # nothing is left to retire
 
 
@@ -144,21 +148,91 @@ def test_a_version_deleted_while_its_job_runs_is_never_sealed_and_its_job_ends_c
     assert client.post(SEAL, headers=OPERATOR).status_code == 204  # nothing of it is ever sealed
 
 
+def test_a_version_deleted_before_its_job_is_claimed_is_never_processed(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    document = register(client, "a", TEXT.encode()).json()["document_id"]
+    delete(client, document)
+    assert rows(url, JOBS, document) == [("cancelled", 0, None)]
+    assert not run(url, blobs, Gateway())
+    assert states(client, document) == ("deleted", ["deleted"])
+
+
 def test_a_document_with_a_sealed_version_and_a_newer_one_in_flight_is_deleted_whole(
     client: TestClient, url: str, blobs: Path
 ) -> None:
     document = register(client, "a", b"one two three").json()["document_id"]
     processed(url, blobs)
     assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 1
-    assert register(client, "a", b"four five six").json()["document_version"] == 2  # its job queued
-    delete(client, document)
+    assert register(client, "a", TEXT.encode()).json()["document_version"] == 2
+    gateway = Gateway()
+    gateway.during = lambda: delete(client, document)  # once version 2 is chunked, while it is embedded
+    assert run(url, blobs, gateway)
     assert states(client, document) == ("deleted", ["deleted", "deleted"])
     assert [status for status, *_ in rows(url, JOBS, document)] == ["succeeded", "cancelled"]
-    assert not run(url, blobs, Gateway())
+    assert not run(url, blobs, gateway)
     assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 2
     assert last_batch(client) == (0, 1, 0)  # the older version's chunk retires; nothing of the newer one is sealed
     chunks = "SELECT document_version, batch_seq, retired_batch_seq FROM ingestion.chunks WHERE document_id = %s"
-    assert rows(url, chunks, document) == [(1, 1, 2)]
+    older, *newer = rows(url, chunks + " ORDER BY document_version", document)
+    assert older == (1, 1, 2) and newer and set(newer) == {(2, None, None)}
+
+
+def test_a_deleted_version_s_chunks_retire_at_the_next_seal_also_under_a_version_registered_after(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    document = register(client, "a", b"one two three").json()["document_id"]
+    processed(url, blobs)
+    assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 1
+    delete(client, document)
+    assert register(client, "a", b"four five six").json()["document_version"] == 2  # the document comes back
+    assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 2
+    assert last_batch(client) == (0, 1, 0)  # before the new version is processed
+    processed(url, blobs)
+    assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 3
+    assert last_batch(client) == (1, 0, 1)
+    assert states(client, document) == ("ready", ["deleted", "ready"])
+
+
+def test_a_sealed_version_retires_when_its_successor_is_deleted_before_its_own_seal(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    document = register(client, "a", b"one two three").json()["document_id"]
+    processed(url, blobs)
+    assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 1
+    register(client, "a", b"four five six")
+    processed(url, blobs)  # ready, not sealed: version 1's chunk is still current
+    delete(client, document)
+    assert states(client, document) == ("deleted", ["superseded", "deleted"])
+    assert client.post(SEAL, headers=OPERATOR).json()["batch_seq"] == 2
+    assert last_batch(client) == (0, 1, 0)
+
+
+def test_a_ready_version_deleted_before_its_seal_is_never_sealed(client: TestClient, url: str, blobs: Path) -> None:
+    document = register(client, "a", b"one two three").json()["document_id"]
+    processed(url, blobs)
+    delete(client, document)
+    assert client.post(SEAL, headers=OPERATOR).status_code == 204
+    assert rows(url, "SELECT batch_seq FROM ingestion.chunks") == [(None,)]
+
+
+def test_a_finish_leaves_a_deleted_version_deleted_even_if_its_job_was_not_cancelled(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    """02 §7.4: the worker re-checks its version under the document's lock and stops when it finds it deleted; here
+    without the refusal of its completion that the cancel of its job brings."""
+    document = register(client, "a", TEXT.encode()).json()["document_id"]
+
+    def deleted_alone() -> None:
+        with connect(url) as admin:
+            admin.execute("UPDATE ingestion.document_versions SET state = 'deleted', stage = NULL")
+
+    gateway = Gateway()
+    gateway.during = deleted_alone
+    assert run(url, blobs, gateway)
+    assert states(client, document) == ("deleted", ["deleted"])
+    assert rows(url, JOBS, document) == [("succeeded", 1, None)]  # completed without its event
+    assert [e for e in logged_events(url) if e["event_type"] == worker.READY] == []
 
 
 def test_a_deletion_waits_for_a_concurrent_writer_of_the_document_and_deletes_what_it_wrote(

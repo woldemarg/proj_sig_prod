@@ -51,7 +51,7 @@ WHERE document_id = %s AND state = 'ready' AND document_version <> %s
 """
 MAKE_READY = """
 UPDATE ingestion.document_versions SET state = 'ready', stage = NULL, error = NULL, ready_at = now()
-WHERE document_id = %s AND document_version = %s
+WHERE document_id = %s AND document_version = %s AND state = 'processing'
 """
 UNPROCESSED = """
 UPDATE ingestion.document_versions SET state = 'superseded', stage = NULL
@@ -133,7 +133,8 @@ def handler(
                 if now["current_version"] != key[1]:  # a new version was registered while this one was embedded
                     raise _Unprocessed
                 cur.execute(SUPERSEDE, key)
-                cur.execute(MAKE_READY, key)
+                if not cur.execute(MAKE_READY, key).rowcount:  # deleted meanwhile (02 §7.4): nothing of it is kept
+                    raise _Unprocessed
         except _Unprocessed:  # superseded if it is still waiting for processing; a version past it stays as it is
             with task.finish([]):
                 _lock(cur, key[0])

@@ -373,8 +373,8 @@ def delete_document(who: Curator, corpus_id: CorpusId, document_id: uuid.UUID, c
     retired by the next seal; the job of the version cancelled in the same transaction. A repeat changes nothing."""
     with conn.transaction():
         corpus = http.corpus(conn, corpus_id)
-        # the document's row first, as every writer of a version: a worker's step or finish, a registration or a retry
-        # sees the deletion whole, or goes first
+        # the document's row first, as every writer of a version: a worker's step or finish, a retry or the sweep sees
+        # the deletion whole, or goes first; a registration that commits after it makes the document's next version
         lock = "SELECT FROM ingestion.documents WHERE corpus_id = %s AND document_id = %s FOR UPDATE"
         if conn.execute(lock, (corpus, document_id)).fetchone() is None:
             raise http.ApiError("not_found", f"no document {document_id} in the corpus")

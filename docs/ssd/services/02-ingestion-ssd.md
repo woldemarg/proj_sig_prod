@@ -391,9 +391,10 @@ The sealing transaction:
    `seal.max_chunks` on a document boundary; a version above the cap is sealed alone. A version of a `deleted`
    document is never added, nor one older than a sealed version of its document: its chunks stay unsealed and are
    never current;
-3. adds as `retire` the current chunks of versions that became `superseded`, and of every version of a `deleted`
-   document. A supersession is sealed whole: the additions of the new version and the retirements of the old one
-   are in the same batch;
+3. adds as `retire` the current chunks of versions that became `superseded`, and of every version that is `deleted`
+   or older than a `deleted` version of its document, also when the document has a newer version since (PL-46). A
+   supersession is sealed whole: the additions of the new version and the retirements of the old one are in the same
+   batch;
 4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
 5. publishes `ingestion.batch.sealed.v1`, whose `documents` counts the versions the batch adds (IM-23).
 
@@ -428,8 +429,10 @@ vectors remain until retention removes them.
   `running`, so the job neither waits for its lease to expire nor runs again.
 - A repeated `DELETE` answers `202` again. A document whose current version is a `duplicate` cannot be deleted
   (`conflict`).
-- The current chunks of a sealed version retire at the next seal (section 7.3, step 3); nothing of the in-flight
-  version is ever sealed (step 2).
+- The current chunks of a sealed version retire at the next seal (section 7.3, step 3), also when a new version of
+  the document is registered before it; nothing of the in-flight version is ever sealed (step 2). Chunks its job
+  wrote before the deletion stay, unsealed, as its text does. A worker's finish makes only a `processing` version
+  `ready`, so a deleted one stays `deleted` even if its job's cancel did not take effect (PL-46).
 
 ### 7.5 How the states of the brief are distinguished
 
