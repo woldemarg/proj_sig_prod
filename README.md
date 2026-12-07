@@ -288,7 +288,7 @@ flowchart TB
 | `entity.batch.extracted.v1` | `entity.resolve` | за `batch_seq`: в одному корпусі одне зведення за раз |
 | `entity.batch.resolved.v1` | `graph.build_structural` | за позицією у стрічці змін |
 | `graph.latent.grown.v1` **і** `graph.structural.built.v1` одного батча | `graph.publish_epoch` | злиття гілок: епоха виходить, коли обидва шари застосували батч |
-| `graph.epoch.published.v1` | `description.refresh_concepts`; `analytics.detect_communities` за політикою | етапи 6–7 |
+| `graph.epoch.published.v1` | `description.refresh_concepts`; `analytics.detect_communities` за політикою | етапи 6–7; злиті: новіша епоха піднімає до себе завдання, що чекає в черзі, а не додає друге; прогін на найновішій епосі можна попросити й вручну (`analytics:run`) |
 | `description.passports.updated.v1` для спільнот | `navigation.build_layout`; `description.prewarm` | етапи 8–9 |
 
 ```mermaid

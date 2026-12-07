@@ -33,9 +33,10 @@ JOB_TYPES: dict[str, tuple[str, str | None]] = {
     "description.prewarm": ("summary", None),
     "navigation.build_layout": ("layout", None),
 }
-COALESCED = {"analytics.detect_communities", "description.refresh_concepts"}
-# 09 §6.2 [Proposed]. ponytail: the changed-concepts share and the operator's request arrive with Stage 6, whose
-# benchmark sets both thresholds; while a run may follow every epoch, neither can change a decision.
+DETECT = "analytics.detect_communities"
+COALESCED = {DETECT, "description.refresh_concepts"}
+# 09 §6.2 [Proposed]. ponytail: the changed-concepts share is not evaluated while a run may follow every epoch (PL-51);
+# Stage 5's measured run time sets both thresholds.
 MIN_EPOCHS_BETWEEN_RUNS = 1
 
 
@@ -52,7 +53,8 @@ class Event:
 
 @dataclasses.dataclass(frozen=True)
 class Key:
-    """An ordering key: the highest sequence of its jobs, the id of its queued job if any, whether one runs."""
+    """An ordering key: the highest sequence of its jobs, the id of its queued job of highest sequence if any,
+    whether one runs."""
 
     highest: int | None
     queued: str | None
@@ -236,6 +238,15 @@ def evaluate(event: Event, q: Lookups) -> list[Action]:
             job["traceparent"] = event.traceparent
         actions += _coalesce(job, q) if job_type in COALESCED else [Enqueue(job)]
     return actions
+
+
+def operator_run(corpus_id: str, epoch: int, cause: str, q: Lookups) -> list[Action]:
+    """An operator's run (09 §6.2): the epoch's job, regardless of the run policy, through the same coalescing."""
+    profile = q.bound("analytics")
+    if profile is None:  # an unbound stage creates no jobs (09 §6)
+        return []
+    job = _job(DETECT, corpus_id, profile, _per_epoch({"epoch": epoch}, q), cause, q)
+    return _coalesce(job | {"correlation_id": cause, "causation_id": cause}, q)
 
 
 def fire_timer(corpus_id: str, job_type: str, fired_at: str, q: Lookups) -> Action | None:

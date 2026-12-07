@@ -151,11 +151,11 @@ paths:
       description: >
         (`admin`) Create a corpus or change its title and bound profiles; kinds absent from `profiles` are unbound.
         `conflict` for a name that is a corpus alias; for changing or unbinding a bound `chunking` or `embedding`
-        profile, which only a new corpus does (09 §6, §8); and, once the corpus has a sealed batch, for binding one
-        of `extractor`, `resolution`, `structural` or `growth` that is unbound, unbinding one that is bound, or
-        changing the bound `growth` profile, which a `regrow` campaign does (09 §6, §8); another bound per-batch kind
-        may change its profile (09 §6). `invalid_request` for binding `analytics` or `passport` before the
-        stages that run their coalesced jobs (09 §6). Here `{corpus_id}` is never resolved as an alias.
+        profile, which only a new corpus does (09 §6, §8); once the corpus has a sealed batch, for binding,
+        unbinding or changing one of `extractor`, `resolution`, `structural` or `growth`, which a rebuild or a
+        campaign does (09 §6, §8); and once it has a job of `analytics.detect_communities`, for changing or
+        unbinding its `analytics` profile, which a `reanalyse` campaign does (09 §6, §8). `invalid_request` for binding `passport` before Stage 7, which runs
+        its jobs (09 §6). Here `{corpus_id}` is never resolved as an alias.
       security:
         - userId: []
           userRoles: []
@@ -229,7 +229,7 @@ paths:
     get:
       tags: [events]
       operationId: streamEvents
-      x-implemented-in: Stage 9
+      x-implemented-in: Stage 10
       description: Server-sent events from `after_seq` on, one `data:` line per Event.
       security:
         - userId: []
@@ -343,8 +343,12 @@ paths:
     post:
       tags: [jobs]
       operationId: runAnalytics
-      x-implemented-in: Stage 6
-      description: (`operator`) Request an analytics run on the latest epoch regardless of the run policy.
+      description: >
+        (`operator`) Request an analytics run on the newest epoch regardless of the run policy, under the corpus's
+        scheduler lock and through the same coalescing (09 §6.1, §6.2). The answer is the key's job for that
+        epoch: the job enqueued or raised, or the one already there. `conflict` when a job of the key is `dead`,
+        naming it in `details.job_id` (it blocks the key until retried); and when `analytics` is unbound, the
+        corpus has no epoch, or a campaign is open (09 §8).
       security:
         - userId: []
           userRoles: []
@@ -352,11 +356,12 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '202':
-          description: The enqueued job.
+          description: The key's job for the newest epoch.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Job'
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }

@@ -137,7 +137,7 @@ of section 7.1 holds regardless.
 | `POST /v1/corpora/{corpus_id}/campaigns` | start a reprocessing campaign (section 8); body `{kind, to_profile}`; `conflict` unless the corpus is quiet and the campaign's kind can run on it |
 | `GET /v1/corpora/{corpus_id}/campaigns/{campaign_id}` | campaign progress |
 | `POST /v1/corpora/{corpus_id}/campaigns/{campaign_id}:cancel` | cancel a campaign before its switch (section 8); `conflict` after it |
-| `POST /v1/corpora/{corpus_id}/analytics:run` | request an analytics run on the newest epoch regardless of policy, through the same coalescing; returns the key's job for that epoch; `conflict`, naming the job, when a job of the key is `dead`, and when `analytics` is unbound or the corpus has no epoch (section 6.2; PL-51) |
+| `POST /v1/corpora/{corpus_id}/analytics:run` | request an analytics run on the newest epoch regardless of policy, through the same coalescing; returns the key's job for that epoch; `conflict`, naming the job, when a job of the key is `dead`, and when `analytics` is unbound, the corpus has no epoch or a campaign is open (section 6.2; PL-51, PL-66) |
 | `GET /v1/corpora/{corpus_id}/events?after_seq=&limit=` | read the event log |
 | `GET /v1/corpora/{corpus_id}/events:stream` | server-sent events from a cursor, for progress displays (from Stage 10; PL-59) |
 
@@ -258,10 +258,11 @@ that change is a new corpus (section 8), and the request refuses it with `confli
 The kinds of the coalesced job types are bindable from the stages that run those jobs: `analytics` from Stage 6 and
 `passport` from Stage 7. Before its stage the same request refuses with `invalid_request` to bind one (section 6.1;
 IM-17, PL-51).
-[Proposed, PL-51] Once a corpus's log holds a run's completion event (`analytics.run.completed.v1`), the request
-refuses with `conflict` to change its `analytics` profile, and once the log holds a passports event
-(`description.passports.updated.v1`), to change its `passport` profile, as it refuses the per-batch kinds after a
-sealed batch. A kind that the request omits counts as a change, since an omitted kind is unbound. Those kinds change
+[Proposed, PL-51, PL-66] Once a corpus has a job of `analytics.detect_communities`, in any state, the request
+refuses with `conflict` to change its `analytics` profile, and once it has a job of `description.refresh_concepts`,
+to change its `passport` profile, as it refuses the per-batch kinds after a sealed batch: a job runs under the
+profile it was enqueued with, and the run or the passports it makes would fix a profile the corpus no longer
+binds. A kind that the request omits counts as a change, since an omitted kind is unbound. Those kinds change
 by the `reanalyse` and `repassport` campaigns, which arrive with the calibrated analytics profile (Stage 5; section 8).
 `summary` and `layout` change freely: a summary of another profile than the bound one reads as stale, and the next
 layout is built under the new one.
@@ -307,8 +308,10 @@ are configuration, set from measured run time. [Proposed] Until run time is meas
 the corpus (the per-corpus lock of section 6), asks for a run on the newest epoch through the same coalescing, and
 returns the key's job for that epoch: the job it enqueued or raised, or the one that was already there. It answers
 `conflict`, naming the job, when any job of the key is `dead`, since a dead earlier job blocks the key (claim rule 2
-of section 3.1); and `conflict` when `analytics` is unbound or the corpus has no epoch. Its use is a corpus that
-binds `analytics` after its first epochs.
+of section 3.1); and `conflict` when `analytics` is unbound, the corpus has no epoch, or a campaign is open, since
+no normal job is created beside a campaign (section 8, rule 2; PL-66). The newest epoch is the highest epoch
+number in the log. The dead check locks the key's running and dead jobs, so a job that fails meanwhile is seen.
+Its use is a corpus that binds `analytics` after its first epochs.
 
 ### 6.3 Concurrency limits
 
