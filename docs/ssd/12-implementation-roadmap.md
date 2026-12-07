@@ -40,7 +40,7 @@ flowchart LR
     S7 --> S8["8 Summaries<br/>(gateway chat)"]
     S4 --> S9["9 Mind Map"]
     S7 --> S9
-    S8 --> S9
+    S8 -.-> S9
     S5 --> S10["10 Hardening and<br/>end-to-end validation"]
     S9 --> S10
 ```
@@ -53,17 +53,24 @@ flowchart LR
 | **M4 A labelled hierarchy** | 6–7 | communities with stable identity; every node described without an LLM | proposal Phase 3 and Tier 0 of Phase 4 |
 | **M5 The map** | 8–9 | summaries on demand; the interactive map | proposal Phase 4 |
 | **M6 Production readiness** | 10 | the deployment criteria of [11 §10](infrastructure/11-deployment-operations-ssd.md#10-testing-and-acceptance-criteria) | — |
-| **M-demo** [Proposed] | 0–4, 6, 7 and 9; Stage 8 when summaries are wanted on the first map (it needs a chat model, L-2 and L-5); Stage 5 skipped; communities from the uncalibrated demo profile of [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile) until Stage 6's calibration is done | the whole path, upload to map, on a small corpus (the reference corpus, or 100 to 200 articles through the loader of [02 §6.5](services/02-ingestion-ssd.md#65-corpus-loader-tool)) | no scale gate is claimed |
+| **M-demo Upload to map** (next, after M2; owner, 2026-12-07) | 6, 7, 9 and 8, in that order, on top of M1 and M2; Stage 5 skipped; communities from the uncalibrated demo profile of [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile), whose default the owner picks at the Stage 6 gate; summaries from a hosted chat model (L-2 and L-5 decided for chat, PL-62) | the whole path, upload to map, on the reference corpus from its recorded vectors and mentions; one live upload of the same articles, or of 100 to 200 articles through the loader of [02 §6.5](services/02-ingestion-ssd.md#65-corpus-loader-tool), embedded and extracted on the host, in two parts, reported and gating nothing | no scale gate is claimed; the proposal's Phase 3 and Phase 4 gates are measured and reported, and claimed with Stage 5 (PL-65) |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
-mechanics: the parity profiles are enough for a corpus of that size, and nothing in Stages 6 to 9 depends on Stage 5.
+mechanics: nothing in Stages 6 to 9 depends on Stage 5. The parity profiles are enough for the reference corpus, and
+the live corpus binds its own embedding and growth profiles (PL-64).
 The map does not wait for Stage 8: node details show passports, and summaries appear once Stage 8 is deployed.
+
+M1 and M2 are done. The owner chose M-demo as the next milestone on 2026-12-07, before M3: the end-to-end path first,
+the scale mechanics after it (PL-50). It runs Stage 9 before Stage 8, so that the map is usable with passports alone
+and the part that calls a paid model comes last. Its plan:
+[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
-introduces the first new chunking, embedding and extractor profiles; `reanalyse` with Stage 6; `repassport` with
-Stage 7.
+introduces the first new chunking, embedding and extractor profiles; `reanalyse` and `repassport` with the calibrated
+analytics profile, which also comes with Stage 5's corpus. Until then a bound `analytics` or `passport` profile is not
+changed, and a corpus that needs another takes a new corpus (PL-51).
 
 ---
 
@@ -165,12 +172,12 @@ itself is needed only as a regression reference. The gate's run and its result:
 |---|---|
 | **Objectives** | A hierarchy above concepts with identifiers that survive updates. |
 | **Components** | `analytics`; the run policy in `coordinator` |
-| **Prerequisites** | Stages 2 and 3 (Stage 5 is not required to start); ADR [0006](adr/0006-community-detection-on-analytical-projection.md); the library check; a calibration study for weights and resolutions |
+| **Prerequisites** | Stages 2 and 3 (Stage 5 is not required to start); ADR [0006](adr/0006-community-detection-on-analytical-projection.md); the library check; for M-demo the uncalibrated demo profile (PL-54); for the calibrated profile, a calibration study for weights and resolutions on Stage 5's corpus |
 | **Required contracts** | `analytics.detect_communities`; `analytics.run.completed.v1`; `analytics_api.*` |
-| **Implementation dependencies** | epochs; `epoch_changes_v1`; concept redirects (empty until consolidation is enabled) |
-| **Expected outputs** | supergraph construction; detection with warm start; two levels; lineage; health reports; the first calibrated `analytics` profile, registered with the values the calibration study chose (M-demo may run before it on the demo profile) ([05 §3.1](services/05-analytics-ssd.md#31-analytics-profile)) |
+| **Implementation dependencies** | epochs; `concept_redirects_v1`, created in this stage and empty until consolidation is enabled; `entity_comention_v1` for the health report (PL-52) |
+| **Expected outputs** | supergraph construction; detection with warm start; two levels; lineage; health reports; in M-demo the demo profile as the first default, with the starting values of [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile) or the grid row the owner picks at the gate (PL-54); the first calibrated `analytics` profile, registered with the values the calibration study chose, with Stage 5 ([05 §3.1](services/05-analytics-ssd.md#31-analytics-profile)) |
 | **Integration requirements** | epoch → run by policy → run event; a failed run leaves the previous one current |
-| **Validation** | [05 §10](services/05-analytics-ssd.md#10-testing-and-acceptance-criteria); the end-to-end row of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) including the run; the proposal's Phase 3 gates, quoted: "hierarchy update <10 s per 100K attractors" (measurable only on the scale corpus); "high ID stability between adjacent batches (Jaccard continuation >0.85)", [Proposed] measured between consecutive runs, since communities are recomputed per run |
+| **Validation** | [05 §10](services/05-analytics-ssd.md#10-testing-and-acceptance-criteria); the end-to-end row of [09 §11](infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria) including the run. Epochs published together are covered by one coalesced run, so the gate asks for a succeeded run on the last epoch; the continuation share after one added batch is measured with one job at a time; the comparison of level 1 with document labels waits for Stage 5's evaluation harness (PL-53). The proposal's Phase 3 gates, measured and reported in M-demo and claimed with Stage 5 (PL-65), quoted: "hierarchy update <10 s per 100K attractors" (measurable only on the scale corpus); "high ID stability between adjacent batches (Jaccard continuation >0.85)", [Proposed] measured between consecutive runs, since communities are recomputed per run |
 | **Main risks** | no validated values for the two weights or the resolutions; level sizes are a product decision; the chosen library may lack warm start with a resolution parameter. |
 
 ### Stage 7. Passports and reconciliation
@@ -179,12 +186,12 @@ itself is needed only as a regression reference. The gate's run and its result:
 |---|---|
 | **Objectives** | Every concept and community is described without an LLM, and descriptions follow the graph and the communities as they change. |
 | **Components** | `description` (worker; passports and reconciliation only) |
-| **Prerequisites** | Stage 6; **the owner's answer on ADR [0009](adr/0009-model-relationship-and-reconciliation-scope.md)** |
-| **Required contracts** | `description.refresh_concepts`, `description.refresh_communities`; `description.passports.updated.v1`; `description_api.passports_v1` |
+| **Prerequisites** | Stage 6; ADR [0009](adr/0009-model-relationship-and-reconciliation-scope.md), accepted 2026-12-07: reading C, the description service (PL-50) |
+| **Required contracts** | `description.refresh_concepts`, `description.refresh_communities`; `description.passports.updated.v1`; `description_api.passports_v1`; `description_api.summaries_v1`, with its reconciliation half (PL-58) |
 | **Implementation dependencies** | `epoch_changes_v1`, `lineage_v1` |
-| **Expected outputs** | term statistics, entities and representative chunks per node; the reconciliation tables of [06 §7](services/06-description-reconciliation-ssd.md#7-processing-logic-and-state-transitions) implemented and tested, with summaries as empty rows |
+| **Expected outputs** | term statistics, entities and representative chunks per node; the reconciliation tables of [06 §7](services/06-description-reconciliation-ssd.md#7-processing-logic-and-state-transitions) implemented and tested; `summaries` and `summaries_v1` exist and the default summary profile is registered, but no summary is generated before Stage 8 (PL-58) |
 | **Integration requirements** | epoch → concept passports; run → community passports |
-| **Validation** | [06 §10](services/06-description-reconciliation-ssd.md#10-testing-and-acceptance-criteria), criteria 1, 2 and 5; the proposal's Phase 4 gate for this part: every node has a readable passport right after its batch |
+| **Validation** | [06 §10](services/06-description-reconciliation-ssd.md#10-testing-and-acceptance-criteria), criteria 1 (read as PL-58 states), 2 and 5, with the resilience run compared on the counts PL-53 names; the proposal's Phase 4 gate for this part: every node has a readable passport right after its batch |
 | **Main risks** | per-language tokenisation; "readable" is a judgement, reviewed on a sample. |
 
 **M4 ends here**: a labelled hierarchy with no LLM in the system.
@@ -194,13 +201,13 @@ itself is needed only as a regression reference. The gate's run and its result:
 | | |
 |---|---|
 | **Objectives** | LLM summaries: pre-generated for the top of the hierarchy, on demand elsewhere. |
-| **Components** | `llm-gateway` (chat, streaming); `description` (API, generation, pre-warming); a chat model server |
-| **Prerequisites** | Stage 7; a deployed chat model; decisions L-2 and L-5 of [08 §12](services/08-llm-gateway-ssd.md#12-open-questions-and-decisions); a prompt with a reviewed sample (D-2) |
+| **Components** | `llm-gateway` (chat, streaming); `description` (API, generation, pre-warming); a chat model server or a hosted provider: in M-demo, Claude Haiku through the Anthropic API behind the gateway (PL-62) |
+| **Prerequisites** | Stage 7; a deployed chat model or a provider's key; decisions L-2 and L-5 of [08 §12](services/08-llm-gateway-ssd.md#12-open-questions-and-decisions), decided for chat on 2026-12-07 (PL-62); a prompt with a reviewed sample (D-2) |
 | **Required contracts** | the gateway's chat operation; `POST .../summary`; `description.prewarm`; `description.summaries.generated.v1`; `description_api.summaries_v1` |
 | **Implementation dependencies** | the gateway's chat capability can be built any time after Stage 1 |
 | **Expected outputs** | the generation step; the summary state machine; staleness by membership shift |
 | **Integration requirements** | run → passports → pre-warm; request → stream → cache |
-| **Validation** | [06 §10](services/06-description-reconciliation-ssd.md#10-testing-and-acceptance-criteria), criteria 3 and 4, and [08 §10](services/08-llm-gateway-ssd.md#10-testing-and-acceptance-criteria); the proposal's Phase 4 gates, quoted: pre-warming under 40 minutes; time to first token under 0.5 seconds and a complete summary in 3–5 seconds under concurrent load |
+| **Validation** | [06 §10](services/06-description-reconciliation-ssd.md#10-testing-and-acceptance-criteria), criteria 3 and 4, and [08 §10](services/08-llm-gateway-ssd.md#10-testing-and-acceptance-criteria); the proposal's Phase 4 gates, measured and reported in M-demo and claimed with Stage 5 (PL-65), quoted: pre-warming under 40 minutes; time to first token under 0.5 seconds and a complete summary in 3–5 seconds under concurrent load |
 | **Main risks** | GPU capacity shared between extraction, embeddings and chat; text quality; the staleness threshold decides cost. |
 
 ### Stage 9. The Mind Map
@@ -211,10 +218,10 @@ itself is needed only as a regression reference. The gate's run and its result:
 | **Components** | `navigation` (map endpoint, layout worker); the web application |
 | **Prerequisites** | Stages 4 and 7; Stage 8 is optional (the map is usable with passports alone; summaries improve it); the identity provider (O-5, due at Stage 4 for any shared environment) |
 | **Required contracts** | `GET /map`; `navigation.build_layout`; `navigation.layout.built.v1` |
-| **Implementation dependencies** | runs and lineage (for layout stability) |
-| **Expected outputs** | layouts per run; the web application; the pilot measurement of relational expansion |
+| **Implementation dependencies** | runs, and lineage for the successors of a retired community (PL-60) |
+| **Expected outputs** | layouts per run; the web application (static files drawn on Canvas 2D, PL-61); the pilot measurement of relational expansion |
 | **Integration requirements** | run → community passports → layout → the map switches run and layout together |
-| **Validation** | [07 §10](services/07-navigation-ssd.md#10-testing-and-acceptance-criteria), criteria 3 to 5 and the end-to-end path; the proposal's Phase 3 gate for expansion, quoted: p95 under 10 ms; a review of layout readability on real data |
+| **Validation** | [07 §10](services/07-navigation-ssd.md#10-testing-and-acceptance-criteria), criteria 3 to 5 and the end-to-end path; the proposal's Phase 3 gate for expansion, quoted: p95 under 10 ms (in M-demo reported at the SQL level on the reference corpus and claimed with Stage 5, PL-65); a review of layout readability on real data |
 | **Main risks** | layout quality and stability have no automatic test; renderer limits at the lowest level. If the expansion gate fails, ADR [0010](adr/0010-graph-navigation-and-visualisation.md) is reopened. |
 
 ### Stage 10. Hardening and end-to-end validation
@@ -266,9 +273,9 @@ itself is needed only as a regression reference. The gate's run and its result:
 | Stage 3 | ADR 0004 (accepted 2026-12-04); the models that may run (decided 2026-12-06: the extractor's model and the evaluation's embedding model, locally; M2 calls no LLM) | owner |
 | Stage 4 | ADR 0010 (accepted 2026-12-04); the gate's measures, decided 2026-12-06: the Wikipedia measure is expansion parity on the reference corpus (IM-40), and "zero regression" on MuSiQue is no significant regression ([Stage 4](#stage-4-read-path-v0-and-the-retrieval-gate)); a BM25 score in SQL or a BM25 extension (O-3), decided 2026-12-07 after the lexical spike: a BM25 score in SQL (PL-42); identity provider for any shared environment (O-5; M2 has none, and its proxy carries fixed development identities); document-level access (C-1), decided 2026-12-06: corpus-level access only in this version (PL-37) | owner, operator |
 | Stage 5 | a scale corpus (P-1); GPU inventory (P-4) | owner, operator |
-| Stage 6 | ADR 0006 (accepted 2026-12-04; the library check remains); wanted level sizes for the map | owner |
-| Stage 7 | **ADR 0009** (the meaning of "Model Relationship and Reconciliation") | owner |
-| Stage 8 | chat model; L-5 for chat, if hosted chat providers are considered | owner, operator |
+| Stage 6 | ADR 0006 (accepted 2026-12-04; the library check remains); in M-demo the demo profile's default, picked from the Stage 6 gate's grid (PL-54); wanted level sizes for the calibrated profile (Stage 5) | owner |
+| Stage 7 | ADR 0009 (the meaning of "Model Relationship and Reconciliation"), accepted 2026-12-07: reading C, the description service (PL-50) | owner |
+| Stage 8 | chat model and L-5 for chat, decided 2026-12-07: Claude Haiku through the Anthropic API, so summary contexts go to a hosted provider, and a corpus whose text may not leave binds no `summary` profile (PL-62); the provider's key | owner, operator |
 | Stage 10 | platform (O-4); recovery objectives (P-2) | operator |
 | any time | whether question answering is in scope (O-6) | owner |
 
@@ -306,6 +313,11 @@ The implementation plan of M1, with its work packages and gates:
 the owner's decisions of 2026-12-06 (the models that may run, the measures of the retrieval gate, IM-40 among them,
 and C-1; section 5): [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md). Its gate, passed:
 [`docs/reports/m2-prototype-parity.md`](../reports/m2-prototype-parity.md).
+
+**M-demo: upload to map (Stages 6, 7, 9 and 8)** follows M2, before M3 (owner, 2026-12-07): the end-to-end path
+first, the scale mechanics after it. Its implementation plan, with its work packages, its gates and the owner's
+choices (the chat model, ADR 0009, the corpora, the renderer, the demo profile):
+[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md).
 
 ---
 

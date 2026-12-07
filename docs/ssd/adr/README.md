@@ -11,8 +11,8 @@ weighed, the reasoning, the consequences, and its status.
 | **Accepted** | approved by the owner. |
 | **Superseded** | replaced by a later record, which it names. |
 
-The owner accepted ten records on 2026-12-04. ADR 0009 stays Proposed: it rests on an interpretation that only the owner
-can confirm, and it blocks Stage 7 only. A record's Status section names any condition that still applies.
+The owner accepted ten records on 2026-12-04 and ADR 0009 on 2026-12-07, when they confirmed the interpretation it
+rests on (reading C, PL-50). A record's Status section names any condition that still applies.
 
 ## Index
 
@@ -26,7 +26,7 @@ can confirm, and it blocks Stage 7 only. A record's Status section names any con
 | [0006](0006-community-detection-on-analytical-projection.md) | Community detection on an in-memory projection of the attractor supergraph | Accepted (2026-12-04) | Stage 6 | the library check |
 | [0007](0007-data-synchronisation.md) | Epochs, change feeds, basis stamps, staleness flags, redirects | Accepted (2026-12-04) | Stage 2 | — |
 | [0008](0008-llm-gateway.md) | One gateway for chat and embeddings on the ADS pattern; extraction in-process | Accepted (2026-12-04) | Stage 1 | — |
-| [0009](0009-model-relationship-and-reconciliation-scope.md) | "Model Relationship and Reconciliation" is the node description service | Proposed, **rests on an unresolved interpretation** | Stage 7 | the owner's confirmation of the intended meaning |
+| [0009](0009-model-relationship-and-reconciliation-scope.md) | "Model Relationship and Reconciliation" is the node description service | Accepted (2026-12-07): reading C | Stage 7 | — |
 | [0010](0010-graph-navigation-and-visualisation.md) | Read-only backend plus web application; relational traversal first | Accepted (2026-12-04) | Stage 4 | — |
 | [0011](0011-identifiers-profiles-and-reprocessing.md) | Stable identifiers, immutable profiles, reprocessing by campaigns | Accepted (2026-12-04) | Stage 0 | — |
 

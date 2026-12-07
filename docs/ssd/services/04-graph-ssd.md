@@ -106,6 +106,16 @@ The parity profile is `neighbor_search = exact`, `threshold_estimate = exact`, `
 consolidation off (no `consolidation` keys), with the reference run's values of the prototype's parameters. It is the
 graph service's default profile set: a file shipped with the service and registered at its start-up (09 §3.1).
 
+[Proposed, PL-64] M-demo's live corpus, embedded by Qwen3 without centring
+([02 §3.2](02-ingestion-ssd.md#32-embedding-profile)), binds a growth profile `qwen3` fitted by a sweep on one axis:
+a factor `s` on the cosine distance of every cosine-scale value of the parity profile, `1 − s·(1 − value)` (the two
+bounds of the assignment threshold, the soft-merge bound, the activation alignment, the related-pair weight). A
+component shared by all vectors changes cosines in this way, and centring took such a component out of the parity
+vectors; the factor keeps every value below 1 and the values in their order. The engine grows the reference
+articles' Qwen3 vectors offline at a grid of factors, and the factor whose concept count is nearest the reference's
+on the same texts is registered; a factor that leaves no related pair is out. The sweep is reported and is not a
+calibration.
+
 ### 3.2 Structural profile
 
 | Parameter | `absolute` mode | `corpus_relative` mode |
@@ -147,7 +157,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq`, `multiplicity` (the engine's activations of the pair: two atoms that an existing concept absorbs can give one chunk that concept twice) |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine); an index on `concept_hi` serves a concept's relations from that side ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion); PL-44) |
-| `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
+| `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch`. [Proposed] The table and `concept_redirects_v1` are created in Stage 6 with their first reader, `analytics`, and stay empty until consolidation (section 7.6) writes a merge or a split: nothing writes one before then (PL-52) |
 | `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, the counters after the batch (an epoch's `counts`), durations, the job's result (a repeated completion returns it) |
 
 **Structural and name layers**

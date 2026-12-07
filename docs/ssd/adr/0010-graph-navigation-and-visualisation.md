@@ -73,3 +73,8 @@ query here gives the one confirmed retrieval method a home without inventing a q
 ## Status
 
 Accepted by the owner on 2026-12-04.
+
+Condition (the owner's approval of the M-demo plan, 2026-12-07; PL-60, PL-61): the first layout profile, `packed`,
+is a deterministic nested circle packing that starts from no previous layout, so a node may move between runs.
+Decision 6's seeding from the previous layout belongs to a force-directed profile, the later alternative. The
+renderer of this version is Canvas 2D (N-2 in [07 §12](../services/07-navigation-ssd.md#12-open-questions-and-decisions)).
