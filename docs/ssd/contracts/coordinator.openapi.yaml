@@ -762,7 +762,7 @@ components:
           $ref: '#/components/schemas/CampaignKind'
         from_profile: { type: [string, 'null'] }
         to_profile: { type: [string, 'null'] }
-        status: { type: string }
+        status: { type: string, enum: [running, completed, cancelled] }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         jobs_succeeded: { type: integer }

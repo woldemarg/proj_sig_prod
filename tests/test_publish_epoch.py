@@ -12,7 +12,6 @@ import psycopg
 import pytest
 from entitytest import bound, settle
 from graphtest import ABSOLUTE, EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, started, write
-from ig_common.profiles import profile_set
 from ig_common.worker import Task
 from ig_graph import epochs
 from pgtest import connect, needs_database, rows
@@ -233,7 +232,7 @@ STRUCTURAL = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpu
 def layered(url: str) -> str:
     """Corpus `c` also binds the `stub` extractor, the `exact` resolution and the `absolute` structural profile, before
     its first seal; the structural profile's id."""
-    bound(url, structural=next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural"))
+    bound(url, structural=ABSOLUTE)
     [(profile,)] = rows(url, STRUCTURAL)
     return profile
 

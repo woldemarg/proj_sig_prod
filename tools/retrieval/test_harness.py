@@ -6,8 +6,7 @@ import harness
 import numpy as np
 import pytest
 
-PROFILES = json.loads(harness.PROFILES.read_text(encoding="utf-8"))
-PREFIX = next(p["config"]["query_prefix"] for p in PROFILES if p["kind"] == "embedding")
+PREFIX = harness.EMBEDDING["query_prefix"]
 
 
 @pytest.fixture

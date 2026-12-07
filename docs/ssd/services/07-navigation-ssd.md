@@ -137,9 +137,9 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /map` | `level` (default: the top level); `parent` (a `node_ref`; children of that node); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state}`, `edges[]` `{source, target, weight}`, `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor`, `order` (`size` or `weight`) | community → child communities or concepts; concept → chunks by weight; entity → chunks |
-| `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated` |
+| `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
-| `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}` |
+| `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, pipeline lag, bound profiles |

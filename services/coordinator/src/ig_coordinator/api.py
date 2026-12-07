@@ -149,7 +149,7 @@ class Campaign(BaseModel):
     kind: CampaignKind
     from_profile: str | None
     to_profile: str | None
-    status: str
+    status: Literal["running", "completed", "cancelled"]
     created_by: str
     created_at: datetime
     jobs_succeeded: int
@@ -404,8 +404,8 @@ def retry_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Reque
 def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Request, key: IdempotencyKey = None) -> Job:
     def run() -> Job:
         job = _job(conn, job_id, lock=True)
-        if job["ordering_key"] is not None:
-            raise http.ApiError("conflict", "an ordered job is replaced only by a campaign (09 §4)")
+        if job["ordering_key"] is not None or job["scope"]["kind"] == "batch":  # a batch's extraction, too
+            raise http.ApiError("conflict", "an ordered job or a batch's is replaced only by a campaign (09 §4)")
         if job["status"] not in ("queued", "running", "dead"):
             raise http.ApiError("conflict", f"the job is {job['status']}")
         # A running job's worker finds it no longer leased at its next heartbeat and stops (09 §4).

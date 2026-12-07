@@ -39,7 +39,8 @@ from spike import BASE, LAM, SEED, SEEDS, TOP, jsonl
 MODES = ("hybrid", "bridge")
 RESAMPLES, MARGIN, LIVE = 1000, 0.02, 0.999  # the prototype's bootstrap; its parity margin; the live vectors' cosine
 WORKERS, EVERY = 4, 16  # requests in flight; one question in EVERY timed alone
-PROFILES = Path(__file__).with_name("profiles.json")
+PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text(encoding="utf-8"))  # the gate corpus's
+EMBEDDING = next(p["config"] for p in PROFILES if p["kind"] == "embedding")
 
 
 def bridges(out: Path) -> int:
@@ -117,10 +118,9 @@ def sets(url: str, corpus: str, cases_json: Path, out: Path) -> int:
 
 def replay(out: Path) -> int:
     r = recorded()
-    [profile] = [p["config"] for p in json.loads(PROFILES.read_text(encoding="utf-8")) if p["kind"] == "embedding"]
-    texts = [profile["query_prefix"] + question["question"] for question in r.questions]
+    texts = [EMBEDDING["query_prefix"] + question["question"] for question in r.questions]
     out.write_text(
-        json.dumps({"model": profile["expected_model"], "vectors": dict(zip(texts, r.q.tolist(), strict=True))}),
+        json.dumps({"model": EMBEDDING["expected_model"], "vectors": dict(zip(texts, r.q.tolist(), strict=True))}),
         encoding="utf-8",
     )
     return 0
@@ -225,8 +225,7 @@ def run(split: str, corpus: str, out: Path) -> int:
 
 def vectors(served: Path, out: Path) -> int:
     r = recorded()
-    [profile] = [p["config"] for p in json.loads(PROFILES.read_text(encoding="utf-8")) if p["kind"] == "embedding"]
-    row = {profile["query_prefix"] + question["question"]: i for i, question in enumerate(r.questions)}
+    row = {EMBEDDING["query_prefix"] + question["question"]: i for i, question in enumerate(r.questions)}
     live = {line["text"]: line["vector"] for line in jsonl(served)}
     unknown = sorted(
         text for text in live if text not in row

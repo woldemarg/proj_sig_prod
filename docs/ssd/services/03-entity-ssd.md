@@ -343,8 +343,10 @@ its own transaction:
 4. Write the job's `applied` row, without a batch, and complete with `entity.batch.resolved.v1` of cause `reresolve`.
 
 The copies hold one corpus and the live tables every corpus: every statement of the comparison and of the change is
-bound to the corpus. `forms_v1` and `links` change only at the commit, so a reader never sees two profiles mixed, and
-a cancel or a crash leaves nothing to clean. No link is removed and added back; with an unchanged profile the net
+bound to the corpus. `forms_v1` and `links` change only at the commit, so a reader of the entity layer never sees two
+profiles mixed, and a cancel or a crash leaves nothing to clean. The structural layer follows at the closing build,
+as it follows every batch: until that build commits, a reader that joins `forms_v1` with `chunk_entities_v1` sees the
+new forms beside the old links. No link is removed and added back; with an unchanged profile the net
 change is empty. `graph.build_structural` applies the changes as usual, and one epoch of cause `reresolve` publishes
 them. The replay is one transaction under one lease and is not resumable; per-batch jobs with kept staging arrive when
 a corpus is too large for that, with `reextract` (Stage 5).
