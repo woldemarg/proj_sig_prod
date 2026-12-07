@@ -30,7 +30,6 @@ LATER = {
     "ingestion": [("Stage 4", "delete /v1/corpora/{corpus_id}/documents/{document_id}")],
     "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
     "navigation": [
-        ("Stage 4", "post /v1/corpora/{corpus_id}/search"),
         ("Stage 6", "get /v1/corpora/{corpus_id}/health-report"),
         ("Stage 6", "get /v1/corpora/{corpus_id}/nodes/{node_ref}/children"),
         ("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary"),

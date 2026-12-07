@@ -1,0 +1,399 @@
+"""Search (07 §7.3, §8; plan WP4.6): the `hybrid`, `bridge` and `lexical` modes. On a generated corpus written into the
+contracts' tables: every mode against the prototype's ranking on the service's candidates, the bridge's reach, the
+guards, the fallback to `lexical`, the response. On the reference corpus built through the service path: the bridge
+step's chunks for the 200 recorded seed sets, and the ranking of their stand-in queries (criterion 1 of 07 §10)."""
+
+import json
+import random
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import numpy as np
+import pytest
+import yaml
+from entitytest import IN_ORDER, reference_corpus, settle
+from fastapi.testclient import TestClient
+from graphtest import ABSOLUTE
+from ig_common import gateway
+from ig_common.forms import word_grams
+from ig_navigation import api, search
+from ingestiontest import DIMENSIONS, FIXTURE, JOURNAL, READER, ROUTED, Gateway, add
+from jsonschema import Draft202012Validator
+from pgtest import connect, needs_database, role_url, rows
+from pipelinetest import PROFILE, bind
+from psycopg.rows import dict_row
+
+C = "/v1/corpora/c"
+WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+FORMS = ["kappa", "lambda mu", "nu", "xi omicron", "pi"]  # name forms; `nu` is two entities' form, `pi` a hub's
+RESOLUTION = {"type": "exact", "max_form_words": 6, "min_form_chars": 3, "numeric_forms": False}
+_contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/navigation.openapi.yaml").read_text())
+RESPONSE = Draft202012Validator({"$ref": "#/components/schemas/SearchResponse", "components": _contract["components"]})
+
+
+def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
+    """Corpus `c`: `size` current chunks of words and name forms, each with a random unit vector under a bound
+    uncentred embedding profile, and a bound resolution profile. An entity per form and a second one for `nu`; their
+    name links where a text holds the form, bridging at two chunks or more but `pi`'s, a hub's; mention links, which
+    bridge nothing. Beside them a retired chunk and a chunk of corpus `d`, each holding every form and linked to it."""
+    pick = random.Random(seed)
+    texts = []
+    for _ in range(size):
+        words = pick.choices(WORDS, k=pick.randint(2, 8))
+        for form in pick.sample(FORMS, pick.randint(0, 2)):
+            words.insert(pick.randint(0, len(words)), form.title())
+        texts.append(" ".join(words))
+    profiles = bind(url, embedding=ROUTED, resolution=RESOLUTION)
+    with connect(url, "ingestion") as conn:
+        chunks = add(conn, "a", [0] * size, texts=texts)
+        [retired] = add(conn, "r", [0], texts=[" ".join(FORMS)])
+        [elsewhere] = add(conn, "o", [0], corpus="d", texts=[" ".join(FORMS)])
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+        conn.execute("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE chunk_id = %s", (retired,))
+    drawn = np.random.default_rng(seed).normal(size=(size + 2, DIMENSIONS))
+    drawn /= np.linalg.norm(drawn, axis=1, keepdims=True)
+    every = [*chunks, retired, elsewhere]
+    with connect(url) as admin:
+        admin.cursor().executemany(
+            "UPDATE ingestion.chunk_vectors SET embedding_profile = %s, vector = %s WHERE chunk_id = %s",
+            [(profiles["embedding"], str(v.tolist()), chunk) for v, chunk in zip(drawn, every, strict=True)],
+        )
+        stored = dict(admin.execute("SELECT chunk_id, vector::text FROM ingestion.chunk_vectors").fetchall())
+        x = np.array([json.loads(stored[chunk]) for chunk in chunks])  # as stored, in single precision
+
+        def entity(corpus: str, key: str, form: str) -> int:
+            [(number,)] = admin.execute(
+                "INSERT INTO entity.entities (corpus_id, canonical_key, canonical_form, label, status,"
+                " resolution_profile, created_change_seq) VALUES (%s, %s, %s, 'kind', 'active', 'resolution:x', 1)"
+                " RETURNING entity_id",
+                (corpus, key, form.title()),
+            ).fetchall()
+            admin.execute(
+                "INSERT INTO entity.forms (corpus_id, form_words, entity_id, origin, projectable, resolution_profile)"
+                " VALUES (%s, %s, %s, 'canonical', true, 'resolution:x')",
+                (corpus, form, number),
+            )
+            return int(number)
+
+        entities = [(entity("c", form, form), form) for form in FORMS] + [(entity("c", "nu again", "nu"), "nu")]
+        held = np.array([[form in word_grams(text) for _, form in entities] for text in texts])
+        degree = held.sum(axis=0)
+        status = [
+            "hub" if form == "pi" else "bridging" if d >= 2 else "singleton"
+            for (_, form), d in zip(entities, degree, strict=True)
+        ]
+        others = [(entity("d", form, form), form) for form in FORMS]
+        admin.cursor().executemany(  # `entity_nodes_v1` shows a corpus's nodes once it has a structural state
+            "INSERT INTO graph.structural_state (corpus_id, structural_profile, max_degree, link_degree, bridge_degree,"
+            " current_chunks) VALUES (%s, 'structural:x', 50, 10, 100, %s)",
+            [("c", size), ("d", 1)],
+        )
+        admin.cursor().executemany(
+            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
+            " name_status, status) VALUES (%s, %s, 2, %s, 'bridging', %s, 'active')",
+            [(e, "c", int(d), s) for (e, _), d, s in zip(entities, degree, status, strict=True)]
+            + [(e, "d", 1, "bridging") for e, _ in others],
+        )
+        links = [("c", chunks[row], entities[j][0], "name") for row, j in np.argwhere(held)]
+        links += [("c", retired, e, "name") for e, _ in entities]
+        links += [("d", elsewhere, e, "name") for e, _ in others]
+        links += [("c", pick.choice(chunks), e, "mention") for e, _ in entities for _ in range(2)]
+        admin.cursor().executemany(
+            "INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, label, score)"
+            " VALUES (%s, %s, %s, %s, 'kind', NULL) ON CONFLICT DO NOTHING",
+            links,
+        )
+    bridging = held & np.array([s == "bridging" for s in status])
+    return SimpleNamespace(chunks=chunks, texts=texts, x=x, entities=entities, bridging=bridging, retired=retired,
+                           profile=profiles["embedding"], status=status)  # fmt: skip
+
+
+def unit(v: np.ndarray) -> np.ndarray:
+    return v / np.linalg.norm(v)
+
+
+def expected(g: SimpleNamespace, text: str, q: np.ndarray, lex: dict[int, float], mode: str, n: int) -> list[Any]:
+    """The prototype's ranking on the service's candidates, the lexical spike's model with zeros outside the list:
+    `bm25_fusion` and the bridge query (`residual_ranking` of `EntityGraph.bridges`); `(chunk, score, role, via)` of
+    every chunk ranked, ties by chunk id."""
+    chunk = np.array(g.chunks)
+
+    def order(scores: np.ndarray) -> list[int]:
+        return sorted(np.flatnonzero(np.isfinite(scores)), key=lambda i: (-scores[i], chunk[i]))
+
+    lexical = np.array([lex.get(c, 0.0) for c in g.chunks])
+    listed = order(np.where(lexical > 0, lexical, -np.inf))[:n]
+    if mode == "lexical":
+        return [(chunk[i], lexical[i], "base", None) for i in listed]
+    dense = g.x @ q
+    candidates = np.zeros(len(chunk), dtype=bool)
+    candidates[listed + order(dense)[:n]] = True
+    inside = np.zeros(len(chunk))
+    inside[listed] = lexical[listed] / lexical.max() if listed else 0.0
+    base = np.where(candidates, dense + (0.3 if mode == "hybrid" else 0.1) * inside, -np.inf)
+    if mode == "hybrid":
+        return [(chunk[i], base[i], "base", None) for i in order(base)]
+    seeds = order(base)[:2]
+    asked = np.array([form in word_grams(text) for _, form in g.entities])
+    names = g.bridging[seeds].any(axis=0) & ~asked
+    bridged = g.bridging[:, names].any(axis=1)
+    bridged[seeds] = True
+    base = np.where(candidates, base, np.where(bridged, dense, -np.inf))
+    residual = q - (g.x[seeds] @ q)[:, None] * g.x[seeds]
+    norm = np.linalg.norm(residual, axis=1, keepdims=True)
+    bonus = (np.divide(residual, norm, out=np.zeros_like(residual), where=norm > 0) @ g.x.T).max(axis=0)
+    seed = np.isin(np.arange(len(chunk)), seeds)
+    score = base + np.where(seed, 0.2 + 1, 0.2 * bonus * bridged)
+    role = np.where(seed, "seed", np.where(bridged, "bridge", "base"))
+    via = [[e for j, (e, _) in enumerate(g.entities) if names[j] and g.bridging[i, j]] for i in range(len(chunk))]
+    return [(chunk[i], score[i], role[i], via[i] if role[i] == "bridge" else None) for i in order(score)]
+
+
+def navigation(fake: Gateway, timeout: float = 5.0) -> httpx.Client:
+    fake.caller, fake.input_type = "navigation", "query"
+    return gateway.client("http://gateway", "token", "navigation", httpx.MockTransport(fake), timeout)
+
+
+def client(url: str, fake: Gateway | None = None, candidates: int = 200) -> TestClient:
+    embedder = navigation(fake) if fake else None
+    return TestClient(api.create(role_url(url, "navigation"), 50, 50, 5.0, embedder, candidates))
+
+
+def asked(c: TestClient, query: str, mode: str, k: int = 100, **body: Any) -> dict[str, Any]:
+    answer = c.post(f"{C}/search", json={"query": query, "mode": mode, "k": k, **body}, headers=READER)
+    assert answer.status_code == 200, answer.text
+    found: dict[str, Any] = answer.json()
+    RESPONSE.validate(found)
+    return found
+
+
+def once(c: TestClient, query: str, mode: str, **body: Any) -> dict[str, Any]:
+    with c:  # its pool opens with the application
+        return asked(c, query, mode, **body)
+
+
+def lexical_scores(url: str, text: str) -> dict[int, float]:
+    return dict(rows(url, "SELECT * FROM ingestion_api.lexical_search_v1('c', %s, 10000)", (text,)))
+
+
+# Pure.
+
+
+def test_a_residual_query_of_zero_length_stays_zero_and_ties_break_by_chunk() -> None:
+    seeds = np.array([[1.0, 0.0], [0.6, 0.8]])
+    assert search.probes(np.array([1.0, 0.0]), seeds).ravel() == pytest.approx([0.0, 0.0, 0.8, -0.6])
+    hits = {c: search.Hit(c, s) for c, s in [(3, 0.5), (1, 0.5), (2, 0.9)]}
+    assert [hit.chunk_id for hit in search.best(hits, 3)] == [2, 1, 3]
+
+
+# The generated corpus.
+
+
+@needs_database
+@pytest.mark.parametrize("n", [3, 200])
+def test_every_mode_ranks_as_the_prototype_on_the_service_s_candidates(url: str, n: int) -> None:
+    """Questions with and without names and lexical matches, one whose vector is a chunk's (its residual query is
+    zero), at a candidate list shorter than the corpus and at one that holds it."""
+    g = generated(url)
+    draw = np.random.default_rng(1)
+    questions = [(text, unit(draw.normal(size=DIMENSIONS))) for text in ["alpha kappa", "Lambda Mu beta nu", "omega"]]
+    questions += [("theta xi omicron", unit(draw.normal(size=DIMENSIONS))), ("omega", g.x[7])]
+    fake = Gateway()
+    with client(url, fake, n) as c:
+        for text, q in questions:
+            fake.vector = lambda _, q=q: q.tolist()
+            for mode in ("hybrid", "bridge", "lexical"):
+                found = asked(c, text, mode, explain=True)
+                assert found["mode_used"] == mode and found["basis"] == {"epoch": None, "run_id": None}
+                want = expected(g, text, q, lexical_scores(url, text), mode, n)
+                assert [r["chunk_id"] for r in found["results"]] == [w[0] for w in want], (text, mode)
+                assert [r["score"] for r in found["results"]] == pytest.approx([w[1] for w in want], abs=1e-6)
+                assert [r["role"] for r in found["results"]] == [w[2] for w in want], (text, mode)
+                assert [r.get("via") for r in found["results"]] == [
+                    None if w[3] is None else [f"entity:{e}" for e in w[3]] for w in want
+                ]
+    seeded = once(client(url, fake, n), "omega", "bridge")["results"]
+    assert seeded[0]["chunk_id"] == g.chunks[7] and seeded[0]["role"] == "seed"  # the chunk the query equals
+
+
+@needs_database
+def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_does_not_hold(url: str) -> None:
+    g = generated(url)
+    nu, nu_again = (e for e, form in g.entities if form == "nu")
+    by_form = {form: [g.chunks[i] for i in np.flatnonzero(g.bridging[:, j])] for j, (_, form) in enumerate(g.entities)}
+    holder = by_form["nu"][0]
+    q = g.x[g.chunks.index(holder)].tolist()
+    named = {"corpus": "c", "profile": g.profile, "query": str(q), "seeds": [holder], "probes": [str(q)]}
+    with connect(url, "navigation") as conn:
+        conn.row_factory = dict_row  # as the API reads
+        found = {row["chunk_id"]: row for row in conn.execute(search.BRIDGE, named | {"grams": []})}
+        held = {form for form, chunks in by_form.items() if holder in chunks}
+        assert set(found) == {holder}.union(*(by_form[form] for form in held))  # not the retired chunk, nor `d`'s
+        assert all(set(row["via"]) <= {e for e, form in g.entities if form in held} for row in found.values())
+        assert found[holder]["via"] == sorted(e for e, form in g.entities if form in held)
+        assert {nu, nu_again} <= set(found[holder]["via"])  # a form's every entity
+        assert found[holder]["cosine"] == pytest.approx(1.0) and found[holder]["bonus"] == pytest.approx(1.0)
+        without = {row["chunk_id"] for row in conn.execute(search.BRIDGE, named | {"grams": ["nu", "omega"]})}
+        assert without == {holder}.union(*(by_form[form] for form in held - {"nu"}))  # an asked name bridges nothing
+        assert "pi" not in by_form or not by_form["pi"]  # a hub's name is no bridge, as `bridging` shows
+        conn.execute("SET enable_seqscan = off")  # every statement reads through its indexes
+        for name in ("PROFILES", "VECTORS", "BRIDGE", "SNIPPETS"):
+            statement = getattr(search, name)
+            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, named | {
+                "grams": ["nu"], "chunks": [holder]}).fetchall())  # fmt: skip
+            assert "Seq Scan" not in plan, (name, plan)
+            lines = plan.splitlines()
+            for at, line in enumerate(lines):
+                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
+
+
+@needs_database
+def test_a_corpus_of_one_chunk_has_one_seed(url: str) -> None:
+    profiles = bind(url, embedding=ROUTED)
+    with connect(url, "ingestion") as conn:
+        [chunk] = add(conn, "a", [0], texts=["alpha beta"])
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+    with connect(url) as admin:
+        admin.execute("UPDATE ingestion.chunk_vectors SET embedding_profile = %s", (profiles["embedding"],))
+    fake = Gateway()
+    fake.vector = lambda _: [0.6, 0.8, 0.0, 0.0]
+    with client(url, fake) as c:
+        [only] = asked(c, "beta", "bridge", explain=True)["results"]
+        assert (only["chunk_id"], only["role"]) == (chunk, "seed")
+        assert only["score"] == pytest.approx(0.6 + 0.1 + 0.2 + 1)  # its cosine, its whole lexical share, the pin
+        assert only["scores"] == {"dense": pytest.approx(0.6), "lexical": pytest.approx(only["scores"]["lexical"]),
+                                  "bonus": pytest.approx(1.2)}  # fmt: skip
+
+
+@needs_database
+def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_vectors_were(url: str) -> None:
+    g = generated(url)
+    fake = Gateway()
+    fake.vector = lambda _: g.x[0].tolist()
+    lexical = [r["chunk_id"] for r in once(client(url, fake), "alpha kappa", "lexical")["results"]]
+    assert fake.heard == []  # lexical asks the gateway nothing
+    assert lexical == [c for c, _ in sorted(lexical_scores(url, "alpha kappa").items(), key=lambda s: (-s[1], s[0]))]
+
+    def fallback(fake: Gateway) -> list[int]:
+        found = once(client(url, fake), "alpha kappa", "bridge")
+        assert found["mode_used"] == "lexical" and {r["role"] for r in found["results"]} == {"base"}
+        return [r["chunk_id"] for r in found["results"]]
+
+    down = Gateway()
+    down.down = 2
+    assert fallback(down) == lexical
+    slow = Gateway()
+    slow.failures = [httpx.ReadTimeout("past the deadline")]
+    slow.vector = fake.vector
+    assert fallback(slow) == lexical
+    other = Gateway()
+    other.route |= {"model": "provider/model-b"}  # the route does not report the profile
+    assert fallback(other) == lexical and other.requests == []  # the route is checked first
+    short = Gateway()
+    short.vector = lambda _: [1.0, 0.0]  # a vector of another dimension
+    assert fallback(short) == lexical
+    with connect(url) as admin:
+        admin.execute(
+            'UPDATE pipeline.profiles SET config = config || \'{"centring": "running_mean"}\''
+            " WHERE kind = 'embedding'"
+        )
+    centred = Gateway()
+    assert fallback(centred) == lexical and centred.heard == []  # refused before the gateway is asked
+    with connect(url) as admin:
+        admin.execute("DELETE FROM pipeline.corpus_profiles WHERE kind = 'embedding'")
+    assert fallback(Gateway()) == lexical
+
+
+@needs_database
+def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str) -> None:
+    g = generated(url)
+    fake = Gateway()
+    fake.vector = lambda _: g.x[3].tolist()
+    with connect(url) as admin:
+        [(run,)] = admin.execute(
+            "INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state)"
+            " VALUES ('c', %s, %s, 'active') RETURNING growth_run",
+            (PROFILE, g.profile),
+        ).fetchall()
+        admin.execute(
+            "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
+            " documents) VALUES ('c', 1, 'sealed', now(), 0, 0, 0)"
+        )
+        admin.execute(
+            "INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)"
+            " VALUES ('c', 1, 'batch', 1, %s, '{}', '{}')",
+            (run,),
+        )
+    with client(url, fake) as c:
+        plain = asked(c, "gamma kappa", "bridge", k=5)
+        assert plain["basis"] == {"epoch": 1, "run_id": None} and len(plain["results"]) == 5
+        assert [r["rank"] for r in plain["results"]] == [1, 2, 3, 4, 5]
+        assert all("scores" not in r for r in plain["results"])
+        texts = dict(zip(g.chunks, g.texts, strict=True))
+        assert all(r["snippet"] == texts[r["chunk_id"]][:200] for r in plain["results"])
+        explained = asked(c, "gamma kappa", "bridge", explain=True)["results"]
+        lexical = lexical_scores(url, "gamma kappa")
+        for r in explained:
+            parts = r["scores"]
+            share = (parts["lexical"] or 0.0) / max(lexical.values())
+            assert r["score"] == pytest.approx(parts["dense"] + 0.1 * share + (parts["bonus"] or 0.0))
+            assert parts["lexical"] == lexical.get(r["chunk_id"]) or r["role"] == "bridge"
+        for refused in [{"k": 0}, {"k": 101}, {"query": ""}, {"query": "a" * 2001}, {"mode": "dense"}]:
+            body = {"query": "alpha", "mode": "hybrid"} | refused
+            answer = c.post(f"{C}/search", json=body, headers=READER)
+            assert answer.status_code == 400 and answer.json()["error"]["code"] == "invalid_request", refused
+        assert c.post(f"{C}/search", json={"query": "alpha", "mode": "hybrid"}).status_code == 401
+        assert (
+            c.post("/v1/corpora/none/search", json={"query": "a", "mode": "hybrid"}, headers=READER).status_code == 404
+        )
+    long = "word " * 100
+    with connect(url, "ingestion") as conn:
+        [chunk] = add(conn, "l", [0], texts=[long])
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = %s", (chunk,))
+    [hit] = once(client(url), "word", "lexical")["results"]
+    assert hit["snippet"] == long[:200]
+
+
+# The reference corpus.
+
+
+@needs_database
+@pytest.mark.skipif(not JOURNAL, reason="IG_REFERENCE_JOURNAL is not set: the name layer needs the chunk texts")
+def test_the_bridge_step_and_its_ranking_equal_the_reference_for_the_200_seed_sets(url: str) -> None:
+    """Criterion 1 of 07 §10 and the second half of criterion 3 of 04 §10: from each case's seeds the bridge reaches
+    exactly the prototype's chunks, through the names the case's question does not hold. And the ranking of the
+    stand-in query `x[s] + x[s + 1]` over every chunk's cosine, with no lexical part, gives the prototype's six best
+    and their scores (`tools/parity/entities.py`)."""
+    cases = json.loads((FIXTURE / "entities.json").read_text(encoding="utf-8"))["cases"]
+    reference_corpus(url, texts=True, structural=ABSOLUTE)
+    settle(url)
+    chunk = [number for (number,) in rows(url, IN_ORDER)]
+    row = {number: at for at, number in enumerate(chunk)}
+    texts = dict(rows(url, "SELECT chunk_id, text FROM ingestion.chunks"))
+    x = np.load(FIXTURE / "vectors.npy")
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.corpus_profiles WHERE kind = 'embedding'")
+    with connect(url, "navigation") as conn:
+        conn.row_factory = dict_row  # as the API reads
+        for case in cases:
+            question = re.split(r"(?<=[.!?])\s", texts[chunk[case["question_chunk"]]])[0]
+            grams = sorted(word_grams(question))
+            q = x[case["seeds"][0]] + x[(case["seeds"][0] + 1) % len(x)]
+            q /= np.linalg.norm(q)
+            named = {"corpus": "c", "profile": profile, "query": str(q.tolist()), "grams": grams, "probes": []}
+            seeds = [chunk[at] for at in case["seeds"]]
+            reached = {row[r["chunk_id"]] for r in conn.execute(search.BRIDGE, named | {"seeds": seeds})}
+            assert reached | set(case["seeds"]) == set(case["bridged"]), case
+            base = {
+                r["chunk_id"]: search.Hit(r["chunk_id"], r["cosine"], dense=r["cosine"])
+                for r in conn.execute(search.DENSE, named | {"n": len(chunk)})
+            }
+            top = [chunk[at] for at in case["top"][:2]]
+            if not case["seed_tie"]:
+                assert {hit.chunk_id for hit in search.best(base, 2)} == set(top), case
+            ranked = search.best(search.pinned(conn, named, base, top, q, grams), len(case["top"]))
+            assert {row[hit.chunk_id] for hit in ranked[:2]} == set(case["top"][:2])
+            assert [row[hit.chunk_id] for hit in ranked[2:]] == case["top"][2:], case
+            assert [hit.score for hit in ranked] == pytest.approx(case["scores"], abs=1e-5)
