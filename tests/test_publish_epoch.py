@@ -1,17 +1,22 @@
-"""`graph.publish_epoch` on a migrated database (04 §7.5, §7.8) while no structural profile is bound: the latent layer's
-event alone triggers a batch's epoch. An epoch records the counters and the threshold that the growth log holds for its
-batch, and files the changes of its batches only; it is published once, atomically, under its corpus's lock. The
-scheduler queues the jobs, and graph workers that validate their jobs and events run them."""
+"""`graph.publish_epoch` on a migrated database (04 §7.5, §7.8). While no structural profile is bound, the latent
+layer's event alone triggers a batch's epoch; once one is, both layers' events do, in either order. An epoch records
+the counters and the threshold that each layer's log holds for its batch, and files the changes of its batches only;
+an epoch of another cause takes the lower marker and is published once per job, such as the epoch of a `restructure`
+campaign's threshold sweep. Each is published once, atomically, under its corpus's lock. The scheduler queues the
+jobs, and graph and entity workers that validate their jobs and events run them."""
 
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import psycopg
 import pytest
-from graphtest import EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, write
+from entitytest import bound, settle
+from graphtest import ABSOLUTE, EPOCHS, REQUEUE, ROWS, around, jobs, run, schedule, sealed, started, write
 from ig_common.worker import Task
 from ig_graph import epochs
 from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim, until
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 EIGHT = [*ROWS, *(around(centre, seed) for centre, seed in ((0, 11), (1, 12), (2, 13), (0, 14)))]
@@ -37,6 +42,16 @@ def grown(url: str, seq: int) -> Batch:
 
 def published(url: str) -> list[tuple[str, dict[str, Any]]]:
     return [(e["subject"], e["payload"]) for e in logged_events(url) if e["event_type"] == epochs.PUBLISHED]
+
+
+def sweep(growth: str, scope: str) -> dict[str, Any]:
+    """A corpus-scoped publication of a threshold sweep: an epoch of another cause than `batch` (PL-21)."""
+    fields = {
+        "job_type": epochs.JOB,
+        "profile_id": growth,
+        "input": {"through_batch_seq": None, "cause": "threshold_sweep"},
+    }
+    return job(1, key=None, kind="corpus", scope_id=scope) | fields
 
 
 def publication(seq: int, growth: str) -> dict[str, Any]:
@@ -189,21 +204,192 @@ def test_a_publication_waits_on_its_corpus_s_lock_and_one_whose_lease_was_taken_
     assert rows(url, EPOCHS) == [(1, "batch", 1, 1, None, counts, thresholds)]
 
 
-@pytest.mark.parametrize(("case", "code"), [("a batch not grown", "conflict"), ("another cause", "invalid_request")])
+@pytest.mark.parametrize("case", ["a batch not grown", "a batch not built"])
 def test_a_publication_the_corpus_cannot_take_fails_for_good_and_publishes_nothing(
-    url: str, growth: str, case: str, code: str
+    url: str, growth: str, case: str
 ) -> None:
+    if case == "a batch not built":
+        layered(url)
     grown(url, 1)
     with connect(url, "coordinator") as conn:
         if case == "a batch not grown":  # epoch 1 taken off the key: epoch 2 reaches a run that applied batch 1 only
             first, _ = enqueue(conn, publication(1, growth), publication(2, growth))
             with connect(url) as admin:
                 cancel(admin, first)
-        else:  # a consolidation's or a rebuild's epoch: their key arrives with them (Stage 3)
-            rebuilt = {"cause": "rebuild"}  # `through_batch_seq` may be left out (10 §5)
-            other = {"job_type": epochs.JOB, "profile_id": growth, "input": rebuilt}
-            enqueue(conn, job(1, key=None, kind="corpus", scope_id="c") | other)
+        else:  # the structural layer has not built batch 1, which the latent layer grew
+            enqueue(conn, publication(1, growth))
     pending = rows(url, PENDING)
     assert run(url, epochs.JOB)
-    assert jobs(url, epochs.JOB)[-1] == ("dead", 1, code)
+    assert jobs(url, epochs.JOB)[-1] == ("dead", 1, "conflict")
     assert (rows(url, EPOCHS), rows(url, PENDING), published(url)) == ([], pending, [])
+
+
+NAMES = ["Ada Ito", "Bo Lund", "Cy Dee", "Di Fo"]
+BUILT = "SELECT counts FROM graph.structural_log WHERE batch_seq = %s"
+STRUCTURAL = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = 'c' AND kind = 'structural'"
+
+
+def layered(url: str) -> str:
+    """Corpus `c` also binds the `stub` extractor, the `exact` resolution and the `absolute` structural profile, before
+    its first seal; the structural profile's id."""
+    bound(url, structural=ABSOLUTE)
+    [(profile,)] = rows(url, STRUCTURAL)
+    return profile
+
+
+def sealed_with_names(url: str, seq: int) -> None:
+    """Batch `seq` of `EIGHT` sealed. Each row's text names the first of four entities and one of the others, the
+    last row's a new entity instead: each batch creates an entity, and the first one's degree crosses `max_degree`."""
+    vectors = EIGHT[seq - 1]
+    texts = [f"{NAMES[0]} met {NAMES[1 + (i + seq) % 3]}." for i in range(len(vectors) - 1)]
+    texts.append(f"{NAMES[0]} met Eve No{seq}.")
+    write(url, (f"d{seq}", vectors, texts))
+    assert sealed(url) == seq
+
+
+def applied(url: str, *layers: str) -> None:
+    """The batch applied by each layer in turn, a scheduler pass after each: the latent growth; the extraction, the
+    resolution and the structural build."""
+    for layer in layers:
+        assert run(url) if layer == "latent" else settle(url) >= 3
+        schedule(url)
+
+
+def counters(url: str, seq: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Both layers' counters after batch `seq`, as the run's tables and the structural log hold them; the threshold."""
+    [(concepts, memberships, related, threshold)] = rows(url, NOW)
+    [(built,)] = rows(url, BUILT, seq)
+    return {"concepts": concepts, "memberships": memberships, "related_to_edges": related} | built, {
+        "assign_threshold": threshold
+    }
+
+
+def test_eight_batches_of_both_layers_are_eight_epochs_whichever_layer_applies_a_batch_first(
+    url: str, growth: str
+) -> None:
+    profile = layered(url)
+    expected, payloads = [], []
+    for seq in range(1, 9):
+        sealed_with_names(url, seq)
+        applied(url, *(("latent", "structural") if seq % 2 else ("structural", "latent")))
+        counts, thresholds = counters(url, seq)
+        entities = [(n, c) for s, n, c in rows(url, PENDING) if s == seq and n.startswith("entity:")]
+        assert run(url, epochs.JOB)  # the one epoch the two events queued
+        assert [(n, c) for e, n, c in rows(url, FILED) if e == seq and n.startswith("entity:")] == entities
+        expected.append((seq, "batch", seq, 1, profile, counts, thresholds))
+        payloads.append((seq, counts, len(entities)))
+    assert rows(url, EPOCHS) == expected  # invariant 3 of 01 §15: both layers had applied each epoch's batch
+    offsets = "SELECT through_change_seq FROM graph.{} ORDER BY 1"
+    assert rows(url, offsets.format("epochs")) == rows(url, offsets.format("structural_log"))
+    assert jobs(url, epochs.JOB) == [("succeeded", 1, None)] * 8
+    events = [(p["epoch"], p["counts"], p["changed_entities"]) for _, p in published(url)]
+    assert events == payloads
+    assert any(entities for *_, entities in payloads) and expected[-1][5]["hub_anchors"] > 0, "premise: changes, hubs"
+
+
+@pytest.mark.parametrize("ahead", ["latent", "structural"])
+def test_a_batch_either_layer_applies_before_the_epoch_of_the_batch_before_it_stays_out_of_that_epoch(
+    url: str, growth: str, ahead: str
+) -> None:
+    profile = layered(url)
+    sealed_with_names(url, 1)
+    applied(url, "latent", "structural")  # epoch 1 queued, not run
+    counts, thresholds = counters(url, 1)
+    first = rows(url, PENDING)
+    sealed_with_names(url, 2)
+    applied(url, ahead)
+    later = [row for row in rows(url, PENDING) if row[0] == 2]
+    assert later and rows(url, "SELECT max(batch_seq) FROM graph.structural_log") == [
+        (2 if ahead == "structural" else 1,)
+    ]
+    assert run(url, epochs.JOB)
+    assert rows(url, EPOCHS) == [(1, "batch", 1, 1, profile, counts, thresholds)]  # nothing of batch 2 counted
+    assert [(1, *row[1:]) for row in first] == rows(url, FILED)
+    assert rows(url, PENDING) == later  # nor filed
+
+
+def test_an_epoch_of_another_cause_takes_the_lower_marker_and_each_layer_s_newest_counters_once_per_job(
+    url: str, growth: str
+) -> None:
+    profile = layered(url)
+    for seq in (1, 2):
+        sealed_with_names(url, seq)
+        applied(url, "latent", "structural")
+        assert run(url, epochs.JOB)
+    sealed_with_names(url, 3)
+    applied(url, "latent")  # the latent layer is a batch ahead
+    newest, thresholds = counters(url, 2)  # the latent counters of batch 3, the structural ones of batch 2
+    with connect(url, "coordinator") as conn:
+        ids = enqueue(conn, sweep(growth, "sweep-1"), sweep(growth, "sweep-2"))
+    pending = rows(url, PENDING)
+    while run(url, epochs.JOB):
+        pass
+    query = "SELECT epoch, cause, through_batch_seq, job_id::text, counts, thresholds FROM graph.epochs ORDER BY epoch"
+    swept = [(3 + n, "threshold_sweep", 2, ids[n], newest, thresholds) for n in (0, 1)]
+    assert rows(url, query)[2:] == swept
+    assert rows(url, "SELECT structural_profile FROM graph.epochs") == [(profile,)] * 4
+    assert pending and rows(url, PENDING) == pending  # batch 3's changes wait for an epoch that includes it
+    applied(url, "structural")  # batch 3 built since: the markers moved, and its epoch is queued
+    with connect(url) as admin:
+        admin.execute(REQUEUE, (epochs.JOB,))  # every publication delivered again
+    while run(url, epochs.JOB):
+        pass
+    assert (rows(url, query)[2:4], rows(url, PENDING)) == (swept, [])
+    results = "SELECT job_id::text, result FROM pipeline.jobs WHERE job_type = %s ORDER BY result->'epoch'"
+    again = [(job_id, r["epoch"], r["through_batch_seq"], r["counts"]) for job_id, r in rows(url, results, epochs.JOB)]
+    assert again[2:4] == [(ids[n], 3 + n, 2, newest) for n in (0, 1)]  # each job its own epoch, as it was published
+    events = [(p["epoch"], p["through_batch_seq"], p["cause"]) for _, p in published(url)]
+    assert events == [
+        (1, 1, "batch"),
+        (2, 2, "batch"),
+        (3, 2, "threshold_sweep"),
+        (4, 2, "threshold_sweep"),
+        (5, 3, "batch"),
+    ]
+    with connect(url) as admin, pytest.raises(psycopg.errors.CheckViolation):  # a batch's epoch is keyed by its batch
+        admin.execute("UPDATE graph.epochs SET job_id = gen_random_uuid() WHERE epoch = 1")
+
+
+def test_an_epoch_of_another_cause_on_a_latent_only_corpus_takes_the_latent_marker_and_newest_counters(
+    url: str, growth: str
+) -> None:
+    grown(url, 1)
+    counts, thresholds, _ = grown(url, 2)
+    with connect(url, "coordinator") as conn:
+        [swept] = enqueue(conn, sweep(growth, "sweep"))
+    while run(url, epochs.JOB):
+        pass
+    query = """
+    SELECT through_batch_seq, through_change_seq, structural_profile, counts, thresholds FROM graph.epochs
+    WHERE job_id = %s
+    """
+    assert rows(url, query, swept) == [(2, None, None, counts, thresholds)]
+    assert rows(url, PENDING) == []
+
+
+def test_a_restructure_campaign_sweeps_under_its_profile_into_one_epoch_and_the_next_batch_builds_under_it(
+    url: str, growth: str
+) -> None:
+    layered(url)
+    for seq in (1, 2):
+        sealed_with_names(url, seq)
+        applied(url, "latent", "structural")
+        assert run(url, epochs.JOB)
+    with connect(url, "coordinator") as conn:  # caps under which the corpus has hubs
+        lower = "SELECT pipeline.register_profile('structural', 'lower', %s)"
+        [(profile,)] = conn.execute(lower, (Jsonb(ABSOLUTE | {"max_degree": 5, "link_degree": 3}),)).fetchall()
+    started(url, "restructure", profile)
+    assert settle(url) == 1  # the sweep; the pass after it rebinds the corpus and queues the campaign's epoch
+    assert rows(url, STRUCTURAL) == [(profile,)]
+    assert run(url, epochs.JOB)
+    assert rows(url, PENDING) == []  # the sweep's status changes are the epoch's
+    schedule(url)  # its event closes the campaign
+    assert rows(url, "SELECT status FROM pipeline.campaigns") == [("completed",)]
+    *batches, sweep = rows(url, EPOCHS)
+    assert sweep[1:5] == ("threshold_sweep", 2, 1, profile)  # through the lower marker, under the new profile
+    assert sweep[5]["hub_anchors"] > 0 == batches[-1][5]["hub_anchors"]
+    assert {change for epoch, _, change in rows(url, FILED) if epoch == sweep[0]} == {"status_changed"}
+    sealed_with_names(url, 3)
+    applied(url, "latent", "structural")
+    assert run(url, epochs.JOB)
+    assert rows(url, EPOCHS)[-1][1:5] == ("batch", 3, 1, profile)  # the next batch, built under the bound profile

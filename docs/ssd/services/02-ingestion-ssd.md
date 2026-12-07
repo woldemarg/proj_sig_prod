@@ -35,7 +35,7 @@ in an ordered batch. This service is the only producer of chunks and the only co
 - Deciding when downstream stages run (the coordinator does).
 - Tracking how far downstream a chunk has got. That is derived: a chunk's batch and the job states of that batch
   ([section 7.5](#75-how-the-states-of-the-brief-are-distinguished)).
-- Access control decisions beyond the corpus (open: C-1).
+- Access control decisions beyond the corpus (none in this version: C-1, decided by the owner on 2026-12-06).
 
 ---
 
@@ -146,7 +146,7 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 | `documents` | `document_id`; unique (`corpus_id`, `external_id`) | `title`, `source_uri`, `media_type`, `metadata` (jsonb), `current_version`, `duplicate_of`, `submission_id`, `registered_at` |
 | `document_versions` | (`document_id`, `document_version`) | `content_hash`, `byte_size`, `state`, `stage`, `error` (jsonb), `chunking_profile`, `embedding_profile`, `registered_seq`, `ready_at`, `sealed_batch_seq`, `retired_batch_seq` |
 | `sections` | `section_id`; unique (`document_id`, `document_version`, `chunking_profile`, `section_ordinal`) | `heading_path` (text[]), `text`, `token_count`, `char_start`, `char_end` |
-| `chunks` | (`corpus_id`, `chunk_id`); unique (`corpus_id`, `document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq` |
+| `chunks` | (`corpus_id`, `chunk_id`); unique (`corpus_id`, `document_id`, `document_version`, `chunking_profile`, `ordinal`) | `corpus_id`, `section_id`, `text`, `text_hash`, `lang`, `token_count`, `char_start`, `char_end`, `batch_seq`, `retired_batch_seq`; generated: `lexemes`, `lexical_length` (Stage 4) |
 | `chunk_vectors` | (`corpus_id`, `chunk_id`, `embedding_profile`) | `vector` |
 | `batches` | `batch_id`; unique (`corpus_id`, `batch_seq`) | `state` (`open`, `sealed`), `sealed_at`, `chunks_added`, `chunks_retired`, `documents` |
 | `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
@@ -162,10 +162,15 @@ never sealed, of a version deleted, superseded or failed before its seal, is nev
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
 current chunks of a corpus; B-tree indexes on `chunks.text_hash`, (`corpus_id`, `batch_seq`), and on
-`document_versions.content_hash` for the duplicate lookup of ING-2. The vector
+`document_versions.content_hash` for the duplicate lookup of ING-2. [Proposed] The lexical index is a generated
+`tsvector` column on `chunks` (`lexemes`), computed from `text` under the text search configuration `simple`, with a
+GIN index on it; the search function restricts it to current chunks (Stage 4; PL-30). A second generated column
+(`lexical_length`) counts the chunk's word occurrences under that configuration, its length for BM25 (PL-43). The vector
 index is one per corpus and embedding profile: a partial expression index that casts to the profile's dimension. The
 column has no dimension, and one index over a partition that several corpora share would refuse rows of another
 dimension and starve a filtered search ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)).
+[Proposed] Creating that index for a corpus is run-time DDL, which arrives with Stage 5's per-corpus partitions; until
+then dense search is the exact scan, which also keeps an approximate index out of the Stage 4 retrieval gate (PL-30).
 
 `chunks` and `chunk_vectors` grow with the corpus and are list-partitioned by `corpus_id`, so their keys include it;
 until Stage 5 each has one default partition ([11 §5.1](../infrastructure/11-deployment-operations-ssd.md#51-postgresql)).
@@ -200,7 +205,7 @@ writes, `reader` for reads.
 | `POST /v1/corpora/{corpus_id}/documents` | JSON `{external_id, title, source_uri, content_hash, media_type?, metadata?, submission_id?}` or multipart with the same fields (without `source_uri` and `content_hash`) and a `file` part | `202` `{document_id, document_version, state}`; `200` with the same body when the same content is already registered |
 | `GET /v1/corpora/{corpus_id}/documents/{document_id}` | — | document with its versions, states, `stage`, last error, chunk count, `sealed_batch_seq` |
 | `GET /v1/corpora/{corpus_id}/documents` | `state?`, `submission_id?`, `cursor?`, `limit?` | page of documents |
-| `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`; chunks are retired in the next batch |
+| `DELETE /v1/corpora/{corpus_id}/documents/{document_id}` | — | `202`, also when repeated; chunks are retired in the next batch (section 7.4) |
 | `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
@@ -215,7 +220,8 @@ SHA-256 of the source bytes), because the API does not read the source synchrono
 at registration. The fetch step verifies it; a mismatch fails the version as not retryable.
 
 Errors: `invalid_request`, `payload_too_large`, `unsupported_media_type`, `not_found`, `conflict` (retry of a document
-whose current version has no dead or cancelled job to retry; idempotency key reused with another body).
+whose current version has no dead or cancelled job to retry; deletion of a document whose current version is a
+`duplicate`; idempotency key reused with another body).
 
 [Proposed] Settled with the first implementation (IM-27):
 
@@ -245,6 +251,8 @@ whose current version has no dead or cancelled job to retry; idempotency key reu
 - `batches:seal` takes an `Idempotency-Key` like every `POST` that starts work (10 §9): the seal runs in the request's
   transaction, which records the key, and cuts at `seal.max_chunks` like every seal (section 7.3), so one call seals
   one batch. Its sealed event carries the request's correlation id as `correlation_id` and `causation_id`.
+- `DELETE` (Stage 4) follows section 7.4: a repeat answers `202` again and changes nothing, and a document whose
+  current version is a `duplicate`, which has no chunk and no job, is `conflict` (PL-35).
 
 ### 6.2 Consumed APIs
 
@@ -272,13 +280,14 @@ exposes `position`), and two functions:
 
 | Function | Semantics |
 |---|---|
-| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The first implementation is PostgreSQL's built-in full-text search with a cover-density rank; a BM25 extension replaces it only if the retrieval gate requires (O-3). The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
-| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). |
+| `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The query is an OR of the question's words under the index's configuration `simple` (section 5; PL-30). Its score is BM25 computed in SQL (O-3, decided 2026-12-07: PL-42), as the evaluation kit scores: k1 1.5, b 0.75, the IDF ln(1 + (N − df + 0.5) / (df + 0.5)), and a word counted as often as the question holds it; ties fall by `chunk_id`. The Stage 4 lexical spike found that the built-in cover-density rank `ts_rank_cd` costs the bridge query recall beyond the owner's rule at every normalisation ([report](../../reports/stage4-lexical-spike.md)). No table is kept (PL-43): the chunks the query matches are every current chunk that holds a word of the question, so the document frequencies are counted on them, and N and the mean `lexical_length` on the corpus's current chunks, on each call. The statement is planned on each call with the question's words and is not compiled (JIT). The function reads the table with its owner's rights and only its callers of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) may call it. On the development questions, BM25 on the configuration's lexemes keeps `bridge` within the owner's rule at every list size, within 0.002 of recall@5 of BM25 on the kit's `\w+` tokens ([report](../../reports/stage4-lexical-spike.md)). The spike selected a score of 0 for chunks outside the candidate list ([07 §7.3](07-navigation-ssd.md#73-search)), so no keyed score function is added. The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
+| `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). [Proposed] Until Stage 5 creates the per-corpus vector index (section 5), it is the exact scan (PL-30). |
 
 ### 6.5 Corpus loader (tool)
 
 [Proposed] A command-line tool, not a service, for development and acceptance corpora:
-`python -m ig_ingestion.loader <ingestion API URL> <corpus_id>` with one of two sources (IM-30).
+`IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id>`, through the edge proxy, with one of two
+sources (IM-30).
 
 - `--directory`: the directory's `.txt` and `.md` files at any depth, the suffix in any case, as `text/plain` and
   `text/markdown` uploads; `external_id` is the file's path below the directory, the title its name without the
@@ -296,8 +305,9 @@ them is `registered` or `processing`. It calls `batches:seal` until it answers `
 `seal.max_chunks` is sealed in several batches, and reports those documents by state and the batches it sealed.
 An error of the API ends it. It holds no state: run again on an unchanged source, it registers nothing new (ING-1)
 and finishes what a stopped run left. The exception is a duplicate whose original failed: the next run registers
-it as a version of its own (IM-27). Until the edge proxy arrives (Stage 4) it sends the identity headers itself,
-with role `operator`. Other sources get their own loader on the same API.
+it as a version of its own (IM-27). It calls the API through the edge proxy with the proxy's token of a role that
+registers and seals, read from `IG_API_TOKEN`, and sends no identity header (PL-47). Other sources get their own loader
+on the same API.
 
 ---
 
@@ -323,13 +333,14 @@ stateDiagram-v2
     ready --> deleted: DELETE
     registered --> deleted: DELETE (job cancelled)
     processing --> deleted: DELETE (job cancelled)
-    failed --> deleted: DELETE
+    failed --> deleted: DELETE (dead job cancelled)
     superseded --> [*]
     duplicate --> [*]
     deleted --> [*]
 ```
 
-While `processing`, the `stage` column moves through `fetch` → `parse` → `chunk` → `embed`.
+While `processing`, the `stage` column moves through `fetch` → `parse` → `chunk` → `embed`. [Proposed] A `duplicate`
+has no transition to `deleted`, and a repeated `DELETE` leaves a `deleted` version as it is (section 7.4; PL-35).
 
 ### 7.2 `ingestion.process_document`
 
@@ -382,9 +393,10 @@ The sealing transaction:
    `seal.max_chunks` on a document boundary; a version above the cap is sealed alone. A version of a `deleted`
    document is never added, nor one older than a sealed version of its document: its chunks stay unsealed and are
    never current;
-3. adds as `retire` the current chunks of versions that became `superseded`, and of every version of a `deleted`
-   document. A supersession is sealed whole: the additions of the new version and the retirements of the old one
-   are in the same batch;
+3. adds as `retire` the current chunks of versions that became `superseded`, and of every version that is `deleted`
+   or older than a `deleted` version of its document, also when the document has a newer version since (PL-46). A
+   supersession is sealed whole: the additions of the new version and the retirements of the old one are in the same
+   batch;
 4. stamps `batch_seq` on added chunks and `retired_batch_seq` on retired ones;
 5. publishes `ingestion.batch.sealed.v1`, whose `documents` counts the versions the batch adds (IM-23).
 
@@ -403,8 +415,26 @@ submission or an operator seals the rest.
 ### 7.4 Deletion
 
 `DELETE` sets the document's current version `deleted`, so the document reads as `deleted` (section 5); its current
-chunks are retired by the next seal. A version not yet `ready` is set `deleted` too, and its job is cancelled (a
-running worker stops at its next heartbeat). Text and vectors remain until retention removes them.
+chunks are retired by the next seal. A version not yet `ready` is set `deleted` too, and its job is cancelled. Text and
+vectors remain until retention removes them.
+
+[Proposed] Settled for the first implementation (Stage 4; PL-35):
+
+- Under the document's lock, `DELETE` sets `deleted` the document's current version and, when that version is still
+  in flight (`registered`, `processing` or `failed`), an older version that is `ready`.
+- The job of an in-flight version is cancelled through `pipeline.cancel_document_job`, the caller-scoped twin of
+  `pipeline.retry_document_job` ([09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)):
+  it sets a `queued`, `running` or `dead` job of type `ingestion.process_document` `cancelled`, as `cancel_job` does,
+  in the transaction that sets the version `deleted`.
+- A running worker re-checks its version under the document's lock, where it checks for a newer version (section 7.2),
+  and stops when it finds it `deleted`. Its completion is refused as on a lost lease, since the job is no longer
+  `running`, so the job neither waits for its lease to expire nor runs again.
+- A repeated `DELETE` answers `202` again. A document whose current version is a `duplicate` cannot be deleted
+  (`conflict`).
+- The current chunks of a sealed version retire at the next seal (section 7.3, step 3), also when a new version of
+  the document is registered before it; nothing of the in-flight version is ever sealed (step 2). Chunks its job
+  wrote before the deletion stay, unsealed, as its text does. A worker's finish makes only a `processing` version
+  `ready`, so a deleted one stays `deleted` even if its job's cancel did not take effect (PL-46).
 
 ### 7.5 How the states of the brief are distinguished
 
@@ -461,7 +491,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 | Aspect | Requirement |
 |---|---|
 | Runtime | stateless containers; `ingestion-api` behind the proxy; `ingestion-worker` scaled by CPU |
-| External dependencies | PostgreSQL with the vector extension (and a BM25 extension only if O-3 requires one); blob store; `llm-gateway` |
+| External dependencies | PostgreSQL with the vector extension (no BM25 extension: O-3); blob store; `llm-gateway` |
 | Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
 | Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route, once, after which the check holds; while no such profile is bound, the gateway answers `GET /v1/routes` (IM-35) |
@@ -512,7 +542,7 @@ Acceptance criteria:
 |---|---|---|
 | I-1 | **Parser** for PDF, DOCX and similar formats. The proposal requires one and names none. | Open; choose in Stage 5 by a comparison on sample documents |
 | I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Open; needed before the first non-fixture corpus |
-| I-3 | **BM25 extension** (O-3) and whether it supports phrase queries. | Open; built-in full-text search until the Stage 4 retrieval gate shows whether an extension is needed |
+| I-3 | **BM25 scoring** (O-3) and whether it supports phrase queries. | Decided 2026-12-07: a BM25 score computed in SQL, no extension (PL-42); phrase matches are verified on the text (section 6.4) |
 | I-4 | **Vector index type and precision.** The proposal suggests a graph index in memory up to about 2 million chunks and a disk-based index above. | Open; decide from the Stage 5 benchmark |
 | I-5 | **Overlay mode**: the customer already holds chunks and vectors in a vector database [Intended, proposal §2]. `chunk_vectors_v1` and `dense_search_v1` would be backed by that store. | Deferred; not in the initial scope |
 | I-6 | **Retention** of retired chunks and superseded versions. | Open |

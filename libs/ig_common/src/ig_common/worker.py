@@ -215,18 +215,6 @@ class Worker:
             [(released,)] = conn.execute("SELECT pipeline.release_job(%s, %s)", (job_id, self.worker_id)).fetchall()
         return bool(released)
 
-    @contextlib.contextmanager
-    def serving(self) -> Iterator[None]:
-        """The process's HTTP server runs inside; `release` follows however it ends. uvicorn raises the signal it
-        caught again once it returns, and SIGTERM's default action would end the process before the release: inside,
-        SIGTERM ends it as `SystemExit`."""
-        previous = signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
-        try:
-            yield
-        finally:
-            self.release()
-            signal.signal(signal.SIGTERM, previous)
-
     def run_once(self) -> bool:
         """Claim one job and run it to completion or failure; False if none was claimable or the worker was
         released."""
@@ -290,3 +278,18 @@ class Worker:
             if not alive:
                 lost.set()
                 return
+
+
+@contextlib.contextmanager
+def serving(*workers: Worker) -> Iterator[None]:
+    """The process's HTTP server runs inside; each worker's `release` follows however it ends, also when another's
+    fails. uvicorn raises the signal it caught again once it returns, and SIGTERM's default action would end the
+    process before the releases: inside, SIGTERM ends it as `SystemExit`."""
+    previous = signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+    try:
+        with contextlib.ExitStack() as releases:
+            for worker in workers:
+                releases.callback(worker.release)
+            yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)

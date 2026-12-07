@@ -1,8 +1,9 @@
 """Latent parity through the service path (04 §10 criteria 1 and 4; plan decision 6, layer (a)). The reference corpus,
 imported from the text-free fixture in its eight batches, grows through the scheduler, the queue and the graph
 handlers as the same engine grows it in memory in this process: after every batch the tables hold the centroids, the
-memberships and the relations of the in-memory run, bit for bit, and the batch's epoch holds its counts. Layer (b), the
-in-memory run against the committed reference, is `tools/parity/parity.py replay`.
+memberships and the relations of the in-memory run, bit for bit, and the batch's epoch holds its counts. A `regrow`
+under the same profile then ends with the same run (criterion 5 of 04 §10). Layer (b), the in-memory run against the
+committed reference, is `tools/parity/parity.py replay`.
 
 It takes minutes, so the parity workflow runs it (`pytest -m parity`), not the gate.
 """
@@ -12,7 +13,7 @@ import json
 import numpy as np
 import parity
 import pytest
-from graphtest import EPOCHS, run, schedule, start_graph
+from graphtest import EPOCHS, run, schedule, start_graph, started
 from ig_graph import engine, epochs, latent, store
 from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import journal
@@ -60,7 +61,7 @@ def test_the_service_path_grows_the_reference_corpus_as_the_engine_grows_it_in_m
     url: str,
 ) -> None:
     bind_parity(url)  # the corpus binds the parity profiles, as an operator's PUT /v1/corpora does, and the graph's
-    bind(url, growth=start_graph(url))
+    bind(url, growth=(profile := start_graph(url)))
     source = journal.fixture(parity.FIXTURE)
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", source) == list(range(1, 9))
@@ -81,3 +82,12 @@ def test_the_service_path_grows_the_reference_corpus_as_the_engine_grows_it_in_m
         counts.append({key: expected[name] for key, name in names.items()})
     published = [(row[0], row[1], row[2], row[5]) for row in rows(url, EPOCHS)]
     assert published == [(seq, "batch", seq, c) for seq, c in enumerate(counts, start=1)]
+    started(url, "regrow", profile)  # under the same profile
+    while run(url, latent.JOB):
+        pass
+    schedule(url)
+    assert run(url, epochs.JOB)
+    snapshot, members = grown(url, [0, *source.batch_ends])  # the new run
+    assert (parity.digest(snapshot), members) == (expected, replayed.chunk_counts.tolist())
+    rebuild = rows(url, EPOCHS)[-1]
+    assert (rebuild[0], rebuild[1], rebuild[2], rebuild[5]) == (9, "rebuild", 8, counts[-1])

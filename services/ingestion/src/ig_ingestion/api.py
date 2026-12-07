@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field, RootModel
 
 from ig_ingestion import blobstore, sealing
 
-SCHEMA_VERSION = 19  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 27  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -359,6 +359,41 @@ def get_document(who: Reader, corpus_id: CorpusId, document_id: uuid.UUID, conn:
     if row is None:
         raise http.ApiError("not_found", f"no document {document_id} in the corpus")
     return DocumentDetail(**row, versions=[Version(**v) for v in conn.execute(VERSIONS, (document_id,))])
+
+
+@router.delete(
+    "/documents/{document_id}",
+    status_code=202,
+    response_class=Response,
+    tags=["documents"],
+    responses=http.errors(400, 401, 403, 404, 409) | {202: {"description": "Deleted."}},
+)
+def delete_document(who: Curator, corpus_id: CorpusId, document_id: uuid.UUID, conn: Connection) -> Response:
+    """02 §7.4 (PL-35): the current version `deleted` and, while it is in flight, the older `ready` one, its chunks
+    retired by the next seal; the job of the version cancelled in the same transaction. A repeat changes nothing."""
+    with conn.transaction():
+        corpus = http.corpus(conn, corpus_id)
+        # the document's row first, as every writer of a version: a worker's step or finish, a retry or the sweep sees
+        # the deletion whole, or goes first; a registration that commits after it makes the document's next version
+        lock = "SELECT FROM ingestion.documents WHERE corpus_id = %s AND document_id = %s FOR UPDATE"
+        if conn.execute(lock, (corpus, document_id)).fetchone() is None:
+            raise http.ApiError("not_found", f"no document {document_id} in the corpus")
+        [row] = conn.execute(CURRENT + "d.document_id = %s", (corpus, document_id)).fetchall()
+        if row["state"] == "duplicate":
+            raise http.ApiError("conflict", "the current version is a duplicate, with no chunk and no job")
+        conn.execute(
+            "UPDATE ingestion.document_versions SET state = 'deleted', stage = NULL"
+            " WHERE document_id = %s AND (document_version = %s OR state = 'ready')",
+            (document_id, row["document_version"]),
+        )
+        # its job, queued, running (whose finish is then refused) or dead, never to run again
+        conn.execute(
+            "SELECT pipeline.cancel_document_job(job_id) FROM pipeline_api.jobs_v1"
+            " WHERE job_type = 'ingestion.process_document' AND scope->>'id' = %s"
+            " AND status IN ('queued', 'running', 'dead')",
+            (f"{document_id}:{row['document_version']}",),
+        )
+    return Response(status_code=202)
 
 
 @router.post(

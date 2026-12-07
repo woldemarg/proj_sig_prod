@@ -1,0 +1,204 @@
+"""`entity.extract` (03 §7.2, PL-28): the mentions of a sealed batch's texts, extracted once per text and profile.
+
+1. The batch's distinct added texts that have neither a mention row nor a failure row under the job's extractor
+   profile. A failure is final: a failed text counts as failed in every later batch and is not tried again, so its
+   rows never change once a batch that holds it is extracted, whenever the batch is resolved (PL-28).
+2. The profile's one model (`models.default`; routing arrives with a second model), texts in order of length, in
+   portions of the worker's batch size.
+3. Per text, the best-scored span per canonical form, with its offsets (the prototype's `extract`).
+4. Each portion's rows are inserted `ON CONFLICT DO NOTHING` in a statement of their own, after a check of the lease:
+   a repeated or concurrent job of the batch stores each text once and extracts only what is missing.
+5. A portion that makes the model fail is tried text by text; a text that still fails gets a failure row, and the job
+   goes on. The job fails with `content_rejected` when the failed texts exceed `failure_ratio` of a batch of at least
+   `FLOOR` distinct texts, those extracted before included, or, in a smaller batch, when every text failed. A text
+   without spans gets a row with none. A fault of the device is no text's failure: the job is retried.
+
+A worker holds the one model its settings name, loaded at start-up; it loads no other. A batch whose texts all have
+rows completes on any worker; one with a text to extract fails with `profile_mismatch` on a worker whose model does
+not match the profile's models, routing and library. A batch that is missing or not sealed fails with `not_found`
+(03 §8). The `stub` model marks every run of capitalised words, with the profile's first label and a fixed score. A
+real model is read from the local cache, offline, with the `model` extra installed.
+"""
+
+import importlib
+import importlib.metadata
+import json
+import os
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import psycopg
+from ig_common.forms import canon
+from ig_common.worker import JobFailed, Task
+from psycopg.types.json import Jsonb
+
+JOB, EXTRACTED = "entity.extract", "entity.batch.extracted.v1"
+FLOOR = 20  # the guard's floor: a smaller batch fails only when every text failed
+DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError"}  # faults of the device, not of a text: a retry
+# ponytail: device faults known by class name; any other fault fails the texts it met for good
+Entity = dict[str, Any]  # a model's span: text, label, score, start, end
+Predict = Callable[[list[str], list[str], float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
+Models = dict[str, Predict]  # by the `key` of the profile configuration they serve
+CAPITALISED = re.compile(r"\b[A-Z]\w*(?:[ \t]+[A-Z]\w*)*")
+TOKEN = re.compile(r"\w+(?:[-_]\w+)*|\S")  # the model library's word splitter: what `max_tokens` counts
+
+CONFIG = "SELECT config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
+SEALED = """
+SELECT batch_id FROM ingestion_api.batches_v1 WHERE (corpus_id, batch_seq, state) = (%(corpus)s, %(seq)s, 'sealed')
+"""
+TEXTS = """
+SELECT t.text_hash, CASE WHEN m.text_hash IS NULL THEN t.text END, m.text_hash IS NOT NULL, f.text_hash IS NOT NULL
+FROM (SELECT DISTINCT c.text_hash, c.text FROM ingestion_api.batch_chunks_v1 b
+      JOIN ingestion_api.chunks_v1 c USING (corpus_id, chunk_id)
+      WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s AND b.op = 'add') t
+LEFT JOIN entity.mentions m ON (m.text_hash, m.extractor_profile) = (t.text_hash, %(profile)s)
+LEFT JOIN entity.extraction_failures f ON (f.text_hash, f.extractor_profile) = (t.text_hash, %(profile)s)
+"""
+INSERT = """
+INSERT INTO entity.mentions (text_hash, extractor_profile, spans, truncated)
+SELECT text_hash, %(profile)s, spans, truncated
+FROM unnest(%(hashes)s::text[], %(spans)s::jsonb[], %(truncated)s::boolean[]) AS u (text_hash, spans, truncated)
+ON CONFLICT DO NOTHING
+"""
+FAILED = """
+INSERT INTO entity.extraction_failures (text_hash, extractor_profile, error)
+SELECT text_hash, %(profile)s, jsonb_build_object('code', 'content_rejected', 'message', message)
+FROM unnest(%(hashes)s::text[], %(messages)s::text[]) AS u (text_hash, message)
+ON CONFLICT DO NOTHING
+"""
+
+
+def stub(texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+    """The built-in model of `dev` and `ci` (PL-28): every run of capitalised words, one label, a fixed score."""
+    return [
+        [{"text": m.group(), "label": labels[0], "score": 1.0, "start": m.start(), "end": m.end()} for m in found]
+        for found in (CAPITALISED.finditer(text) for text in texts)
+    ]
+
+
+def key(config: dict[str, Any]) -> str:
+    """What a worker's model must match in an extractor profile's configuration: its models, routing and library."""
+    return json.dumps([config["models"], config["routing"], config.get("library")], sort_keys=True)
+
+
+def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
+    """The model an extractor profile's `models.default` names, from the local cache only: `stub`, or a model of the
+    library the profile pins, at the pinned revisions of the model and its label encoder, with the profile's window."""
+    model, library = config["models"]["default"], config.get("library")
+    if model["name"] == "stub":
+        return stub
+    versions = [d.version for d in importlib.metadata.distributions(name=library["name"])] if library else []
+    if library is None or library["version"] not in versions:
+        raise RuntimeError(f"the profile pins {library}; the model extra installs {versions or 'none'}")
+    os.environ["HF_HUB_OFFLINE"] = "1"  # never a download (03 §7.2)
+    if encoder := model.get("labels_encoder"):  # the library reads it at the cache's `main`, never at a revision
+        cached = importlib.import_module("huggingface_hub").snapshot_download(encoder["name"], local_files_only=True)
+        if Path(cached).name != encoder["revision"]:
+            raise RuntimeError(f"the cache's `main` of the label encoder {encoder['name']} is not the pinned revision")
+    gliner = importlib.import_module(library["name"]).GLiNER.from_pretrained(
+        model["name"], revision=model["revision"], local_files_only=True, map_location=device
+    )
+    if gliner.config.max_len != config.get("max_tokens"):  # what `truncated` counts against
+        raise RuntimeError(
+            f"the model reads {gliner.config.max_len} words; the profile says {config.get('max_tokens')}"
+        )
+
+    def predict(texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+        found: list[list[Entity]] = gliner.inference(texts, labels, threshold=threshold, batch_size=batch_size)
+        return found
+
+    return predict
+
+
+def best_spans(entities: list[Entity]) -> list[dict[str, Any]]:
+    """The best-scored span per canonical form, in order of first appearance (the prototype's `extract`)."""
+    best: dict[str, dict[str, Any]] = {}
+    for e in entities:
+        form = canon(e["text"])
+        if form and (form not in best or e["score"] > best[form]["score"]):
+            best[form] = {
+                "surface": e["text"],
+                "label": e["label"],
+                "score": round(float(e["score"]), 4),
+                "start": e["start"],
+                "end": e["end"],
+            }
+    return list(best.values())
+
+
+def handler(models: Models, batch_size: int) -> Callable[[Task], None]:
+    """The `entity.extract` handler of a worker that holds `models`, `batch_size` texts a portion."""
+
+    def extract(task: Task) -> None:
+        job, conn = task.job, task.conn
+        params = {"corpus": job["corpus_id"], "seq": job["input"]["batch_seq"], "profile": job["profile_id"]}
+        if [str(b) for (b,) in conn.execute(SEALED, params)] != [job["input"]["batch_id"]]:
+            raise JobFailed("not_found", f"batch {params['seq']} of corpus {params['corpus']} is not sealed", False)
+        [(config,)] = conn.execute(CONFIG, (job["profile_id"],)).fetchall()
+        texts = conn.execute(TEXTS, params).fetchall()
+        todo = sorted(((len(text), h, text) for h, text, cached, gone in texts if not (cached or gone)))
+        given_up = sum(gone and not cached for _, _, cached, gone in texts)
+        stored = failed = 0
+        if todo:
+            predict = models.get(key(config))
+            if predict is None:
+                name = config["models"]["default"]["name"]
+                raise JobFailed("profile_mismatch", f"this worker's model does not serve the profile of {name}", False)
+            for start in range(0, len(todo), batch_size):
+                portion = todo[start : start + batch_size]
+                done, errors = _predict(predict, [text for _, _, text in portion], config)
+                task.check()
+                stored += _store(conn, params, config, portion, done)
+                bad = [(h, error) for (_, h, _), error in zip(portion, errors, strict=True) if error]
+                if bad:
+                    conn.execute(FAILED, params | {"hashes": [h for h, _ in bad], "messages": [e for _, e in bad]})
+                failed += len(bad)
+        rejected, n = failed + given_up, len(texts)
+        if rejected and (rejected == n if n < FLOOR else rejected > config["failure_ratio"] * n):
+            raise JobFailed("content_rejected", f"{rejected} of the batch's {n} texts failed extraction", False)
+        result = {
+            "batch_id": job["input"]["batch_id"],
+            "batch_seq": params["seq"],
+            "texts_extracted": stored,
+            "texts_cached": sum(cached for _, _, cached, _ in texts),
+            "items_failed": rejected,
+            "extractor_profile": job["profile_id"],
+        }
+        with task.finish([(EXTRACTED, f"batch:{params['seq']}", result)]):
+            pass
+
+    return extract
+
+
+def _predict(predict: Predict, texts: list[str], config: dict[str, Any]) -> tuple[list[list[Entity] | None], list[str]]:
+    """The spans of each text, or None and the error's class name for a text that makes the model fail; a failing
+    portion is tried again text by text."""
+    try:
+        return list(predict(texts, config["labels"], config["threshold"])), [""] * len(texts)
+    except Exception as error:  # noqa: BLE001 - which text fails is found below; the error names its class, never the text
+        if type(error).__name__ in DEVICE:
+            raise
+        if len(texts) == 1:
+            return [None], [type(error).__name__]
+    singles = [_predict(predict, [text], config) for text in texts]
+    return [d for done, _ in singles for d in done], [e for _, errors in singles for e in errors]
+
+
+def _store(
+    conn: psycopg.Connection,
+    params: dict[str, Any],
+    config: dict[str, Any],
+    portion: list[tuple[int, str, str]],
+    done: list[list[Entity] | None],
+) -> int:
+    """The mention rows of a portion's extracted texts; how many were new."""
+    window = config.get("max_tokens")
+    rows = [(h, text, spans) for (_, h, text), spans in zip(portion, done, strict=True) if spans is not None]
+    columns = {
+        "hashes": [h for h, _, _ in rows],
+        "spans": [Jsonb(best_spans(spans)) for _, _, spans in rows],
+        "truncated": [window is not None and len(TOKEN.findall(text)) > window for _, text, _ in rows],
+    }
+    return conn.execute(INSERT, params | columns).rowcount

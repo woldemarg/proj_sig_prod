@@ -1,0 +1,811 @@
+openapi: 3.1.0
+info:
+  title: InsightGraph Navigation API
+  version: 1.0.0-proposed
+  summary: The read API over the graph, search, the map and its node details.
+  description: >
+    Proposed contract. Specified in services/07-navigation-ssd.md, section 6.1. Every /v1 operation needs the identity
+    headers of 10 §9: a request without `X-User-Id` is `unauthenticated`, and one whose `X-User-Roles`
+    (comma-separated role names) lacks the operation's role is `forbidden`. Every operation needs `reader`, the health
+    report `operator`; each role includes the ones before it. A request may carry `X-Correlation-Id`; the response
+    returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus alias, resolved at request entry;
+    responses name the `corpus_id`. A read that depends on derived data carries `basis`; its `epoch` is null for a
+    corpus that has no epoch, such as one without a `growth` profile, and such a response carries no `ETag` (PL-33).
+    Release v0 leaves the fields of later stages null (`parent`, `passport`, `summary`, `basis.run_id`) and refuses the
+    relations `BRIDGES` and `PART_OF` with `invalid_request` (PL-34). Operations marked `x-implemented-in` arrive with
+    that stage.
+servers:
+  - url: http://127.0.0.1:8080
+    description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
+      paths are each process's own, inside the project
+tags:
+  - name: graph
+  - name: search
+  - name: map
+  - name: operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      description: The process is alive.
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+  /ready:
+    get:
+      tags: [operations]
+      operationId: ready
+      description: >
+        The database is reachable and the contract check passed: every view and function of the read contracts that
+        this release reads exists with the columns it expects (07 §8, §9; PL-34). A gap keeps the process not ready,
+        so that it fails the start-up check rather than a request, and is logged with its names.
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      description: Metrics in the Prometheus text format.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /diagnostics:
+    get:
+      tags: [operations]
+      operationId: diagnostics
+      description: >
+        (`operator`) The version of each of the process's own packages and its effective configuration, every
+        credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The diagnostics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Diagnostics'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/map:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [map]
+      operationId: getMap
+      x-implemented-in: Stage 9
+      description: >
+        (`reader`) One level of the served run's map: its nodes with their positions and its edges; with `parent`, the
+        children of that node; with `bbox`, those inside the viewport.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: level
+          in: query
+          description: The level; the top level by default.
+          schema: { type: integer, minimum: 0 }
+        - name: parent
+          in: query
+          schema:
+            $ref: '#/components/schemas/NodeRef'
+        - name: bbox
+          in: query
+          description: The viewport as `x0,y0,x1,y1`.
+          schema: { type: string }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: The map's nodes and edges.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Map'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes/{node_ref}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/NodeRef'
+    get:
+      tags: [graph]
+      operationId: getNode
+      description: >
+        (`reader`) A node's details. A `merged` or `split` node answers with its status and `redirect`; a `retired` or
+        `dormant` node with its last known details and its status; an unknown one is `not_found`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The node.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+        '304':
+          description: Unchanged since the `ETag` the request named.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes/{node_ref}/children:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/NodeRef'
+    get:
+      tags: [graph]
+      operationId: getChildren
+      x-implemented-in: Stage 6
+      description: >
+        (`reader`) A community's child communities or concepts; a concept's chunks by weight; an entity's chunks.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - name: cursor
+          in: query
+          description: Opaque; the `next_cursor` of the previous page.
+          schema: { type: string }
+        - name: order
+          in: query
+          schema: { type: string, enum: [size, weight] }
+      responses:
+        '200':
+          description: A page of children.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Children'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes/{node_ref}/neighbors:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/NodeRef'
+    get:
+      tags: [graph]
+      operationId: getNeighbors
+      description: >
+        (`reader`) The node's neighbours over one relation (07 §7.4). A node with more neighbours than the bound
+        returns the heaviest, by weight descending, nulls last, then the neighbour's id, and `truncated`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: relation
+          in: query
+          required: true
+          schema:
+            $ref: '#/components/schemas/Relation'
+        - $ref: '#/components/parameters/Names'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The neighbours and the edges to them.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Graph'
+        '304':
+          description: Unchanged since the `ETag` the request named.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/subgraph:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [graph]
+      operationId: getSubgraph
+      description: >
+        (`reader`) The nodes within one or two hops of the seeds over the named relations, at most `max_nodes` nodes
+        and `max_edges` edges (07 §7.4).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: seeds
+          in: query
+          required: true
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 20
+            items:
+              $ref: '#/components/schemas/NodeRef'
+        - name: hops
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2, default: 1 }
+        - name: relations
+          in: query
+          description: The relations to follow; every relation of v0 by default.
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Relation'
+        - $ref: '#/components/parameters/Names'
+        - name: max_nodes
+          in: query
+          description: At most `IG_NAVIGATION_MAX_NODES`, its default; a larger value is taken as that maximum.
+          schema: { type: integer, minimum: 1 }
+        - name: max_edges
+          in: query
+          description: At most `IG_NAVIGATION_MAX_EDGES`, its default; a larger value is taken as that maximum.
+          schema: { type: integer, minimum: 1 }
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The subgraph.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Graph'
+        '304':
+          description: Unchanged since the `ETag` the request named.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/chunks/{chunk_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - name: chunk_id
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      tags: [graph]
+      operationId: getChunk
+      description: >
+        (`reader`) A chunk's text, its document, its concepts and entities; with `context = section`, its section's
+        text too. A retired chunk is returned with `retired`.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: context
+          in: query
+          schema: { type: string, enum: [none, section], default: none }
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The chunk.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Chunk'
+        '304':
+          description: Unchanged since the `ETag` the request named.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/search:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [search]
+      operationId: search
+      description: >
+        (`reader`) The chunks that answer the query (07 §7.3). `hybrid` fuses dense and lexical scores; `bridge` adds
+        the chunks that share a bridging name with the two best; `lexical` uses the lexical score alone. When the
+        gateway cannot embed the query in time, or the corpus's embedding profile does not allow dense search, the
+        answer is lexical and says so in `mode_used`.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRequest'
+      responses:
+        '200':
+          description: The ranked chunks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes/{node_ref}/summary:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/NodeRef'
+    post:
+      tags: [map]
+      operationId: getSummary
+      x-implemented-in: Stage 8
+      description: >
+        (`reader`) The node's summary, forwarded to the description API (06 §6.1); a stream is passed through.
+      security:
+        - userId: []
+          userRoles: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SummaryRequest'
+      responses:
+        '200':
+          description: The summary, or its stream.
+          content:
+            application/json:
+              schema:
+                type: object
+            text/event-stream:
+              schema:
+                type: string
+        '202':
+          description: Being generated; the passport and `state = generating`.
+          content:
+            application/json:
+              schema:
+                type: object
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/status:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [operations]
+      operationId: getStatus
+      description: >
+        (`reader`) The corpus's newest sealed batch, its epoch and the lag between them, the served run and layout, the
+        bound profiles, and whether dense and bridge search are refused for the embedding profile.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CorpusStatus'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/health-report:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [operations]
+      operationId: getHealthReport
+      x-implemented-in: Stage 6
+      description: (`operator`) The health markers of a run, the served one by default.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: run_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The markers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthReport'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: The user's identity, set by the reverse proxy (10 §9).
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: The user's roles, comma-separated, set by the reverse proxy (10 §9).
+  parameters:
+    CorpusId:
+      name: corpus_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9-]{0,39}$'
+    NodeRef:
+      name: node_ref
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/NodeRef'
+    Limit:
+      name: limit
+      in: query
+      description: At most `IG_NAVIGATION_MAX_NODES`, its default; a larger value is taken as that maximum.
+      schema: { type: integer, minimum: 1 }
+    Names:
+      name: names
+      in: query
+      description: >
+        Which entities `MENTIONS` and `NAMES` reach: those that bridge in that layer, by default (07 §7.4), or all.
+      schema: { type: string, enum: [bridging, all], default: bridging }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: An `ETag` of an earlier response; the same basis and newest sealed batch answer `304`.
+      schema: { type: string }
+  headers:
+    ETag:
+      description: Derived from the response's basis and the corpus's newest sealed batch; absent when its epoch is null (PL-33, PL-44).
+      schema: { type: string }
+    CacheControl:
+      description: '`private`.'
+      schema: { type: string }
+  responses:
+    Error:
+      description: An error (10 §7).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Diagnostics:
+      type: object
+      required: [build, settings]
+      properties:
+        build:
+          type: object
+          additionalProperties: { type: string }
+          description: The version of each of the process's own packages.
+        settings:
+          type: object
+          description: The effective configuration by setting, its credentials left out.
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Error:
+      type: object
+      required: [code, message, retryable, correlation_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        details: { type: object }
+        correlation_id: { type: string, format: uuid }
+        trace_id: { type: string }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    NodeRef:
+      type: string
+      description: A graph node's reference (10 §2.1); a document is not a node of this API.
+      pattern: '^(chunk|entity|concept|community):[1-9][0-9]*$'
+    NodeType:
+      type: string
+      enum: [chunk, entity, concept, community]
+    NodeStatus:
+      type: string
+      enum: [active, merged, split, dormant, retired]
+    Relation:
+      type: string
+      enum: [ACTIVATES, RELATED_TO, MENTIONS, NAMES, CO_MENTIONED, BRIDGES, PART_OF]
+    Basis:
+      type: object
+      description: The derived state the response was computed from (10 §9).
+      required: [epoch, run_id]
+      properties:
+        epoch: { type: [integer, 'null'], minimum: 0 }
+        run_id: { type: [string, 'null'], format: uuid }
+    Node:
+      type: object
+      required: [node_ref, type, status, label, size]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        type:
+          $ref: '#/components/schemas/NodeType'
+        status:
+          $ref: '#/components/schemas/NodeStatus'
+        label:
+          type: [string, 'null']
+          description: An entity's canonical form, a chunk's document title; null for a concept.
+        size:
+          type: [integer, 'null']
+          description: A concept's members, an entity's chunks; null for a chunk.
+    Edge:
+      type: object
+      required: [relation, source, target, weight]
+      properties:
+        relation:
+          $ref: '#/components/schemas/Relation'
+        source:
+          $ref: '#/components/schemas/NodeRef'
+        target:
+          $ref: '#/components/schemas/NodeRef'
+        weight: { type: [number, 'null'] }
+    NodeDetail:
+      type: object
+      required: [node_ref, type, status, redirect, parent, label, size, counts, passport, summary, basis]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        type:
+          $ref: '#/components/schemas/NodeType'
+        status:
+          $ref: '#/components/schemas/NodeStatus'
+        redirect:
+          description: The nodes a `merged` or `split` node became; null otherwise.
+          anyOf:
+            - type: array
+              items:
+                $ref: '#/components/schemas/NodeRef'
+            - type: 'null'
+        parent:
+          description: The community above the node in the served run; null until Stage 6.
+          anyOf:
+            - $ref: '#/components/schemas/NodeRef'
+            - type: 'null'
+        label: { type: [string, 'null'] }
+        size: { type: [integer, 'null'] }
+        counts:
+          type: object
+          description: >
+            The node's numbers and roles from its read contracts: an entity's mention and name degrees and their
+            statuses, a concept's members, a chunk's concepts and entities.
+        passport: { type: [object, 'null'] }
+        summary: { type: [object, 'null'] }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    Graph:
+      type: object
+      required: [nodes, edges, truncated, basis]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/Edge'
+        truncated: { type: boolean }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    Children:
+      type: object
+      required: [items, next_cursor, basis]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Node'
+        next_cursor: { type: [string, 'null'] }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    ChunkDocument:
+      type: object
+      required: [document_id, external_id, title, source_uri]
+      properties:
+        document_id: { type: string, format: uuid }
+        external_id: { type: string }
+        title: { type: string }
+        source_uri: { type: [string, 'null'] }
+    ChunkSection:
+      type: object
+      required: [section_id, heading_path, text]
+      properties:
+        section_id: { type: integer }
+        heading_path:
+          type: array
+          items: { type: string }
+        text:
+          type: [string, 'null']
+          description: The section's text with `context = section`; null otherwise.
+    ChunkConcept:
+      type: object
+      required: [node_ref, weight]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        weight: { type: number }
+    ChunkEntity:
+      type: object
+      required: [node_ref, label, link_type, score]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        label: { type: string }
+        link_type: { type: string, enum: [mention, name] }
+        score: { type: [number, 'null'] }
+    Chunk:
+      type: object
+      required: [chunk_id, text, document, section, concepts, entities, retired, basis]
+      properties:
+        chunk_id: { type: integer }
+        text: { type: string }
+        document:
+          $ref: '#/components/schemas/ChunkDocument'
+        section:
+          anyOf:
+            - $ref: '#/components/schemas/ChunkSection'
+            - type: 'null'
+        concepts:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChunkConcept'
+        entities:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChunkEntity'
+        retired: { type: boolean }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    SearchMode:
+      type: string
+      enum: [hybrid, bridge, lexical]
+    SearchRequest:
+      type: object
+      required: [query, mode]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 2000 }
+        mode:
+          $ref: '#/components/schemas/SearchMode'
+        k: { type: integer, minimum: 1, maximum: 100, default: 10 }
+        explain: { type: boolean, default: false }
+    SearchScores:
+      type: object
+      description: >
+        The parts of a result's score, with `explain` (07 §6.1): the cosine; the score of `lexical_search_v1`, null
+        outside its list; what the bridge adds, null for a chunk it does not rank.
+      required: [dense, lexical, bonus]
+      properties:
+        dense: { type: [number, 'null'] }
+        lexical: { type: [number, 'null'] }
+        bonus: { type: [number, 'null'] }
+    SearchResult:
+      type: object
+      required: [chunk_id, score, rank, role, snippet]
+      properties:
+        chunk_id: { type: integer }
+        score: { type: number }
+        rank: { type: integer, minimum: 1 }
+        role: { type: string, enum: [seed, bridge, base] }
+        via:
+          type: array
+          description: For a bridge, the entities it came through.
+          items:
+            $ref: '#/components/schemas/NodeRef'
+        snippet: { type: string, description: The first 200 characters of the chunk's text. }
+        scores:
+          $ref: '#/components/schemas/SearchScores'
+    SearchResponse:
+      type: object
+      required: [results, mode_used, basis]
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchResult'
+        mode_used:
+          $ref: '#/components/schemas/SearchMode'
+        basis:
+          $ref: '#/components/schemas/Basis'
+    CorpusStatus:
+      type: object
+      required: [corpus_id, newest_batch_seq, epoch, lag, run_id, layout, profiles, profile_mismatch]
+      properties:
+        corpus_id: { type: string }
+        newest_batch_seq: { type: [integer, 'null'] }
+        epoch: { type: [integer, 'null'] }
+        lag:
+          type: [integer, 'null']
+          description: The sealed batches newer than the epoch's; null without an epoch.
+        run_id: { type: [string, 'null'], format: uuid }
+        layout: { type: [string, 'null'] }
+        profiles:
+          type: object
+          description: The bound profile of each kind.
+          additionalProperties: { type: string }
+        profile_mismatch:
+          type: [string, 'null']
+          description: Why dense and bridge search are refused for the embedding profile; null when they are served.
+    Map:
+      type: object
+      required: [nodes, edges, truncated, basis]
+      properties:
+        nodes:
+          type: array
+          items:
+            $ref: '#/components/schemas/MapNode'
+        edges:
+          type: array
+          items:
+            $ref: '#/components/schemas/Edge'
+        truncated: { type: boolean }
+        basis:
+          $ref: '#/components/schemas/Basis'
+    MapNode:
+      type: object
+      required: [node_ref, level, x, y, r, size, title, top_terms, summary_state]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        level: { type: integer }
+        x: { type: number }
+        y: { type: number }
+        r: { type: number }
+        size: { type: integer }
+        title: { type: [string, 'null'] }
+        top_terms:
+          type: array
+          items: { type: string }
+        summary_state:
+          type: string
+          enum: [absent, fresh, stale, generating, failed, closed]
+    SummaryRequest:
+      type: object
+      properties:
+        refresh: { type: boolean, default: false }
+    HealthReport:
+      type: object
+      required: [run_id, markers]
+      properties:
+        run_id: { type: string, format: uuid }
+        markers:
+          type: array
+          items:
+            type: object
+            required: [layer, marker, value]
+            properties:
+              layer: { type: string }
+              marker: { type: string }
+              value: { type: number }

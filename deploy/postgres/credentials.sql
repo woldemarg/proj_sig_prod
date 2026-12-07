@@ -3,3 +3,5 @@
 ALTER ROLE coordinator PASSWORD :'coordinator';
 ALTER ROLE ingestion PASSWORD :'ingestion';
 ALTER ROLE graph PASSWORD :'graph';  -- the end-to-end check reads batches as the graph service will
+ALTER ROLE entity PASSWORD :'entity';
+ALTER ROLE navigation PASSWORD :'navigation';

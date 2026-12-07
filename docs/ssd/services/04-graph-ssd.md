@@ -146,7 +146,7 @@ graph service's default profile set: a file shipped with the service and registe
 | `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run) |
 | `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq`, `multiplicity` (the engine's activations of the pair: two atoms that an existing concept absorbs can give one chunk that concept twice) |
-| `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine) |
+| `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine); an index on `concept_hi` serves a concept's relations from that side ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion); PL-44) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch` |
 | `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, the counters after the batch (an epoch's `counts`), durations, the job's result (a repeated completion returns it) |
 
@@ -156,15 +156,16 @@ graph service's default profile set: a file shipped with the service and registe
 |---|---|---|
 | `entity_nodes` | `entity_id` | `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status` (`singleton`, `bridging`, `hub`), `status` |
 | `chunk_entities` | (`corpus_id`, `chunk_id`, `entity_id`, `link_type`) | `label`, `score` |
-| `entity_comention` | (`entity_lo`, `entity_hi`) | — |
-| `structural_state` | `corpus_id` | `structural_profile`, `applied_change_seq`, `applied_batch_seq`, current `max_degree`, `link_degree`, `bridge_degree`, `current_chunks` |
+| `entity_comention` | (`corpus_id`, `entity_lo`, `entity_hi`) | — (`corpus_id` in the key, as `entity_comention_v1` publishes it, so a corpus's edges are counted and read without a join; PL-24) |
+| `structural_state` | `corpus_id` | `structural_profile`, `applied_change_seq`, `applied_batch_seq`, current `max_degree`, `link_degree`, `bridge_degree` (the profile and caps of the newest build: a threshold sweep replaces them), `current_chunks` |
+| `structural_log` | the job's `idempotency_key` | `corpus_id`, `cause`, `batch_seq` (null for a cause other than `batch`), `through_change_seq`, the counters after the job (an epoch's structural `counts`, and a repeated completion's result with the job's input); the marker of an applied build (section 7.8; PL-24). Its durations are the job's own times in `pipeline.jobs` (PL-38) |
 
 **Publication**
 
 | Table | Key | Main columns |
 |---|---|---|
-| `epochs` | (`corpus_id`, `epoch`) | `cause`, `through_batch_seq`, `through_change_seq`, `growth_run`, `structural_profile`, `published_at`, `counts` (jsonb), `thresholds` (jsonb) |
-| `pending_changes` | (`corpus_id`, `batch_seq`, `node_ref`) | `change`; `batch_seq` is the batch whose application produced the change (for a consolidation or a threshold sweep: the lower of the two layers' applied `batch_seq` at that moment, the latent one alone while no structural profile is bound, so the epoch that the job triggers, whose `through_batch_seq` is that lower marker, carries the change); written by both roles, moved into `epoch_changes` at publication (section 7.5) |
+| `epochs` | (`corpus_id`, `epoch`) | `cause`, `through_batch_seq`, `through_change_seq`, `growth_run`, `structural_profile`, `job_id` (for a cause other than `batch`: the publishing job, part of the epoch's unique key, section 7.5), `published_at`, `counts` (jsonb), `thresholds` (jsonb) |
+| `pending_changes` | (`corpus_id`, `batch_seq`, `node_ref`) | `change`; `batch_seq` is the batch whose application produced the change (for a consolidation or a threshold sweep: the lower of the two layers' applied `batch_seq` at that moment, the latent one alone while no structural profile is bound; a threshold sweep takes the structural one, which on the quiet corpus its campaign needs is that lower marker, so the epoch that the job triggers, whose `through_batch_seq` is that lower marker, carries the change); written by both roles, moved into `epoch_changes` at publication (section 7.5); none is written for a corpus that binds no `growth` profile, which has no epoch (PL-33) |
 | `epoch_changes` | (`corpus_id`, `epoch`, `node_ref`) | `change` |
 
 Notes:
@@ -177,9 +178,11 @@ Notes:
   attachments, co-mention edges. Connected components, isolated nodes and degree distributions are corpus-wide work
   and belong to the analytics health report ([05 §7.4](05-analytics-ssd.md#74-health-reports)). The latent layer's
   counters are `concepts`, `memberships` (no prototype key) and `related_to_edges`; `growth_log` records them after
-  each batch. `thresholds` holds `assign_threshold`, the assignment threshold the batch applied, rounded to four
+  each batch. The structural layer's are the prototype's `anchors`, `singleton_anchors`, `hub_anchors`,
+  `bridging_anchors`, `attachments` and `comention_edges`, and `names_bridging` (PL-24); `structural_log` records them
+  after each job. They are integers of set logic, so one reference serves every platform. `thresholds` holds `assign_threshold`, the assignment threshold the batch applied, rounded to four
   places (null at a cold start and for a batch of retirements only). Until the counters are kept incrementally, `memberships` is counted
-  in each batch's transaction.
+  in each batch's transaction, and the structural counters over the corpus's entity nodes in each build's (PL-38).
 - `specificity` is not stored. `graph_api.entity_nodes_v1` computes it from the degree and `current_chunks`.
 - A concept's vector index (for the `ann` mode) is an index on `concepts.centroid` restricted to the active run.
 - Tables that grow with the corpus (`chunk_concepts`, `chunk_entities`) are partitioned by corpus; until Stage 5 each has
@@ -202,7 +205,7 @@ The service has no HTTP API.
 | Direction | Name | Contract |
 |---|---|---|
 | consumes job | `graph.grow_latent` | scope: batch; ordered; input `{batch_id, batch_seq}`; a `regrow` replay job carries the campaign's `campaign_id` and, on the job of its last batch, `switch = true` (section 7.7); result = payload of `graph.latent.grown.v1` |
-| consumes job | `graph.build_structural` | scope: batch, or corpus for a consolidation or a threshold sweep; ordered by `through_change_seq`; input `{batch_seq, through_change_seq, cause}` (`batch_seq` null unless `cause = batch`); result = payload of `graph.structural.built.v1` |
+| consumes job | `graph.build_structural` | scope: batch, or corpus for a consolidation, a threshold sweep or a `reresolve`; ordered by `through_change_seq`; input `{batch_seq, through_change_seq, cause}` (`batch_seq` null unless `cause = batch`); result = payload of `graph.structural.built.v1` |
 | consumes job | `graph.consolidate_concepts` | scope: corpus; shares the ordering key of `graph.grow_latent` |
 | consumes job | `graph.publish_epoch` | scope: batch or corpus; ordered on its own key, by `through_batch_seq` for a batch, by the key's highest sequence for a corpus scope ([10 §5](../infrastructure/10-contracts-and-data-models.md#5-job-contract)); input `{through_batch_seq, cause}`, `through_batch_seq` null for a cause other than `batch` (step 1 of section 7.5 sets it); claimed by `graph-latent` |
 | emits | `graph.latent.grown.v1`, `graph.structural.built.v1`, `graph.epoch.published.v1` | [10 §6.2](../infrastructure/10-contracts-and-data-models.md#62-event-catalogue) |
@@ -223,7 +226,7 @@ and degrees cannot. Section 12, G-5, records why this is accepted.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model). `profile_mismatch` when a chunk
 vector of the batch is not of the growth run's `embedding_profile`; `conflict` when a job's `batch_seq` is not the
-successor of the applied one, and when `graph.publish_epoch` asks for a batch the latent layer has not applied
+successor of the applied one, and when `graph.publish_epoch` asks for a batch that a bound layer has not applied
 (section 7.5).
 
 ---
@@ -247,7 +250,7 @@ stateDiagram-v2
 
 `graph.grow_latent` computes steps 1 to 9 from a read of the batch and the run state, outside any write transaction,
 while a heartbeat keeps its lease. It then applies step 10 in one transaction per batch, which first locks the growth
-run's row (a regrow's first replay job creates it instead, section 7.7) and re-checks step 1 and `state_version`: a batch already applied completes without changes; a changed
+run's row (a regrow's first replay job creates it instead, section 7.7) and re-checks step 1 and `state_version`: a batch already applied completes without changes (a `regrow` replay job also without an event, section 7.7); a changed
 `state_version` discards the result and computes again. Each step names the prototype function it ports
 (lac: `v3_combined_graph/engine.py`).
 
@@ -262,7 +265,7 @@ run's row (a regrow's first replay job creates it instead, section 7.7) and re-c
 | 7 | Trust region: a centroid that existed before the batch and moved further than `max_centroid_step` is pulled back onto that radius. | `clamp_steps` | — |
 | 8 | Recompute `RELATED_TO`: both concepts in each other's `related_to_peer_count` nearest and cosine above `related_to_min_weight`. | `calculate_knn_topology` (all pairs) | `ann`: only for concepts whose centroid changed in this batch and for the concepts that had or gain them as neighbours |
 | 9 | Refresh weights: for every concept whose centroid moved beyond `weight_refresh_epsilon` since its last refresh, and for every new membership: `weight = activation / (sum of the chunk's activations) × max(cos(chunk, centroid), 0)`. | `concept_weights` (all memberships) | bounded by the touched concepts |
-| 10 | Write concepts, memberships, relations, the growth log, pending changes and the applied marker; append `graph.latent.grown.v1`; complete the job. | — | — |
+| 10 | Write concepts, memberships, relations, the growth log, pending changes and the applied marker; append `graph.latent.grown.v1`; complete the job. A `regrow` replay job writes no pending change and appends no event (section 7.7). | — | — |
 
 Properties that the port must keep:
 
@@ -288,31 +291,43 @@ system of record; the in-memory copy is a cache of one writer.
 
 ### 7.3 Structural build
 
-`graph.build_structural`, one transaction per batch.
+`graph.build_structural`, one transaction per job, in set-based statements.
 
+0. **Marker.** If the job's `idempotency_key` has a `structural_log` row, complete with the logged counters and write
+   nothing. A job of cause `batch` needs the preceding batch applied (`structural_state.applied_batch_seq`; the first
+   batch excepted), or it fails with `conflict` (retryable).
 1. Read `entity_api.link_changes_v1` above `structural_state.applied_change_seq` up to the job's
    `through_change_seq`, in order.
 2. Apply: `add` inserts a `chunk_entities` row and increments the entity's degree for the link type; `remove` deletes
    and decrements; `merge` moves the links of the absorbed entity to its target, keeps one link where a chunk had
-   both, recomputes the target's degrees and marks the absorbed node `merged`.
-3. Update `current_chunks` from the batch's added and retired counts; in `corpus_relative` mode recompute the caps.
+   both, recomputes the target's degrees and marks the absorbed node `merged` (from Stage 5; until then a `merge`
+   change fails the job as not retryable, PL-27).
+3. For cause `batch`, update `current_chunks` from the batch's added and retired counts; in `corpus_relative` mode
+   recompute the caps.
 4. Re-evaluate `anchor_status` and `name_status` for every entity touched in step 2, and, if a cap moved, for the
    entities whose degree lies between the old and the new value of that cap (an index range scan on the degree).
 5. Maintain `entity_comention` for the entities whose anchor status or eligibility changed, and for the entities
    that gained or lost a `mention` link: delete their edges and re-derive them from `chunk_entities` (two bridging
    anchors, each held by at most `link_degree` chunks, sharing a chunk through `mention` links).
-6. Write pending changes, advance `applied_change_seq` (and `applied_batch_seq` when `cause = batch`), append
-   `graph.structural.built.v1`, complete the job.
+6. Write pending changes if the corpus binds a `growth` profile (`created` for a new entity node, `status_changed` for
+   an entity whose anchor or name status moved) and the job's `structural_log` row with the counters after it,
+   advance `applied_change_seq` (and `applied_batch_seq` when `cause = batch`), append `graph.structural.built.v1`,
+   complete the job.
+
+[Proposed, PL-24] The log row, not the change offset, marks an applied build: a batch without link changes, a threshold
+sweep and a `reresolve` without a net change all arrive with `through_change_seq` equal to the applied offset, and
+each must still run, once. `current_chunks` and `applied_batch_seq` move only for cause `batch`.
 
 The jobs of one corpus are ordered by `through_change_seq`, which orders batch jobs and consolidation jobs in the
-order `entity` emitted their changes. Two causes other than `batch` use the same steps:
+order `entity` emitted their changes. Three causes other than `batch` use the same steps:
 
 | `cause` | Trigger | What differs |
 |---|---|---|
-| `consolidation` | `entity.batch.resolved.v1` from `entity.consolidate` | the link changes are `merge` changes; `applied_batch_seq` does not move |
-| `threshold_sweep` | a `restructure` campaign ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | no link changes; the job runs steps 3 to 6 under the new `structural` profile, so step 4 re-evaluates every entity whose degree lies between an old and a new cap |
+| `consolidation` | `entity.batch.resolved.v1` from `entity.consolidate` (Stage 5) | the link changes are `merge` changes; `applied_batch_seq` does not move |
+| `threshold_sweep` | a `restructure` campaign ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | no link changes; the job runs on the stage's normal ordering key with the key's highest sequence as its sequence and its `through_change_seq`, and runs steps 3 to 6 under the new `structural` profile, the campaign's, which is not checked against the layer's: step 4 re-evaluates every entity of the corpus and step 5 derives every co-mention edge again (the same result as re-evaluating only the entities whose degree lies between an old and a new cap, linear in the corpus); step 6 files the status changes at the layer's `applied_batch_seq` and records the new profile and caps in `structural_state`; `applied_batch_seq` and `current_chunks` do not move; the event's subject is the corpus (PL-40) |
+| `reresolve` | `entity.batch.resolved.v1` of cause `reresolve` (PL-21) | the link changes are the replay's net change; scope corpus; `applied_batch_seq` and `current_chunks` do not move, and the pending changes are filed at `applied_batch_seq`, as a sweep's are |
 
-Both end with an epoch of the same cause (section 7.5).
+Each ends with an epoch of the same cause (section 7.5).
 
 Status rule, both layers ([Existing] `EntityGraph.build`, `EntityGraph.names`):
 
@@ -323,7 +338,10 @@ Status rule, both layers ([Existing] `EntityGraph.build`, `EntityGraph.names`):
 | `d > cap` | `hub` | left out: bridges everything |
 
 The cap is `max_degree` for the anchor layer and `bridge_degree` for the name layer. Names relate nothing: there is no
-co-mention in the name layer.
+co-mention in the name layer. A name link exists for every entity that has the matched form
+([03 §5](03-entity-ssd.md#5-data-model-and-persistence)), so entities that share a form have equal name degrees and the
+expansion equals the prototype's. `names_bridging` counts entities; criterion 3 of section 10 counts distinct forms
+(PL-25).
 
 Unlike the prototype, the incidence of singletons and hubs is stored (up to `d_hard`), so that an entity can become
 bridging when its degree or the cap changes, without re-reading the corpus. Read contracts expose the status;
@@ -340,13 +358,15 @@ A retired chunk leaves the graph in the batch that lists it as `retire`.
 
 Consequence: after many retirements a centroid still carries the influence of chunks that are gone. The drift is
 bounded per batch by the trust region but not corrected. The remedy is a `regrow` campaign; the ratio of retired to
-current chunks since the last regrow is exported as a metric so that an operator can decide (section 12, G-4).
+current chunks since the last regrow is exported as a metric (`ig_graph_retired_ratio`, PL-41) so that an operator
+can decide (section 12, G-4).
 
 ### 7.5 Epoch publication
 
 `graph.publish_epoch` runs when both `graph.latent.grown.v1` and `graph.structural.built.v1` exist for a batch, and
-after a consolidation, a threshold sweep, a regrow switch (`rebuild`) and a `reextract` or `reresolve` campaign
-(`reresolve`).
+after a consolidation, a threshold sweep, a regrow switch (`rebuild`) and the closing build of a `reextract` or
+`reresolve` campaign (`reresolve`). An epoch of a cause other than `batch` is corpus-scoped: it takes its key's
+highest sequence and a null `through_batch_seq`, which step 1 resolves (PL-21).
 
 1. Verify both markers (`growth_runs.applied_batch_seq`, `structural_state.applied_batch_seq`) are at or beyond the
    requested `through_batch_seq`; only the latent marker while no `structural` profile is bound (below). For a cause
@@ -354,10 +374,11 @@ after a consolidation, a threshold sweep, a regrow switch (`rebuild`) and a `ree
    `through_batch_seq` fails the job with `conflict`, not retryable: the trigger broke, and the corpus's later
    epochs wait for an operator.
 2. Assign the next `epoch` under a per-corpus transaction lock, so that two publications of one corpus never
-   interleave; for cause `batch`, copy into `counts` the counters that `growth_log` recorded for
-   `through_batch_seq`, so that a later batch already applied adds nothing to them (another cause copies the run's
-   newest, a consolidation's included); record the thresholds in force, the active `growth_run`
-   and the `structural_profile`.
+   interleave; for cause `batch`, copy into `counts` the counters that `growth_log` and `structural_log` recorded for
+   `through_batch_seq`, so that a later batch already applied by either layer adds nothing to them (another cause
+   copies the newest of each, a consolidation's included); record the thresholds in force, the active `growth_run`,
+   the `structural_profile` the layer was built under, the `through_change_seq` of the `structural_log` row it
+   copies and, for a cause other than `batch`, the job's id.
 3. Move the `pending_changes` rows with `batch_seq` at or below `through_batch_seq` into `epoch_changes`, one row per
    node: `merged` or `split` if any of its rows says so, else `created`, else `status_changed`, else
    `members_changed`. Rows of later batches stay for a later epoch, so a change is never filed under an epoch whose
@@ -368,14 +389,12 @@ The latent role can apply batch *N + 1* before the epoch of batch *N* is publish
 each other); steps 2 and 3 are what keep that batch out of epoch *N*.
 
 Epoch uniqueness: one epoch per (`corpus_id`, `through_batch_seq`, `cause`) for cause `batch`; for other causes the
-job id is part of the key.
+job id (`epochs.job_id`) is part of the key, so each such job publishes once.
 
 **Before the structural layer exists** (Stage 2, [12](../12-implementation-roadmap.md)): while the corpus has no
 `structural` profile bound, `graph.latent.grown.v1` alone triggers the epoch, step 1 checks the latent marker only,
 and the epoch records no structural profile. Invariant 3 of
-[01 §15](../01-target-architecture.md#15-invariants) covers the layers that are bound. Until consolidation and
-regrowing arrive (Stage 3), an epoch's cause is `batch`: a job of another cause fails with `invalid_request`, not
-retryable, because its key needs the job id, which `epochs` does not store yet.
+[01 §15](../01-target-architecture.md#15-invariants) covers the layers that are bound.
 
 ### 7.6 Consolidation
 
@@ -397,26 +416,40 @@ parity profile. Its thresholds have no validated values (section 12, G-2).
 
 ### 7.7 Regrowing
 
-A `regrow` campaign enqueues one `graph.grow_latent` job per sealed batch, up to the newest batch sealed at its
-start, each carrying the campaign's `campaign_id` and an ordering key of that campaign, so replay jobs never queue
-against normal work. The coordinator cannot write this service's schema, so the first replay job creates the new
-`growth_run` (state `building`, `campaign_id` set) in its transaction; later replay jobs find the run by
-`campaign_id`. Normal latent jobs of the corpus wait
-([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rule 3); readers keep the
-active run. A replay job runs section 7.2 into rows of the new run and emits no event, except the job of the last
-batch (`switch = true`): in its transaction it switches the states (`building` → `active`, `active` → `retired`),
-increments `state_version`, and emits `graph.latent.grown.v1` with `cause = rebuild`, which triggers an epoch with
-that cause. Paused normal jobs resume at the switch, when the campaign's last job of the stage is done
-([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rule 3); those for batches already replayed complete without changes (step 1).
-Concept ids of the new run are new; there are no redirects from the old run, and descriptions and communities are
-recomputed.
+A `regrow` campaign enqueues one `graph.grow_latent` job per batch that the active run has applied, each carrying
+the campaign's `campaign_id` and the ordering key `graph.grow_latent|<corpus_id>|<campaign_id>`. The campaign starts
+only on a quiet corpus, and while it is open no normal job of the corpus is created
+([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rules 2 and 4), so replay jobs
+never meet normal work (PL-19, PL-21).
+
+- **The run.** The coordinator cannot write this service's schema, so the first replay job creates the new
+  `growth_run` (state `building`, `campaign_id` set, the active run's `embedding_profile`) in its transaction, after
+  removing a run that a cancelled `regrow` left `building`, with its rows in `concepts`, `chunk_concepts`,
+  `concept_related` and `growth_log`; later replay jobs find the run by `campaign_id`. That transaction first renews
+  the job's lease, which locks the job's row against a cancel, so a job of a cancelled campaign removes and creates no
+  run. A replay job checks its profile against the registry and the run it builds, never against the corpus's
+  binding, which still names the old profile.
+- **Replay.** A replay job runs section 7.2 into rows of the new run, on the chunks its batch added that no batch up
+  to the active run's marker retires: the new run grows as if the retired chunks had never been, so their drift
+  (section 7.4) is gone (PL-41). It emits no event and writes no pending change, also when it is run again for a
+  batch that the run has applied.
+- **Switch.** The job of the last batch (`switch = true`) in its transaction switches the states (`building` →
+  `active`, `active` → `retired`), increments `state_version`, writes `created` pending changes for the concepts of the
+  run it activates, and emits `graph.latent.grown.v1` with `cause = rebuild`. The coordinator then binds the new
+  profile and the event triggers an epoch with that cause, which closes the campaign. A crash before this commit
+  leaves the old run active. Because only the switch writes pending changes, a cancelled `regrow` leaves none for
+  the next batch's epoch to file. Run again, the switch job emits its event again, which the event log keeps once.
+
+Readers keep the active run until the switch. A batch sealed during the campaign is grown after it, on the new run
+(or on the old one after a cancel). Concept ids of the new run are new; there are no redirects from the old run, and
+descriptions and communities are recomputed.
 
 ### 7.8 Idempotency and recovery
 
 | Job | Marker | Repeat behaviour |
 |---|---|---|
-| `grow_latent` | `applied_batch_seq` of the job's growth run (a regrow writes a new run, so its replay is new work) | completes without changes |
-| `build_structural` | `structural_state.applied_change_seq` | applies only changes above the offset |
+| `grow_latent` | `applied_batch_seq` of the job's growth run (a regrow writes a new run, so its replay is new work) | completes without changes; a `regrow` replay job also without an event |
+| `build_structural` | the `structural_log` row under the job's `idempotency_key` (PL-24) | completes with the logged counters and writes nothing |
 | `publish_epoch` | the epoch's unique key | returns the existing epoch |
 | `consolidate_concepts` | the job's `idempotency_key` in `growth_log` | completes without changes |
 
@@ -427,9 +460,9 @@ recomputed.
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
 | `ingestion` | reads batch contents and vectors | a vector missing for a chunk of a sealed batch violates the sealing contract: the job fails as not retryable (`not_found`; `profile_mismatch` when the chunk has a vector under another embedding profile only) and the stage waits for an operator |
-| `entity` | reads the change feed up to a high-water mark | the feed was truncated below the applied offset: harmless; truncated above it: `reresolve` regenerates it |
+| `entity` | reads the change feed up to a high-water mark | the feed was truncated below the applied offset: harmless. Retention never truncates above it ([03 §5](03-entity-ssd.md#5-data-model-and-persistence)): a `reresolve` appends only its net change against the entity service's own links, so it does not restore changes the graph has not read |
 | `analytics`, `description`, `navigation` | they read `graph_api` | none at run time |
-| `coordinator` | jobs, events, the join for epochs | a dead job in one layer stops epochs for the corpus; the other layer continues to apply batches |
+| `coordinator` | jobs, events, the join for epochs | a dead job in one layer stops epochs for the corpus; outside a campaign the other layer continues to apply batches ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns), rules 2 and 6) |
 
 Sequence: the two graph branches and the epoch in
 [01 §9.1](../01-target-architecture.md#91-normal-flow-one-document-to-an-explorable-graph).
@@ -443,7 +476,7 @@ Sequence: the two graph branches and the epoch in
 | Jobs claimed | `graph.grow_latent`, `graph.consolidate_concepts`, `graph.publish_epoch` | `graph.build_structural` |
 | Runtime | CPU container; memory for the centroid matrix of the corpus of its job (from Stage 5, of each corpus it caches) and for one batch of vectors | CPU container |
 | Replicas | one or more; the ordering key allows one active job per corpus | the same |
-| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | `IG_GRAPH_STATEMENT_TIMEOUT` |
+| Configuration | `IG_DATABASE_URL` (role `graph`), `IG_GRAPH_HTTP_HOST`, `IG_GRAPH_HTTP_PORT` (`/health`, `/ready`, `/metrics`; default 8082), `IG_GRAPH_POLL_SECONDS` (the worker's poll interval; default 1); `IG_GRAPH_STATE_CACHE_CORPORA` (from Stage 5: how many corpora's centroid state to keep in memory); the numeric library's thread count and kernel are fixed in the image, not configured (see Determinism in §4); the consolidation schedule is in `pipeline.timers` | the same: both workers run in the one graph process, each on its own thread (PL-38); no statement timeout, since a long build keeps its lease by the worker's heartbeat |
 | Secrets | database credential (role `graph`) | the same |
 | External dependencies | PostgreSQL with the vector extension | PostgreSQL |
 | Health | `/ready` when the database is reachable and at the release's last migration or beyond; a database out of reach when the worker starts ends the process, which its restart policy starts again | the same |
@@ -460,7 +493,7 @@ them, and a regrow replays the recorded boundaries (section 7.2, "Batch size";
 | Level | Expectation |
 |---|---|
 | Unit | each ported function against inputs and outputs recorded from the prototype; the status rule; co-mention derivation; cap formulas |
-| Integration | a batch applied twice leaves one result; a crash before commit leaves none; retirement decrements counts and removes links; `merge` link changes keep one link per chunk; with batch *N + 1* grown before the epoch of batch *N* is published, that epoch's changes contain nothing from batch *N + 1* |
+| Integration | a batch applied twice leaves one result; a crash before commit leaves none; retirement decrements counts and removes links; `merge` link changes keep one link per chunk (Stage 5, PL-27); a batch without link changes still moves the batch marker and the chunk count, once; a build job run again writes nothing and answers with its logged counters; with batch *N + 1* applied by either layer before the epoch of batch *N* is published, that epoch's changes and counters contain nothing from batch *N + 1* |
 | Contract | the three events; the nine read contracts |
 | Equivalence | incremental structural build over a sequence of batches equals `EntityGraph.build` over the whole incidence, for the reference corpus and a generated corpus, including entities that cross each cap in both directions |
 | Scale modes | `ann` and `sampled` against `exact` on the reference corpus: differences in threshold, memberships and `RELATED_TO` are reported; the acceptable difference is decided on the retrieval suite, not on counts alone |
@@ -477,7 +510,8 @@ Acceptance criteria:
 3. **Name parity.** 815 distinct `form_words` among name-bridging entities, and the passages reached by a bridge
    expansion equal the prototype's in-process result on 200 random seed sets.
 4. Every epoch satisfies invariant 3 of [01 §15](../01-target-architecture.md#15-invariants).
-5. A `regrow` with an unchanged profile ends with the same counts as the active run.
+5. A `regrow` with an unchanged profile ends with the same counts, centroids, memberships and relations as the active
+   run when no chunk has retired, and otherwise with those of a growth of the current chunks alone (PL-41).
 
 ---
 

@@ -1,0 +1,44 @@
+[
+  {
+    "kind": "extractor",
+    "name": "parity",
+    "config": {
+      "models": {
+        "default": {
+          "name": "knowledgator/gliner-bi-base-v2.0",
+          "revision": "3fdae58db008a8b4e0a803a920ce9bf6566aceed",
+          "labels_encoder": {"name": "BAAI/bge-small-en-v1.5", "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a"}
+        }
+      },
+      "routing": {},
+      "library": {"name": "gliner", "version": "0.2.29"},
+      "labels": ["person", "organization", "location", "event", "creative work", "product", "date"],
+      "threshold": 0.5,
+      "max_tokens": 2048,
+      "failure_ratio": 0.1
+    }
+  },
+  {
+    "kind": "extractor",
+    "name": "stub",
+    "config": {
+      "models": {"default": {"name": "stub"}},
+      "routing": {},
+      "labels": ["name"],
+      "threshold": 0.5,
+      "failure_ratio": 0.1
+    }
+  },
+  {
+    "kind": "resolution",
+    "name": "exact",
+    "config": {
+      "type": "exact",
+      "max_form_words": 6,
+      "min_form_chars": 3,
+      "numeric_forms": false,
+      "retro_projection": "scan",
+      "retro_max": null
+    }
+  }
+]

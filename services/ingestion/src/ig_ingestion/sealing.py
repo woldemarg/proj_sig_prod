@@ -48,19 +48,20 @@ WHERE n = 1 OR %(max)s::bigint IS NULL OR total <= %(max)s
 ORDER BY registered_seq
 """
 
-# Versions whose sealed chunks leave the corpus with this batch: every one of a deleted document, and each older one of
-# a document whose newer version this batch adds, so that a supersession is sealed whole.
+# Versions whose sealed chunks leave the corpus with this batch: each one that is deleted or older than a deleted
+# version of its document, also when the document has a newer version since (PL-46), and each older one of a document
+# whose newer version this batch adds, so that a supersession is sealed whole.
 RETIRED = """
 SELECT v.document_id, v.document_version, count(c.chunk_id) AS chunks
 FROM ingestion.document_versions v
 JOIN ingestion.documents d USING (document_id)
-JOIN ingestion.document_versions cur ON (cur.document_id, cur.document_version) = (d.document_id, d.current_version)
 JOIN ingestion.chunks c
     ON (c.corpus_id, c.document_id, c.document_version) = (d.corpus_id, v.document_id, v.document_version)
 WHERE d.corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
-  AND (cur.state = 'deleted' OR EXISTS (
-      SELECT FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]) a(document_id, document_version)
-      WHERE a.document_id = v.document_id AND a.document_version > v.document_version))
+  AND (EXISTS (SELECT FROM ingestion.document_versions x WHERE x.document_id = v.document_id
+               AND x.document_version >= v.document_version AND x.state = 'deleted')
+       OR EXISTS (SELECT FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]) a(document_id, document_version)
+                  WHERE a.document_id = v.document_id AND a.document_version > v.document_version))
 GROUP BY v.document_id, v.document_version
 """
 

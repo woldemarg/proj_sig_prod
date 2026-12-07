@@ -14,13 +14,13 @@ from contracts import validator
 from fastapi.testclient import TestClient
 from ig_coordinator import api
 from ig_coordinator.rules import EPOCH, RUN
+from ingestiontest import OPERATOR
 from pgtest import connect, held, needs_database, role_url
 from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish, sealed_event
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 ADMIN = {"X-User-Id": "admin-1", "X-User-Roles": "admin"}
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
 
 
 @pytest.fixture
@@ -50,12 +50,17 @@ def error(response: Any) -> tuple[int, str]:
 
 def test_every_operation_refuses_a_request_without_the_identity_headers(client: TestClient) -> None:
     operations = [
-        (method, path.replace("{corpus_id}", "c").replace("{job_id}", str(uuid.uuid4())))
+        (
+            method,
+            path.replace("{corpus_id}", "c")
+            .replace("{job_id}", str(uuid.uuid4()))
+            .replace("{campaign_id}", str(uuid.uuid4())),
+        )
         for path, item in client.app.openapi()["paths"].items()
         if path.startswith("/v1/")
         for method in item
     ]
-    assert len(operations) == 10
+    assert len(operations) == 13
     for method, path in operations:
         assert error(client.request(method, path)) == (401, "unauthenticated"), (method, path)
     reader = {"X-User-Id": "reader-1", "X-User-Roles": "reader"}
@@ -149,15 +154,17 @@ def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(c
         [(summary,)] = conn.execute("SELECT pipeline.register_profile('summary', 'm', '{}')").fetchall()
     assert corpus(client, "c", {"extractor": extractor, "growth": PROFILE}).status_code == 200  # before any batch
     sealed(url, 1)
-    profiles = {"extractor": other, "growth": PROFILE, "summary": summary}  # rebinding; other kinds stay free
+    swapped = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # a bound one changes by a campaign
+    assert (error(swapped), swapped.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["extractor"]})
+    profiles = {"extractor": extractor, "growth": PROFILE, "summary": summary}  # other kinds stay free
     assert corpus(client, "c", profiles).json()["profiles"] == profiles
-    refused = corpus(client, "c", {"extractor": other, "resolution": resolution, "structural": structural})
+    refused = corpus(client, "c", {"extractor": extractor, "resolution": resolution, "structural": structural})
     assert error(refused) == (409, "conflict")
     assert refused.json()["error"]["details"] == {"kinds": ["growth", "resolution", "structural"]}  # one left out
     unbinding = corpus(client, "c", {"growth": PROFILE})  # an unbound per-batch kind could never be bound again
     assert (error(unbinding), unbinding.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["extractor"]})
-    kept = corpus(client, "c", {"extractor": other, "growth": PROFILE})  # another kind is unbound as before
-    assert kept.json()["profiles"] == {"extractor": other, "growth": PROFILE}
+    kept = corpus(client, "c", {"extractor": extractor, "growth": PROFILE})  # another kind is unbound as before
+    assert kept.json()["profiles"] == {"extractor": extractor, "growth": PROFILE}
 
 
 def test_a_bound_growth_profile_changes_after_the_first_sealed_batch_only_with_its_campaign(
@@ -335,8 +342,8 @@ def test_a_retry_waits_for_a_cancel_in_progress_and_then_conflicts(client: TestC
 
 def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
-        ordered, queued, running, done, dead = enqueue(
-            conn, job(1), *(job(n, key=None, kind="corpus", scope_id=str(n)) for n in (2, 3, 4, 5))
+        ordered, queued, running, done, dead, batch = enqueue(
+            conn, job(1), *(job(n, key=None, kind="corpus", scope_id=str(n)) for n in (2, 3, 4, 5)), job(6, key=None)
         )
         conn.execute("UPDATE pipeline.jobs SET status = 'succeeded' WHERE job_id = %s", (done,))
         conn.execute("UPDATE pipeline.jobs SET status = 'dead' WHERE job_id = %s", (dead,))
@@ -345,8 +352,8 @@ def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(
             " lease_expires_at = now() + interval '1 min' WHERE job_id = %s",
             (running,),
         )
-    assert error(client.post(f"/v1/jobs/{ordered}:cancel", headers=OPERATOR)) == (409, "conflict")
-    assert error(client.post(f"/v1/jobs/{done}:cancel", headers=OPERATOR)) == (409, "conflict")
+    for refused in (ordered, batch, done):  # a later stage waits for a batch's job, ordered or not (an extraction)
+        assert error(client.post(f"/v1/jobs/{refused}:cancel", headers=OPERATOR)) == (409, "conflict")
     for job_id in (queued, running, dead):
         cancelled = client.post(f"/v1/jobs/{job_id}:cancel", headers=OPERATOR)
         assert (cancelled.status_code, cancelled.json()["status"]) == (200, "cancelled")
@@ -354,7 +361,7 @@ def test_an_operator_cancels_an_unordered_job_and_a_running_one_loses_its_lease(
     with connect(url, "graph") as worker:
         [(alive,)] = worker.execute("SELECT pipeline.heartbeat(%s, 'w', 60)", (running,)).fetchall()
     assert alive is False
-    assert status(url, ordered) == ("queued", 0)
+    assert status(url, ordered) == status(url, batch) == ("queued", 0)
     assert audit(url) == [("operator-1", "cancel_job", job_id) for job_id in (queued, running, dead)]
 
 

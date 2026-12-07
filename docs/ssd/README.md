@@ -19,7 +19,7 @@ system was changed to produce it.**
 5. To order the implementation into stages that can each be validated.
 
 It was derived from three sources: the prototype's repository (`lac`, module `v4_entity_bridges` and the modules it
-builds on), the scaling proposal in [`../init/`](../init/), and the LLM gateway of the ADS project as a reference.
+builds on), the scaling proposal in [`../raw/`](../raw/), and the LLM gateway of the ADS project as a reference.
 [00 §2](00-system-architecture-overview.md#2-source-material) lists them with the revisions examined.
 
 ---
@@ -70,7 +70,8 @@ docs/ssd/
 │   ├── events.schema.json
 │   ├── llm-gateway.openapi.yaml
 │   ├── coordinator.openapi.yaml
-│   └── ingestion.openapi.yaml
+│   ├── ingestion.openapi.yaml
+│   └── navigation.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```
@@ -111,7 +112,8 @@ docs/ssd/
 ## Status of the architectural decisions
 
 **Ten of the eleven decision records were accepted by the owner on 2026-12-04**; ADR 0009 stays Proposed (below). The
-first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md).
+first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
+second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md).
 
 One decision rests on an interpretation that the sources cannot settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node

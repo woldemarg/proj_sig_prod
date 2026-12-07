@@ -1,0 +1,511 @@
+"""The navigation API (07 §6.1), on the read contracts of 10 §8 only, connected as role `navigation`.
+
+Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk, the corpus's
+status and search (`ig_navigation.search`); the rest arrives with Stages 6 to 9. Each graph read names its `basis`, the
+corpus's newest epoch, and carries `Cache-Control: private` and an `ETag` of that epoch and the newest sealed batch; a
+request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch
+and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction at repeatable
+read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
+`dependency_unavailable`. A search embeds its question through the LLM gateway as caller `navigation`, within the
+gateway client's timeout, its deadline, and holds no database connection meanwhile; where it cannot, it answers
+lexically (07 §8).
+
+`/ready` needs the database and the contract check of 07 §8 and §9: every view this release reads has the columns it
+expects, and every function it calls exists. A gap keeps the process not ready, so that it fails the start-up check
+rather than a request, and is logged with the names it lacks when it changes (PL-34).
+"""
+
+import contextlib
+import logging
+import math
+import uuid
+from collections.abc import Iterator
+from functools import partial
+from typing import Annotated, Any, Literal
+
+import httpx
+from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request, Response
+from ig_common import gateway, http
+from ig_common.http import Connection, CorpusId
+from ig_common.worker import JobFailed
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
+
+from ig_navigation import expand, search
+from ig_navigation.expand import Relation
+
+log = logging.getLogger("ig_navigation")
+POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
+BIGINT = 2**63 - 1  # the largest id
+# The views release v0 reads (07 §6.1: node, neighbours, subgraph, chunk, search and status) and their columns (10 §8).
+READS = {
+    "pipeline_api.corpora_v1": "corpus_id title status aliases created_at",
+    "pipeline_api.profiles_v1": "profile_id kind name config created_at",
+    "pipeline_api.corpus_profiles_v1": "corpus_id kind profile_id bound_at",
+    "ingestion_api.documents_v1": "document_id corpus_id external_id title source_uri current_version state metadata",
+    "ingestion_api.chunks_v1": "chunk_id corpus_id document_id document_version section_id ordinal char_start char_end"
+    " text text_hash lang token_count batch_seq retired_batch_seq chunking_profile",
+    "ingestion_api.sections_v1": "section_id corpus_id document_id document_version heading_path text",
+    "ingestion_api.chunk_vectors_v1": "chunk_id corpus_id embedding_profile vector",
+    "ingestion_api.batches_v1": "batch_id corpus_id batch_seq state sealed_at chunks_added chunks_retired",
+    "entity_api.entities_v1": "entity_id corpus_id canonical_form label status redirect_to resolution_profile",
+    "entity_api.forms_v1": "form_words entity_id corpus_id resolution_profile",
+    "graph_api.concepts_v1": "concept_id corpus_id centroid member_count status redirect_to created_batch_seq"
+    " updated_batch_seq",
+    "graph_api.chunk_concepts_v1": "chunk_id concept_id corpus_id weight activation assigned_batch_seq",
+    "graph_api.concept_related_v1": "concept_lo concept_hi corpus_id weight",
+    "graph_api.entity_nodes_v1": "entity_id corpus_id mention_degree name_degree anchor_status name_status specificity",
+    "graph_api.chunk_entities_v1": "chunk_id entity_id link_type corpus_id score",
+    "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
+    "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
+    " thresholds",
+}
+CALLS = [
+    "ingestion_api.lexical_search_v1(text, text, integer)",
+    "ingestion_api.dense_search_v1(text, public.vector, integer)",
+]
+COLUMNS = """
+SELECT v AS view, a.attname AS name FROM unnest(%s::text[]) v JOIN pg_attribute a ON a.attrelid = to_regclass(v)
+WHERE a.attnum > 0 AND NOT a.attisdropped
+"""
+
+NODE_REF = r"^(chunk|entity|concept|community):[1-9][0-9]*$"
+NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
+Names = Annotated[
+    Literal["bridging", "all"],
+    Query(description="Which entities `MENTIONS` and `NAMES` reach: those that bridge in that layer, or all."),
+]
+IfNoneMatch = Annotated[str | None, Header(alias="If-None-Match")]
+Bound = Annotated[int | None, Query(ge=1, description="At most the configured maximum, its default.")]
+
+
+class Basis(BaseModel):
+    epoch: Annotated[int, Field(ge=0)] | None
+    run_id: uuid.UUID | None
+
+
+class Node(BaseModel):
+    node_ref: NodeRef
+    type: Literal["chunk", "entity", "concept", "community"]
+    status: Literal["active", "merged", "split", "dormant", "retired"]
+    label: str | None
+    size: int | None
+
+
+class NodeDetail(Node):
+    redirect: list[NodeRef] | None
+    parent: NodeRef | None
+    counts: dict[str, Any]
+    passport: dict[str, Any] | None
+    summary: dict[str, Any] | None
+    basis: Basis
+
+
+class Edge(BaseModel):
+    relation: Relation
+    source: NodeRef
+    target: NodeRef
+    weight: float | None
+
+
+class Graph(BaseModel):
+    nodes: list[Node]
+    edges: list[Edge]
+    truncated: bool
+    basis: Basis
+
+
+class ChunkDocument(BaseModel):
+    document_id: uuid.UUID
+    external_id: str
+    title: str
+    source_uri: str | None
+
+
+class ChunkSection(BaseModel):
+    section_id: int
+    heading_path: list[str]
+    text: str | None
+
+
+class ChunkConcept(BaseModel):
+    node_ref: NodeRef
+    weight: float
+
+
+class ChunkEntity(BaseModel):
+    node_ref: NodeRef
+    label: str
+    link_type: Literal["mention", "name"]
+    score: float | None
+
+
+class Chunk(BaseModel):
+    chunk_id: int
+    text: str
+    document: ChunkDocument
+    section: ChunkSection | None
+    concepts: list[ChunkConcept]
+    entities: list[ChunkEntity]
+    retired: bool
+    basis: Basis
+
+
+class CorpusStatus(BaseModel):
+    corpus_id: str
+    newest_batch_seq: int | None
+    epoch: int | None
+    lag: int | None
+    run_id: uuid.UUID | None
+    layout: str | None
+    profiles: dict[str, str]
+    profile_mismatch: str | None
+
+
+class SearchRequest(BaseModel):
+    query: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    mode: search.Mode
+    k: Annotated[int, Field(ge=1, le=100)] = 10
+    explain: bool = False
+
+
+class SearchScores(BaseModel):
+    dense: float | None
+    lexical: float | None
+    bonus: float | None
+
+
+class SearchResult(BaseModel):
+    chunk_id: int
+    score: float
+    rank: Annotated[int, Field(ge=1)]
+    role: Literal["seed", "bridge", "base"]
+    via: list[NodeRef] | None = None
+    snippet: str
+    scores: SearchScores | None = None
+
+
+class SearchResponse(BaseModel):
+    results: list[SearchResult]
+    mode_used: search.Mode
+    basis: Basis
+
+
+class NotModified(Exception):
+    def __init__(self, headers: dict[str, str]) -> None:
+        self.headers = headers
+
+
+def missing(conn: http.Conn) -> list[str]:
+    """What the read contracts lack of what this release reads: `<view>.<column>`, or a function's signature."""
+    found = {(row["view"], row["name"]) for row in conn.execute(COLUMNS, (list(READS),))}
+    gaps = [f"{view}.{name}" for view, names in READS.items() for name in names.split() if (view, name) not in found]
+    calls = conn.execute("SELECT f FROM unnest(%s::text[]) f WHERE to_regprocedure(f) IS NULL", (CALLS,))
+    return gaps + [row["f"] for row in calls]
+
+
+def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str | None) -> Basis:
+    """The read's basis, the corpus's newest epoch, and its cache headers on `response`, the `ETag` of the newest epoch
+    and sealed batch; `NotModified` when `If-None-Match` names it. Without an epoch there is no `ETag` (PL-33)."""
+    [row] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+    headers = {"Cache-Control": "private"}
+    if row["epoch"] is not None:  # a seal changes a chunk's details before the next epoch (07 §7.1)
+        headers["ETag"] = f'"{corpus}.{row["epoch"]}.{row["batch_seq"]}"'
+        named = {tag.strip().removeprefix("W/") for tag in (if_none_match or "").split(",")}
+        if named & {"*", headers["ETag"]}:
+            raise NotModified(headers)
+    response.headers.update(headers)
+    return Basis(epoch=row["epoch"], run_id=None)
+
+
+def parsed(ref: str) -> expand.Ref:
+    kind, _, number = ref.partition(":")
+    if int(number) > BIGINT:  # no id is larger, and the statements' `bigint[]` would refuse it
+        raise http.ApiError("not_found", f"no node {ref} in the corpus")
+    return kind, int(number)
+
+
+def shown(conn: http.Conn, corpus: str, refs: list[expand.Ref]) -> dict[expand.Ref, dict[str, Any]]:
+    """The corpus's nodes `refs`, as `NODES` gives them; `not_found` for the first that is none."""
+    ids = {kind: [number for t, number in refs if t == kind] for kind in ("chunk", "concept", "entity")}
+    named = {"corpus": corpus, "chunks": ids["chunk"], "concepts": ids["concept"], "entities": ids["entity"]}
+    found = {(row["type"], row["id"]): row for row in conn.execute(expand.NODES, named)}
+    for ref in refs:
+        if ref not in found:
+            raise http.ApiError("not_found", f"no node {ref[0]}:{ref[1]} in the corpus")
+    return found
+
+
+def node(row: dict[str, Any]) -> Node:
+    return Node(
+        node_ref=f"{row['type']}:{row['id']}",
+        type=row["type"],
+        status=row["status"],
+        label=row["label"],
+        size=row["size"],
+    )
+
+
+def served(relations: list[Relation]) -> list[Relation]:
+    """The relations of v0, in the order of `expand.RELATIONS`; `BRIDGES` and `PART_OF` are refused (PL-34)."""
+    if later := sorted(set(relations) - set(expand.RELATIONS)):
+        raise http.ApiError("invalid_request", f"the relations {', '.join(later)} arrive with Stage 6")
+    return [relation for relation in expand.RELATIONS if relation in relations]
+
+
+def graph(
+    conn: http.Conn,
+    corpus: str,
+    seeds: list[expand.Ref],
+    hops: int,
+    relations: list[Relation],
+    names: str,
+    max_nodes: int,
+    max_edges: int,
+) -> tuple[list[Node], list[Edge], bool]:
+    """The seeds' walk (`expand.WALK`), each node to its `max_nodes` heaviest neighbours, bounded by `expand.walk`."""
+    named = {"corpus": corpus, "types": [t for t, _ in seeds], "ids": [n for _, n in seeds], "hops": hops}
+    named |= {"relations": relations, "links": [expand.LINKS[r] for r in relations if r in expand.LINKS]}
+    named |= {"all": names == "all", "fanout": max_nodes, "rows": expand.ROWS}
+    refs, edges, truncated = expand.walk(conn.execute(expand.WALK, named).fetchall(), max_nodes, max_edges)
+    rows = shown(conn, corpus, refs)
+    found = [
+        Edge(relation=r, source=f"{s[0]}:{s[1]}", target=f"{t[0]}:{t[1]}", weight=weight) for (r, s, t), weight in edges
+    ]
+    return [node(rows[ref]) for ref in refs], found, truncated
+
+
+def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text: str) -> list[float] | None:
+    """The question's vector under the corpus's embedding profile `config`; None where dense search is refused for
+    the profile (unbound, centring, not the gateway's route) or the gateway does not answer with one within its
+    deadline (07 §8). ponytail: a search asks the gateway twice, the route and the vector, the deadline bounding the
+    connect and each read and write of each; keep the route check per profile if its latency matters."""
+    try:
+        profile = gateway.Embedding.model_validate(config)
+    except ValidationError:
+        return None
+    if embedder is None or profile.centring != "none":
+        return None
+    call = partial(gateway.request, embedder)
+    try:
+        gateway.check_route(call, profile)
+        [vector] = gateway.vectors(call, profile, [text], "query")
+        if not all(math.isfinite(value) for value in vector):
+            raise ValueError("the vector is not finite")
+    except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
+        reason = failure.code if isinstance(failure, JobFailed) else type(failure).__name__
+        log.warning("the question is not embedded: the search is lexical", extra={"code": reason})
+        return None
+    return vector
+
+
+def _snapshot(conn: Connection) -> Iterator[http.Conn]:
+    """The request's connection in one read-only transaction at repeatable read: its statements see one snapshot,
+    so a basis and the data read after it agree, and a node walked is a node shown."""
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        yield conn
+
+
+router = APIRouter(prefix="/v1/corpora/{corpus_id}")
+Snapshot = Annotated[http.Conn, Depends(_snapshot)]
+snapshot = contextlib.contextmanager(_snapshot)
+Reader = Annotated[str, Depends(http.role("reader"))]
+NodePath = Annotated[str, Path(pattern=NODE_REF)]
+READ = http.errors(400, 401, 403, 404) | {304: {"description": "Unchanged since the `ETag` the request named."}}
+
+
+@router.get("/nodes/{node_ref}", tags=["graph"], response_model=NodeDetail, responses=READ)
+def get_node(
+    who: Reader,
+    corpus_id: CorpusId,
+    node_ref: NodePath,
+    conn: Snapshot,
+    response: Response,
+    if_none_match: IfNoneMatch = None,
+) -> NodeDetail:
+    corpus = http.corpus(conn, corpus_id)
+    basis = based(conn, corpus, response, if_none_match)
+    ref = parsed(node_ref)
+    row = shown(conn, corpus, [ref])[ref]
+    moved = None  # a successor is named for a merged or split node only
+    if row["status"] in ("merged", "split"):
+        moved = [] if row["redirect_to"] is None else [f"{ref[0]}:{row['redirect_to']}"]
+    return NodeDetail(
+        **node(row).model_dump(),
+        redirect=moved,
+        parent=None,
+        counts=row["counts"],
+        passport=None,
+        summary=None,
+        basis=basis,
+    )
+
+
+@router.get("/nodes/{node_ref}/neighbors", tags=["graph"], response_model=Graph, responses=READ)
+def get_neighbors(
+    who: Reader,
+    corpus_id: CorpusId,
+    node_ref: NodePath,
+    relation: Relation,
+    conn: Snapshot,
+    request: Request,
+    response: Response,
+    names: Names = "bridging",
+    limit: Bound = None,
+    if_none_match: IfNoneMatch = None,
+) -> Graph:
+    relations = served([relation])  # a request the API refuses is refused before its basis
+    corpus = http.corpus(conn, corpus_id)
+    basis = based(conn, corpus, response, if_none_match)
+    bounds = request.app.state.bounds
+    most = min(limit or bounds[0], bounds[0])
+    nodes, edges, truncated = graph(conn, corpus, [parsed(node_ref)], 1, relations, names, most + 1, bounds[1])
+    return Graph(nodes=nodes[1:], edges=edges, truncated=truncated, basis=basis)  # the node itself comes first
+
+
+@router.get("/subgraph", tags=["graph"], response_model=Graph, responses=READ)
+def get_subgraph(
+    who: Reader,
+    corpus_id: CorpusId,
+    seeds: Annotated[list[NodeRef], Query(min_length=1, max_length=20)],
+    conn: Snapshot,
+    request: Request,
+    response: Response,
+    hops: Annotated[int, Query(ge=1, le=2)] = 1,
+    relations: Annotated[list[Relation] | None, Query(description="Every relation of v0 by default.")] = None,
+    names: Names = "bridging",
+    max_nodes: Bound = None,
+    max_edges: Bound = None,
+    if_none_match: IfNoneMatch = None,
+) -> Graph:
+    chosen = served(relations or list(expand.RELATIONS))
+    corpus = http.corpus(conn, corpus_id)
+    basis = based(conn, corpus, response, if_none_match)
+    refs = list(dict.fromkeys(parsed(seed) for seed in seeds))
+    shown(conn, corpus, refs)
+    most_nodes, most_edges = request.app.state.bounds
+    bounded = min(max_nodes or most_nodes, most_nodes), min(max_edges or most_edges, most_edges)
+    nodes, edges, truncated = graph(conn, corpus, refs, hops, chosen, names, *bounded)
+    return Graph(nodes=nodes, edges=edges, truncated=truncated, basis=basis)
+
+
+@router.get("/chunks/{chunk_id}", tags=["graph"], response_model=Chunk, responses=READ)
+def get_chunk(
+    who: Reader,
+    corpus_id: CorpusId,
+    chunk_id: Annotated[int, Path(ge=1)],
+    conn: Snapshot,
+    response: Response,
+    context: Literal["none", "section"] = "none",
+    if_none_match: IfNoneMatch = None,
+) -> Chunk:
+    corpus = http.corpus(conn, corpus_id)
+    basis = based(conn, corpus, response, if_none_match)
+    named = {"corpus": corpus, "chunk": chunk_id, "section": context == "section"}
+    row = conn.execute(expand.CHUNK, named).fetchone()
+    if row is None:
+        raise http.ApiError("not_found", f"no chunk {chunk_id} in the corpus")
+    return Chunk(**row, basis=basis)
+
+
+@router.get("/status", tags=["operations"], responses=http.errors(400, 401, 403, 404))
+def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus:
+    corpus = http.corpus(conn, corpus_id)
+    [row] = conn.execute(expand.STATUS, {"corpus": corpus}).fetchall()
+    embedding = row["embedding"]
+    mismatch = (
+        "no embedding profile is bound"
+        if embedding is None
+        else None
+        if embedding.get("centring", "none") == "none"
+        else "the embedding profile centres the stored vectors, and a query vector cannot be centred as they were"
+    )
+    lag = None if row["epoch"] is None else row["newest_batch_seq"] - row["through_batch_seq"]
+    return CorpusStatus(
+        corpus_id=corpus,
+        newest_batch_seq=row["newest_batch_seq"],
+        epoch=row["epoch"],
+        lag=lag,
+        run_id=None,
+        layout=None,
+        profiles=row["profiles"],
+        profile_mismatch=mismatch,
+    )
+
+
+@router.post(
+    "/search",
+    tags=["search"],
+    response_model=SearchResponse,
+    response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request
+    responses=http.errors(400, 401, 403, 404),
+)
+def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
+    pool = request.app.state.pool
+
+    def bound(conn: http.Conn, kind: str) -> dict[str, Any]:
+        return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
+
+    with pool.connection() as conn:  # released while the gateway embeds the question
+        corpus = http.corpus(conn, corpus_id)
+        embedding = bound(conn, "embedding")
+    embedder, candidates = request.app.state.search
+    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query)
+    mode = body.mode if query else "lexical"
+    # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
+    # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
+    with pool.connection() as connection, snapshot(connection) as conn:
+        longest = bound(conn, "resolution").get("config", {}).get("max_form_words")
+        [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+        profile = embedding.get("profile_id")
+        hits = search.find(conn, corpus, body.query, mode, query, profile, longest, candidates, body.k)
+        named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
+        snippets = {row["chunk_id"]: row["snippet"] for row in conn.execute(search.SNIPPETS, named)}
+    results = []
+    for rank, hit in enumerate(hits, 1):
+        result = SearchResult(
+            chunk_id=hit.chunk_id, score=hit.score, rank=rank, role=hit.role, snippet=snippets[hit.chunk_id]
+        )
+        if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
+            result.via = [f"entity:{entity}" for entity in hit.via]
+        if body.explain:
+            result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
+        results.append(result)
+    return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=None))
+
+
+def create(
+    url: str,
+    max_nodes: int,
+    max_edges: int,
+    statement_timeout: float,
+    embedder: httpx.Client | None = None,
+    candidates: int = 200,
+) -> FastAPI:
+    """The navigation API on the database at `url`, connected as role `navigation`: at most `max_nodes` nodes and
+    `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its question with
+    `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list."""
+    milliseconds = max(1, round(statement_timeout * 1000))
+    options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
+    pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
+    logged: list[str] = []
+
+    def ready() -> bool:
+        with pool.connection(timeout=2) as conn:
+            gaps = missing(conn)
+        if gaps and gaps != logged:  # once while the gaps stay the same, not at every probe
+            log.error("the read contracts lack what this release reads", extra={"missing": gaps})
+        logged[:] = gaps
+        return not gaps
+
+    app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=lambda: "", pool=pool)
+    app.state.bounds = (max_nodes, max_edges)
+    app.state.search = (embedder, candidates)
+
+    @app.exception_handler(NotModified)
+    async def unchanged(request: Request, error: NotModified) -> Response:
+        return Response(status_code=304, headers=error.headers)
+
+    app.include_router(router)
+    return app

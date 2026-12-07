@@ -40,3 +40,19 @@ def test_a_payload_is_checked_against_its_event_type_through_the_shared_definiti
     error = {"code": "no_such_code", "message": "m", "retryable": False, "correlation_id": ID}
     with pytest.raises(jsonschema.ValidationError):
         validator("events").validate(EVENT | {"payload": EVENT["payload"] | {"error": error}})
+
+
+def test_a_read_basis_may_have_no_epoch_but_the_passports_event_s_basis_has_one() -> None:
+    basis = validator("common").evolve(schema={"$ref": "common.schema.json#/$defs/basis"})
+    basis.validate({"epoch": None, "run_id": None})  # a corpus without a growth profile (PL-33)
+    basis.validate({"epoch": 3})
+    payload = {
+        "scope": "concepts",
+        "nodes_updated": 1,
+        "summaries_staled": 0,
+        "passport_profile": "passport:p@" + 12 * "0",
+    }
+    passports = EVENT | {"event_type": "description.passports.updated.v1", "producer": "description"}
+    validator("events").validate(passports | {"payload": payload | {"basis": {"epoch": 3, "run_id": None}}})
+    with pytest.raises(jsonschema.ValidationError):
+        validator("events").validate(passports | {"payload": payload | {"basis": {"epoch": None}}})

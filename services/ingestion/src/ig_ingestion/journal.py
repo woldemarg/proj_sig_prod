@@ -5,9 +5,10 @@
 `<fixture>` is the text-free fixture (`fixtures/reference`): the vectors, the document and batch boundaries, and the
 journal's checksums. Alone, it gives each chunk a placeholder text and each document an opaque name; where
 `IG_REFERENCE_JOURNAL` names the journal's directory, the journal's own texts and titles, once its files match the
-checksums. `IG_DATABASE_URL` connects as role `ingestion`. The corpus binds the parity profiles of `profiles.json` and
-holds no other document. Each batch not sealed yet is one transaction under the corpus's seal lock: a second run
-changes nothing, and a stopped one is completed.
+checksums. `IG_DATABASE_URL` connects as role `ingestion`. The corpus binds the parity profiles of `profiles.json` (or,
+from a caller of `load`, another chunking and embedding profile set) and holds no other document. Each batch not
+sealed yet is one transaction under the corpus's seal lock: a second run changes nothing, and a stopped one is
+completed.
 """
 
 import argparse
@@ -18,15 +19,17 @@ import json
 import sys
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common import settings
+from ig_common import placeholder_text, settings
 from psycopg.types.json import Jsonb
 
 from ig_ingestion.sealing import LOCK, seal
 
 PROFILES = files("ig_ingestion").joinpath("profiles.json")  # the parity profiles: the reference run's
+PARITY: list[dict[str, Any]] = json.loads(PROFILES.read_text(encoding="utf-8"))
 SEPARATOR = "\n\n"  # between the chunk texts of an imported version's one section
 
 # One statement a document: its chunks, then their vectors as text, each value the repr of a float32 widened to a
@@ -60,7 +63,7 @@ def fixture(directory: Path) -> Source:
     recorded = json.loads((directory / "fixture.json").read_text(encoding="utf-8"))
     vectors = np.load(directory / "vectors.npy")
     names = [f"document-{n:02d}" for n in range(1, len(recorded["document_ends"]) + 1)]
-    texts = [f"chunk {row} ·" for row in range(len(vectors))]  # not ASCII: its characters and bytes differ
+    texts = [placeholder_text(row) for row in range(len(vectors))]
     return Source(names, texts, vectors, recorded["document_ends"], recorded["batch_ends"])
 
 
@@ -117,12 +120,12 @@ def _register(
 def _imported(
     conn: psycopg.Connection, corpus_id: str, profiles: dict[str, str], names: list[str], sizes: list[int]
 ) -> int:
-    """How many of the journal's batches `corpus_id` has sealed; refuses a corpus that does not bind the parity
-    profiles, holds another document, or has batches other than the journal's first ones, chunk for chunk."""
+    """How many of the journal's batches `corpus_id` has sealed; refuses a corpus that does not bind `profiles`, holds
+    another document, or has batches other than the journal's first ones, chunk for chunk."""
     query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s AND kind = ANY(%s)"
     if dict(conn.execute(query, (corpus_id, list(profiles))).fetchall()) != profiles:
         raise ValueError(
-            "bind the parity profiles alongside the corpus's other profiles (PUT unbinds the kinds it does not list):"
+            "bind the profiles alongside the corpus's other profiles (PUT unbinds the kinds it does not list):"
             f" PUT /v1/corpora/{corpus_id} with {json.dumps(profiles)}"
         )
     query = "SELECT count(*) FROM ingestion.documents WHERE corpus_id = %s AND external_id <> ALL(%s)"
@@ -134,19 +137,21 @@ def _imported(
     return len(counts)
 
 
-def load(conn: psycopg.Connection, corpus_id: str, source: Source) -> list[int]:
-    """Registers and seals the batches of `source` that `corpus_id` has not sealed; their numbers. `conn` is an
-    autocommit connection of role `ingestion`. A batch is one transaction under the corpus's seal lock: the corpus
-    checked, the batch registered and sealed, the corpus checked again. A stopped run leaves nothing pending for another
-    seal to cut, and a batch other than the journal's is never committed."""
-    parity = json.loads(PROFILES.read_text(encoding="utf-8"))
+def load(
+    conn: psycopg.Connection, corpus_id: str, source: Source, profile_set: list[dict[str, Any]] = PARITY
+) -> list[int]:
+    """Registers and seals the batches of `source` that `corpus_id` has not sealed; their numbers. `profile_set` is the
+    chunking and embedding profiles the corpus binds. `conn` is an autocommit connection of role `ingestion`. A batch
+    is one transaction under the corpus's seal lock: the corpus checked, the batch registered and sealed, the corpus
+    checked again. A stopped run leaves nothing pending for another seal to cut, and a batch other than the journal's
+    is never committed."""
     query = "SELECT pipeline.register_profile(%s, %s, %s)"
     profiles = {
-        p["kind"]: conn.execute(query, (p["kind"], p["name"], Jsonb(p["config"]))).fetchall()[0][0] for p in parity
+        p["kind"]: conn.execute(query, (p["kind"], p["name"], Jsonb(p["config"]))).fetchall()[0][0] for p in profile_set
     }
-    [dimensions] = [p["config"]["dimensions"] for p in parity if p["kind"] == "embedding"]
+    [(name, dimensions)] = [(p["name"], p["config"]["dimensions"]) for p in profile_set if p["kind"] == "embedding"]
     if source.vectors.shape[1] != dimensions:  # the writer checks the length (plan decision 9)
-        raise ValueError(f"the vectors have {source.vectors.shape[1]} dimensions, the parity profile {dimensions}")
+        raise ValueError(f"the vectors have {source.vectors.shape[1]} dimensions, the {name} profile {dimensions}")
     documents = list(zip(source.names, itertools.pairwise([0, *source.document_ends]), strict=True))
     batches = list(itertools.pairwise([0, *source.batch_ends]))
     sizes = [last - first for first, last in batches]
@@ -166,7 +171,7 @@ def load(conn: psycopg.Connection, corpus_id: str, source: Source) -> list[int]:
 
 
 class Settings(settings.Settings):
-    database_url: str
+    database_url: settings.Secret
     reference_journal: str = ""  # the journal's directory: its texts and titles instead of the placeholders
 
 

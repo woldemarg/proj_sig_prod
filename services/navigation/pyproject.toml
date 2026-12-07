@@ -1,0 +1,13 @@
+[project]
+name = "ig-navigation"
+version = "0.1.0"
+description = "The navigation service: the read API over the graph, and search"
+requires-python = "==3.12.*"
+dependencies = ["ig-common", "numpy==2.4.6", "uvicorn>=0.55.0"]
+
+[tool.uv.sources]
+ig-common = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"

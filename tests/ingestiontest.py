@@ -4,6 +4,7 @@ its worker against a fake gateway."""
 import hashlib
 import json
 import math
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -13,8 +14,9 @@ import psycopg
 import yaml
 from contracts import validate
 from fastapi.testclient import TestClient
+from ig_common import gateway
 from ig_common.worker import Worker
-from ig_ingestion import gateway, journal, sealing, worker
+from ig_ingestion import journal, sealing, worker
 from jsonschema import Draft202012Validator
 from pgtest import connect, role_url
 from pipelinetest import bind
@@ -24,6 +26,10 @@ CHUNKING = "chunking:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
 EMBEDDING = "embedding:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
 OTHER = "embedding:q@000000000000"
 VECTOR = "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector) VALUES (%s, %s, %s, %s)"
+
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
+JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 
 
 def unit(axis: int, scale: float = 1.0) -> str:
@@ -37,9 +43,10 @@ def add(
     version: int = 1,
     state: str = "ready",
     corpus: str = "c",
+    texts: Sequence[str] | None = None,
 ) -> list[int]:
-    """Version `version` of document `external_id`, its current one, in `state`, with a chunk per axis; their ids by
-    ordinal. The ids descend with the ordinal, so an order by id is not the order of `position`."""
+    """Version `version` of document `external_id`, its current one, in `state`, with a chunk per axis, of `texts` if
+    given; their ids by ordinal. The ids descend with the ordinal, so an order by id is not the order of `position`."""
     [(document,)] = conn.execute(
         "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
         " VALUES (%s, %s, 't', %s) ON CONFLICT (corpus_id, external_id)"
@@ -63,21 +70,36 @@ def add(
             "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal,"
             " section_id, text, token_count, char_start, char_end) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 0, 1)"
             " RETURNING chunk_id",
-            (corpus, document, version, CHUNKING, ordinal, section, f"{external_id}/{version}/{ordinal}/é"),
+            (
+                corpus,
+                document,
+                version,
+                CHUNKING,
+                ordinal,
+                section,
+                texts[ordinal] if texts else f"{external_id}/{version}/{ordinal}/é",
+            ),
         ).fetchall()
         conn.execute(VECTOR, (corpus, chunk, EMBEDDING, unit(axis)))
         chunks.append(chunk)
     return chunks[::-1]
 
 
-def supersede(conn: psycopg.Connection, external_id: str, axes: Sequence[int], version: int) -> list[int]:
+def supersede(
+    conn: psycopg.Connection,
+    external_id: str,
+    axes: Sequence[int],
+    version: int,
+    corpus: str = "c",
+    texts: Sequence[str] | None = None,
+) -> list[int]:
     """The version before `version` superseded, then `version` ready, as the worker does it (02 §7.2)."""
     conn.execute(
         "UPDATE ingestion.document_versions SET state = 'superseded' WHERE document_version = %s AND document_id ="
-        " (SELECT document_id FROM ingestion.documents WHERE external_id = %s)",
-        (version - 1, external_id),
+        " (SELECT document_id FROM ingestion.documents WHERE corpus_id = %s AND external_id = %s)",
+        (version - 1, corpus, external_id),
     )
-    return add(conn, external_id, axes, version)
+    return add(conn, external_id, axes, version, corpus=corpus, texts=texts)
 
 
 def seal(conn: psycopg.Connection, corpus: str, max_chunks: int | None = None) -> tuple[str, int] | None:
@@ -159,9 +181,10 @@ class Gateway:
         self.during: Callable[[], None] | None = None  # called once, inside the first embeddings request
         self.down = 0  # requests of any kind refused first, as by a gateway that is not up
         self.heard: list[tuple[str | None, str | None]] = []  # each request's correlation id and traceparent
+        self.caller, self.input_type = "ingestion", "passage"  # whose requests, and for what
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert (request.headers["Authorization"], request.headers["X-Caller"]) == ("Bearer token", "ingestion")
+        assert (request.headers["Authorization"], request.headers["X-Caller"]) == ("Bearer token", self.caller)
         self.heard.append((request.headers.get("X-Correlation-Id"), request.headers.get("traceparent")))
         if self.down:
             self.down -= 1
@@ -171,7 +194,7 @@ class Gateway:
         assert request.url.path == "/v1/embeddings"
         body = json.loads(request.content)
         EMBEDDINGS_REQUEST.validate(body)
-        assert (body["model"], body["input_type"]) == (ROUTE, "passage")
+        assert (body["model"], body["input_type"]) == (ROUTE, self.input_type)
         if self.during:
             self.during, during = None, self.during
             during()
@@ -189,7 +212,7 @@ class Gateway:
 
 
 def client_of(fake: Gateway) -> httpx.Client:
-    return gateway.client("http://gateway", "token", httpx.MockTransport(fake))
+    return gateway.client("http://gateway", "token", "ingestion", httpx.MockTransport(fake))
 
 
 def run(url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0) -> bool:
@@ -206,5 +229,5 @@ def sweep(url: str) -> int:
 
 def bind_parity(url: str, corpus: str = "c") -> None:
     """The operator binds the ingestion service's parity profiles to `corpus` (09 §3.2), here as `coordinator`."""
-    for profile in json.loads(journal.PROFILES.read_text(encoding="utf-8")):
+    for profile in journal.PARITY:
         bind(url, corpus, profile["name"], **{profile["kind"]: profile["config"]})

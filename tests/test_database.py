@@ -12,6 +12,7 @@ from pathlib import Path
 import psycopg
 import pytest
 from ig_common.migrate import apply
+from ig_entity import resolve
 from pgtest import MIGRATIONS, connect, database, needs_database
 from psycopg import errors, sql
 
@@ -189,6 +190,11 @@ def test_a_runtime_role_cannot_change_its_schemas_and_its_migration_role_can(db:
     assert allowed(db, "coordinator_migrator", consumer)
 
 
+def test_the_entity_role_may_make_a_reresolve_s_temporary_copies(db: psycopg.Connection) -> None:
+    for statement in resolve.COPY:  # a temporary table needs the database's TEMPORARY right (03 §7.4)
+        assert allowed(db, "entity", statement), statement
+
+
 def test_a_sealed_batch_has_its_sealing_time_and_an_open_one_has_none(db: psycopg.Connection) -> None:
     insert = "INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired,"
     insert += " documents) VALUES ('c', 1, '{}', {}, 0, 0, 0)"
@@ -250,5 +256,11 @@ def test_the_tables_that_grow_with_a_corpus_are_partitioned_by_it_with_one_defau
             " JOIN pg_inherits i ON i.inhparent = t.partrelid JOIN pg_class c ON c.oid = i.inhrelid GROUP BY 1, 2, 3"
         ).fetchall()
     )
-    tables = ["graph.chunk_concepts", "ingestion.chunk_vectors", "ingestion.chunks"]
+    tables = [
+        "entity.links",
+        "graph.chunk_concepts",
+        "graph.chunk_entities",
+        "ingestion.chunk_vectors",
+        "ingestion.chunks",
+    ]
     assert partitioned == [(table, "l", "corpus_id", ["DEFAULT"]) for table in tables]

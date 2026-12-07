@@ -4,7 +4,8 @@ The comparison is per operation: parameters, security, request body and response
 a client relies on: types, properties, required fields, constraints, formats, defaults, and whether a required value
 may be null. An optional value that is absent and one that is null say the same, so nullability is compared only
 where a value is required. A value of several types is compared as the set of their shapes. Operations the contract
-marks `x-implemented-in` are not compared until their stage.
+marks `x-implemented-in` are not compared until their stage, and a security scheme only once a compared operation
+names it.
 """
 
 from collections.abc import Callable
@@ -17,23 +18,29 @@ from fastapi import FastAPI
 from ig_coordinator import api
 from ig_ingestion import api as ingestion
 from ig_llm_gateway import api as gateway
+from ig_navigation import api as navigation
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
     "coordinator": [
-        ("Stage 3", "get /v1/corpora/{corpus_id}/campaigns/{campaign_id}"),
-        ("Stage 3", "post /v1/corpora/{corpus_id}/campaigns"),
         ("Stage 5", "put /v1/aliases/{alias}"),
         ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
         ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),
     ],
-    "ingestion": [("Stage 4", "delete /v1/corpora/{corpus_id}/documents/{document_id}")],
+    "ingestion": [],
     "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
+    "navigation": [
+        ("Stage 6", "get /v1/corpora/{corpus_id}/health-report"),
+        ("Stage 6", "get /v1/corpora/{corpus_id}/nodes/{node_ref}/children"),
+        ("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary"),
+        ("Stage 9", "get /v1/corpora/{corpus_id}/map"),
+    ],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),
     "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
     "llm-gateway": lambda: gateway.create(gateway.Config(backends={}, callers={}, routes={}), {}, 4096),
+    "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}
 KEYWORDS = ("pattern", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "default")
@@ -97,9 +104,11 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
                 "body": content(op["requestBody"]) if "requestBody" in op else None,
                 "responses": {code: content(r) for code, r in op["responses"].items()},
             }
+    named = {name for op in operations.values() for need in op["security"] or [] for name in need}
     schemes = {
         k: tuple(v.get(field) for field in ("type", "in", "name", "scheme"))
         for k, v in doc["components"].get("securitySchemes", {}).items()
+        if k in named
     }
     return {"operations": operations, "security_schemes": schemes}
 
@@ -127,3 +136,4 @@ def test_the_contract_marks_only_the_operations_of_later_stages(service: str) ->
         if method in METHODS and "x-implemented-in" in op
     )
     assert later == LATER[service]
+    surface(doc, implemented_only=False)  # every reference of a later operation resolves too

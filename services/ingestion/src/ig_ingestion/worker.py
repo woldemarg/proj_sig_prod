@@ -19,12 +19,13 @@ from typing import Any, Literal
 
 import httpx
 import psycopg
+from ig_common import gateway
 from ig_common.worker import JobFailed, Task, envelope
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
 
-from ig_ingestion import blobstore, gateway, splitter
+from ig_ingestion import blobstore, splitter
 
 JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
@@ -50,7 +51,7 @@ WHERE document_id = %s AND state = 'ready' AND document_version <> %s
 """
 MAKE_READY = """
 UPDATE ingestion.document_versions SET state = 'ready', stage = NULL, error = NULL, ready_at = now()
-WHERE document_id = %s AND document_version = %s
+WHERE document_id = %s AND document_version = %s AND state = 'processing'
 """
 UNPROCESSED = """
 UPDATE ingestion.document_versions SET state = 'superseded', stage = NULL
@@ -132,7 +133,8 @@ def handler(
                 if now["current_version"] != key[1]:  # a new version was registered while this one was embedded
                     raise _Unprocessed
                 cur.execute(SUPERSEDE, key)
-                cur.execute(MAKE_READY, key)
+                if not cur.execute(MAKE_READY, key).rowcount:  # deleted meanwhile (02 §7.4): nothing of it is kept
+                    raise _Unprocessed
         except _Unprocessed:  # superseded if it is still waiting for processing; a version past it stays as it is
             with task.finish([]):
                 _lock(cur, key[0])
@@ -264,3 +266,37 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
             cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
         swept += 1
     return swept
+
+
+BOUND = """
+SELECT DISTINCT p.config FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
+WHERE b.kind = 'embedding'
+"""
+
+
+def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
+    """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
+    profile bound to a corpus that this worker embeds under, and from then on. While none is bound, true whenever the
+    gateway answers. Each job checks its own profile again."""
+    passed = False
+
+    def ready() -> bool:
+        nonlocal passed
+        if passed:
+            return True
+        call = functools.partial(gateway.request, client)  # one request each
+        with psycopg.connect(url) as conn:
+            configs = [config for (config,) in conn.execute(BOUND)]
+        try:
+            profiles = [profile for profile in map(gateway.Embedding.model_validate, configs) if profile.embeddable]
+            if not profiles:
+                call("GET", "/v1/routes")
+                return True
+            for profile in profiles:
+                gateway.check_route(call, profile)
+        except (JobFailed, ValidationError):
+            return False
+        passed = True
+        return True
+
+    return ready

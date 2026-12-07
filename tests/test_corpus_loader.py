@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ig_ingestion import api, loader
 from ingestiontest import ROUTED, SPLITTING, Gateway, run, sweep
@@ -28,6 +29,11 @@ QUERY = {
 def page(title: str, **fields: Any) -> httpx.Response:
     """The source's answer for one title, in its API's shape."""
     return httpx.Response(200, json={"batchcomplete": True, "query": {"pages": [{"ns": 0, "title": title} | fields]}})
+
+
+def proxied(app: FastAPI) -> TestClient:
+    """The API as the loader reaches it: behind the proxy, which sets the identity of the loader's token."""
+    return TestClient(app, headers={"X-User-Id": "dev-operator", "X-User-Roles": "operator"})
 
 
 @needs_database
@@ -59,7 +65,7 @@ def test_a_directory_loaded_again_finishes_what_a_stopped_run_left_and_then_regi
             pass
         raise KeyboardInterrupt
 
-    with TestClient(app) as client:
+    with proxied(app) as client:
         with pytest.raises(KeyboardInterrupt):
             loader.load(client, "c", "source", loader.directory(source), stop)
         # every repeat answers 200, and bad.txt is still `processing`: the second run waits for it, then seals
@@ -91,7 +97,7 @@ def test_a_directory_loaded_again_finishes_what_a_stopped_run_left_and_then_regi
 def test_a_registration_the_api_refuses_stops_the_loader(url: str, blobs: Path) -> None:
     bind(url, chunking=SPLITTING, embedding=ROUTED)
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
-    with TestClient(app) as client, pytest.raises(httpx.HTTPStatusError, match="415.*unsupported_media_type"):
+    with proxied(app) as client, pytest.raises(httpx.HTTPStatusError, match="415.*unsupported_media_type"):
         loader.load(client, "c", "source", [("a", "a", b"text", "text/markdown")])
 
 
@@ -138,6 +144,7 @@ def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_erro
     loads: list[tuple[str, str, list[loader.Document]]] = []
 
     def load(api: httpx.Client, corpus_id: str, label: str, documents: Iterable[loader.Document]) -> Any:
+        assert api.headers["Authorization"] == "Bearer t1" and "X-User-Id" not in api.headers
         loads.append((corpus_id, label, list(documents)))
         return {}, []
 
@@ -150,6 +157,11 @@ def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_erro
     (tmp_path / "set" / "a.txt").write_bytes(b"x")
     (tmp_path / "titles.txt").write_text("\ufeffOne\n\n  Two  \n", encoding="utf-8")
     monkeypatch.chdir(tmp_path / "set")
+    monkeypatch.setattr(sys, "argv", ["loader", "http://api", "c", "--directory", "."])
+    monkeypatch.delenv("IG_API_TOKEN", raising=False)
+    with pytest.raises(SystemExit):  # no token for the proxy
+        loader.main()
+    monkeypatch.setenv("IG_API_TOKEN", "t1")
     for given in (["--directory", "."], ["--titles", "../titles.txt", "--user-agent", "agent/2"]):
         monkeypatch.setattr(sys, "argv", ["loader", "http://api", "c", *given])
         loader.main()

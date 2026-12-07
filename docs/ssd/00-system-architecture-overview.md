@@ -40,7 +40,7 @@ source.
 |---|---|---|---|
 | S1 | The prototype: the `lac` research repository at commit `1a67665`, packages `v4_entity_bridges/`, `v3_combined_graph/`, `v2_orchestrator/`, `corpus/`, `evalkit/` | the existing implementation | everything tagged [Existing] |
 | S2 | The prototype's documentation: `lac: docs/v4-entity-bridges/` (ten pages), `docs/architecture-decisions/003-entity-bridges.md`, `docs/graph-versions.md`, `docs/evaluation-summary.md` | the documented behaviour and the measured results | cross-checked against S1 |
-| S3 | The scaling proposal: [`../init/Масштабування Атракторного Графа v4.md`](<../init/Масштабування Атракторного Графа v4.md>) (in Ukrainian; seven sections, an audit, a four-phase roadmap) | the intended production direction | everything tagged [Intended] |
+| S3 | The scaling proposal: [`../raw/graph_scaling.md`](../raw/graph_scaling.md) (in Ukrainian; seven sections, an audit, a four-phase roadmap) | the intended production direction | everything tagged [Intended] |
 | S4 | The task brief (the proposed decomposition into seven services plus orchestration) | additional requirements | the structure of this document set |
 | S5 | The ADS project's LLM gateway: `ADS: llm/` at commit `d30440a1`, with its callers and deployment files | a reference implementation of a gateway | [08](services/08-llm-gateway-ssd.md) |
 
@@ -291,7 +291,7 @@ questions that need the owner before work can start on the stage they block:
 |---|---|---|
 | O-1 | Scope of the "Model Relationship and Reconciliation" component | Stage 7 |
 | O-2 | Embedding model and centring rule for production corpora (recommended: the evaluation suites' Qwen3-Embedding-0.6B, uncentred) | Stage 1 for new corpora |
-| O-3 | BM25 extension (licence); built-in full-text search until then | Stage 4, only if the built-in search fails the retrieval gate |
+| O-3 | BM25 scoring: decided 2026-12-07, a BM25 score computed in SQL, no extension (PL-42) | Stage 4 |
 | O-5 | Identity provider and roles | any shared environment |
 
 None of them blocks the first milestone (Stages 0–2).

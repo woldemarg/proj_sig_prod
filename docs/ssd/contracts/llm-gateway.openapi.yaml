@@ -149,8 +149,37 @@ paths:
             text/plain:
               schema:
                 type: string
+  /diagnostics:
+    get:
+      tags: [operations]
+      operationId: diagnostics
+      description: >
+        (`operator`) The version of each of the process's own packages and its effective configuration, every
+        credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The diagnostics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Diagnostics'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Set by the reverse proxy from an operator's role token; only the diagnostics read it (11 §6).
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: Comma-separated role names (11 §6), set like `X-User-Id`.
     serviceToken:
       type: http
       scheme: bearer
@@ -197,6 +226,17 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    Diagnostics:
+      type: object
+      required: [build, settings]
+      properties:
+        build:
+          type: object
+          additionalProperties: { type: string }
+          description: The version of each of the process's own packages.
+        settings:
+          type: object
+          description: The effective configuration by setting, its credentials left out.
     RouteKey:
       type: string
       pattern: '^[a-z][a-z0-9_]{0,62}$'

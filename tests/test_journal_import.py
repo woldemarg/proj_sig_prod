@@ -5,7 +5,6 @@ import dataclasses
 import hashlib
 import itertools
 import json
-import os
 import sys
 import threading
 from pathlib import Path
@@ -15,15 +14,13 @@ import psycopg
 import pytest
 from ig_ingestion import journal
 from ig_ingestion.sealing import SEALED
-from ingestiontest import bind_parity
+from ingestiontest import FIXTURE, JOURNAL, bind_parity
 from pgtest import connect, needs_database, role_url
-from pipelinetest import logged_events, until
+from pipelinetest import bind, logged_events, until
 
 pytestmark = needs_database
 
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
 CUMULATIVE = [382, 668, 1034, 1584, 2083, 2435, 2802, 3115]  # 02 §10 criterion 1
-JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 
 
 def stored(url: str) -> list[tuple[str, list[float], str, str]]:
@@ -199,6 +196,35 @@ def test_an_import_refuses_a_corpus_without_the_parity_profiles_or_with_other_do
         with pytest.raises(ValueError, match="3 dimensions, the parity profile 384"):  # the writer checks the length
             journal.load(conn, "c", dataclasses.replace(source, vectors=source.vectors[:, :3]))
     assert state(url)[1:] == [(t, 0) for t, _ in state(url)[1:]]  # nothing written but that one document
+
+
+def test_an_import_binds_the_profile_set_it_is_given(url: str) -> None:
+    whole = {"type": "recursive_char", "chunk_size": 64, "chunk_overlap": 0, "separators": ["\n\n", "\n", " ", ""]}
+    wide = journal.PARITY[1]["config"] | {"route": "embedding_wide", "dimensions": 8, "centring": "none"}
+    profile_set = [
+        {"kind": "chunking", "name": "whole", "config": whole},
+        {"kind": "embedding", "name": "wide", "config": wide},
+    ]
+    vectors = np.linspace(-1, 1, 24, dtype=np.float32).reshape(3, 8)
+    source = journal.Source(["d1", "d2", "d3"], ["alpha", "beta", "gamma"], vectors, [1, 2, 3], [2, 3])
+    ids = {}
+    for profile in profile_set:
+        ids |= bind(url, "c", profile["name"], **{profile["kind"]: profile["config"]})
+    with connect(url, "ingestion") as conn:
+        with pytest.raises(ValueError, match="8 dimensions, the parity profile 384"):
+            journal.load(conn, "c", source)  # without a set, the parity profiles
+        with pytest.raises(ValueError, match="3 dimensions, the wide profile 8"):
+            journal.load(conn, "c", dataclasses.replace(source, vectors=vectors[:, :3]), profile_set)
+        assert journal.load(conn, "c", source, profile_set) == [1, 2]
+        assert journal.load(conn, "c", source, profile_set) == []
+        chunks = conn.execute(
+            "SELECT c.text, c.chunking_profile, v.embedding_profile, v.vector::real[] FROM ingestion.chunks c"
+            " JOIN ingestion.chunk_vectors v USING (corpus_id, chunk_id) ORDER BY c.chunk_id"
+        ).fetchall()
+    assert [(text, chunking, embedding) for text, chunking, embedding, _ in chunks] == [
+        (text, ids["chunking"], ids["embedding"]) for text in source.texts
+    ]
+    assert np.array([v for *_, v in chunks], dtype=np.float32).tobytes() == vectors.tobytes()
 
 
 def test_a_journal_whose_files_differ_from_the_fixtures_checksums_is_refused(tmp_path: Path) -> None:

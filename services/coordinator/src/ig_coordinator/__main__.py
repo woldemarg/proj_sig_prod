@@ -14,8 +14,8 @@ from ig_coordinator import api, scheduler
 
 
 class Settings(settings.Settings):
-    database_url: str
-    coordinator_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0 and publishes the port on loopback
+    database_url: settings.Secret
+    coordinator_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     coordinator_http_port: settings.Port = 8080
     coordinator_poll_seconds: settings.Seconds = 1.0
 

@@ -1,6 +1,6 @@
 """The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile set, serves
-`/health`, `/ready` and `/metrics` on its main thread and runs the `graph-latent` worker on another, configured by
-`IG_*` variables (11 §4)."""
+`/health`, `/ready` and `/metrics` on its main thread and runs the `graph-latent` and `graph-structural` workers on
+two others, configured by `IG_*` variables (11 §4)."""
 
 import json
 import os
@@ -9,13 +9,15 @@ import subprocess
 import sys
 import threading
 
+import entitytest
 import httpx
 import ig_graph.__main__ as graph
 import pytest
 from fastapi.testclient import TestClient
-from graphtest import ROWS, run, schedule, sealed, write
+from graphtest import ABSOLUTE, ROWS, run, schedule, sealed, write
 from ig_common import settings
 from ig_common.worker import Task
+from ig_graph import structural
 from ig_graph.__main__ import Settings, create
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import GROW, bind, enqueue, job, until
@@ -85,6 +87,43 @@ def test_the_process_releases_its_running_job_when_its_server_stops(url: str, mo
         if thread.name == "worker":
             thread.join(10)
     assert rows(url, "SELECT status, attempt, lease_owner FROM pipeline.jobs") == [("queued", 0, None)]
+
+
+@needs_database
+def test_the_process_builds_the_structural_layer_while_its_latent_worker_holds_a_growth(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started, finish = threading.Event(), threading.Event()
+    built = "SELECT status FROM pipeline.jobs WHERE job_type = %s"
+
+    def grow(task: Task) -> None:
+        started.set()
+        finish.wait(10)
+
+    def serve(app: object, **options: object) -> None:  # 04 §9: a build never waits behind a growth
+        assert started.wait(10)
+        config = ABSOLUTE
+        entitytest.bound(url, structural=config)
+        entitytest.document(url, "a", ["Ada Ito met Bo Lund."])
+        entitytest.sealed(url)
+        entitytest.settle(url, build=False)  # resolved here; the process's own worker builds it
+        assert until(lambda: rows(url, built, structural.JOB) == [("succeeded",)], 30)
+        finish.set()
+
+    with connect(url, "coordinator") as conn:
+        enqueue(conn, job(1))
+    monkeypatch.setenv("IG_DATABASE_URL", role_url(url, "graph"))
+    monkeypatch.setenv("IG_GRAPH_POLL_SECONDS", "0.05")
+    monkeypatch.setattr(graph, "HANDLERS", {GROW: grow})
+    monkeypatch.setattr(graph.logs, "configure", lambda service: None)
+    monkeypatch.setattr(graph.uvicorn, "run", serve)
+    released: list[bool] = []
+    release = graph.Worker.release
+    monkeypatch.setattr(graph.Worker, "release", lambda self: released.append(release(self)) or released[-1])
+    graph.main()
+    assert len(released) == 2  # both workers' jobs go back once the server returns
+    registered = "SELECT kind, name FROM pipeline_api.profiles_v1 WHERE kind IN ('growth', 'structural') ORDER BY 1, 2"
+    assert {("growth", "parity"), ("structural", "absolute")} <= set(rows(url, registered))  # the process's set
 
 
 @needs_database

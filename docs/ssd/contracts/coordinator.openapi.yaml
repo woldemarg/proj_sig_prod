@@ -13,7 +13,8 @@ info:
     that stage.
 servers:
   - url: http://127.0.0.1:8080
-    description: Loopback until the reverse proxy arrives (Stage 4)
+    description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
+      paths are each process's own, inside the project
 tags:
   - name: registry
   - name: jobs
@@ -61,6 +62,25 @@ paths:
             text/plain:
               schema:
                 type: string
+  /diagnostics:
+    get:
+      tags: [operations]
+      operationId: diagnostics
+      description: >
+        (`operator`) The version of each of the process's own packages and its effective configuration, every
+        credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The diagnostics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Diagnostics'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
   /v1/profiles:
     post:
       tags: [registry]
@@ -234,8 +254,11 @@ paths:
     post:
       tags: [campaigns]
       operationId: startCampaign
-      x-implemented-in: Stage 3
-      description: (`operator`) Start a reprocessing campaign (09 §8).
+      description: >
+        (`operator`) Start a reprocessing campaign (09 §8). `conflict` unless the corpus is quiet, has no open campaign,
+        binds the campaign's kind and a `growth` profile (a `reresolve` also a `structural` one), and its stage has
+        applied a batch; `invalid_request` for a kind of a later stage, or a `to_profile` that is not a registered
+        profile of the campaign's kind.
       security:
         - userId: []
           userRoles: []
@@ -269,7 +292,6 @@ paths:
     get:
       tags: [campaigns]
       operationId: getCampaign
-      x-implemented-in: Stage 3
       security:
         - userId: []
           userRoles: []
@@ -280,9 +302,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Campaign'
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/campaigns/{campaign_id}:cancel:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - name: campaign_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [campaigns]
+      operationId: cancelCampaign
+      description: >
+        (`operator`) Cancel a campaign before its switch job commits: its unfinished jobs and the campaign become
+        `cancelled`, and nothing is rebound (09 §8, rule 5). A cancelled campaign is returned unchanged. `conflict`
+        once the campaign has an event, or is completed.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: The campaign after the cancellation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campaign'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/analytics:run:
     parameters:
       - $ref: '#/components/parameters/CorpusId'
@@ -452,7 +506,7 @@ components:
       type: apiKey
       in: header
       name: X-User-Id
-      description: The verified subject, set by the reverse proxy; until Stage 4 the caller sends it.
+      description: The verified subject, set by the reverse proxy from the caller's role token (11 §6).
     userRoles:
       type: apiKey
       in: header
@@ -487,6 +541,17 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    Diagnostics:
+      type: object
+      required: [build, settings]
+      properties:
+        build:
+          type: object
+          additionalProperties: { type: string }
+          description: The version of each of the process's own packages.
+        settings:
+          type: object
+          description: The effective configuration by setting, its credentials left out.
     Status:
       type: object
       required: [status]
@@ -697,7 +762,7 @@ components:
           $ref: '#/components/schemas/CampaignKind'
         from_profile: { type: [string, 'null'] }
         to_profile: { type: [string, 'null'] }
-        status: { type: string }
+        status: { type: string, enum: [running, completed, cancelled] }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         jobs_succeeded: { type: integer }

@@ -1,4 +1,4 @@
-"""The operations API (09 §3.2): profiles, corpora, progress, jobs and events. The contract is
+"""The operations API (09 §3.2): profiles, corpora, progress, jobs, events and campaigns. The contract is
 `docs/ssd/contracts/coordinator.openapi.yaml`; a test compares it with the document generated here.
 
 Every `/v1` operation needs `operator`, or `admin` where marked. A `{corpus_id}` in a path may be an alias, except in
@@ -13,19 +13,18 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from ig_common import http
 from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
-from psycopg import sql
+from psycopg import errors, sql
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
-from ig_coordinator.rules import SEALED
+from ig_coordinator import scheduler
+from ig_coordinator.rules import BUILT, GROWN, RESOLVED, SEALED
 from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
 
-SCHEMA_VERSION = 18  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
+SCHEMA_VERSION = 24  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
-# Batch-scoped ordered stages: which of them a corpus binds is fixed by its first sealed batch (09 §6)
-PER_BATCH = {"extractor", "resolution", "structural", "growth"}
 IDEMPOTENCY = sql.Identifier("pipeline", "idempotency_keys")
 
 ProfileKind = Literal[
@@ -41,7 +40,12 @@ ProfileKind = Literal[
     "layout",
 ]
 REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes only with a new corpus (09 §8)
+# Batch-scoped ordered stages: which of them a corpus binds, and their profiles, are fixed by its first sealed batch
+PER_BATCH: set[ProfileKind] = {"extractor", "resolution", "structural", "growth"}
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
+CampaignKind = Literal["rebuild_corpus", "reextract", "reresolve", "restructure", "regrow", "reanalyse", "repassport"]
+# The campaigns of Stages 3 and 4 (09 §8): the event of each one's stage's batches (`scheduler.KINDS`: what it rebinds)
+CAMPAIGNS = {"regrow": GROWN, "reresolve": RESOLVED, "restructure": BUILT}
 
 
 class ProfileRequest(BaseModel):
@@ -134,6 +138,24 @@ class Event(BaseModel):
     payload: dict[str, Any]
 
 
+class CampaignRequest(BaseModel):
+    kind: CampaignKind
+    to_profile: str
+
+
+class Campaign(BaseModel):
+    campaign_id: uuid.UUID
+    corpus_id: str
+    kind: CampaignKind
+    from_profile: str | None
+    to_profile: str | None
+    status: Literal["running", "completed", "cancelled"]
+    created_by: str
+    created_at: datetime
+    jobs_succeeded: int
+    jobs_dead: int
+
+
 class JobDetail(Job):
     events: list[Event]
 
@@ -204,6 +226,25 @@ LEFT JOIN pipeline.consumer_cursors k ON k.corpus_id = c.corpus_id AND k.consume
 ORDER BY c.corpus_id"""
 )
 
+# A campaign with its jobs counted now (09 §3.2: its progress)
+CAMPAIGN = """
+SELECT c.campaign_id, c.corpus_id, c.kind, c.from_profile, c.to_profile, c.status, c.created_by, c.created_at,
+       count(j.job_id) FILTER (WHERE j.status = 'succeeded') AS jobs_succeeded,
+       count(j.job_id) FILTER (WHERE j.status = 'dead') AS jobs_dead
+FROM pipeline.campaigns c LEFT JOIN pipeline.jobs j USING (campaign_id)
+WHERE c.campaign_id = %s AND c.corpus_id = %s
+GROUP BY c.campaign_id"""
+UNFINISHED = """
+SELECT count(*) AS jobs FROM pipeline.jobs
+WHERE corpus_id = %s AND job_type <> 'ingestion.process_document' AND status IN ('queued', 'running', 'dead')"""
+APPLIED = """
+SELECT (payload->>'batch_seq')::bigint AS batch_seq FROM pipeline.events
+WHERE corpus_id = %s AND event_type = %s AND payload @> '{"cause": "batch"}'  -- no campaign job has this cause
+ORDER BY event_seq DESC LIMIT 1"""
+BATCHES = """
+SELECT payload->>'batch_id' AS batch_id, (payload->>'batch_seq')::bigint AS batch_seq FROM pipeline.events
+WHERE corpus_id = %s AND event_type = %s AND (payload->>'batch_seq')::bigint <= %s ORDER BY 2"""
+
 router = APIRouter(prefix="/v1")
 
 
@@ -251,7 +292,9 @@ def get_corpus(who: Operator, corpus_id: CorpusId, conn: Connection) -> Corpus:
 def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Connection, request: Request) -> Corpus:
     kinds, profiles = list(body.profiles), list(body.profiles.values())
     with conn.transaction():
-        # The append lock of publish_event: no batch of this corpus is sealed until this commits (09 §5).
+        # The scheduler's lock, so that a campaign's rebinding is not undone from a stale read (09 §8), then the
+        # append lock of publish_event: no batch of this corpus is sealed until this commits (09 §5).
+        conn.execute(scheduler.HOLD, (corpus_id,))
         conn.execute("SELECT pipeline.lock_events(%s)", (corpus_id,))
         if conn.execute("SELECT FROM pipeline.corpus_aliases WHERE alias = %s", (corpus_id,)).fetchone() is not None:
             raise http.ApiError("conflict", f"{corpus_id} is a corpus alias")
@@ -268,14 +311,12 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
             message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
             raise http.ApiError("conflict", message, {"kinds": rebuilt})
-        growth = bound.get("growth")
-        regrown = {"growth"} if growth is not None and body.profiles.get("growth", growth) != growth else set()
-        changed = sorted(PER_BATCH & (bound.keys() ^ set(kinds)) | regrown)
+        changed = sorted(kind for kind in PER_BATCH if bound.get(kind) != body.profiles.get(kind))
         query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
         if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
             message = (
                 "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
-                " and its growth profile changes only with a regrow campaign (09 §8)"
+                " and a bound one changes only with a campaign (09 §8)"
             )
             raise http.ApiError("conflict", message, {"kinds": changed})
         conn.execute(
@@ -363,8 +404,8 @@ def retry_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Reque
 def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Request, key: IdempotencyKey = None) -> Job:
     def run() -> Job:
         job = _job(conn, job_id, lock=True)
-        if job["ordering_key"] is not None:
-            raise http.ApiError("conflict", "an ordered job is replaced only by a campaign (09 §4)")
+        if job["ordering_key"] is not None or job["scope"]["kind"] == "batch":  # a batch's extraction, too
+            raise http.ApiError("conflict", "an ordered job or a batch's is replaced only by a campaign (09 §4)")
         if job["status"] not in ("queued", "running", "dead"):
             raise http.ApiError("conflict", f"the job is {job['status']}")
         # A running job's worker finds it no longer leased at its next heartbeat and stops (09 §4).
@@ -373,6 +414,137 @@ def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Requ
         return Job(**row["job"])
 
     return http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, Job, run)
+
+
+def _campaign(conn: Conn, corpus_id: str, campaign_id: uuid.UUID) -> Campaign:
+    row = conn.execute(CAMPAIGN, (campaign_id, corpus_id)).fetchone()
+    if row is None:
+        raise http.ApiError("not_found", f"no campaign {campaign_id} of corpus {corpus_id}")
+    return Campaign(**row)
+
+
+def _campaign_jobs(conn: Conn, corpus_id: str, campaign_id: uuid.UUID, kind: str, profile: str) -> list[dict[str, Any]]:
+    """A campaign's jobs (09 §8, rule 3), of its `to_profile`, caused by the campaign."""
+    common = {"corpus_id": corpus_id, "profile_id": profile, "campaign_id": str(campaign_id)}
+    common |= {"correlation_id": str(campaign_id), "causation_id": str(campaign_id)}
+    whole = {"kind": "corpus", "id": str(campaign_id)}
+    if kind == "regrow":  # a replay job per batch the active run applied, on the campaign's key; the last switches
+        [applied] = conn.execute(APPLIED, (corpus_id, GROWN)).fetchall()
+        batches = conn.execute(BATCHES, (corpus_id, SEALED, applied["batch_seq"])).fetchall()
+        key = f"graph.grow_latent|{corpus_id}|{campaign_id}"
+        return [
+            common
+            | {"job_type": "graph.grow_latent", "scope": {"kind": "batch", "id": str(b["batch_seq"])}}
+            | {"ordering_key": key, "sequence": b["batch_seq"]}
+            | {"input": {"batch_id": b["batch_id"], "batch_seq": b["batch_seq"], "switch": b is batches[-1]}}
+            for b in batches
+        ]
+    if kind == "reresolve":  # one job, its own switch, on a key of its own: a batch scope would wait (claim rule 3)
+        [applied] = conn.execute(APPLIED, (corpus_id, RESOLVED)).fetchall()
+        key = f"entity.resolve|{corpus_id}|{campaign_id}"  # its sequence: the last batch it replays (10 §5)
+        resolve = {"job_type": "entity.resolve", "scope": whole, "ordering_key": key, "sequence": applied["batch_seq"]}
+        return [common | resolve | {"input": {"cause": "reresolve"}}]
+    key = f"graph.build_structural|{corpus_id}"  # a restructure: one sweep on the stage's key, at its highest sequence
+    [highest] = conn.execute(
+        "SELECT max(sequence) AS seq FROM pipeline.jobs WHERE ordering_key = %s", (key,)
+    ).fetchall()
+    sweep = {"batch_seq": None, "through_change_seq": highest["seq"], "cause": "threshold_sweep"}
+    build = {"job_type": "graph.build_structural", "scope": whole, "ordering_key": key, "sequence": highest["seq"]}
+    return [common | build | {"input": sweep}]
+
+
+@router.post(
+    "/corpora/{corpus_id}/campaigns",
+    status_code=202,
+    tags=["campaigns"],
+    responses=http.errors(400, 401, 403, 404, 409),
+)
+def start_campaign(
+    who: Operator,
+    corpus_id: CorpusId,
+    body: CampaignRequest,
+    conn: Connection,
+    request: Request,
+    key: IdempotencyKey = None,
+) -> Campaign:
+    """09 §8, rule 2: under the corpus's scheduler lock and its event lock, its unread events scheduled first; then
+    only on a quiet corpus whose stage has applied a batch and which binds the kinds the campaign needs."""
+
+    def run() -> Campaign:
+        corpus = http.corpus(conn, corpus_id)
+        if body.kind not in CAMPAIGNS:
+            raise http.ApiError("invalid_request", f"a {body.kind} campaign arrives with a later stage (09 §8)")
+        kind, applied_by = scheduler.KINDS[body.kind], CAMPAIGNS[body.kind]
+        conn.execute(scheduler.HOLD, (corpus,))
+        conn.execute("SELECT pipeline.lock_events(%s)", (corpus,))
+        scheduler.schedule(conn, corpus)  # what its unread events ask for is unfinished work
+        known = conn.execute("SELECT kind FROM pipeline.profiles WHERE profile_id = %s", (body.to_profile,)).fetchone()
+        if known is None or known["kind"] != kind:
+            raise http.ApiError("invalid_request", f"to_profile is not a registered {kind} profile")
+        rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus,))
+        bound = {row["kind"]: row["profile_id"] for row in rows}
+        # every campaign ends with an epoch, a growth job; a reresolve reaches its epoch through the structural build
+        needed = {kind, "growth"} | ({"structural"} if body.kind == "reresolve" else set())
+        if missing := sorted(needed - bound.keys()):
+            raise http.ApiError("conflict", "the campaign needs these kinds bound (09 §8)", {"kinds": missing})
+        open_campaign = "SELECT FROM pipeline.campaigns WHERE corpus_id = %s AND status = 'running'"
+        if conn.execute(open_campaign, (corpus,)).fetchone() is not None:  # a row of no column is an empty dict
+            raise http.ApiError("conflict", "the corpus has an open campaign")
+        [quiet] = conn.execute(UNFINISHED, (corpus,)).fetchall()
+        if unfinished := quiet["jobs"]:
+            raise http.ApiError("conflict", f"the corpus is not quiet: {unfinished} jobs are queued, running or dead")
+        if conn.execute(APPLIED, (corpus, applied_by)).fetchone() is None:
+            raise http.ApiError("conflict", f"the {kind} stage has applied no batch: nothing to recompute")
+        campaign_id = uuid.uuid4()
+        conn.execute(
+            "INSERT INTO pipeline.campaigns (campaign_id, corpus_id, kind, from_profile, to_profile, status,"
+            " created_by) VALUES (%s, %s, %s, %s, %s, 'running', %s)",
+            (campaign_id, corpus, body.kind, bound[kind], body.to_profile, who),
+        )
+        for job in _campaign_jobs(conn, corpus, campaign_id, body.kind, body.to_profile):
+            conn.execute("SELECT pipeline.enqueue_job(%s)", (Jsonb(job),))
+        _audit(conn, request, who, "start_campaign", str(campaign_id))
+        return _campaign(conn, corpus, campaign_id)
+
+    request_body = {"start_campaign": [corpus_id, body.model_dump()]}
+    return http.idempotent(conn, IDEMPOTENCY, who, key, request_body, Campaign, run)
+
+
+@router.get(
+    "/corpora/{corpus_id}/campaigns/{campaign_id}", tags=["campaigns"], responses=http.errors(400, 401, 403, 404)
+)
+def get_campaign(who: Operator, corpus_id: CorpusId, campaign_id: uuid.UUID, conn: Connection) -> Campaign:
+    return _campaign(conn, http.corpus(conn, corpus_id), campaign_id)
+
+
+@router.post(
+    "/corpora/{corpus_id}/campaigns/{campaign_id}:cancel",
+    tags=["campaigns"],
+    responses=http.errors(400, 401, 403, 404, 409),
+)
+def cancel_campaign(
+    who: Operator,
+    corpus_id: CorpusId,
+    campaign_id: uuid.UUID,
+    conn: Connection,
+    request: Request,
+    key: IdempotencyKey = None,
+) -> Campaign:
+    """09 §8, rule 5: before its switch job commits; after it the campaign can only complete."""
+
+    def run() -> Campaign:
+        corpus = http.corpus(conn, corpus_id)
+        _campaign(conn, corpus, campaign_id)
+        try:
+            [row] = conn.execute("SELECT pipeline.cancel_campaign(%s) AS campaign", (campaign_id,)).fetchall()
+        except errors.ObjectNotInPrerequisiteState:
+            raise http.ApiError("conflict", "the campaign has switched: it can only complete (09 §8)") from None
+        if row["campaign"]["status"] == "completed":
+            raise http.ApiError("conflict", "the campaign is completed")
+        _audit(conn, request, who, "cancel_campaign", str(campaign_id))
+        return _campaign(conn, corpus, campaign_id)
+
+    return http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_campaign": str(campaign_id)}, Campaign, run)
 
 
 def _metrics(pool: ConnectionPool[Conn]) -> str:

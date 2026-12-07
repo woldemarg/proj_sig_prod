@@ -1,0 +1,106 @@
+"""The entity process (03 §9; PL-28): `python -m ig_entity` loads its model, registers the service's profile set,
+serves `/health`, `/ready` and `/metrics` and runs the extractor and the resolver, configured by `IG_*` variables
+(11 §4)."""
+
+import json
+import os
+import subprocess
+import sys
+from typing import Any
+
+import ig_entity.__main__ as entity
+import pytest
+from entitytest import bound, document, sealed
+from fastapi.testclient import TestClient
+from ig_common import settings
+from ig_coordinator import scheduler
+from ig_entity import mentions
+from pgtest import connect, needs_database, role_url, rows
+from pipelinetest import until
+
+UNREACHABLE = "postgresql://entity:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port: refused, or a timeout
+REGISTERED = "SELECT kind, name FROM pipeline_api.profiles_v1 WHERE kind IN ('extractor', 'resolution') ORDER BY 2"
+
+
+def test_the_process_ends_with_a_log_line_when_it_cannot_reach_its_database() -> None:
+    env = os.environ | {"IG_DATABASE_URL": UNREACHABLE, "IG_ENTITY_HTTP_PORT": "0"}
+    result = subprocess.run([sys.executable, "-m", "ig_entity"], env=env, capture_output=True, timeout=60)
+    assert result.returncode == 1  # its restart policy starts it again
+    lines = [json.loads(line) for line in result.stdout.decode().splitlines()]
+    assert all(line["service.name"] == "entity" for line in lines)
+    assert any(line["message"] == "the worker did not start" for line in lines)
+
+
+def test_the_process_ends_when_its_model_does_not_answer_a_sentence(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(texts: list[str], labels: list[str], threshold: float) -> list[Any]:
+        raise RuntimeError("no such device")
+
+    monkeypatch.setenv("IG_DATABASE_URL", UNREACHABLE)
+    monkeypatch.setattr(entity.extract, "load", lambda *args: broken)
+    monkeypatch.setattr(entity.logs, "configure", lambda service: None)
+    with pytest.raises(SystemExit) as stopped:
+        entity.main()
+    assert stopped.value.code == 1 and "no such device" in caplog.text  # before it connects or serves
+
+
+def test_the_process_holds_the_model_of_the_extractor_profile_named_by_itself_or_by_its_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    [parity] = [p["config"] for p in mentions.PROFILES if p["name"] == "parity"]
+    loaded: list[Any] = []
+
+    def load(config: dict[str, Any], device: str, batch_size: int) -> Any:
+        loaded.append((config, device, batch_size))
+        return lambda texts, labels, threshold: [[] for _ in texts]
+
+    monkeypatch.setattr(entity.extract, "load", load)
+    for name in ("parity", parity["models"]["default"]["name"]):
+        config = settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_MODEL": name})
+        assert list(entity.held(config)) == [entity.extract.key(parity)]
+    assert loaded == [(parity, "cpu", 16)] * 2
+    config = settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_MODEL": "other"})
+    with pytest.raises(ValueError, match="is or uses other"):
+        entity.held(config)
+
+
+def test_the_process_refuses_a_batch_size_below_one() -> None:
+    with pytest.raises(settings.SettingsError, match="IG_ENTITY_BATCH_SIZE is invalid"):
+        settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_BATCH_SIZE": "0"})
+
+
+@needs_database
+def test_the_process_registers_its_profile_set_runs_both_workers_and_is_ready_on_its_schema(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served: list[Any] = []
+
+    def serve(app: Any, **options: Any) -> None:  # while it serves, a sealed batch is extracted and resolved
+        served.append((rows(url, REGISTERED), app, options))
+        bound(url)
+        document(url, "a", ["Ada Ito met Bo Lund."])
+        sealed(url)
+        assert until(lambda: jobs(url) == [("entity.extract", "succeeded"), ("entity.resolve", "succeeded")])
+
+    monkeypatch.setenv("IG_DATABASE_URL", role_url(url, "entity"))
+    monkeypatch.setenv("IG_ENTITY_POLL_SECONDS", "0.1")
+    monkeypatch.setattr(entity.uvicorn, "run", serve)
+    monkeypatch.setattr(entity.logs, "configure", lambda service: None)
+    released: list[bool] = []
+    release = entity.Worker.release
+    monkeypatch.setattr(entity.Worker, "release", lambda self: released.append(release(self)) or released[-1])
+    entity.main()
+    assert len(released) == 2  # both workers' jobs go back once the server returns
+    [(registered, app, options)] = served
+    assert registered == [("resolution", "exact"), ("extractor", "parity"), ("extractor", "stub")]
+    assert options == {"host": "127.0.0.1", "port": 8083, "log_config": None}
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 200  # the database is at the schema this release reads
+
+
+def jobs(url: str) -> list[tuple[str, str]]:
+    """A scheduler pass over corpus `c`; its jobs and their states."""
+    with connect(url, "coordinator") as conn:
+        scheduler.schedule(conn, "c")
+    return rows(url, "SELECT job_type, status FROM pipeline.jobs ORDER BY 1")
