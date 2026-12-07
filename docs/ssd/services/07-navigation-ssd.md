@@ -367,8 +367,8 @@ Acceptance criteria:
    question vectors; a second run embeds the questions live and first checks that their mean cosine to the recorded
    ones is at least 0.999. If the candidate approximation of section 7.3 fails the gate while criterion 1 holds, the
    remedies come in a fixed order before the endpoint is released: find in process which part costs recall, raise
-   `n` on the development split, then the owner chooses between a BM25 score computed in SQL and a BM25 extension
-   (O-3).
+   `n` on the development split, then the owner decides the lexical scorer (O-3). After the Stage 4 lexical spike the
+   owner chose a BM25 score computed in SQL (PL-42); if the gate still fails on it, the scorer returns to the owner.
 3. No response contains more than `max_nodes` nodes or `max_edges` edges.
 4. A `node_ref` of a merged concept and of a split community each resolve to their successors.
 5. With the gateway stopped, the map, node, chunk and lexical search endpoints all answer.
