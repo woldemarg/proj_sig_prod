@@ -18,7 +18,9 @@ import json
 import os
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,15 +33,14 @@ SIZES = (100, 200, 500)  # the candidate lists
 HYBRID, BASE, LAM, SEEDS = 0.3, 0.1, 0.2, 2  # the reference's locked rows
 K1, B, BRIDGE_DEGREE = 1.5, 0.75, 100
 SEED, TOP, BLOCK = 42, 5, 100  # bootstrap seed; recall cut; questions per block
+WORKERS, TIMED = 12, 100  # connections that rank in parallel; questions timed alone, one query at a time
 TABLE = "spike_passages"
 QUERY = "(SELECT replace(strip(to_tsvector('simple', %(q)s))::text, ' ', ' | ')::tsquery)"  # the OR of its lexemes
-SCORES = f"SELECT row, ts_rank_cd(tsv, q, %(r)s) FROM {TABLE}, {QUERY} AS x(q) WHERE tsv @@ q"
+RANKS = ", ".join(f"ts_rank_cd(tsv, q, {r})" for r in NORMS)
+SCORES = f"SELECT row, {RANKS} FROM {TABLE}, {QUERY} AS x(q) WHERE tsv @@ q"  # every match, each normalisation
 BEST = (
     f"SELECT row FROM {TABLE}, {QUERY} AS x(q) WHERE tsv @@ q ORDER BY ts_rank_cd(tsv, q, %(r)s) DESC, row LIMIT %(n)s"
 )
-
-Bridges = Callable[[np.ndarray], np.ndarray]  # seeds (rows, SEEDS) -> (rows, chunks) bool, the seeds included
-Rank = Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray]  # (base, seeds, bridged) -> the bridge's scores
 
 
 def data() -> Path:
@@ -74,30 +75,46 @@ def index(conn: Any, texts: list[str]) -> None:
     conn.execute(f"ANALYZE {TABLE}")
 
 
+def ranks(url: str, questions: list[str], scores: np.ndarray, matched: np.ndarray, part: np.ndarray) -> None:
+    """Fill `scores` (normalisation, question, chunk) and `matched` for the questions numbered `part`, on a connection
+    of their own."""
+    import psycopg
+
+    with psycopg.connect(url, autocommit=True) as conn:
+        for i in part:
+            found = conn.execute(SCORES, {"q": questions[i]}).fetchall()
+            rows = np.array([row[0] for row in found], dtype=np.int64)
+            for k in range(len(NORMS)):
+                scores[k, i, rows] = [row[k + 1] for row in found]
+            matched[i] = len(rows)
+
+
 def lexical(url: str, out: Path) -> int:
     import psycopg
 
     root = data()
     passages = list(jsonl(root / "passages.jsonl"))
     dev = [q for q in jsonl(root / "questions.jsonl") if q["split"] == "dev"]
+    questions = [q["question"] for q in dev]
     scores = np.zeros((len(NORMS), len(dev), len(passages)), dtype=np.float32)
     matched = np.zeros(len(dev), dtype=np.int64)
-    seconds = np.zeros((len(NORMS), len(SIZES), len(dev)))
+    seconds = np.zeros((len(NORMS), len(SIZES), TIMED))
     with psycopg.connect(url, autocommit=True) as conn:
         index(conn, [text(p) for p in passages])
         version = conn.info.server_version
-        for i, question in enumerate(dev):
+    with ThreadPoolExecutor(WORKERS) as pool:
+        fill = partial(ranks, url, questions, scores, matched)
+        list(pool.map(fill, np.array_split(np.arange(len(dev)), WORKERS)))
+    print("ranked", flush=True)
+    # Nothing else runs: the time of one search. Every 16th question, so every question type; no prepared statement,
+    # whose generic plan cannot read the question's words, so each query is planned for its own.
+    with psycopg.connect(url, autocommit=True, prepare_threshold=None) as conn:
+        for i, question in enumerate(questions[:: len(dev) // TIMED][:TIMED]):
             for k, r in enumerate(NORMS):
-                found = conn.execute(SCORES, {"q": question["question"], "r": r}).fetchall()
-                rows = np.array([row for row, _ in found], dtype=np.int64)
-                scores[k, i, rows] = [score for _, score in found]
-                matched[i] = len(rows)
                 for s, n in enumerate(SIZES):
                     start = time.perf_counter()
-                    conn.execute(BEST, {"q": question["question"], "r": r, "n": n}).fetchall()
+                    conn.execute(BEST, {"q": question, "r": r, "n": n}).fetchall()
                     seconds[k, s, i] = time.perf_counter() - start
-            if i % 100 == 99:
-                print(f"{i + 1} questions", flush=True)
     query_ids = np.array([q["query_id"] for q in dev])
     np.savez(out, scores=scores, matched=matched, seconds=seconds, query_ids=query_ids, version=np.array(version))
     return 0
@@ -121,8 +138,8 @@ def service(
     n: int,
     exact_h: bool,
     exact_b: bool,
-    bridges: Bridges,
-    rank: Rank,
+    bridges: Callable[[np.ndarray], np.ndarray],  # seeds (rows, SEEDS) -> (rows, chunks), the seeds included
+    rank: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray],  # (base, seeds, bridged) -> scores
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The service model's (hybrid, bridge, ranked) for rows of questions. The candidates are the lexical top `n` of
     the chunks a query matches (a score above 0) and the dense top `n`. The lexical score is divided by its top; a
@@ -132,22 +149,29 @@ def service(
     candidates = listed | held(best(dense, id_order, n), lex.shape)
     top = lex.max(axis=1, keepdims=True)
     unit = np.divide(lex, top, out=np.zeros(lex.shape), where=top > 0)
-    inside = np.where(listed | (candidates & exact_h), unit, 0.0)
+    inside = np.where(listed | exact_h, unit, 0.0)  # read on the candidates only
     hybrid = np.where(candidates, dense + HYBRID * inside, -np.inf)
     base = np.where(candidates, dense + BASE * inside, -np.inf)
     seeds = best(base, id_order, SEEDS)
     bridged = bridges(seeds)
-    outside = np.where(listed | exact_b, unit, 0.0)
+    outside = unit if exact_b else 0.0  # read on bridged chunks that are no candidates
     base = np.where(candidates, base, np.where(bridged, dense + BASE * outside, -np.inf))
     return hybrid, rank(base, seeds, bridged), candidates | bridged
+
+
+def passes(point: dict[str, Any]) -> bool:
+    """The owner's rule: the interval of (service - reference) `bridge` is not wholly below zero, and the service's
+    `bridge` is above its `hybrid`."""
+    return bool(point["bridge_vs_reference"]["ci_high"] >= 0 and point["bridge"] > point["hybrid"])
 
 
 def choice(grid: list[dict[str, Any]]) -> dict[str, Any] | None:
     """The report's rule: of the built-in configurations that pass, the best `bridge`; ties to zero before exact (b,
     then h), the smaller n, the lower normalisation."""
     passing = [g for g in grid if g["scorer"] != "bm25" and g["passes"]]
-    order = lambda g: (g["bridge"], g["b"] == "zero", g["h"] == "zero", -g["n"], -int(g["scorer"][1:]))  # noqa: E731
-    return max(passing, key=order) if passing else None
+    if not passing:
+        return None
+    return max(passing, key=lambda g: (g["bridge"], g["b"] == "zero", g["h"] == "zero", -g["n"], -int(g["scorer"][1:])))
 
 
 def compare(lexical_npz: Path, out: Path) -> int:
@@ -179,11 +203,12 @@ def compare(lexical_npz: Path, out: Path) -> int:
     x = np.empty_like(vectors)
     x[np.argsort(ids)] = vectors  # embedded in passage-id order
     q = np.load(root / "embeddings" / f"{manifest['embedding_keys']['queries']}.npy")
-    header, *rows = jsonl(root / "mentions.jsonl")
+    _, *rows = jsonl(root / "mentions.jsonl")  # a header, then a row per passage
     forms = mentions.anchor_forms({row["id"]: row["mentions"] for row in rows}, ids)
     texts = [text(p) for p in passages]
     lexicon = bm25.BM25(texts, K1, B)
-    names = graph.EntityGraph.names(texts, forms, BRIDGE_DEGREE)
+    projected = mentions.projected_forms(texts, forms)
+    names = graph.EntityGraph.build(projected, len(texts), BRIDGE_DEGREE, 0)  # `EntityGraph.names`, its projection kept
     asked = names.asked([question["question"] for question in questions])
     position = {pid: i for i, pid in enumerate(ids)}
     gold = np.zeros((len(questions), len(ids)), dtype=bool)
@@ -203,71 +228,65 @@ def compare(lexical_npz: Path, out: Path) -> int:
     assert [questions[i]["query_id"] for i in dev] == query_ids.tolist()
 
     def recall(scores: np.ndarray, at: np.ndarray) -> np.ndarray:
-        ranks = (suite.gold_ranks(s, gold[i], id_order)[0] for s, i in zip(scores, at, strict=True))
-        return np.array([suite.evidence(r, [TOP])[f"recall@{TOP}"] for r in ranks])
+        golds = (suite.gold_ranks(s, gold[i], id_order)[0] for s, i in zip(scores, at, strict=True))
+        return np.array([suite.evidence(g, [TOP])[f"recall@{TOP}"] for g in golds])
 
     scorers: dict[str, int | None] = {"bm25": None, **{f"r{r}": k for k, r in enumerate(NORMS)}}
-    grid = [
-        (name, n, h, b)
-        for name in scorers
-        for n in (*SIZES, *((len(ids),) if name == "bm25" else ()))
-        for h in (False, True)
-        for b in (False, True)
-    ]
+    grid = [(name, n, h, b) for name in scorers for n in SIZES for h in (False, True) for b in (False, True)]
+    grid.append(HARNESS := ("bm25", len(ids), True, True))  # every passage a candidate: the reference itself
     reference = {method: np.zeros(len(questions)) for method in labels}
     differing = dict.fromkeys(labels, 0)
     measured = {key: np.zeros((2, len(dev))) for key in grid}
     unranked = dict.fromkeys(grid, 0)
     harness_equal = every_bm25 = 0
-    for start in range(0, len(questions), BLOCK):
-        at = np.arange(start, min(start + BLOCK, len(questions)))
-        st = SimpleNamespace(
-            dense=q[at] @ x.T,
-            bm25=np.stack([lexicon.scores(questions[i]["question"]) for i in at]),
-            passages=x,
-            id_order=id_order,
-            names=names,
-            asked=[asked[i] for i in at],
-            query=q[at],
-        )
-        locked = scoring.Method("bridge_anchors", "grid", labels["bridge"], k=SEEDS, lam=LAM, lex=BASE)
-        scores = {
-            "dense": st.dense,
-            "hybrid": scoring.bm25_fusion(st, HYBRID),
-            "bridge": scoring.bridge_scores(locked, st),
-        }
-        for method, s in scores.items():
-            reference[method][at] = recall(s, at)
-            for qi, top10 in zip(at, best(s, id_order, 10), strict=True):
-                differing[method] += saved[(labels[method], questions[qi]["query_id"])] != [ids[j] for j in top10]
-        local = np.flatnonzero(np.isin(at, dev))
-        if not len(local):
-            continue
-        rows_dev = np.searchsorted(dev, at[local])
-        every_bm25 += int((st.bm25[local] > 0).all(axis=1).sum())
-        dense, vector, chosen = st.dense[local], st.query[local], [st.asked[j] for j in local]
-        reference_top = best(scores["bridge"][local], id_order, TOP)
-        for key in grid:
-            name, n, h, b = key
-            k = scorers[name]
-            lex = st.bm25[local] if k is None else built_in[k][rows_dev]
-            hybrid, bridge, ranked = service(
-                dense,
-                lex,
-                id_order,
-                n,
-                h,
-                b,
-                partial(names.bridges, asked=chosen),
-                partial(query.residual_ranking, x, query=vector, lam=LAM),
+    locked = scoring.Method("bridge_anchors", "grid", labels["bridge"], k=SEEDS, lam=LAM, lex=BASE)
+    for split, members in (("dev", dev), ("test", test)):
+        cosines = q[members] @ x.T  # a split's questions in one product, as the prototype multiplies them
+        for start in range(0, len(members), BLOCK):
+            at = members[start : start + BLOCK]
+            st = SimpleNamespace(
+                dense=cosines[start : start + BLOCK],
+                bm25=np.stack([lexicon.scores(questions[i]["question"]) for i in at]),
+                passages=x,
+                id_order=id_order,
+                names=names,
+                asked=[asked[i] for i in at],
+                query=q[at],
             )
-            measured[key][0, rows_dev] = recall(hybrid, at[local])
-            measured[key][1, rows_dev] = recall(bridge, at[local])
-            unranked[key] += int((~np.take_along_axis(ranked, reference_top, axis=1)).any(axis=1).sum())
-            if key == ("bm25", len(ids), True, True):
-                same = (hybrid == scores["hybrid"][local]).all(axis=1) & (bridge == scores["bridge"][local]).all(axis=1)
-                harness_equal += int(same.sum())
-        print(f"{at[-1] + 1} questions", flush=True)
+            scores = {
+                "dense": st.dense,
+                "hybrid": scoring.bm25_fusion(st, HYBRID),
+                "bridge": scoring.bridge_scores(locked, st),
+            }
+            for method, s in scores.items():
+                reference[method][at] = recall(s, at)
+                for qi, top10 in zip(at, best(s, id_order, 10), strict=True):
+                    differing[method] += saved[(labels[method], questions[qi]["query_id"])] != [ids[j] for j in top10]
+            print(f"{split}: {start + len(at)} questions", flush=True)
+            if split == "test":
+                continue
+            rows_dev = np.arange(start, start + len(at))
+            every_bm25 += int((st.bm25 > 0).all(axis=1).sum())
+            reference_top = best(scores["bridge"], id_order, TOP)
+            for key in grid:
+                name, n, h, b = key
+                k = scorers[name]
+                hybrid, bridge, ranked = service(
+                    st.dense,
+                    st.bm25 if k is None else built_in[k][rows_dev],
+                    id_order,
+                    n,
+                    h,
+                    b,
+                    partial(names.bridges, asked=st.asked),
+                    partial(query.residual_ranking, x, query=st.query, lam=LAM),
+                )
+                measured[key][0, rows_dev] = recall(hybrid, at)
+                measured[key][1, rows_dev] = recall(bridge, at)
+                unranked[key] += int((~np.take_along_axis(ranked, reference_top, axis=1)).any(axis=1).sum())
+                if key == HARNESS:
+                    same = (hybrid == scores["hybrid"]).all(axis=1) & (bridge == scores["bridge"]).all(axis=1)
+                    harness_equal += int(same.sum())
     grid_rows = []
     for key in grid:
         name, n, h, b = key
@@ -279,10 +298,8 @@ def compare(lexical_npz: Path, out: Path) -> int:
             "hybrid_vs_reference": metrics.paired_bootstrap(hybrid_recall, reference["hybrid"][dev], SEED),
             "reference_top_unranked": unranked[key],
         })  # fmt: skip
-        grid_rows[-1]["passes"] = (
-            grid_rows[-1]["bridge_vs_reference"]["ci_high"] >= 0 and grid_rows[-1]["bridge"] > grid_rows[-1]["hybrid"]
-        )
-    degrees = np.asarray(names.incidence.sum(axis=0)).ravel().astype(int)
+        grid_rows[-1]["passes"] = passes(grid_rows[-1])
+    degrees = Counter(form for names_of in projected for form in names_of)
     report: dict[str, Any] = {
         "reference": {
             s: {m: float(r[at].mean()) for m, r in reference.items()} for s, at in (("test", test), ("dev", dev))
@@ -299,13 +316,12 @@ def compare(lexical_npz: Path, out: Path) -> int:
             for s, n in enumerate(SIZES)
         },
         "names": {
-            "bridging": int(names.incidence.shape[1]),
-            "links": int(names.incidence.nnz),
-            "largest_degrees": sorted(degrees.tolist(), reverse=True)[:10],
-            "questions_naming_one": int(sum(len(a) > 0 for a in asked)),
+            **names.counts,
+            "projected": sum(map(len, projected)),  # (chunk, name) pairs of every name, bridging or not
+            "largest_degrees": sorted(degrees.values(), reverse=True)[:10],
+            "dev_questions_naming_one": int(sum(len(asked[i]) > 0 for i in dev)),
         },
         "postgres": str(version),
-        "mentions_header": header,
     }
     out.write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(json.dumps(report, indent=1))

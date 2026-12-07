@@ -61,7 +61,7 @@ means than the one proposed (decision 5; the `ETag` of decision 17).
 | Navigation service | `services/navigation` (`ig_navigation`): `api.py`, `expand.py` (the named SQL statements), `search.py` (pure ranking functions on numpy), `__main__.py` | 07 §5, §9 |
 | Queue | `claim_job` is not changed in M2 (decisions 1 and 9) | the campaign design needs no pause; no M2 job type needs a running limit |
 | Edge | one Caddy container (`deploy/compose/Caddyfile`): one token per role, identity headers removed and set, routing by sub-resource to the three APIs, its own refusals in the common error format, a request timeout (decision 20) | 11 §2.1, §6; 10 §7, §9 |
-| Lexical search | a generated `tsvector` column (configuration `simple`) on `ingestion.chunks` with a GIN index; OR query of the question's words; `ts_rank_cd` with the normalisation the spike selects | 02 §6.4; the Stage 0 spike's set-up |
+| Lexical search | a generated `tsvector` column (configuration `simple`) on `ingestion.chunks` with a GIN index; OR query of the question's words; a BM25 score computed in SQL from a per-corpus table of document frequencies and lengths (O-3, PL-42: the spike found `ts_rank_cd` short) | 02 §6.4; the Stage 0 spike's set-up |
 | Dense search | stays the exact scan | the gate must not be confounded by an approximate index; the per-corpus index needs run-time DDL (Stage 5) |
 | Model runs | host processes on the GPU, never a second claimant of the Compose project's queue: the service's extraction code as an offline run on the texts (3.11) and a small OpenAI-compatible embeddings server for Qwen3 run from the prototype's environment (`tools/retrieval/embedder.py`); model files are read from local caches, offline | reproduces the stored artefacts' library versions; no image of several gigabytes on the development host's disk |
 | Local evidence | two git-ignored folders outside the repository, found through `IG_REFERENCE_JOURNAL` (now with the mention cache) and `IG_RETRIEVAL_DATA` (the MuSiQue set); the prototype through `IG_PROTOTYPE_DIR` | M1's convention |
@@ -393,7 +393,7 @@ test run is reported.
 | A read-only navigation role | Stage 9 | the `navigation` role owns no table before the layouts |
 | An identity provider, TLS at the edge, a second listener per API | O-5; the first shared environment | the proxy's fixed identities and tokens are a development setting only (11 §6) |
 | Document-level access | not in this version (C-1) | the owner's decision |
-| A BM25 extension or a BM25 score in SQL | only if the spike or the gate asks (O-3) | WP4.1 answers before the endpoint is built |
+| A BM25 extension | not needed: after WP4.1 the owner chose a BM25 score in SQL (O-3, 2026-12-07; PL-42), which WP4.4 builds | the spike measured the built-in rank first |
 | Coalesced rules, the bound join, the run policy | Stages 6, 7 | no M2 corpus binds those kinds |
 | Re-embedding the passages with a live model | before the first corpus that is not imported (O-2, L-5) | the gate reads the recorded vectors; the live run embeds questions only |
 
