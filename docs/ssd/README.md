@@ -19,7 +19,7 @@ system was changed to produce it.**
 5. To order the implementation into stages that can each be validated.
 
 It was derived from three sources: the prototype's repository (`lac`, module `v4_entity_bridges` and the modules it
-builds on), the scaling proposal in [`../init/`](../init/), and the LLM gateway of the ADS project as a reference.
+builds on), the scaling proposal in [`../raw/`](../raw/), and the LLM gateway of the ADS project as a reference.
 [00 §2](00-system-architecture-overview.md#2-source-material) lists them with the revisions examined.
 
 ---

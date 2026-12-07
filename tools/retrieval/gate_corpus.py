@@ -1,8 +1,8 @@
 """The gate corpus (plan WP4.2, decision 17): the MuSiQue passages through the service path, and its name layer held
 against the prototype's.
 
-    <the prototype's interpreter> tools/retrieval/corpus.py names <names.json>
-    uv run python tools/retrieval/corpus.py build <corpus_id> <names.json>
+    <the prototype's interpreter> tools/retrieval/gate_corpus.py names <names.json>
+    uv run python tools/retrieval/gate_corpus.py build <corpus_id> <names.json>
 
 Both read the saved set (`IG_RETRIEVAL_DATA`, checked against its sums). `names`, in the prototype's interpreter
 (`IG_PROTOTYPE_DIR`), projects the recorded mention forms onto the passages as the bridge query's name layer does

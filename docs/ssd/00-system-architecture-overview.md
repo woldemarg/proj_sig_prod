@@ -40,7 +40,7 @@ source.
 |---|---|---|---|
 | S1 | The prototype: the `lac` research repository at commit `1a67665`, packages `v4_entity_bridges/`, `v3_combined_graph/`, `v2_orchestrator/`, `corpus/`, `evalkit/` | the existing implementation | everything tagged [Existing] |
 | S2 | The prototype's documentation: `lac: docs/v4-entity-bridges/` (ten pages), `docs/architecture-decisions/003-entity-bridges.md`, `docs/graph-versions.md`, `docs/evaluation-summary.md` | the documented behaviour and the measured results | cross-checked against S1 |
-| S3 | The scaling proposal: [`../init/Масштабування Атракторного Графа v4.md`](<../init/Масштабування Атракторного Графа v4.md>) (in Ukrainian; seven sections, an audit, a four-phase roadmap) | the intended production direction | everything tagged [Intended] |
+| S3 | The scaling proposal: [`../raw/Масштабування Атракторного Графа v4.md`](<../raw/Масштабування Атракторного Графа v4.md>) (in Ukrainian; seven sections, an audit, a four-phase roadmap) | the intended production direction | everything tagged [Intended] |
 | S4 | The task brief (the proposed decomposition into seven services plus orchestration) | additional requirements | the structure of this document set |
 | S5 | The ADS project's LLM gateway: `ADS: llm/` at commit `d30440a1`, with its callers and deployment files | a reference implementation of a gateway | [08](services/08-llm-gateway-ssd.md) |
 

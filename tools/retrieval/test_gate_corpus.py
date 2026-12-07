@@ -3,7 +3,7 @@ import json
 
 import numpy as np
 import pytest
-from corpus import by_text, layer, source
+from gate_corpus import by_text, layer, source
 
 SHUFFLED = [7, 2, 19, 0, 11, *(n for n in range(20) if n not in (7, 2, 19, 0, 11))]
 PASSAGES = [{"passage_id": f"p{n:02d}", "title": f"Title {n}", "text": f"text {n}"} for n in SHUFFLED]
