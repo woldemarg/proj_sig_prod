@@ -93,6 +93,16 @@ BEGIN
     RETURN (SELECT to_jsonb(c) FROM pipeline.campaigns c WHERE c.campaign_id = cancel_campaign.campaign_id);
 END $function$;
 
+CREATE OR REPLACE FUNCTION pipeline.cancel_document_job(job_id uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+    SELECT pipeline.cancel_job(j.job_id) FROM pipeline.jobs j
+    WHERE j.job_id = cancel_document_job.job_id AND j.job_type = 'ingestion.process_document'
+$function$;
+
 CREATE OR REPLACE FUNCTION pipeline.cancel_job(job_id uuid)
  RETURNS jsonb
  LANGUAGE sql

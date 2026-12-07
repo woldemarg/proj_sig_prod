@@ -164,17 +164,22 @@ paths:
     delete:
       tags: [documents]
       operationId: deleteDocument
-      x-implemented-in: Stage 4
-      description: (`curator`) Set the document `deleted`; its chunks are retired in the next batch.
+      description: >
+        (`curator`) Set the document's current version `deleted` and, while that version is in flight, the older
+        `ready` one; the job of the version is cancelled, and the chunks of its sealed versions retire in the next
+        batch. A repeat answers `202` again and changes nothing; a document whose current version is a `duplicate`
+        is a `conflict`.
       security:
         - userId: []
           userRoles: []
       responses:
         '202':
           description: Deleted.
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/documents/{document_id}:retry:
     parameters:
       - $ref: '#/components/parameters/CorpusId'
