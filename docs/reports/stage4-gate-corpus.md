@@ -21,8 +21,8 @@ second run imports nothing and finds the layer equal again.
 ## How it ran
 
 ```text
-<the prototype's interpreter> tools/retrieval/corpus.py names names.json
-uv run python tools/retrieval/corpus.py build gate names.json
+<the prototype's interpreter> tools/retrieval/gate_corpus.py names names.json
+uv run python tools/retrieval/gate_corpus.py build gate names.json
 ```
 
 **The prototype's layer.** `names` reads the saved MuSiQue set (`IG_RETRIEVAL_DATA`) and, with the prototype's own
