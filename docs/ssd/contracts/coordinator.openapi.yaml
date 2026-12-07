@@ -13,7 +13,8 @@ info:
     that stage.
 servers:
   - url: http://127.0.0.1:8080
-    description: The Compose project's edge proxy, with a role token (11 §6)
+    description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
+      paths are each process's own, inside the project
 tags:
   - name: registry
   - name: jobs

@@ -3,6 +3,8 @@ container, which holds the service's code, its database role and its gateway tok
 
     docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/measure.py
 
+With a role token other than the default, add `-e IG_API_TOKEN=<token>` after `exec -T`.
+
 1. Embedding throughput by request size, through the gateway to the embedding stub, as the worker calls it.
 2. The insert rate of chunks and of their vectors, a statement of many rows as the worker writes them, in a
    transaction that is rolled back.

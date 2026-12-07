@@ -14,7 +14,7 @@ import pydantic
 
 Seconds = Annotated[float, pydantic.Field(gt=0, allow_inf_nan=False)]  # a wait: `Event.wait` refuses infinity
 Port = Annotated[int, pydantic.Field(ge=0, le=65535)]  # 0: any free port
-Secret = Annotated[str, pydantic.Field(exclude=True)]  # a credential, or a URL that carries one (11 §4)
+Secret = Annotated[str, pydantic.Field(exclude=True, repr=False)]  # a credential, or a URL that carries one (11 §4)
 EFFECTIVE: dict[str, Any] = {}  # every setting this process loaded, but its secrets
 
 

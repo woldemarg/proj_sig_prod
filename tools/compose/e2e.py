@@ -2,6 +2,8 @@
 
     docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
 
+With a role token other than the default, add `-e IG_API_TOKEN=<token>` after `exec -T`.
+
 It runs through the proxy, the coordinator and ingestion APIs, the ingestion worker, the LLM gateway and the stub:
 - two uploads become `ready` and a seal makes a batch;
 - a new version of one becomes `ready` and the next seal adds its chunks and retires the old ones;

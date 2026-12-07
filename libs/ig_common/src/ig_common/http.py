@@ -303,8 +303,7 @@ def create_app(
 
     @app.get("/diagnostics", tags=["operations"], responses=errors(401, 403))
     def diagnostics(_: Annotated[str, Depends(role("operator"))]) -> Diagnostics:
-        names = (d.metadata["Name"] for d in importlib.metadata.distributions())
-        build = {name: importlib.metadata.version(name) for name in names if name.startswith("ig-")}
+        build = {d.name: d.version for d in importlib.metadata.distributions() if d.name.startswith("ig-")}
         return Diagnostics(build=build, settings=settings.EFFECTIVE)
 
     return app

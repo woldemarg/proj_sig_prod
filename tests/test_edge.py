@@ -5,7 +5,7 @@ proxy: tokens, identities, routes and refusals."""
 from pathlib import Path
 
 import yaml
-from ig_common import migrate, settings
+from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
 from ig_entity import __main__ as entity
 from ig_entity import mentions
@@ -31,4 +31,3 @@ def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out(
         fields = process.Settings.model_fields
         named = {name for name in fields if any(word in name for word in credentials)}
         assert {name for name in named if not fields[name].exclude} == set(), process.__name__
-    assert settings.Secret.__metadata__[0].exclude

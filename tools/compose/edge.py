@@ -3,7 +3,7 @@
     docker compose -f deploy/compose/compose.yaml up --wait --build
     uv run --no-project --with httpx --with pyyaml python tools/compose/edge.py
 
-- Every operation of the three committed OpenAPI files reaches its own service, the custom verbs and navigation's
+- Every `/v1/` operation of the three committed OpenAPI files reaches its own service, the custom verbs and navigation's
   later sub-resources among them: the proxy names the service that answered in `X-Upstream`.
 - A request without a role token, or with a service's gateway token, is refused in the error body of 10 §7 with its
   correlation id, as a path without a route is.
@@ -11,8 +11,8 @@
 - The `reader` token cannot register a document and the `curator` token cannot seal.
 - Each process's diagnostics answer an operator, with no credential in them, and refuse a reader.
 
-It changes nothing: every request names a new corpus that does not exist, or is refused. A failed check exits
-non-zero.
+It changes nothing: every request names a new corpus that does not exist, or is refused, and the one write that a
+broken identity could let through carries a body no corpus accepts. A failed check exits non-zero.
 """
 
 import os
@@ -62,13 +62,15 @@ def main() -> int:
         anonymous = api.get("/v1/corpora", headers={"X-Correlation-Id": given})
         refused(anonymous, 401, "unauthenticated", by_proxy=True)
         assert anonymous.headers["X-Correlation-Id"] == given
+        twice = [("X-Correlation-Id", given), ("X-Correlation-Id", "x")]  # two ids are none: a new one, not both
+        refused(api.get("/v1/corpora", headers=twice), 401, "unauthenticated", by_proxy=True)
         forged = {"X-User-Id": "someone", "X-User-Roles": "admin"}
         refused(api.get("/v1/corpora", headers=forged), 401, "unauthenticated", by_proxy=True)
         for token in GATEWAY:
             for path in ("/v1/corpora", f"{CORPUS}/documents", f"{CORPUS}/status"):
                 refused(api.get(path, headers=bearer(token)), 401, "unauthenticated", by_proxy=True)
         claimed = bearer(TOKENS["reader"]) | forged
-        refused(api.put(CORPUS, json={"title": "t", "profiles": {}}, headers=claimed), 403, "forbidden")
+        refused(api.put(CORPUS, json={}, headers=claimed), 403, "forbidden")  # the role is checked before the body
         refused(api.get("/elsewhere", headers=bearer(TOKENS["reader"])), 404, "not_found", by_proxy=True)
         upload, fields = {"file": ("a.txt", b"text", "text/plain")}, {"external_id": "a", "title": "a"}
         for role, status, code in (("reader", 403, "forbidden"), ("curator", 404, "not_found")):
@@ -79,7 +81,7 @@ def main() -> int:
         for process in PROCESSES:
             refused(api.get(f"/diagnostics/{process}", headers=bearer(TOKENS["reader"])), 403, "forbidden")
             answer = api.get(f"/diagnostics/{process}", headers=bearer(TOKENS["operator"]))
-            assert answer.status_code == 200 and answer.json()["build"], (process, answer.text)
+            assert answer.status_code == 200 and f"ig-{process}" in answer.json()["build"], (process, answer.text)
             values = [str(value) for value in answer.json()["settings"].values()]
             leaked = [v for v in values if re.search(r"://[^/]*@", v) or v in (*TOKENS.values(), *GATEWAY)]
             assert not leaked, (process, leaked)

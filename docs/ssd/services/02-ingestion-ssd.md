@@ -286,7 +286,8 @@ exposes `position`), and two functions:
 ### 6.5 Corpus loader (tool)
 
 [Proposed] A command-line tool, not a service, for development and acceptance corpora:
-`python -m ig_ingestion.loader <ingestion API URL> <corpus_id>` with one of two sources (IM-30).
+`IG_API_TOKEN=<token> python -m ig_ingestion.loader <API URL> <corpus_id>`, through the edge proxy, with one of two
+sources (IM-30).
 
 - `--directory`: the directory's `.txt` and `.md` files at any depth, the suffix in any case, as `text/plain` and
   `text/markdown` uploads; `external_id` is the file's path below the directory, the title its name without the

@@ -172,11 +172,11 @@ def test_diagnostics_give_an_operator_the_build_and_the_settings_but_every_secre
 
     monkeypatch.setattr(settings, "EFFECTIVE", {})
     env = {"IG_DATABASE_URL": "postgresql://u:pw-1@db/x", "IG_SERVICE_TOKEN": "tok-2", "IG_TOY_URL": "http://gw"}
-    settings.load(Toy, env)
+    loaded = settings.load(Toy, env)
     client = TestClient(toy())
     assert client.get("/diagnostics").status_code == 401
     assert client.get("/diagnostics", headers={"X-User-Id": "u1", "X-User-Roles": "curator"}).status_code == 403
     answer = client.get("/diagnostics", headers={"X-User-Id": "u1", "X-User-Roles": "operator"})
     assert answer.json()["settings"] == {"toy_url": "http://gw", "toy_port": 1}
     assert answer.json()["build"]["ig-common"] == importlib.metadata.version("ig-common")
-    assert "pw-1" not in answer.text and "tok-2" not in answer.text
+    assert "pw-1" not in answer.text + repr(loaded) and "tok-2" not in answer.text + repr(loaded)
