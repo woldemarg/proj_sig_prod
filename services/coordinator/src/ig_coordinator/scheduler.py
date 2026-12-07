@@ -15,11 +15,10 @@ a pass that closes a campaign goes on to that read, so the events the campaign h
 
 import logging
 import threading
-import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
+from ig_common.worker import envelope
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
@@ -138,14 +137,16 @@ def _campaign_pass(cur: Cursor, corpus_id: str, campaign: str, kind: str, to: st
             _apply(cur, action)
         if last:
             [(succeeded,)] = cur.execute(CLOSE, {"position": seq, "campaign": campaign}).fetchall()
-            completed: dict[str, Any] = {
-                "event_id": str(uuid.uuid4()),
-                "event_type": CAMPAIGN,
-                "producer": "coordinator",
-            }
-            completed |= {"occurred_at": datetime.now(UTC).isoformat(), "corpus_id": corpus_id}
-            completed |= {"subject": f"campaign:{campaign}", "correlation_id": correlation_id, "causation_id": event_id}
-            completed["payload"] = {"campaign_id": campaign, "kind": kind, "jobs_succeeded": succeeded, "jobs_dead": 0}
+            payload = {"campaign_id": campaign, "kind": kind, "jobs_succeeded": succeeded, "jobs_dead": 0}
+            completed = envelope(
+                CAMPAIGN,
+                f"campaign:{campaign}",
+                payload,
+                producer="coordinator",
+                corpus_id=corpus_id,
+                correlation_id=correlation_id,
+                causation_id=event_id,
+            )
             cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(completed),))
             return len(events), True
     if events:

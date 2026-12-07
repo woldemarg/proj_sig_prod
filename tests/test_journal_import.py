@@ -5,7 +5,6 @@ import dataclasses
 import hashlib
 import itertools
 import json
-import os
 import sys
 import threading
 from pathlib import Path
@@ -15,15 +14,13 @@ import psycopg
 import pytest
 from ig_ingestion import journal
 from ig_ingestion.sealing import SEALED
-from ingestiontest import bind_parity
+from ingestiontest import FIXTURE, JOURNAL, bind_parity
 from pgtest import connect, needs_database, role_url
 from pipelinetest import logged_events, until
 
 pytestmark = needs_database
 
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
 CUMULATIVE = [382, 668, 1034, 1584, 2083, 2435, 2802, 3115]  # 02 §10 criterion 1
-JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 
 
 def stored(url: str) -> list[tuple[str, list[float], str, str]]:

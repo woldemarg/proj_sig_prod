@@ -279,8 +279,7 @@ def _retro(
     for chunk, text in conn.execute(EARLIER, params):
         for form in word_grams(text, config["max_form_words"]) & forms:
             found.setdefault(form, []).append(chunk)
-    limit = config["retro_max"]
-    reached = {form: chunks[:limit] if limit is not None else chunks for form, chunks in found.items()}
+    reached = {form: chunks[: config["retro_max"]] for form, chunks in found.items()}  # null: every chunk
     links = sorted((chunk, entity) for form, entity in created for chunk in reached.get(form, []))
     return [("add", chunk, entity, "name", None, None) for chunk, entity in links]
 

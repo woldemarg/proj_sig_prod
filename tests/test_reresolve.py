@@ -4,40 +4,27 @@ applies the net change to the live tables, appended to the feed; the closing bui
 closes the campaign. The operations API starts and cancels it, the scheduler runs it, and entity and graph workers
 that validate their jobs and events run its jobs."""
 
-import json
-import os
-from pathlib import Path
 from typing import Any
 
 import pytest
 from contracts import validate
-from entitytest import CONFIGS, bound, document, links, projection, replayed, settle
+from entitytest import CONFIGS, NAMED, bound, document, links, projection, reference_corpus, replayed, settle
 from entitytest import sealed as sealed_in
 from fastapi.testclient import TestClient
-from graphtest import EPOCHS, around, run, schedule, sealed, write
-from ig_common.profiles import profile_set
+from graphtest import ABSOLUTE, EPOCHS, around, run, schedule, sealed, started, write
 from ig_common.worker import Worker
 from ig_coordinator import api
-from ig_entity import mentions, resolve
+from ig_entity import resolve
 from ig_graph import epochs, structural
-from ig_ingestion import journal
-from ingestiontest import bind_parity
+from ingestiontest import JOURNAL, OPERATOR
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import CORRELATION, Crash, enqueue, once, reclaim
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
-JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
-ABSOLUTE = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
 SHORT = CONFIGS["exact"] | {"max_form_words": 1, "min_form_chars": 2}  # one-word forms only, two-letter ones too
 RESOLUTION = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s AND kind = 'resolution'"
 STAMPED = "SELECT DISTINCT resolution_profile FROM entity_api.entities_v1 WHERE corpus_id = 'c'"
-NAMED = """
-SELECT c.text, e.canonical_key, l.link_type FROM entity.links l
-JOIN ingestion.chunks c USING (chunk_id) JOIN entity.entities e USING (entity_id) WHERE l.corpus_id = %s
-"""  # comparable across corpora
 FORMS = """
 SELECT f.form_words, e.canonical_key, f.resolution_profile FROM entity_api.forms_v1 f JOIN entity.entities e
 USING (entity_id) WHERE f.corpus_id = %s
@@ -85,16 +72,6 @@ def applied(url: str) -> None:
     schedule(url)
 
 
-def started(url: str, profile: str) -> str:
-    """A `reresolve` campaign of corpus `c` to `profile`, started by an operator; its id."""
-    with TestClient(api.create(role_url(url, "coordinator"))) as client:
-        response = client.post(
-            "/v1/corpora/c/campaigns", json={"kind": "reresolve", "to_profile": profile}, headers=OPERATOR
-        )
-    assert response.status_code == 202, response.text
-    return str(response.json()["campaign_id"])
-
-
 def finished(url: str, campaign: str, resolver: Worker, builder: Worker) -> None:
     """The campaign's job run by `resolver`, its closing build by `builder`, its epoch, and the pass that closes it."""
     assert resolver.run_once()
@@ -110,8 +87,9 @@ def reresolved(url: str) -> None:
     """A `reresolve` job of corpus `c` to the profile it binds, queued without a campaign: what the campaign's job
     does, on a corpus that needs no growth profile."""
     [(profile,)] = rows(url, RESOLUTION, "c")
+    [(last,)] = rows(url, "SELECT max(batch_seq) FROM ingestion.batches WHERE corpus_id = 'c'")
     job = {"job_type": resolve.JOB, "corpus_id": "c", "scope": {"kind": "corpus", "id": "reresolve"}}
-    job |= {"profile_id": profile, "ordering_key": "entity.resolve|c|reresolve", "sequence": 0}
+    job |= {"profile_id": profile, "ordering_key": "entity.resolve|c|reresolve", "sequence": last}
     job |= {"input": {"cause": "reresolve"}, "correlation_id": CORRELATION, "causation_id": CORRELATION}
     with connect(url, "coordinator") as conn:
         enqueue(conn, job)
@@ -148,7 +126,7 @@ def test_a_reresolve_to_another_profile_equals_a_fresh_resolution_under_it_and_t
         Worker(role_url(url, "entity"), "entity", {resolve.JOB: resolve.resolve}, validate=validate) as resolver,
         Worker(role_url(url, "graph"), "graph", {structural.JOB: structural.build}, validate=validate) as builder,
     ):
-        campaign = started(url, short)
+        campaign = started(url, "reresolve", short)
         written(url, STEPS[3], 4)
         sealed(url)  # held by the campaign: its retirements are not replayed
         with monkeypatch.context() as patched:
@@ -167,7 +145,7 @@ def test_a_reresolve_to_another_profile_equals_a_fresh_resolution_under_it_and_t
         applied(url)  # the held batch, resolved under the bound profile
         assert (named(url, "c"), forms(url, "c")) == (named(url, "f"), forms(url, "f"))
         assert links(url, "c") == replayed(url, "c") == projection(url, "c", longest=1)
-        campaign = started(url, exact)  # the way back, on the same connections
+        campaign = started(url, "reresolve", exact)  # the way back, on the same connections
         finished(url, campaign, resolver, builder)
     assert (named(url, "c"), forms(url, "c")) == (named(url, "d"), forms(url, "d"))
     assert links(url, "c") == replayed(url, "c") == projection(url, "c")
@@ -187,7 +165,7 @@ def test_a_reresolve_stopped_or_cancelled_part_way_leaves_no_table_and_no_row_an
     state += [("SELECT * FROM entity.applied WHERE corpus_id = %s ORDER BY 1", "c")]
     before = [rows(url, query, corpus) for query, corpus in state]
     with Worker(role_url(url, "entity"), "entity", {resolve.JOB: resolve.resolve}, validate=validate) as resolver:
-        first = started(url, short)
+        first = started(url, "reresolve", short)
         once(monkeypatch, resolve, "_finish")  # the process dies before the job completes
         with pytest.raises(Crash):
             resolver.run_once()
@@ -209,7 +187,7 @@ def test_a_reresolve_stopped_or_cancelled_part_way_leaves_no_table_and_no_row_an
             resolver.run_once()  # its completion is refused, and its writes roll back
         assert rows(url, "SELECT status FROM pipeline.campaigns WHERE campaign_id = %s", first) == [("cancelled",)]
         assert [rows(url, query, corpus) for query, corpus in state] == before
-        second = started(url, short)  # on the same connection: the copies went with each rollback
+        second = started(url, "reresolve", short)  # on the same connection: the copies went with each rollback
         with Worker(role_url(url, "graph"), "graph", {structural.JOB: structural.build}, validate=validate) as builder:
             finished(url, second, resolver, builder)
     assert named(url, "c") == named(url, "f") and rows(url, FEED, "d") == before[1]
@@ -223,19 +201,7 @@ def test_a_reresolve_of_the_reference_corpus_to_its_own_profile_changes_no_link_
 ) -> None:
     """Criterion 5 of 09 §11: from the text-free fixture in CI (the structural layer needs no text), and from the
     journal's texts and mention cache locally (the name layer)."""
-    with connect(url, "entity") as conn:
-        if texts:
-            header, cache = mentions.read_cache((Path(JOURNAL) / "mentions.jsonl").read_bytes())
-            source = journal.journal(FIXTURE, Path(JOURNAL))
-            mentions.load(conn, header, mentions.from_cache(source.texts, cache))
-        else:
-            recorded = json.loads((FIXTURE / "mentions.json").read_text(encoding="utf-8"))
-            source = journal.fixture(FIXTURE)
-            mentions.load(conn, recorded["cache"]["header"], mentions.from_fixture(recorded["chunks"]))
-    bound(url, "parity", structural=ABSOLUTE)
-    bind_parity(url)
-    with connect(url, "ingestion") as conn:
-        journal.load(conn, "c", source)
+    reference_corpus(url, texts, ABSOLUTE)
     settle(url)
     layers = [
         "SELECT chunk_id, entity_id, link_type FROM entity.links ORDER BY 1, 2, 3",

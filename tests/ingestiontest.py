@@ -4,6 +4,7 @@ its worker against a fake gateway."""
 import hashlib
 import json
 import math
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,10 @@ CHUNKING = "chunking:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
 EMBEDDING = "embedding:p@" + hashlib.sha256(b"{}").hexdigest()[:12]
 OTHER = "embedding:q@000000000000"
 VECTOR = "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector) VALUES (%s, %s, %s, %s)"
+
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
+JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
 
 
 def unit(axis: int, scale: float = 1.0) -> str:

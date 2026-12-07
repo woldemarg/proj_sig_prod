@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 import pytest
 from graphtest import CENTRES, CONFIG, REQUEUE, ROWS, around, arrays, jobs, loaded, run, sealed, tables, write
+from ig_coordinator.rules import GROWN
 from ig_graph import engine, latent, store
 from ig_graph.snapshot import GraphSnapshot, concept_weights
 from ingestiontest import OTHER
@@ -19,7 +20,6 @@ from psycopg import pq
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-GROWN = "graph.latent.grown.v1"
 ACTIVE = "JOIN graph.growth_runs r ON r.growth_run = c.growth_run AND r.state = 'active'"
 MEMBERS = f"""
 SELECT m.chunk_id, c.run_ordinal, m.activation, m.weight, m.assigned_batch_seq

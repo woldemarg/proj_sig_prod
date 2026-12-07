@@ -22,7 +22,7 @@ from ig_coordinator import scheduler
 from ig_coordinator.rules import BUILT, GROWN, RESOLVED, SEALED
 from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
 
-SCHEMA_VERSION = 23  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
+SCHEMA_VERSION = 24  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 IDEMPOTENCY = sql.Identifier("pipeline", "idempotency_keys")
@@ -44,8 +44,8 @@ REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes onl
 PER_BATCH: set[ProfileKind] = {"extractor", "resolution", "structural", "growth"}
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
 CampaignKind = Literal["rebuild_corpus", "reextract", "reresolve", "restructure", "regrow", "reanalyse", "repassport"]
-# The campaigns of Stages 3 and 4 (09 §8): the profile kind each rebinds, and the event of its stage's batches
-CAMPAIGNS = {"regrow": ("growth", GROWN), "reresolve": ("resolution", RESOLVED), "restructure": ("structural", BUILT)}
+# The campaigns of Stages 3 and 4 (09 §8): the event of each one's stage's batches (`scheduler.KINDS`: what it rebinds)
+CAMPAIGNS = {"regrow": GROWN, "reresolve": RESOLVED, "restructure": BUILT}
 
 
 class ProfileRequest(BaseModel):
@@ -440,8 +440,9 @@ def _campaign_jobs(conn: Conn, corpus_id: str, campaign_id: uuid.UUID, kind: str
             for b in batches
         ]
     if kind == "reresolve":  # one job, its own switch, on a key of its own: a batch scope would wait (claim rule 3)
-        key = f"entity.resolve|{corpus_id}|{campaign_id}"
-        resolve = {"job_type": "entity.resolve", "scope": whole, "ordering_key": key, "sequence": 0}
+        [applied] = conn.execute(APPLIED, (corpus_id, RESOLVED)).fetchall()
+        key = f"entity.resolve|{corpus_id}|{campaign_id}"  # its sequence: the last batch it replays (10 §5)
+        resolve = {"job_type": "entity.resolve", "scope": whole, "ordering_key": key, "sequence": applied["batch_seq"]}
         return [common | resolve | {"input": {"cause": "reresolve"}}]
     key = f"graph.build_structural|{corpus_id}"  # a restructure: one sweep on the stage's key, at its highest sequence
     [highest] = conn.execute(
@@ -473,7 +474,7 @@ def start_campaign(
         corpus = http.corpus(conn, corpus_id)
         if body.kind not in CAMPAIGNS:
             raise http.ApiError("invalid_request", f"a {body.kind} campaign arrives with a later stage (09 §8)")
-        kind, applied_by = CAMPAIGNS[body.kind]
+        kind, applied_by = scheduler.KINDS[body.kind], CAMPAIGNS[body.kind]
         conn.execute(scheduler.HOLD, (corpus,))
         conn.execute("SELECT pipeline.lock_events(%s)", (corpus,))
         scheduler.schedule(conn, corpus)  # what its unread events ask for is unfinished work

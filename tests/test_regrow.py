@@ -10,17 +10,17 @@ from typing import Any
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from graphtest import CONFIG, PARITY, ROWS, around, arrays, run, schedule, sealed, write
+from graphtest import CONFIG, PARITY, REQUEUE, ROWS, around, arrays, run, schedule, sealed, started, write
 from ig_coordinator import api
+from ig_coordinator.rules import GROWN
 from ig_graph import engine, epochs, latent, store
 from ig_graph.__main__ import create
+from ingestiontest import OPERATOR
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import Crash, logged_events, once, reclaim
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
-GROWN = "graph.latent.grown.v1"
 RUNS = "SELECT growth_run, state, applied_batch_seq FROM graph.growth_runs ORDER BY growth_run"
 CONCEPTS = "SELECT concept_id FROM graph.concepts WHERE growth_run = %s ORDER BY 1"
 MEMBERS = """
@@ -35,10 +35,6 @@ WHERE lo.growth_run = %s ORDER BY 1, 2
 LOG = "SELECT batch_seq, threshold, statistics->'counts' FROM graph.growth_log WHERE growth_run = %s ORDER BY 1"
 EPOCH = "SELECT epoch, cause, through_batch_seq, growth_run, counts FROM graph_api.epochs_v1 ORDER BY epoch"
 FILED = "SELECT node_ref, change FROM graph_api.epoch_changes_v1 WHERE epoch = %s"
-REQUEUE = """
-UPDATE pipeline.jobs SET status = 'queued', available_at = now(), result = NULL
-WHERE campaign_id IS NOT NULL AND job_type = 'graph.grow_latent'
-"""
 
 
 def published(url: str, *documents: tuple[str, np.ndarray], version: int = 1) -> list[int]:
@@ -50,17 +46,6 @@ def published(url: str, *documents: tuple[str, np.ndarray], version: int = 1) ->
     assert run(url, epochs.JOB)
     schedule(url)
     return chunks
-
-
-def regrow(url: str, profile: str) -> str:
-    """A `regrow` campaign to `profile`, started by an operator; its id."""
-    with TestClient(api.create(role_url(url, "coordinator"))) as client:
-        started = client.post(
-            "/v1/corpora/c/campaigns", json={"kind": "regrow", "to_profile": profile}, headers=OPERATOR
-        )
-    assert started.status_code == 202, started.text
-    campaign: str = started.json()["campaign_id"]
-    return campaign
 
 
 def layer(url: str, run_id: int) -> list[Any]:
@@ -92,7 +77,7 @@ def test_a_regrow_under_the_same_profile_replays_into_a_run_equal_to_the_active_
         published(url, (f"d{seq}", x))
     [old] = runs(url, ("active", 3))
     before, shown, events = layer(url, old), rows(url, CONCEPTS, old), len(logged_events(url))
-    campaign = regrow(url, growth)  # an unchanged profile (criterion 5 of 04 §10)
+    campaign = started(url, "regrow", growth)  # an unchanged profile (criterion 5 of 04 §10)
     assert run(url) and run(url)  # two replays
     _, new = runs(url, ("active", 3), ("building", 2))
     assert rows(url, "SELECT concept_id FROM graph_api.concepts_v1 ORDER BY 1") == shown  # readers keep the old run
@@ -116,7 +101,7 @@ def test_a_regrow_under_the_same_profile_replays_into_a_run_equal_to_the_active_
     assert runs(url, ("retired", 3), ("active", 4)) == [old, new]
     after, log = layer(url, new), len(logged_events(url))
     with connect(url) as admin:  # every replay delivered again completes as it did, the switch with its event
-        admin.execute(REQUEUE)
+        admin.execute(REQUEUE + " AND campaign_id IS NOT NULL", (latent.JOB,))
     while run(url):
         pass
     assert (layer(url, new), len(logged_events(url))) == (after, log)
@@ -135,7 +120,7 @@ def test_a_regrow_to_another_profile_grows_only_the_chunks_still_current_as_a_fr
         register = "SELECT pipeline.register_profile('growth', 'faster', %s)"
         config = PARITY["config"] | {"centroid_alpha": faster.centroid_alpha}
         [(other,)] = conn.execute(register, (Jsonb(config),)).fetchall()
-    regrow(url, other)
+    started(url, "regrow", other)
     while run(url):
         pass
     schedule(url)
@@ -165,7 +150,7 @@ def test_a_crash_at_the_switch_leaves_the_old_run_active_and_the_retry_switches(
         published(url, (f"d{seq}", x))
     [old] = runs(url, ("active", 2))
     before, events = layer(url, old), len(logged_events(url))
-    regrow(url, growth)
+    started(url, "regrow", growth)
     assert run(url)
     once(monkeypatch, store, "save")
     with pytest.raises(Crash):
@@ -188,7 +173,7 @@ def test_a_cancelled_regrow_leaves_the_corpus_as_it_was_and_the_next_regrow_remo
         published(url, (f"d{seq}", x))
     [old] = runs(url, ("active", 2))
     before = layer(url, old)
-    first = regrow(url, growth)
+    first = started(url, "regrow", growth)
     assert run(url)  # its first replay builds a run
     _, left = runs(url, ("active", 2), ("building", 1))
     gone = rows(url, CONCEPTS, left)
@@ -201,7 +186,7 @@ def test_a_cancelled_regrow_leaves_the_corpus_as_it_was_and_the_next_regrow_remo
     epoch, cause, through, run_id, _ = rows(url, EPOCH)[-1]
     assert (cause, through, run_id) == ("batch", 3, old) and rows(url, FILED, epoch)
     assert not {ref for ref, _ in rows(url, FILED, epoch)} & {f"concept:{c}" for (c,) in gone}
-    regrow(url, growth)
+    started(url, "regrow", growth)
     assert run(url)  # its first replay removes the left run and every row of it
     assert runs(url, ("active", 3), ("building", 1))[1] != left and rows(url, CONCEPTS, left) == []
     assert rows(url, MEMBERS, left) == rows(url, RELATED, left) == rows(url, LOG, left) == []
@@ -216,13 +201,13 @@ def test_a_job_of_a_campaign_cancelled_while_it_runs_neither_removes_nor_makes_a
 ) -> None:
     for seq, x in enumerate(ROWS[:2], start=1):
         published(url, (f"d{seq}", x))
-    first, later, config = regrow(url, growth), [], latent._config
+    first, later, config = started(url, "regrow", growth), [], latent._config
 
     def meanwhile(conn: Any, profile: str) -> engine.EngineConfig:
         if not later:  # while the first campaign's first job runs, it is cancelled and the next campaign starts
             with TestClient(api.create(role_url(url, "coordinator"))) as client:
                 assert client.post(f"/v1/corpora/c/campaigns/{first}:cancel", headers=OPERATOR).status_code == 200
-            later.append(regrow(url, growth))
+            later.append(started(url, "regrow", growth))
             assert run(url)  # the next campaign's first job builds its run
         return config(conn, profile)
 

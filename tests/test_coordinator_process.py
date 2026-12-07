@@ -12,10 +12,9 @@ import httpx
 import pytest
 from ig_common import settings
 from ig_coordinator.__main__ import Settings
+from ingestiontest import OPERATOR
 from pgtest import needs_database, role_url
 from pipelinetest import PROFILE, bind, seal, until
-
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
 
 
 def test_the_process_refuses_to_start_without_its_database() -> None:

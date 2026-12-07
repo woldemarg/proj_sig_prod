@@ -3,6 +3,7 @@
 event; a replay job emits nothing, also when it runs again; a switch job emits its switch event; a publication emits
 its epoch, of any cause. The scheduler and the operations API act as `coordinator`."""
 
+import contextlib
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -12,16 +13,17 @@ from typing import Any
 import pytest
 from contracts import validate
 from fastapi.testclient import TestClient
+from graphtest import schedule
 from ig_common.worker import Handler, JobFailed, Task, Worker
 from ig_coordinator import api, scheduler
 from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, EXTRACTED, GROWN, JOB_TYPES, RESOLVED, Event, evaluate
+from ingestiontest import OPERATOR
 from pgtest import connect, held, needs_database, role_url, rows
 from pipelinetest import Crash, bind, envelope, job, logged_events, publish, sealed_event
 from psycopg import errors
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
 ADMIN = {"X-User-Id": "admin-1", "X-User-Roles": "admin"}
 HOLD = (scheduler.HOLD, ("c",))  # a scheduler pass, or a creation, in progress
 KINDS = {"regrow": "growth", "restructure": "structural", "reresolve": "resolution"}  # the kind each rebinds
@@ -81,45 +83,23 @@ def stubs(fail: Callable[[dict[str, Any]], bool] = lambda job: False) -> dict[st
     return dict.fromkeys(types, handler)
 
 
-def schedule(url: str) -> None:
-    with connect(url, "coordinator") as conn:
-        scheduler.schedule(conn, "c")
-
-
-class Workers:
-    """An entity and a graph worker that run one stub job at a time, as their own roles."""
-
-    def __init__(self, url: str, handlers: dict[str, Handler]) -> None:
-        roles = {"entity": "entity.", "graph": "graph."}
-        self.workers = [
-            Worker(
-                role_url(url, role),
-                role,
-                {t: h for t, h in handlers.items() if t.startswith(prefix)},
-                validate=validate,
-            )
-            for role, prefix in roles.items()
-        ]
-
-    def __enter__(self) -> "Workers":
-        for worker in self.workers:
-            worker.__enter__()
-        return self
-
-    def __exit__(self, *exc: object) -> None:
-        for worker in self.workers:
-            worker.__exit__(None, None, None)
-
-    def one(self) -> bool:
-        return any(worker.run_once() for worker in self.workers)
+@contextlib.contextmanager
+def workers(url: str, handlers: dict[str, Handler]) -> Iterator[Callable[[], bool]]:
+    """An entity and a graph worker, as their own roles; a call of what it yields runs one stub job, if any."""
+    with contextlib.ExitStack() as stack:
+        held = []
+        for role in ("entity", "graph"):
+            mine = {t: h for t, h in handlers.items() if t.startswith(f"{role}.")}
+            held.append(stack.enter_context(Worker(role_url(url, role), role, mine, validate=validate)))
+        yield lambda: any(worker.run_once() for worker in held)
 
 
 def settle(url: str, handlers: dict[str, Handler]) -> None:
     """A scheduler pass and one job, until nothing is claimable after a pass."""
-    with Workers(url, handlers) as workers:
+    with workers(url, handlers) as one:
         while True:
             schedule(url)
-            if not workers.one():
+            if not one():
                 return
 
 
@@ -171,7 +151,7 @@ def test_a_campaign_holds_its_corpus_rebinds_at_its_switch_and_ends_with_one_epo
     first, made_now = len(rows(url, JOBS)), len(campaign_jobs(url, campaign, ""))  # its jobs are the last made
     publish(url, sealed_event(3))  # sealed before the switch
     held = False
-    with Workers(url, stubs()) as workers:
+    with workers(url, stubs()) as one:
         for _ in range(30):  # a pass, as after a scheduler restart, then a job
             before = len(rows(url, JOBS))
             schedule(url)
@@ -180,7 +160,7 @@ def test_a_campaign_holds_its_corpus_rebinds_at_its_switch_and_ends_with_one_epo
             if not held and any(t == "graph.publish_epoch" and c == campaign for t, _, c, *_ in rows(url, JOBS)):
                 publish(url, sealed_event(4))  # sealed between the switch event and the epoch's
                 held = True
-            workers.one()
+            one()
     assert held and rows(url, STATUS, campaign) == [("completed",)]
     during = rows(url, JOBS)[first - made_now : before]  # up to the pass that closed it
     assert {c for _, _, c, *_ in during} == {campaign}  # no normal job beside the campaign
@@ -211,7 +191,7 @@ def made(kind: str, campaign: str) -> list[tuple[Any, ...]]:
         key = f"graph.grow_latent|c|{campaign}"
         return [("graph.grow_latent", key, seq, {"batch_seq": seq, "switch": seq == 2}) for seq in (1, 2)]
     if kind == "reresolve":  # one job of scope corpus on a key of its own
-        return [("entity.resolve", f"entity.resolve|c|{campaign}", 0, {"cause": "reresolve"})]
+        return [("entity.resolve", f"entity.resolve|c|{campaign}", 2, {"cause": "reresolve"})]  # the last batch
     sweep = {"batch_seq": None, "through_change_seq": 20, "cause": "threshold_sweep"}  # the stub's offset of batch 2
     return [("graph.build_structural", "graph.build_structural|c", 20, sweep)]  # the stage's key, at its highest
 
@@ -251,8 +231,8 @@ def test_after_its_switch_job_commits_a_campaign_is_not_cancelled_and_its_dead_j
     corpus_with_batches(url, 2, growth={})
     to = registered(url, "growth")
     campaign = start(client, "regrow", to).json()["campaign_id"]
-    with Workers(url, stubs()) as workers:
-        assert workers.one() and workers.one()  # both replays, the switch last, and no scheduler pass yet
+    with workers(url, stubs()) as one:
+        assert one() and one()  # both replays, the switch last, and no scheduler pass yet
     assert error(cancel(client, campaign)) == (409, "conflict")
     settle(url, stubs(lambda job: job.get("campaign_id") is not None and job["job_type"] == "graph.publish_epoch"))
     [(epoch_job,)] = rows(url, "SELECT job_id FROM pipeline.jobs WHERE campaign_id = %s AND status = 'dead'", campaign)
@@ -310,17 +290,17 @@ def test_a_cancel_sent_while_the_switch_job_completes_waits_for_its_commit_and_i
     assert [s for s, _ in campaign_jobs(url, campaign, "")] == ["succeeded"]
 
 
-def test_a_creation_whose_pass_closes_the_open_campaign_schedules_what_it_held_and_is_refused(
+def test_a_creation_whose_pass_closes_the_open_campaign_is_refused_for_what_it_held_and_rolls_the_pass_back(
     url: str, client: TestClient
 ) -> None:
     corpus_with_batches(url, 1, growth={})
     to = registered(url, "growth")
     campaign = start(client, "regrow", to).json()["campaign_id"]
     publish(url, sealed_event(2))  # held
-    with Workers(url, stubs()) as workers:
-        assert workers.one()  # the switch
+    with workers(url, stubs()) as one:
+        assert one()  # the switch
         schedule(url)
-        assert workers.one()  # the epoch: its event is unread
+        assert one()  # the epoch: its event is unread
     assert error(start(client, "regrow", to)) == (409, "conflict")  # batch 2's growth is unfinished work
     assert rows(url, STATUS, campaign) == [("running",)]  # the refused creation rolled its pass back
     schedule(url)  # the scheduler's pass does the same: it closes the campaign, then schedules batch 2
@@ -387,10 +367,10 @@ def test_a_scheduler_stopped_in_the_pass_that_reads_the_campaign_s_epoch_complet
 ) -> None:
     corpus_with_batches(url, 1, growth={})
     campaign = start(client, "regrow", registered(url, "growth")).json()["campaign_id"]
-    with Workers(url, stubs()) as workers:
-        assert workers.one()  # the switch
+    with workers(url, stubs()) as one:
+        assert one()  # the switch
         schedule(url)
-        assert workers.one()  # the epoch
+        assert one()  # the epoch
     crashed: list[str] = []
 
     def stopped(event: Event, store: Any) -> list[Any]:

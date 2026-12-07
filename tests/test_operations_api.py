@@ -14,13 +14,13 @@ from contracts import validator
 from fastapi.testclient import TestClient
 from ig_coordinator import api
 from ig_coordinator.rules import EPOCH, RUN
+from ingestiontest import OPERATOR
 from pgtest import connect, held, needs_database, role_url
 from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish, sealed_event
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 ADMIN = {"X-User-Id": "admin-1", "X-User-Roles": "admin"}
-OPERATOR = {"X-User-Id": "operator-1", "X-User-Roles": "operator"}
 
 
 @pytest.fixture
