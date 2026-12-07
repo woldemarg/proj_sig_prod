@@ -8,7 +8,8 @@ lexical settings does WP4.4 build?
 ## Verdict
 
 **No configuration of the built-in rank passes the owner's rule.** The owner chose, on 2026-12-07, a BM25 score
-computed in SQL (O-3; PL-42 of the [traceability matrix](../ssd/traceability-matrix.md)); WP4.4 builds it.
+computed in SQL (O-3; PL-42 of the [traceability matrix](../ssd/traceability-matrix.md)). WP4.4 built it, and on
+PostgreSQL's lexemes it passes the owner's rule at every list size ([below](#bm25-in-sql-on-the-simple-lexemes-wp44)).
 
 | | |
 |---|---|
@@ -225,3 +226,48 @@ No built-in configuration passes, so the choice (O-3) went to the owner, with th
 and the OR query. With BM25 this run supports *n* 100 with *h* and *b* zero for `bridge` (decision 14 above). Its
 tokens are the `simple` configuration's lexemes, not the evaluation kit's `\w+` tokens, so WP4.4 measures what they
 cost on the development questions, as this spike did.
+
+## BM25 in SQL on the `simple` lexemes (WP4.4)
+
+WP4.4 built the owner's choice as `ingestion_api.lexical_search_v1` (migration 0025): BM25 with the evaluation kit's
+constants over the `simple` configuration's lexemes, held in a generated column with a GIN index, and each chunk's
+word occurrences in another. It keeps no table: the OR query matches every current chunk that holds a word of the
+question, so the document frequencies are counted on those chunks, and N and the mean length on the corpus's current
+chunks, on each call (PL-43). It was measured here, with the rules above, on the gate corpus that WP4.2 builds
+through the stack.
+
+**How it ran.** `tools/retrieval/spike.py sql`, in the workspace's interpreter, against a Compose project of its own
+with migration 0025 applied:
+
+- The gate corpus holds 31,869 current chunks. `sql` checks that they are one per passage and that each holds the
+  passage's two-line text, by its hash.
+- It records every match of every development question.
+- `compare` then runs the grid of this report, with the scorer `sql` in place of the three normalisations.
+- The time is that of `lexical_search_v1` alone, for 100 questions (every 16th), one at a time on a quiet server.
+
+| | |
+|---|---|
+| The function | equals the kit's BM25 on PostgreSQL's tokens. On 20 development questions (every 80th), the kit's own BM25 class, given each passage's and question's `simple` lexemes in place of its `\w+` tokens, matches the same chunks, and the scores agree to 7.2e-16 relative. A difference below therefore comes from the tokens alone |
+| The tokens | differ from the kit's in 14,277 of the 31,869 passages, by about 1 % of their count (2,573,045 lexemes against 2,567,020 tokens): a dotted abbreviation stays one lexeme, a hyphenated compound is indexed whole beside its parts, a decimal number stays one, and a minus sign stays with its number |
+| Recall | every configuration of `sql` passes the owner's rule. At the same configuration, `sql` differs from BM25 on the kit's tokens by −0.0002 to +0.0017 of `bridge` recall@5 and by −0.0002 to −0.0009 of `hybrid` (table below). The report's choice rule picks *n* 200 with *h* and *b* zero: `bridge` 0.6088, +0.0047 [+0.0009, +0.0085] against the reference. *n* is fixed on the development questions in WP4.9 |
+| Time | `lexical_search_v1` alone takes 437 ms at the median (537 ms at p95, 743 ms at most) for a list of 100, and the same for 200 and 500 (430 and 432 ms): it scores every match, whatever the list's length. The built-in rank above took 908 ms for 100 and 321 ms for 200. With JIT compilation, PostgreSQL's default, the median was 852 ms: compiling took about as long as the query, so the function turns it off. The two runs' scores are equal bit for bit |
+
+`bridge` and `hybrid` recall@5 on the 1,600 development questions; in brackets, the paired difference of `bridge` to
+the reference (0.6041) and its 95 % interval:
+
+| *n* | *h*, *b* | `sql` `bridge` | `bm25` `bridge` | `sql` `hybrid` | `bm25` `hybrid` |
+|---:|---|---|---|---:|---:|
+| 100 | zero | 0.6043 (+0.0002 [−0.0048, +0.0050]) | 0.6044 (+0.0004) | 0.5855 | 0.5857 |
+| 100 | exact | 0.6057 (+0.0017 [+0.0001, +0.0034]) | 0.6041 (+0.0000) | 0.5958 | 0.5965 |
+| 200 | zero | 0.6088 (+0.0047 [+0.0009, +0.0085]) | 0.6085 (+0.0045) | 0.5899 | 0.5908 |
+| 200 | exact | 0.6057 (+0.0017 [+0.0001, +0.0034]) | 0.6041 (+0.0000) | 0.5958 | 0.5965 |
+| 500 | zero | 0.6081 (+0.0040 [+0.0008, +0.0073]) | 0.6064 (+0.0023) | 0.5932 | 0.5939 |
+| 500 | exact | 0.6057 (+0.0017 [+0.0001, +0.0034]) | 0.6041 (+0.0000) | 0.5958 | 0.5965 |
+
+- *h* and *b* move together in this table. *b* changes nothing at any *n*, for either scorer, as in the grid above.
+- With *h* zero, `hybrid` stays below the reference (from −0.0110 at *n* 100 to −0.0033 at *n* 500). It does so with
+  the kit's tokens too: the cost is the candidate list's, not the tokens'.
+- The function breaks ties by `chunk_id`. The gate corpus is imported in passage-id order, so this is the
+  prototype's tie order. The measurement reads every match, so the function's own cut at *k* is not part of it.
+- The reference reproduces again: 0.603 / 0.585 / 0.554 on the test questions, every recorded row, and the harness
+  point equal on all 1,600 development questions.
