@@ -1,0 +1,35 @@
+{
+  "backends": {
+    "stub": {"type": "openai", "base_url": "http://embedding-stub:8000/v1", "key_variable": "IG_EMBEDDING_STUB_KEY"},
+    "host": {"type": "openai", "base_url": "http://host.docker.internal:8090/v1", "key_variable": "IG_EMBEDDING_HOST_KEY"}
+  },
+  "callers": {"ingestion": "IG_GATEWAY_TOKEN_INGESTION", "navigation": "IG_GATEWAY_TOKEN_NAVIGATION"},
+  "routes": {
+    "embedding_parity": {
+      "capability": "embeddings",
+      "backend": "stub",
+      "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "timeouts": {"connect": 2, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 8,
+      "dimensions": 384,
+      "normalize": true,
+      "query_prefix": "",
+      "passage_prefix": "",
+      "max_batch": 64,
+      "callers": ["ingestion", "navigation"]
+    },
+    "embedding_qwen3": {
+      "capability": "embeddings",
+      "backend": "host",
+      "model": "Qwen/Qwen3-Embedding-0.6B",
+      "timeouts": {"connect": 2, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 8,
+      "dimensions": 1024,
+      "normalize": true,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "passage_prefix": "",
+      "max_batch": 64,
+      "callers": ["ingestion", "navigation"]
+    }
+  }
+}

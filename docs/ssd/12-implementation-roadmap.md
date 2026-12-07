@@ -142,7 +142,8 @@ Stage 7.
 | **Main risks** | the candidate-list approximation of the base ranking loses part of the gain; the built-in full-text rank is not the evaluation kit's BM25. Mitigation: [Proposed] a lexical spike measures both on the development split before any endpoint is built; if the gate fails while expansion parity holds, the remedies come in a fixed order: find in process which part costs recall, raise the candidate count on the development split, then the owner chooses between a BM25 score computed in SQL and a BM25 extension (O-3). The spike found that the built-in rank fails the owner's rule at every configuration, and the owner chose a BM25 score computed in SQL on 2026-12-07 (PL-42). |
 
 **M2 ends here.** From this point the prototype's graph database mirror has no remaining role, and the prototype
-itself is needed only as a regression reference.
+itself is needed only as a regression reference. The gate's run and its result:
+[`docs/reports/m2-prototype-parity.md`](../reports/m2-prototype-parity.md).
 
 ### Stage 5. Scale mechanics
 
@@ -303,7 +304,8 @@ The implementation plan of M1, with its work packages and gates:
 
 **M2: prototype parity (Stages 3 and 4)** follows M1. Its implementation plan, with its work packages, its gates and
 the owner's decisions of 2026-12-06 (the models that may run, the measures of the retrieval gate, IM-40 among them,
-and C-1; section 5): [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md).
+and C-1; section 5): [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md). Its gate, passed:
+[`docs/reports/m2-prototype-parity.md`](../reports/m2-prototype-parity.md).
 
 ---
 

@@ -240,7 +240,9 @@ def choice(grid: list[dict[str, Any]]) -> dict[str, Any] | None:
     return min(passing, key=lambda g: (-g["bridge"], g["b"] != "zero", g["h"] != "zero", g["n"], g["scorer"]))
 
 
-def compare(lexical_npz: Path, out: Path) -> int:
+def prototype() -> SimpleNamespace:
+    """The saved set as the prototype's own modules read it (its interpreter): the passages and questions, their
+    vectors with the passages' in passage-id order, the BM25 index, and the name layer with each question's names."""
     root = data()
     sys.path[:0] = [os.environ["IG_PROTOTYPE_DIR"], str(Path(os.environ["IG_PROTOTYPE_DIR"]) / "eval_multihop")]
     bm25, metrics, scoring, graph, mentions, query, suite = (
@@ -256,26 +258,33 @@ def compare(lexical_npz: Path, out: Path) -> int:
         )
     )
     passages, questions = list(jsonl(root / "passages.jsonl")), list(jsonl(root / "questions.jsonl"))
-    results = root / "results"
-    manifest, selection = (
-        json.loads((results / f).read_text(encoding="utf-8")) for f in ("manifest.json", "selection.json")
-    )
-    labels = {"dense": "dense", "hybrid": selection["bm25_fusion"], "bridge": selection["bridge_anchors"]}
-    assert labels["hybrid"] == f"grid:bm25_fusion:lam={HYBRID}"
-    assert labels["bridge"] == f"grid:bridge_anchors:k={SEEDS},lam={LAM},lex={BASE}"
+    manifest = json.loads((root / "results" / "manifest.json").read_text(encoding="utf-8"))
     ids = [p["passage_id"] for p in passages]
-    id_order = np.argsort(np.argsort(ids))
     vectors = np.load(root / "embeddings" / f"{manifest['embedding_keys']['passages']}.npy")
     x = np.empty_like(vectors)
     x[np.argsort(ids)] = vectors  # embedded in passage-id order
-    q = np.load(root / "embeddings" / f"{manifest['embedding_keys']['queries']}.npy")
     _, *rows = jsonl(root / "mentions.jsonl")  # a header, then a row per passage
     forms = mentions.anchor_forms({row["id"]: row["mentions"] for row in rows}, ids)
     texts = [text(p) for p in passages]
-    lexicon = bm25.BM25(texts, K1, B)
     projected = mentions.projected_forms(texts, forms)
     names = graph.EntityGraph.build(projected, len(texts), BRIDGE_DEGREE, 0)  # `EntityGraph.names`, its projection kept
-    asked = names.asked([question["question"] for question in questions])
+    q = np.load(root / "embeddings" / f"{manifest['embedding_keys']['queries']}.npy")
+    return SimpleNamespace(
+        root=root, metrics=metrics, scoring=scoring, query=query, suite=suite, questions=questions, ids=ids,
+        id_order=np.argsort(np.argsort(ids)), x=x, q=q, lexicon=bm25.BM25(texts, K1, B), projected=projected,
+        names=names, asked=names.asked([question["question"] for question in questions]),
+    )  # fmt: skip
+
+
+def compare(lexical_npz: Path, out: Path) -> int:
+    p = prototype()
+    metrics, scoring, query, suite, questions, ids = p.metrics, p.scoring, p.query, p.suite, p.questions, p.ids
+    id_order, x, q, lexicon, projected, names, asked = p.id_order, p.x, p.q, p.lexicon, p.projected, p.names, p.asked
+    results = p.root / "results"
+    selection = json.loads((results / "selection.json").read_text(encoding="utf-8"))
+    labels = {"dense": "dense", "hybrid": selection["bm25_fusion"], "bridge": selection["bridge_anchors"]}
+    assert labels["hybrid"] == f"grid:bm25_fusion:lam={HYBRID}"
+    assert labels["bridge"] == f"grid:bridge_anchors:k={SEEDS},lam={LAM},lex={BASE}"
     position = {pid: i for i, pid in enumerate(ids)}
     gold = np.zeros((len(questions), len(ids)), dtype=bool)
     for i, question in enumerate(questions):

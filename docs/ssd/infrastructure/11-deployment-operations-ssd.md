@@ -127,10 +127,13 @@ deployables run as threads of one process, selected by an entry-point flag; no p
 Telemetry on a single node: JSON logs to standard output and `/metrics` on every process; the collector and its back
 ends (section 7) are added where the environment has them.
 
-[Proposed] In the Compose project of Stages 0–4 the gateway's stub is the only model server. The live-question run of
-the Stage 4 retrieval gate ([07 §10](../services/07-navigation-ssd.md#10-testing-and-acceptance-criteria)) adds a
-Compose override file that gives the gateway the host's address (`host.docker.internal:host-gateway`, which Linux
-needs) and a route to an embeddings server running on the host; the base file is unchanged (PL-36).
+[Proposed] In the Compose project of Stages 0–4 the gateway's stub is the only model server. The Stage 4 retrieval
+gate ([07 §10](../services/07-navigation-ssd.md#10-testing-and-acceptance-criteria)) adds a Compose override file
+(`deploy/compose/gate.yaml`) that gives the gateway the gate corpus's route. For the verdict run the stub answers it
+with the recorded question vectors: `IG_STUB_REPLAY` names a file of one model's vectors by the text the gateway
+sends, and a text the file lacks, such as the gateway's start-up probe, gets a seeded vector of their dimension. For
+the live-question run an embeddings server on the host answers it, reached at the host's address
+(`host.docker.internal:host-gateway`, which Linux needs). The base file is unchanged (PL-36, PL-48).
 
 The single-node reference is a Compose project; the cluster form is a chart per deployable. ADS, the
 reference project, ships both forms for its services, with the gateway hardened in each (read-only root file system,
