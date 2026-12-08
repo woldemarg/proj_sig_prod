@@ -710,7 +710,8 @@ the middleware a streamed body (8.2, 8.5); the provider's wire format, the image
 
 ## Open for the owner (not blocking)
 
-- **The detection library's licence**, if 6.1 finds that only a copyleft library has all four properties.
+- **The detection library's licence**, if 6.1 finds that only a copyleft library has all four properties. Decided
+  2026-12-08: `leidenalg` is accepted (PL-72).
 - **The demo profile's values.** Decision 9 starts from weights 1 and 0.5 and resolutions 1 and 0.25 in place of
   05 §3.1's 1 and 0, 1 and 1. The Stage 6 gate shows a grid around them, and the default the map is built on is the
   owner's pick from it. The profile also sets the two lineage thresholds 05 §3.1 leaves unset (`containment` 0.5,

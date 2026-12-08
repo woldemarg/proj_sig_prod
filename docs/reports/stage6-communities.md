@@ -200,6 +200,7 @@ Kept, with reasons:
 
 - **The default analytics profile.** Confirm the starting values or pick another row of [the grid](#the-grid-for-the-default).
   The pick is registered as the default before Stage 9 builds a map on it.
-- **The detection library's licence.** Only `leidenalg` (GPL-3.0-or-later) has all four properties
-  ([stage6-library-check](stage6-library-check.md)). PR #136 must not merge before that decision.
+- **The detection library's licence: decided.** Only `leidenalg` (GPL-3.0-or-later) has all four properties
+  ([stage6-library-check](stage6-library-check.md)). The owner accepted its licence on 2026-12-08 (PL-72), so PR #136
+  may merge.
 - **Merge order.** PRs #131 to #137 come before this one, in that order.
