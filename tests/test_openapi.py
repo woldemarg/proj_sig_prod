@@ -28,10 +28,7 @@ LATER = {
     ],
     "ingestion": [],
     "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
-    "navigation": [
-        ("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary"),
-        ("Stage 9", "get /v1/corpora/{corpus_id}/map"),
-    ],
+    "navigation": [("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary")],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),

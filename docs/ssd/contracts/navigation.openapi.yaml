@@ -11,9 +11,9 @@ info:
     returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus alias, resolved at request entry;
     responses name the `corpus_id`. A read that depends on derived data carries `basis`; its `epoch` is null for a
     corpus that has no epoch, such as one without a `growth` profile, and such a response carries no `ETag` (PL-33).
-    Communities, a node's parent and position, `PART_OF` and `BRIDGES` are those of the served run, which a layout
-    build switches (07 §7.1); without a served run, or with one that analytics has pruned, a community is `not_found`
-    and those relations reach nothing (PL-59, PL-80). Operations marked `x-implemented-in` arrive with that stage.
+    The map, communities, a node's parent and position, `PART_OF` and `BRIDGES` are those of the served run, which a
+    layout build switches (07 §7.1); without a served run, or with one that analytics has pruned, the map is empty, a
+    community is `not_found` and those relations reach nothing (PL-59, PL-80, PL-81). Operations marked `x-implemented-in` arrive with that stage.
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -89,10 +89,13 @@ paths:
     get:
       tags: [map]
       operationId: getMap
-      x-implemented-in: Stage 9
       description: >
-        (`reader`) One level of the served run's map: its nodes with their positions and its edges; with `parent`, the
-        children of that node; with `bbox`, those inside the viewport.
+        (`reader`) One level of the served layout: its circles and the `BRIDGES` between them; with `parent`, the
+        children of that community, whose level follows from it (a `level` that contradicts it, and a parent that is
+        not a community, are `invalid_request`; one not on the map is `not_found`); with `bbox`, the circles that meet
+        the viewport. The nodes come largest first, at most `limit`, and the edges heaviest first, at most
+        `IG_NAVIGATION_MAX_EDGES`; `truncated` says either was cut. A concept the active growth run no longer holds is
+        not on the map. Without a served run the map is empty (PL-81).
       security:
         - userId: []
           userRoles: []
@@ -103,11 +106,14 @@ paths:
           schema: { type: integer, minimum: 0 }
         - name: parent
           in: query
+          description: A community; the map is its children.
           schema:
             $ref: '#/components/schemas/NodeRef'
         - name: bbox
           in: query
-          description: The viewport as `x0,y0,x1,y1`.
+          description: >
+            The viewport as `x0,y0,x1,y1`, four finite numbers with `x0 <= x1` and `y0 <= y1`, in the frame of the unit
+            circle.
           schema: { type: string }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/IfNoneMatch'
