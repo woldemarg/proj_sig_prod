@@ -3,7 +3,7 @@ name = "ig-description"
 version = "0.1.0"
 description = "The description service: passports of concepts and communities, their reconciliation, and summaries"
 requires-python = "==3.12.*"
-dependencies = ["ig-common", "uvicorn>=0.55.0"]
+dependencies = ["ig-common", "numpy==2.4.6", "uvicorn>=0.55.0"]
 
 [tool.uv.sources]
 ig-common = { workspace = true }

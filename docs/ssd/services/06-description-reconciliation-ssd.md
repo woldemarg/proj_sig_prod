@@ -124,7 +124,9 @@ mention it, and its rank is that frequency times the entity's `specificity` (`gr
 representative chunks are chosen among the `medoids.candidates` member chunks nearest the node's centroid by cosine,
 by maximal marginal relevance: the next chunk is the candidate with the highest
 `(1 − diversity) · cos(chunk, centroid) − diversity · max cos(chunk, chosen)`, where `diversity` is
-`medoids.diversity`, until `medoids.count` are chosen; ties go to the lower `chunk_id`.
+`medoids.diversity`, until `medoids.count` are chosen; ties go to the lower `chunk_id`. [Proposed, PL-74] Before the
+first choice the maximum over the chosen is 0, so for a diversity below 1 the first chunk is the nearest; a node with
+fewer candidates than `medoids.count` shows them all.
 
 ### 3.1 Passport profile
 
@@ -157,7 +159,9 @@ function's normal form. Terms are the unigrams and bigrams of the shared word fu
 the list, since `word_grams` gives a set. There is no tokeniser parameter. A unigram that is a stop word of the chunk's
 language, and a bigram that holds one, is not counted. No chunk has a language yet (ingestion writes none), so a chunk
 without one takes the lists `terms.no_language` names. A language without a list is not filtered: tokenisation and stop
-words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)).
+words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)). [Proposed, PL-74] A node
+stores its `terms.kept_per_node` highest counts, ties going to the term first in code-point order (`COLLATE "C"`),
+and `f(x)` and `A` are sums of stored counts.
 
 [Proposed, PL-73] The service registers a default profile of each kind (its `profiles.json`). Their values are
 starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`) and Ukrainian (`uk`),
@@ -239,7 +243,10 @@ Notes:
   [Proposed, PL-57] The sketch is the `sketch.size` smallest hashes of the member ids, ascending, by a 64-bit hash
   that does not change between processes or versions. The estimate for two sketches is the share of the `sketch.size`
   smallest hashes of their union that are in both. A node with fewer members than `sketch.size` keeps every hash, and
-  two such sketches give the exact value.
+  two such sketches give the exact value. [Proposed, PL-74] A member's hash is the unkeyed BLAKE2b digest of digest
+  size 8 (not a cut of a longer digest) of its id's decimal form, read as a signed big-endian integer, so that it
+  fits `bigint` and sorts as PostgreSQL sorts it. Both sketches are cut at the same `sketch.size`. Two empty member
+  sets estimate as equal (a shift of 0).
 - [Proposed, PL-57] The JSON shapes of a passport's parts, each an array in rank order:
   `top_terms` is `[{"term": string, "weight": number}]`, at most `terms.count`, by weight descending, then by term;
   `top_entities` is `[{"entity_id": id, "form": string, "chunks": int, "score": number}]`, at most `entities.count`,
