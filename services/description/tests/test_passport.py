@@ -5,6 +5,7 @@ import random
 
 import numpy as np
 import pytest
+from ig_common.forms import word_grams
 from ig_description.passport import (
     kept,
     medoids,
@@ -39,6 +40,8 @@ def test_terms_are_the_grams_of_the_word_list_line_by_line_without_those_that_ho
         "rate i": 1,
     }  # across the line break "flow flow" would count twice
     assert term_counts(text, frozenset(), (2, 2))["the flow"] == 1
+    for sample in (text, "Alpha beta\ngamma delta"):  # the grams entity and navigation take, never across a line
+        assert set(term_counts(sample, frozenset())) == word_grams(sample, 2)
 
 
 def test_a_node_stores_its_highest_counts_ties_by_term() -> None:
@@ -101,6 +104,13 @@ def test_a_repeated_chunk_is_passed_over_for_a_different_one_and_ties_go_to_the_
     diverse = medoids([4, 2, 9], vectors, np.array([1.0, 0.1]), 3, 2, 0.5)
     assert [c["chunk_id"] for c in plain] == [2, 4]  # nearest first; the twin ties by id
     assert [c["chunk_id"] for c in diverse] == [2, 9]
+
+
+def test_copies_of_the_nearest_chunk_never_fill_the_candidate_window() -> None:
+    """A community passes its members' representative chunks, so one chunk can come many times (06 §7.3)."""
+    vectors = np.array([[1.0, 0.0]] * 20 + [[0.9, 0.1], [0.8, 0.2], [0.7, 0.3]])
+    chosen = medoids([7] * 20 + [3, 5, 9], vectors, np.array([1.0, 0.0]), 3, 3, 0.0)
+    assert [c["chunk_id"] for c in chosen] == [7, 3, 5]
 
 
 def test_a_chunk_listed_twice_counts_once_a_zero_vector_has_cosine_0_and_no_chunks_give_none() -> None:
