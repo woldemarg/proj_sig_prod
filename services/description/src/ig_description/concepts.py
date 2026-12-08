@@ -1,0 +1,233 @@
+"""`description.refresh_concepts` (06 §7.2, §7.6; PL-57, PL-58): the passports of the concepts that the epochs above
+the corpus's applied one changed, under the job's passport profile.
+
+The job reads the corpus's newest epoch E, whatever epoch its scope names, and stamps E as the basis of the passports it
+writes, of `applied` and of its event. It leaves out what is newer than E's batch B: a concept created after B, a
+membership assigned after B; a chunk counts as current when it was not retired at or before B. The nodes it refreshes
+are the concepts the epochs' changes name (an `entity:` reference is ignored) and the set-based repair's: an active
+concept without a passport and a passport of a concept that is not active, every concept of the old run after a `regrow`
+included. Each node is refreshed in a transaction of its own, under a lock of the corpus's term counts, so that an
+attempt whose lease ran out and the attempt after it never apply one node's difference twice; under it, a node whose
+passport is already on the basis or a newer one is left as it is, since a later attempt wrote it. An active concept gets
+its term counts, entities, representative chunks and sketch, and `term_totals` and `level_stats` move by the difference
+of its old and new counts; its `fresh` summary turns `stale` when its members shifted beyond the summary profile's
+`stale_shift`, and a summary closed while it was dormant turns `stale`. A concept that is not active loses its passport
+and term counts, and its summary is closed. The job completes with `applied` at E and
+`description.passports.updated.v1`."""
+
+from collections import Counter
+from collections.abc import Mapping
+from typing import Any
+
+import numpy as np
+import psycopg
+from ig_common.worker import JobFailed, Task
+from psycopg.types.json import Jsonb
+
+from ig_description import passport
+
+JOB, UPDATED = "description.refresh_concepts", "description.passports.updated.v1"
+PROFILE = "SELECT kind, config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
+EPOCH = "SELECT epoch, through_batch_seq FROM graph_api.epochs_v1 WHERE corpus_id = %s ORDER BY epoch DESC LIMIT 1"
+APPLIED = "SELECT epoch FROM description.applied WHERE corpus_id = %s AND stream = 'concepts'"
+ACTIVE = """
+SELECT concept_id FROM graph_api.concepts_v1
+WHERE corpus_id = %(corpus)s AND status = 'active' AND created_batch_seq <= %(through)s
+"""
+NODES = f"""
+SELECT substr(c.node_ref, 9)::bigint FROM graph_api.epoch_changes_v1 c
+WHERE c.corpus_id = %(corpus)s AND c.epoch > %(applied)s AND c.epoch <= %(epoch)s AND c.node_ref LIKE 'concept:%%'
+  AND NOT EXISTS (
+    SELECT FROM description.passports p
+    WHERE (p.corpus_id, p.node_ref) = (c.corpus_id, c.node_ref) AND (p.basis->>'epoch')::bigint >= %(epoch)s
+  )  -- a repeat skips a passport already on the basis (06 §7.6)
+UNION
+SELECT concept_id FROM ({ACTIVE}) a
+WHERE NOT EXISTS (
+    SELECT FROM description.passports p WHERE (p.corpus_id, p.node_ref) = (%(corpus)s, 'concept:' || a.concept_id)
+)
+UNION
+SELECT substr(node_ref, 9)::bigint FROM description.passports
+WHERE corpus_id = %(corpus)s AND node_ref LIKE 'concept:%%'
+  AND node_ref NOT IN (SELECT 'concept:' || concept_id FROM ({ACTIVE}) a)
+ORDER BY 1
+"""  # the changed concepts, then the repair's: active without a passport, a passport without an active concept
+CENTROID = (
+    f"SELECT centroid::real[] FROM graph_api.concepts_v1 WHERE concept_id = %(concept)s AND concept_id IN ({ACTIVE})"
+)
+MEMBERS = """
+SELECT c.chunk_id, c.text, c.lang, v.vector::real[] FROM graph_api.chunk_concepts_v1 m
+JOIN ingestion_api.chunks_v1 c ON (c.corpus_id, c.chunk_id) = (m.corpus_id, m.chunk_id)
+JOIN pipeline_api.corpus_profiles_v1 b ON (b.corpus_id, b.kind) = (m.corpus_id, 'embedding')
+JOIN ingestion_api.chunk_vectors_v1 v
+  ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (c.corpus_id, c.chunk_id, b.profile_id)
+WHERE m.corpus_id = %(corpus)s AND m.concept_id = %(concept)s AND m.assigned_batch_seq <= %(through)s
+  AND (c.retired_batch_seq IS NULL OR c.retired_batch_seq > %(through)s)
+ORDER BY c.chunk_id
+"""
+ENTITIES = """
+SELECT x.entity_id, e.canonical_form, count(*), coalesce(n.specificity, 0) FROM graph_api.chunk_entities_v1 x
+JOIN graph_api.entity_nodes_v1 n ON n.entity_id = x.entity_id AND n.anchor_status = 'bridging'
+JOIN entity_api.entities_v1 e ON e.entity_id = x.entity_id
+WHERE x.corpus_id = %s AND x.link_type = 'mention' AND x.chunk_id = ANY(%s::bigint[])
+GROUP BY 1, 2, 4
+"""  # the bridging anchors the node's chunks mention, in how many of them (06 §3, DE-3)
+PASSPORT = """
+INSERT INTO description.passports (corpus_id, node_ref, top_terms, top_entities, medoid_chunks, member_count,
+                                   members_sketch, basis, passport_profile)
+VALUES (%s, %s, %s, %s, %s, %s, %s::bigint[], %s, %s)
+ON CONFLICT (corpus_id, node_ref) DO UPDATE
+SET top_terms = excluded.top_terms, top_entities = excluded.top_entities, medoid_chunks = excluded.medoid_chunks,
+    member_count = excluded.member_count, members_sketch = excluded.members_sketch, basis = excluded.basis,
+    passport_profile = excluded.passport_profile
+"""
+SUMMARY = """
+SELECT s.state, s.members_sketch, (p.config->>'stale_shift')::float8 FROM description.summaries s
+LEFT JOIN pipeline_api.profiles_v1 p ON p.profile_id = s.summary_profile
+WHERE (s.corpus_id, s.node_ref) = (%s, %s) FOR UPDATE OF s
+"""
+NODE = "WHERE corpus_id = %(corpus)s AND node_ref = %(node)s"
+LOCK = "SELECT pg_advisory_xact_lock(hashtext('description.terms'), hashtext(%(corpus)s))"
+TOTALS = (
+    "FROM description.term_totals WHERE corpus_id = %(corpus)s AND level = %(level)s AND term = ANY(%(terms)s::text[])"
+)
+STATS = "SELECT nodes, terms_total FROM description.level_stats WHERE corpus_id = %(corpus)s AND level = %(level)s"
+MOVE = """
+INSERT INTO description.term_totals (corpus_id, level, term, f)
+SELECT %(corpus)s, %(level)s, t, f FROM unnest(%(terms)s::text[], %(fs)s::bigint[]) AS x (t, f)
+ON CONFLICT (corpus_id, level, term) DO UPDATE SET f = excluded.f
+"""
+NODE_TERMS = """
+INSERT INTO description.node_terms (corpus_id, node_ref, term, tf)
+SELECT %(corpus)s, %(node)s, t, n FROM unnest(%(terms)s::text[], %(tfs)s::integer[]) AS x (t, n)
+"""
+LEVEL = """
+INSERT INTO description.level_stats (corpus_id, level, nodes, terms_total)
+VALUES (%(corpus)s, %(level)s, %(nodes)s, %(total)s)
+ON CONFLICT (corpus_id, level) DO UPDATE SET nodes = excluded.nodes, terms_total = excluded.terms_total
+"""
+CLOSE = f"UPDATE description.summaries SET state = 'closed' {NODE} AND state <> 'closed'"
+BASED = f"SELECT FROM description.passports {NODE} AND (basis->>'epoch')::bigint >= %(epoch)s"
+APPLY = """
+INSERT INTO description.applied (corpus_id, stream, epoch) VALUES (%s, 'concepts', %s)
+ON CONFLICT (corpus_id, stream) DO UPDATE SET epoch = excluded.epoch
+"""
+
+
+def refresh_concepts(task: Task) -> None:
+    job, conn = task.job, task.conn
+    corpus, profile_id = job["corpus_id"], job["profile_id"]
+    found = conn.execute(PROFILE, (profile_id,)).fetchone()
+    if found is None or found[0] != "passport":
+        raise JobFailed("profile_mismatch", f"{profile_id} is not a passport profile", retryable=False)
+    newest = conn.execute(EPOCH, (corpus,)).fetchone()
+    if newest is None:
+        raise JobFailed("not_found", f"corpus {corpus} has no epoch", retryable=False)
+    [applied] = conn.execute(APPLIED, (corpus,)).fetchone() or [0]
+    named = {"corpus": corpus, "applied": applied, "epoch": newest[0], "through": newest[1]}
+    updated = staled = 0
+    for (concept,) in conn.execute(NODES, named).fetchall():
+        task.check()  # a lost lease stops the job between nodes (09 §4)
+        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, found[1])
+        updated, staled = updated + changed, staled + turned
+    payload = {"scope": "concepts", "basis": {"epoch": newest[0]}, "nodes_updated": updated}
+    payload |= {"summaries_staled": staled, "passport_profile": profile_id}
+    with task.finish([(UPDATED, f"epoch:{newest[0]}", payload)]) as tx:
+        tx.execute(APPLY, (corpus, newest[0]))
+
+
+def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
+    """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned stale."""
+    corpus, node = named["corpus"], f"concept:{named['concept']}"
+    centroid = conn.execute(CENTROID, named).fetchone()
+    if centroid is None:  # not active, or a concept of a batch beyond the epoch's
+        with conn.transaction():
+            return not ahead(conn, {**named, "node": node}) and removed(conn, corpus, 0, node), False
+    members = conn.execute(MEMBERS, named).fetchall()
+    terms = config["terms"]
+    counts: Counter[str] = Counter()
+    for _, text, lang, _ in members:
+        counts.update(passport.term_counts(text, passport.stop_words(terms, lang), terms["ngrams"]))
+    ids = [chunk for chunk, *_ in members]
+    rows = conn.execute(ENTITIES, (corpus, ids)).fetchall()
+    medoids = config["medoids"]
+    vectors = np.array([vector for *_, vector in members], dtype=np.float64).reshape(len(members), len(centroid[0]))
+    chosen = passport.medoids(
+        ids, vectors, np.array(centroid[0]), medoids["candidates"], medoids["count"], medoids["diversity"]
+    )
+    size = config["sketch"]["size"]
+    sketch = passport.sketch(ids, size)
+    kept = passport.kept(counts, terms["kept_per_node"])
+    with conn.transaction():
+        if ahead(conn, {**named, "node": node}):
+            return False, False
+        f, a = stored(conn, corpus, 0, node, kept, keeps=True)
+        top = passport.top_terms(kept, f, a, terms["count"])
+        entities = passport.top_entities(rows, config["entities"]["count"])
+        given = (Jsonb(top), Jsonb(entities), Jsonb(chosen), len(members), sketch, Jsonb({"epoch": named["epoch"]}))
+        conn.execute(PASSPORT, (corpus, node, *given, profile_id))
+        return True, staled(conn, corpus, node, sketch, size)
+
+
+def ahead(conn: psycopg.Connection, named: Mapping[str, Any]) -> bool:
+    """Under the lock of the corpus's term counts: whether the node's passport is already on the job's basis or a newer
+    one. Then a later attempt of the job wrote it after this attempt's lease ran out, and this one writes nothing."""
+    conn.execute(LOCK, named)
+    return conn.execute(BASED, named).fetchone() is not None
+
+
+def stored(
+    conn: psycopg.Connection, corpus: str, level: int, node: str, new: Mapping[str, int], keeps: bool
+) -> tuple[dict[str, int], float]:
+    """The node's stored counts replaced by `new`, and the level's `term_totals` and `level_stats` moved by the
+    difference (PL-58); `keeps`: whether the node has a passport afterwards. The level's totals of `new`'s terms and
+    its terms per node, `A`, after the move."""
+    named = {"corpus": corpus, "level": level, "node": node}
+    conn.execute(LOCK, named)  # a node's counts and the level's totals move one transaction at a time (09 §4)
+    old: dict[str, int] = dict(conn.execute(f"SELECT term, tf FROM description.node_terms {NODE}", named).fetchall())
+    had = conn.execute(f"SELECT FROM description.passports {NODE} FOR UPDATE", named).fetchone() is not None
+    diff = {t: n for t in old.keys() | new.keys() if (n := new.get(t, 0) - old.get(t, 0))}
+    if diff:
+        held: dict[str, int] = dict(
+            conn.execute(f"SELECT term, f {TOTALS} FOR UPDATE", named | {"terms": list(diff)}).fetchall()
+        )
+        after = {t: held.get(t, 0) + n for t, n in diff.items()}
+        conn.execute(f"DELETE {TOTALS}", named | {"terms": [t for t, f in after.items() if not f]})
+        moved = {t: f for t, f in after.items() if f}
+        conn.execute(MOVE, named | {"terms": list(moved), "fs": list(moved.values())})
+        conn.execute(f"DELETE FROM description.node_terms {NODE}", named)
+        conn.execute(NODE_TERMS, named | {"terms": list(new), "tfs": list(new.values())})
+    nodes, total = conn.execute(f"{STATS} FOR UPDATE", named).fetchone() or (0, 0)
+    nodes, total = nodes + keeps - had, total + sum(diff.values())
+    conn.execute(LEVEL, named | {"nodes": nodes, "total": total})
+    f: dict[str, int] = dict(conn.execute(f"SELECT term, f {TOTALS}", named | {"terms": list(new)}).fetchall())
+    return f, total / nodes if nodes else 0.0
+
+
+def removed(conn: psycopg.Connection, corpus: str, level: int, node: str) -> bool:
+    """The node's passport and term counts removed and its summary closed; whether there was any to remove or close."""
+    stored(conn, corpus, level, node, {}, keeps=False)
+    named = {"corpus": corpus, "node": node}
+    gone = conn.execute(f"DELETE FROM description.passports {NODE}", named).rowcount
+    closed = conn.execute(CLOSE, named).rowcount
+    return bool(gone or closed)
+
+
+def staled(conn: psycopg.Connection, corpus: str, node: str, sketch: list[int], size: int) -> bool:
+    """The node's summary turned `stale`: a `fresh` one whose members shifted beyond its own profile's `stale_shift`
+    (DE-7), or one closed while its concept was dormant (06 §7.1); whether it turned."""
+    found = conn.execute(SUMMARY, (corpus, node)).fetchone()
+    if found is None:
+        return False
+    state, before, shift = found
+    if not (
+        state == "closed"
+        or state == "fresh"
+        and shift is not None
+        and 1 - passport.similarity(before or [], sketch, size) > shift
+    ):
+        return False
+    conn.execute(
+        "UPDATE description.summaries SET state = 'stale' WHERE (corpus_id, node_ref) = (%s, %s)", (corpus, node)
+    )
+    return True

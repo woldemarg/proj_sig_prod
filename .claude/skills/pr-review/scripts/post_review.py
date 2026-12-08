@@ -129,10 +129,8 @@ def main() -> int:
         return 0
     if args.dry_run:
         print(json.dumps(review, indent=2, ensure_ascii=False))
-        print(
-            f"dry run: {len(review['comments'])} inline, {len(data['findings']) - len(review['comments'])} in the summary",
-            file=sys.stderr,
-        )
+        inline = len(review["comments"])
+        print(f"dry run: {inline} inline, {len(data['findings']) - inline} in the summary", file=sys.stderr)
         return 0
     posted = json.loads(
         run("gh", "api", f"repos/{repo}/pulls/{args.pr}/reviews", "--input", "-", stdin=json.dumps(review))

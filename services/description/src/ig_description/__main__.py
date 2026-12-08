@@ -1,6 +1,8 @@
-"""The description process (06 §9): `python -m ig_description` registers the service's profile set (09 §3.1) and serves
-`/health`, `/ready` and `/metrics`. `IG_DATABASE_URL` connects as role `description`. A database out of reach at the
-start ends the process, so that it is restarted. ponytail: no worker and no metrics until the concept refresh (WP7.3).
+"""The description process (06 §9): `python -m ig_description` registers the service's profile set (09 §3.1), serves
+`/health`, `/ready` and `/metrics` on its main thread and runs one worker of `description.refresh_concepts` on another.
+`IG_DATABASE_URL` connects as role `description`. A database out of reach at the start ends the process, so that it is
+restarted. When the server stops, the job being run goes back to the queue (11 §9). ponytail: no metrics yet; the
+passports and summaries by state arrive with the summaries (Stage 8).
 """
 
 import logging
@@ -11,6 +13,9 @@ import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
 from ig_common.profiles import register
+from ig_common.worker import Worker, serving
+
+from ig_description import concepts
 
 log = logging.getLogger("ig_description")
 SCHEMA_VERSION = 30  # the last migration this release reads; `/ready` needs the database at it or beyond
@@ -20,6 +25,7 @@ class Settings(settings.Settings):
     database_url: settings.Secret
     description_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published
     description_http_port: settings.Port = 8086
+    description_poll_seconds: settings.Seconds = 1.0
 
 
 def create(url: str) -> FastAPI:
@@ -38,17 +44,15 @@ def main() -> None:
     config = settings.load(Settings)
     logs.configure("description")
     try:
-        with psycopg.connect(config.database_url, autocommit=True) as conn:
-            register(conn, "ig_description")
+        worker = Worker(config.database_url, "description", {concepts.JOB: concepts.refresh_concepts})
+        register(worker.conn, "ig_description")
     except psycopg.Error:
         log.exception("the profile set could not be registered")
         sys.exit(1)
-    uvicorn.run(
-        create(config.database_url),
-        host=config.description_http_host,
-        port=config.description_http_port,
-        log_config=None,
-    )
+    worker.start(config.description_poll_seconds)
+    app = create(config.database_url)
+    with serving(worker):
+        uvicorn.run(app, host=config.description_http_host, port=config.description_http_port, log_config=None)
 
 
 if __name__ == "__main__":

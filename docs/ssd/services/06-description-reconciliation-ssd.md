@@ -161,7 +161,8 @@ language, and a bigram that holds one, is not counted. No chunk has a language y
 without one takes the lists `terms.no_language` names. A language without a list is not filtered: tokenisation and stop
 words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)). [Proposed, PL-74] A node
 stores its `terms.kept_per_node` highest counts, ties going to the term first in code-point order (`COLLATE "C"`),
-and `f(x)` and `A` are sums of stored counts.
+and `f(x)` and `A` are sums of stored counts. [Proposed, PL-75] A gram longer than 100 characters is not counted: it is
+no word, and the bound keeps a term well within the key size of `node_terms`.
 
 [Proposed, PL-73] The service registers a default profile of each kind (its `profiles.json`). Their values are
 starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`) and Ukrainian (`uk`),
@@ -401,6 +402,15 @@ place (statuses, centroids, member counts) are read as they are now, the lower b
 the stop words of each chunk's language. Its entities are the bridging anchors of those chunks, ranked as section 3
 says, and its representative chunks are chosen among them as section 3 says.
 
+[Proposed, PL-75] The job takes its nodes, the changed ones and those of the set-based check below together, in the
+order of their ids. A node a change names whose passport is already on the job's basis is skipped, so a retry after a
+crash recomputes only the nodes the crash left (section 7.6); the retry's result and event count only its own writes.
+A node's transaction takes a lock of the corpus's term counts before it reads the node's stored counts, so that an
+attempt whose lease ran out and the attempt after it never apply one node's difference twice. Under that lock it writes
+nothing, neither a passport nor a removal, when the node's passport is already on the job's basis or a newer one: a
+later attempt of the job wrote it after this attempt's lease ran out, possibly on a newer epoch, and the next job would
+not take the node again.
+
 [Proposed, PL-58] Each node is recomputed in its own transaction, which writes its term counts, changes `term_totals`
 and `level_stats` only by the difference of the node's old and new counts, and stores its passport. Concept passports
 are level 0.
@@ -417,7 +427,9 @@ a `regrow` the new run's concepts arrive as `created` and no change names the ol
 
 Top terms are re-ranked for the touched nodes only. Because `f(x)` and `A` move with every batch, the terms of an
 untouched node can become slightly out of date; they are re-ranked when the node is next touched or by the periodic
-full re-rank of a `repassport` campaign. This approximation is deliberate.
+full re-rank of a `repassport` campaign. This approximation is deliberate. [Proposed, PL-75] It holds inside one job
+too: a node's top terms are ranked with the level's totals as its own transaction leaves them, before the next node's
+counts move them.
 
 ### 7.3 Passports and summaries of communities (`description.refresh_communities`)
 
@@ -535,7 +547,7 @@ Sequence: the description branch of
 |---|---|---|
 | Runtime | CPU container | CPU container, stateless |
 | Replicas | one or more; passport jobs are one per corpus and ordered, so replicas serve several corpora at once, and pre-warming runs beside them | two or more for availability where required |
-| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION` | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
+| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION`; [Proposed, PL-75] `IG_DESCRIPTION_POLL_SECONDS` (the worker's poll interval, 1 s by default) | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
 | Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`); `IG_DESCRIPTION_GENERATING_LEASE` (a claim's time, for requests and pre-warming alike, PL-63) | the same |
 | External dependencies | PostgreSQL; `llm-gateway` for pre-warming only | PostgreSQL; `llm-gateway` |
 | Health | `/ready` when the database is reachable | `/ready` when the database is reachable; the gateway's state is reported, not required |
