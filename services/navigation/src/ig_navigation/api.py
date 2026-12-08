@@ -5,14 +5,14 @@ It serves the map, a node's details, its children, its neighbours over one relat
 chunk, the corpus's status, search (`ig_navigation.search`) and a run's health report; the summary arrives with
 Stage 8. The map, communities, `PART_OF` and `BRIDGES` are those of the served run (`served`, 07 §7.1), which a layout
 build switches: without a served run, or with one that analytics has pruned, the map is empty and a community is
-`not_found`. Each graph read
-names its `basis`, the corpus's newest epoch and served run, and carries `Cache-Control: private` and an `ETag` of the
-basis, the newest sealed batch and what the answers describe (`expand.BASIS`); a request whose `If-None-Match` names
-that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch and no `ETag` (PL-33). A request
-reads one snapshot: its statements run in one read-only transaction at repeatable read. Every statement runs under the
-statement timeout of the API's configuration; one that exceeds it is `dependency_unavailable`. A search embeds its
-question through the LLM gateway as caller `navigation`, within the gateway client's timeout, its deadline, and holds
-no database connection meanwhile; where it cannot, it answers lexically (07 §8).
+`not_found`. Each graph read names its `basis`, the corpus's newest epoch and served run, and carries
+`Cache-Control: private` and an `ETag` of the basis, the newest sealed batch and what the answers describe
+(`expand.BASIS`); a request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers
+with a null epoch and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction
+at repeatable read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
+`dependency_unavailable`. A search embeds its question through the LLM gateway as caller `navigation`, within the
+gateway client's timeout, its deadline, and holds no database connection meanwhile; where it cannot, it answers
+lexically (07 §8).
 
 `/ready` needs the database and the contract check of 07 §8 and §9: every view this release reads has the columns it
 expects, and every function it calls exists. A gap keeps the process not ready, so that it fails the start-up check
@@ -79,7 +79,7 @@ READS = {
     " updated_at",
     "navigation.served": "corpus_id run_id layout_profile",  # its own tables, from 0032 (PL-79)
     "navigation.layouts": "corpus_id run_id layout_profile status built_at metrics",
-    "navigation.layout_nodes": "corpus_id run_id layout_profile node_ref level x y r",
+    "navigation.layout_nodes": "corpus_id run_id layout_profile node_ref level parent_ref x y r",
 }
 CALLS = [
     "ingestion_api.lexical_search_v1(text, text, integer)",
@@ -304,8 +304,9 @@ def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str |
 
 
 def framed(bbox: str | None) -> dict[str, float]:
-    """The map's window `x0,y0,x1,y1`: four finite numbers, `x0 <= x1` and `y0 <= y1`; without one, the square around
-    the unit circle, which meets every circle."""
+    """The map's window `x0,y0,x1,y1`: four finite numbers, `x0 <= x1` and `y0 <= y1`, each brought within [-3, 3]
+    (a circle lies within [-2, 2], so a bound past 3 meets what 3 meets, and no distance overflows); without one, the
+    square around the unit circle, which meets every circle."""
     if bbox is None:
         return {"x0": -1.0, "y0": -1.0, "x1": 1.0, "y1": 1.0}
     try:
@@ -314,7 +315,8 @@ def framed(bbox: str | None) -> dict[str, float]:
         x0 = y0 = x1 = y1 = math.nan
     if not (all(map(math.isfinite, (x0, y0, x1, y1))) and x0 <= x1 and y0 <= y1):
         raise http.ApiError("invalid_request", "bbox is not x0,y0,x1,y1 with x0 <= x1 and y0 <= y1")
-    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+    inside = [min(max(value, -3.0), 3.0) for value in (x0, y0, x1, y1)]
+    return dict(zip(("x0", "y0", "x1", "y1"), inside, strict=True))
 
 
 def parsed(ref: str) -> expand.Ref:

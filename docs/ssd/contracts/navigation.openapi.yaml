@@ -13,7 +13,8 @@ info:
     corpus that has no epoch, such as one without a `growth` profile, and such a response carries no `ETag` (PL-33).
     The map, communities, a node's parent and position, `PART_OF` and `BRIDGES` are those of the served run, which a
     layout build switches (07 §7.1); without a served run, or with one that analytics has pruned, the map is empty, a
-    community is `not_found` and those relations reach nothing (PL-59, PL-80, PL-81). Operations marked `x-implemented-in` arrive with that stage.
+    community is `not_found` and those relations reach nothing (PL-59, PL-80, PL-81). Operations marked
+    `x-implemented-in` arrive with that stage.
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -95,7 +96,8 @@ paths:
         not a community, are `invalid_request`; one not on the map is `not_found`); with `bbox`, the circles that meet
         the viewport. The nodes come largest first, at most `limit`, and the edges heaviest first, at most
         `IG_NAVIGATION_MAX_EDGES`; `truncated` says either was cut. A concept the active growth run no longer holds is
-        not on the map. Without a served run the map is empty (PL-81).
+        not on the map. A level the served layout does not hold, and a corpus without a served run, give an empty
+        map (PL-81).
       security:
         - userId: []
           userRoles: []

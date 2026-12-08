@@ -2,6 +2,7 @@
 its sizes, terms, titles and `BRIDGES`; a parent's children; a window and a limit; what the request may not name; a
 corpus without a served run; the validator; the statements' plans."""
 
+import math
 import uuid
 from typing import Any
 
@@ -36,9 +37,7 @@ def meeting(
     kept = [
         (-r, node)
         for node, at, above, x, y, r in circles
-        if at == level
-        and parent in (None, above)
-        and max(x0 - x, 0, x - x1) ** 2 + max(y0 - y, 0, y - y1) ** 2 <= r * r
+        if at == level and parent in (None, above) and math.hypot(max(x0 - x, 0, x - x1), max(y0 - y, 0, y - y1)) <= r
     ]
     return [node for _, node in sorted(kept)]
 
@@ -105,6 +104,8 @@ def test_a_window_gives_the_circles_that_meet_it_largest_first_within_the_limit(
         (x + r / 2, y - r / 100, x + 3 * r, y + r / 100),  # k1's circle reaches it, its centre does not
         (x + 1.01 * r, y - r / 100, x + 1.02 * r, y + r / 100),  # just past k1's circle
         (x, y, x, y),  # its centre alone
+        (-1, 1e-200, 1, 1),  # a gap whose square underflows, beside every circle at y = 0
+        (-1.7e308, -1, 1.7e308, 1),  # bounds whose distances overflow, brought within the layout's frame
     ]
     with client(url) as c:
         for window in windows:
@@ -112,6 +113,7 @@ def test_a_window_gives_the_circles_that_meet_it_largest_first_within_the_limit(
             assert refs(answer) == meeting(circles, 0, window) and answer["truncated"] is False, window
         assert ref("concept", m.k1) in meeting(circles, 0, windows[0])
         assert ref("concept", m.k1) not in meeting(circles, 0, windows[1])
+        assert mapped(c, level=0, bbox="1.7e308,1.7e308,1.7e308,1.7e308")["nodes"] == []  # past every circle
         whole = {(e["source"], e["target"]) for e in mapped(c, level=0)["edges"]}
 
         cut = mapped(c, level=0, limit=2)
@@ -213,5 +215,5 @@ def test_the_map_statements_read_the_layout_through_its_indexes(url: str) -> Non
         ("MAP_EDGES concepts", served.MAP_EDGES, named | {"level": 0, "ids": concepts}),
         ("MAP_EDGES communities", served.MAP_EDGES, named | {"level": 1, "ids": communities}),
     ]
-    plans = planned(url, statements)
-    assert any(" layout_nodes_by_level " in plan for plan in plans)  # migration 0034's
+    plans = dict(zip([name for name, *_ in statements], planned(url, statements), strict=True))
+    assert all(" layout_nodes_by_level " in plans[name] for name in ("MAP top", "MAP children"))  # 0034's

@@ -177,17 +177,18 @@ between the returned nodes only: between concepts from `analytics_api.supergraph
 level from `analytics_api.community_edges_v1`, both of the served run. `size` is the node's `memberships` (a
 concept's: its member count). `top_terms` comes from the node's passport. `title` and `summary_state` come from
 `description_api.summaries_v1`; `title` is null without a summary, and the web application then shows the top terms.
-[Proposed] The parent is a community, since the map holds no level below a concept: another node is
-`invalid_request`, and a community that the served layout does not hold is `not_found`. `bbox` is four finite numbers
-`x0,y0,x1,y1` with `x0 <= x1` and `y0 <= y1`, in the frame of the unit circle; any other is `invalid_request`, refused
-before the basis. A circle meets the window when its centre is no farther from the window than its radius; without
-`bbox` the window is the square around the unit circle, which meets every circle. Circles of equal radius come by
-reference. The edges come heaviest first, then by their ends, at most `max_edges`, and `truncated` is set when the
-nodes or the edges were cut. A concept that the active growth run no longer holds is not on the map, as it is no
-child (section 7.4). Without a served run, or with one that analytics has pruned, the map is empty and a parent is
-`not_found`. `top_terms` are the passport's terms in its order, an empty list without one; `summary_state` is
-`absent` without a summary row (PL-81). ponytail: a level's circles are scanned for the window; a spatial index when a
-level holds too many.
+[Proposed] The parent is a community, since the map holds no level below a concept: another node is `invalid_request`,
+and a community that the served layout does not hold is `not_found`. `bbox` is four finite numbers `x0,y0,x1,y1` with
+`x0 <= x1` and `y0 <= y1`, in the frame of the unit circle; any other is `invalid_request`, refused before the basis,
+and each is brought within [-3, 3], which changes no answer, since a circle lies within [-2, 2]. A circle meets the
+window when its centre is no farther from the window than its radius; without `bbox` the window is the square around the
+unit circle, which meets every circle. Circles of equal radius come by reference. The edges come heaviest first, then by
+their ends, at most `max_edges`, and `truncated` is set when the nodes or the edges were cut. A concept that the active
+growth run no longer holds is not on the map, as it is no child (section 7.4). A level the served layout does not hold
+gives an empty map. Without a served run, or with one that analytics has pruned, the map is empty and a parent is
+`not_found`. `top_terms` are the passport's terms in its order, an empty list without one; `summary_state` is `absent`
+without a summary row (PL-81). ponytail: a level's circles are scanned for the window; a spatial index when a level
+holds too many.
 
 Bounds. `limit`, `max_nodes` and `max_edges` have server-side maxima set in configuration. An expansion that meets a
 node with more neighbours than the bound returns the heaviest ones and `truncated: true` (order in section 7.4).

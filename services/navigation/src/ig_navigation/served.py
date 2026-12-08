@@ -64,7 +64,9 @@ SELECT (SELECT max(level) FROM navigation.layout_nodes
 """
 
 # One level of the served layout, or the children of `parent` (07 §6.1; PL-81): the circles that meet the window
-# `x0`, `y0`, `x1`, `y1`, largest first, then by reference; `limit` rows. A concept the active growth run no longer
+# `x0`, `y0`, `x1`, `y1`, largest first, then by reference; `limit` rows, none for a level the layout does not hold. A
+# circle meets the window when its centre is no farther from it than its radius, measured by `<->` on the two gaps,
+# which raises no underflow where the square of a tiny gap would. A concept the active growth run no longer
 # holds is no node, as for `PART_OF` (`expand.ARMS`). `size` is a community's `memberships` in the served run and a
 # concept's member count; `top_terms` the passport's terms in its order; `title` and `summary_state` the summary's.
 # ponytail: a level's circles are scanned for the window; a spatial index when a level holds too many.
@@ -76,7 +78,8 @@ FROM (
     SELECT l.*, split_part(l.node_ref, ':', 2)::bigint AS id FROM navigation.layout_nodes l
     WHERE l.corpus_id = %(corpus)s AND l.run_id = %(run)s AND l.layout_profile = %(layout)s AND l.level = %(level)s
         AND (%(parent)s::text IS NULL OR l.parent_ref = %(parent)s)
-        AND greatest(%(x0)s - l.x, 0, l.x - %(x1)s) ^ 2 + greatest(%(y0)s - l.y, 0, l.y - %(y1)s) ^ 2 <= l.r ^ 2
+        AND point(greatest(%(x0)s - l.x, 0, l.x - %(x1)s), greatest(%(y0)s - l.y, 0, l.y - %(y1)s)) <-> point(0, 0)
+            <= l.r
         AND (l.level > 0 OR EXISTS (
             SELECT FROM graph_api.concepts_v1 k
             WHERE k.corpus_id = l.corpus_id AND k.concept_id = split_part(l.node_ref, ':', 2)::bigint))
