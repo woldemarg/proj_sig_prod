@@ -4,8 +4,9 @@ corpus against the prototype's recorded results, on the MuSiQue questions.
     harness.py bridges <out.json>       the prototype's interpreter: per question, the reference's two seeds and the
                                         passages its bridge step reaches from them (layer (a))
     harness.py sets <database url> <corpus> <bridges.json> <out.json>
-                                        the service's bridge statement from the same seeds, as role `navigation`: the
-                                        chunks it reaches against the reference's, per question (layer (a))
+                                        the service's bridge statement from the same seeds, as role
+                                        `navigation_reader`: the chunks it reaches against the reference's, per
+                                        question (layer (a))
     harness.py replay <out.json>        the stub's file of recorded question vectors (deploy/compose/gate.yaml), each
                                         under the text the gateway sends: the gate profile's query prefix, the question
     harness.py run <split> <corpus> <out.json>
