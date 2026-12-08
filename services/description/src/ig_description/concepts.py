@@ -165,8 +165,8 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     sketch = passport.sketch(ids, size)
     kept = passport.kept(counts, terms["kept_per_node"])
     with conn.transaction():
-        if ahead(conn, {**named, "node": node}):
-            return False, False
+        if ahead(conn, {**named, "node": node}) or conn.execute(CENTROID, named).fetchone() is None:
+            return False, False  # written by a later attempt, or no longer active and perhaps removed by one
         f, a = stored(conn, corpus, 0, node, kept, keeps=True)
         top = passport.top_terms(kept, f, a, terms["count"])
         entities = passport.top_entities(rows, config["entities"]["count"])

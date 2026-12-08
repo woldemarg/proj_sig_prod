@@ -10,6 +10,7 @@ it ended whole, like a pruned run, completes without work; a retry after a crash
 basis."""
 
 import contextlib
+import itertools
 import uuid
 from collections import Counter, defaultdict
 from typing import Any
@@ -292,6 +293,70 @@ def test_a_community_keeps_only_its_profile_s_highest_summed_counts(url: str, gr
     assert any(len(part["terms"]) > 5 for part in expected(url, run_id).values())  # the cut matters
     assert found(url) == expected(url, run_id, small)
     counted(url, run_id)
+
+
+def levels(url: str, run_id: str) -> dict[tuple[int, frozenset[int]], int]:
+    """Each community of a run by its level and its member concepts."""
+    held: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for concept, first, _, second, _ in rows(url, MEMBERS, run_id):
+        held[1, first].append(concept)
+        held[2, second].append(concept)
+    return {(level, frozenset(members)): community for (level, community), members in held.items()}
+
+
+def related(*groups: list[int]) -> list[tuple[str, Any]]:
+    """The concepts' related pairs replaced by every pair within each group, each of cosine 0.9."""
+    pairs = [pair for group in groups for pair in itertools.combinations(sorted(group), 2)]
+    insert = (
+        "INSERT INTO graph.concept_related SELECT lo, hi, 0.9 FROM unnest(%s::bigint[], %s::bigint[]) AS x (lo, hi)"
+    )
+    return [("DELETE FROM graph.concept_related", None), (insert, [list(x) for x in zip(*pairs, strict=True)])]
+
+
+def test_a_planted_merge_and_a_planted_split_make_the_lineage_and_the_summaries_06_names(url: str, growth: str) -> None:
+    """06 §10 criterion 5 through the real jobs under the demo profile. Texts without names leave the supergraph its
+    planted related pairs alone: three pairs and a clique of six, then, after the next epoch, one clique of the six
+    concepts of the pairs and three pairs of the six. Each predecessor and successor share a third of their union
+    (below `theta`), and the smaller lies within the larger (`containment`), at both levels. A continued community whose
+    summary was made over a member it never had turns stale."""
+    grown(url, 4, named=False, analytics=dict(DEMO["config"]))
+    assert described(url)
+    c = concepts_with_passports(url)
+    pairs, six = [c[0:2], c[2:4], c[4:6]], [c[6:8], c[8:10], c[10:12]]
+    with connect(url) as admin:
+        for statement, params in related(*pairs, c[6:12]):
+            admin.execute(statement, params)
+    assert detected(url)
+    schedule(url)
+    assert described(url, communities.JOB)
+    [(first,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+    before = levels(url, first)
+    assert sorted(len(held) for _, held in before) == [1] * 2 * (len(c) - 12) + [2] * 6 + [6] * 2
+    shifted = before[1, frozenset(c[12:13])]  # its summary over one member more: a shift of 0.5, beyond 0.2
+    for (_, held), community in before.items():
+        summary(url, f"community:{community}", sorted(held) + ([c[13]] if community == shifted else []))
+    planted(url, {}, *related(c[0:6], *six))
+    assert described(url) and detected(url)
+    schedule(url)
+    assert described(url, communities.JOB)
+    [(second,)] = rows(
+        url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded' AND run_id <> %s", first
+    )
+    after = levels(url, second)
+    events = rows(url, "SELECT level, event, from_ids, to_ids FROM analytics.lineage WHERE run_id = %s", second)
+    assert Counter(event for _, event, _, _ in events) == {"continuation": 2 * (len(c) - 12), "merge": 2, "split": 2}
+    for level in (1, 2):
+        merged = sorted(before[level, frozenset(p)] for p in pairs), [after[level, frozenset(c[0:6])]]
+        split = [before[level, frozenset(c[6:12])]], sorted(after[level, frozenset(p)] for p in six)
+        assert [(sorted(f), t) for lv, e, f, t in events if (lv, e) == (level, "merge")] == [merged]
+        assert [(f, sorted(t)) for lv, e, f, t in events if (lv, e) == (level, "split")] == [split]
+    ended = {before[level, frozenset(g)] for level in (1, 2) for g in [*pairs, c[6:12]]}
+    state = {i: "closed" if i in ended else "stale" if i == shifted else "fresh" for i in before.values()}
+    assert states(url) == {f"community:{i}": s for i, s in state.items()}
+    [*_, (_, _, result, _)] = jobs(url)
+    assert result["summaries_staled"] == 1
+    assert found(url) == expected(url, second)
+    counted(url, second)
 
 
 def enqueued(url: str, run_id: str, profile_id: str) -> None:
