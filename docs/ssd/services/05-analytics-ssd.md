@@ -113,7 +113,7 @@ registers the first calibrated `analytics` profile ([12](../12-implementation-ro
 
 ```json
 {"lambda_sem": 1, "lambda_ent": 0.5, "method": "leiden", "hierarchy": "aggregate",
- "resolution_l1": 1, "resolution_l2": 0.25, "warm_start": true, "seed": 42,
+ "resolution_l1": 1, "resolution_l2": 0.5, "warm_start": true, "seed": 42,
  "lineage": {"theta": 0.5, "containment": 0.5, "size_change": 0.25}}
 ```
 
@@ -127,7 +127,7 @@ profile, which starts from these values:
 | `lambda_sem`, `lambda_ent` | 1, 0.5 | both terms. With `lambda_ent` 0 the supergraph is the related-pairs graph alone; no community spans two of its components (section 10, criterion 2), so every component, an isolated concept included, is at least one community of its own at both levels |
 | `hierarchy` | `aggregate` | it needs only the aggregated graph, which the run builds anyway (`community_edges`) |
 | `resolution_l1` | 1 | the quality function's own default, at which it is modularity; the prototype's Louvain also runs at its default |
-| `resolution_l2` | 0.25 | below level 1's. A second detection at level 1's resolution finds nothing to merge, since the first is already stable against merging its own communities, so level 2 would repeat level 1 |
+| `resolution_l2` | 0.5 | below level 1's. A second detection at level 1's resolution finds nothing to merge, since the first is already stable against merging its own communities, so level 2 would repeat level 1. [Proposed, PL-77] The owner's pick from the Stage 6 grid (2026-12-08); it started at 0.25, which put 364 of the reference corpus's 387 concepts in one level-2 community |
 | `warm_start`, `seed` | true, 42 | a start from the previous run and a fixed seed (AN-5, AN-11) |
 | `lineage.theta` | 0.5 | in the proposal's range |
 | `lineage.containment` | 0.5 | most of a community's concepts. Unset, a merge or a split shows as a death and a birth, and the retired community names no successor |
@@ -139,8 +139,10 @@ top level would hold at least one community per component of the related-pairs g
 and a merge or a split would name no successor. The Stage 6 gate reports components, isolated concepts, edges by term
 and level sizes for these values and for a grid of entity weights and level-2 resolutions around them, computed
 offline from one export; the owner confirms the default or picks another row of the grid, and may change the two
-lineage thresholds, before Stage 9 builds a map on it ([12](../12-implementation-roadmap.md#stage-6-communities)). The
-calibrated profile replaces the demo profile through a `reanalyse` campaign.
+lineage thresholds, before Stage 9 builds a map on it ([12](../12-implementation-roadmap.md#stage-6-communities)).
+[Proposed, PL-77] At the Stage 7 gate (2026-12-08) the owner picked entity weight 0.5 and level-2 resolution 0.5, and
+kept the lineage thresholds; the table holds the pick. The calibrated profile replaces the demo profile through a
+`reanalyse` campaign.
 
 A profile without `lineage.containment` and `lineage.size_change` records continuation, birth and death only: a
 merged or split community shows as retired, and its successor as a birth. A test profile keeps that behaviour.
@@ -461,7 +463,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | A-1 | Community detection runs on an in-memory projection in a separate worker, not in the database. | Accepted (2026-12-04): [ADR 0006](../adr/0006-community-detection-on-analytical-projection.md) |
-| A-2 | Values of `lambda_sem`, `lambda_ent`, the resolutions, `lineage.size_change`, `lineage.containment`. | Open; needs a calibration study on Stage 5's corpus and a decision on the wanted level sizes. Until then M-demo uses the demo profile of section 3.1, decided for M-demo only: starting values (weights 1 and 0.5, resolutions 1 and 0.25, `lineage.containment` 0.5, `lineage.size_change` 0.25), not a calibration; the owner picks its default from a grid at the Stage 6 gate (PL-54) |
+| A-2 | Values of `lambda_sem`, `lambda_ent`, the resolutions, `lineage.size_change`, `lineage.containment`. | Open; needs a calibration study on Stage 5's corpus and a decision on the wanted level sizes. Until then M-demo uses the demo profile of section 3.1, decided for M-demo only: starting values (weights 1 and 0.5, resolutions 1 and 0.25, `lineage.containment` 0.5, `lineage.size_change` 0.25), not a calibration; the owner picks its default from a grid at the Stage 6 gate (PL-54). Decided for M-demo (owner, 2026-12-08): level-2 resolution 0.5, the rest as started (PL-77) |
 | A-3 | Library choice. | Decided (owner, 2026-12-08): `leidenalg` on `igraph`, GPL-3.0-or-later, the only candidate with connected communities, a resolution parameter, warm start and deterministic seeding together ([stage6-library-check](../../reports/stage6-library-check.md); PL-72) |
 | A-4 | **Local selectivity.** [Intended] The proposal (§3) lets an entity that is a hub in the whole corpus keep a bridging role inside one community where it is selective. Applying it in the structural build would make the graph depend on analytics, and analytics on the graph. If adopted, this service computes it as an additional edge set (`local_bridges`: entity, community, chunks) that navigation reads; `anchor_status` in `graph` does not change. | Open; not in the first version. Needed: evidence that hubs carry useful bridges inside communities. |
 | A-5 | More than two levels above concepts. | Proposed: two, as the proposal; the tables do not limit the number |

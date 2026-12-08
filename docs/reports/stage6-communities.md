@@ -20,6 +20,7 @@ markers on the reference corpus?
 (entity weight 0.5, level-2 resolution 0.25), level 2 puts 364 of the 387 concepts in one community, so the top of
 the map would be one circle. [The grid](#the-grid-for-the-default) shows the alternatives. The row with level-2
 resolution 0.5 gives 13 level-2 communities, the largest with 165 concepts. Stage 7 does not depend on the choice.
+The owner picked that row at the Stage 7 gate (2026-12-08; PL-77).
 
 ## Acceptance criteria
 

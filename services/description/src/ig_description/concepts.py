@@ -153,7 +153,9 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     terms = config["terms"]
     counts: Counter[str] = Counter()
     for _, text, lang, _ in members:
-        counts.update(passport.term_counts(text, passport.stop_words(terms, lang), terms["ngrams"]))
+        counts.update(
+            passport.term_counts(text, passport.stop_words(terms, lang), terms["ngrams"], terms["min_letters"])
+        )
     ids = [chunk for chunk, *_ in members]
     rows = conn.execute(ENTITIES, (corpus, ids)).fetchall()
     medoids = config["medoids"]

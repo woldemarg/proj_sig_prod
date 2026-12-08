@@ -71,7 +71,8 @@ def expected(url: str) -> dict[str, dict[str, Any]]:
     parts = {}
     for concept, centroid in active.items():
         held = members[concept]
-        counts = sum((passport.term_counts(text, STOP) for _, text, _ in held), Counter())
+        grams = (CONFIG["terms"]["ngrams"], CONFIG["terms"]["min_letters"])  # the default profile's: no digit-only word
+        counts = sum((passport.term_counts(text, STOP, *grams) for _, text, _ in held), Counter())
         chunks = Counter((entity, form, s) for chunk, _, _ in held for entity, form, s in mentions[chunk])
         vectors = np.array([v for *_, v in held], dtype=np.float64).reshape(len(held), len(centroid))
         ids = [chunk for chunk, *_ in held]
