@@ -52,6 +52,8 @@ def test_a_gram_that_holds_a_word_of_too_few_letters_or_a_markup_command_is_not_
     assert term_counts(text, frozenset(), (1, 2), 2) == {"flow": 1, "rate": 1, "ab": 3}
     assert {"2 rate", "x", "c_ ab"} <= set(term_counts(text, frozenset(), (1, 2), 0))  # without the bound
     assert "cmd" not in term_counts(text, frozenset(), (1, 2), 0)
+    joined = term_counts("c_d q.v", frozenset(), (1, 2), 2)  # a word that joins two letters holds two (06 §3.1)
+    assert joined == {"c_d": 1, "q.v": 1, "c_d q.v": 1}
 
 
 def test_a_gram_longer_than_its_bound_is_not_counted() -> None:

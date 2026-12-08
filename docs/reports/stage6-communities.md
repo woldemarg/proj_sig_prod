@@ -199,8 +199,9 @@ Kept, with reasons:
 
 ## Carried to the owner
 
-- **The default analytics profile.** Confirm the starting values or pick another row of [the grid](#the-grid-for-the-default).
-  The pick is registered as the default before Stage 9 builds a map on it.
+- **The default analytics profile: decided.** The owner picked the row with level-2 resolution 0.5 of
+  [the grid](#the-grid-for-the-default) at the Stage 7 gate (2026-12-08; PL-77); it is the registered default that
+  Stage 9 builds the map on.
 - **The detection library's licence: decided.** Only `leidenalg` (GPL-3.0-or-later) has all four properties
   ([stage6-library-check](stage6-library-check.md)). The owner accepted its licence on 2026-12-08 (PL-72), so PR #136
   may merge.

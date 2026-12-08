@@ -17,7 +17,8 @@ process?
 - On the stack, with the reference corpus's texts and the LLM gateway's container stopped: each of the 387 active
   concepts and each of the 29 communities of the current run on the eighth epoch has a passport, no other node has one,
   and each stream's newest passports event is on that epoch and run. A second run on the same stack imports nothing and
-  checks again.
+  checks again. Those are the gate's numbers, before the owner's decisions; under the decided profile the run has 31
+  communities, each with its passport ([below](#after-the-owners-decisions)).
 
 **The owner's decisions** (2026-12-08, PL-77; [below](#after-the-owners-decisions)):
 - **The default analytics profile**, open since the [Stage 6 gate](stage6-communities.md#the-grid-for-the-default):
