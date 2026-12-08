@@ -41,6 +41,11 @@ mention cache's import, the reference corpus's name layer) and the import tool t
 - English for code, comments, documentation, commits and pull requests; Ukrainian for issue text.
 - One issue, one branch (`m<milestone>/<id>-<slug>`, e.g. `m2/wp3.1-reference-capture`), one PR into `develop`. The
   owner merges.
+- An open PR is watched until it merges. Every comment and review thread on it, the owner's or a reviewer's, gets a
+  reply in its thread: a finding that holds is fixed on the PR's branch with the gate rerun before the push, and its
+  thread resolved naming the commit; one that does not hold, or is deferred to a named work package, stays open
+  with the reason, for the owner. A reviewer posts its findings as comments on the PR, inline where the diff shows
+  the line and the rest in one summary, as a review of type comment; it writes no report file into the repository.
 - Names of jobs, events, read contracts and identifiers are defined only in
   `docs/ssd/infrastructure/10-contracts-and-data-models.md`. A deviation from a specification found while coding is
   fixed in that specification in the same PR and recorded in `docs/ssd/traceability-matrix.md`.
