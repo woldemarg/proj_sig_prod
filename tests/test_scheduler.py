@@ -136,7 +136,7 @@ def test_without_an_open_campaign_a_pass_skips_a_campaign_s_events_and_moves_pas
 def test_a_campaign_s_read_moves_its_own_position_rebinds_at_its_switch_and_its_epoch_leads_to_normal_work(
     url: str,
 ) -> None:
-    profiles = bind(url, growth={}, passport={})  # passport: what an epoch leads to; the API binds it from Stage 7
+    profiles = bind(url, growth={}, passport={})  # passport: what an epoch leads to
     campaign = str(uuid.uuid4())
     with connect(url) as admin:
         [(to,)] = admin.execute("SELECT pipeline.register_profile('growth', 'other', '{}')").fetchall()

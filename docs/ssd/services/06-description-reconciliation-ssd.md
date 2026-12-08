@@ -159,6 +159,19 @@ language, and a bigram that holds one, is not counted. No chunk has a language y
 without one takes the lists `terms.no_language` names. A language without a list is not filtered: tokenisation and stop
 words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)).
 
+[Proposed, PL-73] The service registers a default profile of each kind (its `profiles.json`). Their values are
+starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`) and Ukrainian (`uk`),
+are data in that file and are left out here. The default passport profile:
+
+```json
+{
+  "terms": {"count": 8, "ngrams": [1, 2], "kept_per_node": 200, "no_language": ["en", "uk"]},
+  "entities": {"count": 5},
+  "medoids": {"count": 3, "candidates": 20, "diversity": 0.3},
+  "sketch": {"size": 128}
+}
+```
+
 ### 3.2 Summary profile
 
 | Parameter | Meaning | Value |
@@ -174,6 +187,22 @@ words for it stay open (G-11 in the [traceability matrix](../traceability-matrix
 
 [Proposed, PL-63] The number of parallel generations is not a profile parameter: it depends on the deployment and is
 the setting `IG_DESCRIPTION_PREWARM_CONCURRENCY` only (section 9).
+
+[Proposed, PL-73] The profile's `config` nests the names above at their dots. Stage 7 reads only `stale_shift`. The
+prompt and the body's bounds do not exist before Stage 8 writes the prompt and reviews its sample, so they are null
+here, and Stage 8 registers the default it binds. The default summary profile:
+
+```json
+{
+  "route": "summary",
+  "prompt": null,
+  "context": {"chunks": 6, "max_input_tokens": 2000},
+  "output": {"max_tokens": 600, "body_chars": null},
+  "language": "passages",
+  "stale_shift": 0.2,
+  "prewarm": {"levels": [2], "top_n": 20}
+}
+```
 
 ---
 
@@ -217,10 +246,12 @@ Notes:
   where `form` is the entity's canonical form at the basis, `chunks` its frequency in the node and `score` its rank
   (section 3), by score descending, then by `entity_id`; `medoid_chunks` is `[{"chunk_id": id, "cosine": number}]`,
   at most `medoids.count`, in the order of selection, where `cosine` is the chunk's cosine to the node's centroid.
-- [Proposed, PL-58] `summaries.updated_at` is stamped on every change of the row, a change of state included, and
-  `summaries_v1` publishes it. The cool-down of a `failed` row counts from it (section 7.5). `passports` and
-  `summaries` each have an index on (`corpus_id`, `updated_at`), for the validator of navigation's answers, which reads
-  the count and the newest `updated_at` of a corpus's passports and of its summaries.
+- [Proposed, PL-58, PL-73] `passports.updated_at` and `summaries.updated_at` are stamped by the database, from the
+  clock, on every change of the row, a change of state included; a write of the same values (a repeat, section
+  7.6), or of a summary's `requests` alone, is no change and keeps the stamp. `summaries_v1` publishes it. The
+  cool-down of a `failed` row counts from it (section 7.5). `passports` and `summaries` each have an index on
+  (`corpus_id`, `updated_at`), for the validator of navigation's answers, which reads the count and the newest
+  `updated_at` of a corpus's passports and of its summaries.
 - [Proposed, PL-63] `summaries.links` is an array of the node references the summary links to, resolved from the
   numbers of its `Links:` line (section 7.5). An empty array is valid: a node without neighbours gives none.
 - A summary row is the cache. There is one current summary per node; a regenerated summary replaces the text in
@@ -324,7 +355,9 @@ stateDiagram-v2
 
 While a row with earlier text is `generating` or `failed`, readers of `summaries_v1` still get that text, with the
 state. A summary of another `summary` profile than the bound one is read as `stale`: `summaries_v1` compares the
-row's `summary_profile` with the binding, so a profile change needs no job.
+row's `summary_profile` with the binding, so a profile change needs no job. [Proposed, PL-73] Only a `fresh` row
+reads so: a claim or a failure keeps its state and its cool-down. A corpus that binds no `summary` profile has nothing
+to compare with, and its rows keep their state.
 
 [Proposed, PL-58] `summaries`, `summaries_v1` and the default `summary` profile exist from Stage 7. The passport jobs
 apply the reconciliation half of this machine (`stale`, `closed`) from then on; no row is generated before Stage 8, so
@@ -495,7 +528,7 @@ Sequence: the description branch of
 |---|---|---|
 | Runtime | CPU container | CPU container, stateless |
 | Replicas | one or more; passport jobs are one per corpus and ordered, so replicas serve several corpora at once, and pre-warming runs beside them | two or more for availability where required |
-| Configuration | `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION` | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
+| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION` | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
 | Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`); `IG_DESCRIPTION_GENERATING_LEASE` (a claim's time, for requests and pre-warming alike, PL-63) | the same |
 | External dependencies | PostgreSQL; `llm-gateway` for pre-warming only | PostgreSQL; `llm-gateway` |
 | Health | `/ready` when the database is reachable | `/ready` when the database is reachable; the gateway's state is reported, not required |

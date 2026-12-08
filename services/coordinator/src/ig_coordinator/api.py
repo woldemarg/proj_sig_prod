@@ -20,7 +20,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, RESOLVED, SEALED, operator_run
+from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, REFRESH, RESOLVED, SEALED, operator_run
 from ig_coordinator.scheduler import CONSUMER
 
 SCHEMA_VERSION = 24  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
@@ -59,8 +59,14 @@ FIXED: tuple[tuple[str, str, set[ProfileKind], str], ...] = (
         {"analytics"},
         "the corpus has a run job: its analytics profile changes only with a reanalyse campaign (09 §6, §8)",
     ),
+    (
+        "SELECT FROM pipeline.jobs WHERE corpus_id = %s AND job_type = %s LIMIT 1",
+        REFRESH,
+        {"passport"},
+        "the corpus has a concept refresh job: its passport profile changes only with a repassport campaign"
+        " (09 §6, §8)",
+    ),
 )
-UNBUILT: set[ProfileKind] = {"passport"}  # the stage that runs its jobs is Stage 7 (09 §6)
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
 CampaignKind = Literal["rebuild_corpus", "reextract", "reresolve", "restructure", "regrow", "reanalyse", "repassport"]
 # The campaigns of Stages 3 and 4 (09 §8): the event of each one's stage's batches (`scheduler.KINDS`: what it rebinds)
@@ -322,8 +328,6 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         wrong = sorted(kind for kind, profile in body.profiles.items() if kind_of.get(profile) != kind)
         if wrong:
             raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
-        if unbuilt := sorted(UNBUILT.intersection(kinds)):
-            raise http.ApiError("invalid_request", "these kinds are bound from Stage 7 (09 §6)", {"kinds": unbuilt})
         rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
         bound = {row["kind"]: row["profile_id"] for row in rows}
         if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
