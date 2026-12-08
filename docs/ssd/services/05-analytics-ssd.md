@@ -345,7 +345,9 @@ layer of the reference corpus into `fixtures/reference/health.json`: each marker
 set and the version of the library that computed it. Counts and the degree maximum must equal the reference;
 `clustering` and `modularity` must agree within 0.01, absolute. Clustering does not depend on the order of the nodes,
 so a larger difference in it means the graphs differ. Louvain's result does depend on the order in which it visits
-the nodes, which another numbering of the anchors changes; that is what the tolerance absorbs. The detection library
+the nodes and each node's neighbours: the service adds both in order, so its result does not depend on the order of
+the export's rows (AN-11), while the prototype's co-mention matrix leaves each row's neighbours unsorted; that is what
+the tolerance absorbs. The detection library
 is not run on the co-mention graph. If the service's library version and the capture's disagree beyond the tolerance,
 the disagreement is reported to the owner as a PL row, not tuned away.
 

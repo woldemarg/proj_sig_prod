@@ -444,12 +444,14 @@ version = "0.1.0"
 source = { editable = "services/analytics" }
 dependencies = [
     { name = "ig-common" },
+    { name = "networkx" },
     { name = "uvicorn" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "ig-common", editable = "libs/ig_common" },
+    { name = "networkx", specifier = ">=3.7" },
     { name = "uvicorn", specifier = ">=0.55.0" },
 ]
 
