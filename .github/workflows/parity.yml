@@ -69,7 +69,7 @@ jobs:
         run: uv run --no-project --with httpx python tools/compose/m1.py
       - name: the reference corpus with both layers through the stack to eight epochs (12 Stage 3)
         run: uv run --no-project --with httpx python tools/compose/m2.py
-      - name: the reference corpus through the stack to a run on its eighth epoch (12 Stage 6)
+      - name: the reference corpus through the stack to a run on its eighth epoch and its passports (12 Stages 6, 7)
         run: uv run --no-project --with httpx python tools/compose/demo.py
       - name: the services' logs
         if: failure()

@@ -56,14 +56,16 @@ def epochs(corpus: str = CORPUS, event_type: str = "graph.epoch.published.v1") -
 
 
 def bind(corpus: str, title: str, services: tuple[str, ...] = PROFILES) -> None:
-    """The corpus bound to every profile of the services' default sets, the `parity` extractor among them."""
+    """The corpus bound to every profile of the services' default sets, the `parity` extractor among them, and no
+    `summary` profile: passports need no model (06 §10 criterion 2), and summaries are Stage 8's."""
     profiles = {}
     for service in services:
         for profile in json.loads(
             (ROOT / f"services/{service}/src/ig_{service}/profiles.json").read_text(encoding="utf-8")
         ):
-            if profile["kind"] != "extractor" or profile["name"] == "parity":  # the same content: the same id
-                profiles[profile["kind"]] = call("POST", "/profiles", json=profile)["profile_id"]
+            kind = profile["kind"]  # of the extractors, `parity` only: the same content gets the same id
+            if kind != "summary" and (kind != "extractor" or profile["name"] == "parity"):
+                profiles[kind] = call("POST", "/profiles", json=profile)["profile_id"]
     call("PUT", f"/corpora/{corpus}", json={"title": title, "profiles": profiles})
 
 

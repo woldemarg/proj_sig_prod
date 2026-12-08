@@ -25,6 +25,11 @@ STOP = passport.stop_words(CONFIG["terms"], None)
 ENTITIES, TERMS = CONFIG["entities"]["count"], CONFIG["terms"]["count"]
 MEDOIDS = (CONFIG["medoids"]["candidates"], CONFIG["medoids"]["count"], CONFIG["medoids"]["diversity"])
 JOBS = "SELECT job_id::text, status, result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
+TABLES = [
+    *(f"SELECT * FROM description.{t} ORDER BY 1, 2, 3" for t in ("passports", "node_terms", "term_totals")),
+    "SELECT * FROM description.level_stats",
+    "SELECT node_ref, state FROM description.summaries ORDER BY 1",
+]
 ACTIVE = """
 SELECT c.concept_id, c.centroid::real[] FROM graph.concepts c JOIN graph.growth_runs r USING (growth_run)
 WHERE r.state = 'active' AND c.status = 'active' AND c.created_batch_seq <= %s ORDER BY 1
@@ -267,14 +272,41 @@ def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url:
     planted(url, {})
     assert described(url)  # every passport on epoch 2
     [(through,)] = rows(url, "SELECT through_batch_seq FROM graph.epochs WHERE epoch = 1")
-    tables = [STORED] + [f"SELECT * FROM description.{t} ORDER BY 1, 2, 3" for t in ("node_terms", "term_totals")]
-    tables.append("SELECT * FROM description.level_stats")
-    before = [rows(url, query) for query in tables]
+    before = [rows(url, query) for query in TABLES]
     concept = key(ordered(found(url))[0])
     named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
     with connect(url, "description") as conn:
         assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
-    assert [rows(url, query) for query in tables] == before
+    assert [rows(url, query) for query in TABLES] == before
+
+
+def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The late attempt computed the node on epoch 1 as active; before its write, the next epoch made the node dormant
+    and a later job removed its passport and closed its summary (06 §7.6)."""
+    profile = grown(url)["passport"]
+    assert described(url)
+    concept = key(ordered(found(url))[0])
+    node = f"concept:{concept}"
+    summary(url, node, [concept])
+    [(through,)] = rows(url, "SELECT through_batch_seq FROM graph.epochs WHERE epoch = 1")
+    original, after = concepts.ahead, []
+
+    def late(conn: Any, named: Any) -> bool:
+        monkeypatch.setattr(concepts, "ahead", original)
+        dormant = ("UPDATE graph.concepts SET status = 'dormant' WHERE concept_id = %s", (concept,))
+        planted(url, {node: "status_changed"}, dormant)
+        assert described(url)
+        after.append([rows(url, query) for query in TABLES])
+        return bool(original(conn, named))
+
+    monkeypatch.setattr(concepts, "ahead", late)
+    named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept}
+    with connect(url, "description") as conn:
+        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+    assert after and [rows(url, query) for query in TABLES] == after[0]
+    assert node not in found(url) and states(url)[node] == "closed"
 
 
 def test_two_epochs_coalesced_into_one_job_give_the_parts_of_two_jobs(url: str, growth: str) -> None:

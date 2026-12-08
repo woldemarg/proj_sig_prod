@@ -404,12 +404,13 @@ says, and its representative chunks are chosen among them as section 3 says.
 
 [Proposed, PL-75] The job takes its nodes, the changed ones and those of the set-based check below together, in the
 order of their ids. A node a change names whose passport is already on the job's basis is skipped, so a retry after a
-crash recomputes only the nodes the crash left (section 7.6); the retry's result and event count only its own writes.
-A node's transaction takes a lock of the corpus's term counts before it reads the node's stored counts, so that an
-attempt whose lease ran out and the attempt after it never apply one node's difference twice. Under that lock it writes
-nothing, neither a passport nor a removal, when the node's passport is already on the job's basis or a newer one: a
-later attempt of the job wrote it after this attempt's lease ran out, possibly on a newer epoch, and the next job would
-not take the node again.
+crash recomputes only the nodes the crash left (section 7.6); the retry's result and event count only its own writes. A
+node's transaction takes a lock of the corpus's term counts before it reads the node's stored counts, so that an attempt
+whose lease ran out and the attempt after it never apply one node's difference twice. Under that lock it writes nothing,
+neither a passport nor a removal, when the node's passport is already on the job's basis or a newer one: a later attempt
+of the job wrote it after this attempt's lease ran out, possibly on a newer epoch, and the next job would not take the
+node again. Nor does it write a passport for a node it reads under that lock as no longer active: a later attempt may
+have removed the node's passport and closed its summary.
 
 [Proposed, PL-58] Each node is recomputed in its own transaction, which writes its term counts, changes `term_totals`
 and `level_stats` only by the difference of the node's old and new counts, and stores its passport. Concept passports

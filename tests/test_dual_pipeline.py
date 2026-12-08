@@ -1,13 +1,15 @@
-"""09 §11 on the real handlers of both graph branches, of the entity service and of analytics, with the `stub` model
-(plans WP3.12 and WP6.9, the Stage 3 and Stage 6 gates).
+"""09 §11 on the real handlers of both graph branches, of the entity service, of analytics and of the passports, with
+the `stub` model (plans WP3.12, WP6.9 and WP7.5, the Stage 3, Stage 6 and Stage 7 gates).
 
 The end-to-end row: a three-batch corpus with every layer runs to its three epochs and a run on the third, with every
 job `succeeded`, while each process is stopped once (`pipelinetest.once`, a `Crash` in one thread: the process's other
 worker threads go on): the sealer before its commit, the scheduler in the middle of a pass, and the resolver, the
-structural build and the run inside their write transactions, whose jobs another worker then runs. It ends where an
-undisturbed run ends: its latent layer as the engine grows it in memory, its links and structural counters as those of
-an entity-only twin run one job at a time, and one succeeded run on the last epoch with every active concept in one
-level-1 community (PL-53: not the number of runs, which depends on timing). A batch resolved and built twice changes
+structural build and the run inside their write transactions, and the concept refresh after its first node and the
+community refresh after its first level, whose jobs another worker then runs. It ends where an undisturbed run ends:
+its latent layer as the engine grows it in memory, its links and structural counters as those of an entity-only twin
+run one job at a time, one succeeded run on the last epoch with every active concept in one level-1 community, and a
+passport for every active concept and every community of that run (PL-53: not the number of runs or of refresh jobs,
+which depends on timing). A batch resolved and built twice changes
 nothing, the completion events of each ordered job type are in batch order (criterion 2), and the progress contract
 shows each batch's stages (criterion 4).
 
@@ -17,6 +19,8 @@ nothing else."""
 from typing import Any
 
 import pytest
+from descriptiontest import CONFIG as PASSPORT
+from descriptiontest import HANDLERS as DESCRIPTION
 from entitytest import NAMED, STUB, bound, document, settle
 from entitytest import sealed as sealed_in
 from graphtest import ABSOLUTE, CONFIG, REQUEUE, around, arrays, loaded, working, write
@@ -26,6 +30,7 @@ from ig_analytics import run as analytics
 from ig_common.profiles import profile_set
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
+from ig_description import communities, concepts
 from ig_entity import extract, resolve
 from ig_graph import engine, epochs, latent, structural
 from ig_graph.__main__ import HANDLERS
@@ -47,10 +52,16 @@ NAMES = [
 ]
 JOBS = """
 SELECT job_type, scope->>'id', status, attempt FROM pipeline.jobs WHERE corpus_id = %s
-ORDER BY job_type, (scope->>'id')::int
+ORDER BY job_type, length(scope->>'id'), scope->>'id'  -- a batch or an epoch by number; a run's id
 """
 JOB_OF = "SELECT job_id FROM pipeline.jobs WHERE corpus_id = 'c' AND job_type = %s AND scope->>'id' = %s"
 BUILT = "SELECT batch_seq, counts FROM graph.structural_log WHERE corpus_id = %s ORDER BY batch_seq"
+STREAMS = """
+SELECT a.epoch, c.run_id = r.run_id, r.based_on_epoch FROM description.applied a, description.applied c,
+     analytics_api.runs_v1 r
+WHERE (a.corpus_id, a.stream) = ('c', 'concepts') AND (c.corpus_id, c.stream) = ('c', 'communities')
+  AND r.corpus_id = 'c' AND r.current
+"""  # each passport stream's marker: the last epoch, and the current run on it (06 §10 criterion 1)
 LAYERS = (
     *(f"entity.{name}" for name in ("entities", "forms", "links", "link_changes", "applied", "mentions")),
     *(f"graph.{name}" for name in ("entity_nodes", "chunk_entities", "entity_comention", "structural_state")),
@@ -65,6 +76,10 @@ def texts(seq: int, corpus: str = "c") -> list[str]:
 
 def published(url: str, count: int) -> bool:
     return until(lambda: len(rows(url, "SELECT epoch FROM graph.epochs")) == count, 60)
+
+
+def done(url: str) -> bool:
+    return {status for _, _, status, _ in rows(url, JOBS, "c")} == {"succeeded"}
 
 
 def snapshot(url: str) -> list[Any]:
@@ -85,7 +100,7 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
     url: str, growth: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bound(url, structural=ABSOLUTE)
-    bind(url, name="a", analytics=DEMO["config"])
+    bind(url, name="a", analytics=DEMO["config"], passport=dict(PASSPORT))
     memory, activations, counts = engine.ConceptStore(), [], []
 
     def written(seq: int) -> None:
@@ -97,11 +112,17 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
         members = len(GraphSnapshot.from_state(memory.embeddings, activations, edges).act_chunk)
         counts.append({"concepts": len(memory.chunk_counts), "memberships": members, "related_to_edges": len(edges)})
 
-    with working(url, GRAPH, 2), working(url, ENTITY, 2, role="entity"), working(url, ANALYTICS, 2, role="analytics"):
+    analysing = working(url, ANALYTICS, 2, role="analytics")
+    describing = working(url, DESCRIPTION, 3, role="description")  # two of them are stopped
+    with working(url, GRAPH, 2), working(url, ENTITY, 2, role="entity"), analysing, describing:
         written(1)
-        with running(url), connect(url, "ingestion") as conn:
-            seal(conn, "c")
-            assert published(url, 1)
+        with monkeypatch.context() as patched:  # epoch 1's concept refresh stops after its first node
+            refreshed = once(patched, concepts, "refreshed")
+            with running(url), connect(url, "ingestion") as conn:
+                seal(conn, "c")
+                assert published(url, 1)
+                assert refreshed.wait(60)
+        lease_expired(url, concepts.JOB, "1")
 
         written(2)  # the sealer stops before its commit; then batches 2 and 3 are sealed with the scheduler stopped
         with pytest.raises(Crash), connect(url, "ingestion") as dropped, dropped.transaction():
@@ -134,8 +155,14 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
         stopped = "SELECT scope->>'id' FROM pipeline.jobs WHERE job_type = %s AND status = 'running'"
         [(scope,)] = rows(url, stopped, analytics.JOB)
         lease_expired(url, analytics.JOB, scope)
-        with running(url):
-            assert until(lambda: {status for _, _, status, _ in rows(url, JOBS, "c")} == {"succeeded"}, 60)
+        with monkeypatch.context() as patched:  # a community refresh stops after its first level
+            died = once(patched, communities, "levelled")
+            with running(url):
+                assert died.wait(60)
+        [(scope,)] = rows(url, stopped, communities.JOB)
+        lease_expired(url, communities.JOB, scope)
+        with running(url):  # every job done, and the last jobs, which those done may have yet to enqueue
+            assert until(lambda: done(url) and rows(url, STREAMS) == [(3, True, 3)], 60)
 
         before = snapshot(url)  # batch 3 resolved and built again
         with connect(url) as admin:
@@ -168,11 +195,19 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
         for job_type in sorted((extract.JOB, resolve.JOB, structural.JOB, latent.JOB, epochs.JOB))
         for seq in (1, 2, 3)
     ]
-    assert [row for row in rows(url, JOBS, "c") if row[0] != analytics.JOB] == expected
+    timed = (analytics.JOB, concepts.JOB, communities.JOB)  # how many of these depends on timing (PL-53)
+    assert [row for row in rows(url, JOBS, "c") if row[0] not in timed] == expected
     [(run_id, epoch)] = rows(url, "SELECT run_id, based_on_epoch FROM analytics_api.runs_v1 WHERE current")
-    concepts = "SELECT concept_id FROM graph_api.concepts_v1 WHERE corpus_id = 'c' AND status = 'active' ORDER BY 1"
+    active = "SELECT concept_id FROM graph_api.concepts_v1 WHERE corpus_id = 'c' AND status = 'active' ORDER BY 1"
     members = "SELECT concept_id FROM analytics_api.community_members_v1 WHERE run_id = %s ORDER BY 1"
-    assert epoch == 3 and rows(url, members, run_id) == rows(url, concepts)
+    assert epoch == 3 and rows(url, members, run_id) == rows(url, active)
+    held = (
+        "SELECT 'community:' || community_id FROM analytics_api.communities_v1 WHERE run_id = %s AND status = 'active'"
+    )
+    nodes = {f"concept:{c}" for (c,) in rows(url, active)} | {node for (node,) in rows(url, held, run_id)}
+    assert {node for (node,) in rows(url, "SELECT node_ref FROM description.passports")} == nodes
+    bases = "SELECT DISTINCT basis->>'run_id' FROM description.passports WHERE node_ref LIKE 'community:%%'"
+    assert rows(url, bases) == [(str(run_id),)]
     progress = rows(url, "SELECT batch_seq, job_type, status FROM pipeline_api.batch_progress_v1 WHERE corpus_id = 'c'")
     stages = (extract.JOB, resolve.JOB, structural.JOB, latent.JOB)
     assert {(seq, stage, "succeeded") for seq in (1, 2, 3) for stage in stages} <= set(progress)

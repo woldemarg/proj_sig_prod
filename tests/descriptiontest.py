@@ -45,13 +45,14 @@ def scattered(seed: int) -> np.ndarray:
     return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
 
 
-def grown(url: str, documents: int = 3, **profiles: str | dict[str, Any]) -> dict[str, str]:
+def grown(url: str, documents: int = 3, named: bool = True, **profiles: str | dict[str, Any]) -> dict[str, str]:
     """Corpus `c` with both layers, the default passport profile (unless `profiles` names another) and `profiles` bound,
-    epoch 1 published over `documents` documents of five directions each, and its jobs queued; the bound profiles' ids
-    by kind."""
+    epoch 1 published over `documents` documents of five directions each, their texts in lower case unless `named` (so
+    that the stub extracts no name), and its jobs queued; the bound profiles' ids by kind."""
     bound(url, structural=ABSOLUTE)
     ids = bind(url, name="d", **({"passport": dict(CONFIG)} | profiles))
-    write(url, *((f"d{n}", scattered(n), texts("ABCD"[n - 1], "B" if n == 3 else "")) for n in range(1, documents + 1)))
+    given = [texts("ABCD"[n - 1], "B" if n == 3 else "") for n in range(1, documents + 1)]
+    write(url, *((f"d{n}", scattered(n), t if named else [x.lower() for x in t]) for n, t in enumerate(given, 1)))
     sealed(url)
     assert run(url)
     settle(url)
