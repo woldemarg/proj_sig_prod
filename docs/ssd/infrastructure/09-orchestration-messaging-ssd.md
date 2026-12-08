@@ -256,8 +256,7 @@ scheduler lock, so it reads the binding after any rebinding in progress and cann
 A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
 that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
 The kinds of the coalesced job types are bindable from the stages that run those jobs: `analytics` from Stage 6 and
-`passport` from Stage 7. Before its stage the same request refuses with `invalid_request` to bind one (section 6.1;
-IM-17, PL-51).
+`passport` from Stage 7 (IM-17, PL-51). From Stage 7 every kind is bindable (PL-73).
 [Proposed, PL-51, PL-66] Once a corpus has a job of `analytics.detect_communities`, in any state, the request
 refuses with `conflict` to change its `analytics` profile, and once it has a job of `description.refresh_concepts`,
 to change its `passport` profile, as it refuses the per-batch kinds after a sealed batch: a job runs under the

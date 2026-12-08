@@ -43,6 +43,7 @@ services:
     command: ["psql", "-v", "ON_ERROR_STOP=1", "-v", "coordinator=${IG_COORDINATOR_DB_PASSWORD:-coordinator}",
               "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-v", "graph=${IG_GRAPH_DB_PASSWORD:-graph}",
               "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}", "-v", "analytics=${IG_ANALYTICS_DB_PASSWORD:-analytics}",
+              "-v", "description=${IG_DESCRIPTION_DB_PASSWORD:-description}",
               "-v", "navigation=${IG_NAVIGATION_DB_PASSWORD:-navigation}", "-f", "/credentials.sql"]
     environment:
       PGHOST: postgres
@@ -130,6 +131,20 @@ services:
     healthcheck:
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/ready')"]
+    depends_on:
+      credentials: { condition: service_completed_successfully }
+
+  description:  # passports, their reconciliation and, from Stage 8, summaries; its HTTP is internal (11 §6)
+    <<: *hardened
+    build: { context: ../.., args: { PACKAGE: ig-description } }
+    command: ["python", "-m", "ig_description"]
+    environment:
+      IG_DATABASE_URL: postgresql://description:${IG_DESCRIPTION_DB_PASSWORD:-description}@postgres:5432/insightgraph
+      IG_DESCRIPTION_HTTP_HOST: 0.0.0.0
+    restart: unless-stopped
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8086/ready')"]
     depends_on:
       credentials: { condition: service_completed_successfully }
 

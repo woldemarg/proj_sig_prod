@@ -8,6 +8,7 @@ import yaml
 from ig_analytics import __main__ as analytics
 from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
+from ig_description import __main__ as description
 from ig_entity import __main__ as entity
 from ig_entity import mentions
 from ig_graph import __main__ as graph
@@ -18,7 +19,20 @@ from ig_llm_gateway import stub
 from ig_navigation import __main__ as navigation
 
 COMPOSE = Path(__file__).resolve().parents[1] / "deploy" / "compose" / "compose.yaml"
-PROCESSES = (coordinator, entity, mentions, graph, analytics, ingestion, journal, gateway, stub, navigation, migrate)
+PROCESSES = (
+    coordinator,
+    entity,
+    mentions,
+    graph,
+    analytics,
+    description,
+    ingestion,
+    journal,
+    gateway,
+    stub,
+    navigation,
+    migrate,
+)
 
 
 def test_only_the_proxy_and_the_database_publish_a_port() -> None:

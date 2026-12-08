@@ -33,8 +33,8 @@ JOB_TYPES: dict[str, tuple[str, str | None]] = {
     "description.prewarm": ("summary", None),
     "navigation.build_layout": ("layout", None),
 }
-DETECT = "analytics.detect_communities"
-COALESCED = {DETECT, "description.refresh_concepts"}
+DETECT, REFRESH = "analytics.detect_communities", "description.refresh_concepts"
+COALESCED = {DETECT, REFRESH}
 # 09 §6.2 [Proposed]. ponytail: the changed-concepts share is not evaluated while a run may follow every epoch (PL-51);
 # Stage 5's measured run time sets both thresholds.
 MIN_EPOCHS_BETWEEN_RUNS = 1
