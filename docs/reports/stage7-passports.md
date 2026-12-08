@@ -19,17 +19,19 @@ process?
   and each stream's newest passports event is on that epoch and run. A second run on the same stack imports nothing and
   checks again.
 
-**Three decisions are the owner's**, beside the default analytics profile still open from the
-[Stage 6 gate](stage6-communities.md#the-grid-for-the-default) (needed before Stage 9 builds a map):
-- **Whether the passports read well.** A passport holds the corpus's own words: its top terms, entity forms and the
-  beginnings of its representative chunks. A sample of them cannot be committed, since the repository's documents
-  carry no topic words (AGENTS). `demo.py` writes it where `IG_PASSPORT_SAMPLE` names a file, outside the
-  repository; this report gives only counts.
-- **Short terms in the passport profile** ([below](#what-the-sample-shows)): whether the default profile drops
-  single characters and digits before Stage 9 builds a map on it.
-- **Pre-warming after a run that is no longer current** (WP8.6). A community job whose run a later run has
-  superseded still emits its passports event, and in Stage 8 a pre-warm follows every such event, a paid one. The
-  proposal: the pre-warm job skips a run that `runs_v1` does not hold as current, since the later run's job follows.
+**The owner's decisions** (2026-12-08, PL-77; [below](#after-the-owners-decisions)):
+- **The default analytics profile**, open since the [Stage 6 gate](stage6-communities.md#the-grid-for-the-default):
+  level-2 resolution 0.5, the rest as started.
+- **Short terms in the passport profile** ([below](#what-the-sample-shows)): to be improved. A gram that holds a word
+  of fewer than `terms.min_letters` letters (2 in the default) is no longer counted, and a markup command is no word.
+- **Pre-warming after a run that is no longer current** (WP8.6): the pre-warm job generates nothing for a run that
+  `runs_v1` does not hold as current. A community job whose run a later run has superseded still emits its
+  passports event, and in Stage 8 a pre-warm, a paid one, follows every such event.
+
+Still the owner's: **whether the passports read well.** A passport holds the corpus's own words: its top terms, entity
+forms and the beginnings of its representative chunks. A sample of them cannot be committed, since the repository's
+documents carry no topic words (AGENTS). `demo.py` writes it where `IG_PASSPORT_SAMPLE` names a file, outside the
+repository; this report gives only counts.
 
 ## Acceptance criteria
 
@@ -107,6 +109,34 @@ markup word. Over every passport, as counts:
 A minimum term length and a rule against terms of digits only would remove them. That is a change of the passport
 profile, which a corpus cannot rebind once it holds a passports event (decision 3), so it is the owner's call
 before a corpus is built for the map: no gate of this milestone measures it.
+
+## After the owner's decisions
+
+PL-77 (WP7.5a): the demo analytics profile's level-2 resolution is 0.5, and the default passport profile's
+`terms.min_letters` is 2. A word of digits only has no letters, so the one bound covers both rules the owner asked
+for, and a fragment of a formula's subscript as well. Beyond the proposal, a markup command (a backslash and
+letters) is no word: the formula-heavy nodes' terms were led by such command names as much as by single letters.
+`demo.py` on a fresh Compose project, run twice, both exit 0:
+
+| Level | Active nodes | With a passport | Largest, concepts |
+|---:|---:|---:|---:|
+| 0 (concepts) | 387 | 387 | — |
+| 1 | 18 | 18 | 80 |
+| 2 | 13 | 13 | 160 |
+
+Passports of other nodes: none. The structural markers are again those of the prototype. One run on the eighth epoch
+covered the load (31 births); the concept refresh took 2 jobs, 387 nodes, 24.8 ms per node, the community refresh 1
+job, 31 nodes, 71.1 ms per node.
+
+| Nodes | Passports | Top terms | With a word of fewer than two letters | With a word the texts also write as a markup command | Passports led by one |
+|---|---:|---:|---:|---:|---:|
+| concepts | 387 | 3,096 | 0 | 22 (0.7 %) | 1 |
+| communities | 31 | 248 | 0 | 6 (2.4 %) | 2 |
+
+The last two columns count common words that the texts also use as command names, from ordinary sentences: a
+command itself never reaches the counts. In the new sample the largest concepts read as their subjects, where single
+letters and digits led them before. Left: an environment's name written in braces after a command (`\begin{…}`)
+still counts as a word; one appears in the sample.
 
 ## What is left to later stages
 
