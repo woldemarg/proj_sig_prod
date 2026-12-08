@@ -1,15 +1,14 @@
-"""The navigation process (07 §9): `python -m ig_navigation` registers its profile set as `navigation`, the writer of
-its schema, and serves the navigation API as `navigation_reader`, which is ready once the database answers and the read
-contracts hold what the release reads (07 §8; PL-34, PL-59)."""
+"""The navigation process (07 §9): `python -m ig_navigation` registers its profile set and runs the layout worker as
+`navigation`, the writer of its schema, and serves the navigation API as `navigation_reader`, which is ready once the
+database answers and the read contracts hold what the release reads (07 §8; PL-34, PL-59)."""
 
-import contextlib
 from typing import Any
 
 import ig_navigation.__main__ as navigation
 import pytest
 from fastapi.testclient import TestClient
 from ig_common import settings
-from ig_navigation import api
+from ig_navigation import api, layout
 from pgtest import needs_database, role_url, rows
 
 UNREACHABLE = "postgresql://navigation:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port
@@ -32,12 +31,30 @@ def started(monkeypatch: pytest.MonkeyPatch, environment: dict[str, str]) -> lis
     return served
 
 
+class Worker:
+    """In place of the layout worker: its address as its connection, and what the process did with it."""
+
+    def __init__(self, url: str, producer: str, handlers: dict[str, Any]) -> None:
+        self.conn, self.made, self.done = url, (producer, handlers), []
+
+    def start(self, poll_seconds: float) -> None:
+        self.done.append(("start", poll_seconds))
+
+    def release(self) -> bool:
+        self.done.append(("release",))
+        return False
+
+
 def test_the_process_serves_on_loopback_by_default_and_needs_its_database(monkeypatch: pytest.MonkeyPatch) -> None:
     registered: list[tuple[Any, str]] = []
-    monkeypatch.setattr(navigation.psycopg, "connect", contextlib.nullcontext)
+    workers: list[Worker] = []
+    monkeypatch.setattr(navigation, "Worker", lambda *made: workers.append(Worker(*made)) or workers[-1])
     monkeypatch.setattr(navigation, "register", lambda conn, package: registered.append((conn, package)))
     [options] = started(monkeypatch, NEEDED)
     assert registered == [("postgresql://layout", "ig_navigation")]  # as the writer, not as the API's reader
+    [worker] = workers
+    assert worker.made == ("navigation", {layout.JOB: layout.build_layout})
+    assert worker.done == [("start", 1.0), ("release",)]  # released once the server has stopped
     embedder, candidates = options.pop("app").state.search
     assert options == {"host": "127.0.0.1", "port": 8084, "log_config": None}
     assert (str(embedder.base_url), embedder.headers["X-Caller"], embedder.timeout.read) == (

@@ -106,7 +106,7 @@ The service owns three tables. Everything else it serves is read through contrac
 
 [Proposed] The three tables arrive with Stage 9 (migration 0032; PL-34, PL-78): a `layout_nodes` row holds a concept
 or a community at level 0 to 2, a circle in the unit circle and a parent community or none, and goes with its
-layout. A layout build deletes the layouts of runs that analytics has pruned, but the served one (WP9.2). `served`
+layout. A layout build deletes the layouts of runs that analytics has pruned, but the served one (PL-78). `served`
 is the one switch of the map: every read of the served run goes through it (section 7.1; PL-60).
 
 Read models. The API composes its responses from the contracts with joins inside PostgreSQL; it keeps no copy of graph
@@ -127,7 +127,11 @@ other value (PL-60). Level-2 circles are packed in the unit circle, level-1 circ
 inside theirs. A circle's area follows its `memberships` (a concept's: its member count, [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts)):
 siblings' areas are in proportion to it, and each packing is scaled to fit inside its parent. Siblings are placed by
 area descending, then by id. Every `x`, `y` and `r` is in the frame of the unit circle, so one viewport selects at
-every level.
+every level. [Proposed] The method is the front chain of Wang et al. (2006) as d3-hierarchy's `packSiblings` has it,
+ported; a packing is scaled so that the circle centred on its bounding box that holds it is its parent's, which leaves
+a little slack beside the smallest enclosing circle. An area is at least 1, so a community whose `memberships` is 0 and
+a concept the active growth run no longer holds still have a circle. The method takes square roots and the four
+operations only, and nothing random, so a run and a profile give the same rows on every platform (PL-79).
 
 Concept positions inside a level-1 community are part of the layout. Chunks and entities have no stored position; the
 web application arranges the few it shows around their concept.
@@ -282,7 +286,13 @@ epoch and a null lag (PL-33).
    [05 §7.2](05-analytics-ssd.md#72-steps-of-a-run). [Proposed] A failed build sets the layout `failed` and leaves
    `served` as it was (PL-60).
 
-Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and completes.
+Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and completes. [Proposed] The job takes the
+run and its epoch from its input. A run without communities (one that analytics has pruned, or never wrote) completes
+the job without work and without an event. The layout is `building` from before the packing, in a statement of its
+own, and `failed` after an error. The transaction of step 3 also deletes the layouts of runs that analytics has pruned,
+but the served one (PL-78). A layout's `metrics` are the build's seconds and its circles, `{"seconds", "nodes"}`, and
+`/metrics` gives those of each corpus's served layout; the event's `levels` counts the layout's levels, concepts
+included (PL-79).
 
 `navigation-api` only reads `served` and the layouts; it writes nothing. [Proposed] It runs under a read-only role,
 and the build under the `navigation` role (section 9; PL-59).
@@ -429,7 +439,7 @@ Sequence: the last steps of
 |---|---|---|---|
 | Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
-| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT` | none: the page calls the API on its own origin (PL-61) |
+| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`; [Proposed] `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
 | Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the two search functions (`EXECUTE` on `lexical_search_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
