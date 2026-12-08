@@ -274,3 +274,12 @@ def test_metrics_give_the_served_layouts_build_time(url: str, profile: str) -> N
         'ig_navigation_layout_nodes{corpus_id="c"} 13',
         f'ig_navigation_layout_seconds{{corpus_id="c"}} {metrics["seconds"]}',
     ]
+    with connect(url) as admin:  # a layout of a corpus without an epoch: its epoch is no sample
+        admin.execute(
+            "UPDATE navigation.layouts SET metrics = metrics || jsonb_build_object('epoch', NULL) WHERE run_id = %s",
+            (run_id,),
+        )
+    with TestClient(api.create(role_url(url, "navigation_reader"), 1, 1, 1.0)) as client:
+        text = client.get("/metrics").text
+    assert "ig_navigation_layout_epoch" not in text and "None" not in text
+    assert sorted(line for line in text.splitlines() if "{" in line) == sorted(lines)[1:]
