@@ -1,0 +1,75 @@
+"""Health reports (05 §7.4; PL-56): the markers of the three layers on a run's export, its supergraph and its two
+levels, by layer and name, each a row of `health_reports`. The structural layer's are computed as the prototype
+computes them, so that they compare with its reference (`fixtures/reference/health.json`): the co-mention graph
+unweighted, networkx's average clustering, and the modularity of networkx's Louvain partition at its default
+resolution with seed 42. A ratio that a graph without nodes or edges does not define is None."""
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
+
+import networkx as nx
+
+from ig_analytics.export import Export
+from ig_analytics.supergraph import Edge
+
+SEED = 42  # the prototype's, not the profile's (05 §7.4)
+Value = int | float | None
+
+
+def graph(nodes: Iterable[int], edges: Iterable[tuple[int, int, float]]) -> nx.Graph:
+    """A graph with its nodes and its edges in order, so that Louvain visits the nodes and each node's neighbours the
+    same way whatever the order of the export's rows (AN-11)."""
+    found = nx.Graph()
+    found.add_nodes_from(sorted(nodes))
+    found.add_weighted_edges_from(sorted(edges))
+    return found
+
+
+def shape(found: nx.Graph, isolated: str) -> dict[str, Value]:
+    """Nodes without an edge, connected components (an isolated node one of its own), the largest one's nodes and the
+    largest degree."""
+    degrees = [degree for _, degree in found.degree]
+    sizes = [len(part) for part in nx.connected_components(found)]
+    return {
+        isolated: sum(degree == 0 for degree in degrees),
+        "components": len(sizes),
+        "giant_component": max(sizes, default=0),
+        "degree_max": max(degrees, default=0),
+    }
+
+
+def report(
+    export: Export, edges: list[Edge], levels: tuple[Mapping[int, int], Mapping[int, int]]
+) -> dict[str, dict[str, Value]]:
+    """The markers by layer; `levels` maps every exported concept, and no other, to its community of level 1 and of
+    level 2."""
+    related = graph(export.concepts, export.related)
+    comention = graph(export.anchors, ((lo, hi, 1) for lo, hi in export.comention))  # unweighted, as the prototype's
+    supergraph = graph(export.concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in edges))
+    structural = {"bridging_anchors": comention.number_of_nodes(), "comention_edges": comention.number_of_edges()}
+    structural |= shape(comention, "isolated_anchors") | {
+        "clustering": nx.average_clustering(comention) if comention else None,
+        "modularity": (
+            nx.community.modularity(comention, nx.community.louvain_communities(comention, seed=SEED))
+            if comention.number_of_edges()
+            else None
+        ),
+    }
+    connected = shape(supergraph, "isolated_concepts")
+    markers: dict[str, Value] = {
+        "edges": len(edges),
+        "edges_semantic": sum(semantic > 0 for _, _, _, semantic, _ in edges),
+        "edges_entity": sum(entity > 0 for _, _, _, _, entity in edges),
+        "isolated_concepts": connected["isolated_concepts"],
+        "components": connected["components"],
+    }
+    for level, partition in enumerate(levels, 1):
+        parts: defaultdict[int, set[int]] = defaultdict(set)
+        for concept, community in partition.items():
+            parts[community].add(concept)
+        markers[f"communities_l{level}"] = len(parts)
+        markers[f"size_max_l{level}"] = max(map(len, parts.values()), default=0)
+        weighted = nx.community.modularity(supergraph, parts.values()) if supergraph.number_of_edges() else None
+        markers[f"modularity_l{level}"] = weighted  # by the edges' combined weight, at resolution 1
+    latent = {"concepts": related.number_of_nodes(), "related_edges": related.number_of_edges()}
+    return {"latent": latent | shape(related, "isolated_concepts"), "structural": structural, "supergraph": markers}

@@ -33,7 +33,7 @@ pythonpath = ["tools/parity", "tools/retrieval", "tests"]
 markers = ["parity: grows the reference corpus through the service path; the parity workflow runs it (-m parity)"]
 
 [[tool.mypy.overrides]]
-module = ["scipy.*", "sklearn.*", "threadpoolctl", "yaml"]  # ship no type information
+module = ["networkx.*", "scipy.*", "sklearn.*", "threadpoolctl", "yaml"]  # ship no type information
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
