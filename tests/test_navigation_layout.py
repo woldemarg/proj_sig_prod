@@ -9,18 +9,16 @@ import uuid
 from typing import Any
 
 import pytest
-from contracts import validate
 from fastapi.testclient import TestClient
 from ig_common.profiles import register
-from ig_common.worker import Worker
 from ig_navigation import api, layout
 from ig_navigation.layout import Node
+from navigationtest import built, planted, pruned
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import PROFILE, enqueue, logged_events
+from pipelinetest import PROFILE, logged_events
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
-JOBS = "SELECT job_id::text, status, result, error FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 LAYOUTS = "SELECT run_id::text, status, metrics FROM navigation.layouts ORDER BY built_at NULLS LAST, run_id"
 CIRCLES = """
 SELECT node_ref, level, parent_ref, x, y, r FROM navigation.layout_nodes WHERE run_id = %s ORDER BY x, y, node_ref
@@ -58,70 +56,6 @@ def profile(url: str) -> str:
     return packed
 
 
-def planted(url: str, epoch: int, tree: dict[str, dict[str, list[int]]] = TREE) -> tuple[str, dict[str, int]]:
-    """A succeeded run on `epoch` as analytics writes it, its communities minted: level-2 communities by name, each
-    with its level-1 ones and their concepts; `memberships` sums the concepts' member counts. The run's id, and each
-    name's community."""
-    run_id, ids = str(uuid.uuid4()), {}
-    with connect(url) as admin:
-        admin.execute(
-            "INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, based_on_epoch, status,"
-            " finished_at) VALUES (%s, gen_random_uuid(), 'c', 'analytics:x', %s, 'succeeded', now())",
-            (run_id, epoch),
-        )
-
-        def minted(name: str, level: int, parent: str | None, concepts: list[int]) -> None:
-            [(ids[name],)] = admin.execute(
-                "INSERT INTO analytics.communities (corpus_id, level, status, born_run, last_run)"
-                " VALUES ('c', %s, 'active', %s, %s) RETURNING community_id",
-                (level, run_id, run_id),
-            ).fetchall()
-            row = (run_id, ids[name], level, parent and ids[parent], len(concepts))
-            memberships = sum(COUNTS.get(concept, 0) for concept in concepts)
-            admin.execute("INSERT INTO analytics.run_communities VALUES (%s, %s, %s, %s, %s, %s)", (*row, memberships))
-
-        for top, middles in tree.items():
-            minted(top, 2, None, [c for concepts in middles.values() for c in concepts])
-            for middle, concepts in middles.items():
-                minted(middle, 1, top, concepts)
-                for concept in concepts:
-                    admin.execute(
-                        "INSERT INTO analytics.community_members VALUES (%s, %s, %s)", (run_id, concept, ids[middle])
-                    )
-    return run_id, ids
-
-
-def pruned(url: str, run_id: str) -> None:
-    """What analytics' write does to a run it no longer keeps (05 §5): its row stays, its per-run rows go."""
-    with connect(url) as admin:
-        admin.execute("DELETE FROM analytics.community_members WHERE run_id = %s", (run_id,))
-        admin.execute("DELETE FROM analytics.run_communities WHERE run_id = %s", (run_id,))
-
-
-def built(url: str, profile: str, run_id: str, epoch: int) -> tuple[str, Any, Any]:
-    """The run's layout job, enqueued as the coordinator does after its community passports, and run once by a
-    navigation worker that validates its jobs and events; the job's status, result and error."""
-    job = {
-        "job_type": layout.JOB,
-        "corpus_id": "c",
-        "scope": {"kind": "run", "id": run_id},
-        "profile_id": profile,
-        "ordering_key": None,
-        "sequence": None,
-        "input": {"run_id": run_id, "based_on_epoch": epoch},
-        "correlation_id": str(uuid.uuid4()),
-        "causation_id": str(uuid.uuid4()),
-    }
-    with connect(url, "coordinator") as conn:
-        [job_id] = enqueue(conn, job)
-    with connect(url) as admin:  # a retry's back-off over
-        admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (job_id,))
-    with Worker(role_url(url, "navigation"), "navigation", {layout.JOB: layout.build_layout}, validate=validate) as w:
-        assert w.run_once()
-    [(status, result, error)] = [(s, r, e) for i, s, r, e in rows(url, JOBS, layout.JOB) if i == job_id]
-    return status, result, error
-
-
 def expected(ids: dict[str, int], tree: dict[str, dict[str, list[int]]] = TREE) -> list[tuple[Any, ...]]:
     """The run's rows by the packing on the areas the build reads: `memberships`, a concept's member count, at least
     1."""
@@ -142,7 +76,7 @@ def expected(ids: dict[str, int], tree: dict[str, dict[str, list[int]]] = TREE) 
 
 
 def test_a_run_is_laid_out_and_served_with_its_event_in_one_transaction(url: str, profile: str) -> None:
-    run_id, ids = planted(url, 1)
+    run_id, ids = planted(url, 1, TREE)
     status, result, _ = built(url, profile, run_id, 1)
     assert result == {"run_id": run_id, "levels": 3, "nodes": 13, "layout_profile": profile}
     assert status == "succeeded" and rows(url, SERVED) == [(run_id, profile)]
@@ -154,12 +88,12 @@ def test_a_run_is_laid_out_and_served_with_its_event_in_one_transaction(url: str
 
 
 def test_a_layout_of_an_older_run_never_takes_the_map_back(url: str, profile: str) -> None:
-    older, _ = planted(url, 1)
-    newer, _ = planted(url, 2)
+    older, _ = planted(url, 1, TREE)
+    newer, _ = planted(url, 2, TREE)
     assert built(url, profile, newer, 2)[0] == built(url, profile, older, 1)[0] == "succeeded"  # out of order
     assert rows(url, SERVED) == [(newer, profile)]
     assert {status for _, status, _ in rows(url, LAYOUTS)} == {"ready"}
-    again, _ = planted(url, 3)
+    again, _ = planted(url, 3, TREE)
     assert built(url, profile, again, 3)[0] == "succeeded" and rows(url, SERVED) == [(again, profile)]
     with connect(
         url, "navigation"
@@ -173,9 +107,9 @@ def test_a_layout_of_an_older_run_never_takes_the_map_back(url: str, profile: st
 def test_a_failed_build_leaves_the_served_layout_and_its_retry_builds(
     url: str, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    served, _ = planted(url, 1)
+    served, _ = planted(url, 1, TREE)
     assert built(url, profile, served, 1)[0] == "succeeded"
-    failing, ids = planted(url, 2)
+    failing, ids = planted(url, 2, TREE)
     seen: list[tuple[Any, ...]] = []
 
     def failed(radii: list[float]) -> None:
@@ -194,9 +128,9 @@ def test_a_failed_build_leaves_the_served_layout_and_its_retry_builds(
 
 
 def test_a_build_deletes_the_layouts_of_pruned_runs_but_the_served_one(url: str, profile: str) -> None:
-    first, _ = planted(url, 2)
-    failed, _ = planted(url, 3)
-    kept, _ = planted(url, 4)
+    first, _ = planted(url, 2, TREE)
+    failed, _ = planted(url, 3, TREE)
+    kept, _ = planted(url, 4, TREE)
     assert built(url, profile, first, 2)[0] == "succeeded"
     with connect(url) as admin:
         admin.execute("INSERT INTO navigation.layouts VALUES ('c', %s, %s, 'failed', NULL, NULL)", (failed, profile))
@@ -208,13 +142,13 @@ def test_a_build_deletes_the_layouts_of_pruned_runs_but_the_served_one(url: str,
     assert {run for run, _, _ in rows(url, LAYOUTS)} == {first, failed, kept, elsewhere}
     for run_id in (first, failed, kept):
         pruned(url, run_id)
-    older, _ = planted(url, 1)
+    older, _ = planted(url, 1, TREE)
     assert built(url, profile, older, 1)[0] == "succeeded"  # switches nothing; the served run is pruned, yet kept
     assert {run for run, _, _ in rows(url, LAYOUTS)} == {kept, older, elsewhere} and rows(url, SERVED) == [
         (kept, profile)
     ]
     assert rows(url, "SELECT count(*) FROM navigation.layout_nodes WHERE run_id = %s", first) == [(0,)]  # its circles
-    newest, _ = planted(url, 5)
+    newest, _ = planted(url, 5, TREE)
     assert built(url, profile, newest, 5)[0] == "succeeded"
     assert {run for run, _, _ in rows(url, LAYOUTS)} == {older, newest, elsewhere} and rows(url, SERVED) == [
         (newest, profile)
@@ -224,8 +158,8 @@ def test_a_build_deletes_the_layouts_of_pruned_runs_but_the_served_one(url: str,
 def test_a_build_whose_run_is_pruned_meanwhile_leaves_its_layout_to_the_next(
     url: str, profile: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    served, _ = planted(url, 2)
-    late, _ = planted(url, 1)
+    served, _ = planted(url, 2, TREE)
+    late, _ = planted(url, 1, TREE)
     assert built(url, profile, served, 2)[0] == "succeeded"
     original = layout.pack
 
@@ -238,22 +172,22 @@ def test_a_build_whose_run_is_pruned_meanwhile_leaves_its_layout_to_the_next(
         status, result, _ = built(url, profile, late, 1)
     assert (status, result["nodes"]) == ("succeeded", 13) and rows(url, SERVED) == [(served, profile)]
     assert rows(url, "SELECT count(*) FROM navigation.layout_nodes WHERE run_id = %s", late) == [(13,)]  # as it says
-    newest, _ = planted(url, 3)
+    newest, _ = planted(url, 3, TREE)
     assert built(url, profile, newest, 3)[0] == "succeeded"
     assert {run for run, _, _ in rows(url, LAYOUTS)} == {served, newest}  # the next build deletes it
 
 
 def test_a_run_without_communities_and_a_layout_already_ready_complete_without_work(url: str, profile: str) -> None:
-    gone, _ = planted(url, 1)
+    gone, _ = planted(url, 1, TREE)
     pruned(url, gone)
     assert built(url, profile, gone, 1)[:2] == ("succeeded", None)
     assert built(url, profile, str(uuid.uuid4()), 1)[:2] == ("succeeded", None)  # a run analytics never wrote
-    elsewhere, _ = planted(url, 3)
+    elsewhere, _ = planted(url, 3, TREE)
     with connect(url) as admin:  # a run of another corpus
         admin.execute("UPDATE analytics.runs SET corpus_id = 'd' WHERE run_id = %s", (elsewhere,))
         admin.execute("UPDATE analytics.communities SET corpus_id = 'd' WHERE born_run = %s", (elsewhere,))
     assert built(url, profile, elsewhere, 3)[:2] == ("succeeded", None)
-    ready, _ = planted(url, 2)
+    ready, _ = planted(url, 2, TREE)
     with connect(url) as admin:  # as a job of another key, a campaign's, would have left it
         admin.execute("INSERT INTO navigation.layouts VALUES ('c', %s, %s, 'ready', now(), '{}')", (ready, profile))
     assert built(url, profile, ready, 2)[:2] == ("succeeded", None)
@@ -264,8 +198,8 @@ def test_a_run_without_communities_and_a_layout_already_ready_complete_without_w
 def test_metrics_give_the_served_layouts_build_time(url: str, profile: str) -> None:
     with TestClient(api.create(role_url(url, "navigation_reader"), 1, 1, 1.0)) as client:
         assert "ig_navigation_layout" not in client.get("/metrics").text
-        run_id, _ = planted(url, 2)
-        older, _ = planted(url, 1)
+        run_id, _ = planted(url, 2, TREE)
+        older, _ = planted(url, 1, TREE)
         assert built(url, profile, run_id, 2)[0] == built(url, profile, older, 1)[0] == "succeeded"
         [(metrics,)] = rows(url, "SELECT metrics FROM navigation.layouts WHERE run_id = %s", run_id)
         lines = [line for line in client.get("/metrics").text.splitlines() if "{" in line]

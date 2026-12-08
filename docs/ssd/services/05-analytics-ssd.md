@@ -197,6 +197,11 @@ Notes:
   that names a pruned run finds no rows: a community-passport job then completes without work, and the map answers as
   for a corpus without a served run ([07 §7.1](07-navigation-ssd.md#71-which-run-is-on-the-map)). Partitions replace
   the `DELETE` when a run's rows are too many to delete in the write.
+- [Proposed, PL-80] Beside the keys, the tables have the indexes that navigation's reads of the served run use
+  (migration 0033): `run_communities` by `community_id` (a community's rows in every kept run) and by (`run_id`,
+  `parent_id`) (a community's children), `community_members` by (`run_id`, `community_id`), `supergraph_edges` by
+  (`run_id`, `concept_hi`) and `community_edges` by (`run_id`, `level`, `community_hi`) (`BRIDGES` from the higher
+  end), and a GIN index on `lineage.from_ids` (the event that ended a community).
 - A community of the previous run that has no successor gets `status = retired`. A community absorbed by a merge gets
   `merged`; one replaced by a split gets `split` ([10 §4.4](../infrastructure/10-contracts-and-data-models.md#44-node-status-concept-entity-community)).
 - Everything here is recomputable from the graph, except identity: recomputing from nothing assigns new

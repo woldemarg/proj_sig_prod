@@ -149,13 +149,13 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 |---|---|---|
 | `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, position, basis}` |
-| `GET /nodes/{node_ref}/children` | `limit`, `cursor`, `order` (`size` or `weight`) | community → child communities or concepts; concept → chunks by weight; entity → chunks |
+| `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
-| `GET /status` | — | newest sealed batch, epoch, run, served layout, pipeline lag, bound profiles |
+| `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
@@ -164,7 +164,8 @@ arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `paren
 `invalid_request` until Stage 9 (PL-34). [Proposed] Every operation on communities (a community's details, its
 children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the health report) arrives in Stage 9 with
 `served`, since it reads the served run and no run is served before the first layout (section 7.1). The summary
-arrives in Stage 8 (PL-59).
+arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which arrives with WP9.4; `/subgraph` walks
+every relation when the request names none (PL-80).
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -183,8 +184,10 @@ answers the seeds and what they reach (PL-44).
 Node details. [Proposed] A node's `counts` are a chunk's concepts, mention links and name links; a concept's members
 and the batches that created and last changed it; an entity's mention and name degrees, their statuses and its
 specificity. `size` is a concept's member count and an entity's mention degree. A chunk becomes a node when it is
-sealed. A community is `not_found`, as is an id past the largest one, until Stage 9 (PL-44, PL-59). `redirect` names
-a merged node's successor; release v0 records no successor of a split, so a split node's `redirect` is empty (PL-44).
+sealed. An id past the largest one is `not_found`, and so is a community while no run is served (PL-44, PL-80).
+`redirect` names a merged or split node's successors, by id: a concept's from `graph_api.concept_redirects_v1`, an
+entity's its `redirect_to` (a split entity records none, so its `redirect` is empty; PL-44), a community's below
+(PL-80).
 
 [Proposed] From Stage 9 (PL-59): a community's details carry its level, its parent, its counts (concepts and
 `memberships`), its passport, its status and, for a community that is not `active`, its successors; its `size` is its
@@ -194,6 +197,25 @@ either way. A concept's `parent` is its level-1
 community in the served run, and its passport is the newest. `position` is the node's place in the served layout,
 `{level, x, y, r}`, and null for a node the layout does not hold (a chunk, an entity, a concept newer than the served
 run, a community outside it). With it the web application moves its window to a node reached in another branch.
+[Proposed] A community of the served run is `active` there, whatever its identity row says: a later run whose layout
+is not served yet may have ended it, and the map still shows it. Outside the served run a community has its identity's
+status and no parent. Its `counts` are `{level, concepts, memberships, run_id}` of the row it is read from, null but
+the level from the identity row. `passport` and `summary` are the node's rows of `description_api.passports_v1` and
+`summaries_v1` without `node_ref` and `corpus_id`, null without one (PL-80).
+
+Children. [Proposed] A node's children come heaviest first, then by type and id: a level-2 community's level-1
+communities by `memberships` and a level-1 community's concepts by member count, both of the served run, so a
+community outside it has none; a concept's chunks by the weight of their membership; an entity's chunks by the score
+of their best link, nulls last. A chunk has none. A page holds at most `limit` children, within
+`IG_NAVIGATION_MAX_NODES`. `next_cursor` is where the next page starts, decimal digits; a cursor that is not one the
+API gives is `invalid_request`, refused before the basis. The order is fixed, so the request has no `order`
+(PL-80). ponytail: a page is an offset into the sorted children; a key cursor when a node has too many to sort for
+each page.
+
+Health report. [Proposed] The markers of a run of the corpus, by layer and name, for role `operator`: the served
+run's by default. A marker's `value` is null where it cannot be computed. A run of another corpus, a run without
+markers (pruned, or never finished) and a corpus without a served run are `not_found`. The report carries no
+validator (PL-80).
 
 Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; `via` names a
 bridge's entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's
@@ -206,7 +228,8 @@ Reference resolution. A request for a node whose status is `merged` or `split` r
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
 details with the status. An unknown reference is `404 not_found`. [Proposed] A community's successors come from
 `analytics_api.lineage_v1`, a concept's from `graph_api.concept_redirects_v1`; the web application follows a
-successor a bounded number of times (PL-59).
+successor a bounded number of times (PL-59). [Proposed] A community's successors are the `to_ids` of the `merge` or
+`split` event whose `from_ids` hold it; a `retired` community names none (PL-80).
 
 Caching. `GET` responses carry an `ETag` derived from the basis (`epoch`, `run_id`, and the passports and summaries
 an answer carries) and `Cache-Control: private`. A request with a matching `If-None-Match` is answered `304`. The
@@ -223,7 +246,15 @@ carries passport or summary fields (the map, node details) also takes, beside th
 and layout, the bound `passport` and `summary` profiles, and the count and newest `updated_at` of the corpus's
 passports and of its summaries, read with the basis. The count catches a removed passport, the bound profile a summary
 that reads as stale after a rebind, and `updated_at` every change of a summary's state, not only a new text. `getMap`
-carries the validator and answers `304` as the other reads do (PL-59).
+carries the validator and answers `304` as the other reads do (PL-59). [Proposed] As built (PL-80): every graph read
+carries one `ETag`, `"<corpus_id>.<epoch>.<batch_seq>.<described>"`, where `described` is the first 16 hexadecimal
+digits of an MD5 digest of the served run and layout, the corpus's succeeded runs, the bound `passport` and `summary`
+profiles, and the sums of the change stamps of the corpus's passports and of its summaries. A stamp is positive and
+moves forward with every change of its row, so a sum moves with a refreshed, added or removed row, in whatever order
+the changes commit; the newest stamp alone misses a change that commits after a later one, and the count adds
+nothing to the sum. The succeeded runs change with a run's write, which moves a community outside the served run to
+its newest kept run. ponytail: two index-only scans of a corpus's passports and summaries per read; a per-corpus
+change counter when a corpus holds too many nodes for that.
 
 Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGATION_STATEMENT_TIMEOUT`, set on the
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
@@ -266,7 +297,9 @@ map is empty and the status endpoint says why; search already works.
 for the health report without a `run_id`, and an empty map. So does a corpus whose served run analytics has pruned,
 which takes more failed layouts in a row than analytics keeps earlier runs
 ([05 §5](05-analytics-ssd.md#5-data-model-and-persistence)). `GET /status` says which case it is: no run yet, no
-layout yet, or a served run that is pruned.
+layout yet, or a served run that is pruned. [Proposed] Its `map_state` is `no_run` (no succeeded run), `no_layout` (a
+succeeded run, none served), `served` or `pruned`, beside `run_id` and `layout`, the served run and layout profile
+(PL-80).
 
 [Proposed] A corpus that binds no `growth` profile never has an epoch, as an epoch names a growth run (the evaluation
 corpus of section 10 is one). Its read and search responses carry `basis.epoch = null`, and `GET /status` gives a null
@@ -384,7 +417,7 @@ Relations and their contracts:
 
 [Proposed] Truncation of a hub follows a fixed order, so every call returns the same neighbours: weight descending,
 nulls last, then the neighbour's id. `BRIDGES` and `PART_OF` are refused until Stage 9 (section 6.1; PL-31, PL-34,
-PL-59).
+PL-59). [Proposed] From WP9.3 they read the served run, and reach nothing without one (PL-80).
 
 [Proposed] As built in release v0 (PL-44), one recursive statement serves both endpoints, for one hop or two:
 
@@ -401,6 +434,9 @@ PL-59).
 - An edge's direction is its relation's: chunk to concept (`ACTIVATES`), chunk to entity (`MENTIONS`, `NAMES`),
   the lower id to the higher (`RELATED_TO`, `CO_MENTIONED`).
 - `RELATED_TO` from the higher concept reads an index on `concept_hi` ([04 §5](04-graph-ssd.md#5-data-model-and-persistence)).
+- [Proposed] `PART_OF` runs from a concept to its level-1 community and from that to its level-2 one, without a
+  weight; `BRIDGES` runs from the lower id to the higher, with the edge's weight. From a community and from the higher
+  end they read the indexes of migration 0033 ([05 §5](05-analytics-ssd.md#5-data-model-and-persistence); PL-80).
 
 Path finding between two nodes is not offered in the first version (section 12, N-4).
 
