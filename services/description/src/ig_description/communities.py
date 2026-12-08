@@ -148,15 +148,20 @@ def locked(task: Task, epoch: int) -> None:
         raise LeaseLost(task.job["job_id"])
 
 
+def done(conn: psycopg.Connection, corpus: str, refs: list[str], run_id: str) -> bool:
+    """Whether every passport of a level is already on the run's basis."""
+    return bool(refs) and conn.execute(ON_BASIS, (corpus, refs, run_id)).fetchone() == (len(refs),)
+
+
 def levelled(
     task: Task, level: int, groups: dict[int, list[int]], basis: dict[str, Any], config: Any
 ) -> tuple[int, int]:
-    """A level's passports in one transaction, unless all are on the basis; how many it wrote, and how many members
-    without stored parts it left out. A level without communities, on the current run, has empty counts."""
+    """A level's passports in one transaction, unless all are on the basis, before the lock or under it; how many it
+    wrote, and how many members without stored parts it left out. A level without communities, on the current run, has
+    empty counts."""
     conn, corpus, profile_id = task.conn, task.job["corpus_id"], task.job["profile_id"]
     refs = [f"community:{community}" for community in sorted(groups)]
-    [(on_basis,)] = conn.execute(ON_BASIS, (corpus, refs, basis["run_id"])).fetchall()
-    if refs and on_basis == len(refs):  # a repeat (06 §7.6)
+    if done(conn, corpus, refs, basis["run_id"]):  # a repeat (06 §7.6)
         return 0, 0
     held = sorted({concept for concepts_ in groups.values() for concept in concepts_})
     stored = {row[0]: row[1:] for row in conn.execute(STORED, (corpus, [f"concept:{c}" for c in held])).fetchall()}
@@ -186,6 +191,8 @@ def levelled(
         )
     with conn.transaction():
         locked(task, basis["epoch"])
+        if done(conn, corpus, refs, basis["run_id"]):  # a later attempt wrote it after this one's lease ran out
+            return 0, 0
         named = {"corpus": corpus, "level": level, "refs": refs}
         conn.execute(
             "DELETE FROM description.node_terms WHERE corpus_id = %(corpus)s AND node_ref = ANY(%(refs)s)", named

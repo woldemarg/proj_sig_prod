@@ -294,15 +294,13 @@ def test_a_community_keeps_only_its_profile_s_highest_summed_counts(url: str, gr
     counted(url, run_id)
 
 
-def test_a_job_before_its_precondition_fails_as_retryable_and_succeeds_later(url: str, growth: str) -> None:
-    ids = grown(url, 3, analytics=dict(DEMO["config"]))
-    assert detected(url)
-    [(run_id,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+def enqueued(url: str, run_id: str, profile_id: str) -> None:
+    """The run's community job enqueued as an operator's retry could, whatever the join holds."""
     job = {
         "job_type": communities.JOB,
         "corpus_id": "c",
         "scope": {"kind": "run", "id": run_id},
-        "profile_id": ids["passport"],
+        "profile_id": profile_id,
         "ordering_key": f"{communities.JOB}|c",
         "sequence": 1,
         "input": {"run_id": run_id, "based_on_epoch": 1},
@@ -310,7 +308,14 @@ def test_a_job_before_its_precondition_fails_as_retryable_and_succeeds_later(url
         "causation_id": str(uuid.uuid4()),
     }
     with connect(url, "coordinator") as conn:
-        enqueue(conn, job)  # as an operator's retry could, before the join
+        enqueue(conn, job)
+
+
+def test_a_job_before_its_precondition_fails_as_retryable_and_succeeds_later(url: str, growth: str) -> None:
+    ids = grown(url, 3, analytics=dict(DEMO["config"]))
+    assert detected(url)
+    [(run_id,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+    enqueued(url, run_id, ids["passport"])  # before the join
     assert described(url, communities.JOB)
     [(job_id, status, _, _)] = jobs(url)
     [(error,)] = rows(url, "SELECT error FROM pipeline.jobs WHERE job_id = %s", job_id)
@@ -320,6 +325,23 @@ def test_a_job_before_its_precondition_fails_as_retryable_and_succeeds_later(url
         admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (job_id,))
     assert described(url, communities.JOB)
     assert [status for _, status, _, _ in jobs(url)] == ["succeeded"] and found(url) == expected(url, run_id)
+
+
+def test_a_job_for_a_run_that_has_not_completed_is_not_found(url: str, growth: str) -> None:
+    ids = grown(url)
+    assert described(url)
+    run_id = str(uuid.uuid4())
+    with connect(url) as admin:
+        admin.execute(
+            "INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, based_on_epoch, status)"
+            " VALUES (%s, gen_random_uuid(), 'c', %s, 1, 'running')",
+            (run_id, PROFILE),
+        )
+    enqueued(url, run_id, ids["passport"])
+    assert described(url, communities.JOB)
+    [(job_id, status, _, _)] = jobs(url)
+    [(error,)] = rows(url, "SELECT error FROM pipeline.jobs WHERE job_id = %s", job_id)
+    assert (status, error["code"], error["retryable"]) == ("dead", "not_found", False) and found(url) == {}
 
 
 def test_each_lineage_event_does_to_the_summaries_what_06_says(url: str, growth: str) -> None:
@@ -550,6 +572,34 @@ def test_an_attempt_that_meets_a_newer_runs_passports_writes_nothing(url: str, g
     assert described(url, communities.JOB)
     assert rows(url, STORED) == before and states(url) == {f"community:{names['A']}": "fresh"}
     counted(url, second)
+
+
+def test_an_attempt_whose_retry_wrote_its_level_meanwhile_writes_nothing(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As an attempt that read its level's parts, then lost its lease before its write while its retry completed the
+    job over a member's changed term counts: the level stays as the retry wrote it (06 §7.6)."""
+    grown(url)
+    assert described(url)
+    c = concepts_with_passports(url)
+    one, tops = {"A": [c[0], c[1]], "B": [c[2]]}, {"P": ["A", "B"]}
+    run_id, _ = run_of(url, 1, one, tops, {}, born(one, tops))
+    original, retried = communities.locked, []
+
+    def late(task: Any, epoch: int) -> None:
+        if not retried:
+            monkeypatch.setattr(communities, "locked", original)
+            with connect(url) as admin:
+                admin.execute("UPDATE description.node_terms SET tf = tf + 7 WHERE node_ref = %s", (f"concept:{c[0]}",))
+                reclaim(admin, task.job["job_id"])
+                admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (task.job["job_id"],))
+            retried.append(described(url, communities.JOB))
+        original(task, epoch)
+
+    monkeypatch.setattr(communities, "locked", late)
+    assert described(url, communities.JOB)
+    assert retried == [True] and found(url) == expected(url, run_id)
+    counted(url, run_id)
 
 
 def test_an_attempt_that_meets_a_newer_run_without_communities_writes_nothing(

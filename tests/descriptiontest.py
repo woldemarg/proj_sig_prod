@@ -1,5 +1,5 @@
 """Helpers of the description service's job tests: the default passport profile, a corpus's texts and vectors, one
-job of a type by a description worker, and planted summaries."""
+job of a type by a description worker with the process's own handlers, and planted summaries."""
 
 from typing import Any
 
@@ -10,7 +10,8 @@ from graphtest import ABSOLUTE, run, schedule, sealed, write
 from ig_common.profiles import profile_set
 from ig_common.worker import Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import communities, concepts, passport
+from ig_description import concepts, passport
+from ig_description.__main__ import HANDLERS
 from ig_graph import epochs
 from pgtest import connect, role_url, rows
 from pipelinetest import bind, envelope, publish
@@ -19,7 +20,6 @@ from psycopg.types.json import Jsonb
 [PASSPORT, _] = profile_set("ig_description")
 CONFIG: dict[str, Any] = PASSPORT["config"]
 SIZE = CONFIG["sketch"]["size"]
-HANDLERS = {concepts.JOB: concepts.refresh_concepts, communities.JOB: communities.refresh_communities}
 REPUBLISH = """
 INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, through_change_seq, growth_run,
                           structural_profile, counts, thresholds, job_id)

@@ -442,26 +442,27 @@ job checks it and fails as retryable if it does not hold.
 [Proposed, PL-54, PL-58] A run whose rows analytics has already pruned has no communities to read: the job completes without
 work.
 
-[Proposed, PL-76] A run that `runs_v1` does not hold as `succeeded` or `superseded` is `not_found`, not retried. The
-job reads the run's members and the status their communities have now: a community of the run that a later run has
-already ended gets no passport, since step 3 removes it, and a run that is no longer current and has no active
-community left (ended by a later run, or pruned) completes without work, without an event and without moving
-`applied`; the later run's job follows it. The current run without any community (every concept dormant) is worked
-through: each level's counts are emptied, and step 3 closes every earlier community. Each level is written in one
-transaction, and steps 2 and 3 in one more; each first takes the lock of the corpus's term counts (section 7.2), then
-writes nothing if a newer run's community passports exist, or if `applied` holds the communities stream at a newer
-run (a newer run without communities leaves no passport). A run's job is claimed only after the older runs' jobs have
-succeeded, so only an attempt whose lease ran out can meet them. A job whose run a later run has already ended in part
-computes each level's totals over its own run's communities that are still active, so until the later run's job,
-which always follows, those totals leave out the later run's new communities; only the community job reads them. A level
-whose communities all have a passport on the run's basis is skipped, so a retry after a crash between the levels writes
-only the other, and its result counts only its own writes. A community's `member_count` and sketch are over its member
-concepts. The members' centroids and an entity's form and specificity are read at the job's time, a lower bound like the
-run's own (05 §6), and a member's weight in the centroid is its passport's `member_count`. Step 2 runs after step 1, so
-that the sketch test of a continuation compares the summary with the new passport; an expansion's or a contraction's
-summary already made from this run's passport stays `fresh`, so a repeat changes nothing. A merge, a split or a death
-needs nothing of its own: its predecessors are no longer `active`, and step 3 closes their summaries. The result and the
-event count the members left out for lack of stored parts as `members_without_parts`, once per level.
+[Proposed, PL-76] A run that `runs_v1` does not hold as `succeeded` or `superseded` is `not_found`, not retried. The job
+reads the run's members and the status their communities have now: a community of the run that a later run has already
+ended gets no passport, since step 3 removes it, and a run that is no longer current and has no active community left
+(ended by a later run, or pruned) completes without work, without an event and without moving `applied`; the later run's
+job follows it. The current run without any community (every concept dormant) is worked through: each level's counts are
+emptied, and step 3 closes every earlier community. Each level is written in one transaction, and steps 2 and 3 in one
+more; each first takes the lock of the corpus's term counts (section 7.2), then writes nothing if a newer run's
+community passports exist, or if `applied` holds the communities stream at a newer run (a newer run without communities
+leaves no passport). A run's job is claimed only after the older runs' jobs have succeeded, so only an attempt whose
+lease ran out can meet them. A job whose run a later run has already ended in part computes each level's totals over its
+own run's communities that are still active, so until the later run's job, which always follows, those totals leave out
+the later run's new communities; only the community job reads them. A level whose communities all have a passport on the
+run's basis is skipped, before the lock and again under it, so a retry after a crash between the levels writes only the
+other, its result counts only its own writes, and an attempt whose lease ran out writes nothing over a level its retry
+wrote meanwhile. A community's `member_count` and sketch are over its member concepts. The members' centroids and an
+entity's form and specificity are read at the job's time, a lower bound like the run's own (05 §6), and a member's
+weight in the centroid is its passport's `member_count`. Step 2 runs after step 1, so that the sketch test of a
+continuation compares the summary with the new passport; an expansion's or a contraction's summary already made from
+this run's passport stays `fresh`, so a repeat changes nothing. A merge, a split or a death needs nothing of its own:
+its predecessors are no longer `active`, and step 3 closes their summaries. The result and the event count the members
+left out for lack of stored parts as `members_without_parts`, once per level.
 
 1. Passport for every community of the run: term counts are the sums of the member concepts' stored counts; entities
    and medoids are chosen among the members' own; the centroid is the member-count-weighted mean of the member

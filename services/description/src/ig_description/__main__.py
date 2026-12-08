@@ -20,6 +20,7 @@ from ig_description import communities, concepts
 
 log = logging.getLogger("ig_description")
 SCHEMA_VERSION = 30  # the last migration this release reads; `/ready` needs the database at it or beyond
+HANDLERS = {concepts.JOB: concepts.refresh_concepts, communities.JOB: communities.refresh_communities}
 
 
 class Settings(settings.Settings):
@@ -45,8 +46,7 @@ def main() -> None:
     config = settings.load(Settings)
     logs.configure("description")
     try:
-        handlers = {concepts.JOB: concepts.refresh_concepts, communities.JOB: communities.refresh_communities}
-        worker = Worker(config.database_url, "description", handlers)
+        worker = Worker(config.database_url, "description", HANDLERS)
         register(worker.conn, "ig_description")
     except psycopg.Error:
         log.exception("the profile set could not be registered")
