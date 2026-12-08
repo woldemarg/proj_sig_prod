@@ -216,21 +216,40 @@ def completed(url: str, based_on: int) -> str:
     return run
 
 
-def test_a_corpus_refuses_passport_before_its_stage_and_a_change_of_analytics_once_it_has_a_run_job(
-    client: TestClient, url: str
-) -> None:
+def test_analytics_and_passport_are_fixed_each_from_its_own_first_job(client: TestClient, url: str) -> None:
     profiles = register(url, "analytics", "passport", "summary")
-    other = register(url, "analytics", name="q")["analytics"]
-    refused = corpus(client, "c", profiles)
-    assert (error(refused), refused.json()["error"]["details"]) == ((400, "invalid_request"), {"kinds": ["passport"]})
+    others = register(url, "analytics", "passport", name="q")
     bound = {"analytics": profiles["analytics"], "growth": PROFILE}
-    assert corpus(client, "c", bound | {"analytics": other}).status_code == 200  # before a run job: free
     assert corpus(client, "c", bound).status_code == 200
-    epoch(url, 1, 1)
-    assert run_analytics(client).json()["status"] == "queued"  # no run yet: its job runs under the bound profile
-    for change in (bound | {"analytics": other}, {"growth": PROFILE}):  # changed, or omitted and so unbound
-        refused = corpus(client, "c", change)
-        assert (error(refused), refused.json()["error"]["details"]) == ((409, "conflict"), {"kinds": ["analytics"]})
+    sealed(url, 1)  # fixes the per-batch kinds, not these two
+    assert corpus(client, "c", bound | {"analytics": others["analytics"]}).status_code == 200  # before its job: free
+    assert corpus(client, "c", bound).status_code == 200
+
+    def asked(number: int) -> list[tuple[str, str, str, int]]:
+        epoch(url, number, 1)
+        with connect(url, "coordinator") as conn:
+            scheduler.schedule(conn, "c")
+        with connect(url) as admin:
+            query = "SELECT job_type, profile_id, status, sequence FROM pipeline.jobs WHERE job_type <> %s ORDER BY 1"
+            return admin.execute(query, (GROW,)).fetchall()
+
+    def refused(kind: str, kept: dict[str, str]) -> None:
+        unbound = {name: profile for name, profile in kept.items() if name != kind}
+        for change in (kept | {kind: others[kind]}, unbound):  # changed, or omitted and so unbound
+            answer = corpus(client, "c", change)
+            assert (error(answer), answer.json()["error"]["details"]) == ((409, "conflict"), {"kinds": [kind]})
+
+    assert asked(1) == [("analytics.detect_communities", profiles["analytics"], "queued", 1)]  # under the bound one
+    refused("analytics", bound)
+    for passport in (others["passport"], profiles["passport"]):  # a run's job does not fix the passport profile
+        assert corpus(client, "c", bound | {"passport": passport}).status_code == 200
+    bound |= {"passport": profiles["passport"]}
+    assert asked(2) == [  # the run raised to the newer epoch; the refresh asked under the bound passport profile
+        ("analytics.detect_communities", profiles["analytics"], "queued", 2),
+        ("description.refresh_concepts", profiles["passport"], "queued", 2),
+    ]
+    refused("analytics", bound)
+    refused("passport", bound)
     kept = bound | {"summary": profiles["summary"]}  # other kinds stay free
     assert corpus(client, "c", kept).json()["profiles"] == kept
 

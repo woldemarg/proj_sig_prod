@@ -249,7 +249,9 @@ docs/plans/, docs/reports/     this plan; stage6-library-check, stage6-communiti
     "a new epoch, run, passport or summary changes the `ETag`"). The count catches a removed passport, the bound
     profile a summary that reads as stale after a rebind, and `updated_at` every change of a summary's state, not
     only a new text. `getMap` gains the validator in the contract. ponytail: two indexed aggregates per answer; a
-    per-corpus change marker when a corpus has too many nodes for that.
+    per-corpus change marker when a corpus has too many nodes for that. The stamps are the clock's, taken before
+    commit, so a change that commits after a later-stamped one can hide behind the newest stamp: WP9.3 decides the
+    validator with that in mind, for example a per-corpus change counter taken under a row lock (PL-73).
 16. **The packing is deterministic and has no previous positions to start from.** Level-2 circles are packed in the
     unit circle, level-1 circles inside their parent, concepts inside theirs; a circle's area follows its
     memberships (PL-52); siblings are placed by size descending, then id, so two builds of one run and profile give

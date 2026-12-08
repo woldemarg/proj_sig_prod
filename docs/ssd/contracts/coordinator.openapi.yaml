@@ -153,9 +153,10 @@ paths:
         `conflict` for a name that is a corpus alias; for changing or unbinding a bound `chunking` or `embedding`
         profile, which only a new corpus does (09 §6, §8); once the corpus has a sealed batch, for binding,
         unbinding or changing one of `extractor`, `resolution`, `structural` or `growth`, which a rebuild or a
-        campaign does (09 §6, §8); and once it has a job of `analytics.detect_communities`, for changing or
-        unbinding its `analytics` profile, which a `reanalyse` campaign does (09 §6, §8). `invalid_request` for binding `passport` before Stage 7, which runs
-        its jobs (09 §6). Here `{corpus_id}` is never resolved as an alias.
+        campaign does (09 §6, §8); once it has a job of `analytics.detect_communities`, for changing or
+        unbinding its `analytics` profile, which a `reanalyse` campaign does; and once it has a job of
+        `description.refresh_concepts`, for changing or unbinding its `passport` profile, which a `repassport` campaign
+        does (09 §6, §8). Here `{corpus_id}` is never resolved as an alias.
       security:
         - userId: []
           userRoles: []

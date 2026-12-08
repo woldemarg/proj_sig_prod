@@ -7,6 +7,7 @@ members = [
     "ig-analytics",
     "ig-common",
     "ig-coordinator",
+    "ig-description",
     "ig-entity",
     "ig-graph",
     "ig-ingestion",
@@ -482,6 +483,21 @@ requires-dist = [
 name = "ig-coordinator"
 version = "0.1.0"
 source = { editable = "services/coordinator" }
+dependencies = [
+    { name = "ig-common" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "ig-common", editable = "libs/ig_common" },
+    { name = "uvicorn", specifier = ">=0.55.0" },
+]
+
+[[package]]
+name = "ig-description"
+version = "0.1.0"
+source = { editable = "services/description" }
 dependencies = [
     { name = "ig-common" },
     { name = "uvicorn" },
