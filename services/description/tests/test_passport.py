@@ -45,6 +45,17 @@ def test_terms_are_the_grams_of_the_word_list_line_by_line_without_those_that_ho
         assert set(term_counts(sample, frozenset())) == word_grams(sample, 2)
 
 
+def test_a_gram_that_holds_a_word_of_too_few_letters_or_a_markup_command_is_not_counted() -> None:
+    """Under two letters: a single letter, a word of digits only (none) and a subscript's fragment. A markup command
+    (a backslash and letters) is no word, and no gram spans it, as none spans a line break."""
+    text = "Flow 2 rate x c_ ab\nab \\cmd ab"
+    assert term_counts(text, frozenset(), (1, 2), 2) == {"flow": 1, "rate": 1, "ab": 3}
+    assert {"2 rate", "x", "c_ ab"} <= set(term_counts(text, frozenset(), (1, 2), 0))  # without the bound
+    assert "cmd" not in term_counts(text, frozenset(), (1, 2), 0)
+    joined = term_counts("c_d q.v", frozenset(), (1, 2), 2)  # a word that joins two letters holds two (06 §3.1)
+    assert joined == {"c_d": 1, "q.v": 1, "c_d q.v": 1}
+
+
 def test_a_gram_longer_than_its_bound_is_not_counted() -> None:
     word = "x" * LONGEST
     assert term_counts(f"{word} y", frozenset()) == {word: 1, "y": 1}  # its bigram is longer than the bound

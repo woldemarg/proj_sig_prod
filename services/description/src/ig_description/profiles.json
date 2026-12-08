@@ -10,6 +10,7 @@
           2
         ],
         "kept_per_node": 200,
+        "min_letters": 2,
         "stop_words": {
           "en": [
             "a",

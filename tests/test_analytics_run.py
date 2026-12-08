@@ -30,7 +30,8 @@ from pipelinetest import Crash, bind, envelope, logged_events, once, publish, re
 
 pytestmark = needs_database
 [_DEMO] = profile_set("ig_analytics")
-DEMO = Profile.model_validate(_DEMO["config"])
+CONFIG = _DEMO["config"] | {"resolution_l2": 0.25}  # at which level 2 joins two of the three documents
+DEMO = Profile.model_validate(CONFIG)
 JOBS = "SELECT job_id::text, status, error->>'code', result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 LEVELS = """
 SELECT m.concept_id, m.community_id, c.parent_id FROM analytics_api.community_members_v1 m
@@ -63,7 +64,7 @@ def texts(key: str, other: str = "") -> list[str]:
     return found
 
 
-def grown(url: str, config: Mapping[str, Any] = _DEMO["config"]) -> str:
+def grown(url: str, config: Mapping[str, Any] = CONFIG) -> str:
     """Corpus `c` with both layers and an analytics profile of `config` bound, epoch 1 published over a document
     around each centre, and its run queued; the analytics profile's id."""
     bound(url, structural=ABSOLUTE)
@@ -489,7 +490,7 @@ def test_a_lease_lost_between_steps_stops_the_run(url: str, growth: str, monkeyp
 
 
 def test_a_job_under_a_profile_this_release_cannot_read_fails_for_good(url: str, growth: str) -> None:
-    grown(url, _DEMO["config"] | {"seed": -1})
+    grown(url, CONFIG | {"seed": -1})
     assert detected(url)
     [(_, status, code, _)] = rows(url, JOBS, analytics.JOB)
     assert (status, code) == ("dead", "profile_mismatch")

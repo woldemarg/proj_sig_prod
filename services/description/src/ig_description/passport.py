@@ -5,6 +5,7 @@ inputs and store the results."""
 import hashlib
 import heapq
 import math
+import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
@@ -13,6 +14,7 @@ import numpy as np
 from ig_common.forms import words
 
 LONGEST = 100  # characters of a term: a longer gram is no word, and a term stays well within `node_terms`' key (PL-75)
+MARKUP = re.compile(r"\\[A-Za-z]+")  # a markup command, a backslash and letters: no word, and a break as a line's end
 
 
 def stop_words(terms: Mapping[str, Any], lang: str | None) -> frozenset[str]:
@@ -22,14 +24,16 @@ def stop_words(terms: Mapping[str, Any], lang: str | None) -> frozenset[str]:
     return frozenset(w for code in (terms["no_language"] if lang is None else [lang]) for w in lists.get(code, ()))
 
 
-def term_counts(text: str, stop: frozenset[str], ngrams: Sequence[int] = (1, 2)) -> Counter[str]:
+def term_counts(text: str, stop: frozenset[str], ngrams: Sequence[int] = (1, 2), min_letters: int = 0) -> Counter[str]:
     """The n-grams of `text`'s word list in the `ngrams` range, counted line by line as `word_grams` takes them; a gram
-    that holds a stop word, or is longer than `LONGEST` characters, is not counted."""
+    that holds a stop word or a word of fewer than `min_letters` letters (a word of digits only has none), or is longer
+    than `LONGEST` characters, is not counted. A markup command is no word, and no gram spans it (PL-77)."""
     counts: Counter[str] = Counter()
-    for line in text.split("\n"):
+    for line in MARKUP.sub("\n", text).split("\n"):
         w = words(line).split()
+        out = stop | {word for word in w if sum(c.isalpha() for c in word) < min_letters}
         for n in range(ngrams[0], ngrams[1] + 1):
-            grams = (" ".join(w[i : i + n]) for i in range(len(w) - n + 1) if stop.isdisjoint(w[i : i + n]))
+            grams = (" ".join(w[i : i + n]) for i in range(len(w) - n + 1) if out.isdisjoint(w[i : i + n]))
             counts.update(gram for gram in grams if len(gram) <= LONGEST)
     return counts
 
