@@ -95,7 +95,9 @@ UNION ALL
 # The arms of each relation from a walked node `w`: the neighbour, the edge's weight, its relation, and whether `w` is
 # the edge's source. `MENTIONS` and `NAMES` reach the entities that bridge in their layer unless `names` is `all`.
 # `PART_OF` (a concept to its level-1 community, that to its parent) and `BRIDGES` (between concepts, and between
-# communities of a level) read the served run `run`, and nothing without one (07 §7.4; PL-80).
+# communities of a level) read the served run `run`, and nothing without one (07 §7.4; PL-80). A concept of the served
+# run that the active growth run no longer holds (after a `regrow`, until a run of the new one is served) is no node,
+# and `PART_OF` does not reach it.
 ARMS = """
 SELECT 'concept', m.concept_id, m.weight, 'ACTIVATES', true FROM graph_api.chunk_concepts_v1 m
 WHERE w.type = 'chunk' AND 'ACTIVATES' = ANY(%(relations)s::text[]) AND m.corpus_id = %(corpus)s AND m.chunk_id = w.id
@@ -133,7 +135,8 @@ SELECT 'community', m.community_id, NULL::float8, 'PART_OF', true FROM analytics
 WHERE w.type = 'concept' AND 'PART_OF' = ANY(%(relations)s::text[])
     AND m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.concept_id = w.id
 UNION ALL
-SELECT 'concept', m.concept_id, NULL::float8, 'PART_OF', false FROM analytics_api.community_members_v1 m
+SELECT 'concept', m.concept_id, NULL::float8, 'PART_OF', false
+FROM analytics_api.community_members_v1 m JOIN graph_api.concepts_v1 k USING (concept_id)
 WHERE w.type = 'community' AND 'PART_OF' = ANY(%(relations)s::text[])
     AND m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.community_id = w.id
 UNION ALL

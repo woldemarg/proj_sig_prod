@@ -16,7 +16,8 @@ SELECT (SELECT jsonb_build_object('level', n.level, 'x', n.x, 'y', n.y, 'r', n.r
 
 # A node's children, heaviest first, then by type and id: a level-2 community's level-1 communities and a level-1
 # community's concepts in the served run `run`, by `memberships` and by member count; a concept's chunks by the weight
-# of their membership; an entity's chunks by their best link's score, nulls last (07 §6.1; PL-80). A page is `limit`
+# of their membership; an entity's chunks by their best link's score, nulls last (07 §6.1; PL-80). A concept the
+# active growth run no longer holds is no node and no child, as for `PART_OF` (`expand.ARMS`). A page is `limit`
 # rows from `offset`. ponytail: an offset pages through a node's children sorted again for each page; a key cursor when
 # a node has too many to sort.
 CHILDREN = """

@@ -206,9 +206,11 @@ the level from the identity row. `passport` and `summary` are the node's rows of
 Children. [Proposed] A node's children come heaviest first, then by type and id: a level-2 community's level-1
 communities by `memberships` and a level-1 community's concepts by member count, both of the served run, so a
 community outside it has none; a concept's chunks by the weight of their membership; an entity's chunks by the score
-of their best link, nulls last. A chunk has none. A page holds at most `limit` children, within
+of their best link, nulls last. A chunk has none. A concept that the active growth run no longer holds (after a
+`regrow`, until a run of the new one is served) is no node: a community's children and `PART_OF` leave it out, while
+the served layout still draws its circle. A page holds at most `limit` children, within
 `IG_NAVIGATION_MAX_NODES`. `next_cursor` is where the next page starts, decimal digits; a cursor that is not one the
-API gives is `invalid_request`, refused before the basis. The order is fixed, so the request has no `order`
+API gives, a longer one included, is `invalid_request`, refused before the basis. The order is fixed, so the request has no `order`
 (PL-80). ponytail: a page is an offset into the sorted children; a key cursor when a node has too many to sort for
 each page.
 
@@ -236,25 +238,22 @@ an answer carries) and `Cache-Control: private`. A request with a matching `If-N
 basis is read with the request, so a new epoch, run, passport or summary changes the `ETag` without a cache server and without the API
 consuming events. [Proposed] A corpus without an epoch answers with `basis.epoch = null` (section 7.1), and a response
 without an epoch carries no `ETag`: a validator made of a null basis would stay the same while the structural layer
-changes (PL-33). [Proposed] The `ETag` is `"<corpus_id>.<epoch>.<batch_seq>"`, the newest epoch and the newest
-sealed batch: a seal changes a chunk's details before the epoch that follows it (section 7.1). The graph's own changes
-between a seal and its epoch, by a growth, a resolution or a build, change the `ETag` with that epoch. An
-`If-None-Match` that names it, also as a weak validator, or that is `*`, is answered `304` before the read, once the
-request's parameters are valid. A request reads one snapshot: its statements run in one read-only transaction at
-repeatable read, so its basis and its data agree (PL-44). [Proposed] From Stage 9, the `ETag` of an answer that
-carries passport or summary fields (the map, node details) also takes, beside the epoch and the batch: the served run
-and layout, the bound `passport` and `summary` profiles, and the count and newest `updated_at` of the corpus's
-passports and of its summaries, read with the basis. The count catches a removed passport, the bound profile a summary
-that reads as stale after a rebind, and `updated_at` every change of a summary's state, not only a new text. `getMap`
-carries the validator and answers `304` as the other reads do (PL-59). [Proposed] As built (PL-80): every graph read
-carries one `ETag`, `"<corpus_id>.<epoch>.<batch_seq>.<described>"`, where `described` is the first 16 hexadecimal
-digits of an MD5 digest of the served run and layout, the corpus's succeeded runs, the bound `passport` and `summary`
-profiles, and the sums of the change stamps of the corpus's passports and of its summaries. A stamp is positive and
-moves forward with every change of its row, so a sum moves with a refreshed, added or removed row, in whatever order
-the changes commit; the newest stamp alone misses a change that commits after a later one, and the count adds
-nothing to the sum. The succeeded runs change with a run's write, which moves a community outside the served run to
-its newest kept run. ponytail: two index-only scans of a corpus's passports and summaries per read; a per-corpus
-change counter when a corpus holds too many nodes for that.
+changes (PL-33). [Proposed] The `ETag` starts with the newest epoch and the newest sealed batch,
+`"<corpus_id>.<epoch>.<batch_seq>…"`: a seal changes a chunk's details before the epoch that follows it (section
+7.1). The graph's own changes between a seal and its epoch, by a growth, a resolution or a build, change the `ETag`
+with that epoch. An `If-None-Match` that names it, also as a weak validator, or that is `*`, is answered `304` before
+the read, once the request's parameters are valid. A request reads one snapshot: its statements run in one read-only
+transaction at repeatable read, so its basis and its data agree (PL-44). [Proposed] From Stage 9 the `ETag` also
+follows what the answers describe (PL-59), and every graph read carries the same one,
+`"<corpus_id>.<epoch>.<batch_seq>.<described>"`; `getMap` carries it and answers `304` as the other reads do.
+`described` is the first 16 hexadecimal digits of an MD5 digest of the served run and layout, the corpus's succeeded
+run, the bound `passport` and `summary` profiles (a rebound `summary` turns a summary stale without touching its row),
+and the sums of the change stamps of the corpus's passports and of its summaries. A stamp is positive and moves
+forward with every change of its row, so a sum moves with a refreshed, added or removed row and with every change of
+a summary's state, in whatever order the changes commit; the newest stamp alone misses a change that commits after a
+later one, and a count adds nothing to the sum. A run's write changes the succeeded run, and it moves a community
+outside the served run to its newest kept run (PL-80). ponytail: two index-only scans of a corpus's passports and
+summaries per read; a per-corpus change counter when a corpus holds too many nodes for that.
 
 Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGATION_STATEMENT_TIMEOUT`, set on the
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,

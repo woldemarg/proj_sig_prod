@@ -40,9 +40,10 @@ POSITION = "SELECT level, x, y, r FROM navigation.layout_nodes WHERE run_id = %s
 
 def corpus(url: str, serve: bool = True) -> SimpleNamespace:
     """Corpus `c` of `written` on three epochs, a `passport` and a `summary` profile bound, the `packed` layout profile
-    registered; run `r1` planted on epoch 1 with level-2 communities t1 (m1: k1, k2; m2: k3) and t2 (m3: k5), its
-    supergraph and community edges and its health report (one marker without a value); a passport of k1 and of m1, and
-    m1's summary; `r1` laid out and served unless `serve` is false."""
+    registered; run `r1` planted on epoch 1 with level-2 communities t1 (m1: k1, k2; m2: k3 and `gone`, a concept that
+    the active growth run no longer holds, as after a `regrow`) and t2 (m3: k5), its supergraph and community edges
+    and its health report (one marker without a value); a passport of k1 and of m1, and m1's summary; `r1` laid out
+    and served unless `serve` is false."""
     g = written(url)
     with connect(url) as admin:
         for n in (1, 2, 3):
@@ -51,7 +52,7 @@ def corpus(url: str, serve: bool = True) -> SimpleNamespace:
     bound = bind(url, passport={}, summary={})
     with connect(url, "navigation") as conn:
         [packed] = register(conn, "ig_navigation")
-    r1, ids = planted(url, 1, {"t1": {"m1": [g.k1, g.k2], "m2": [g.k3]}, "t2": {"m3": [g.k5]}})
+    r1, ids = planted(url, 1, {"t1": {"m1": [g.k1, g.k2], "m2": [g.k3, g.gone]}, "t2": {"m3": [g.k5]}})
     with connect(url) as admin:
         admin.cursor().executemany(
             "INSERT INTO analytics.supergraph_edges VALUES (%s, %s, %s, %s, %s, 0)",
@@ -79,7 +80,7 @@ def corpus(url: str, serve: bool = True) -> SimpleNamespace:
 
 def continued(url: str, run: str, epoch: int) -> str:
     """A succeeded run on `epoch` that continues every community of `run` as it was, as analytics writes it: its rows
-    and a continuation event each. Its id."""
+    and a continuation event each, `run` superseded. Its id."""
     new = str(uuid.uuid4())
     with connect(url) as admin:
         admin.execute(
@@ -104,6 +105,7 @@ def continued(url: str, run: str, epoch: int) -> str:
             (new, run),
         )
         admin.execute("UPDATE analytics.communities SET last_run = %s WHERE last_run = %s", (new, run))
+        admin.execute("UPDATE analytics.runs SET status = 'superseded' WHERE run_id = %s", (run,))
     return new
 
 
@@ -170,7 +172,7 @@ def test_a_community_and_a_concept_answer_from_the_served_run_with_their_positio
             "links": [],
             "summary_profile": m.summary,
         }
-        assert [details(c, top)[k] for k in ("parent", "size", "summary")] == [None, 5, None]
+        assert [details(c, top)[k] for k in ("parent", "size", "summary")] == [None, 6, None]
         assert details(c, top)["position"]["level"] == 2
         concept = details(c, k1)
         assert (concept["parent"], concept["position"]["level"], concept["summary"]) == (community, 0, None)
@@ -221,7 +223,7 @@ def test_a_community_outside_the_served_run_answers_once_with_its_status_and_its
             None,
             0,
         ]
-        assert [details(c, ref("community", m.t1))[k] for k in keys] == ["retired", None, None, 5]  # a death: none
+        assert [details(c, ref("community", m.t1))[k] for k in keys] == ["retired", None, None, 6]  # a death: none
         assert details(c, ref("concept", m.k1))["parent"] == ref("community", new["n1"])  # in the served run
         empty = c.get(f"{C}/nodes/{ref('community', m.t1)}/children", headers=READER).json()
         assert (empty["items"], empty["next_cursor"]) == ([], None)  # no children outside the served run
@@ -251,7 +253,8 @@ def test_a_node_s_children_come_heaviest_first_by_pages_within_the_bound(url: st
             return [item["node_ref"] for item in answer.json()["items"]], answer.json()["next_cursor"]
 
         t1, m1, k1, bo = ref("community", m.t1), ref("community", m.m1), ref("concept", m.k1), ref("entity", m.bo)
-        assert children(t1) == ([m1, ref("community", m.m2)], None)  # by memberships, 4 and 1
+        assert children(t1) == ([m1, ref("community", m.m2)], None)  # by memberships, 4 and 2
+        assert children(ref("community", m.m2)) == ([ref("concept", m.k3)], None)  # `gone` is no node
         assert children(m1) == ([k1, ref("concept", m.k2)], None)  # by member count, 3 and 1
         assert children(k1) == ([ref("chunk", m.a0), ref("chunk", m.a2)], "2")  # 0.9, then a tie by id
         assert children(k1, cursor="2") == ([ref("chunk", m.a1)], None)
@@ -266,6 +269,9 @@ def test_a_node_s_children_come_heaviest_first_by_pages_within_the_bound(url: st
             answer = c.get(f"{C}/nodes/{k1}/children", params={"cursor": cursor}, headers=READER)
             assert answer.status_code == 400, cursor
         assert c.get(f"{C}/nodes/community:999999/children", headers=READER).status_code == 404
+        long = "1" * 5000  # more digits than `int` reads
+        assert c.get(f"{C}/nodes/{k1}/children", params={"cursor": long}, headers=READER).status_code == 400
+        assert c.get(f"{C}/nodes/concept:{long}/children", headers=READER).status_code == 404
 
 
 def test_part_of_and_bridges_walk_the_served_run(url: str) -> None:
@@ -285,6 +291,10 @@ def test_part_of_and_bridges_walk_the_served_run(url: str) -> None:
             [edge("PART_OF", m1, t1, None), edge("PART_OF", k1, m1, None), edge("PART_OF", k2, m1, None)],
         )
         assert near(t1, "PART_OF")[0] == [m1, m2]
+        assert near(m2, "PART_OF") == (  # not to `gone`, which the active growth run no longer holds
+            [t1, k3],
+            [edge("PART_OF", m2, t1, None), edge("PART_OF", k3, m2, None)],
+        )
         assert near(k2, "BRIDGES") == ([k1, k3], [edge("BRIDGES", k1, k2, 0.6), edge("BRIDGES", k2, k3, 0.3)])
         assert near(m2, "BRIDGES") == ([m1, m3], [edge("BRIDGES", m1, m2, 0.3), edge("BRIDGES", m2, m3, 0.2)])
         assert near(t2, "BRIDGES") == ([t1], [edge("BRIDGES", t1, t2, 0.1)])

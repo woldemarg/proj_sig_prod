@@ -282,7 +282,7 @@ def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str |
 
 def parsed(ref: str) -> expand.Ref:
     kind, _, number = ref.partition(":")
-    if int(number) > BIGINT:  # no id is larger, and the statements' `bigint[]` would refuse it
+    if len(number) > 19 or int(number) > BIGINT:  # no id is larger (and `int` refuses 4,300 digits)
         raise http.ApiError("not_found", f"no node {ref} in the corpus")
     return kind, int(number)
 
@@ -413,7 +413,9 @@ def get_children(
     cursor: Annotated[str | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
     if_none_match: IfNoneMatch = None,
 ) -> Children:
-    if cursor is not None and not (cursor.isascii() and cursor.isdecimal() and int(cursor) < PAGES):
+    if cursor is not None and not (
+        cursor.isascii() and cursor.isdecimal() and len(cursor) <= 10 and int(cursor) < PAGES
+    ):
         raise http.ApiError("invalid_request", "the cursor is not one this API gave")  # before the basis
     corpus = http.corpus(conn, corpus_id)
     basis, _ = based(conn, corpus, response, if_none_match)
