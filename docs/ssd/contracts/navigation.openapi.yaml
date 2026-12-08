@@ -11,9 +11,10 @@ info:
     returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus alias, resolved at request entry;
     responses name the `corpus_id`. A read that depends on derived data carries `basis`; its `epoch` is null for a
     corpus that has no epoch, such as one without a `growth` profile, and such a response carries no `ETag` (PL-33).
-    Release v0 leaves the fields of later stages null (`parent`, `passport`, `summary`, `basis.run_id`) and refuses the
-    relations `BRIDGES` and `PART_OF` with `invalid_request` (PL-34). Operations marked `x-implemented-in` arrive with
-    that stage.
+    Release v0 leaves the fields of later stages null (`parent`, `position`, `passport`, `summary`, `basis.run_id`)
+    and refuses the relations `BRIDGES` and `PART_OF` with `invalid_request` (PL-34). Operations marked
+    `x-implemented-in` arrive with that stage; the community operations arrive with Stage 9, which serves a run
+    (PL-59).
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -110,13 +111,19 @@ paths:
           description: The viewport as `x0,y0,x1,y1`.
           schema: { type: string }
         - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: The map's nodes and edges.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Map'
+        '304':
+          description: Unchanged since the `ETag` the request named.
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -159,7 +166,7 @@ paths:
     get:
       tags: [graph]
       operationId: getChildren
-      x-implemented-in: Stage 6
+      x-implemented-in: Stage 9
       description: >
         (`reader`) A community's child communities or concepts; a concept's chunks by weight; an entity's chunks.
       security:
@@ -416,7 +423,7 @@ paths:
     get:
       tags: [operations]
       operationId: getHealthReport
-      x-implemented-in: Stage 6
+      x-implemented-in: Stage 9
       description: (`operator`) The health markers of a run, the served one by default.
       security:
         - userId: []
@@ -480,7 +487,11 @@ components:
       schema: { type: string }
   headers:
     ETag:
-      description: Derived from the response's basis and the corpus's newest sealed batch; absent when its epoch is null (PL-33, PL-44).
+      description: >
+        Derived from the response's basis and the corpus's newest sealed batch; absent when its epoch is null (PL-33,
+        PL-44). From Stage 9, an answer that carries passport or summary fields (the map, a node's details) also
+        derives it from the served run and layout, the bound `passport` and `summary` profiles, and the count and
+        newest `updated_at` of the corpus's passports and of its summaries (PL-59).
       schema: { type: string }
     CacheControl:
       description: '`private`.'
@@ -574,7 +585,7 @@ components:
         weight: { type: [number, 'null'] }
     NodeDetail:
       type: object
-      required: [node_ref, type, status, redirect, parent, label, size, counts, passport, summary, basis]
+      required: [node_ref, type, status, redirect, parent, position, label, size, counts, passport, summary, basis]
       properties:
         node_ref:
           $ref: '#/components/schemas/NodeRef'
@@ -590,9 +601,16 @@ components:
                 $ref: '#/components/schemas/NodeRef'
             - type: 'null'
         parent:
-          description: The community above the node in the served run; null until Stage 6.
+          description: The community above the node in the served run; null until Stage 9.
           anyOf:
             - $ref: '#/components/schemas/NodeRef'
+            - type: 'null'
+        position:
+          description: >
+            The node's circle in the served layout; null for a node the layout does not hold, and until Stage 9
+            (PL-59).
+          anyOf:
+            - $ref: '#/components/schemas/Position'
             - type: 'null'
         label: { type: [string, 'null'] }
         size: { type: [integer, 'null'] }
@@ -791,6 +809,14 @@ components:
         summary_state:
           type: string
           enum: [absent, fresh, stale, generating, failed, closed]
+    Position:
+      type: object
+      required: [level, x, y, r]
+      properties:
+        level: { type: integer }
+        x: { type: number }
+        y: { type: number }
+        r: { type: number }
     SummaryRequest:
       type: object
       properties:

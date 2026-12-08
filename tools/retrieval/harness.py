@@ -4,8 +4,9 @@ corpus against the prototype's recorded results, on the MuSiQue questions.
     harness.py bridges <out.json>       the prototype's interpreter: per question, the reference's two seeds and the
                                         passages its bridge step reaches from them (layer (a))
     harness.py sets <database url> <corpus> <bridges.json> <out.json>
-                                        the service's bridge statement from the same seeds, as role `navigation`: the
-                                        chunks it reaches against the reference's, per question (layer (a))
+                                        the service's bridge statement from the same seeds, as role
+                                        `navigation_reader`: the chunks it reaches against the reference's, per
+                                        question (layer (a))
     harness.py replay <out.json>        the stub's file of recorded question vectors (deploy/compose/gate.yaml), each
                                         under the text the gateway sends: the gate profile's query prefix, the question
     harness.py run <split> <corpus> <out.json>
@@ -93,7 +94,7 @@ def sets(url: str, corpus: str, cases_json: Path, out: Path) -> int:
     differing = []
     cases = json.loads(cases_json.read_text(encoding="utf-8"))
     with psycopg.connect(url, row_factory=dict_row) as conn:
-        conn.execute("SET ROLE navigation")  # as the API reads
+        conn.execute("SET ROLE navigation_reader")  # as the API reads
         chunk = {c["external_id"]: c["chunk_id"] for c in conn.execute(spike.CHUNKS, (corpus,))}
         passage = {number: pid for pid, number in chunk.items()}
         bound = {b["kind"]: b for b in conn.execute(search.PROFILES, {"corpus": corpus})}

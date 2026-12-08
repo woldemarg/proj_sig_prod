@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import Any, Literal
 
 Relation = Literal["ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED", "BRIDGES", "PART_OF"]
-# Release v0's relations; `BRIDGES` and `PART_OF` arrive with Stage 6.
+# Release v0's relations; `BRIDGES` and `PART_OF` arrive with Stage 9 (PL-59).
 RELATIONS: tuple[Relation, ...] = ("ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED")
 LINKS = {"MENTIONS": "mention", "NAMES": "name"}
 ROWS = 100_000  # ponytail: a fixed cap on a walk's rows; past it the walk stops where it is and says `truncated`
@@ -26,7 +26,7 @@ SELECT (SELECT max(epoch) FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s)
 """
 
 # Nodes of a corpus by type and id: what a graph answer and a node's details show of each. A chunk is a node once
-# sealed; a community is none before Stage 6.
+# sealed; a community is none before Stage 9.
 NODES = """
 SELECT 'chunk' AS type, c.chunk_id AS id, CASE WHEN c.retired_batch_seq IS NULL THEN 'active' ELSE 'retired' END
        AS status, d.title AS label, NULL::bigint AS size, NULL::bigint AS redirect_to,

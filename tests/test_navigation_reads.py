@@ -32,7 +32,7 @@ VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')
 
 
 def client(url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0) -> TestClient:
-    return TestClient(api.create(role_url(url, "navigation"), max_nodes, max_edges, timeout))
+    return TestClient(api.create(role_url(url, "navigation_reader"), max_nodes, max_edges, timeout))
 
 
 def written(url: str) -> SimpleNamespace:
@@ -194,7 +194,7 @@ def test_every_statement_reads_its_contracts_through_their_indexes(url: str) -> 
     named = {"corpus": "c", "chunks": [g.a0], "concepts": [g.k1], "entities": [g.ada], "chunk": g.a0, "section": True}
     named |= {"types": ["chunk", "concept", "entity"], "ids": [g.a0, g.k2, g.ada], "relations": list(expand.RELATIONS)}
     named |= {"links": ["mention", "name"], "all": False, "fanout": 10, "hops": 2, "rows": expand.ROWS}
-    with connect(url, "navigation") as conn:
+    with connect(url, "navigation_reader") as conn:
         conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
         for name in ("BASIS", "NODES", "WALK", "CHUNK", "STATUS"):
             plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + getattr(expand, name), named))
@@ -236,7 +236,7 @@ def test_a_concept_s_relations_from_the_higher_side_read_their_index_once_the_ru
         admin.execute("ANALYZE graph.concepts, graph.concept_related")
     named = {"corpus": "c", "types": ["concept"], "ids": [g.k2], "relations": ["RELATED_TO"], "links": []}
     named |= {"all": False, "fanout": 10, "hops": 1, "rows": expand.ROWS}
-    with connect(url, "navigation") as conn:
+    with connect(url, "navigation_reader") as conn:
         plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + expand.WALK, named))
     assert "concept_related_by_hi" in plan, plan
 
@@ -252,7 +252,8 @@ def test_a_node_answers_with_its_details_its_status_and_its_successors(url: str)
             assert answer.headers["Cache-Control"] == "private" and "ETag" not in answer.headers  # no epoch yet
             return answer.json()
 
-        empty = {"parent": None, "passport": None, "summary": None, "basis": {"epoch": None, "run_id": None}}
+        empty = {"parent": None, "position": None, "passport": None, "summary": None}
+        empty |= {"basis": {"epoch": None, "run_id": None}}
         assert node(ref("chunk", g.a0)) == chunk_node(g.a0) | empty | {
             "redirect": None,
             "counts": {"concepts": 2, "mentions": 4, "names": 1},
@@ -573,7 +574,7 @@ def test_a_statement_past_the_timeout_is_cancelled_and_answered_as_a_retryable_u
     url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     written(url)
-    own = make_conninfo(role_url(url, "navigation"), options="-c work_mem=7MB")  # options of the URL are kept
+    own = make_conninfo(role_url(url, "navigation_reader"), options="-c work_mem=7MB")  # options of the URL are kept
     with TestClient(api.create(own, 50, 50, 0.2)) as c:
         with c.app.state.pool.connection() as conn:  # type: ignore[attr-defined]
             assert conn.execute("SHOW statement_timeout").fetchone() == {"statement_timeout": "200ms"}

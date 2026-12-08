@@ -518,6 +518,9 @@ def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_
         assert admin.execute(public.encode()).fetchone() == (0,)
         explicit = f"SELECT count(*) FROM ({functions}) f JOIN pg_proc p USING (oid) WHERE p.proacl IS NULL"
         assert admin.execute(explicit.encode()).fetchone() == (0,)
+        reader = f"SELECT count(*) FROM ({functions}) f"
+        reader += " WHERE has_function_privilege('navigation_reader', f.oid, 'EXECUTE')"
+        assert admin.execute(reader.encode()).fetchone() == (0,)  # the navigation API's role calls none (07 §9)
     with connect(url, "coordinator") as conn:
         enqueue(conn, job(1))  # claimable, but not of the type claimed below
     for role in services:

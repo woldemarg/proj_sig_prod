@@ -44,7 +44,9 @@ services:
               "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-v", "graph=${IG_GRAPH_DB_PASSWORD:-graph}",
               "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}", "-v", "analytics=${IG_ANALYTICS_DB_PASSWORD:-analytics}",
               "-v", "description=${IG_DESCRIPTION_DB_PASSWORD:-description}",
-              "-v", "navigation=${IG_NAVIGATION_DB_PASSWORD:-navigation}", "-f", "/credentials.sql"]
+              "-v", "navigation=${IG_NAVIGATION_DB_PASSWORD:-navigation}",
+              "-v", "navigation_reader=${IG_NAVIGATION_READER_DB_PASSWORD:-navigation_reader}",
+              "-f", "/credentials.sql"]
     environment:
       PGHOST: postgres
       PGUSER: postgres
@@ -148,12 +150,13 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
-  navigation:  # the read API over the read contracts (07 §9)
+  navigation:  # the read API over the read contracts as navigation_reader, and from WP9.2 the layout worker (07 §9)
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-navigation } }
     command: ["python", "-m", "ig_navigation"]
     environment:
-      IG_DATABASE_URL: postgresql://navigation:${IG_NAVIGATION_DB_PASSWORD:-navigation}@postgres:5432/insightgraph
+      IG_DATABASE_URL: postgresql://navigation_reader:${IG_NAVIGATION_READER_DB_PASSWORD:-navigation_reader}@postgres:5432/insightgraph
+      IG_NAVIGATION_LAYOUT_DATABASE_URL: postgresql://navigation:${IG_NAVIGATION_DB_PASSWORD:-navigation}@postgres:5432/insightgraph
       IG_NAVIGATION_HTTP_HOST: 0.0.0.0
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # a search's question; without the gateway, search is lexical
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}

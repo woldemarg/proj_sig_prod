@@ -130,7 +130,7 @@ def per_node(job_type: str) -> str:
 
 
 def inside(script: str, *args: str) -> Any:
-    """`script` run by navigation's interpreter, as navigation's role; its JSON line."""
+    """`script` run by navigation's interpreter, as the API's role, `navigation_reader`; its JSON line."""
     command = [*COMPOSE, "exec", "-T", "navigation", "python", "-", *args]
     return json.loads(subprocess.run(command, input=script, capture_output=True, text=True, check=True).stdout)
 
