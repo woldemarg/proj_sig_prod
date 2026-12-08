@@ -1,0 +1,112 @@
+"""Communities in two levels (05 §7.2 steps 4 and 5; AN-3, AN-4, AN-5, AN-11; plan decision 7): Leiden on modularity
+through `leidenalg` (docs/reports/stage6-library-check.md), behind one function, `leiden`. Level 1 is detected on the
+supergraph at `resolution_l1`, level 2 on the graph of level-1 communities at `resolution_l2`, the weight inside a
+community on its self-loop. With `warm_start` both start from the previous run's partition, defined on concepts
+(PL-55). The concepts are numbered in order and the supergraph's edges come sorted, so the membership does not depend
+on the order of the export's rows (AN-11)."""
+
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+
+import igraph
+import leidenalg
+
+from ig_analytics.lineage import resolver
+from ig_analytics.profile import Profile
+from ig_analytics.supergraph import Edge
+
+Levels = tuple[dict[int, int], dict[int, int]]  # each concept's community of level 1 and of level 2
+
+
+def graph(size: int, edges: list[tuple[int, int, float]]) -> igraph.Graph:
+    """Nodes 0 to `size - 1` and the weighted edges, in order."""
+    found = igraph.Graph(n=size, edges=[(u, v) for u, v, _ in edges])
+    found.es["weight"] = [weight for _, _, weight in edges]
+    return found
+
+
+def connected(edges: list[tuple[int, int, float]], membership: Sequence[object]) -> list[int]:
+    """The connected parts of a partition's communities, numbered in the order of their lowest node."""
+    inside = [(u, v, weight) for u, v, weight in edges if membership[u] == membership[v]]
+    return list(graph(len(membership), inside).connected_components().membership)
+
+
+def leiden(starts: list[int | None], edges: list[tuple[int, int, float]], resolution: float, seed: int) -> list[int]:
+    """Leiden on modularity at `resolution` over nodes 0 to `len(starts) - 1`, each started in its previous community,
+    or alone for None; the communities are numbered in the order of their lowest node.
+
+    The start's communities and the library's are cut into their connected parts (05 §10, criterion 2): the library
+    moves a node only for a gain above its rounding threshold, so a part joined to the rest of its community by
+    nothing, a node without an edge, or by weights too small to move it, would stay there. The library runs until an
+    iteration changes nothing, but started again from its result it visits the nodes in another order and can still
+    raise the quality. So it is started again while it gains more than a billionth of the edges' total weight, and
+    then its start is returned: a run on an unchanged graph, started from that result, returns it (05 §10,
+    stability). The quality grows by more than that at each restart, so the restarts end, also where exact ties
+    would let the library go round partitions of equal quality."""
+    flat = graph(len(starts), edges)
+    found = connected(edges, [(0, start) if start is not None else (1, node) for node, start in enumerate(starts)])
+    tolerance = 1e-9 * sum(weight for _, _, weight in edges)
+    while True:
+        partition = leidenalg.RBConfigurationVertexPartition(
+            flat, initial_membership=found, weights="weight", resolution_parameter=resolution
+        )
+        before = partition.quality()
+        optimiser = leidenalg.Optimiser()
+        optimiser.set_rng_seed(seed)
+        optimiser.optimise_partition(partition, n_iterations=-1)
+        if partition.quality() <= before + tolerance:
+            return found
+        found = connected(edges, partition.membership)  # cutting a community into parts never lowers the quality
+
+
+def aggregate(edges: Iterable[Edge], community: Mapping[int, int]) -> dict[tuple[int, int], float]:
+    """The supergraph's weights summed between communities and inside each, by pair of the values `community` maps a
+    concept to, in order: given identifiers, the pairs with `lo < hi` are the level's `community_edges`."""
+    summed: defaultdict[tuple[int, int], float] = defaultdict(float)
+    for lo, hi, weight, _, _ in edges:
+        a, b = sorted((community[lo], community[hi]))
+        summed[a, b] += weight
+    return dict(summed)
+
+
+def most(votes: Counter[int]) -> int:
+    return min(votes, key=lambda community: (-votes[community], community))
+
+
+def carried(partition: Mapping[int, int], ends: Callable[[int], frozenset[int]]) -> dict[int, int]:
+    """Each concept's community in a previous level (PL-55): the one it had, else the one that held the most of the
+    previous concepts redirected to it, a tie to the lower id. A concept that had none is not a key."""
+    votes: defaultdict[int, Counter[int]] = defaultdict(Counter)
+    for concept, community in partition.items():
+        for end in ends(concept):
+            votes[end][community] += 1
+    return {concept: partition.get(concept, most(held)) for concept, held in votes.items()}
+
+
+def levels(
+    concepts: Iterable[int],
+    edges: list[Edge],
+    profile: Profile,
+    previous: tuple[Mapping[int, int], Mapping[int, int]],
+    redirects: Mapping[int, Collection[int]],
+) -> Levels:
+    """Each exported concept's community of level 1 and of level 2, by label. `previous` holds the previous run's two
+    levels by concept (empty without one), `redirects` maps a concept to its successors (`concept_redirects_v1`);
+    `edges` are the supergraph's, in its order."""
+    nodes = sorted(concepts)
+    index = {concept: i for i, concept in enumerate(nodes)}
+    ends = resolver(redirects)
+    before = [carried(level, ends) if profile.warm_start else {} for level in previous]
+    pairs = [(index[lo], index[hi], weight) for lo, hi, weight, _, _ in edges]
+    first = leiden([before[0].get(concept) for concept in nodes], pairs, profile.resolution_l1, profile.seed)
+    level1 = dict(zip(nodes, first, strict=True))
+    members: defaultdict[int, list[int]] = defaultdict(list)
+    for concept, community in level1.items():
+        members[community].append(concept)
+    starts: list[int | None] = []
+    for community in range(len(members)):  # a level-1 community starts where most of its concepts were
+        votes = Counter(before[1][concept] for concept in members[community] if concept in before[1])
+        starts.append(most(votes) if votes else None)
+    upper = [(a, b, weight) for (a, b), weight in sorted(aggregate(edges, level1).items())]
+    level2 = leiden(starts, upper, profile.resolution_l2, profile.seed)
+    return level1, {concept: level2[community] for concept, community in level1.items()}

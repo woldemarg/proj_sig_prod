@@ -26,6 +26,18 @@ class Event:
     jaccard: float | None  # J(C, F) of a continuing event
 
 
+def resolver(redirects: Mapping[int, Collection[int]]) -> Callable[[int], frozenset[int]]:
+    """The concepts a concept's redirects end at (`concept_redirects_v1`, a concept to its successors): a split
+    concept's all, a chain followed to its end, a concept without redirects itself."""
+
+    @functools.cache
+    def ends(concept: int) -> frozenset[int]:  # ponytail: recursive; an iterative walk if a chain nears a thousand
+        targets = redirects.get(concept)
+        return frozenset().union(*map(ends, targets)) if targets else frozenset((concept,))
+
+    return ends
+
+
 def formed(candidates: Mapping[int, list[int]], first: Callable[[int, list[int]], int]) -> dict[int, list[int]]:
     """The merges or splits that form: each member goes to the first (`first`) of its rows that can still form, with
     two members or more; a row left with fewer is dropped, and its members go again."""
@@ -49,13 +61,7 @@ def match(
 ) -> list[Event]:
     """The events of one level. `found` maps a label of this run's community to its concepts, `previous` a previous
     community's id to its concepts, `redirects` a concept to its successors (`concept_redirects_v1`)."""
-
-    @functools.cache
-    def ends(concept: int) -> frozenset[int]:  # ponytail: recursive; an iterative walk if a chain nears a thousand
-        """The concepts a concept's redirects end at: a split concept's all, a chain followed to its end."""
-        targets = redirects.get(concept)
-        return frozenset().union(*map(ends, targets)) if targets else frozenset((concept,))
-
+    ends = resolver(redirects)
     now = {c: frozenset(concepts) for c, concepts in found.items()}
     before = {f: frozenset().union(*map(ends, concepts)) for f, concepts in previous.items()}
     rank = {c: min(concepts) for c, concepts in now.items()}

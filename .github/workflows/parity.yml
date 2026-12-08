@@ -25,7 +25,8 @@ jobs:
       - run: docker build --build-arg PACKAGE=ig-graph -t ig-graph .
       - run: docker run --rm --read-only -v "$PWD:/repo:ro" -w /repo ig-graph python tools/parity/parity.py replay
 
-  service:  # layer (a): the service path equals the engine in memory, batch by batch (tests/test_latent_parity.py)
+  service:  # layer (a): the service path equals the engine in memory, batch by batch (tests/test_latent_parity.py);
+    # the reference corpus's communities in two levels (tests/test_analytics_levels.py)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -46,7 +47,7 @@ jobs:
         with:
           version: "0.13.10"
       - run: uv sync --all-packages --locked
-      - run: uv run --no-sync pytest -m parity tests/test_latent_parity.py
+      - run: uv run --no-sync pytest -m parity -rP tests/test_latent_parity.py tests/test_analytics_levels.py  # -rP: the levels' report
 
   stack:  # the images on read-only root file systems, the edge, an upload end to end, the M1 and Stage 3 demonstrations
     runs-on: ubuntu-24.04
