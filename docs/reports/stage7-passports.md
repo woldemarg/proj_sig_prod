@@ -76,17 +76,21 @@ container stopped before the import.
 | 1 | 18 | 18 |
 | 2 | 11 | 11 |
 
-Passports of other nodes: none. The import sealed the eight batches together, and this time the epochs were covered
-by more than one run: the last one, on the eighth epoch, records 5 births, 3 deaths, 4 expansions and 20
-continuations against the run before it. Only the last run got a community job: the join enqueues the newest run,
-and the close of decision 14 takes care of what the earlier one retired (PL-53, PL-58).
+Passports of other nodes: none. A second run of `demo.py` on the same stack imports nothing and finds the same. The
+import sealed the eight batches together, and one run, on the eighth epoch, covered them: 29 births. How many runs
+cover a load depends on timing (PL-53). On an earlier stack run of this branch two runs did, the last recording 5
+births, 3 deaths, 4 expansions and 20 continuations against the first. Only the last got a community job there: the
+join enqueues the newest run, and the close of decision 14 takes care of what the earlier one retired (PL-58).
 
 The refresh jobs' time per node they updated:
 
 | Job | Jobs | Nodes updated | Per node |
 |---|---:|---:|---:|
-| `description.refresh_concepts` | 2 | 387 | 24.7 ms |
-| `description.refresh_communities` | 1 | 29 | 116.9 ms |
+| `description.refresh_concepts` | 2 | 561 | 28.0 ms |
+| `description.refresh_communities` | 1 | 29 | 121.2 ms |
+
+The first concept job brought the passports to the sixth epoch (358 nodes), and the second to the eighth (203 nodes,
+those the two later epochs changed), so the nodes updated outnumber the active concepts.
 
 ## What the sample shows
 
