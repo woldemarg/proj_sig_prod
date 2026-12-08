@@ -59,11 +59,18 @@ READS = {
     "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
     " thresholds",
+    "navigation.served": "corpus_id run_id layout_profile",  # its own tables, from 0032 (PL-79)
+    "navigation.layouts": "corpus_id run_id layout_profile status built_at metrics",
 }
 CALLS = [
     "ingestion_api.lexical_search_v1(text, text, integer)",
     "ingestion_api.dense_search_v1(text, public.vector, integer)",
 ]
+SERVED_METRICS = """
+SELECT s.corpus_id, l.metrics
+FROM navigation.served s JOIN navigation.layouts l USING (corpus_id, run_id, layout_profile)
+ORDER BY 1
+"""
 COLUMNS = """
 SELECT v AS view, a.attname AS name FROM unnest(%s::text[]) v JOIN pg_attribute a ON a.attrelid = to_regclass(v)
 WHERE a.attnum > 0 AND NOT a.attisdropped
@@ -202,6 +209,19 @@ class SearchResponse(BaseModel):
 class NotModified(Exception):
     def __init__(self, headers: dict[str, str]) -> None:
         self.headers = headers
+
+
+def metrics(conn: http.Conn) -> str:
+    """Each corpus's served layout: its build time and its circles (`layouts.metrics`), one gauge family each, of the
+    values that are numbers (a layout of a corpus without an epoch has a null `epoch`)."""
+    families: dict[str, list[str]] = {}
+    for row in conn.execute(SERVED_METRICS):
+        for name, number in row["metrics"].items():
+            if not isinstance(number, int | float):  # a JSON null is no sample
+                continue
+            family = f"ig_navigation_layout_{name}"
+            families.setdefault(family, []).append(f'{family}{{corpus_id="{row["corpus_id"]}"}} {number}')
+    return "".join(f"# TYPE {name} gauge\n" + "\n".join(samples) + "\n" for name, samples in families.items())
 
 
 def missing(conn: http.Conn) -> list[str]:
@@ -508,7 +528,11 @@ def create(
         logged[:] = gaps
         return not gaps
 
-    app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=lambda: "", pool=pool)
+    def measured() -> str:
+        with pool.connection() as conn:
+            return metrics(conn)
+
+    app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=measured, pool=pool)
     app.state.bounds = (max_nodes, max_edges)
     app.state.search = (embedder, candidates)
 
