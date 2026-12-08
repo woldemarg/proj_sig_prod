@@ -24,9 +24,9 @@ process?
   level-2 resolution 0.5, the rest as started.
 - **Short terms in the passport profile** ([below](#what-the-sample-shows)): to be improved. A gram that holds a word
   of fewer than `terms.min_letters` letters (2 in the default) is no longer counted, and a markup command is no word.
-- **Pre-warming after a run that is no longer current** (WP8.6): the pre-warm job generates nothing for a run that
-  `runs_v1` does not hold as current. A community job whose run a later run has superseded still emits its
-  passports event, and in Stage 8 a pre-warm, a paid one, follows every such event.
+- **Pre-warming after a run that is no longer current** (WP8.6). A community job whose run a later run has
+  superseded still emits its passports event, and Stage 8 enqueues a paid pre-warm after every such event: the
+  pre-warm job generates nothing for a run that `runs_v1` does not hold as current.
 
 Still the owner's: **whether the passports read well.** A passport holds the corpus's own words: its top terms, entity
 forms and the beginnings of its representative chunks. A sample of them cannot be committed, since the repository's
@@ -114,7 +114,7 @@ before a corpus is built for the map: no gate of this milestone measures it.
 
 PL-77 (WP7.5a): the demo analytics profile's level-2 resolution is 0.5, and the default passport profile's
 `terms.min_letters` is 2. A word of digits only has no letters, so the one bound covers both rules the owner asked
-for, and a fragment of a formula's subscript as well. Beyond the proposal, a markup command (a backslash and
+for, and a letter with an underscore as well. Beyond the proposal, a markup command (a backslash and ASCII
 letters) is no word: the formula-heavy nodes' terms were led by such command names as much as by single letters.
 `demo.py` on a fresh Compose project, run twice, both exit 0:
 

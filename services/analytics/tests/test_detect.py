@@ -17,7 +17,7 @@ from ig_analytics.supergraph import Edge, edges
 from ig_common.profiles import profile_set
 
 [_DEMO] = profile_set("ig_analytics")
-# the default but level 2 at 0.25: these cases need it below level 1, whatever resolution the reference corpus took
+# the default but level 2 at 0.25, which these planted graphs are built for, whatever the reference corpus's default
 DEMO = Profile.model_validate(_DEMO["config"] | {"resolution_l2": 0.25})  # warm start, seed 42
 COLD = DEMO.model_copy(update={"warm_start": False})
 NONE: tuple[dict[int, int], dict[int, int]] = ({}, {})

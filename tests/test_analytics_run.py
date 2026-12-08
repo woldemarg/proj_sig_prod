@@ -30,7 +30,7 @@ from pipelinetest import Crash, bind, envelope, logged_events, once, publish, re
 
 pytestmark = needs_database
 [_DEMO] = profile_set("ig_analytics")
-CONFIG = _DEMO["config"] | {"resolution_l2": 0.25}  # level 2 below level 1, so it joins two of the three documents
+CONFIG = _DEMO["config"] | {"resolution_l2": 0.25}  # at which level 2 joins two of the three documents
 DEMO = Profile.model_validate(CONFIG)
 JOBS = "SELECT job_id::text, status, error->>'code', result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 LEVELS = """

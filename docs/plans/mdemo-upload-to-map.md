@@ -216,7 +216,9 @@ docs/plans/, docs/reports/     this plan; stage6-library-check, stage6-communiti
     `medoid_chunks`. Terms are the shared word function's unigrams and bigrams, counted from its word list
     (`word_grams` returns a set), without the profile's stop words of the chunk's language. No chunk has a language
     yet, so the profile names the list applied to a chunk without one; the default profile applies the union of
-    its lists. A language without a list is not filtered (G-11 stays open for it).
+    its lists. A language without a list is not filtered (G-11 stays open for it). At the Stage 7 gate the owner
+    asked for better terms: a gram that holds a word of fewer than `terms.min_letters` letters is not counted, and a
+    markup command is no word (PL-77).
 13. **The concept refresh covers every change it can meet.** Beside the table of 06 §7.2: `status_changed` back to
     `active` recomputes the passport; an `entity:` reference is ignored; after a `regrow` the passports of the old
     run's concepts are removed by the set-based repair and their summaries closed. The job works through the newest
