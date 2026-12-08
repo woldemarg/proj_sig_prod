@@ -5,7 +5,6 @@ the two-hop expansion against the reference's reach set."""
 
 import json
 from collections import Counter, defaultdict
-from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -15,123 +14,11 @@ from fastapi.testclient import TestClient
 from graphtest import ABSOLUTE
 from ig_entity import mentions
 from ig_navigation import api, expand
-from ingestiontest import EMBEDDING, FIXTURE, READER, add
+from ingestiontest import FIXTURE, READER
+from navigationtest import BATCH, EPOCH, C, chunk_node, client, edge, ref, refs, written
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
 from psycopg.conninfo import make_conninfo
-
-C = "/v1/corpora/c"
-BATCH = """
-INSERT INTO ingestion.batches (corpus_id, batch_seq, state, sealed_at, chunks_added, chunks_retired, documents)
-VALUES ('c', %s, 'sealed', now(), 0, 0, 0)
-"""
-EPOCH = """
-INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)
-VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')
-"""
-
-
-def client(url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0) -> TestClient:
-    return TestClient(api.create(role_url(url, "navigation_reader"), max_nodes, max_edges, timeout))
-
-
-def written(url: str) -> SimpleNamespace:
-    """Corpus `c` with a small graph in the contracts' tables. Chunks a0 to a2 of document `a` (their ids descend with
-    the ordinal) and b0, b1 of `b`, b1 retired; one chunk not sealed, one of corpus `d`. On the active run, concepts k1
-    and k2 (active), k3 (dormant), k4 (merged into k1) and k5 (split); a concept of a retired run. Entities ada and bo
-    (bridging), cy (a singleton), hub (a hub) and old (merged into ada). Weights tie and are null in places."""
-    with connect(url, "ingestion") as conn:
-        a0, a1, a2 = add(conn, "a", [0, 1, 2])
-        b0, b1 = add(conn, "b", [3, 3])
-        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
-        conn.execute("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE chunk_id = %s", (b1,))
-        [unsealed] = add(conn, "u", [0])
-        [elsewhere] = add(conn, "o", [0], corpus="d")
-        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = %s", (elsewhere,))
-    with connect(url) as admin:
-
-        def one(query: str, *params: Any) -> int:
-            [(value,)] = admin.execute(query, params).fetchall()
-            return int(value)
-
-        runs = (
-            "INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state)"
-            " VALUES ('c', %s, %s, %s)"
-        )
-        run, retired_run = (one(runs + " RETURNING growth_run", PROFILE, EMBEDDING, s) for s in ("active", "retired"))
-        concept = (
-            "INSERT INTO graph.concepts (corpus_id, growth_run, run_ordinal, centroid, member_count, created_batch_seq,"
-            " updated_batch_seq, status, redirect_to) VALUES ('c', %s, %s, '[1,0,0,0]', %s, 1, 2, %s, %s)"
-            " RETURNING concept_id"
-        )
-        k1, k2, k3 = (
-            one(concept, run, n, members, status, None)
-            for n, members, status in [(0, 3, "active"), (1, 1, "active"), (2, 1, "dormant")]
-        )
-        k4, k5 = one(concept, run, 3, 0, "merged", k1), one(concept, run, 4, 0, "split", None)
-        gone = one(concept, retired_run, 0, 1, "active", None)
-        admin.cursor().executemany(
-            "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
-            " VALUES ('c', %s, %s, %s, %s, 1)",
-            [(a0, k1, 0.9, 0.9), (a1, k1, 0.5, 0.5), (a2, k1, 0.5, 0.5), (a0, k2, 0.4, 0.4)],
-        )
-        admin.cursor().executemany(
-            "INSERT INTO graph.concept_related (concept_lo, concept_hi, weight) VALUES (%s, %s, %s)",
-            [(k1, k2, 0.7), (k2, k3, 0.2)],
-        )
-        entity = (
-            "INSERT INTO entity.entities (corpus_id, canonical_key, canonical_form, label, status, redirect_to,"
-            " resolution_profile, created_change_seq) VALUES ('c', %s, %s, 'kind', %s, %s, 'resolution:x', 1)"
-            " RETURNING entity_id"
-        )
-        ada, bo, cy, hub = (
-            one(entity, key, key.title(), status, None)
-            for key, status in [("ada", "active"), ("bo", "active"), ("cy", "dormant"), ("hub", "active")]
-        )
-        old = one(entity, "old", "Old", "merged", ada)
-        admin.cursor().executemany(
-            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
-            " name_status, status) VALUES (%s, 'c', %s, %s, %s, %s, %s)",
-            [
-                (ada, 2, 2, "bridging", "bridging", "active"),
-                (bo, 3, 1, "bridging", "singleton", "active"),
-                (cy, 1, 0, "singleton", "singleton", "active"),
-                (hub, 4, 0, "hub", "singleton", "active"),
-                (old, 0, 0, "singleton", "singleton", "merged"),
-            ],
-        )
-        links = [(a0, ada, "mention", 0.9), (a1, ada, "mention", 0.8), (a0, bo, "mention", 0.7)]
-        links += [(a2, bo, "mention", 0.7), (b0, bo, "mention", None), (a0, cy, "mention", 0.6)]
-        links += [(chunk, hub, "mention", 0.5) for chunk in (a0, a1, a2, b0)]
-        links += [(a0, ada, "name", None), (b0, ada, "name", None), (a2, bo, "name", None)]  # bo: no bridging name
-        admin.cursor().executemany(
-            "INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, label, score)"
-            " VALUES ('c', %s, %s, %s, 'kind', %s)",
-            links,
-        )
-        admin.execute("INSERT INTO graph.entity_comention VALUES ('c', %s, %s)", (ada, bo))
-        admin.execute(
-            "INSERT INTO graph.structural_state (corpus_id, structural_profile, max_degree, link_degree, bridge_degree,"
-            " current_chunks) VALUES ('c', 'structural:x', 3, 3, 3, 4)"
-        )
-    return SimpleNamespace(**{k: v for k, v in locals().items() if isinstance(v, int)})
-
-
-def ref(kind: str, number: int) -> str:
-    return f"{kind}:{number}"
-
-
-def chunk_node(number: int, status: str = "active") -> dict[str, Any]:
-    return {"node_ref": ref("chunk", number), "type": "chunk", "status": status, "label": "t", "size": None}
-
-
-def edge(relation: str, source: str, target: str, weight: float | None) -> dict[str, Any]:
-    return {"relation": relation, "source": source, "target": target, "weight": weight}
-
-
-def refs(answer: dict[str, Any]) -> list[str]:
-    return [node["node_ref"] for node in answer["nodes"]]
-
 
 # The bounding of a walk: pure.
 
@@ -192,6 +79,7 @@ def test_a_walk_keeps_the_nearest_heaviest_nodes_and_the_edges_between_them_each
 def test_every_statement_reads_its_contracts_through_their_indexes(url: str) -> None:
     g = written(url)
     named = {"corpus": "c", "chunks": [g.a0], "concepts": [g.k1], "entities": [g.ada], "chunk": g.a0, "section": True}
+    named |= {"communities": [], "run": None}  # the served run's statements: tests/test_navigation_communities.py
     named |= {"types": ["chunk", "concept", "entity"], "ids": [g.a0, g.k2, g.ada], "relations": list(expand.RELATIONS)}
     named |= {"links": ["mention", "name"], "all": False, "fanout": 10, "hops": 2, "rows": expand.ROWS}
     with connect(url, "navigation_reader") as conn:
@@ -234,7 +122,7 @@ def test_a_concept_s_relations_from_the_higher_side_read_their_index_once_the_ru
             " WHERE hi IS NOT NULL"
         )
         admin.execute("ANALYZE graph.concepts, graph.concept_related")
-    named = {"corpus": "c", "types": ["concept"], "ids": [g.k2], "relations": ["RELATED_TO"], "links": []}
+    named = {"corpus": "c", "types": ["concept"], "ids": [g.k2], "relations": ["RELATED_TO"], "links": [], "run": None}
     named |= {"all": False, "fanout": 10, "hops": 1, "rows": expand.ROWS}
     with connect(url, "navigation_reader") as conn:
         plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + expand.WALK, named))
@@ -269,8 +157,11 @@ def test_a_node_answers_with_its_details_its_status_and_its_successors(url: str)
             "counts": {"members": 3, "created_batch_seq": 1, "updated_batch_seq": 2},
         }
         assert node(ref("concept", g.k3))["status"] == "dormant"
-        assert node(ref("concept", g.k4))["redirect"] == [ref("concept", g.k1)]
-        assert [node(ref("concept", g.k5))[k] for k in ("status", "redirect")] == ["split", []]
+        assert node(ref("concept", g.k4))["redirect"] == [ref("concept", g.k1)]  # from `concept_redirects_v1`
+        assert [node(ref("concept", g.k5))[k] for k in ("status", "redirect")] == [
+            "split",
+            [ref("concept", g.k2), ref("concept", g.k3)],
+        ]
         ada = node(ref("entity", g.ada))
         assert [ada["label"], ada["size"], ada["counts"]["anchor_status"], ada["counts"]["name_degree"]] == [
             "Ada",
@@ -282,7 +173,7 @@ def test_a_node_answers_with_its_details_its_status_and_its_successors(url: str)
         assert [node(ref("entity", g.old))[k] for k in ("status", "redirect")] == ["merged", [ref("entity", g.ada)]]
         unknown = [ref("chunk", g.unsealed), ref("chunk", g.elsewhere), ref("concept", g.gone), "entity:999999"]
         unknown += ["chunk:9223372036854775808"]  # past every id
-        for name in [*unknown, "community:1"]:  # no community before Stage 6
+        for name in [*unknown, "community:1"]:  # no community without a served run
             answer = c.get(f"{C}/nodes/{name}", headers=READER)
             assert (answer.status_code, answer.json()["error"]["code"]) == (404, "not_found"), name
         assert c.get(f"{C}/nodes/chunk:0", headers=READER).status_code == 400
@@ -331,16 +222,18 @@ def test_neighbours_come_by_relation_heaviest_first_nulls_last_then_by_id_the_sa
             edge("CO_MENTIONED", ref("entity", g.ada), ref("entity", g.bo), None)
         ]
         assert near(a0, "RELATED_TO")["nodes"] == []
-        for relation in ("BRIDGES", "PART_OF"):  # Stage 6
-            answer = c.get(f"{C}/nodes/{a0}/neighbors", params={"relation": relation}, headers=READER)
-            assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_request")
+        for relation in ("BRIDGES", "PART_OF"):  # of the served run: none yet
+            assert [near(k1, relation)[k] for k in ("nodes", "edges", "truncated")] == [[], [], False]
+        answer = c.get(f"{C}/nodes/{a0}/neighbors", params={"relation": "LINKS"}, headers=READER)
+        assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_request")
         assert c.get(f"{C}/nodes/{a0}/neighbors", headers=READER).status_code == 400  # a relation is required
         missing = c.get(f"{C}/nodes/entity:999999/neighbors", params={"relation": "MENTIONS"}, headers=READER)
         assert missing.status_code == 404
 
 
 def reach(url: str, seed: str, hops: int, names: str) -> tuple[set[str], set[tuple[str, str, str]]]:
-    """The nodes within `hops` of `seed` over every relation of v0, and the edges walked from the nodes nearer than
+    """The nodes within `hops` of `seed` over every relation but the served run's, and the edges walked from the nodes
+    nearer than
     `hops`: a breadth-first search over the fixture's tables, as their contracts publish them."""
     edges: list[tuple[str, str, str, str | None]] = [  # an entity's status in the layer, for a link to it
         ("ACTIVATES", f"chunk:{c}", f"concept:{k}", None)
@@ -420,7 +313,7 @@ def test_a_subgraph_reaches_the_nodes_within_its_hops_and_stays_within_its_bound
         for params in (
             {"seeds": [a0] * 21},
             {"seeds": [a0], "hops": 3},
-            {"seeds": [a0], "relations": ["ACTIVATES", "BRIDGES"]},
+            {"seeds": [a0], "relations": ["ACTIVATES", "LINKS"]},
             {"seeds": [a0], "max_nodes": 0},
             {},
         ):
@@ -479,6 +372,7 @@ def test_the_validator_follows_the_newest_epoch_and_a_request_that_names_it_is_a
         f"{C}/nodes/{ref('chunk', g.a0)}/neighbors?relation=ACTIVATES",
         f"{C}/subgraph?seeds={ref('chunk', g.a0)}",
         f"{C}/chunks/{g.a0}",
+        f"{C}/nodes/{ref('chunk', g.a0)}/children",
     ]
     with client(url) as c:
         for path in reads:
@@ -488,10 +382,11 @@ def test_the_validator_follows_the_newest_epoch_and_a_request_that_names_it_is_a
         with connect(url) as admin:
             admin.execute(BATCH, (1,))
             admin.execute(EPOCH, (1, 1, g.run))
+        first = c.get(reads[0], headers=READER).headers["ETag"]
         for path in reads:
             answer = c.get(path, headers=READER)
             tag = answer.headers["ETag"]
-            assert tag == '"c.1.1"'
+            assert tag.startswith('"c.1.1.') and tag == first  # the same for every read
             assert (
                 answer.json()["basis"] == {"epoch": 1, "run_id": None} and answer.headers["Cache-Control"] == "private"
             )
@@ -500,15 +395,15 @@ def test_the_validator_follows_the_newest_epoch_and_a_request_that_names_it_is_a
             assert c.get(path, headers=READER | {"If-None-Match": '"other"'}).status_code == 200
             assert c.get(path, headers=READER | {"If-None-Match": "*"}).status_code == 304
         refused = c.get(
-            f"{C}/nodes/{ref('chunk', g.a0)}/neighbors?relation=BRIDGES", headers=READER | {"If-None-Match": "*"}
+            f"{C}/nodes/{ref('chunk', g.a0)}/neighbors?relation=LINKS", headers=READER | {"If-None-Match": "*"}
         )
         assert refused.status_code == 400  # refused before its basis
         with connect(url) as admin:
             admin.execute(BATCH, (2,))  # a seal retires b1 before the next epoch: chunk details change at once
         for path in reads:
             changed = c.get(path, headers=READER | {"If-None-Match": tag})
-            assert (changed.status_code, changed.headers["ETag"]) == (200, '"c.1.2"')
-        tag = '"c.1.2"'
+            assert changed.status_code == 200 and changed.headers["ETag"] == first.replace(".1.1.", ".1.2.")
+        tag = changed.headers["ETag"]
         with connect(url) as admin:  # an open batch changes nothing that a read shows
             admin.execute(BATCH.replace("'sealed', now()", "'open', NULL"), (3,))
         assert all(c.get(path, headers=READER | {"If-None-Match": tag}).status_code == 304 for path in reads)
@@ -549,6 +444,7 @@ def test_the_status_names_the_newest_batch_the_epoch_their_lag_the_profiles_and_
             "lag": None,
             "run_id": None,
             "layout": None,
+            "map_state": "no_run",
             "profiles": ids,
             "profile_mismatch": None,
         }
@@ -563,6 +459,7 @@ def test_the_status_names_the_newest_batch_the_epoch_their_lag_the_profiles_and_
             "lag": None,
             "run_id": None,
             "layout": None,
+            "map_state": "no_run",
             "profiles": {},
             "profile_mismatch": "no embedding profile is bound",
         }

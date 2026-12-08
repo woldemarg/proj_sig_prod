@@ -1,4 +1,5 @@
-"""The navigation API's named statements over the read contracts (07 §6.1, §7.4; 10 §8), and the bounding of a walk.
+"""The navigation API's named statements over the read contracts and the served run (07 §6.1, §7.4; 10 §8), and the
+bounding of a walk.
 
 `WALK` is the one expansion, for `/neighbors` and `/subgraph`: a recursive query with `UNION`, a depth limit and a row
 limit (07 §7.4). Each relation has its arms, one per direction, guarded by the walked node's type and the relations
@@ -10,26 +11,47 @@ same order, nearest hop first.
 
 import math
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 Relation = Literal["ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED", "BRIDGES", "PART_OF"]
-# Release v0's relations; `BRIDGES` and `PART_OF` arrive with Stage 9 (PL-59).
-RELATIONS: tuple[Relation, ...] = ("ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED")
+RELATIONS: tuple[Relation, ...] = get_args(Relation)
 LINKS = {"MENTIONS": "mention", "NAMES": "name"}
 ROWS = 100_000  # ponytail: a fixed cap on a walk's rows; past it the walk stops where it is and says `truncated`
 
-# The newest epoch of a corpus, the basis of a read (10 §9), and its newest sealed batch, which the `ETag` names too.
+# The basis of a read (10 §9): the corpus's newest epoch and its served run, with the layout served beside it; a run
+# that analytics has pruned is served no more (07 §7.1). The `ETag` takes the newest sealed batch and `described`, a
+# digest of the served run and layout, the corpus's succeeded runs, the bound `passport` and `summary` profiles, and the
+# sum of the change stamps of the corpus's passports and of its summaries (07 §6.1; PL-80). A change of a row moves its
+# stamp forward and a stamp is positive, so the sum moves with every change, an added or a removed row included, in
+# whatever order changes commit, where the newest stamp alone need not (PL-73). ponytail: two index-only scans over a
+# corpus's passports and summaries per read; a per-corpus change counter, written under a row lock with each change,
+# when a corpus holds too many nodes for that.
 BASIS = """
 SELECT (SELECT max(epoch) FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s) AS epoch,
        (SELECT max(batch_seq) FROM ingestion_api.batches_v1 WHERE corpus_id = %(corpus)s AND state = 'sealed')
-           AS batch_seq
+           AS batch_seq,
+       s.run_id, s.layout_profile,
+       left(md5(concat_ws(' ', s.run_id, s.layout_profile,
+           (SELECT string_agg(run_id::text, ' ') FROM analytics_api.runs_v1
+            WHERE corpus_id = %(corpus)s AND status = 'succeeded'),
+           (SELECT string_agg(profile_id, ' ' ORDER BY kind) FROM pipeline_api.corpus_profiles_v1
+            WHERE corpus_id = %(corpus)s AND kind IN ('passport', 'summary')),
+           (SELECT coalesce(sum(extract(epoch FROM updated_at)), 0) FROM description_api.passports_v1
+            WHERE corpus_id = %(corpus)s),
+           (SELECT coalesce(sum(extract(epoch FROM updated_at)), 0) FROM description_api.summaries_v1
+            WHERE corpus_id = %(corpus)s))), 16) AS described
+FROM (SELECT 1) AS one LEFT JOIN navigation.served s ON s.corpus_id = %(corpus)s
+    AND EXISTS (SELECT FROM analytics_api.communities_v1 c WHERE c.run_id = s.run_id)
 """
 
-# Nodes of a corpus by type and id: what a graph answer and a node's details show of each. A chunk is a node once
-# sealed; a community is none before Stage 9.
+# Nodes of a corpus by type and id: what a graph answer and a node's details show of each, with a merged or split
+# node's successors and the community above a node in the served run `run` (07 §6.1; PL-80). A chunk is a node once
+# sealed. A community is one only while a run is served: it is read from that run, where it is active, else from its
+# newest kept run (`last_run`), else from its identity row, which has no run; its successors are those of the lineage
+# event that ended it, its `size` its `memberships`.
 NODES = """
 SELECT 'chunk' AS type, c.chunk_id AS id, CASE WHEN c.retired_batch_seq IS NULL THEN 'active' ELSE 'retired' END
-       AS status, d.title AS label, NULL::bigint AS size, NULL::bigint AS redirect_to,
+       AS status, d.title AS label, NULL::bigint AS size, NULL::text[] AS redirect, NULL::text AS parent,
        jsonb_build_object(
            'concepts', (SELECT count(*) FROM graph_api.chunk_concepts_v1 m
                         WHERE m.corpus_id = c.corpus_id AND m.chunk_id = c.chunk_id),
@@ -40,20 +62,42 @@ SELECT 'chunk' AS type, c.chunk_id AS id, CASE WHEN c.retired_batch_seq IS NULL 
 FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d USING (document_id)
 WHERE c.corpus_id = %(corpus)s AND c.chunk_id = ANY(%(chunks)s::bigint[]) AND c.batch_seq IS NOT NULL
 UNION ALL
-SELECT 'concept', concept_id, status, NULL, member_count, redirect_to,
-       jsonb_build_object('members', member_count, 'created_batch_seq', created_batch_seq,
-                          'updated_batch_seq', updated_batch_seq)
-FROM graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND concept_id = ANY(%(concepts)s::bigint[])
+SELECT 'concept', k.concept_id, k.status, NULL, k.member_count,
+       CASE WHEN k.status IN ('merged', 'split') THEN ARRAY(
+           SELECT 'concept:' || r.to_concept_id FROM graph_api.concept_redirects_v1 r
+           WHERE r.corpus_id = %(corpus)s AND r.from_concept_id = k.concept_id ORDER BY r.to_concept_id) END,
+       (SELECT 'community:' || m.community_id FROM analytics_api.community_members_v1 m
+        WHERE m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.concept_id = k.concept_id),
+       jsonb_build_object('members', k.member_count, 'created_batch_seq', k.created_batch_seq,
+                          'updated_batch_seq', k.updated_batch_seq)
+FROM graph_api.concepts_v1 k WHERE k.corpus_id = %(corpus)s AND k.concept_id = ANY(%(concepts)s::bigint[])
 UNION ALL
-SELECT 'entity', e.entity_id, e.status, e.canonical_form, n.mention_degree, e.redirect_to,
+SELECT 'entity', e.entity_id, e.status, e.canonical_form, n.mention_degree,
+       CASE WHEN e.status IN ('merged', 'split') THEN array_remove(ARRAY['entity:' || e.redirect_to], NULL) END, NULL,
        jsonb_build_object('mention_degree', n.mention_degree, 'name_degree', n.name_degree,
                           'anchor_status', n.anchor_status, 'name_status', n.name_status, 'specificity', n.specificity)
 FROM entity_api.entities_v1 e LEFT JOIN graph_api.entity_nodes_v1 n USING (entity_id)
 WHERE e.corpus_id = %(corpus)s AND e.entity_id = ANY(%(entities)s::bigint[])
+UNION ALL
+(SELECT DISTINCT ON (c.community_id) 'community', c.community_id,
+        CASE WHEN c.run_id = %(run)s THEN 'active' ELSE c.status END, NULL, c.memberships,
+        CASE WHEN c.run_id = %(run)s IS NOT TRUE AND c.status IN ('merged', 'split') THEN ARRAY(
+            SELECT 'community:' || t FROM analytics_api.lineage_v1 l CROSS JOIN unnest(l.to_ids) AS t
+            WHERE l.corpus_id = %(corpus)s AND l.event IN ('merge', 'split') AND l.from_ids @> ARRAY[c.community_id]
+            ORDER BY t) END,
+        CASE WHEN c.run_id = %(run)s THEN 'community:' || c.parent_id END,
+        jsonb_build_object('level', c.level, 'concepts', c.size, 'memberships', c.memberships, 'run_id', c.run_id)
+ FROM analytics_api.communities_v1 c
+ WHERE %(run)s::uuid IS NOT NULL AND c.corpus_id = %(corpus)s AND c.community_id = ANY(%(communities)s::bigint[])
+ ORDER BY c.community_id, c.run_id = %(run)s DESC NULLS LAST, c.run_id = c.last_run DESC NULLS LAST)
 """
 
 # The arms of each relation from a walked node `w`: the neighbour, the edge's weight, its relation, and whether `w` is
 # the edge's source. `MENTIONS` and `NAMES` reach the entities that bridge in their layer unless `names` is `all`.
+# `PART_OF` (a concept to its level-1 community, that to its parent) and `BRIDGES` (between concepts, and between
+# communities of a level) read the served run `run`, and nothing without one (07 §7.4; PL-80). A concept of the served
+# run that the active growth run no longer holds (after a `regrow`, until a run of the new one is served) is no node,
+# and `PART_OF` does not reach it.
 ARMS = """
 SELECT 'concept', m.concept_id, m.weight, 'ACTIVATES', true FROM graph_api.chunk_concepts_v1 m
 WHERE w.type = 'chunk' AND 'ACTIVATES' = ANY(%(relations)s::text[]) AND m.corpus_id = %(corpus)s AND m.chunk_id = w.id
@@ -86,6 +130,43 @@ UNION ALL
 SELECT 'entity', e.entity_lo, NULL::float8, 'CO_MENTIONED', false FROM graph_api.entity_comention_v1 e
 WHERE w.type = 'entity' AND 'CO_MENTIONED' = ANY(%(relations)s::text[])
     AND e.corpus_id = %(corpus)s AND e.entity_hi = w.id
+UNION ALL
+SELECT 'community', m.community_id, NULL::float8, 'PART_OF', true FROM analytics_api.community_members_v1 m
+WHERE w.type = 'concept' AND 'PART_OF' = ANY(%(relations)s::text[])
+    AND m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.concept_id = w.id
+UNION ALL
+SELECT 'concept', m.concept_id, NULL::float8, 'PART_OF', false
+FROM analytics_api.community_members_v1 m JOIN graph_api.concepts_v1 k USING (concept_id)
+WHERE w.type = 'community' AND 'PART_OF' = ANY(%(relations)s::text[])
+    AND m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.community_id = w.id
+UNION ALL
+SELECT 'community', c.parent_id, NULL::float8, 'PART_OF', true FROM analytics_api.communities_v1 c
+WHERE w.type = 'community' AND 'PART_OF' = ANY(%(relations)s::text[])
+    AND c.corpus_id = %(corpus)s AND c.run_id = %(run)s AND c.community_id = w.id AND c.parent_id IS NOT NULL
+UNION ALL
+SELECT 'community', c.community_id, NULL::float8, 'PART_OF', false FROM analytics_api.communities_v1 c
+WHERE w.type = 'community' AND 'PART_OF' = ANY(%(relations)s::text[])
+    AND c.corpus_id = %(corpus)s AND c.run_id = %(run)s AND c.parent_id = w.id
+UNION ALL
+SELECT 'concept', e.concept_hi, e.weight, 'BRIDGES', true FROM analytics_api.supergraph_edges_v1 e
+WHERE w.type = 'concept' AND 'BRIDGES' = ANY(%(relations)s::text[])
+    AND e.corpus_id = %(corpus)s AND e.run_id = %(run)s AND e.concept_lo = w.id
+UNION ALL
+SELECT 'concept', e.concept_lo, e.weight, 'BRIDGES', false FROM analytics_api.supergraph_edges_v1 e
+WHERE w.type = 'concept' AND 'BRIDGES' = ANY(%(relations)s::text[])
+    AND e.corpus_id = %(corpus)s AND e.run_id = %(run)s AND e.concept_hi = w.id
+UNION ALL
+SELECT 'community', e.community_hi, e.weight, 'BRIDGES', true
+FROM analytics_api.communities_v1 c JOIN analytics_api.community_edges_v1 e
+    ON (e.run_id, e.level, e.community_lo) = (c.run_id, c.level, c.community_id)
+WHERE w.type = 'community' AND 'BRIDGES' = ANY(%(relations)s::text[])
+    AND c.corpus_id = %(corpus)s AND c.run_id = %(run)s AND c.community_id = w.id
+UNION ALL
+SELECT 'community', e.community_lo, e.weight, 'BRIDGES', false
+FROM analytics_api.communities_v1 c JOIN analytics_api.community_edges_v1 e
+    ON (e.run_id, e.level, e.community_hi) = (c.run_id, c.level, c.community_id)
+WHERE w.type = 'community' AND 'BRIDGES' = ANY(%(relations)s::text[])
+    AND c.corpus_id = %(corpus)s AND c.run_id = %(run)s AND c.community_id = w.id
 """
 # `UNION` drops a row that an earlier one repeats, as a node reached twice expands twice into the same rows. `cut`
 # says that the node walked from has more edges than `fanout`: the window counts them before the limit, over the rows
@@ -129,8 +210,9 @@ LEFT JOIN ingestion_api.sections_v1 s USING (section_id)
 WHERE c.corpus_id = %(corpus)s AND c.chunk_id = %(chunk)s AND c.batch_seq IS NOT NULL
 """
 
-# A corpus's newest sealed batch, its newest epoch and the batch that epoch has reached, its bound profiles, and the
-# configuration of its embedding profile (07 §6.1, §8).
+# A corpus's newest sealed batch, its newest epoch and the batch that epoch has reached, its bound profiles, the
+# configuration of its embedding profile (07 §6.1, §8), and its map: the served run and layout and which case holds,
+# no succeeded run yet, no layout served yet, a served run, or one that analytics has pruned (07 §7.1).
 STATUS = """
 SELECT (SELECT max(batch_seq) FROM ingestion_api.batches_v1 WHERE corpus_id = %(corpus)s AND state = 'sealed')
            AS newest_batch_seq,
@@ -138,10 +220,17 @@ SELECT (SELECT max(batch_seq) FROM ingestion_api.batches_v1 WHERE corpus_id = %(
        (SELECT coalesce(jsonb_object_agg(kind, profile_id), '{}') FROM pipeline_api.corpus_profiles_v1
         WHERE corpus_id = %(corpus)s) AS profiles,
        (SELECT p.config FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
-        WHERE b.corpus_id = %(corpus)s AND b.kind = 'embedding') AS embedding
+        WHERE b.corpus_id = %(corpus)s AND b.kind = 'embedding') AS embedding,
+       s.run_id, s.layout_profile AS layout,
+       CASE WHEN s.run_id IS NOT NULL THEN
+                CASE WHEN EXISTS (SELECT FROM analytics_api.communities_v1 c WHERE c.run_id = s.run_id)
+                     THEN 'served' ELSE 'pruned' END
+            WHEN EXISTS (SELECT FROM analytics_api.runs_v1 r WHERE r.corpus_id = %(corpus)s AND r.status = 'succeeded')
+                THEN 'no_layout'
+            ELSE 'no_run' END AS map_state
 FROM (SELECT 1) AS one LEFT JOIN LATERAL (
     SELECT epoch, through_batch_seq FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s ORDER BY epoch DESC LIMIT 1
-) e ON true
+) e ON true LEFT JOIN navigation.served s ON s.corpus_id = %(corpus)s
 """
 
 Ref = tuple[str, int]  # a node's type and id

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from ig_common import settings
 from ig_navigation import api, layout
 from pgtest import needs_database, role_url, rows
+from test_database import ROWS
 
 UNREACHABLE = "postgresql://navigation:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port
 NEEDED = {
@@ -85,6 +86,16 @@ def test_the_process_registers_its_profiles_the_same_twice(db_url: str, monkeypa
     registered = "SELECT profile_id, config FROM pipeline_api.profiles_v1 WHERE kind = 'layout'"
     [(profile_id, config)] = rows(db_url, registered)
     assert profile_id.startswith("layout:packed@") and config == {"algorithm": "packed"}  # 07 §5
+
+
+def test_what_the_api_reads_is_in_the_catalogue_with_every_column_of_what_it_passes_through() -> None:
+    """Each column of a contract that `READS` names is one 10 §8 gives it; node details pass a passport and a summary
+    through as the views give them (07 §6.1), so `/ready` needs every column of those two (PL-34)."""
+    catalogued = {contract: columns for contract, _, columns, _ in ROWS}
+    named = {view: names.split() for view, names in api.READS.items() if view in catalogued}  # not its own tables
+    assert [f"{view}.{name}" for view, names in named.items() for name in names if name not in catalogued[view]] == []
+    for view in ("description_api.passports_v1", "description_api.summaries_v1"):
+        assert named[view] == catalogued[view], view
 
 
 @needs_database
