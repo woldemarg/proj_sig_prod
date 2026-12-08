@@ -1,5 +1,6 @@
 """The description process (06 §9): `python -m ig_description` registers the service's profile set (09 §3.1), serves
-`/health`, `/ready` and `/metrics` on its main thread and runs one worker of `description.refresh_concepts` on another.
+`/health`, `/ready` and `/metrics` on its main thread and runs one worker of the two passport jobs,
+`description.refresh_concepts` and `description.refresh_communities`, on another.
 `IG_DATABASE_URL` connects as role `description`. A database out of reach at the start ends the process, so that it is
 restarted. When the server stops, the job being run goes back to the queue (11 §9). ponytail: no metrics yet; the
 passports and summaries by state arrive with the summaries (Stage 8).
@@ -15,7 +16,7 @@ from ig_common import http, logs, settings
 from ig_common.profiles import register
 from ig_common.worker import Worker, serving
 
-from ig_description import concepts
+from ig_description import communities, concepts
 
 log = logging.getLogger("ig_description")
 SCHEMA_VERSION = 30  # the last migration this release reads; `/ready` needs the database at it or beyond
@@ -44,7 +45,8 @@ def main() -> None:
     config = settings.load(Settings)
     logs.configure("description")
     try:
-        worker = Worker(config.database_url, "description", {concepts.JOB: concepts.refresh_concepts})
+        handlers = {concepts.JOB: concepts.refresh_concepts, communities.JOB: communities.refresh_communities}
+        worker = Worker(config.database_url, "description", handlers)
         register(worker.conn, "ig_description")
     except psycopg.Error:
         log.exception("the profile set could not be registered")

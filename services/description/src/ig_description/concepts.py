@@ -114,12 +114,18 @@ ON CONFLICT (corpus_id, stream) DO UPDATE SET epoch = excluded.epoch
 """
 
 
-def refresh_concepts(task: Task) -> None:
-    job, conn = task.job, task.conn
-    corpus, profile_id = job["corpus_id"], job["profile_id"]
+def configured(conn: psycopg.Connection, profile_id: str) -> Any:
+    """The configuration of the job's passport profile."""
     found = conn.execute(PROFILE, (profile_id,)).fetchone()
     if found is None or found[0] != "passport":
         raise JobFailed("profile_mismatch", f"{profile_id} is not a passport profile", retryable=False)
+    return found[1]
+
+
+def refresh_concepts(task: Task) -> None:
+    job, conn = task.job, task.conn
+    corpus, profile_id = job["corpus_id"], job["profile_id"]
+    config = configured(conn, profile_id)
     newest = conn.execute(EPOCH, (corpus,)).fetchone()
     if newest is None:
         raise JobFailed("not_found", f"corpus {corpus} has no epoch", retryable=False)
@@ -128,7 +134,7 @@ def refresh_concepts(task: Task) -> None:
     updated = staled = 0
     for (concept,) in conn.execute(NODES, named).fetchall():
         task.check()  # a lost lease stops the job between nodes (09 §4)
-        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, found[1])
+        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, config)
         updated, staled = updated + changed, staled + turned
     payload = {"scope": "concepts", "basis": {"epoch": newest[0]}, "nodes_updated": updated}
     payload |= {"summaries_staled": staled, "passport_profile": profile_id}
