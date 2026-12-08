@@ -107,7 +107,9 @@ The service owns three tables. Everything else it serves is read through contrac
 [Proposed] The three tables arrive with Stage 9 (migration 0032; PL-34, PL-78): a `layout_nodes` row holds a concept
 or a community at level 0 to 2, a circle in the unit circle and a parent community or none, and goes with its
 layout. A layout build deletes the layouts of runs that analytics has pruned, but the served one (PL-78). `served`
-is the one switch of the map: every read of the served run goes through it (section 7.1; PL-60).
+is the one switch of the map: every read of the served run goes through it (section 7.1; PL-60). [Proposed] Migration
+0034 indexes `layout_nodes` by (`corpus_id`, `run_id`, `layout_profile`, `level`, `parent_ref`) for the map's level,
+a parent's children and the top level (PL-81).
 
 Read models. The API composes its responses from the contracts with joins inside PostgreSQL; it keeps no copy of graph
 data. [Proposed] If measurement shows a composed response too slow, the remedy is a materialised view in this schema,
@@ -164,8 +166,8 @@ arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `paren
 `invalid_request` until Stage 9 (PL-34). [Proposed] Every operation on communities (a community's details, its
 children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the health report) arrives in Stage 9 with
 `served`, since it reads the served run and no run is served before the first layout (section 7.1). The summary
-arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which arrives with WP9.4; `/subgraph` walks
-every relation when the request names none (PL-80).
+arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which WP9.4 serves; `/subgraph` walks
+every relation when the request names none (PL-80, PL-81).
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -175,6 +177,18 @@ between the returned nodes only: between concepts from `analytics_api.supergraph
 level from `analytics_api.community_edges_v1`, both of the served run. `size` is the node's `memberships` (a
 concept's: its member count). `top_terms` comes from the node's passport. `title` and `summary_state` come from
 `description_api.summaries_v1`; `title` is null without a summary, and the web application then shows the top terms.
+[Proposed] The parent is a community, since the map holds no level below a concept: another node is `invalid_request`,
+and a community that the served layout does not hold is `not_found`. `bbox` is four finite numbers `x0,y0,x1,y1` with
+`x0 <= x1` and `y0 <= y1`, in the frame of the unit circle; any other is `invalid_request`, refused before the basis,
+and each is brought within [-3, 3], which changes no answer, since a circle lies within [-2, 2]. A circle meets the
+window when its centre is no farther from the window than its radius; without `bbox` the window is the square around the
+unit circle, which meets every circle. Circles of equal radius come by reference. The edges come heaviest first, then by
+their ends, at most `max_edges`, and `truncated` is set when the nodes or the edges were cut. A concept that the active
+growth run no longer holds is not on the map, as it is no child (section 7.4). A level the served layout does not hold
+gives an empty map. Without a served run, or with one that analytics has pruned, the map is empty and a parent is
+`not_found`. `top_terms` are the passport's terms in its order, an empty list without one; `summary_state` is `absent`
+without a summary row (PL-81). ponytail: a level's circles are scanned for the window; a spatial index when a level
+holds too many.
 
 Bounds. `limit`, `max_nodes` and `max_edges` have server-side maxima set in configuration. An expansion that meets a
 node with more neighbours than the bound returns the heaviest ones and `truncated: true` (order in section 7.4).

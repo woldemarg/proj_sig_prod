@@ -8,11 +8,12 @@ from typing import Any
 
 from contracts import validate
 from fastapi.testclient import TestClient
+from ig_common.profiles import register
 from ig_common.worker import Worker
 from ig_navigation import api, layout
 from ingestiontest import EMBEDDING, add
 from pgtest import connect, role_url, rows
-from pipelinetest import PROFILE, enqueue
+from pipelinetest import PROFILE, bind, enqueue
 
 C = "/v1/corpora/c"
 BATCH = """
@@ -24,6 +25,15 @@ INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run
 VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')
 """
 JOBS = "SELECT job_id::text, status, result, error FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
+PASSPORT = """
+INSERT INTO description.passports (corpus_id, node_ref, top_terms, top_entities, medoid_chunks, member_count,
+    members_sketch, basis, passport_profile, updated_at)
+VALUES ('c', %s, '[{"term": "t", "weight": 1.0}]', '[]', '[]', 1, '{}', '{"epoch": 1}', 'passport:x', now())
+"""
+SUMMARY = """
+INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile, updated_at)
+VALUES ('c', %s, 'fresh', 'A title', 'A text.', '[]', %s, now())
+"""
 
 
 def client(url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0) -> TestClient:
@@ -197,3 +207,90 @@ def built(url: str, profile: str, run_id: str, epoch: int) -> tuple[str, Any, An
         assert w.run_once()
     [(status, result, error)] = [(s, r, e) for i, s, r, e in rows(url, JOBS, layout.JOB) if i == job_id]
     return status, result, error
+
+
+def corpus(url: str, serve: bool = True) -> SimpleNamespace:
+    """Corpus `c` of `written` on three epochs, a `passport` and a `summary` profile bound, the `packed` layout profile
+    registered; run `r1` planted on epoch 1 with level-2 communities t1 (m1: k1, k2; m2: k3 and `gone`, a concept that
+    the active growth run no longer holds, as after a `regrow`) and t2 (m3: k5), its supergraph and community edges
+    and its health report (one marker without a value); a passport of k1 and of m1, and m1's summary; `r1` laid out
+    and served unless `serve` is false."""
+    g = written(url)
+    with connect(url) as admin:
+        for n in (1, 2, 3):
+            admin.execute(BATCH, (n,))
+            admin.execute(EPOCH, (n, n, g.run))
+    bound = bind(url, passport={}, summary={})
+    with connect(url, "navigation") as conn:
+        [packed] = register(conn, "ig_navigation")
+    r1, ids = planted(url, 1, {"t1": {"m1": [g.k1, g.k2], "m2": [g.k3, g.gone]}, "t2": {"m3": [g.k5]}})
+    with connect(url) as admin:
+        admin.cursor().executemany(
+            "INSERT INTO analytics.supergraph_edges VALUES (%s, %s, %s, %s, %s, 0)",
+            [(r1, g.k1, g.k2, 0.6, 0.6), (r1, g.k2, g.k3, 0.3, 0.3)],
+        )
+        admin.cursor().executemany(
+            "INSERT INTO analytics.community_edges VALUES (%s, %s, %s, %s, %s)",
+            [
+                (r1, 1, ids["m1"], ids["m2"], 0.3),
+                (r1, 1, ids["m2"], ids["m3"], 0.2),
+                (r1, 2, ids["t1"], ids["t2"], 0.1),
+            ],
+        )
+        admin.cursor().executemany(
+            "INSERT INTO analytics.health_reports VALUES (%s, %s, %s, %s)",
+            [(r1, "supergraph", "modularity", None), (r1, "structural", "clustering", 0.49), (r1, "latent", "n", 5)],
+        )
+        admin.execute(PASSPORT, (ref("concept", g.k1),))
+        admin.execute(PASSPORT, (ref("community", ids["m1"]),))
+        admin.execute(SUMMARY, (ref("community", ids["m1"]), bound["summary"]))
+    if serve:
+        assert built(url, packed, r1, 1)[0] == "succeeded"
+    return SimpleNamespace(**vars(g), **ids, r1=r1, packed=packed, summary=bound["summary"])
+
+
+def continued(url: str, run: str, epoch: int) -> str:
+    """A succeeded run on `epoch` that continues every community of `run` as it was, as analytics writes it: its rows
+    and a continuation event each, `run` superseded. Its id."""
+    new = str(uuid.uuid4())
+    with connect(url) as admin:
+        admin.execute(
+            "INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, based_on_epoch, status,"
+            " finished_at) VALUES (%s, gen_random_uuid(), 'c', 'analytics:x', %s, 'succeeded', now())",
+            (new, epoch),
+        )
+        admin.execute(
+            "INSERT INTO analytics.run_communities SELECT %s, community_id, level, parent_id, size, memberships"
+            " FROM analytics.run_communities WHERE run_id = %s",
+            (new, run),
+        )
+        admin.execute(
+            "INSERT INTO analytics.community_members SELECT %s, concept_id, community_id"
+            " FROM analytics.community_members WHERE run_id = %s",
+            (new, run),
+        )
+        admin.execute(
+            "INSERT INTO analytics.lineage SELECT %s, row_number() OVER (ORDER BY community_id), level,"
+            " 'continuation', ARRAY[community_id], ARRAY[community_id], 1 FROM analytics.run_communities"
+            " WHERE run_id = %s",
+            (new, run),
+        )
+        admin.execute("UPDATE analytics.communities SET last_run = %s WHERE last_run = %s", (new, run))
+        admin.execute("UPDATE analytics.runs SET status = 'superseded' WHERE run_id = %s", (run,))
+    return new
+
+
+def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
+    """Each named statement's plan as `navigation_reader`, asserted to read no table whole: no sequential scan, and
+    a condition on the key of every index scan."""
+    plans = []
+    with connect(url, "navigation_reader") as conn:
+        conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
+        for name, statement, params in statements:
+            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, params))
+            assert "Seq Scan" not in plan, (name, plan)
+            lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
+            for at, line in enumerate(lines):
+                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
+            plans.append(plan)
+    return plans
