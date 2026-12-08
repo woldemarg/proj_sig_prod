@@ -351,6 +351,24 @@ def test_a_crash_between_nodes_then_the_retry_ends_in_the_rows_of_a_job_without_
     consistent(url)
 
 
+@pytest.mark.parametrize("late", ["write", "removal"])
+def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url: str, growth: str, late: str) -> None:
+    """The late attempt computed the node on epoch 1, as active or, with a batch bound before the node's batch, as not
+    active; it writes after a later attempt of its job wrote the node on epoch 2 (06 §7.6)."""
+    profile = grown(url)
+    planted(url, {})
+    assert refreshed(url)  # every passport on epoch 2
+    [(through,)] = rows(url, "SELECT through_batch_seq FROM graph.epochs WHERE epoch = 1")
+    tables = [STORED] + [f"SELECT * FROM description.{t} ORDER BY 1, 2, 3" for t in ("node_terms", "term_totals")]
+    tables.append("SELECT * FROM description.level_stats")
+    before = [rows(url, query) for query in tables]
+    concept = key(ordered(found(url))[0])
+    named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
+    with connect(url, "description") as conn:
+        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+    assert [rows(url, query) for query in tables] == before
+
+
 def test_two_epochs_coalesced_into_one_job_give_the_parts_of_two_jobs(url: str, growth: str) -> None:
     grown(url)  # epoch 1's refresh queued and not run
     x = int(ordered(expected(url))[0].split(":")[1])
