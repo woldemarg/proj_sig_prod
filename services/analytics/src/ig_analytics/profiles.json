@@ -1,0 +1,17 @@
+[
+  {
+    "kind": "analytics",
+    "name": "demo",
+    "config": {
+      "lambda_sem": 1,
+      "lambda_ent": 0.5,
+      "method": "leiden",
+      "hierarchy": "aggregate",
+      "resolution_l1": 1,
+      "resolution_l2": 0.25,
+      "warm_start": true,
+      "seed": 42,
+      "lineage": {"theta": 0.5, "containment": 0.5, "size_change": 0.25}
+    }
+  }
+]

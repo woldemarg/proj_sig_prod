@@ -35,7 +35,7 @@
 	# The segment after the corpus ends at `/`, at `:` or at the end of the path, so a custom verb goes with its resource.
 	@ingestion path_regexp ^/v1/corpora/[^/]+/(documents|submissions|batches)([/:]|$)
 	@navigation path_regexp ^/v1/corpora/[^/]+/(nodes|subgraph|chunks|search|status|map|health-report)([/:]|$)
-	@diagnostics path_regexp diagnostics ^/diagnostics/(coordinator|ingestion|graph|entity|navigation|llm-gateway)$
+	@diagnostics path_regexp diagnostics ^/diagnostics/(coordinator|ingestion|graph|entity|analytics|navigation|llm-gateway)$
 	# One id that is a UUID, or a new one: the placeholder joins every value of the header, so two never match
 	@uncorrelated not expression `{http.request.header.X-Correlation-Id}.matches("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")`
 	@anonymous expression {user} == ""
@@ -44,6 +44,7 @@
 		ingestion ingestion:8081
 		graph graph:8082
 		entity entity:8083
+		analytics analytics:8085
 		navigation navigation:8084
 		llm-gateway llm-gateway:8080
 	}
