@@ -16,7 +16,7 @@ import itertools
 import sys
 import time
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any
 
@@ -38,6 +38,7 @@ INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, status
 VALUES (gen_random_uuid(), %s, %s, %s, 'running')
 ON CONFLICT (job_id) DO UPDATE
 SET status = 'running', finished_at = NULL, analytics_profile = excluded.analytics_profile  -- a raise may change it
+WHERE analytics.runs.status IN ('running', 'failed')  -- never a completed run
 RETURNING run_id
 """
 FOUND = """
@@ -72,7 +73,6 @@ UPDATE analytics.runs SET status = 'succeeded', based_on_epoch = %s, previous_ru
 WHERE run_id = %s
 """
 FAILED = "UPDATE analytics.runs SET status = 'failed', finished_at = now() WHERE run_id = %s AND status = 'running'"
-Levels = tuple[Mapping[int, int], Mapping[int, int]]
 
 
 def handler(timeout: float, keep: int) -> Handler:
@@ -145,8 +145,10 @@ def handler(timeout: float, keep: int) -> Handler:
 
 def opened(conn: psycopg.Connection, job_id: str, corpus: str, profile_id: str) -> uuid.UUID:
     """Step 1: the job's run row, `running`."""
-    [(run_id,)] = conn.execute(OPEN, (job_id, corpus, profile_id)).fetchall()
-    return run_id  # type: ignore[no-any-return]
+    row = conn.execute(OPEN, (job_id, corpus, profile_id)).fetchone()
+    if row is None:  # another attempt of the job has completed the run (09 §4)
+        raise LeaseLost(job_id)
+    return row[0]  # type: ignore[no-any-return]
 
 
 def completed(run_id: uuid.UUID, epoch: int, profile_id: str, metrics: Mapping[str, Any]) -> Event:
@@ -161,20 +163,12 @@ def completed(run_id: uuid.UUID, epoch: int, profile_id: str, metrics: Mapping[s
     return COMPLETED, f"run:{run_id}", payload
 
 
-def groups(level: Mapping[int, int]) -> dict[int, list[int]]:
-    """A level's communities, each to its concepts."""
-    found: defaultdict[int, list[int]] = defaultdict(list)
-    for concept, community in level.items():
-        found[community].append(concept)
-    return found
-
-
 def matched(
-    levels: Levels, before: Levels, redirects: Mapping[int, Collection[int]], profile: Profile
+    levels: detect.Levels, before: detect.Levels, redirects: Mapping[int, Collection[int]], profile: Profile
 ) -> list[list[lineage.Event]]:
     """Step 6: each level's events, matched on concepts (PL-55)."""
     return [
-        lineage.match(groups(now), groups(then), redirects, profile.lineage)
+        lineage.match(detect.groups(now), detect.groups(then), redirects, profile.lineage)
         for now, then in zip(levels, before, strict=True)
     ]
 
@@ -201,7 +195,7 @@ def write(
     previous: uuid.UUID | None,
     found: Export,
     edges: list[Edge],
-    levels: Levels,
+    levels: detect.Levels,
     events: list[list[lineage.Event]],
     markers: Mapping[str, Mapping[str, Any]],
     keep: int,
@@ -225,13 +219,11 @@ def write(
     copy(conn, "supergraph_edges", ((run_id, *edge) for edge in edges))
     communities = []
     for level, partition in enumerate(by, 1):
-        size: Counter[int] = Counter()
-        memberships: Counter[int] = Counter()
-        for concept, community in partition.items():
-            size[community] += 1
-            memberships[community] += found.concepts[concept]
         parent = {community: by[1][concept] for concept, community in by[0].items()} if level == 1 else {}
-        communities += [(run_id, c, level, parent.get(c), size[c], memberships[c]) for c in sorted(size)]
+        communities += [
+            (run_id, c, level, parent.get(c), len(held), sum(found.concepts[x] for x in held))
+            for c, held in sorted(detect.groups(partition).items())
+        ]
     copy(conn, "run_communities", communities)
     copy(conn, "community_members", ((run_id, concept, by[0][concept]) for concept in sorted(by[0])))
     cut = [

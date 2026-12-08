@@ -4,11 +4,11 @@ computes them, so that they compare with its reference (`fixtures/reference/heal
 unweighted, networkx's average clustering, and the modularity of networkx's Louvain partition at its default
 resolution with seed 42. A ratio that a graph without nodes or edges does not define is None."""
 
-from collections import defaultdict
 from collections.abc import Iterable, Mapping
 
 import networkx as nx
 
+from ig_analytics.detect import groups
 from ig_analytics.export import Export
 from ig_analytics.supergraph import Edge
 
@@ -64,9 +64,7 @@ def report(
         "components": connected["components"],
     }
     for level, partition in enumerate(levels, 1):
-        parts: defaultdict[int, set[int]] = defaultdict(set)
-        for concept, community in partition.items():
-            parts[community].add(concept)
+        parts = groups(partition)
         markers[f"communities_l{level}"] = len(parts)
         markers[f"size_max_l{level}"] = max(map(len, parts.values()), default=0)
         weighted = nx.community.modularity(supergraph, parts.values()) if supergraph.number_of_edges() else None

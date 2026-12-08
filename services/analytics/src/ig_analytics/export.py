@@ -41,7 +41,6 @@ STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION, REDIRECTS)
 @dataclasses.dataclass(frozen=True)
 class Export:
     epoch: int  # the run's `based_on_epoch`
-    through: int  # its batch, `B`
     growth_run: int
     concepts: dict[int, int]  # the active concepts and their member counts
     related: list[tuple[int, int, float]]  # related pairs and their cosine
@@ -69,4 +68,4 @@ def read(conn: psycopg.Connection, corpus: str, timeout: float) -> Export | None
         redirects: dict[int, list[int]] = {}
         for concept, successor in conn.execute(REDIRECTS, named):
             redirects.setdefault(concept, []).append(successor)
-    return Export(epoch[0], epoch[1], epoch[2], concepts, related, anchors, holdings, pairs, redirects)
+    return Export(epoch[0], epoch[2], concepts, related, anchors, holdings, pairs, redirects)

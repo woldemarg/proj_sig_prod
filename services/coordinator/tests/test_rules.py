@@ -195,19 +195,18 @@ def test_the_run_policy_asks_for_a_run_with_no_run_yet_or_enough_epochs_since_th
 
 
 def test_an_operator_s_run_asks_for_the_epoch_s_job_regardless_of_the_policy_through_the_coalescing() -> None:
-    cause, key = str(uuid.uuid4()), "analytics.detect_communities|c"
+    cause, key, profile = str(uuid.uuid4()), "analytics.detect_communities|c", "analytics:p@000000000000"
     ran = Fake(kinds=("analytics",), log=[(RUN, {"run_id": RUN_ID, "based_on_epoch": 5})])  # not due at 5
-    [enqueued] = operator_run("c", 5, cause, ran)
+    [enqueued] = operator_run("c", 5, profile, cause, ran)
     assert isinstance(enqueued, Enqueue) and jobs([enqueued]) == [("analytics.detect_communities", "epoch:5", key, 5)]
     assert (enqueued.job["input"], enqueued.job["correlation_id"], enqueued.job["causation_id"]) == (
         {"epoch": 5},
         cause,
         cause,
     )
-    raised = operator_run("c", 5, cause, Fake(keys={key: Key(4, "q", False)}))
+    raised = operator_run("c", 5, profile, cause, Fake(keys={key: Key(4, "q", False)}))
     assert [(a.job_id, a.job["sequence"]) for a in raised if isinstance(a, Raise)] == [("q", 5)]
-    assert operator_run("c", 5, cause, Fake(keys={key: Key(5, None, False)})) == []
-    assert operator_run("c", 5, cause, Fake(kinds=())) == []  # unbound
+    assert operator_run("c", 5, profile, cause, Fake(keys={key: Key(5, None, False)})) == []
 
 
 def run_done(based_on: int) -> dict[str, Any]:

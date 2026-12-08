@@ -131,3 +131,6 @@ options, in the order the plan's risk row names them:
    self-loops, with its own tests.
 
 The repository has no licence file of its own yet.
+
+**Decided** (owner, 2026-12-08): option 1. `leidenalg` and `igraph` are accepted for the analytics service (A-3,
+PL-72).

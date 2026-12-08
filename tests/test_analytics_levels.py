@@ -1,36 +1,44 @@
-"""The reference corpus's communities (05 §10 criteria 1 and 2; plan WP6.5): both layers grown from the text-free
-fixture through the real handlers to the eighth epoch, its export read as role `analytics`, and both levels detected
-under the demo profile; a second detection, started from the first, returns it (05 §10, stability). The level sizes
-at both resolutions are reported, not judged: a correct library need not return fewer communities at a lower
-resolution on every graph."""
+"""The reference corpus's communities (05 §10 criteria 1 and 2; plans WP6.5 and WP6.9): both layers grown from the
+text-free fixture through the real handlers to the eighth epoch, its export read as role `analytics`, and both levels
+detected under the demo profile; a second detection, started from the first, returns it (05 §10, stability). The level
+sizes at both resolutions are reported, not judged: a correct library need not return fewer communities at a lower
+resolution on every graph. So is the grid of entity weights and level-2 resolutions around the demo profile, for the
+owner's choice of the default. With both layers grown one batch at a time and a run after each, consecutive runs are
+one batch apart:
+the share of the communities that kept their identifier and the lineage events by type are reported after each batch
+(PL-53)."""
 
+import itertools
 import json
 from collections import Counter
-from importlib.resources import files
 
 import networkx as nx
 import pytest
+from contracts import validate
 from entitytest import bound, settle
 from graphtest import ABSOLUTE, run, schedule, start_graph
-from ig_analytics import export
+from ig_analytics import export, health
+from ig_analytics import run as analytics
 from ig_analytics.detect import levels
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import edges
+from ig_common.profiles import profile_set
+from ig_common.worker import Worker
 from ig_entity import mentions
-from ig_graph import epochs, latent
+from ig_graph import epochs, latent, structural
 from ig_ingestion import journal
 from ingestiontest import FIXTURE, bind_parity
-from pgtest import connect, needs_database
+from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
 
 pytestmark = [needs_database, pytest.mark.parity]
-[_DEMO] = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
+[_DEMO] = profile_set("ig_analytics")
 DEMO = Profile.model_validate(_DEMO["config"])
 
 
-def grown(url: str) -> None:
+def loaded(url: str) -> None:
     """Corpus `c` bound to the parity profiles of both layers and the `absolute` structural profile, its eight
-    batches sealed, then every job run until the eighth epoch is published."""
+    batches sealed."""
     recorded = json.loads((FIXTURE / "mentions.json").read_text(encoding="utf-8"))
     with connect(url, "entity") as conn:
         mentions.load(conn, recorded["cache"]["header"], mentions.from_fixture(recorded["chunks"]))
@@ -39,6 +47,11 @@ def grown(url: str) -> None:
     bind(url, growth=start_graph(url))
     with connect(url, "ingestion") as conn:
         assert journal.load(conn, "c", journal.fixture(FIXTURE)) == list(range(1, 9))
+
+
+def grown(url: str) -> None:
+    """The corpus loaded, then every job run until the eighth epoch is published."""
+    loaded(url)
     while settle(url) + run(url, latent.JOB) + run(url, epochs.JOB):
         schedule(url)
 
@@ -49,13 +62,11 @@ def test_every_concept_of_the_reference_corpus_is_in_one_community_of_each_level
     grown(url)
     with connect(url, "analytics") as conn:
         found = export.read(conn, "c", 60)
-    assert found is not None and (found.epoch, found.through) == (8, 8)
+    assert found is not None and found.epoch == 8
     supergraph = edges(found, DEMO.lambda_sem, DEMO.lambda_ent)
     level1, level2 = levels(found.concepts, supergraph, DEMO, ({}, {}), {})
     assert level1.keys() == level2.keys() == found.concepts.keys()
-    graph = nx.Graph()
-    graph.add_nodes_from(found.concepts)
-    graph.add_edges_from((lo, hi) for lo, hi, *_ in supergraph)
+    graph = health.graph(found.concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in supergraph))
     for level in (level1, level2):
         parts: dict[int, set[int]] = {}
         for concept, community in level.items():
@@ -76,3 +87,54 @@ def test_every_concept_of_the_reference_corpus_is_in_one_community_of_each_level
         "largest": {name: values[:5] for name, values in sizes.items()},
     }
     print(json.dumps(report))  # reported in the PR and the Stage 6 report
+    grid = []
+    for lambda_ent, resolution in itertools.product((0, 0.25, 0.5, 1, 2), (0.1, 0.25, 0.5, 1)):
+        profile = DEMO.model_copy(update={"lambda_ent": lambda_ent, "resolution_l2": resolution})
+        weighted = edges(found, profile.lambda_sem, lambda_ent)
+        markers = health.report(found, weighted, levels(found.concepts, weighted, profile, ({}, {}), {}))
+        grid.append({"lambda_ent": lambda_ent, "resolution_l2": resolution} | markers["supergraph"])
+    print(json.dumps({"grid": grid}))  # the owner picks the default from it (plan decision 9)
+
+
+def test_a_run_after_each_batch_of_the_reference_corpus_reports_what_its_communities_kept(url: str) -> None:
+    loaded(url)
+    bind(url, name="a", analytics=_DEMO["config"])
+    settle(url, build=False)  # every batch extracted and resolved; both layers then grow one batch at a time
+    builds, handlers = {structural.JOB: structural.build}, {analytics.JOB: analytics.handler(60, 3)}
+    previous, report = None, []
+    for seq in range(1, 9):
+        with Worker(role_url(url, "graph"), "graph", builds, validate=validate) as builder:
+            assert builder.run_once()  # the batch's structural build
+        assert run(url, latent.JOB)
+        schedule(url)
+        assert run(url, epochs.JOB)
+        schedule(url)
+        with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
+            assert worker.run_once()
+        [(run_id, epoch, metrics)] = rows(
+            url, "SELECT run_id, based_on_epoch, metrics FROM analytics_api.runs_v1 WHERE corpus_id = 'c' AND current"
+        )
+        assert epoch == seq  # one batch after the previous run
+        members = rows(
+            url,
+            "SELECT count(*), count(DISTINCT concept_id) FROM analytics.community_members WHERE run_id = %s",
+            run_id,
+        )
+        assert members == [(metrics["concepts"], metrics["concepts"])]  # criterion 1
+        lineage = rows(url, "SELECT level, event FROM analytics.lineage WHERE run_id = %s", run_id)
+        by_level = [Counter(event for level, event in lineage if level == n) for n in (1, 2)]
+        kept = sum(by_level[0][event] for event in ("continuation", "expansion", "contraction"))
+        before = previous["communities_by_level"]["1"] if previous else 0
+        report.append(
+            {
+                "epoch": epoch,
+                "concepts": metrics["concepts"],
+                "communities": metrics["communities_by_level"],
+                "kept_l1": round(kept / before, 3) if before else None,  # of the previous run's level-1 communities
+                "events_l1": dict(by_level[0]),
+                "events_l2": dict(by_level[1]),
+                "changed": metrics["changed"],
+            }
+        )
+        previous = metrics
+    print(json.dumps({"batches": report}))  # reported in the Stage 6 report

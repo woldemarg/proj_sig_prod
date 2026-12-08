@@ -49,9 +49,9 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync pytest -m parity -rP tests/test_latent_parity.py tests/test_analytics_levels.py  # -rP: the levels' report
 
-  stack:  # the images on read-only root file systems, the edge, an upload end to end, the M1 and Stage 3 demonstrations
+  stack:  # the images on read-only root file systems, the edge, an upload end to end, the M1, Stage 3 and Stage 6 demonstrations
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -69,6 +69,8 @@ jobs:
         run: uv run --no-project --with httpx python tools/compose/m1.py
       - name: the reference corpus with both layers through the stack to eight epochs (12 Stage 3)
         run: uv run --no-project --with httpx python tools/compose/m2.py
+      - name: the reference corpus through the stack to a run on its eighth epoch (12 Stage 6)
+        run: uv run --no-project --with httpx python tools/compose/demo.py
       - name: the services' logs
         if: failure()
         run: docker compose -f deploy/compose/compose.yaml logs

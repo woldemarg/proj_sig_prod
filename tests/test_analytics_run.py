@@ -6,11 +6,8 @@ current and nothing of its own visible; a crash at any step, then the retry, end
 the rows of runs beyond the kept ones are pruned while every `community_id` ever published resolves (criterion 4)."""
 
 import contextlib
-import json
 import logging
-from collections import defaultdict
 from collections.abc import Mapping
-from importlib.resources import files
 from types import ModuleType
 from typing import Any
 
@@ -24,14 +21,15 @@ from graphtest import ABSOLUTE, run, schedule, sealed, write
 from ig_analytics import detect, export, health, lineage, supergraph
 from ig_analytics import run as analytics
 from ig_analytics.profile import Profile
-from ig_common.worker import Handler, Task, Worker
+from ig_common.profiles import profile_set
+from ig_common.worker import Handler, LeaseLost, Task, Worker
 from ig_coordinator.rules import EPOCH
 from ig_graph import epochs
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import Crash, bind, envelope, logged_events, once, publish, reclaim, until
 
 pytestmark = needs_database
-[_DEMO] = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
+[_DEMO] = profile_set("ig_analytics")
 DEMO = Profile.model_validate(_DEMO["config"])
 JOBS = "SELECT job_id::text, status, error->>'code', result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 LEVELS = """
@@ -109,10 +107,7 @@ def levels_of(url: str, run_id: Any) -> tuple[dict[int, int], dict[int, int]]:
 
 
 def parts(level: Mapping[int, int]) -> set[frozenset[int]]:
-    found: defaultdict[int, set[int]] = defaultdict(set)
-    for concept, community in level.items():
-        found[community].add(concept)
-    return {frozenset(part) for part in found.values()}
+    return {frozenset(part) for part in detect.groups(level).values()}
 
 
 def checked(url: str, run_id: Any) -> None:
@@ -461,6 +456,15 @@ def test_a_run_whose_row_a_late_attempt_marked_failed_still_completes(
     [(run_id, status)] = rows(url, "SELECT run_id, status FROM analytics.runs")
     assert status == "succeeded" and rows(url, JOBS, analytics.JOB)[0][1] == "succeeded"
     checked(url, run_id)
+
+
+def test_a_late_attempt_does_not_reopen_a_completed_run(url: str, growth: str) -> None:
+    profile = grown(url)
+    assert detected(url)
+    [(run_id, job_id)] = rows(url, "SELECT run_id, job_id::text FROM analytics.runs")
+    with connect(url, "analytics") as conn, pytest.raises(LeaseLost):
+        analytics.opened(conn, job_id, "c", profile)
+    assert rows(url, "SELECT run_id, status FROM analytics.runs") == [(run_id, "succeeded")]
 
 
 def test_a_lease_lost_between_steps_stops_the_run(url: str, growth: str, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -101,7 +101,6 @@ def naive(url: str) -> Export:
         redirects.setdefault(concept, []).append(successor)
     return Export(
         epoch=epoch,
-        through=through,
         growth_run=growth_run,
         concepts=dict(sorted(concepts.items())),
         related=[(lo, hi, w) for lo, hi, w in related if lo in concepts and hi in concepts],
@@ -144,7 +143,7 @@ def test_the_export_of_an_epoch_is_the_naive_one_bounded_by_its_batch_and_one_sn
     first = read(url)
     assert first == naive(url)
     assert first.redirects == {dormant: [kept]}  # a redirect, read with the graph
-    assert (first.epoch, first.through) == (1, 1)
+    assert first.epoch == 1
     assert kept in first.concepts and later not in first.concepts and dormant not in first.concepts
     assert first.related == [(*sorted((one, kept)), 0.9)]  # not the pairs that end at the dormant or at batch 2's
     assert hub not in first.anchors and all(hub not in pair for pair in first.comention) and first.comention
@@ -162,7 +161,7 @@ def test_the_export_of_an_epoch_is_the_naive_one_bounded_by_its_batch_and_one_sn
     assert not held & {(u, a) for u, a, _ in applied.holdings}
     assert run(url, epochs.JOB)  # epoch 2 published: the export follows the newest epoch
     newest = read(url)
-    assert (newest.epoch, newest.through) == (2, 2) and later in newest.concepts
+    assert newest.epoch == 2 and later in newest.concepts
 
 
 def test_the_export_runs_under_its_statement_timeout(url: str, growth: str) -> None:

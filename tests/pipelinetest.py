@@ -13,7 +13,7 @@ import psycopg
 import pytest
 from contracts import validator
 from ig_coordinator import scheduler
-from ig_coordinator.rules import SEALED
+from ig_coordinator.rules import DETECT, SEALED
 from pgtest import connect, role_url
 from psycopg.types.json import Jsonb
 
@@ -135,6 +135,13 @@ def reclaim(admin: psycopg.Connection, job_id: str) -> None:
     """The lease runs out and the scheduler reclaims the job."""
     admin.execute("UPDATE pipeline.jobs SET lease_expires_at = now() - interval '1 s' WHERE job_id = %s", (job_id,))
     assert admin.execute("SELECT pipeline.reclaim_expired_leases()").fetchone() == (1,)
+
+
+def claim_run(url: str) -> str:
+    """A run's job, claimed by an analytics worker that then stops; its id."""
+    with connect(url, "analytics") as worker:
+        [(claimed,)] = worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", ([DETECT],)).fetchall()
+    return str(claimed["job_id"])
 
 
 def cancel(admin: psycopg.Connection, job_id: str) -> None:

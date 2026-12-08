@@ -19,15 +19,10 @@ def edges(export: Export, lambda_sem: float, lambda_ent: float) -> list[Edge]:
     for concept, anchor, f in export.holdings:
         holders[anchor].append((concept, f))
     shared: defaultdict[tuple[int, int], float] = defaultdict(float)
-    if lambda_ent:
-        for anchor in sorted(holders):
-            for (u, f_u), (v, f_v) in itertools.combinations(sorted(holders[anchor]), 2):
-                shared[u, v] += export.anchors[anchor] * min(f_u, f_v)
+    for anchor in sorted(holders):
+        for (u, f_u), (v, f_v) in itertools.combinations(sorted(holders[anchor]), 2):
+            shared[u, v] += export.anchors[anchor] * min(f_u, f_v)
     held = Counter(concept for concept, _, _ in export.holdings)  # |A(u)|
     entity = {(u, v): lambda_ent * s / math.sqrt(held[u] * held[v]) for (u, v), s in shared.items()}
-    found = []
-    for pair in sorted(semantic.keys() | entity.keys()):
-        w_sem, w_ent = semantic.get(pair, 0.0), entity.get(pair, 0.0)
-        if w_sem + w_ent > 0:
-            found.append((*pair, w_sem + w_ent, w_sem, w_ent))
-    return found
+    terms = [(pair, semantic.get(pair, 0.0), entity.get(pair, 0.0)) for pair in sorted(semantic.keys() | entity.keys())]
+    return [(*pair, w_sem + w_ent, w_sem, w_ent) for pair, w_sem, w_ent in terms if w_sem + w_ent > 0]

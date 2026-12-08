@@ -1,13 +1,15 @@
-"""09 §11 on the real handlers of both graph branches and of the entity service, with the `stub` model (plan
-WP3.12, the Stage 3 gate).
+"""09 §11 on the real handlers of both graph branches, of the entity service and of analytics, with the `stub` model
+(plans WP3.12 and WP6.9, the Stage 3 and Stage 6 gates).
 
-The end-to-end row: a three-batch corpus with every layer runs to its three epochs with every job `succeeded` while each
-process is stopped once (`pipelinetest.once`, a `Crash` in one thread: the process's other worker threads go on): the
-sealer before its commit, the scheduler in the middle of a pass, and the resolver and the structural build inside their
-write transactions, whose jobs another worker then runs. It ends where an undisturbed run ends: its latent layer as the
-engine grows it in memory, its links and structural counters as those of an entity-only twin run one job at a time. A
-batch resolved and built twice changes nothing, the completion events of each ordered job type are in batch order
-(criterion 2), and the progress contract shows each batch's stages (criterion 4).
+The end-to-end row: a three-batch corpus with every layer runs to its three epochs and a run on the third, with every
+job `succeeded`, while each process is stopped once (`pipelinetest.once`, a `Crash` in one thread: the process's other
+worker threads go on): the sealer before its commit, the scheduler in the middle of a pass, and the resolver, the
+structural build and the run inside their write transactions, whose jobs another worker then runs. It ends where an
+undisturbed run ends: its latent layer as the engine grows it in memory, its links and structural counters as those of
+an entity-only twin run one job at a time, and one succeeded run on the last epoch with every active concept in one
+level-1 community (PL-53: not the number of runs, which depends on timing). A batch resolved and built twice changes
+nothing, the completion events of each ordered job type are in batch order (criterion 2), and the progress contract
+shows each batch's stages (criterion 4).
 
 Criterion 3: a dead resolution stops the later resolutions of its corpus and the builds that wait for them, and
 nothing else."""
@@ -20,6 +22,8 @@ from entitytest import sealed as sealed_in
 from graphtest import ABSOLUTE, CONFIG, REQUEUE, around, arrays, loaded, working, write
 from graphtest import sealed as sealed_c
 from graphtest import tables as latent_tables
+from ig_analytics import run as analytics
+from ig_common.profiles import profile_set
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, resolve
@@ -29,11 +33,13 @@ from ig_graph.snapshot import GraphSnapshot
 from ig_ingestion import sealing
 from ingestiontest import seal
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import Crash, logged_events, once, reclaim, running, until
+from pipelinetest import Crash, bind, logged_events, once, reclaim, running, until
 
 pytestmark = needs_database
 GRAPH = HANDLERS | {structural.JOB: structural.build}
 ENTITY = {extract.JOB: extract.handler(STUB, 16), resolve.JOB: resolve.resolve}
+ANALYTICS = {analytics.JOB: analytics.handler(30, 3)}
+[DEMO] = profile_set("ig_analytics")
 NAMES = [
     ["Ada Ito met Bo Lund.", "Ito walked home.", "Bo Lund waits."],
     ["Ada Ito and Cy Dee sail.", "Cy Dee rests.", "Bo Lund calls Cy Dee."],
@@ -79,6 +85,7 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
     url: str, growth: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bound(url, structural=ABSOLUTE)
+    bind(url, name="a", analytics=DEMO["config"])
     memory, activations, counts = engine.ConceptStore(), [], []
 
     def written(seq: int) -> None:
@@ -90,7 +97,7 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
         members = len(GraphSnapshot.from_state(memory.embeddings, activations, edges).act_chunk)
         counts.append({"concepts": len(memory.chunk_counts), "memberships": members, "related_to_edges": len(edges)})
 
-    with working(url, GRAPH, 2), working(url, ENTITY, 2, role="entity"):
+    with working(url, GRAPH, 2), working(url, ENTITY, 2, role="entity"), working(url, ANALYTICS, 2, role="analytics"):
         written(1)
         with running(url), connect(url, "ingestion") as conn:
             seal(conn, "c")
@@ -119,9 +126,16 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
                 with running(url):
                     assert died.wait(60)
             lease_expired(url, job_type, "2")
+        with monkeypatch.context() as patched:  # a run stops inside its write, whichever epoch it reached
+            died = once(patched, analytics, "write")
+            with running(url):
+                assert published(url, 3)
+                assert died.wait(60)
+        stopped = "SELECT scope->>'id' FROM pipeline.jobs WHERE job_type = %s AND status = 'running'"
+        [(scope,)] = rows(url, stopped, analytics.JOB)
+        lease_expired(url, analytics.JOB, scope)
         with running(url):
-            assert published(url, 3)
-        assert until(lambda: {status for _, _, status, _ in rows(url, JOBS, "c")} == {"succeeded"}, 60)
+            assert until(lambda: {status for _, _, status, _ in rows(url, JOBS, "c")} == {"succeeded"}, 60)
 
         before = snapshot(url)  # batch 3 resolved and built again
         with connect(url) as admin:
@@ -154,7 +168,11 @@ def test_three_batches_with_every_layer_reach_their_epochs_with_each_process_sto
         for job_type in sorted((extract.JOB, resolve.JOB, structural.JOB, latent.JOB, epochs.JOB))
         for seq in (1, 2, 3)
     ]
-    assert rows(url, JOBS, "c") == expected
+    assert [row for row in rows(url, JOBS, "c") if row[0] != analytics.JOB] == expected
+    [(run_id, epoch)] = rows(url, "SELECT run_id, based_on_epoch FROM analytics_api.runs_v1 WHERE current")
+    concepts = "SELECT concept_id FROM graph_api.concepts_v1 WHERE corpus_id = 'c' AND status = 'active' ORDER BY 1"
+    members = "SELECT concept_id FROM analytics_api.community_members_v1 WHERE run_id = %s ORDER BY 1"
+    assert epoch == 3 and rows(url, members, run_id) == rows(url, concepts)
     progress = rows(url, "SELECT batch_seq, job_type, status FROM pipeline_api.batch_progress_v1 WHERE corpus_id = 'c'")
     stages = (extract.JOB, resolve.JOB, structural.JOB, latent.JOB)
     assert {(seq, stage, "succeeded") for seq in (1, 2, 3) for stage in stages} <= set(progress)
