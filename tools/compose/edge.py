@@ -9,7 +9,10 @@
   correlation id, as a path without a route is.
 - The identity a request carries is replaced by its token's: a reader that claims `admin` stays a reader.
 - The `reader` token cannot register a document and the `curator` token cannot seal.
-- Each process's diagnostics answer an operator, with no credential in them, and refuse a reader.
+- Each process's diagnostics answer an operator, with no credential in them, and refuse a reader and a request
+  without a token.
+- The root and every file of `web/` answer a GET without a token, from the proxy itself, under the content security
+  policy of 11 §6; a missing file, a path out of the folder and another method are refused as any other path is.
 
 It changes nothing: every request names a new corpus that does not exist, or is refused, and the one write that a
 broken identity could let through carries a body no corpus accepts. A failed check exits non-zero.
@@ -25,6 +28,7 @@ import httpx
 import yaml
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "ssd" / "contracts"
+WEB = Path(__file__).resolve().parents[2] / "web"
 API = os.environ.get("IG_API_URL", "http://127.0.0.1:8080")
 ROLES = ("admin", "operator", "curator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
@@ -72,6 +76,17 @@ def main() -> int:
         claimed = bearer(TOKENS["reader"]) | forged
         refused(api.put(CORPUS, json={}, headers=claimed), 403, "forbidden")  # the role is checked before the body
         refused(api.get("/elsewhere", headers=bearer(TOKENS["reader"])), 404, "not_found", by_proxy=True)
+        files = [f"/{path.relative_to(WEB).as_posix()}" for path in sorted(WEB.rglob("*")) if path.is_file()]
+        for page in ("/", *files):
+            answer = api.get(page)
+            policy = answer.headers.get("Content-Security-Policy", "")
+            assert answer.status_code == 200 and "X-Upstream" not in answer.headers, (page, answer.status_code)
+            assert "default-src 'none'" in policy and "unsafe" not in policy, (page, policy)
+            assert answer.headers.get("X-Content-Type-Options") == "nosniff", page
+        assert api.get("/").content == (WEB / "index.html").read_bytes()
+        for path in ("/missing.js", "/%2e%2e/Caddyfile", "/..%2fCaddyfile", "/srv/web/index.html"):
+            refused(api.get(path), 401, "unauthenticated", by_proxy=True)
+        refused(api.post("/"), 401, "unauthenticated", by_proxy=True)
         upload, fields = {"file": ("a.txt", b"text", "text/plain")}, {"external_id": "a", "title": "a"}
         for role, status, code in (("reader", 403, "forbidden"), ("curator", 404, "not_found")):
             register = api.post(f"{CORPUS}/documents", headers=bearer(TOKENS[role]), files=upload, data=fields)
@@ -79,13 +94,14 @@ def main() -> int:
         refused(api.post(f"{CORPUS}/batches:seal", headers=bearer(TOKENS["curator"])), 403, "forbidden")
         refused(api.post(f"{CORPUS}/batches:seal", headers=bearer(TOKENS["operator"])), 404, "not_found")
         for process in PROCESSES:
+            refused(api.get(f"/diagnostics/{process}"), 401, "unauthenticated", by_proxy=True)
             refused(api.get(f"/diagnostics/{process}", headers=bearer(TOKENS["reader"])), 403, "forbidden")
             answer = api.get(f"/diagnostics/{process}", headers=bearer(TOKENS["operator"]))
             assert answer.status_code == 200 and f"ig-{process}" in answer.json()["build"], (process, answer.text)
             values = [str(value) for value in answer.json()["settings"].values()]
             leaked = [v for v in values if re.search(r"://[^/]*@", v) or v in (*TOKENS.values(), *GATEWAY)]
             assert not leaked, (process, leaked)
-    print(f"edge: {routed} operations reached their services; refusals, identities and diagnostics as specified")
+    print(f"edge: {routed} operations reached their services; files, refusals, identities and diagnostics as specified")
     return 0
 
 

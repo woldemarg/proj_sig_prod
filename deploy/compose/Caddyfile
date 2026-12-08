@@ -39,6 +39,16 @@
 	# One id that is a UUID, or a new one: the placeholder joins every value of the header, so two never match
 	@uncorrelated not expression `{http.request.header.X-Correlation-Id}.matches("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$")`
 	@anonymous expression {user} == ""
+	# An existing file of the web application, or the root as its index.html (07 §9, PL-61): it names a file, never a service.
+	# The second try is the root's: the matcher reads `/` as the folder, which is not a file. Another method takes the
+	# path every other request takes.
+	@web {
+		method GET HEAD
+		file {
+			root /srv/web
+			try_files {path} {path}index.html
+		}
+	}
 	map {re.diagnostics.1} {diagnosed} {
 		coordinator coordinator:8080
 		ingestion ingestion:8081
@@ -55,6 +65,17 @@
 		# the proxy's own liveness, for the Compose health check
 		handle /health {
 			respond "ok"
+		}
+		# the files hold no secret, so they need no token: before the refusal (11 §6)
+		handle @web {
+			header {
+				Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+				X-Content-Type-Options nosniff
+				Referrer-Policy no-referrer
+				Cache-Control no-cache
+			}
+			root * /srv/web
+			file_server
 		}
 		handle @anonymous {
 			import refuse unauthenticated "the request carries no role token" false 401

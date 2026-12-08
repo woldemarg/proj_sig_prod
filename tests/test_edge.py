@@ -40,6 +40,12 @@ def test_only_the_proxy_and_the_database_publish_a_port() -> None:
     assert {name for name, service in services.items() if "ports" in service} == {"proxy", "postgres"}
 
 
+def test_the_proxy_serves_the_web_application_read_only() -> None:
+    volumes = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["proxy"]["volumes"]
+    assert "../../web:/srv/web:ro" in volumes
+    assert (COMPOSE.parents[2] / "web" / "index.html").is_file()
+
+
 def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out() -> None:
     credentials = ("database_url", "token", "password", "secret", "key")
     for process in PROCESSES:
