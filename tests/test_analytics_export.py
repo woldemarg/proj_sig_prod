@@ -94,6 +94,11 @@ def naive(url: str) -> Export:
     )
     related = rows(url, "SELECT concept_lo, concept_hi, weight FROM graph.concept_related ORDER BY 1, 2")
     pairs = rows(url, "SELECT entity_lo, entity_hi FROM graph.entity_comention ORDER BY 1, 2")
+    redirects: dict[int, list[int]] = {}
+    for concept, successor in rows(
+        url, "SELECT from_concept_id, to_concept_id FROM graph.concept_redirects ORDER BY 1, 2"
+    ):
+        redirects.setdefault(concept, []).append(successor)
     return Export(
         epoch=epoch,
         through=through,
@@ -103,6 +108,7 @@ def naive(url: str) -> Export:
         anchors=dict(sorted(anchors.items())),
         holdings=[(concept, entity, f) for (concept, entity), f in sorted(held.items())],
         comention=[(lo, hi) for lo, hi in pairs if lo in anchors and hi in anchors],
+        redirects=redirects,
     )
 
 
@@ -134,8 +140,10 @@ def test_the_export_of_an_epoch_is_the_naive_one_bounded_by_its_batch_and_one_sn
         admin.execute("UPDATE graph.entity_nodes SET anchor_status = 'hub' WHERE entity_id = %s", (hub,))
         for pair in ((dormant, one), (one, kept), (kept, later)):
             admin.execute("INSERT INTO graph.concept_related VALUES (%s, %s, 0.9)", sorted(pair))
+        admin.execute("INSERT INTO graph.concept_redirects VALUES (%s, %s, 'merge', 1)", (dormant, kept))
     first = read(url)
     assert first == naive(url)
+    assert first.redirects == {dormant: [kept]}  # a redirect, read with the graph
     assert (first.epoch, first.through) == (1, 1)
     assert kept in first.concepts and later not in first.concepts and dormant not in first.concepts
     assert first.related == [(*sorted((one, kept)), 0.9)]  # not the pairs that end at the dormant or at batch 2's
