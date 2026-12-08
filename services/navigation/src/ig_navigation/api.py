@@ -71,8 +71,11 @@ READS = {
     "analytics_api.supergraph_edges_v1": "run_id concept_lo concept_hi corpus_id weight",
     "analytics_api.lineage_v1": "corpus_id event from_ids to_ids",
     "analytics_api.health_reports_v1": "run_id layer marker corpus_id value",
-    "description_api.passports_v1": "node_ref corpus_id updated_at",  # a passport and a summary go out as they are
-    "description_api.summaries_v1": "node_ref corpus_id updated_at",
+    # every column: node details pass a passport and a summary through as the views give them (07 §6.1)
+    "description_api.passports_v1": "node_ref corpus_id top_terms top_entities medoid_chunks basis passport_profile"
+    " updated_at",
+    "description_api.summaries_v1": "node_ref corpus_id state title text links basis summary_profile generated_at"
+    " updated_at",
     "navigation.served": "corpus_id run_id layout_profile",  # its own tables, from 0032 (PL-79)
     "navigation.layouts": "corpus_id run_id layout_profile status built_at metrics",
     "navigation.layout_nodes": "corpus_id run_id layout_profile node_ref level x y r",

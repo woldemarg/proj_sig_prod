@@ -491,7 +491,7 @@ components:
     IfNoneMatch:
       name: If-None-Match
       in: header
-      description: An `ETag` of an earlier response; the same basis and newest sealed batch answer `304`.
+      description: An `ETag` of an earlier response; a read whose `ETag` is still that one answers `304`.
       schema: { type: string }
   headers:
     ETag:
