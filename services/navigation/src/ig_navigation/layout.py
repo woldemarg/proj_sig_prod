@@ -2,17 +2,20 @@
 
 The packing. A node's circle has an area in proportion to its `memberships` (a concept's: its member count), at least
 1. Siblings are placed by area descending, then by id, with the front-chain method of Wang et al. (2006) as
-d3-hierarchy's `packSiblings` implements it (its notice is below), and scaled so that the circle enclosing them is
-their parent's: level-2 communities in the unit circle, level-1 communities in theirs, concepts in theirs. It takes
-square roots and the four operations only, which IEEE arithmetic rounds the same everywhere, and nothing random, so a
-run and a profile give the same rows on every platform. ponytail: the enclosing circle is centred on the siblings'
-bounding box rather than the smallest one (Welzl's), which leaves a little slack in a parent.
+d3-hierarchy's `packSiblings` implements it (`src/pack/siblings.js`, unchanged since its release 3.1.2; the notice of
+its repository's licence is below), and scaled so that the circle enclosing them is their parent's: level-2
+communities in the unit circle, level-1 communities in theirs, concepts in theirs. It takes square roots and the four
+operations only, which IEEE arithmetic rounds the same everywhere, and nothing random, so a run and a profile give the
+same rows on every platform. ponytail: the enclosing circle is centred on the siblings' bounding box rather than the
+smallest one (Welzl's), which leaves a little slack in a parent.
 
-The handler reads the run's communities and members in one `REPEATABLE READ` transaction, packs outside any
-transaction and writes in one: the circles, the layout `ready` with its build time, `served` switched unless a run of
-a newer epoch is already served, the layouts of runs that analytics has pruned deleted but the served one, and
-`navigation.layout.built.v1`. A layout already `ready`, or a run without communities (pruned), completes the job
-without work. A failure marks the layout `failed` and leaves `served` as it was.
+The handler reads the run's communities and members, with the corpus's newest epoch, in one `REPEATABLE READ`
+transaction (10 §8 rule 3), packs outside any transaction and writes in one: the circles, the layout `ready` with its
+build time, `served` switched unless a run of a newer epoch is already served, the layouts of runs that analytics has
+pruned deleted but the served one and this build's own, and `navigation.layout.built.v1`. A layout already `ready`, or
+a run without communities (pruned), completes the job without work. A failure, a lost lease included, marks the layout
+`failed` and leaves `served` as it was. A concept's member count is the one the build reads, at or beyond the epoch it
+records, so two builds of a run are equal on one graph state (PL-79).
 
 d3-hierarchy: Copyright 2010-2026 Mike Bostock. Permission to use, copy, modify, and/or distribute this software for
 any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice
@@ -28,7 +31,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from typing import NamedTuple
 
-from ig_common.worker import LeaseLost, Task
+from ig_common.worker import Task
 from psycopg.types.json import Jsonb
 
 JOB, BUILT = "navigation.build_layout", "navigation.layout.built.v1"
@@ -142,12 +145,13 @@ def laid(
 
 NODES = """
 SELECT 'community:' || community_id, community_id, level, 'community:' || parent_id, greatest(memberships, 1)
-FROM analytics_api.communities_v1 WHERE run_id = %(run)s
+FROM analytics_api.communities_v1 WHERE run_id = %(run)s AND corpus_id = %(corpus)s
 UNION ALL
 SELECT 'concept:' || m.concept_id, m.concept_id, 0, 'community:' || m.community_id, greatest(c.member_count, 1)
 FROM analytics_api.community_members_v1 m LEFT JOIN graph_api.concepts_v1 c ON c.concept_id = m.concept_id
-WHERE m.run_id = %(run)s
+WHERE m.run_id = %(run)s AND m.corpus_id = %(corpus)s
 """  # a concept the active growth run no longer holds counts 1
+SEEN = "SELECT max(epoch) FROM graph_api.epochs_v1 WHERE corpus_id = %s"
 STATUS = """
 INSERT INTO navigation.layouts AS l (corpus_id, run_id, layout_profile, status) VALUES (%s, %s, %s, %s)
 ON CONFLICT (corpus_id, run_id, layout_profile) DO UPDATE SET status = excluded.status WHERE l.status <> 'ready'
@@ -170,10 +174,11 @@ WHERE coalesce((SELECT based_on_epoch FROM analytics_api.runs_v1 r WHERE r.run_i
 """  # layout jobs are unordered: an older run's layout never takes the map back (07 §7.2)
 PRUNED = """
 DELETE FROM navigation.layouts l
-WHERE l.corpus_id = %(corpus)s
+WHERE l.corpus_id = %(corpus)s AND l.run_id <> %(run)s
   AND NOT EXISTS (SELECT FROM analytics_api.communities_v1 c WHERE c.run_id = l.run_id)
   AND NOT EXISTS (SELECT FROM navigation.served s WHERE (s.run_id, s.layout_profile) = (l.run_id, l.layout_profile))
-"""  # a pruned run keeps no per-run community row (05 §7.2); its circles go with it
+"""  # a pruned run keeps no per-run community row (05 §7.2); its circles go with it. This build's own, if analytics
+# pruned its run meanwhile, is the next build's to delete
 
 
 def build_layout(task: Task) -> None:
@@ -184,17 +189,17 @@ def build_layout(task: Task) -> None:
         job["input"]["run_id"],
         job["input"]["based_on_epoch"],
     )
-    key = (corpus, run_id, profile)
+    key, started = (corpus, run_id, profile), time.perf_counter()
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         nodes: dict[str | None, list[Node]] = {}
-        for ref, node_id, level, parent, area in conn.execute(NODES, {"run": run_id}):
+        for ref, node_id, level, parent, area in conn.execute(NODES, {"run": run_id, "corpus": corpus}):
             nodes.setdefault(parent, []).append(Node(ref, node_id, level, area))
+        [(seen,)] = conn.execute(SEEN, (corpus,)).fetchall()
     if not nodes or conn.execute(STATUS, (*key, "building")).fetchone() is None:  # pruned, or `ready` already
         with task.finish([]):
             return
     try:
-        started = time.perf_counter()
         rows = list(laid(nodes))
         seconds = round(time.perf_counter() - started, 6)
         result = {
@@ -204,12 +209,10 @@ def build_layout(task: Task) -> None:
             "layout_profile": profile,
         }
         with task.finish([(BUILT, f"run:{run_id}", result)]) as tx:
-            tx.execute(READY, (*key, Jsonb({"seconds": seconds, "nodes": len(rows)})))
+            tx.execute(READY, (*key, Jsonb({"seconds": seconds, "nodes": len(rows), "epoch": seen})))
             tx.execute(CIRCLES, (*key, *(list(column) for column in zip(*rows, strict=True))))
             tx.execute(SWITCH, {"corpus": corpus, "run": run_id, "profile": profile, "epoch": epoch})
-            tx.execute(PRUNED, {"corpus": corpus})
-    except LeaseLost:
-        raise
+            tx.execute(PRUNED, {"corpus": corpus, "run": run_id})
     except Exception:
         conn.execute(STATUS, (*key, "failed"))  # the map keeps what it served
         raise

@@ -84,7 +84,8 @@ def test_the_rows_are_the_same_on_every_platform() -> None:
 
 
 def test_a_thousand_siblings_pack_in_well_under_a_second() -> None:
-    radii = sorted((math.sqrt(random.Random(2).randint(1, 50)) for _ in range(1000)), reverse=True)
+    rng = random.Random(2)
+    radii = sorted((math.sqrt(rng.randint(1, 50)) for _ in range(1000)), reverse=True)
     started = time.perf_counter()
     pack(radii)
     assert time.perf_counter() - started < 1.0  # the front chain, not a search over every pair (07 §5)

@@ -40,6 +40,12 @@ def profile(url: str) -> str:
             " VALUES ('c', %s, 'embedding:x', 'active') RETURNING growth_run",
             (PROFILE,),
         ).fetchall()
+        for epoch in range(1, 6):
+            admin.execute(
+                "INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)"
+                " VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')",
+                (epoch, epoch, run),
+            )
         for ordinal, (concept, count) in enumerate(COUNTS.items()):
             admin.execute(
                 "INSERT INTO graph.concepts (concept_id, corpus_id, growth_run, run_ordinal, centroid, member_count,"
@@ -142,7 +148,7 @@ def test_a_run_is_laid_out_and_served_with_its_event_in_one_transaction(url: str
     assert status == "succeeded" and rows(url, SERVED) == [(run_id, profile)]
     assert rows(url, CIRCLES, run_id) == expected(ids)  # 13 and m4 count 1, and 17, outside the growth run, too
     [(_, state, metrics)] = rows(url, LAYOUTS)
-    assert state == "ready" and metrics["nodes"] == 13 and metrics["seconds"] >= 0
+    assert state == "ready" and (metrics["nodes"], metrics["epoch"]) == (13, 5) and metrics["seconds"] >= 0
     [event] = [e for e in logged_events(url) if e["event_type"] == layout.BUILT]
     assert (event["subject"], event["payload"], event["producer"]) == (f"run:{run_id}", result, "navigation")
 
@@ -170,9 +176,16 @@ def test_a_failed_build_leaves_the_served_layout_and_its_retry_builds(
     served, _ = planted(url, 1)
     assert built(url, profile, served, 1)[0] == "succeeded"
     failing, ids = planted(url, 2)
+    seen: list[tuple[Any, ...]] = []
+
+    def failed(radii: list[float]) -> None:
+        seen.extend(rows(url, "SELECT status FROM navigation.layouts WHERE run_id = %s", failing))
+        raise ZeroDivisionError
+
     with monkeypatch.context() as patch:
-        patch.setattr(layout, "pack", lambda radii: 1 / 0)
+        patch.setattr(layout, "pack", failed)
         status, _, error = built(url, profile, failing, 2)
+    assert seen == [("building",)]  # while it is packed
     assert (status, error["code"], error["retryable"]) == ("queued", "internal_error", True)
     assert rows(url, SERVED) == [(served, profile)] and rows(url, CIRCLES, failing) == []
     assert dict((run, state) for run, state, _ in rows(url, LAYOUTS)) == {served: "ready", failing: "failed"}
@@ -208,11 +221,38 @@ def test_a_build_deletes_the_layouts_of_pruned_runs_but_the_served_one(url: str,
     ]
 
 
+def test_a_build_whose_run_is_pruned_meanwhile_leaves_its_layout_to_the_next(
+    url: str, profile: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served, _ = planted(url, 2)
+    late, _ = planted(url, 1)
+    assert built(url, profile, served, 2)[0] == "succeeded"
+    original = layout.pack
+
+    def pruning(radii: list[float]) -> list[tuple[float, float]]:  # analytics prunes the run while it is packed
+        pruned(url, late)
+        return original(radii)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(layout, "pack", pruning)
+        status, result, _ = built(url, profile, late, 1)
+    assert (status, result["nodes"]) == ("succeeded", 13) and rows(url, SERVED) == [(served, profile)]
+    assert rows(url, "SELECT count(*) FROM navigation.layout_nodes WHERE run_id = %s", late) == [(13,)]  # as it says
+    newest, _ = planted(url, 3)
+    assert built(url, profile, newest, 3)[0] == "succeeded"
+    assert {run for run, _, _ in rows(url, LAYOUTS)} == {served, newest}  # the next build deletes it
+
+
 def test_a_run_without_communities_and_a_layout_already_ready_complete_without_work(url: str, profile: str) -> None:
     gone, _ = planted(url, 1)
     pruned(url, gone)
     assert built(url, profile, gone, 1)[:2] == ("succeeded", None)
     assert built(url, profile, str(uuid.uuid4()), 1)[:2] == ("succeeded", None)  # a run analytics never wrote
+    elsewhere, _ = planted(url, 3)
+    with connect(url) as admin:  # a run of another corpus
+        admin.execute("UPDATE analytics.runs SET corpus_id = 'd' WHERE run_id = %s", (elsewhere,))
+        admin.execute("UPDATE analytics.communities SET corpus_id = 'd' WHERE born_run = %s", (elsewhere,))
+    assert built(url, profile, elsewhere, 3)[:2] == ("succeeded", None)
     ready, _ = planted(url, 2)
     with connect(url) as admin:  # as a job of another key, a campaign's, would have left it
         admin.execute("INSERT INTO navigation.layouts VALUES ('c', %s, %s, 'ready', now(), '{}')", (ready, profile))
@@ -230,6 +270,7 @@ def test_metrics_give_the_served_layouts_build_time(url: str, profile: str) -> N
         [(metrics,)] = rows(url, "SELECT metrics FROM navigation.layouts WHERE run_id = %s", run_id)
         lines = [line for line in client.get("/metrics").text.splitlines() if "{" in line]
     assert sorted(lines) == [  # the served layout's only
+        'ig_navigation_layout_epoch{corpus_id="c"} 5',
         'ig_navigation_layout_nodes{corpus_id="c"} 13',
         f'ig_navigation_layout_seconds{{corpus_id="c"}} {metrics["seconds"]}',
     ]
