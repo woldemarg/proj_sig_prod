@@ -78,7 +78,7 @@ Terms of AN-2:
 
 | Symbol | Definition | Source contract |
 |---|---|---|
-| `c_u` | centroid of concept `u` | `graph_api.concepts_v1` |
+| `cos(c_u, c_v)` | the cosine of the two concepts' centroids, which a related pair records as its weight, in single precision ([04 §5](04-graph-ssd.md#5-data-model-and-persistence)); the export reads it there and reads no centroid (PL-68) | `graph_api.concept_related_v1` |
 | `m(u,v)` | 1 if `u` and `v` are related (mutual nearest neighbours), else 0 | `graph_api.concept_related_v1` |
 | `A(u)` | bridging anchors mentioned by the chunks of `u` | `chunk_concepts_v1` joined with `chunk_entities_v1` (`link_type = mention`) and `entity_nodes_v1` (`anchor_status = bridging`) |
 | `f_{u,a}` | number of chunks of `u` that mention `a` | the same join, aggregated |
@@ -250,7 +250,7 @@ stateDiagram-v2
 | Step | Action |
 |---|---|
 | 1. Open | Create the run row (`running`) for the job's `job_id`, or reopen the job's existing row. |
-| 2. Export | In one `REPEATABLE READ` transaction: the newest epoch, recorded as the run's `based_on_epoch` (if a succeeded run exists for that epoch and profile, the export ends there, and a `READ COMMITTED` transaction deletes this row and completes the job with that run: `complete_job` appends events, which needs a snapshot newer than its lock, [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); active concepts with centroids and member counts; `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities; the co-mention pairs of the structural health markers (PL-56). Every statement is bounded by the epoch's batch, as stated below the table (PL-54). |
+| 2. Export | In one `REPEATABLE READ` transaction: the newest epoch, recorded as the run's `based_on_epoch` (if a succeeded run exists for that epoch and profile, the export ends there, and a `READ COMMITTED` transaction deletes this row and completes the job with that run: `complete_job` appends events, which needs a snapshot newer than its lock, [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); active concepts with member counts (PL-68); `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities; the co-mention pairs of the structural health markers (PL-56). Every statement is bounded by the epoch's batch, as stated below the table (PL-54). |
 | 3. Supergraph | Semantic term for related pairs. Entity term for every pair of concepts that share at least one bridging anchor: computed anchor by anchor, so the cost per anchor is bounded by the square of the number of concepts holding it, and that number is bounded by the anchor cap. Combine; a pair of positive combined weight is an edge. Nothing is sparsified: a profile that sets sparsification is refused (section 3.1; PL-54). |
 | 4. Level 1 | Detect communities on the supergraph at `resolution_l1`. With `warm_start`, the initial partition is defined on concepts (PL-55): a concept starts in the level-1 community it had in the previous run, the successor of a redirected concept in its predecessor's (`concept_redirects_v1`), and a new concept alone. |
 | 5. Level 2 | Aggregate the supergraph by level-1 community (`community_edges`, level 1) and detect again at `resolution_l2` (`hierarchy = aggregate`; PL-54). With `warm_start`, a level-1 community starts in the previous run's level-2 community that held the most of its concepts (a tie to the lower `community_id`), and alone when none of its concepts had one; this start is defined on concepts too, so level 2 needs no lineage (PL-55). Aggregate once more for `community_edges`, level 2. |
@@ -264,10 +264,12 @@ export leaves out what is newer than `B`: a concept created after it (`created_b
 membership assigned after it (`assigned_batch_seq`), a chunk sealed after it (the latent layer assigns a chunk's
 memberships in the batch that adds it, so the membership bound leaves the chunk out), and a related pair with an end
 outside the exported concepts. A chunk counts as current when it was not retired at or before `B`, the test the entity
-service's resolution already applies: a chunk that a sealed batch after `B` retires still counts until the latent
-layer applies that batch, and one whose retirement it has applied has no membership left to read. A concept of a batch
-after `B` has no structural links and no passport yet, which is why it stays out. Values the graph changes in place
-(centroids, statuses, member counts, degrees) cannot be cut and are the newest: that is the lower bound of
+service's resolution already applies: a chunk that a sealed batch after `B` retires still counts until a layer
+applies that batch. Once the latent layer has, the chunk has no membership left to read, and once the structural
+layer has, no mention. Since the latent layer has applied `B`, the membership bound applies this test, and the export
+reads no chunk (PL-68). A concept of a batch after `B` has no structural links and no passport yet, which is why it
+stays out. Values the graph changes in place (related-pair weights, statuses, member counts, degrees, specificities,
+co-mention pairs) cannot be cut and are the newest: that is the lower bound of
 [04 §6](04-graph-ssd.md#6-interfaces-and-contracts).
 
 If no previous run exists, or `warm_start` is false, steps 4 and 5 start from singletons; without a previous run step 6
