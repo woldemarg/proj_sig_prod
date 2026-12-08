@@ -67,6 +67,12 @@ def test_the_demo_profile_parses_and_a_profile_that_sets_sparsification_or_anoth
     assert (profile.lambda_sem, profile.lambda_ent, profile.lineage.containment) == (1, 0.5, 0.5)
     unset = Profile.model_validate(demo["config"] | {"lineage": {"theta": 0.5}})  # the test profile's lineage
     assert (unset.lineage.containment, unset.lineage.size_change) == (None, None)
-    for change in ({"min_edge_weight": 0.1}, {"max_edges_per_concept": 20}, {"method": "louvain"}, {"lambda_ent": -1}):
+    for change in (
+        {"min_edge_weight": 0.1},
+        {"max_edges_per_concept": 20},
+        {"method": "louvain"},
+        {"lambda_ent": -1},
+        {"seed": 2**63},
+    ):
         with pytest.raises(pydantic.ValidationError):
             Profile.model_validate(demo["config"] | change)

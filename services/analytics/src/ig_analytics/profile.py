@@ -23,5 +23,5 @@ class Profile(BaseModel):
     resolution_l1: PositiveFloat
     resolution_l2: PositiveFloat
     warm_start: bool
-    seed: int
+    seed: int = Field(ge=0, lt=2**63)  # the library takes a 64-bit seed
     lineage: Lineage

@@ -97,7 +97,7 @@ of weight 0 is no edge. The two terms are kept apart on the edge (`w_semantic`, 
 | `hierarchy` | how L2 is obtained: a second detection on the aggregated graph with its own resolution, or the method's own aggregation levels | Proposed: `aggregate`, the second detection, is the one value this version accepts (PL-54); the proposal names both |
 | `resolution_l1`, `resolution_l2` | resolution per level | Open; to calibrate against the level sizes wanted for the map |
 | `warm_start` | start from the previous partition | true |
-| `seed` | random seed | fixed per profile |
+| `seed` | random seed | fixed per profile; an integer from 0 below 2^63, the library's range (PL-69) |
 | `lineage.theta` | Jaccard threshold for a continuation | Intended: in 0.4–0.5 (proposal §4) |
 | `lineage.size_change` | relative size change that makes a continuation an expansion or a contraction | Open; unset, no expansion or contraction is recorded |
 | `lineage.containment` | share of a community that must move into another for a merge or a split to be recorded | Open; unset, no merge or split is recorded |
@@ -252,7 +252,7 @@ stateDiagram-v2
 | 1. Open | Create the run row (`running`) for the job's `job_id`, or reopen the job's existing row. |
 | 2. Export | In one `REPEATABLE READ` transaction: the newest epoch, recorded as the run's `based_on_epoch` (if a succeeded run exists for that epoch and profile, the export ends there, and a `READ COMMITTED` transaction deletes this row and completes the job with that run: `complete_job` appends events, which needs a snapshot newer than its lock, [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); active concepts with member counts (PL-68); `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities; the co-mention pairs of the structural health markers (PL-56). Every statement is bounded by the epoch's batch, as stated below the table (PL-54). |
 | 3. Supergraph | Semantic term for related pairs. Entity term for every pair of concepts that share at least one bridging anchor: computed anchor by anchor, so the cost per anchor is bounded by the square of the number of concepts holding it, and that number is bounded by the anchor cap. Combine; a pair of positive combined weight is an edge. Nothing is sparsified: a profile that sets sparsification is refused (section 3.1; PL-54). |
-| 4. Level 1 | Detect communities on the supergraph at `resolution_l1`. With `warm_start`, the initial partition is defined on concepts (PL-55): a concept starts in the level-1 community it had in the previous run, the successor of a redirected concept in its predecessor's (`concept_redirects_v1`), and a new concept alone. |
+| 4. Level 1 | Detect communities on the supergraph at `resolution_l1`. With `warm_start`, the initial partition is defined on concepts (PL-55): a concept starts in the level-1 community it had in the previous run, the successor of a redirected concept in its predecessor's (`concept_redirects_v1`), and a new concept alone. A concept that several redirected concepts end at, and that had no community of its own, starts in the one that held the most of them, a tie to the lower `community_id` (PL-69). |
 | 5. Level 2 | Aggregate the supergraph by level-1 community (`community_edges`, level 1) and detect again at `resolution_l2` (`hierarchy = aggregate`; PL-54). With `warm_start`, a level-1 community starts in the previous run's level-2 community that held the most of its concepts (a tie to the lower `community_id`), and alone when none of its concepts had one; this start is defined on concepts too, so level 2 needs no lineage (PL-55). Aggregate once more for `community_edges`, level 2. |
 | 6. Lineage | Section 7.3, for each level. |
 | 7. Health | Section 7.4. |
@@ -274,6 +274,16 @@ co-mention pairs) cannot be cut and are the newest: that is the lower bound of
 
 If no previous run exists, or `warm_start` is false, steps 4 and 5 start from singletons; without a previous run step 6
 records every community as a `birth`.
+
+[Proposed, PL-69] At either level, the start's communities and the library's result are cut into their connected
+parts (criterion 2). The library moves a node only for a gain above its rounding threshold, so a part joined to the
+rest of its community by nothing (a node without an edge) or by weights too small to move it would stay where it
+started. The library runs until an iteration changes nothing, but started again from its result with the same seed
+it visits the nodes in another order and can still raise the quality. Each level is therefore started again while
+the library gains more than a billionth of the edges' total weight, and then its start is kept. The quality grows by
+more than that at every restart, so the restarts end, also on graphs whose exact ties would let the library go round
+partitions of equal quality; on generated graphs both levels take at most six calls. A run on an unchanged graph,
+started from the kept partition, returns it, as the stability row of section 10 asks.
 
 After a `regrow` of the latent layer, concept ids are new and no redirect connects them to the old ones. The run then
 has no usable predecessor: all communities are births and the old ones are retired. This is stated to the operator in
@@ -383,7 +393,7 @@ Sequence: the analytics branch of
 |---|---|
 | Runtime | CPU container with a memory limit sized from measurement; no GPU |
 | Replicas | one is enough; more only to serve several corpora at once |
-| Configuration | `IG_DATABASE_URL` (role `analytics`), `IG_ANALYTICS_HTTP_HOST`, `IG_ANALYTICS_HTTP_PORT` (`/health`, `/ready`, `/metrics`; loopback and 8085 by default; PL-67), `IG_ANALYTICS_MEMORY_LIMIT` (the container's limit), `IG_ANALYTICS_THREADS`, `IG_ANALYTICS_EXPORT_TIMEOUT` (the export's statement timeout), `IG_ANALYTICS_KEEP_RUNS` (earlier runs whose rows are kept beside the current one; default 3). No run time limit before Stage 5 measures run time (PL-54) |
+| Configuration | `IG_DATABASE_URL` (role `analytics`), `IG_ANALYTICS_HTTP_HOST`, `IG_ANALYTICS_HTTP_PORT` (`/health`, `/ready`, `/metrics`; loopback and 8085 by default; PL-67), `IG_ANALYTICS_MEMORY_LIMIT` (the container's limit; the detection library runs on one thread, so there is no thread setting, PL-69), `IG_ANALYTICS_EXPORT_TIMEOUT` (the export's statement timeout), `IG_ANALYTICS_KEEP_RUNS` (earlier runs whose rows are kept beside the current one; default 3). No run time limit before Stage 5 measures run time (PL-54) |
 | Run policy | owned by the coordinator: `analytics.min_epochs_between_runs`, `analytics.changed_fraction` ([09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)) |
 | Secrets | database credential (role `analytics`) |
 | External dependencies | PostgreSQL |
