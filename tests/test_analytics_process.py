@@ -1,5 +1,5 @@
-"""The analytics process (05 §9): `python -m ig_analytics` registers the service's profile set and serves `/health`,
-`/ready` and `/metrics`. Its worker arrives with the run's handler."""
+"""The analytics process (05 §9): `python -m ig_analytics` registers the service's profile set, serves `/health`,
+`/ready` and `/metrics` and runs the run's worker (`tests/test_analytics_run.py` runs a job through it)."""
 
 from typing import Any
 
@@ -15,8 +15,12 @@ UNREACHABLE = "postgresql://analytics:unused@127.0.0.1:1/none?connect_timeout=2"
 def test_the_process_serves_on_loopback_by_default_and_needs_its_database() -> None:
     config = settings.load(analytics.Settings, {"IG_DATABASE_URL": "postgresql://unused"})
     assert (config.analytics_http_host, config.analytics_http_port) == ("127.0.0.1", 8085)
+    assert (config.analytics_export_timeout, config.analytics_keep_runs) == (300, 3)
     with pytest.raises(settings.SettingsError, match="IG_DATABASE_URL is missing"):
         settings.load(analytics.Settings, {})
+    for name, value in (("IG_ANALYTICS_KEEP_RUNS", "-1"), ("IG_ANALYTICS_EXPORT_TIMEOUT", "0")):
+        with pytest.raises(settings.SettingsError, match=f"{name} is invalid"):
+            settings.load(analytics.Settings, {"IG_DATABASE_URL": "postgresql://unused", name: value})
 
 
 def test_the_app_is_not_ready_while_its_database_is_out_of_reach() -> None:

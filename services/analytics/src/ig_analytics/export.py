@@ -32,7 +32,10 @@ WHERE m.corpus_id = %(corpus)s AND m.assigned_batch_seq <= %(through)s GROUP BY 
 COMENTION = """
 SELECT entity_lo, entity_hi FROM graph_api.entity_comention_v1 WHERE corpus_id = %(corpus)s ORDER BY 1, 2
 """
-STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION)
+REDIRECTS = """
+SELECT from_concept_id, to_concept_id FROM graph_api.concept_redirects_v1 WHERE corpus_id = %(corpus)s ORDER BY 1, 2
+"""  # the previous run's concepts to their successors (05 §7.2 step 4, §7.3)
+STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION, REDIRECTS)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -45,6 +48,7 @@ class Export:
     anchors: dict[int, float]  # the bridging anchors, isolated ones included, and their specificity, `idf(a)`
     holdings: list[tuple[int, int, int]]  # concept, anchor, `f(u, a)`
     comention: list[tuple[int, int]]  # the co-mention pairs between bridging anchors (05 §7.4)
+    redirects: dict[int, list[int]] = dataclasses.field(default_factory=dict)  # a concept to its successors
 
 
 def read(conn: psycopg.Connection, corpus: str, timeout: float) -> Export | None:
@@ -62,4 +66,7 @@ def read(conn: psycopg.Connection, corpus: str, timeout: float) -> Export | None
         related = [(lo, hi, w) for lo, hi, w in conn.execute(RELATED, named) if lo in concepts and hi in concepts]
         holdings = [(u, a, f) for u, a, f in conn.execute(HOLDINGS, named) if u in concepts]
         pairs = [(lo, hi) for lo, hi in conn.execute(COMENTION, named) if lo in anchors and hi in anchors]
-    return Export(epoch[0], epoch[1], epoch[2], concepts, related, anchors, holdings, pairs)
+        redirects: dict[int, list[int]] = {}
+        for concept, successor in conn.execute(REDIRECTS, named):
+            redirects.setdefault(concept, []).append(successor)
+    return Export(epoch[0], epoch[1], epoch[2], concepts, related, anchors, holdings, pairs, redirects)

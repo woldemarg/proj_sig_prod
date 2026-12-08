@@ -371,6 +371,19 @@ crashed run leaves a `running` row whose job lease expires; the retried job reus
 Step 8 enforces the unique key among succeeded runs. Nothing is visible to readers
 before step 8 commits.
 
+[Proposed, PL-70] An attempt whose lease ran out may still be computing while another attempt of its job runs, or
+after that one has completed the run. An attempt checks its lease before each step and stops when the heartbeat has
+found it gone. Step 8 locks the run's row first and stops, as on a lost lease, when another attempt has completed the
+run (the row is `succeeded`, or gone); a row a late attempt marked `failed` meanwhile does not stop it, since
+`complete_job` refuses an attempt that no longer holds the job. A failure marks the row `failed` only while it is
+`running`. Step 2 reads the newest epoch before the export, and a job that finds a succeeded run on it under its
+profile completes with that run's `analytics.run.completed.v1` again, its payload rebuilt from the run's `metrics`;
+a job that event triggers has the key of the run, so it is enqueued once. `runs.metrics` holds the supergraph's
+health markers (section 7.4), the number of concepts, the event's communities per level and lineage counts,
+`changed` (the share of the previous run's concepts not wholly in their level-1 community's continuation, a concept
+followed through its redirects: 1 after a `regrow`; null when the previous run held no concept, or without one), the
+seconds of each step and the process's peak resident memory, which bounds the run's.
+
 ---
 
 ## 8. Integration requirements
@@ -393,7 +406,7 @@ Sequence: the analytics branch of
 |---|---|
 | Runtime | CPU container with a memory limit sized from measurement; no GPU |
 | Replicas | one is enough; more only to serve several corpora at once |
-| Configuration | `IG_DATABASE_URL` (role `analytics`), `IG_ANALYTICS_HTTP_HOST`, `IG_ANALYTICS_HTTP_PORT` (`/health`, `/ready`, `/metrics`; loopback and 8085 by default; PL-67), `IG_ANALYTICS_MEMORY_LIMIT` (the container's limit; the detection library runs on one thread, so there is no thread setting, PL-69), `IG_ANALYTICS_EXPORT_TIMEOUT` (the export's statement timeout), `IG_ANALYTICS_KEEP_RUNS` (earlier runs whose rows are kept beside the current one; default 3). No run time limit before Stage 5 measures run time (PL-54) |
+| Configuration | `IG_DATABASE_URL` (role `analytics`), `IG_ANALYTICS_HTTP_HOST`, `IG_ANALYTICS_HTTP_PORT` (`/health`, `/ready`, `/metrics`; loopback and 8085 by default; PL-67), `IG_ANALYTICS_MEMORY_LIMIT` (the container's limit; the detection library runs on one thread, so there is no thread setting, PL-69), `IG_ANALYTICS_POLL_SECONDS` (the worker's poll interval; default 1), `IG_ANALYTICS_EXPORT_TIMEOUT` (the export's statement timeout; default 300 s, PL-70), `IG_ANALYTICS_KEEP_RUNS` (earlier runs whose rows are kept beside the current one; default 3). No run time limit before Stage 5 measures run time (PL-54) |
 | Run policy | owned by the coordinator: `analytics.min_epochs_between_runs`, `analytics.changed_fraction` ([09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)) |
 | Secrets | database credential (role `analytics`) |
 | External dependencies | PostgreSQL |
