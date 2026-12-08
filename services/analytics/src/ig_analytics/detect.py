@@ -18,6 +18,14 @@ from ig_analytics.supergraph import Edge
 Levels = tuple[dict[int, int], dict[int, int]]  # each concept's community of level 1 and of level 2
 
 
+def groups(level: Mapping[int, int]) -> dict[int, list[int]]:
+    """A level's communities, each to its concepts."""
+    found: defaultdict[int, list[int]] = defaultdict(list)
+    for concept, community in level.items():
+        found[community].append(concept)
+    return found
+
+
 def graph(size: int, edges: list[tuple[int, int, float]]) -> igraph.Graph:
     """Nodes 0 to `size - 1` and the weighted edges, in order."""
     found = igraph.Graph(n=size, edges=[(u, v) for u, v, _ in edges])
@@ -53,6 +61,8 @@ def leiden(starts: list[int | None], edges: list[tuple[int, int, float]], resolu
         before = partition.quality()
         optimiser = leidenalg.Optimiser()
         optimiser.set_rng_seed(seed)
+        # ponytail: the library holds the interpreter lock, so the worker's heartbeat waits for it (05 §9); a child
+        # process once a detection nears the lease
         optimiser.optimise_partition(partition, n_iterations=-1)
         if partition.quality() <= before + tolerance:
             return found
@@ -100,9 +110,7 @@ def levels(
     pairs = [(index[lo], index[hi], weight) for lo, hi, weight, _, _ in edges]
     first = leiden([before[0].get(concept) for concept in nodes], pairs, profile.resolution_l1, profile.seed)
     level1 = dict(zip(nodes, first, strict=True))
-    members: defaultdict[int, list[int]] = defaultdict(list)
-    for concept, community in level1.items():
-        members[community].append(concept)
+    members = groups(level1)
     starts: list[int | None] = []
     for community in range(len(members)):  # a level-1 community starts where most of its concepts were
         votes = Counter(before[1][concept] for concept in members[community] if concept in before[1])

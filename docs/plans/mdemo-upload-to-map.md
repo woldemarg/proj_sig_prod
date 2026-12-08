@@ -126,9 +126,10 @@ docs/plans/, docs/reports/     this plan; stage6-library-check, stage6-communiti
    order. A running job never needs a raise: both coalesced handlers work through the newest epoch they can see,
    and a trigger above the running job's sequence enqueues the next one.
 3. **Binding and the run policy.** `PUT /v1/corpora` binds `analytics` from WP6.2 and `passport` from WP7.1. It
-   refuses (`conflict`) to change `analytics` once the corpus's log holds a run's completion event, and `passport`
-   once it holds a passports event, as it refuses other kinds after a sealed batch; a kind the request omits counts
-   as a change. Those kinds change by `reanalyse` and `repassport`, which arrive with the calibrated profile
+   refuses (`conflict`) to change `analytics` once the corpus has a job of `analytics.detect_communities` in any
+   state, and `passport` once it has a job of `description.refresh_concepts` (PL-66, which replaced PL-51's "once the
+   log holds a run"), as it refuses other kinds after a sealed batch; a kind the request omits counts as a change.
+   `analytics:run` is `conflict` while a campaign is open. Those kinds change by `reanalyse` and `repassport`, which arrive with the calibrated profile
    (Stage 5). `summary` and `layout` change freely: a summary of another profile reads as stale, and the next layout
    is built under the new one. The policy stays one epoch between runs; `analytics.changed_fraction` is not built
    while that is 1, since every epoch already asks for a run. `POST …/analytics:run` takes the scheduler's hold,

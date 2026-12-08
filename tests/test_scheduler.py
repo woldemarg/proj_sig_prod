@@ -13,7 +13,7 @@ from contracts import validator
 from ig_coordinator import scheduler
 from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, GROWN, Key
 from pgtest import connect, needs_database
-from pipelinetest import LOOP, bind, enqueue, envelope, publish, running, sealed_event, until
+from pipelinetest import LOOP, bind, claim_run, enqueue, envelope, publish, running, sealed_event, until
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -76,12 +76,6 @@ def runs(url: str) -> list[tuple[str, str, int]]:
     with connect(url) as conn:
         query = "SELECT status, scope->>'id', sequence FROM pipeline.jobs WHERE ordering_key = %s ORDER BY enqueue_seq"
         return conn.execute(query, (RUN_KEY,)).fetchall()
-
-
-def claim_run(url: str) -> str:
-    with connect(url, "analytics") as worker:
-        [(claimed,)] = worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", ([DETECT],)).fetchall()
-    return str(claimed["job_id"])
 
 
 def test_a_pass_enqueues_what_the_rules_ask_for_moves_the_cursor_and_a_second_pass_adds_nothing(url: str) -> None:

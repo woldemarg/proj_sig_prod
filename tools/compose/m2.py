@@ -45,14 +45,26 @@ def call(method: str, path: str, **kwargs: Any) -> Any:
     return response.json()
 
 
-def epochs() -> list[dict[str, Any]]:
-    """The payloads of the corpus's published epochs, in event order."""
+def epochs(corpus: str = CORPUS, event_type: str = "graph.epoch.published.v1") -> list[dict[str, Any]]:
+    """The payloads of the corpus's events of a type, its published epochs by default, in event order."""
     payloads, after = [], 0
     while after is not None:
-        page = call("GET", f"/corpora/{CORPUS}/events", params={"after_seq": after, "limit": 500})
-        payloads += [e["payload"] for e in page["items"] if e["event_type"] == "graph.epoch.published.v1"]
+        page = call("GET", f"/corpora/{corpus}/events", params={"after_seq": after, "limit": 500})
+        payloads += [e["payload"] for e in page["items"] if e["event_type"] == event_type]
         after = page["next_after_seq"]
     return payloads
+
+
+def bind(corpus: str, title: str, services: tuple[str, ...] = PROFILES) -> None:
+    """The corpus bound to every profile of the services' default sets, the `parity` extractor among them."""
+    profiles = {}
+    for service in services:
+        for profile in json.loads(
+            (ROOT / f"services/{service}/src/ig_{service}/profiles.json").read_text(encoding="utf-8")
+        ):
+            if profile["kind"] != "extractor" or profile["name"] == "parity":  # the same content: the same id
+                profiles[profile["kind"]] = call("POST", "/profiles", json=profile)["profile_id"]
+    call("PUT", f"/corpora/{corpus}", json={"title": title, "profiles": profiles})
 
 
 def imported(service: str, *command: str) -> None:
@@ -74,18 +86,16 @@ def seconds(job_type: str) -> dict[str, float]:
     }
 
 
-def main() -> int:
-    profiles = {}
-    for service in PROFILES:
-        for profile in json.loads(
-            (ROOT / f"services/{service}/src/ig_{service}/profiles.json").read_text(encoding="utf-8")
-        ):
-            if profile["kind"] != "extractor" or profile["name"] == "parity":  # the same content: the same id
-                profiles[profile["kind"]] = call("POST", "/profiles", json=profile)["profile_id"]
-    call("PUT", f"/corpora/{CORPUS}", json={"title": "the reference corpus, both layers", "profiles": profiles})
-    started = time.monotonic()
+def loaded(corpus: str) -> None:
+    """The recorded mentions, then the reference corpus imported into `corpus`."""
     imported("entity", "python", "-m", "ig_entity.mentions", "/fixture")  # before the first seal (03 §5)
-    imported("ingestion", "python", "-m", "ig_ingestion.journal", CORPUS, "/fixture")
+    imported("ingestion", "python", "-m", "ig_ingestion.journal", corpus, "/fixture")
+
+
+def main() -> int:
+    bind(CORPUS, "the reference corpus, both layers")
+    started = time.monotonic()
+    loaded(CORPUS)
     while len(published := epochs()) < 8 and time.monotonic() - started < 1200:
         time.sleep(5)
 

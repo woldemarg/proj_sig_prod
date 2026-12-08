@@ -1,14 +1,13 @@
 """Lineage (05 §7.3; PL-55) on constructed partitions: one case per event and per tie, redirected concepts, and the two
 lineage settings, the demo profile's and the test profile's, which leaves both thresholds unset (05 §3.1)."""
 
-import json
 import random
-from importlib.resources import files
 
 from ig_analytics.lineage import Event, match, outcome
 from ig_analytics.profile import Lineage, Profile
+from ig_common.profiles import profile_set
 
-[_DEMO] = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
+[_DEMO] = profile_set("ig_analytics")
 DEMO = Profile.model_validate(_DEMO["config"]).lineage  # theta 0.5, containment 0.5, size_change 0.25
 TEST = Profile.model_validate(_DEMO["config"] | {"lineage": {"theta": 0.5}}).lineage  # test configuration only
 

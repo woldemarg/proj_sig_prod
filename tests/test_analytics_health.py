@@ -25,7 +25,7 @@ def test_the_reference_corpus_s_structural_markers_are_the_prototype_s(url: str)
         anchors = dict(conn.execute(export.ANCHORS, {"corpus": "c"}).fetchall())
         pairs = conn.execute(export.COMENTION, {"corpus": "c"}).fetchall()
     kept = [(lo, hi) for lo, hi in pairs if lo in anchors and hi in anchors]  # as the export keeps them
-    found = report(Export(8, 8, 1, {}, [], anchors, [], kept), [], ({}, {}))["structural"]
+    found = report(Export(8, 1, {}, [], anchors, [], kept), [], ({}, {}))["structural"]
     assert found.keys() == reference["markers"].keys()
     for name, marker in reference["markers"].items():  # counts equal, ratios within 0.01
         assert found[name] == pytest.approx(marker["value"], abs=marker["tolerance"]), name

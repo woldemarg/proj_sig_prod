@@ -447,7 +447,7 @@ def run_analytics(
         conn.execute(scheduler.HOLD, (corpus,))
         cur = conn.cursor(row_factory=tuple_row)
         store = scheduler.Store(cur, corpus)
-        if store.bound("analytics") is None:
+        if (profile := store.bound("analytics")) is None:
             raise http.ApiError("conflict", "the corpus's analytics profile is unbound")
         if cur.execute(scheduler.OPEN, (corpus,)).fetchone() is not None:  # it holds the corpus's scheduling
             raise http.ApiError("conflict", "the corpus has an open campaign: no job is created beside it (09 §8)")
@@ -464,7 +464,7 @@ def run_analytics(
         if dead := [job for job, status in unfinished if status == "dead"]:
             message = f"the dead job {dead[0]} blocks the runs: retry it (09 §6.1)"
             raise http.ApiError("conflict", message, {"job_id": dead[0]})
-        for action in operator_run(corpus, epoch, str(request.state.correlation_id), store):
+        for action in operator_run(corpus, epoch, profile, str(request.state.correlation_id), store):
             scheduler.apply(cur, action)
         query = "SELECT {} FROM pipeline.jobs WHERE ordering_key = %s AND sequence = %s ORDER BY enqueue_seq DESC"
         [job] = conn.execute(sql.SQL(query + " LIMIT 1").format(JOB), (ordering_key, epoch)).fetchall()

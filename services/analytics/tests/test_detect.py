@@ -3,25 +3,26 @@ planted communities are recovered, 05 §10 criteria 1 and 2 hold, the membership
 export's rows, and both levels start from the previous run's partition, defined on concepts (PL-55)."""
 
 import itertools
-import json
 import random
-from collections import defaultdict
-from importlib.resources import files
 
 import leidenalg
 import networkx as nx
 import pytest
-from ig_analytics import detect
+from ig_analytics import detect, health
 from ig_analytics.detect import aggregate, carried, levels
 from ig_analytics.export import Export
 from ig_analytics.lineage import resolver
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import Edge, edges
+from ig_common.profiles import profile_set
 
-[_DEMO] = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
+[_DEMO] = profile_set("ig_analytics")
 DEMO = Profile.model_validate(_DEMO["config"])  # resolutions 1 and 0.25, warm start, seed 42
 COLD = DEMO.model_copy(update={"warm_start": False})
 NONE: tuple[dict[int, int], dict[int, int]] = ({}, {})
+CYCLE: list[Edge] = [  # a ring of six concepts
+    (min(a, b), max(a, b), 1.0, 1.0, 0.0) for a, b in zip(range(1, 7), [2, 3, 4, 5, 6, 1], strict=True)
+]
 
 
 def planted(blocks: list[list[int]], p: tuple[float, float, float], seed: int) -> tuple[list[int], list[Edge]]:
@@ -40,10 +41,7 @@ def planted(blocks: list[list[int]], p: tuple[float, float, float], seed: int) -
 
 
 def parts(level: dict[int, int]) -> set[frozenset[int]]:
-    members: defaultdict[int, set[int]] = defaultdict(set)
-    for concept, community in level.items():
-        members[community].add(concept)
-    return {frozenset(concepts) for concepts in members.values()}
+    return {frozenset(concepts) for concepts in detect.groups(level).values()}
 
 
 def runs(sizes: list[int]) -> set[frozenset[int]]:
@@ -78,9 +76,7 @@ def test_every_concept_is_in_one_community_of_each_level_and_every_community_is_
     concepts, found = planted(blocks, (0.5, 0.08, 0.01), seed)
     concepts += [9001, 9002, 9003]  # without an edge
     previous = {concept: 10 + rng.randrange(4) for concept in concepts if rng.random() < 0.8}
-    graph = nx.Graph()
-    graph.add_nodes_from(concepts)
-    graph.add_edges_from((lo, hi) for lo, hi, *_ in found)
+    graph = health.graph(concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in found))
     for profile, start in (
         (DEMO, NONE),
         (DEMO, (previous, {c: 20 + k % 2 for c, k in previous.items()})),
@@ -100,7 +96,6 @@ def test_the_steps_give_one_membership_whatever_the_order_of_the_export_s_rows()
     holdings = [(c, a, rng.randint(1, 3)) for c in concepts for a in rng.sample(range(1, 31), rng.randint(0, 3))]
     export = Export(
         epoch=2,
-        through=2,
         growth_run=1,
         concepts=dict.fromkeys(concepts, 1),
         related=[(lo, hi, cosine) for lo, hi, cosine, _, _ in found],
@@ -166,8 +161,6 @@ def test_the_weights_between_and_inside_communities() -> None:
 
 def test_a_run_without_concepts_or_edges() -> None:
     assert levels([], [], DEMO, NONE, {}) == ({}, {})
-    level1, level2 = levels([7, 3], [], DEMO, ({3: 10, 7: 10}, {3: 20, 7: 20}), {})
-    assert len(parts(level1)) == len(parts(level2)) == 2  # each alone, whatever its start
 
 
 def test_a_concept_without_an_edge_is_alone_whatever_its_start() -> None:
@@ -211,15 +204,12 @@ def test_a_community_the_library_returns_disconnected_is_cut_into_its_parts(monk
 
 
 def test_the_seed_decides_between_equally_good_partitions() -> None:
-    cycle: list[Edge] = [
-        (min(a, b), max(a, b), 1.0, 1.0, 0.0) for a, b in zip(range(1, 7), [2, 3, 4, 5, 6, 1], strict=True)
-    ]
     found = [
-        parts(levels(range(1, 7), cycle, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) for seed in range(20)
+        parts(levels(range(1, 7), CYCLE, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) for seed in range(20)
     ]
     assert len({frozenset(part) for part in found}) > 1
     assert all(
-        parts(levels(range(1, 7), cycle, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) == part
+        parts(levels(range(1, 7), CYCLE, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) == part
         for seed, part in enumerate(found)
     )
 
@@ -230,12 +220,9 @@ def ring(start: int) -> dict[int, int]:
 
 
 def test_level_1_starts_from_the_previous_run_s_communities() -> None:
-    cycle: list[Edge] = [
-        (min(a, b), max(a, b), 1.0, 1.0, 0.0) for a, b in zip(range(1, 7), [2, 3, 4, 5, 6, 1], strict=True)
-    ]
     for start in range(6):  # equally good partitions: the start decides
-        assert parts(levels(range(1, 7), cycle, DEMO, (ring(start), {}), {})[0]) == parts(ring(start))
-    cold = {frozenset(parts(levels(range(1, 7), cycle, COLD, (ring(start), {}), {})[0])) for start in range(6)}
+        assert parts(levels(range(1, 7), CYCLE, DEMO, (ring(start), {}), {})[0]) == parts(ring(start))
+    cold = {frozenset(parts(levels(range(1, 7), CYCLE, COLD, (ring(start), {}), {})[0])) for start in range(6)}
     assert len(cold) == 1  # without `warm_start`, no start
 
 

@@ -2,22 +2,20 @@
 a pair of positive combined weight is an edge, the two terms are kept apart, and a profile that sets sparsification
 is refused."""
 
-import json
 import math
 import random
-from importlib.resources import files
 
 import pydantic
 import pytest
 from ig_analytics.export import Export
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import edges
+from ig_common.profiles import profile_set
 
 # three concepts; 1-2 related at cosine 0.8; anchor 10 (idf 2) in 1 (twice), 2 and 3 (three times); anchor 20 (idf 1)
 # in 2 and 3: |A(1)| = 1, |A(2)| = |A(3)| = 2
 EXPORT = Export(
     epoch=4,
-    through=3,
     growth_run=1,
     concepts={1: 5, 2: 3, 3: 4},
     related=[(1, 2, 0.8)],
@@ -62,7 +60,7 @@ def test_the_edges_do_not_depend_on_the_order_of_the_export_s_rows() -> None:
 
 
 def test_the_demo_profile_parses_and_a_profile_that_sets_sparsification_or_another_method_is_refused() -> None:
-    [demo] = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
+    [demo] = profile_set("ig_analytics")
     profile = Profile.model_validate(demo["config"])
     assert (profile.lambda_sem, profile.lambda_ent, profile.lineage.containment) == (1, 0.5, 0.5)
     unset = Profile.model_validate(demo["config"] | {"lineage": {"theta": 0.5}})  # the test profile's lineage

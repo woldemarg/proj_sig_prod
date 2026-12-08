@@ -16,7 +16,7 @@ from ig_coordinator import api, scheduler
 from ig_coordinator.rules import EPOCH, RUN
 from ingestiontest import OPERATOR
 from pgtest import connect, held, needs_database, role_url
-from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish, sealed_event
+from pipelinetest import GROW, PROFILE, claim_run, enqueue, envelope, job, publish, sealed_event
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -277,15 +277,12 @@ def test_an_operator_s_run_waits_for_a_run_being_failed_and_then_conflicts(clien
     corpus(client, "c", {"analytics": register(url, "analytics")["analytics"], "growth": PROFILE})
     epoch(url, 1, 1)
     run_analytics(client)
-    with connect(url, "analytics") as worker:
-        [(claimed,)] = worker.execute(
-            "SELECT pipeline.claim_job(%s, 'w', 60)", (["analytics.detect_communities"],)
-        ).fetchall()
+    claimed = claim_run(url)
     epoch(url, 2, 1)
     failure = {"retryable": False, "code": "internal_error", "message": "failed"}
-    failing = ("SELECT pipeline.fail_job(%s, 'w', %s)", (claimed["job_id"], Jsonb(failure)))
+    failing = ("SELECT pipeline.fail_job(%s, 'w', %s)", (claimed, Jsonb(failure)))
     [answer] = held(url, [failing], lambda: run_analytics(client), role="analytics")
-    assert (error(answer), answer.json()["error"]["details"]) == ((409, "conflict"), {"job_id": claimed["job_id"]})
+    assert (error(answer), answer.json()["error"]["details"]) == ((409, "conflict"), {"job_id": claimed})
 
 
 def test_an_operator_s_run_waits_for_a_scheduler_pass_and_returns_the_job_it_enqueued(

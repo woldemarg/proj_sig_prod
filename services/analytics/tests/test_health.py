@@ -11,7 +11,6 @@ from ig_analytics.supergraph import Edge
 # concepts 1-6, a related path 1-2-3; anchors 10-16, a co-mention triangle 10-11-12 with a tail 12-13-14-15, 16 alone
 EXPORT = Export(
     epoch=2,
-    through=2,
     growth_run=1,
     concepts={concept: 1 for concept in range(1, 7)},
     related=[(1, 2, 0.9), (2, 3, 0.8)],
@@ -87,7 +86,7 @@ def test_the_markers_do_not_depend_on_the_order_of_the_export_s_rows() -> None:
 
 
 def test_a_layer_without_nodes_or_edges_has_counts_and_no_ratio() -> None:
-    empty = Export(epoch=1, through=1, growth_run=1, concepts={}, related=[], anchors={}, holdings=[], comention=[])
+    empty = Export(epoch=1, growth_run=1, concepts={}, related=[], anchors={}, holdings=[], comention=[])
     found = report(empty, [], ({}, {}))
     assert found["latent"] == dict.fromkeys(found["latent"], 0)
     assert (found["structural"]["clustering"], found["structural"]["modularity"]) == (None, None)

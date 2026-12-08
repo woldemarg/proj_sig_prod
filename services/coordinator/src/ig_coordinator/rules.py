@@ -240,11 +240,9 @@ def evaluate(event: Event, q: Lookups) -> list[Action]:
     return actions
 
 
-def operator_run(corpus_id: str, epoch: int, cause: str, q: Lookups) -> list[Action]:
-    """An operator's run (09 §6.2): the epoch's job, regardless of the run policy, through the same coalescing."""
-    profile = q.bound("analytics")
-    if profile is None:  # an unbound stage creates no jobs (09 §6)
-        return []
+def operator_run(corpus_id: str, epoch: int, profile: str, cause: str, q: Lookups) -> list[Action]:
+    """An operator's run (09 §6.2) under the bound profile: the epoch's job, regardless of the run policy, through the
+    same coalescing."""
     job = _job(DETECT, corpus_id, profile, _per_epoch({"epoch": epoch}, q), cause, q)
     return _coalesce(job | {"correlation_id": cause, "causation_id": cause}, q)
 
