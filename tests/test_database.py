@@ -57,6 +57,8 @@ OWN = {service: {api.removesuffix("_api"), api} for service, api in API.items()}
 READERS = {api: {service} for service, api in API.items()}  # api schema -> its owner and its contracts' consumers
 for contract, _, _, consumers in ROWS:
     READERS[contract.split(".")[0]] |= consumers
+READER = "navigation_reader"  # the navigation API's role: navigation's reads, no write (07 §9, 10 §8 rule 6; PL-59)
+READ = {"navigation"} | {api for api, readers in READERS.items() if "navigation" in readers} - {"navigation_api"}
 
 
 @pytest.fixture(scope="module")
@@ -126,14 +128,19 @@ def test_a_failing_migration_leaves_neither_its_objects_nor_its_ledger_row(tmp_p
         assert apply(conn, tmp_path) == ["0002_admin_second.sql"]
 
 
-def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_writes_only_its_own(
-    db: psycopg.Connection,
-) -> None:
-    schemas = [name for (name,) in db.execute(USER_SCHEMAS)]
+def catalogued(db: psycopg.Connection) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """The database's schemas, and its relations as schema, name and kind."""
     relations = db.execute(
         "SELECT n.nspname, c.relname, c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
         f" WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname IN ({USER_SCHEMAS})"
     ).fetchall()
+    return [name for (name,) in db.execute(USER_SCHEMAS)], relations
+
+
+def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_writes_only_its_own(
+    db: psycopg.Connection,
+) -> None:
+    schemas, relations = catalogued(db)
     assert ("ingestion_api", "batches_v1", "v") in relations
     for service in SERVICES:
         migrator = f"{service}_migrator"
@@ -157,6 +164,55 @@ def test_each_role_reads_its_own_schemas_and_the_contracts_it_consumes_and_write
             assert not held(db, "table", service, name, "TRUNCATE, REFERENCES, TRIGGER"), (service, name)
 
 
+def test_the_navigation_api_s_role_reads_what_navigation_reads_writes_nothing_and_runs_both_searches(
+    db: psycopg.Connection,
+) -> None:
+    schemas, relations = catalogued(db)
+    assert ("navigation", "served", "r") in relations
+    for schema in schemas:  # not `pipeline`: the reader calls none of its functions
+        assert held(db, "schema", READER, schema, "USAGE") == (schema in READ or schema == "public"), schema
+        assert not held(db, "schema", READER, schema, "CREATE"), schema
+    for schema, relation, _ in relations:
+        name = f'"{schema}"."{relation}"'
+        reads = schema in READ or (schema, relation) == ("public", "schema_migrations")
+        assert allowed(db, READER, f"SELECT FROM {name}") == reads, name
+        assert not held(db, "table", READER, name, "INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER"), name
+    vector = "array_fill(0, ARRAY[384])::vector"
+    assert allowed(db, READER, "SELECT * FROM ingestion_api.lexical_search_v1('c', 'x', 1)")
+    assert allowed(db, READER, f"SELECT * FROM ingestion_api.dense_search_v1('c', {vector}, 1)")
+
+
+def test_navigation_s_tables_hold_circles_of_concepts_and_communities_and_serve_only_a_layout_they_hold(
+    db: psycopg.Connection,
+) -> None:
+    layout = "'c', '00000000-0000-0000-0000-000000000001', 'layout:packed@x'"  # 07 §5
+
+    def circle(node: str, level: int, parent: str, r: float) -> str:
+        return f"INSERT INTO navigation.layout_nodes VALUES ({layout}, '{node}', {level}, {parent}, 0, 0, {r})"
+
+    with db.transaction(force_rollback=True):
+        db.execute(f"INSERT INTO navigation.layouts VALUES ({layout}, 'building', NULL, NULL)".encode())
+        db.execute(circle("community:2", 2, "NULL", 1).encode())
+        db.execute(circle("concept:1", 0, "'community:2'", 0.5).encode())
+        for wrong in (
+            circle("chunk:3", 0, "NULL", 1),
+            circle("concept:3", 3, "NULL", 1),
+            circle("concept:3", 0, "'concept:1'", 1),
+            circle("concept:3", 0, "NULL", 0),
+            "UPDATE navigation.layouts SET status = 'served'",
+        ):
+            with pytest.raises(errors.CheckViolation), db.transaction():
+                db.execute(wrong.encode())
+        with pytest.raises(errors.ForeignKeyViolation), db.transaction():
+            db.execute(f"INSERT INTO navigation.served VALUES ({layout.replace('packed', 'other')})".encode())
+        db.execute(f"INSERT INTO navigation.served VALUES ({layout})".encode())
+        with pytest.raises(errors.ForeignKeyViolation), db.transaction():
+            db.execute("DELETE FROM navigation.layouts")  # the served one stays
+        db.execute("DELETE FROM navigation.served")
+        db.execute("DELETE FROM navigation.layouts")
+        assert db.execute("SELECT count(*) FROM navigation.layout_nodes").fetchone() == (0,)  # its circles went too
+
+
 def test_the_default_privileges_cover_every_table_and_view_a_migration_role_creates_later(
     db: psycopg.Connection,
 ) -> None:
@@ -170,6 +226,7 @@ def test_the_default_privileges_cover_every_table_and_view_a_migration_role_crea
         expected |= {(migrator, schema, "r", service, p) for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
         expected |= {(migrator, schema, "S", service, "USAGE")}
         expected |= {(migrator, api, "r", reader, "SELECT") for reader in READERS[api]}
+        expected |= {(migrator, s, "r", READER, "SELECT") for s in (api, schema) if s in READ}  # the reader's
     assert sorted(granted) == sorted(expected)
 
 

@@ -1,4 +1,4 @@
-"""The navigation API (07 §6.1), on the read contracts of 10 §8 only, connected as role `navigation`.
+"""The navigation API (07 §6.1), on the read contracts of 10 §8 only, connected as role `navigation_reader`.
 
 Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk, the corpus's
 status and search (`ig_navigation.search`); the rest arrives with Stages 6 to 9. Each graph read names its `basis`, the
@@ -92,9 +92,17 @@ class Node(BaseModel):
     size: int | None
 
 
+class Position(BaseModel):
+    level: int
+    x: float
+    y: float
+    r: float
+
+
 class NodeDetail(Node):
     redirect: list[NodeRef] | None
     parent: NodeRef | None
+    position: Position | None
     counts: dict[str, Any]
     passport: dict[str, Any] | None
     summary: dict[str, Any] | None
@@ -335,6 +343,7 @@ def get_node(
         **node(row).model_dump(),
         redirect=moved,
         parent=None,
+        position=None,
         counts=row["counts"],
         passport=None,
         summary=None,
@@ -483,9 +492,9 @@ def create(
     embedder: httpx.Client | None = None,
     candidates: int = 200,
 ) -> FastAPI:
-    """The navigation API on the database at `url`, connected as role `navigation`: at most `max_nodes` nodes and
-    `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its question with
-    `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list."""
+    """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
+    nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its
+    question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list."""
     milliseconds = max(1, round(statement_timeout * 1000))
     options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)

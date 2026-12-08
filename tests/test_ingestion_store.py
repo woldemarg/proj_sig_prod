@@ -297,6 +297,6 @@ def test_lexical_search_is_called_by_its_callers_only(url: str) -> None:
         url,
         "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND"
         " has_function_privilege(rolname, 'ingestion_api.lexical_search_v1(text, text, integer)', 'EXECUTE')",
-        ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation"],
+        ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation", "navigation_reader"],
     )
-    assert sorted(role for (role,) in allowed) == ["entity", "navigation"]
+    assert sorted(role for (role,) in allowed) == ["entity", "navigation", "navigation_reader"]  # the API's role

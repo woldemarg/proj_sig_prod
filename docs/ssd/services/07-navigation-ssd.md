@@ -104,9 +104,9 @@ The service owns three tables. Everything else it serves is read through contrac
 | `layout_nodes` | (`corpus_id`, `run_id`, `layout_profile`, `node_ref`) | `level`, `parent_ref`, `x`, `y`, `r` |
 | `served` | `corpus_id` | `run_id`, `layout_profile` (the run and layout currently on the map; switched by `navigation-layout`, section 7.2) |
 
-[Proposed] The three tables arrive with the layouts (Stage 9). The release of Stage 4 creates none, so the `navigation`
-role owns no table before then (PL-34). `served` is the one switch of the map: every read of the served run goes
-through it (section 7.1; PL-60).
+[Proposed] The three tables arrive with Stage 9 (migration 0032; PL-34, PL-78): a `layout_nodes` row holds a concept
+or a community at level 0 to 2, a positive radius and a parent community or none, and goes with its layout. `served`
+is the one switch of the map: every read of the served run goes through it (section 7.1; PL-60).
 
 Read models. The API composes its responses from the contracts with joins inside PostgreSQL; it keeps no copy of graph
 data. [Proposed] If measurement shows a composed response too slow, the remedy is a materialised view in this schema,
@@ -429,7 +429,7 @@ Sequence: the last steps of
 | Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
 | Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT` | none: the page calls the API on its own origin (PL-61) |
-| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] Before Stage 9 the `navigation` role owns no table, so `navigation-api` uses it and no separate read-only role is made (PL-34). From Stage 9 the role is `navigation_reader`: `SELECT` on the contracts navigation reads and on its own schema, `EXECUTE` on the two search functions (`lexical_search_v1`, `dense_search_v1`), and default privileges for later contract objects (PL-59) | database credential (role `navigation`, the writer of its schema) | none; the reader's token is typed into the page (below) |
+| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the two search functions (`EXECUTE` on `lexical_search_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 
@@ -443,7 +443,9 @@ on it.
 One container. [Proposed] In this version `navigation-api` and `navigation-layout` run in one container, as
 [11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging) has it: the API under
 `navigation_reader`, the layout worker as a thread under `navigation`, each with its own database address. The grants, not
-the code, keep the API read-only (PL-59).
+the code, keep the API read-only (PL-59). At its start the process registers its profile set (`profiles.json`: the
+`packed` layout profile) as `navigation`, and ends if the database is out of reach, as the other processes do, so
+that its restart policy starts it again (PL-78).
 
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
 build step and no dependency (N-2 for this version; PL-61). The reverse proxy answers a request for an existing file
