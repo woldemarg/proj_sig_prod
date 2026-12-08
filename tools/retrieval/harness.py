@@ -93,7 +93,7 @@ def sets(url: str, corpus: str, cases_json: Path, out: Path) -> int:
     differing = []
     cases = json.loads(cases_json.read_text(encoding="utf-8"))
     with psycopg.connect(url, row_factory=dict_row) as conn:
-        conn.execute("SET ROLE navigation")  # as the API reads
+        conn.execute("SET ROLE navigation_reader")  # as the API reads
         chunk = {c["external_id"]: c["chunk_id"] for c in conn.execute(spike.CHUNKS, (corpus,))}
         passage = {number: pid for pid, number in chunk.items()}
         bound = {b["kind"]: b for b in conn.execute(search.PROFILES, {"corpus": corpus})}

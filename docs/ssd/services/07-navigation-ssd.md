@@ -105,7 +105,8 @@ The service owns three tables. Everything else it serves is read through contrac
 | `served` | `corpus_id` | `run_id`, `layout_profile` (the run and layout currently on the map; switched by `navigation-layout`, section 7.2) |
 
 [Proposed] The three tables arrive with Stage 9 (migration 0032; PL-34, PL-78): a `layout_nodes` row holds a concept
-or a community at level 0 to 2, a positive radius and a parent community or none, and goes with its layout. `served`
+or a community at level 0 to 2, a circle in the unit circle and a parent community or none, and goes with its
+layout. A layout build deletes the layouts of runs that analytics has pruned, but the served one (WP9.2). `served`
 is the one switch of the map: every read of the served run goes through it (section 7.1; PL-60).
 
 Read models. The API composes its responses from the contracts with joins inside PostgreSQL; it keeps no copy of graph

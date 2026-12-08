@@ -18,9 +18,10 @@ CREATE TABLE navigation.layout_nodes (
     node_ref text NOT NULL CHECK (node_ref ~ '^(concept|community):[1-9][0-9]*$'),
     level smallint NOT NULL CHECK (level BETWEEN 0 AND 2),
     parent_ref text CHECK (parent_ref ~ '^community:[1-9][0-9]*$'),
-    x double precision NOT NULL,
-    y double precision NOT NULL,
-    r double precision NOT NULL CHECK (r > 0),
+    -- in the unit circle, and finite: NaN sorts above every number, so a bound below alone would admit it
+    x double precision NOT NULL CHECK (x BETWEEN -1 AND 1),
+    y double precision NOT NULL CHECK (y BETWEEN -1 AND 1),
+    r double precision NOT NULL CHECK (r > 0 AND r <= 1),
     PRIMARY KEY (corpus_id, run_id, layout_profile, node_ref),
     FOREIGN KEY (corpus_id, run_id, layout_profile) REFERENCES navigation.layouts ON DELETE CASCADE
 );

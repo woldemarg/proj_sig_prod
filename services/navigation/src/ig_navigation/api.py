@@ -1,7 +1,7 @@
 """The navigation API (07 §6.1), on the read contracts of 10 §8 only, connected as role `navigation_reader`.
 
 Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk, the corpus's
-status and search (`ig_navigation.search`); the rest arrives with Stages 6 to 9. Each graph read names its `basis`, the
+status and search (`ig_navigation.search`); the rest arrives with Stages 8 and 9. Each graph read names its `basis`, the
 corpus's newest epoch, and carries `Cache-Control: private` and an `ETag` of that epoch and the newest sealed batch; a
 request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch
 and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction at repeatable
@@ -257,7 +257,7 @@ def node(row: dict[str, Any]) -> Node:
 def served(relations: list[Relation]) -> list[Relation]:
     """The relations of v0, in the order of `expand.RELATIONS`; `BRIDGES` and `PART_OF` are refused (PL-34)."""
     if later := sorted(set(relations) - set(expand.RELATIONS)):
-        raise http.ApiError("invalid_request", f"the relations {', '.join(later)} arrive with Stage 6")
+        raise http.ApiError("invalid_request", f"the relations {', '.join(later)} arrive with Stage 9")
     return [relation for relation in expand.RELATIONS if relation in relations]
 
 

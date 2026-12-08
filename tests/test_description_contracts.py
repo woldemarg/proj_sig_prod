@@ -32,7 +32,7 @@ def test_a_summary_of_another_profile_than_the_bound_one_reads_as_stale(url: str
             summary(conn, f"concept:{n}", other, state)
         summary(conn, "concept:1", bound, corpus="d")
         summary(conn, "concept:2", other, corpus="d")
-    with connect(url, "navigation") as conn:  # as the map reads it
+    with connect(url, "navigation_reader") as conn:  # as the map reads it
         assert conn.execute(STATES).fetchall() == [
             ("c", "concept:1", "fresh"),
             ("c", "concept:2", "stale"),  # read so: its text was written under another profile (06 §7.1)

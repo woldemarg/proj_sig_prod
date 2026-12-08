@@ -187,18 +187,20 @@ def test_navigation_s_tables_hold_circles_of_concepts_and_communities_and_serve_
 ) -> None:
     layout = "'c', '00000000-0000-0000-0000-000000000001', 'layout:packed@x'"  # 07 §5
 
-    def circle(node: str, level: int, parent: str, r: float) -> str:
-        return f"INSERT INTO navigation.layout_nodes VALUES ({layout}, '{node}', {level}, {parent}, 0, 0, {r})"
+    def circle(node: str, level: int, parent: str, r: object, x: object = 0, y: object = 0) -> str:
+        return f"INSERT INTO navigation.layout_nodes VALUES ({layout}, '{node}', {level}, {parent}, {x}, {y}, {r})"
 
     with db.transaction(force_rollback=True):
         db.execute(f"INSERT INTO navigation.layouts VALUES ({layout}, 'building', NULL, NULL)".encode())
         db.execute(circle("community:2", 2, "NULL", 1).encode())
-        db.execute(circle("concept:1", 0, "'community:2'", 0.5).encode())
+        db.execute(circle("concept:1", 0, "'community:2'", 0.5, 0.5).encode())
         for wrong in (
             circle("chunk:3", 0, "NULL", 1),
             circle("concept:3", 3, "NULL", 1),
             circle("concept:3", 0, "'concept:1'", 1),
-            circle("concept:3", 0, "NULL", 0),
+            *(circle("concept:3", 0, "NULL", r) for r in (0, 1.5, "'NaN'", "'Infinity'")),  # in the unit circle
+            circle("concept:3", 0, "NULL", 0.5, x=-1.5),
+            circle("concept:3", 0, "NULL", 0.5, y="'NaN'"),
             "UPDATE navigation.layouts SET status = 'served'",
         ):
             with pytest.raises(errors.CheckViolation), db.transaction():
