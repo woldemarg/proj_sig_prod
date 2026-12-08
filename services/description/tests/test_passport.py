@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from ig_common.forms import word_grams
 from ig_description.passport import (
+    LONGEST,
     kept,
     medoids,
     member_hash,
@@ -42,6 +43,12 @@ def test_terms_are_the_grams_of_the_word_list_line_by_line_without_those_that_ho
     assert term_counts(text, frozenset(), (2, 2))["the flow"] == 1
     for sample in (text, "Alpha beta\ngamma delta"):  # the grams entity and navigation take, never across a line
         assert set(term_counts(sample, frozenset())) == word_grams(sample, 2)
+
+
+def test_a_gram_longer_than_its_bound_is_not_counted() -> None:
+    word = "x" * LONGEST
+    assert term_counts(f"{word} y", frozenset()) == {word: 1, "y": 1}  # its bigram is longer than the bound
+    assert term_counts(f"{word}x", frozenset()) == {}
 
 
 def test_a_node_stores_its_highest_counts_ties_by_term() -> None:

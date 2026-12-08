@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 from ig_common.forms import words
 
+LONGEST = 100  # characters of a term: a longer gram is no word, and a term stays well within `node_terms`' key (PL-75)
+
 
 def stop_words(terms: Mapping[str, Any], lang: str | None) -> frozenset[str]:
     """The stop words of a chunk in `lang` under a profile's `terms`: its language's list; without a language, the
@@ -22,12 +24,13 @@ def stop_words(terms: Mapping[str, Any], lang: str | None) -> frozenset[str]:
 
 def term_counts(text: str, stop: frozenset[str], ngrams: Sequence[int] = (1, 2)) -> Counter[str]:
     """The n-grams of `text`'s word list in the `ngrams` range, counted line by line as `word_grams` takes them; a gram
-    that holds a stop word is not counted."""
+    that holds a stop word, or is longer than `LONGEST` characters, is not counted."""
     counts: Counter[str] = Counter()
     for line in text.split("\n"):
         w = words(line).split()
         for n in range(ngrams[0], ngrams[1] + 1):
-            counts.update(" ".join(w[i : i + n]) for i in range(len(w) - n + 1) if stop.isdisjoint(w[i : i + n]))
+            grams = (" ".join(w[i : i + n]) for i in range(len(w) - n + 1) if stop.isdisjoint(w[i : i + n]))
+            counts.update(gram for gram in grams if len(gram) <= LONGEST)
     return counts
 
 
