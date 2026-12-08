@@ -1,5 +1,6 @@
 """The description process (06 §9): `python -m ig_description` registers the service's profile set and serves
-`/health`, `/ready` and `/metrics`, and runs its worker (`concepts.refresh_concepts`; WP7.3)."""
+`/health`, `/ready` and `/metrics`, and runs its worker of the two passport jobs (`HANDLERS`, which the job tests use
+as well)."""
 
 from typing import Any
 
