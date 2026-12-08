@@ -3,10 +3,11 @@
     docker compose -f deploy/compose/compose.yaml up --wait --build
     uv run --no-project --with httpx python tools/compose/demo.py
 
-It binds corpus `demo` as `m2.py` binds its corpus, with the analytics `demo` profile and the default passport profile
-and no `summary` profile, stops the LLM gateway's container, which neither part needs (06 §10 criterion 2), imports the
-recorded mentions and the reference corpus, and starts the gateway again at its end; exit 1 on a difference. A second
-run on a stack this version has run once imports nothing and checks again.
+It binds corpus `demo` as `m2.py` binds its corpus, with the analytics `demo` profile, the default passport profile and
+the `packed` layout profile, so the navigation process lays the run out, and no `summary` profile. It stops the LLM
+gateway's container, which neither part needs (06 §10 criterion 2), imports the recorded mentions and the reference
+corpus, and starts the gateway again at its end; exit 1 on a difference. A second run on a stack this version has run
+once imports nothing and checks again.
 
 Its first part is the Stage 6 gate (plan WP6.9). It waits until the operations API shows the eighth epoch and a
 succeeded run on it as the corpus's `last_run`: epochs published together are covered by one coalesced run (PL-53).
@@ -188,7 +189,7 @@ def passports(run: dict[str, Any]) -> bool:
 
 
 def main() -> int:
-    services = (*PROFILES, "analytics", "description")
+    services = (*PROFILES, "analytics", "description", "navigation")
     bind(CORPUS, "the reference corpus, both layers, communities and passports", services)
     subprocess.run([*COMPOSE, "stop", GATEWAY], check=True)
     try:
