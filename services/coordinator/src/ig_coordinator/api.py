@@ -14,13 +14,14 @@ from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from ig_common import http
 from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
 from psycopg import errors, sql
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field
 
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, GROWN, RESOLVED, SEALED
-from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
+from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, RESOLVED, SEALED, operator_run
+from ig_coordinator.scheduler import CONSUMER
 
 SCHEMA_VERSION = 24  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
@@ -42,6 +43,24 @@ ProfileKind = Literal[
 REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes only with a new corpus (09 §8)
 # Batch-scoped ordered stages: which of them a corpus binds, and their profiles, are fixed by its first sealed batch
 PER_BATCH: set[ProfileKind] = {"extractor", "resolution", "structural", "growth"}
+# What fixes a corpus's kinds (09 §6): a query that finds a row once they are fixed, its argument, the kinds then
+# bound only with a campaign, and why
+FIXED: tuple[tuple[str, str, set[ProfileKind], str], ...] = (
+    (
+        "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1",
+        SEALED,
+        PER_BATCH,
+        "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
+        " and a bound one changes only with a campaign (09 §8)",
+    ),
+    (
+        "SELECT FROM pipeline.jobs WHERE corpus_id = %s AND job_type = %s LIMIT 1",
+        DETECT,
+        {"analytics"},
+        "the corpus has a run job: its analytics profile changes only with a reanalyse campaign (09 §6, §8)",
+    ),
+)
+UNBUILT: set[ProfileKind] = {"passport"}  # the stage that runs its jobs is Stage 7 (09 §6)
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
 CampaignKind = Literal["rebuild_corpus", "reextract", "reresolve", "restructure", "regrow", "reanalyse", "repassport"]
 # The campaigns of Stages 3 and 4 (09 §8): the event of each one's stage's batches (`scheduler.KINDS`: what it rebinds)
@@ -303,22 +322,17 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         wrong = sorted(kind for kind, profile in body.profiles.items() if kind_of.get(profile) != kind)
         if wrong:
             raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
-        if unsupported := sorted(UNSUPPORTED_KINDS.intersection(kinds)):
-            message = "the scheduler coalesces these kinds' jobs from Stage 6 (09 §6.1)"
-            raise http.ApiError("invalid_request", message, {"kinds": unsupported})
+        if unbuilt := sorted(UNBUILT.intersection(kinds)):
+            raise http.ApiError("invalid_request", "these kinds are bound from Stage 7 (09 §6)", {"kinds": unbuilt})
         rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
         bound = {row["kind"]: row["profile_id"] for row in rows}
         if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
             message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
             raise http.ApiError("conflict", message, {"kinds": rebuilt})
-        changed = sorted(kind for kind in PER_BATCH if bound.get(kind) != body.profiles.get(kind))
-        query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
-        if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
-            message = (
-                "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
-                " and a bound one changes only with a campaign (09 §8)"
-            )
-            raise http.ApiError("conflict", message, {"kinds": changed})
+        for query, argument, fixed, message in FIXED:  # an omitted kind is unbound: a change too
+            changed = sorted(kind for kind in fixed if bound.get(kind) != body.profiles.get(kind))
+            if changed and conn.execute(query, (corpus_id, argument)).fetchone() is not None:
+                raise http.ApiError("conflict", message, {"kinds": changed})
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
             " ON CONFLICT (corpus_id) DO UPDATE SET title = excluded.title",
@@ -414,6 +428,50 @@ def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Requ
         return Job(**row["job"])
 
     return http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, Job, run)
+
+
+@router.post(
+    "/corpora/{corpus_id}/analytics:run",
+    status_code=202,
+    tags=["jobs"],
+    responses=http.errors(400, 401, 403, 404, 409),
+)
+def run_analytics(
+    who: Operator, corpus_id: CorpusId, conn: Connection, request: Request, key: IdempotencyKey = None
+) -> Job:
+    """09 §6.2: under the corpus's scheduler hold, a run on the newest epoch through the same coalescing; the
+    key's job for that epoch."""
+
+    def run() -> Job:
+        corpus = http.corpus(conn, corpus_id)
+        conn.execute(scheduler.HOLD, (corpus,))
+        cur = conn.cursor(row_factory=tuple_row)
+        store = scheduler.Store(cur, corpus)
+        if store.bound("analytics") is None:
+            raise http.ApiError("conflict", "the corpus's analytics profile is unbound")
+        if cur.execute(scheduler.OPEN, (corpus,)).fetchone() is not None:  # it holds the corpus's scheduling
+            raise http.ApiError("conflict", "the corpus has an open campaign: no job is created beside it (09 §8)")
+        query = "SELECT max((payload->>'epoch')::bigint) FROM pipeline.events WHERE corpus_id = %s AND event_type = %s"
+        [(epoch,)] = cur.execute(query, (corpus, EPOCH)).fetchall()
+        if epoch is None:
+            raise http.ApiError("conflict", "the corpus has no epoch")
+        ordering_key = f"{DETECT}|{corpus}"
+        # locked, so that a job failing meanwhile is seen dead (fail_job locks its row) and none dies until commit
+        query = (
+            "SELECT job_id::text, status FROM pipeline.jobs WHERE ordering_key = %s AND status IN ('running', 'dead')"
+        )
+        unfinished = cur.execute(query + " ORDER BY sequence FOR UPDATE", (ordering_key,)).fetchall()
+        if dead := [job for job, status in unfinished if status == "dead"]:
+            message = f"the dead job {dead[0]} blocks the runs: retry it (09 §6.1)"
+            raise http.ApiError("conflict", message, {"job_id": dead[0]})
+        for action in operator_run(corpus, epoch, str(request.state.correlation_id), store):
+            scheduler.apply(cur, action)
+        query = "SELECT {} FROM pipeline.jobs WHERE ordering_key = %s AND sequence = %s ORDER BY enqueue_seq DESC"
+        [job] = conn.execute(sql.SQL(query + " LIMIT 1").format(JOB), (ordering_key, epoch)).fetchall()
+        _audit(conn, request, who, "run_analytics", corpus)
+        return Job(**job)
+
+    return http.idempotent(conn, IDEMPOTENCY, who, key, {"run_analytics": corpus_id}, Job, run)
 
 
 def _campaign(conn: Conn, corpus_id: str, campaign_id: uuid.UUID) -> Campaign:

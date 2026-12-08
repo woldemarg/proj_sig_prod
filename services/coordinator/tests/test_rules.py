@@ -4,7 +4,7 @@ import dataclasses
 import uuid
 from typing import Any
 
-from ig_coordinator.rules import Enqueue, Event, Key, Raise, evaluate, fire_timer, run_due
+from ig_coordinator.rules import Enqueue, Event, Key, Raise, evaluate, fire_timer, operator_run, run_due
 
 SEALED, EXTRACTED, RESOLVED = "ingestion.batch.sealed.v1", "entity.batch.extracted.v1", "entity.batch.resolved.v1"
 GROWN, BUILT, EPOCH = "graph.latent.grown.v1", "graph.structural.built.v1", "graph.epoch.published.v1"
@@ -171,7 +171,7 @@ def test_a_coalesced_rule_enqueues_raises_the_queued_job_or_does_nothing() -> No
     assert [a.job["job_type"] for a in evaluate(epoch(6), queued) if isinstance(a, Enqueue)] == [
         "analytics.detect_communities"  # its epoch-5 job runs, so epoch 6 queues behind it
     ]
-    assert evaluate(epoch(5), queued) == []  # at or below the queued scope
+    assert evaluate(epoch(5), queued) == []  # at or below the key's highest sequence
 
 
 def test_a_coalesced_trigger_at_or_below_the_key_s_newest_job_enqueues_nothing() -> None:
@@ -192,6 +192,22 @@ def test_the_run_policy_asks_for_a_run_with_no_run_yet_or_enough_epochs_since_th
     assert jobs(evaluate(epoch(6), fake)) == [
         ("analytics.detect_communities", "epoch:6", "analytics.detect_communities|c", 6)
     ]
+
+
+def test_an_operator_s_run_asks_for_the_epoch_s_job_regardless_of_the_policy_through_the_coalescing() -> None:
+    cause, key = str(uuid.uuid4()), "analytics.detect_communities|c"
+    ran = Fake(kinds=("analytics",), log=[(RUN, {"run_id": RUN_ID, "based_on_epoch": 5})])  # not due at 5
+    [enqueued] = operator_run("c", 5, cause, ran)
+    assert isinstance(enqueued, Enqueue) and jobs([enqueued]) == [("analytics.detect_communities", "epoch:5", key, 5)]
+    assert (enqueued.job["input"], enqueued.job["correlation_id"], enqueued.job["causation_id"]) == (
+        {"epoch": 5},
+        cause,
+        cause,
+    )
+    raised = operator_run("c", 5, cause, Fake(keys={key: Key(4, "q", False)}))
+    assert [(a.job_id, a.job["sequence"]) for a in raised if isinstance(a, Raise)] == [("q", 5)]
+    assert operator_run("c", 5, cause, Fake(keys={key: Key(5, None, False)})) == []
+    assert operator_run("c", 5, cause, Fake(kinds=())) == []  # unbound
 
 
 def run_done(based_on: int) -> dict[str, Any]:
