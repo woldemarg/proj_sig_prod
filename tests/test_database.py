@@ -209,9 +209,10 @@ def test_the_api_views_have_the_columns_of_the_catalogue(db: psycopg.Connection)
         "SELECT table_schema || '.' || table_name, array_agg(column_name::text ORDER BY ordinal_position)"
         " FROM information_schema.columns WHERE table_schema ~ '_api$' GROUP BY 1"
     ).fetchall()
-    assert views
     for view, names in views:
         assert names == columns[view], view
+    unbuilt = {contract for contract in columns if "(" not in contract} - {view for view, _ in views}
+    assert unbuilt == {"description_api.passports_v1", "description_api.summaries_v1"}  # Stage 7
 
 
 def test_the_api_functions_take_the_arguments_and_return_the_columns_of_the_catalogue(db: psycopg.Connection) -> None:

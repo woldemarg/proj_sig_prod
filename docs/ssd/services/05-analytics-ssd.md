@@ -379,11 +379,11 @@ Sequence: the analytics branch of
 |---|---|
 | Runtime | CPU container with a memory limit sized from measurement; no GPU |
 | Replicas | one is enough; more only to serve several corpora at once |
-| Configuration | `IG_ANALYTICS_MEMORY_LIMIT`, `IG_ANALYTICS_THREADS`, `IG_ANALYTICS_EXPORT_TIMEOUT` (the export's statement timeout), `IG_ANALYTICS_KEEP_RUNS` (earlier runs whose rows are kept beside the current one; default 3). No run time limit before Stage 5 measures run time (PL-54) |
+| Configuration | `IG_DATABASE_URL` (role `analytics`), `IG_ANALYTICS_HTTP_HOST`, `IG_ANALYTICS_HTTP_PORT` (`/health`, `/ready`, `/metrics`; loopback and 8085 by default; PL-67), `IG_ANALYTICS_MEMORY_LIMIT` (the container's limit), `IG_ANALYTICS_THREADS`, `IG_ANALYTICS_EXPORT_TIMEOUT` (the export's statement timeout), `IG_ANALYTICS_KEEP_RUNS` (earlier runs whose rows are kept beside the current one; default 3). No run time limit before Stage 5 measures run time (PL-54) |
 | Run policy | owned by the coordinator: `analytics.min_epochs_between_runs`, `analytics.changed_fraction` ([09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)) |
 | Secrets | database credential (role `analytics`) |
 | External dependencies | PostgreSQL |
-| Health | `/ready` when the database is reachable |
+| Health | `/ready` when the database is reachable and at the release's last migration or beyond; a database out of reach when the process starts, as it registers the service's profile set (09 §3.1), ends the process, which its restart policy starts again (PL-67) |
 
 ---
 

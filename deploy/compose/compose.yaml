@@ -42,7 +42,7 @@ services:
     image: pgvector/pgvector:0.8.7-pg17-bookworm
     command: ["psql", "-v", "ON_ERROR_STOP=1", "-v", "coordinator=${IG_COORDINATOR_DB_PASSWORD:-coordinator}",
               "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-v", "graph=${IG_GRAPH_DB_PASSWORD:-graph}",
-              "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}",
+              "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}", "-v", "analytics=${IG_ANALYTICS_DB_PASSWORD:-analytics}",
               "-v", "navigation=${IG_NAVIGATION_DB_PASSWORD:-navigation}", "-f", "/credentials.sql"]
     environment:
       PGHOST: postgres
@@ -114,6 +114,22 @@ services:
     healthcheck:
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8083/ready')"]
+    depends_on:
+      credentials: { condition: service_completed_successfully }
+
+  analytics:  # communities, their lineage and health reports; its HTTP is internal (11 §6)
+    <<: *hardened
+    build: { context: ../.., args: { PACKAGE: ig-analytics } }
+    command: ["python", "-m", "ig_analytics"]
+    environment:
+      IG_DATABASE_URL: postgresql://analytics:${IG_ANALYTICS_DB_PASSWORD:-analytics}@postgres:5432/insightgraph
+      IG_ANALYTICS_HTTP_HOST: 0.0.0.0
+    mem_limit: ${IG_ANALYTICS_MEMORY_LIMIT:-2g}  # its own (05 §9): a run that exhausts it fails alone
+    memswap_limit: ${IG_ANALYTICS_MEMORY_LIMIT:-2g}  # and no swap beyond it
+    restart: unless-stopped
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8085/ready')"]
     depends_on:
       credentials: { condition: service_completed_successfully }
 

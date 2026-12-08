@@ -30,7 +30,7 @@ ROLES = ("admin", "operator", "curator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
 GATEWAY = [os.environ.get(f"IG_GATEWAY_TOKEN_{s.upper()}", s) for s in ("ingestion", "navigation")]  # as Compose
 UPSTREAMS = {"coordinator": "coordinator:8080", "ingestion": "ingestion:8081", "navigation": "navigation:8084"}
-PROCESSES = ("coordinator", "ingestion", "graph", "entity", "navigation", "llm-gateway")
+PROCESSES = ("coordinator", "ingestion", "graph", "entity", "analytics", "navigation", "llm-gateway")
 CORPUS = f"/v1/corpora/edge-{uuid.uuid4().hex[:8]}"  # a corpus no run has made, even one that failed
 METHODS = {"get", "put", "post", "patch", "delete"}
 
