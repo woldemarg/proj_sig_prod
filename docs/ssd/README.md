@@ -74,7 +74,8 @@ docs/ssd/
 │   ├── llm-gateway.openapi.yaml
 │   ├── coordinator.openapi.yaml
 │   ├── ingestion.openapi.yaml
-│   └── navigation.openapi.yaml
+│   ├── navigation.openapi.yaml
+│   └── description.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```

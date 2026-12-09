@@ -1,0 +1,148 @@
+"""A node's summary claimed, stored and failed (06 §7.1, §7.5; decision 25): what a claim takes follows the state
+`summaries_v1` gives, two callers of one node get one claim, an expired claim is taken over and the writer that lost
+it writes nothing, and a result for a node closed meanwhile is discarded. Rows are planted; the generation arrives
+with WP8.4."""
+
+import datetime as dt
+import time
+from typing import Any
+
+import pytest
+from ig_description import concepts
+from ig_description.summaries import Summary, claim, fail, store
+from pgtest import connect, held, needs_database
+from pipelinetest import bind
+
+pytestmark = needs_database
+LEASE, HOUR, NOW = dt.timedelta(minutes=5), dt.timedelta(hours=1), dt.timedelta(0)
+OTHER = "summary:other@000000000000"
+VIEW = "SELECT state, text FROM description_api.summaries_v1 WHERE (corpus_id, node_ref) = ('c', 'concept:1')"
+ROW = "SELECT state, text, error, summary_profile, generating_until FROM description.summaries"
+ERROR = {"code": "upstream_error", "message": "the provider failed", "retryable": True}
+
+
+def plant(url: str, state: str, profile: str, until: str | None = None) -> None:
+    """Concept 1's summary in `state` under `profile`, with earlier text; `until` its claim's end, past or future."""
+    end = {None: None, "past": "-1 second", "future": "1 hour"}[until]
+    with connect(url, "description") as conn:
+        conn.execute(
+            "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile,"
+            " generating_until) VALUES ('c', 'concept:1', %s, 'Old', 'old text', '[]', %s,"
+            " clock_timestamp() + %s::interval)",
+            (state, profile, end),
+        )
+
+
+def made(profile: str, title: str = "New") -> Summary:
+    usage = {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12}
+    return Summary(title, f"{title} text.", ["concept:2"], [1, 2], {"epoch": 1}, profile, "on_demand", usage)
+
+
+def claimed(url: str, profile: str, **given: Any) -> dt.datetime | None:
+    with connect(url, "description") as conn:
+        return claim(conn, "c", "concept:1", profile, **({"lease": LEASE, "cooldown": HOUR} | given))
+
+
+@pytest.mark.parametrize(
+    ("state", "under", "until", "given", "before", "taken"),
+    [
+        (None, "", None, {}, None, True),  # absent
+        ("fresh", "bound", None, {}, "fresh", False),
+        ("fresh", "bound", None, {"refresh": True}, "fresh", True),
+        ("fresh", "other", None, {}, "stale", True),  # read as stale: written under another profile (06 §7.1)
+        ("stale", "bound", None, {}, "stale", True),
+        ("generating", "bound", "future", {}, "generating", False),  # another caller holds it
+        ("generating", "bound", "past", {}, "generating", True),  # an expired claim is taken over
+        ("failed", "bound", None, {}, "failed", False),  # within its cool-down
+        ("failed", "bound", None, {"cooldown": NOW}, "failed", True),
+        ("closed", "bound", None, {"refresh": True}, "closed", False),  # a node not active (06 §10 criterion 3)
+    ],
+)
+def test_what_a_claim_takes_follows_the_state_summaries_v1_gives(
+    url: str, state: str | None, under: str, until: str | None, given: dict[str, Any], before: str | None, taken: bool
+) -> None:
+    profile = bind(url, summary={"stale_shift": 0.2})["summary"]
+    if state:
+        plant(url, state, profile if under == "bound" else OTHER, until)
+    with connect(url, "description") as conn:
+        assert conn.execute(VIEW).fetchone() == (None if before is None else (before, "old text"))
+        token = claim(conn, "c", "concept:1", profile, **({"lease": LEASE, "cooldown": HOUR} | given))
+        assert (token is not None) == taken
+        after = conn.execute(VIEW).fetchone()
+        assert after == (("generating", None if state is None else "old text") if taken else (before, "old text"))
+        stranger = dt.datetime(2000, 1, 1, tzinfo=dt.UTC)  # no claim holds it: nothing else changes the row
+        assert not store(conn, "c", "concept:1", stranger, made(profile))
+        assert not fail(conn, "c", "concept:1", stranger, ERROR)
+        assert conn.execute(VIEW).fetchone() == after
+
+
+def test_two_callers_of_one_node_get_one_claim(url: str) -> None:
+    profile = bind(url, summary={"stale_shift": 0.2})["summary"]
+    lock = "LOCK TABLE description.summaries IN SHARE ROW EXCLUSIVE MODE"  # both wait, then claim together
+    for planted in (None, "stale"):
+        if planted:
+            plant(url, planted, profile)
+        tokens = held(url, [lock], lambda: claimed(url, profile), lambda: claimed(url, profile))
+        assert sum(token is not None for token in tokens) == 1
+        with connect(url) as admin:
+            admin.execute("DELETE FROM description.summaries")
+
+
+def test_an_expired_claim_is_taken_over_and_the_writer_that_lost_it_writes_nothing(url: str) -> None:
+    profile = bind(url, summary={"stale_shift": 0.2})["summary"]
+    first = claimed(url, profile, lease=dt.timedelta(milliseconds=1))
+    time.sleep(0.05)
+    second = claimed(url, profile)
+    assert first is not None and second is not None and second > first
+    with connect(url, "description") as conn:
+        assert not store(conn, "c", "concept:1", first, made(profile, "Late"))  # while the new claim is open
+        assert not fail(conn, "c", "concept:1", first, ERROR)
+        assert conn.execute(VIEW).fetchone() == ("generating", None)
+        assert store(conn, "c", "concept:1", second, made(profile))
+        assert not store(conn, "c", "concept:1", first, made(profile, "Late"))  # nor once it is stored
+        assert conn.execute(VIEW).fetchone() == ("fresh", "New text.")
+
+
+def test_a_stored_summary_is_fresh_and_a_failed_one_keeps_its_earlier_text(url: str) -> None:
+    profile = bind(url, summary={"stale_shift": 0.2})["summary"]
+    plant(url, "fresh", OTHER)  # read as stale
+    token = claimed(url, profile)
+    with connect(url, "description") as conn:
+        assert conn.execute(VIEW).fetchone() == ("generating", "old text")  # readable while it is regenerated
+        assert conn.execute(ROW).fetchone()[3] == OTHER  # the profile its text was written under, until the store
+        assert token is not None and fail(conn, "c", "concept:1", token, ERROR)
+        assert conn.execute(ROW).fetchone() == ("failed", "old text", ERROR, OTHER, None)
+    assert claimed(url, profile) is None  # within its cool-down
+    token = claimed(url, profile, cooldown=NOW)
+    with connect(url, "description") as conn:
+        assert token is not None and store(conn, "c", "concept:1", token, made(profile))
+        stored = conn.execute(
+            "SELECT state, title, text, links, members_sketch, basis, summary_profile, origin, usage, error,"
+            " generating_until, generated_at IS NOT NULL FROM description.summaries WHERE node_ref = 'concept:1'"
+        ).fetchone()
+    summary = made(profile)
+    assert stored == (
+        "fresh",
+        "New",
+        "New text.",
+        ["concept:2"],
+        [1, 2],
+        {"epoch": 1},
+        profile,
+        "on_demand",
+        summary.usage,
+        None,
+        None,
+        True,
+    )
+
+
+def test_a_result_for_a_node_closed_meanwhile_is_discarded(url: str) -> None:
+    profile = bind(url, summary={"stale_shift": 0.2})["summary"]
+    token = claimed(url, profile)
+    assert token is not None
+    with connect(url, "description") as conn:
+        conn.execute(concepts.CLOSE, {"corpus": "c", "node": "concept:1"})  # the concept refresh ends the node
+        assert not store(conn, "c", "concept:1", token, made(profile))
+        assert not fail(conn, "c", "concept:1", token, ERROR)
+        assert conn.execute(VIEW).fetchone() == ("closed", None)

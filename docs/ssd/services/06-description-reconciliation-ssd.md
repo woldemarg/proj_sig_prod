@@ -6,7 +6,7 @@
 | **Service id** | `description` |
 | **Deployables** | `description-worker`, `description-api` |
 | **Schema** | `description`; read contracts in `description_api` |
-| **Contract** | `description.openapi.yaml`, committed in Stage 8 before the API is built (PL-63) |
+| **Contract** | [`description.openapi.yaml`](../contracts/description.openapi.yaml), committed in Stage 8 before the API is built (PL-63) |
 | **Decision record** | [ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
@@ -548,6 +548,17 @@ node so that this can be added without a new data flow; it is not used in the fi
    stream then closes with the `summary` event, or with `error` (section 6.1).
 
 [Proposed, PL-63] A generation is a task of the description process: a reader that leaves does not stop it.
+
+[Proposed, PL-88] The claim takes the corpus's bound `summary` profile from its caller. A new row names that profile;
+an existing row keeps the profile its text was written under until the store, so that a reader of a `generating` or
+`failed` row is told which profile its earlier text is of. The claim's condition is the rule of `summaries_v1` applied
+to the locked row (a `fresh` row of another profile is `stale`), so the test and the claim are one statement and a
+second caller of the node waits for the first and then finds it claimed. `generating_until` is the database's clock
+plus the lease, which is always later than an expired claim's value. The store writes the title, the text, the links,
+the passport's sketch and basis, the profile, the origin and the usage, stamps `generated_at`, and clears the claim and
+the error; the fail writes the error and clears the claim. The settings of a request (the lease, the cool-down, the
+deadline, navigation's service token) are read from the API's first operation on (WP8.5), which is also the first
+caller of the claim.
 
 ### 7.6 Idempotency and recovery
 
