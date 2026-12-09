@@ -1,0 +1,332 @@
+openapi: 3.1.0
+info:
+  title: InsightGraph Description API
+  version: 1.0.0-proposed
+  summary: A node's summary, read from its row or generated on demand.
+  description: >
+    Proposed contract. Specified in services/06-description-reconciliation-ssd.md, section 6.1. Internal: navigation
+    is its only caller (10 §9, PL-63). Every /v1 operation needs `Authorization: Bearer` with the service token that
+    both processes are given, and `X-Caller: navigation`: a call without the token or with another one is
+    `unauthenticated`, and one without that header is `invalid_request`. Navigation forwards
+    the reader's identity headers (`X-User-Id`, `X-User-Roles`) for audit. A request may carry `X-Correlation-Id`; the
+    response returns it, or the one the API created. Operations marked `x-implemented-in` arrive with that stage.
+servers:
+  - url: http://description:8086
+    description: Internal service address (not exposed outside the deployment)
+tags:
+  - name: summaries
+  - name: operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      description: The process is alive.
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+  /ready:
+    get:
+      tags: [operations]
+      operationId: ready
+      description: The database is reachable and migrated to the schema this release reads (06 §9).
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      description: Metrics in the Prometheus text format.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /diagnostics:
+    get:
+      tags: [operations]
+      operationId: diagnostics
+      description: >
+        (`operator`) The version of each of the process's own packages and its effective configuration, every
+        credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The diagnostics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Diagnostics'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes/{node_ref}/summary:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/NodeRef'
+    post:
+      tags: [summaries]
+      operationId: getSummary
+      x-implemented-in: Stage 8
+      description: >
+        The node's summary by the state `summaries_v1` gives it (06 §6.1). A node is claimed for a generation when it
+        is `absent`, `stale` (a `fresh` summary of another `summary` profile than the bound one included), `failed`
+        once its cool-down has passed, `fresh` with `refresh`, or `generating` under an expired claim (06 §7.5). A
+        generation outlives its reader. A `stale` row without text (a node closed before its first summary and active
+        again) answers as `absent` does (PL-88). A stream that waits for another caller's claim ends with the
+        closing `summary` and `done` when the row turns `fresh`, with `error` carrying the stored error when it fails,
+        `not_found` when it is closed, and `upstream_timeout` when the claim's time ends first. A repeated request finds
+        the node claimed or answered, so the claim is this operation's idempotency and it takes no `Idempotency-Key`
+        (10 §9, PL-88). `Accept: text/event-stream` streams the events below; `application/json`
+        answers at once. Events, each a server-sent event whose name is its type: `meta` (`SummaryMeta`), `summary`
+        (`Summary`: the text a stream opens with, and the stored text every generation closes with, which replaces
+        what the deltas showed), `delta` (`SummaryDelta`: body text only; the closing `Title:` and `Links:` lines
+        never reach a delta), `done` (`{}`), `error` (`ErrorResponse`, which ends the stream; the summary the stream
+        opened with, if it sent one, stands). Errors: `invalid_request` (a malformed body or node reference),
+        `unauthenticated`, `not_found` (an unknown node, or one whose status is not `active`; `details` names its
+        successors where redirects or lineage give them), `conflict` (the node is to be generated, but the corpus
+        binds no `summary` profile; a summary the row holds is still answered by its state), `rate_limited`,
+        `content_rejected` (the model declined, or its answer failed validation twice), `dependency_unavailable` (the
+        gateway is down; `details` carries the passport), and a `failed` summary within its cool-down and without
+        earlier text answers its stored error, with the passport in `details`.
+      security:
+        - serviceToken: []
+      parameters:
+        - $ref: '#/components/parameters/Caller'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SummaryRequest'
+      responses:
+        '200':
+          description: >
+            The summary the row holds and its state, or the stream of events; for `stale`, or `fresh` with
+            `refresh`, the generation continues in the background.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryAnswer'
+            text/event-stream:
+              schema:
+                type: string
+        '202':
+          description: Being generated and no earlier text to show; the passport and `state = generating`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SummaryAnswer'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: The service token of navigation, which description is given as `IG_DESCRIPTION_NAVIGATION_TOKEN`.
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Set by the reverse proxy from an operator's role token; only the diagnostics read it (11 §6).
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: Comma-separated role names (11 §6), set like `X-User-Id`.
+  parameters:
+    CorpusId:
+      name: corpus_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9-]{0,39}$'
+    NodeRef:
+      name: node_ref
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/NodeRef'
+    Caller:
+      name: X-Caller
+      in: header
+      required: true
+      description: The calling service; navigation is the only one.
+      schema:
+        type: string
+        enum: [navigation]
+  responses:
+    Error:
+      description: An error (10 §7).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Diagnostics:
+      type: object
+      required: [build, settings]
+      properties:
+        build:
+          type: object
+          additionalProperties: { type: string }
+          description: The version of each of the process's own packages.
+        settings:
+          type: object
+          description: The effective configuration by setting, its credentials left out.
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Error:
+      type: object
+      required: [code, message, retryable, correlation_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        details: { type: object }
+        correlation_id: { type: string, format: uuid }
+        trace_id: { type: string }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    NodeRef:
+      type: string
+      description: A concept or a community (10 §2.1); the nodes that have passports and summaries.
+      pattern: '^(concept|community):[1-9][0-9]*$'
+    SummaryRequest:
+      type: object
+      properties:
+        refresh: { type: boolean, default: false }
+    Basis:
+      type: object
+      description: The epoch of a concept's passport; for a community also the run (06 §5).
+      required: [epoch]
+      properties:
+        epoch: { type: integer, minimum: 1 }
+        run_id: { type: string, format: uuid }
+    SummaryState:
+      type: string
+      description: >
+        As `summaries_v1` gives it (06 §7.1); an answer is never `absent`, which is claimed and answered as
+        `generating`, nor `closed`, which is `not_found`.
+      enum: [fresh, stale, generating, failed]
+    Summary:
+      type: object
+      description: >
+        A summary's stored text and its state; the data of a `summary` event. `links` are the node references the
+        summary links to, possibly none (PL-63).
+      required: [title, text, links, state, basis, generated_at]
+      properties:
+        title: { type: string }
+        text: { type: string }
+        links:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeRef'
+        state:
+          $ref: '#/components/schemas/SummaryState'
+        basis:
+          $ref: '#/components/schemas/Basis'
+        generated_at: { type: string, format: date-time }
+    Passport:
+      type: object
+      description: The node's row of `description_api.passports_v1` but its key (06 §5, 10 §8).
+      required: [top_terms, top_entities, medoid_chunks, basis, passport_profile, updated_at]
+      properties:
+        top_terms:
+          type: array
+          items:
+            type: object
+            required: [term, weight]
+            properties:
+              term: { type: string }
+              weight: { type: number }
+        top_entities:
+          type: array
+          items:
+            type: object
+            required: [entity_id, form, chunks, score]
+            properties:
+              entity_id: { type: integer }
+              form: { type: string }
+              chunks: { type: integer }
+              score: { type: number }
+        medoid_chunks:
+          type: array
+          items:
+            type: object
+            required: [chunk_id, cosine]
+            properties:
+              chunk_id: { type: integer }
+              cosine: { type: number }
+        basis:
+          $ref: '#/components/schemas/Basis'
+        passport_profile: { type: string }
+        updated_at: { type: string, format: date-time }
+    SummaryAnswer:
+      type: object
+      description: >
+        The JSON answer: the node's state, the summary text the row holds (null without one), and its passport (null
+        without one).
+      required: [corpus_id, node_ref, state, summary, passport]
+      properties:
+        corpus_id: { type: string }
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        state:
+          $ref: '#/components/schemas/SummaryState'
+        summary:
+          oneOf:
+            - $ref: '#/components/schemas/Summary'
+            - type: 'null'
+        passport:
+          oneOf:
+            - $ref: '#/components/schemas/Passport'
+            - type: 'null'
+    SummaryMeta:
+      type: object
+      description: >
+        The data of a `meta` event, which opens a stream whose node has no text to show, and a stream that waits for
+        another caller's claim, before the earlier text if the row has one (06 §6.1).
+      required: [state, passport]
+      properties:
+        state:
+          $ref: '#/components/schemas/SummaryState'
+        passport:
+          oneOf:
+            - $ref: '#/components/schemas/Passport'
+            - type: 'null'
+    SummaryDelta:
+      type: object
+      description: The data of a `delta` event, body text as it comes.
+      required: [text]
+      properties:
+        text: { type: string }

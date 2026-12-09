@@ -6,7 +6,7 @@
 | **Service id** | `description` |
 | **Deployables** | `description-worker`, `description-api` |
 | **Schema** | `description`; read contracts in `description_api` |
-| **Contract** | `description.openapi.yaml`, committed in Stage 8 before the API is built (PL-63) |
+| **Contract** | [`description.openapi.yaml`](../contracts/description.openapi.yaml), committed in Stage 8 before the API is built (PL-63) |
 | **Decision record** | [ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in [00](../00-system-architecture-overview.md).
@@ -321,6 +321,13 @@ or lineage give them), `dependency_unavailable` (gateway down: the passport is s
 [Proposed, PL-63] Also `invalid_request` (a malformed body or node reference) and `unauthenticated` (no or a wrong
 service token).
 
+[Proposed, PL-88] A node to be generated in a corpus that binds no `summary` profile is `conflict`: such a corpus
+keeps its text from the chat provider (section 4), and a summary its row already holds is still answered by its
+state. A `stale` row without text, which a node closed before its first summary and active again leaves, answers as
+`absent` does. A stream that waits for another caller's claim and finds the node `closed` ends with `error`
+`not_found`. A repeated request finds the node claimed or answered, so the claim is this operation's idempotency and
+it takes no `Idempotency-Key` (10 §9). A call without `X-Caller: navigation` is `invalid_request`.
+
 Authentication: service token of `navigation`; the user's identity and correlation id are forwarded for audit
 ([10 §9](../infrastructure/10-contracts-and-data-models.md#9-http-api-conventions)). [Proposed, PL-63] Navigation is the
 only caller. It sends `Authorization: Bearer` with a service token that both processes are given (section 9),
@@ -548,6 +555,22 @@ node so that this can be added without a new data flow; it is not used in the fi
    stream then closes with the `summary` event, or with `error` (section 6.1).
 
 [Proposed, PL-63] A generation is a task of the description process: a reader that leaves does not stop it.
+
+[Proposed, PL-88] The claim takes the corpus's bound `summary` profile from its caller, which reads the profile's
+configuration for the prompt anyway; a corpus that binds none is not claimed (section 6.1). A new row names that
+profile; an existing row keeps the profile its text was written under until the store, so that a reader of a
+`generating` or `failed` row is told which profile its earlier text is of. The claim's condition is the rule of
+`summaries_v1` applied to the locked row (a `fresh` row of another profile is `stale`), so the test and the claim are
+one statement and a second caller of the node waits for the first and then finds it claimed. `generating_until` is the
+database's clock once the row is locked, plus the lease, which is later than any expired claim's value. The store
+writes the title, the text, the links, the passport's sketch and basis, the profile, the origin and the usage, stamps
+`generated_at`, and clears the claim and the error; the fail writes the error and clears the claim. The passport jobs
+turn only a `fresh` summary `stale` (sections 7.2 and 7.3), so a node whose members shift while it is `generating`
+would keep a text of its earlier members as `fresh`. The store therefore compares the passport the context was built
+from with the node's current one, under that passport's lock, and stores `stale` when the current one has a newer
+basis and the members have shifted beyond the profile's `stale_shift` (DE-7), as the refresh would have done; WP8.4
+writes this with the store's caller. The lease and the cool-down are settings of the first work package that claims
+(WP8.5 or WP8.6), the deadline and navigation's service token of the API's operation (WP8.5).
 
 ### 7.6 Idempotency and recovery
 
