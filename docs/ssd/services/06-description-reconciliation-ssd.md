@@ -592,9 +592,11 @@ without a passport is left out. The passages are the texts of the first `context
 the `medoids.count` a passport keeps (3 under the default passport profile, so the default `context.chunks` of 6 gives
 3). When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of bytes until it
 does not, a token estimated as three bytes (the provider's count is in the stored usage); the repair's request, the
-first one's with the repair text added, is fitted the same way. The rest of the request (the instructions, the
-terms, the names and the labels) is not cut: the profiles' counts and the label's length keep it within the default
-bound. A node without a passport is `failed` (`not_found`), and no request is sent. The caller passes the call: whole
+first one's with the repair text added, is fitted the same way. Once the passages are spent, the terms, the names,
+the numbered list and the repair text are cut to an equal share of bytes the same way, each from its end, so that its
+lowest-ranked items go first: the profiles' counts and the label's length alone do not keep a request within the
+default bound (terms and names of 100 characters of a script of three bytes each pass it). The instructions are not
+cut. A node without a passport is `failed` (`not_found`), and no request is sent. The caller passes the call: whole
 for pre-warming, streamed for a request (WP8.5); the repair is whole either way. A failure stores the error object's
 `code`, `message` and `retryable` (10 §7), the last from the gateway's answer, or false for a refusal, an answer
 invalid twice and a node without a passport. A stored summary's `usage` sums its requests' usage and counts the

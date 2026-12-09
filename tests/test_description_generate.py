@@ -49,6 +49,7 @@ REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "mess
         f"{BODY}  title: One subject\r\n  LINKS: 1, 2",
         f"{BODY.rstrip()}\nTitle: One subject\nLinks:",
         f"{BODY}### Title: One subject\nLinks: none\nThat is all.",
+        f"{BODY}LinKs: 1\nTitle: One subject\nLinks: 1",  # a look-alike `Links` line is body, as `valid` reads it
     ],
 )
 def test_the_closing_lines_never_reach_a_delta_however_the_answer_is_cut(answer: str) -> None:
@@ -66,8 +67,9 @@ def test_the_closing_lines_never_reach_a_delta_however_the_answer_is_cut(answer:
 
 def test_a_body_line_goes_out_as_it_comes_and_a_line_is_held_only_while_it_may_still_close() -> None:
     split = generate.Split()
-    pieces = ["They share", " one subject.", "\nTi", "me passes.", "\n**Li", "nks:", " 1"]
-    assert [split.feed(p) for p in pieces] == ["They share", " one subject.", "\n", "Time passes.", "\n", "", ""]
+    pieces = ["They share", " one subject.", "\nTi", "me passes.", "\nLinK", "s: 1", "\n**Li", "nks:", " 1"]
+    sent = ["They share", " one subject.", "\n", "Time passes.", "\nLinK", "s: 1", "\n", "", ""]
+    assert [split.feed(p) for p in pieces] == sent  # a look-alike letter can make no closing line, so it goes at once
 
 
 @pytest.mark.parametrize(
@@ -113,6 +115,22 @@ def test_the_passages_are_cut_to_an_equal_share_so_that_the_request_stays_within
     short = ["one passage", "another"]
     user = generate.composed(prompt, fields, short, 2000)[1]["content"]
     assert "[1] one passage\n\n[2] another" in user  # within the bound, nothing is cut
+
+
+def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_request_and_its_repair() -> None:
+    prompt = CONFIG["prompt"]
+    repair = prompt | {"user": prompt["user"] + "\n\n{repair}"}
+    fields = {  # the profile's caps: terms and names of 100 characters, 16 neighbour labels of 100 bytes
+        "terms": ", ".join(["語" * 100] * 8),
+        "entities": ", ".join(["語" * 100] * 5),
+        "neighbours": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 17)),
+    }
+    for template, more in ((prompt, {}), (repair, {"repair": "It has no `Title:` line with a title."})):
+        messages = generate.composed(template, fields | more, ["語" * 5000] * 3, 2000)
+        assert sum(generate.tokens(m["content"]) for m in messages) <= 2000
+        user = messages[1]["content"]
+        assert fields["terms"] not in user and f"Terms: {'語' * 100}, 語" in user  # the longest is cut from its end
+        assert all(user.count(text) == 1 for text in more.values())  # a field within the share stays whole
 
 
 class Chat:

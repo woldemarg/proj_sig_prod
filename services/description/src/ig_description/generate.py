@@ -4,17 +4,17 @@ The context is built from the node's current passport: its terms, its entities, 
 and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
 edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. The passages
 are cut to an equal share so that the request, and a repair's request, stays within the profile's
-`context.max_input_tokens`. The answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers
-from the list. Of a streamed answer the body goes to `delta` while it comes, and the closing lines are held back line
-by line (`Split`). The answer is parsed at its end and is valid with a title, a body within `output.body_chars` and
-only link numbers from the list; sentences are not counted. An invalid answer, a cut-off one included, takes one
-repair request that states what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a
-refusal, without a repair; the stored error carries whether a retry can succeed (10 §7). The links are stored as the
-node references their numbers stand for, with the passport's sketch and basis, the profile, the origin and the usage of
-both requests. Under the corpus's term-count lock, shared, the store compares that passport with the node's current
-one and stores `stale` when the current one has a newer basis and the members shifted beyond the profile's
-`stale_shift` (PL-88). A failed generation's usage is counted by the gateway's metrics only: the row's `usage` is its
-text's."""
+`context.max_input_tokens`, and once they are spent the terms, the names and the list are cut from their ends. The
+answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
+answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
+answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from
+the list; sentences are not counted. An invalid answer, a cut-off one included, takes one repair request that states
+what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a refusal, without a repair; the
+stored error carries whether a retry can succeed (10 §7). The links are stored as the node references their numbers
+stand for, with the passport's sketch and basis, the profile, the origin and the usage of both requests. Under the
+corpus's term-count lock, shared, the store compares that passport with the node's current one and stores `stale` when
+the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A failed
+generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
 
 import datetime as dt
 import math
@@ -110,16 +110,22 @@ def cut(text: str, size: int) -> str:
 def composed(
     prompt: dict[str, str], fields: dict[str, str], passages: Sequence[str], bound: int
 ) -> list[dict[str, str]]:
-    """The request's messages, the passages cut to an equal share of bytes until the estimate is within `bound`."""
+    """The request's messages, the passages cut to an equal share of bytes until the estimate is within `bound`, and
+    once they are spent the fields too, each a list in rank order, so that its last items go first."""
     share = max((len(p.encode()) for p in passages), default=0)
+    keep = max((len(f.encode()) for f in fields.values()), default=0)
 
     def user() -> str:
         cuts = (f"[{n}] {cut(p, share)}" for n, p in enumerate(passages, 1))
-        return prompt["user"].format(**fields, passages="\n\n".join(cuts))
+        kept = {name: cut(field, keep) for name, field in fields.items()}
+        return prompt["user"].format(**kept, passages="\n\n".join(cuts))
 
     text = user()
-    while (over := tokens(prompt["system"]) + tokens(text) - bound) > 0 and share > 0:
-        share = max(0, share - max(1, 3 * over // len(passages)))
+    while (over := tokens(prompt["system"]) + tokens(text) - bound) > 0 and (share or keep):
+        if share:
+            share = max(0, share - max(1, 3 * over // len(passages)))
+        else:
+            keep = max(0, keep - max(1, 3 * over // len(fields)))
         text = user()
     return [{"role": "system", "content": prompt["system"]}, {"role": "user", "content": text}]
 
@@ -153,11 +159,12 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
 
 
 def closing(line: str) -> bool | None:
-    """Whether a line is a closing one (`Title:`, `Links:`): None while what it holds so far could still become one."""
-    start = line.lstrip(" \t*#_").lower()
-    if start.startswith(CLOSING):
+    """Whether a line is a closing one (`Title:`, `Links:`) as `LINE` reads it: None while what it holds so far could
+    still become one."""
+    if LINE.match(line):
         return True
-    return None if any(c.startswith(start) for c in CLOSING) else False
+    start = line.lstrip(" \t*#_")
+    return None if start.isascii() and any(c.startswith(start.lower()) for c in CLOSING) else False
 
 
 class Split:
