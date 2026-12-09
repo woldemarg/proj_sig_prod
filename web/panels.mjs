@@ -73,7 +73,8 @@ export function showSummary(part, { summary, text, error, ended }, refresh) {
   const meta = (line) => el("p", line, { className: "meta" });
   if (text !== null) shown.push(meta("being written…"), el("p", text, { className: "text" }));
   else if (summary) {
-    shown.push(el("h4", summary.title), meta(MARKS[summary.state] ?? summary.state));
+    const mark = ended && summary.state === "generating" ? "an earlier text" : MARKS[summary.state] ?? summary.state;
+    shown.push(el("h4", summary.title), meta(mark));
     shown.push(el("p", summary.text, { className: "text" }));
   } else if (!ended) shown.push(meta("asking for it…"));
   if (error) shown.push(meta(`No new summary: ${error.message} (${error.code})`));

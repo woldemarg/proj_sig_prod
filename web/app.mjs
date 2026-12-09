@@ -99,10 +99,11 @@ function summarise(part, ref, state, refresh) {
 // Shows `request`'s answer in the panel, unless another request was made since.
 async function showing(request, show) {
   const ticket = ++shown;
-  unread();
   try {
     const answer = await request();
-    if (ticket === shown) show(answer);
+    if (ticket !== shown) return;
+    unread(); // the panel's stream ends only when another panel takes its place, not when the request for it fails
+    show(answer);
   } catch (error) {
     if (ticket === shown) failed(error);
   }

@@ -123,6 +123,11 @@ test("a summary's part shows the streamed text, else the summary and its mark, t
   const mark = "stale: the node has changed since it was written";
   assert.deepEqual(shown(), ["T", mark, "Old.", "No new summary: failed (upstream_error)", "Write it again"]);
   assert.equal(part.children.at(-1).onclick, refresh);
+  const earlier = { ...stale, state: "generating" }; // a waiting stream's, or a failed row's kept text
+  showSummary(part, { summary: earlier, text: null, error: null, ended: false }, refresh);
+  assert.equal(shown()[1], "an earlier text, being written again");
+  showSummary(part, { summary: earlier, text: null, error, ended: true }, refresh);
+  assert.equal(shown()[1], "an earlier text");
   showSummary(part, { summary: null, text: null, error: { code: "conflict", message: "none" }, ended: true }, null);
   assert.deepEqual(shown(), ["No new summary: none (conflict)"]);
   delete globalThis.document;
