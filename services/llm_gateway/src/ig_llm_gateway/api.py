@@ -18,7 +18,7 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Coroutine, Mapping
+from collections.abc import AsyncIterator, Coroutine, Iterator, Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -35,6 +35,7 @@ log = logging.getLogger("ig_llm_gateway")
 PROBE = "probe"  # the one input of a route's start-up probe
 UNKNOWN = "_unknown"  # the route label of a request for no route: never a route key, so a caller adds no label
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # `${NAME}` in a string value of the routes file
+NAMES = {"key_variable", "callers"}  # values that name a variable: never expanded, so a slip cannot print a key
 RouteKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
 Caller = Literal["ingestion", "navigation", "description"]
 Text = Annotated[str, StringConstraints(min_length=1)]
@@ -88,6 +89,7 @@ class ChatRoute(Strict):
     timeouts: Timeouts
     max_concurrency: int = Field(ge=1)
     fallback: list[Fallback] = []
+    max_tokens: int = Field(ge=1)  # the most a request may ask for (08 §4)
     effort: chat.Effort
     thinking: chat.Thinking
     callers: list[Caller]
@@ -127,7 +129,8 @@ class Config(Strict):
 
 def expanded(value: Any, environ: Mapping[str, str], unset: set[str]) -> Any:
     """`value` of a parsed routes file with `${NAME}` in each string replaced by the variable; a name that is unset or
-    blank is added to `unset`. Values only: a variable cannot change the file's structure."""
+    blank is added to `unset`. Values only: a variable cannot change the file's structure, and the values of `NAMES`
+    stay as written."""
     if isinstance(value, str):
 
         def variable(match: re.Match[str]) -> str:
@@ -139,7 +142,7 @@ def expanded(value: Any, environ: Mapping[str, str], unset: set[str]) -> Any:
     if isinstance(value, list):
         return [expanded(item, environ, unset) for item in value]
     if isinstance(value, dict):
-        return {key: expanded(item, environ, unset) for key, item in value.items()}
+        return {key: item if key in NAMES else expanded(item, environ, unset) for key, item in value.items()}
     return value
 
 
@@ -406,7 +409,7 @@ class Gateway:
         return caller
 
     def admitted[R: (EmbeddingsRoute, ChatRoute)](self, key: str, kind: type[R], caller: Caller) -> R:
-        """Route `key` of capability `kind` for `caller`, below its concurrency limit (08 §7)."""
+        """Route `key` of capability `kind` for `caller`."""
         route = self.config.routes.get(key)
         if route is None:
             raise ApiError("not_found", f"no route {key}")
@@ -414,10 +417,23 @@ class Gateway:
             raise ApiError("invalid_request", f"route {key} serves {route.capability}")
         if caller not in route.callers:
             raise ApiError("forbidden", f"route {key} is not for {caller}")
-        if self.in_flight[key] >= route.max_concurrency:
-            message = f"route {key} has {route.max_concurrency} requests in flight"
-            raise ApiError("rate_limited", message, headers={"Retry-After": "1"})
         return route
+
+    @contextlib.contextmanager
+    def flight(self, key: str, limit: int) -> Iterator[None]:
+        """A request in flight on route `key`, refused at the route's limit (08 §7); checked last, so a request the
+        gateway would refuse anyway is not told to retry."""
+        if self.in_flight[key] >= limit:
+            raise ApiError("rate_limited", f"route {key} has {limit} requests in flight", headers={"Retry-After": "1"})
+        self.in_flight[key] += 1
+        try:
+            yield
+        finally:
+            self.in_flight[key] -= 1
+
+    def failed(self, backend: str, error: ApiError) -> None:
+        """An upstream failure, counted by backend (08 §4), also when a fallback then answers."""
+        self.counts["ig_gateway_upstream_errors_total", (("backend", backend), ("outcome", error.code))] += 1
 
     async def embed(self, body: EmbeddingsRequest, caller: Caller, headers: dict[str, str]) -> EmbeddingsResponse:
         route = self.admitted(body.model, EmbeddingsRoute, caller)
@@ -425,11 +441,12 @@ class Gateway:
         if len(texts) > route.max_batch:
             raise ApiError("payload_too_large", f"route {body.model} takes at most {route.max_batch} inputs")
         prefix = route.query_prefix if body.input_type == "query" else route.passage_prefix
-        self.in_flight[body.model] += 1
-        try:
-            vectors, model, used = await self.upstream(route, [prefix + text for text in texts], headers)
-        finally:
-            self.in_flight[body.model] -= 1
+        with self.flight(body.model, route.max_concurrency):
+            try:
+                vectors, model, used = await self.upstream(route, [prefix + text for text in texts], headers)
+            except ApiError as error:
+                self.failed(route.backend, error)
+                raise
         return EmbeddingsResponse(
             object="list",
             data=[Embedding(index=i, embedding=_unit(v) if route.normalize else v) for i, v in enumerate(vectors)],
@@ -440,17 +457,18 @@ class Gateway:
             usage=used,
         )
 
-    async def complete(self, body: ChatRequest, caller: Caller) -> ChatResponse:
+    async def complete(self, body: ChatRequest, caller: Caller, correlation_id: str) -> ChatResponse:
         """The route's backends in order, the next one tried only after a failure that allows it (08 §7, rule 3)."""
         route = self.admitted(body.model, ChatRoute, caller)
         if body.stream:
             raise ApiError("invalid_request", "this gateway does not stream yet")
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
+        if body.max_tokens > route.max_tokens:
+            raise ApiError("invalid_request", f"route {body.model} takes max_tokens up to {route.max_tokens}")
         system, messages = chat.translated([(message.role, message.content) for message in body.messages])
         backends = [(route.backend, route.model)] + [(other.backend, other.model) for other in route.fallback]
-        self.in_flight[body.model] += 1
-        try:
+        with self.flight(body.model, route.max_concurrency):
             for attempt, (backend, model) in enumerate(backends, 1):
                 try:
                     answer = await chat.complete(
@@ -464,13 +482,16 @@ class Gateway:
                     )
                     break
                 except ApiError as error:
+                    self.failed(backend, error)
                     if attempt == len(backends) or not chat.falls_back(error):
                         raise
                     log.warning(
-                        "route %s: backend %s failed with %s; the next backend", body.model, backend, error.code
+                        "route %s: backend %s failed with %s; the next backend",
+                        body.model,
+                        backend,
+                        error.code,
+                        extra={"correlation_id": correlation_id},
                     )
-        finally:
-            self.in_flight[body.model] -= 1
         return ChatResponse(
             id=answer.id,
             object="chat.completion",
@@ -514,6 +535,7 @@ def create(
         trace = (traceparent or "").split("-")  # version, trace id, parent id, flags
         route = config.routes.get(key)
         started, outcome, used = time.monotonic(), "internal_error", 0
+        provider, model = (route.backend, route.model) if route else ("-", "-")  # the answer's, once there is one
         task = asyncio.ensure_future(work)
         gone = asyncio.ensure_future(request.receive())  # the body is read, so the next message is a disconnect
         try:
@@ -522,7 +544,7 @@ def create(
                 outcome = "cancelled"
                 return Response(status_code=499)  # nobody reads it
             answer = task.result()
-            outcome, used = "ok", answer.usage.total_tokens
+            outcome, used, provider, model = "ok", answer.usage.total_tokens, answer.provider, answer.model
             return answer
         except ApiError as error:
             outcome = error.code
@@ -541,8 +563,8 @@ def create(
                 kind,
                 label,
                 caller,
-                route.backend if route else "-",
-                route.model if route else "-",
+                provider,
+                model,
                 outcome,
                 seconds,
                 used,
@@ -563,7 +585,8 @@ def create(
         request: Request, body: ChatRequest, caller: Authenticated, traceparent: Traceparent = None
     ) -> ChatResponse | Response:
         """The completion, from the route's first backend that answers. The provider takes no trace context."""
-        return await served(request, "chat", body.model, caller, traceparent, gateway.complete(body, caller))
+        work = gateway.complete(body, caller, request.state.correlation_id)
+        return await served(request, "chat", body.model, caller, traceparent, work)
 
     @app.post(
         "/v1/embeddings",

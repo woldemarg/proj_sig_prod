@@ -331,7 +331,7 @@ components:
                   content: { type: string }
               finish_reason:
                 type: [string, 'null']
-                enum: [stop, length, content_filter]
+                enum: [stop, length, content_filter, null]
         usage:
           $ref: '#/components/schemas/ChatUsage'
     EmbeddingsRequest:

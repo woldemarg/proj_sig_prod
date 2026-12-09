@@ -114,6 +114,7 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 | `timeouts` | connect, read, write, pool |
 | `max_concurrency` | requests in flight; beyond it the gateway answers `429` |
 | `fallback` | chat only: further (`backend`, `model`) pairs |
+| `max_tokens` | chat only. [Proposed] The most a request may ask for; a request above it is `invalid_request`, so a caller cannot run up the provider's bill (section 4; PL-86) |
 | `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) |
 | `dimensions`, `normalize`, `query_prefix`, `passage_prefix`, `max_input_tokens`, `max_batch` | embeddings only |
 | `callers` | services allowed to use the route |
@@ -129,7 +130,8 @@ variable the file names is set, or the gateway does not start.
 [Proposed] Inside the parsed string values of the file, `${NAME}` is replaced by the environment variable `NAME`, so a
 deployment sets a backend's address or a route's model from its environment (section 9); a name that is unset
 refuses the start. The replacement acts on values after parsing, so a variable cannot change the file's structure
-(PL-62).
+(PL-62). The values that name a variable, `key_variable` and the callers' variables, are not replaced: a key written
+where its variable's name belongs would otherwise reach the start-up error that names an unset variable (PL-86).
 
 Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, or `anthropic`, the Anthropic
 Messages API. A backend type is one adapter (section 4). The `anthropic` adapter serves chat only, since the provider
@@ -203,7 +205,7 @@ What it maps back:
 | Provider's answer | Gateway's answer |
 |---|---|
 | `stop_reason` `end_turn` or `stop_sequence` | `finish_reason = stop` |
-| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap) | `finish_reason = length` |
+| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap); [Proposed] `model_context_window_exceeded` alike (PL-86) | `finish_reason = length` |
 | `stop_reason` `refusal` | before any byte: `422 content_rejected`; after the first: an `error` event with `content_rejected` |
 | no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected` |
 | usage | the Messages usage under the names above: `prompt_tokens` counts every input token, those read from or written to the provider's cache included; `completion_tokens` counts the output tokens, thinking included; `cached_prompt_tokens` the input read from the cache |
@@ -227,7 +229,9 @@ not by status alone, since an error inside a stream carries no useful status: a 
 `upstream_timeout`; a connection failure and any other 5xx, an overload included, are `upstream_error`; 401, 402, 403
 and 404 are `upstream_error`, not retryable, since they concern the gateway's configuration, not the caller's request;
 400 and 413 are `invalid_request`; 429 is `rate_limited`, not retryable when the provider's error says a spend limit
-is reached. A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62).
+is reached. A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62). The SDK does
+not check an answer's shape, so an answer that is no message, a body that is no JSON or JSON without a message's
+fields, is `upstream_error` too, and the route's fallback may answer (PL-86).
 
 Versioning: `/v1`; [10 §10](../infrastructure/10-contracts-and-data-models.md#10-versioning-and-compatibility).
 

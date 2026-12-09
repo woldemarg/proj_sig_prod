@@ -28,6 +28,7 @@
       "model": "stub",
       "timeouts": {"connect": 2, "read": 60, "write": 10, "pool": 5},
       "max_concurrency": 4,
+      "max_tokens": 4096,
       "effort": "low",
       "thinking": "disabled",
       "callers": ["description"]

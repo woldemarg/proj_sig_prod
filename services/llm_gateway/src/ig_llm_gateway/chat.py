@@ -4,9 +4,11 @@ the provider's Messages API through its official SDK, and the provider's answer 
 Each backend has a client of its own, with the SDK's retries off: one attempt per backend (08 §7, rule 2). The SDK is
 built on another HTTP library than the gateway's embeddings client, so the two share nothing. `temperature` is never
 sent, since the model refuses a value other than its default; the route's effort and thinking mode are. Only text
-reaches the caller: thinking blocks are dropped.
+reaches the caller: thinking blocks are dropped. The SDK logs every request's body at debug level, so its logger is
+held at info: no body is logged (08 §4).
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,13 +22,15 @@ Finish = Literal["stop", "length"]
 CONFIGURATION = {"authentication_error", "billing_error", "permission_error", "not_found_error"}  # 401, 402, 403, 404
 INVALID = {"invalid_request_error", "request_too_large"}  # 400, 413
 LENGTH = {"max_tokens", "model_context_window_exceeded"}  # thinking shares the cap, so text may not have come
+SPENT = {"enforced_spend_limit_reached", "contract_spend_limit_reached"}  # requests fail until access resumes
+logging.getLogger("anthropic").setLevel(logging.INFO)
 
 
 class Empty(ApiError):
     """A completion without text, which the route's next backend may give (08 §7, rule 3)."""
 
     def __init__(self, backend: str) -> None:
-        super().__init__("content_rejected", f"backend {backend} answered no text", retryable=False)
+        super().__init__("content_rejected", f"backend {backend} answered no text")
 
 
 @dataclass(frozen=True)
@@ -74,10 +78,11 @@ def failure(error: anthropic.APIError, backend: str) -> ApiError:
     if kind in CONFIGURATION or status in (401, 402, 403, 404):  # the gateway's configuration, not the request
         return ApiError("upstream_error", f"backend {backend} refused the gateway's key or model", retryable=False)
     if kind in INVALID or status in (400, 413):
-        return ApiError("invalid_request", f"backend {backend} rejected the request", {"status": status})
+        details = {"status": status} if status >= 400 else None  # an error inside a stream has the stream's 200
+        return ApiError("invalid_request", f"backend {backend} rejected the request", details)
     if kind == "rate_limit_error" or status == 429:
         after = error.response.headers.get("Retry-After", "")
-        spent = error.error_code == "enforced_spend_limit_reached"  # requests fail until access resumes
+        spent = error.error_code in SPENT
         message = f"backend {backend} " + ("reached its spend limit" if spent else "is rate limiting")
         retry = {"Retry-After": after if after.isdigit() else "1"}
         return ApiError("rate_limited", message, retryable=not spent, headers=retry)
@@ -89,7 +94,7 @@ def answered(message: Message, backend: str) -> Answer:
     did not cut is `Empty`."""
     text = "".join(block.text for block in message.content if block.type == "text")
     if message.stop_reason == "refusal":
-        raise ApiError("content_rejected", f"the model of backend {backend} declined the request", retryable=False)
+        raise ApiError("content_rejected", f"the model of backend {backend} declined the request")
     if message.stop_reason not in LENGTH and not text:
         raise Empty(backend)
     used = message.usage
@@ -112,7 +117,8 @@ async def complete(
     request: tuple[str, list[MessageParam], int],
     timeouts: dict[str, float],
 ) -> Answer:
-    """One attempt at `request` (the `system` text, the messages and `max_tokens`) on `backend`."""
+    """One attempt at `request` (the `system` text, the messages and `max_tokens`) on `backend`. The SDK does not check
+    an answer's shape: a body that is no JSON, or JSON without a message's fields, fails here as `upstream_error`."""
     system, messages, max_tokens = request
     mode: ThinkingConfigParam = {"type": "adaptive"} if thinking == "adaptive" else {"type": "disabled"}
     try:
@@ -125,9 +131,11 @@ async def complete(
             output_config={"effort": effort},
             timeout=anthropic.Timeout(**timeouts),
         )
+        return answered(message, backend)
     except anthropic.APIError as error:
         raise failure(error, backend) from None
-    return answered(message, backend)
+    except (ValueError, AttributeError, TypeError):  # invalid JSON, a text body, or a message without its fields
+        raise ApiError("upstream_error", f"backend {backend} answered in another shape") from None
 
 
 def falls_back(error: ApiError) -> bool:

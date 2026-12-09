@@ -9,8 +9,9 @@ dimension.
 It also answers the Anthropic Messages API's `POST /v1/messages`, the chat routes' provider in `dev` and `ci` (08 §9):
 a sentence that counts the words it read, a token being a word, cut by `max_tokens`. A model name switches it, for the
 gateway's tests (08 §10): `think` leads with a thinking block of `THINKING` tokens, `refuse` declines, `empty` answers
-no text, `slow` answers after two seconds, and `error:<status>:<type>[:<error code>]` answers that provider error.
-`app.state.asked` holds the bodies of its Messages requests.
+no text, `slow` answers after two seconds, `shapeless` answers JSON without a message's fields, `plain` answers text
+that is no JSON, and `error:<status>:<type>[:<error code>]` answers that provider error. `app.state.asked` holds the
+bodies of its latest Messages requests.
 """
 
 import asyncio
@@ -18,12 +19,13 @@ import hashlib
 import json
 import math
 import random
+from collections import deque
 from pathlib import Path
 from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from ig_common import logs, settings
 
 THINKING = 5  # the tokens of the `think` model's thinking block, which count toward `max_tokens`
@@ -36,9 +38,13 @@ def vector(text: str, dimensions: int) -> list[float]:
     return [value / norm for value in values]
 
 
-def message(body: dict[str, Any]) -> dict[str, Any] | JSONResponse:
+def message(body: dict[str, Any]) -> dict[str, Any] | Response:
     """The Messages API's answer to `body`, as the module docstring describes it."""
     model, cap = body["model"], body["max_tokens"]
+    if model == "shapeless":
+        return JSONResponse({"type": "message"})
+    if model == "plain":
+        return PlainTextResponse("An answer.")
     if model.startswith("error:"):
         _, status, kind, *code = model.split(":")
         error = {"type": kind, "message": "the stub's error"} | ({"details": {"error_code": code[0]}} if code else {})
@@ -73,7 +79,7 @@ def message(body: dict[str, Any]) -> dict[str, Any] | JSONResponse:
 
 def create(dimensions: int, replay: Path | None = None) -> FastAPI:
     app = FastAPI(title="Model stub")
-    app.state.asked = []
+    app.state.asked = deque(maxlen=100)  # a stub in a stack runs for long
     replayed, recorded = None, {}
     if replay:
         loaded = json.loads(replay.read_text(encoding="utf-8"))
@@ -100,7 +106,7 @@ def create(dimensions: int, replay: Path | None = None) -> FastAPI:
         }
 
     @app.post("/v1/messages", response_model=None)
-    async def messages(request: Request) -> dict[str, Any] | JSONResponse:
+    async def messages(request: Request) -> dict[str, Any] | Response:
         body = await request.json()
         app.state.asked.append(body)
         if body["model"] == "slow":

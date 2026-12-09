@@ -2,7 +2,10 @@
 the stub's Messages API over a loopback socket: the adapter is the provider's own SDK client, so it is tested on the
 wire it speaks."""
 
+import asyncio
+import concurrent.futures
 import json
+import logging
 import socket
 import threading
 import time
@@ -11,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import anthropic
+import httpx
 import httpx2
 import pydantic
 import pytest
@@ -64,6 +68,7 @@ def config(url: str, **route: Any) -> dict[str, Any]:
                 "model": "stub",
                 "timeouts": {"connect": 2, "read": 1, "write": 2, "pool": 2},
                 "max_concurrency": 2,
+                "max_tokens": 1000,
                 "effort": "low",
                 "thinking": "disabled",
                 "callers": ["description"],
@@ -172,6 +177,7 @@ def test_an_answer_the_cap_cut_is_length_also_when_no_text_came(chat: Any, model
         ("error:404:not_found_error", (502, "upstream_error", False)),
         ("error:429:rate_limit_error", (429, "rate_limited", True)),
         ("error:429:rate_limit_error:enforced_spend_limit_reached", (429, "rate_limited", False)),
+        ("error:429:rate_limit_error:contract_spend_limit_reached", (429, "rate_limited", False)),
         ("error:500:api_error", (502, "upstream_error", True)),
         ("error:529:overloaded_error", (502, "upstream_error", True)),
         ("error:504:timeout_error", (504, "upstream_timeout", True)),
@@ -180,6 +186,8 @@ def test_an_answer_the_cap_cut_is_length_also_when_no_text_came(chat: Any, model
         ("error:429:", (429, "rate_limited", True)),
         ("error:504:", (504, "upstream_timeout", True)),
         ("slow", (504, "upstream_timeout", True)),  # past the route's read timeout
+        ("shapeless", (502, "upstream_error", True)),  # the SDK checks no shape
+        ("plain", (502, "upstream_error", True)),
     ],
 )
 def test_a_provider_answer_maps_to_its_error_after_exactly_one_attempt(
@@ -204,17 +212,29 @@ def test_an_error_inside_a_stream_maps_by_its_type_alone(kind: str, expected: tu
     response = httpx2.Response(200, request=httpx2.Request("POST", "http://provider/v1/messages"))  # the stream's
     body = {"type": "error", "error": {"type": kind, "message": "the provider's error"}}
     mapped = adapter.failure(anthropic.APIStatusError("an error event", response=response, body=body), "first")
-    assert (mapped.code, mapped.retryable) == expected
+    assert (mapped.code, mapped.retryable, mapped.details) == (*expected, None)  # no status: the stream's is 200
 
 
-def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:  # the stub caches nothing
-    usage = {"input_tokens": 10, "output_tokens": 3, "cache_read_input_tokens": 5, "cache_creation_input_tokens": 2}
-    message = Message.model_validate(
-        {"id": "m", "type": "message", "role": "assistant", "model": "stub", "stop_reason": "end_turn", "usage": usage}
-        | {"content": [{"type": "text", "text": "An answer."}]}
-    )
+def provided(stop: str, text: str, **usage: int) -> Message:
+    """A provider's message, for what the stub never answers."""
+    used = {"input_tokens": 10, "output_tokens": 3} | usage
+    content = [{"type": "text", "text": text}] if text else []
+    message = {"id": "m", "type": "message", "role": "assistant", "model": "stub", "stop_reason": stop, "usage": used}
+    return Message.model_validate(message | {"content": content})
+
+
+def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:
+    message = provided("end_turn", "An answer.", cache_read_input_tokens=5, cache_creation_input_tokens=2)
     expected = {"prompt_tokens": 17, "completion_tokens": 3, "total_tokens": 20, "cached_prompt_tokens": 5}
     assert adapter.answered(message, "first").usage == expected
+
+
+@pytest.mark.parametrize(
+    ("stop", "text", "finish"),
+    [("stop_sequence", "An answer", "stop"), ("model_context_window_exceeded", "", "length")],
+)
+def test_a_stop_sequence_is_a_stop_and_a_full_context_window_a_length(stop: str, text: str, finish: str) -> None:
+    assert adapter.answered(provided(stop, text), "first").finish == finish
 
 
 def test_a_provider_429_reaches_the_caller_as_429_with_retry_after(chat: Any) -> None:  # acceptance criterion 2
@@ -232,12 +252,104 @@ def test_a_provider_that_cannot_be_reached_is_an_upstream_error() -> None:
     assert error(response) == (502, "upstream_error", True)
 
 
-@pytest.mark.parametrize("failing", ["error:500:api_error", "slow", "empty"])
+@pytest.mark.parametrize("failing", ["error:500:api_error", "slow", "empty", "shapeless"])
 def test_the_fallback_answers_after_a_failure_before_any_output_and_is_named(chat: Any, failing: str) -> None:
     response, asked = chat(model=failing, fallback=[{"backend": "second", "model": "stub"}])  # acceptance criterion 4
     assert response.status_code == 200
     assert [sent["model"] for sent in asked] == [failing, "stub"]  # one attempt per backend
     assert (response.json()["provider"], response.json()["model"]) == ("second", "stub")
+
+
+def test_a_fallback_s_answer_is_logged_as_its_own_and_the_failure_counted_by_backend(
+    provider: Any, caplog: pytest.LogCaptureFixture
+) -> None:  # 08 §4
+    url, _ = provider
+    caplog.set_level(logging.INFO)
+    routes = config(url, model="error:500:api_error", fallback=[{"backend": "second", "model": "stub"}])
+    with TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 4096)) as client:
+        assert client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK).status_code == 200
+        metrics = client.get("/metrics").text.splitlines()
+    [line] = [record for record in caplog.records if record.getMessage().startswith("chat ")]
+    [warning] = [record for record in caplog.records if record.levelno == logging.WARNING]
+    assert "provider=second model=stub outcome=ok" in line.getMessage()
+    assert warning.correlation_id == line.correlation_id
+    assert 'ig_gateway_upstream_errors_total{backend="first",outcome="upstream_error"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+def test_no_message_text_reaches_the_log(provider: Any, caplog: pytest.LogCaptureFixture) -> None:  # 08 §4
+    url, _ = provider
+    caplog.set_level(logging.DEBUG)  # where the SDK logs a request's body
+    messages = [{"role": "system", "content": "confidential-a"}, {"role": "user", "content": "confidential-b"}]
+    with TestClient(api.create(api.Config.model_validate(config(url)), ENVIRON, 4096)) as client:
+        assert client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK | {"messages": messages}).is_success
+    logged = " ".join(record.getMessage() for record in caplog.records)
+    assert "chat route=summary" in logged and "confidential" not in logged and "An answer" not in logged
+
+
+def test_a_chat_route_at_its_concurrency_limit_answers_429_without_reaching_a_provider(provider: Any) -> None:
+    url, app = provider
+    routes = config(url, model="slow", max_concurrency=1)
+    with (
+        TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 4096)) as client,
+        concurrent.futures.ThreadPoolExecutor(1) as pool,
+    ):
+        app.state.asked.clear()
+        first = pool.submit(client.post, "/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK)
+        deadline = time.monotonic() + 5
+        while not app.state.asked and time.monotonic() < deadline:  # the first request is with the provider
+            time.sleep(0.01)
+        second = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK)
+        malformed = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK | {"stream": True})
+        asked = len(app.state.asked)
+        assert error(first.result(timeout=30)) == (504, "upstream_timeout", True)
+        metrics = client.get("/metrics").text.splitlines()
+    assert (error(second), second.headers["Retry-After"], asked) == ((429, "rate_limited", True), "1", 1)
+    assert error(malformed) == (400, "invalid_request", False)  # the limit is checked last: no retry for it
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any) -> None:  # rule 5 of 08 §7
+    url, app = provider
+    gateway = api.create(api.Config.model_validate(config(url, model="slow")), ENVIRON, 4096)
+    body = json.dumps(ASK).encode()
+    headers = AS_DESCRIPTION | {"Content-Type": "application/json", "Content-Length": str(len(body))}
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/chat/completions",
+        "raw_path": b"/v1/chat/completions",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(name.lower().encode(), value.encode()) for name, value in headers.items()],
+        "client": ("caller", 1),
+        "server": ("gateway", 80),
+    }
+
+    async def scenario() -> list[str]:
+        incoming = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive() -> dict[str, Any]:
+            if incoming:
+                return incoming.pop()
+            while not app.state.asked:  # the caller leaves once the provider has the request
+                await asyncio.sleep(0.01)
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict[str, Any]) -> None:
+            pass
+
+        app.state.asked.clear()
+        await asyncio.wait_for(gateway(scope, receive, send), 0.9)  # before the route's read timeout
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://gateway") as client:
+            return (await client.get("/metrics")).text.splitlines()
+
+    metrics = asyncio.run(scenario())
+    assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
 @pytest.mark.parametrize(
@@ -261,6 +373,7 @@ def test_a_refusal_a_rejected_request_or_a_rate_limit_is_not_tried_again_elsewhe
         ({"messages": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]}, "ends with a user"),
         ({"messages": [{"role": "system", "content": "a"}]}, "ends with a user"),
         ({"max_tokens": None}, "needs max_tokens"),
+        ({"max_tokens": 1001}, "max_tokens up to 1000"),  # the route's cap (08 §4)
         ({"stream": True}, "does not stream"),
         ({"model": "emb"}, "serves embeddings"),
     ],
@@ -289,7 +402,7 @@ def test_a_chat_route_is_no_embeddings_route_and_an_unknown_one_is_not_found(cha
         (404, "not_found", False),  # acceptance criterion 1
         (403, "forbidden", False),
     )
-    assert app.state.asked == []
+    assert not app.state.asked
 
 
 def test_the_gateway_is_ready_with_a_chat_route_whose_key_the_provider_refuses(provider: Any) -> None:
@@ -298,7 +411,7 @@ def test_the_gateway_is_ready_with_a_chat_route_whose_key_the_provider_refuses(p
     with TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 4096)) as client:
         app.state.asked.clear()
         ready = client.get("/ready")
-        assert app.state.asked == []  # a chat route has no start-up probe
+        assert not app.state.asked  # a chat route has no start-up probe
         response = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK)
     assert (ready.status_code, error(response)) == (200, (502, "upstream_error", False))
 
@@ -347,6 +460,16 @@ def test_a_variable_of_the_routes_file_is_its_value_and_an_unset_one_refuses_the
     with pytest.raises(SystemExit, match="IG_TEST_CHAT_MODEL is not set") as refused:
         api.load(path, {"IG_TEST_CHAT_URL": "http://provider", "IG_TEST_CHAT_MODEL": " "})
     assert "provider" not in str(refused.value)
+
+
+def test_a_variable_s_name_is_never_expanded_so_a_slip_cannot_print_a_key(tmp_path: Path) -> None:
+    routes = config("http://provider")
+    routes["backends"]["first"]["key_variable"] = "${IG_KEY_FIRST}"  # the value where its name belongs
+    path = tmp_path / "routes.json"
+    path.write_text(json.dumps(routes), encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"\$\{IG_KEY_FIRST\} is not set") as refused:
+        api.create(api.load(path, ENVIRON), ENVIRON, 4096)
+    assert ENVIRON["IG_KEY_FIRST"] not in str(refused.value)
 
 
 @pytest.mark.parametrize("path", sorted((Path(__file__).parents[3] / "deploy" / "compose").glob("gateway*.json")))

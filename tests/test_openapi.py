@@ -66,6 +66,8 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind
+        if nullable and "enum" in constraints:  # JSON Schema checks an enum apart from the type, so it lists null too
+            constraints["enum"] = [value for value in constraints["enum"] if value is not None]
         if isinstance(kind, list):
             [kind] = [k for k in kind if k != "null"]
         reduced = {"type": kind, "nullable": nullable} | constraints
