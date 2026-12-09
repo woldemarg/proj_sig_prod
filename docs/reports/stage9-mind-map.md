@@ -21,15 +21,13 @@ LLM gateway down?
   150 articles: its second run's six merges and two splits retired 28 communities, and all 28 resolve to their
   successors. Both runs are reported and gate nothing.
 
-Still the owner's:
-- **Whether the map reads well** (07's N-2): the screenshots of both walks and the two stacks are handed over outside
-  the repository, since they show the corpus's text.
-- **The two-hop expansion time**, against the proposal's 10 ms ([below](#measurements)). It is reported here and
-  claimed with Stage 5 (PL-65).
-
-The owner's answers at this gate (2026-12-09): Stage 7's passports read well enough for now; the rule that leaves a
-markup command out of a passport's words stays; the 110 titles of `tools/live/titles.txt` are approved, and their
-upload is [below](#the-larger-list).
+The owner's answers at this gate (2026-12-09):
+- **The map reads well enough for now** (07's N-2), judged from the screenshots of both walks and the stacks, which
+  were handed over outside the repository, since they show the corpus's text.
+- **The two-hop expansion time is acceptable**, against the proposal's 10 ms ([below](#measurements)). It is reported
+  here and claimed with Stage 5 (PL-65).
+- Stage 7's passports read well enough for now; the rule that leaves a markup command out of a passport's words
+  stays; the 110 titles of `tools/live/titles.txt` are approved, and their upload is [below](#the-larger-list).
 
 ## Acceptance criteria
 
@@ -96,8 +94,8 @@ same search answered lexically and the map and status still answered; once the g
 hybrid again.
 
 On the live corpus level 2 is barely coarser than level 1 (57 against 65 communities), more so than on the recorded
-one (13 against 18). The live supergraph has its own components, and a community is connected. Whether the live map
-reads well is part of the owner's review; the profile's calibration is Stage 5's.
+one (13 against 18). The live supergraph has its own components, and a community is connected. The owner found the
+map readable enough for now; the profile's calibration is Stage 5's.
 
 ### The larger list
 
@@ -148,7 +146,8 @@ The proposal's Phase 3 gate for expansion is a 95th percentile under 10 ms. One 
 The prototype's two-hop expansion took 9 ms at the median through its graph database, against 0.3 ms in process
 ([ADR 0010](../ssd/adr/0010-graph-navigation-and-visualisation.md)); that one followed fewer relations than the API's
 walk does. ADR 0010 is to be reconsidered when relational expansion misses the latency the Stage 9 pilot measures as
-acceptable. What counts as acceptable is the owner's call, and the claim belongs to Stage 5 on the scale corpus.
+acceptable. The owner accepts the two-hop time for this version (2026-12-09), so ADR 0010 stands; the claim
+belongs to Stage 5 on the scale corpus.
 
 ## The stage review
 
