@@ -1,12 +1,12 @@
 """The LLM gateway's API (08): embeddings and chat behind route keys, for the callers each route names (GW-1, GW-3 to
-GW-12). Streaming arrives with WP8.2.
+GW-12), chat whole or streamed.
 
 `create(config, environ, max_body_bytes)` builds the app on a `Gateway`, the state that a routes file (08 §3.1) and the
 environment give: the callers' service tokens and the backends' keys, under the variables the file names. At start-up
 every embeddings route is probed once, and `/ready` holds only while every probe returned a vector of its route's
 `dimensions`; a chat route has no probe, so a chat provider never holds ingestion back. A request makes exactly one
 upstream attempt per backend, never retried: an embeddings route has one backend, a chat route its fallback list too.
-A caller that disconnects cancels the attempt. No text, vector or credential is logged.
+A caller that disconnects cancels the attempt, also inside a stream. No text, vector or credential is logged.
 """
 
 import asyncio
@@ -18,7 +18,8 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
-from collections.abc import AsyncIterator, Coroutine, Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterator, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -282,6 +283,22 @@ class Routes(BaseModel):
     routes: list[RouteInfo]
 
 
+@dataclass
+class Record:
+    """A request's log line and counters (08 §4), filled in as it runs and written once it ends."""
+
+    kind: str
+    route: str  # the route key, or UNKNOWN
+    caller: Caller
+    correlation_id: str
+    trace_id: str | None
+    provider: str  # the route's backend and model until a backend answers
+    model: str
+    outcome: str = "internal_error"
+    used: int = 0
+    started: float = field(default_factory=time.monotonic)
+
+
 def _failure(response: httpx.Response, backend: str) -> ApiError:
     """The error of 08 §6 for an OpenAI-compatible provider's answer that is not a success."""
     status = response.status_code
@@ -457,41 +474,72 @@ class Gateway:
             usage=used,
         )
 
-    async def complete(self, body: ChatRequest, caller: Caller, correlation_id: str) -> ChatResponse:
-        """The route's backends in order, the next one tried only after a failure that allows it (08 §7, rule 3)."""
+    def record(self, kind: str, key: str, caller: Caller, correlation_id: str, traceparent: str | None) -> Record:
+        trace = (traceparent or "").split("-")  # version, trace id, parent id, flags
+        route = self.config.routes.get(key)
+        return Record(
+            kind,
+            key if route else UNKNOWN,
+            caller,
+            correlation_id,
+            trace[1] if len(trace) == 4 else None,
+            route.backend if route else "-",
+            route.model if route else "-",
+        )
+
+    def recorded(self, record: Record) -> None:
+        seconds = time.monotonic() - record.started
+        labels = (("route", record.route), ("caller", record.caller), ("outcome", record.outcome))
+        self.counts["ig_gateway_requests_total", labels] += 1
+        self.counts["ig_gateway_tokens_total", labels[:2]] += record.used
+        self.counts["ig_gateway_request_seconds_total", labels] += seconds
+        log.info(
+            "%s route=%s caller=%s provider=%s model=%s outcome=%s seconds=%.3f tokens=%d",
+            record.kind,
+            record.route,
+            record.caller,
+            record.provider,
+            record.model,
+            record.outcome,
+            seconds,
+            record.used,
+            extra={"correlation_id": record.correlation_id, "trace_id": record.trace_id},
+        )
+
+    def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[tuple[str, chat.Call]]]:
+        """Chat route `body.model` for `caller`, and its backends in order with what each is sent."""
         route = self.admitted(body.model, ChatRoute, caller)
-        if body.stream:
-            raise ApiError("invalid_request", "this gateway does not stream yet")
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
         if body.max_tokens > route.max_tokens:
             raise ApiError("invalid_request", f"route {body.model} takes max_tokens up to {route.max_tokens}")
         system, messages = chat.translated([(message.role, message.content) for message in body.messages])
         backends = [(route.backend, route.model)] + [(other.backend, other.model) for other in route.fallback]
+        timeouts = route.timeouts.model_dump()
+        return route, [
+            (backend, chat.Call(model, route.effort, route.thinking, timeouts, system, messages, body.max_tokens))
+            for backend, model in backends
+        ]
+
+    def fall_back(self, key: str, backend: str, error: ApiError, last: bool, correlation_id: str) -> None:
+        """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,
+        rule 3)."""
+        self.failed(backend, error)
+        if last or not chat.falls_back(error):
+            raise error
+        message = "route %s: backend %s failed with %s; the next backend"
+        log.warning(message, key, backend, error.code, extra={"correlation_id": correlation_id})
+
+    async def complete(self, body: ChatRequest, caller: Caller, correlation_id: str) -> ChatResponse:
+        """The route's backends in order, the next one tried only after a failure that allows it (08 §7, rule 3)."""
+        route, attempts = self.prepared(body, caller)
         with self.flight(body.model, route.max_concurrency):
-            for attempt, (backend, model) in enumerate(backends, 1):
+            for attempt, (backend, call) in enumerate(attempts, 1):
                 try:
-                    answer = await chat.complete(
-                        self.chats[backend],
-                        backend,
-                        model,
-                        route.effort,
-                        route.thinking,
-                        (system, messages, body.max_tokens),
-                        route.timeouts.model_dump(),
-                    )
+                    answer = await chat.complete(self.chats[backend], backend, call)
                     break
                 except ApiError as error:
-                    self.failed(backend, error)
-                    if attempt == len(backends) or not chat.falls_back(error):
-                        raise
-                    log.warning(
-                        "route %s: backend %s failed with %s; the next backend",
-                        body.model,
-                        backend,
-                        error.code,
-                        extra={"correlation_id": correlation_id},
-                    )
+                    self.fall_back(body.model, backend, error, attempt == len(attempts), correlation_id)
         return ChatResponse(
             id=answer.id,
             object="chat.completion",
@@ -508,6 +556,65 @@ class Gateway:
             ],
             usage=ChatUsage(**answer.usage),
         )
+
+    async def stream(self, body: ChatRequest, record: Record) -> AsyncGenerator[str, None]:
+        """The completion as server-sent events (08 §6): chunks of the OpenAI shape, the first once the provider's first
+        text is there, so a failure before it is raised as a plain error and the route's next backend may answer; the
+        usage in the last chunk, then `[DONE]`. A failure after the first chunk is an `error` event, which ends the
+        stream. `record` is written when the generator ends, also when its caller left."""
+        current: AsyncGenerator[chat.Piece, None] | None = None  # the backend's stream being read
+        sent = False
+        try:
+            route, attempts = self.prepared(body, record.caller)
+            with self.flight(body.model, route.max_concurrency):
+                for attempt, (backend, call) in enumerate(attempts, 1):
+                    pieces = current = chat.streamed(self.chats[backend], backend, call)
+                    try:
+                        piece = await anext(pieces)
+                        break
+                    except ApiError as error:
+                        self.fall_back(body.model, backend, error, attempt == len(attempts), record.correlation_id)
+                first = (("route", body.model), ("caller", record.caller))
+                self.counts["ig_gateway_first_token_seconds_total", first] += time.monotonic() - record.started
+                self.counts["ig_gateway_first_tokens_total", first] += 1
+                record.provider, record.model, created = backend, piece.model, int(time.time())
+
+                def chunk(delta: ChunkDelta, finish: chat.Finish | None = None, usage: ChatUsage | None = None) -> str:
+                    choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
+                    shaped = ChatChunk(
+                        id=piece.id,
+                        object="chat.completion.chunk",
+                        created=created,
+                        model=piece.model,
+                        route=body.model,
+                        provider=backend,
+                        choices=[choice],
+                        usage=usage,
+                    )
+                    return http.event(shaped.model_dump_json(exclude_none=True))
+
+                role: Literal["assistant"] | None = "assistant"  # in the first chunk only
+                sent = True
+                while not isinstance(piece, chat.Answer):
+                    yield chunk(ChunkDelta(role=role, content=piece.text))
+                    role, piece = None, await anext(pieces)
+                yield chunk(ChunkDelta(role=role), piece.finish, ChatUsage(**piece.usage))
+                record.outcome, record.used = "ok", piece.usage["total_tokens"]
+                yield http.event("[DONE]")
+        except ApiError as error:
+            record.outcome = error.code
+            if not sent:
+                raise
+            self.failed(record.provider, error)  # only the provider's stream fails after the first chunk
+            yield http.event(json.dumps(http.error_body(error, record.correlation_id)), "error")
+        except (asyncio.CancelledError, GeneratorExit):
+            if record.outcome == "internal_error":  # nothing came of it yet: the caller left
+                record.outcome = "cancelled"
+            raise
+        finally:
+            self.recorded(record)
+            if current is not None:
+                await current.aclose()  # the provider's stream, if the caller left
 
 
 def create(
@@ -529,50 +636,53 @@ def create(
     }
 
     async def served[R: (EmbeddingsResponse, ChatResponse)](
-        request: Request, kind: str, key: str, caller: Caller, traceparent: str | None, work: Coroutine[Any, Any, R]
+        request: Request, record: Record, work: Coroutine[Any, Any, R]
     ) -> R | Response:
-        """`work` for `caller` on route `key`, cancelled if the caller leaves (rule 5 of 08 §7), counted and logged."""
-        trace = (traceparent or "").split("-")  # version, trace id, parent id, flags
-        route = config.routes.get(key)
-        started, outcome, used = time.monotonic(), "internal_error", 0
-        provider, model = (route.backend, route.model) if route else ("-", "-")  # the answer's, once there is one
+        """`work`, cancelled if the caller leaves (rule 5 of 08 §7), recorded."""
         task = asyncio.ensure_future(work)
         gone = asyncio.ensure_future(request.receive())  # the body is read, so the next message is a disconnect
         try:
             await asyncio.wait((task, gone), return_when=asyncio.FIRST_COMPLETED)
             if not task.done():  # the caller left
-                outcome = "cancelled"
+                record.outcome = "cancelled"
                 return Response(status_code=499)  # nobody reads it
             answer = task.result()
-            outcome, used, provider, model = "ok", answer.usage.total_tokens, answer.provider, answer.model
+            record.outcome, record.used = "ok", answer.usage.total_tokens
+            record.provider, record.model = answer.provider, answer.model
             return answer
         except ApiError as error:
-            outcome = error.code
+            record.outcome = error.code
             raise
         finally:
             task.cancel()  # a caller that left cancels its upstream request; no-op once answered
             gone.cancel()
-            seconds = time.monotonic() - started
-            label = key if route else UNKNOWN
-            labels = (("route", label), ("caller", caller), ("outcome", outcome))
-            gateway.counts["ig_gateway_requests_total", labels] += 1
-            gateway.counts["ig_gateway_tokens_total", labels[:2]] += used
-            gateway.counts["ig_gateway_request_seconds_total", labels] += seconds
-            log.info(
-                "%s route=%s caller=%s provider=%s model=%s outcome=%s seconds=%.3f tokens=%d",
-                kind,
-                label,
-                caller,
-                provider,
-                model,
-                outcome,
-                seconds,
-                used,
-                extra={
-                    "correlation_id": request.state.correlation_id,
-                    "trace_id": trace[1] if len(trace) == 4 else None,
-                },
-            )
+            gateway.recorded(record)
+
+    async def opened(request: Request, chunks: AsyncGenerator[str, None]) -> Response:
+        """The event stream of `chunks` once its first chunk is there: until then a failure is a plain error, and a
+        caller that leaves ends the stream's generator (rule 5 of 08 §7), as it does later on."""
+        first = asyncio.ensure_future(anext(chunks))
+        gone = asyncio.ensure_future(request.receive())
+        try:
+            await asyncio.wait((first, gone), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            gone.cancel()
+            if not first.done():  # the caller left, or the server stops this handler
+                first.cancel()
+                await asyncio.wait((first,))
+        if first.cancelled():
+            return Response(status_code=499)
+        head = first.result()  # a failure before the first chunk is raised here
+
+        async def rest() -> AsyncIterator[str]:
+            try:
+                yield head
+                async for event in chunks:
+                    yield event
+            finally:
+                await chunks.aclose()
+
+        return http.events(rest())
 
     @app.post(
         "/v1/chat/completions",
@@ -585,8 +695,10 @@ def create(
         request: Request, body: ChatRequest, caller: Authenticated, traceparent: Traceparent = None
     ) -> ChatResponse | Response:
         """The completion, from the route's first backend that answers. The provider takes no trace context."""
-        work = gateway.complete(body, caller, request.state.correlation_id)
-        return await served(request, "chat", body.model, caller, traceparent, work)
+        record = gateway.record("chat", body.model, caller, request.state.correlation_id, traceparent)
+        if body.stream:
+            return await opened(request, gateway.stream(body, record))
+        return await served(request, record, gateway.complete(body, caller, record.correlation_id))
 
     @app.post(
         "/v1/embeddings",
@@ -601,9 +713,8 @@ def create(
         headers = {"X-Correlation-Id": request.state.correlation_id} | (
             {"traceparent": traceparent} if traceparent else {}
         )
-        return await served(
-            request, "embeddings", body.model, caller, traceparent, gateway.embed(body, caller, headers)
-        )
+        record = gateway.record("embeddings", body.model, caller, request.state.correlation_id, traceparent)
+        return await served(request, record, gateway.embed(body, caller, headers))
 
     @app.get("/v1/routes", tags=["introspection"], responses=http.errors(400, 401), response_model_exclude_none=True)
     def routes(caller: Authenticated) -> Routes:

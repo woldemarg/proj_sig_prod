@@ -4,12 +4,13 @@ wire it speaks."""
 
 import asyncio
 import concurrent.futures
+import contextlib
 import json
 import logging
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,11 +20,16 @@ import httpx2
 import pydantic
 import pytest
 import uvicorn
-from anthropic.types import Message
+import yaml
+from anthropic.types import Message, RawMessageStreamEvent
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from ig_common.http import ApiError
 from ig_llm_gateway import api, stub
 from ig_llm_gateway import chat as adapter
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
 
 ENVIRON = {
     "IG_TOKEN_DESCRIPTION": "t-description",
@@ -34,22 +40,50 @@ ENVIRON = {
 }
 AS_DESCRIPTION = {"Authorization": "Bearer t-description", "X-Caller": "description"}
 ASK = {"model": "summary", "messages": [{"role": "user", "content": "three words here"}], "max_tokens": 50}
+STREAM = ASK | {"stream": True}
+CONTRACT = Path(__file__).parents[3] / "docs" / "ssd" / "contracts" / "llm-gateway.openapi.yaml"
+SCHEMAS = Resource.from_contents(yaml.safe_load(CONTRACT.read_text(encoding="utf-8")), DRAFT202012)
 
 
-@pytest.fixture(scope="module")
-def provider() -> Iterator[tuple[str, FastAPI]]:
-    """The stub on a free loopback port: its address and its app, whose `state.asked` holds the requests it got."""
-    app = stub.create(3)
+def valid(schema: str, document: Any) -> None:
+    """Raises unless `document` is a `schema` of the gateway's contract."""
+    registry: Registry = Registry().with_resource("urn:gateway", SCHEMAS)
+    Draft202012Validator({"$ref": f"urn:gateway#/components/schemas/{schema}"}, registry=registry).validate(document)
+
+
+def read(stream: str) -> list[tuple[str | None, Any]]:
+    """The events of an event-stream body, `(name, data)`, the data parsed as JSON but `[DONE]`."""
+    events = []
+    for block in filter(None, stream.split("\n\n")):
+        fields = dict(line.split(": ", 1) for line in block.split("\n"))
+        events.append(
+            (fields.get("event"), fields["data"] if fields["data"] == "[DONE]" else json.loads(fields["data"]))
+        )
+    return events
+
+
+@contextlib.contextmanager
+def serving(app: FastAPI) -> Iterator[str]:
+    """`app` on a free loopback port: its address."""
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 10
     while not server.started and time.monotonic() < deadline:
         time.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    yield f"http://127.0.0.1:{port}", app
-    server.should_exit = True
-    thread.join(10)
+    try:
+        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.fixture(scope="module")
+def provider() -> Iterator[tuple[str, FastAPI]]:
+    """The stub on a free loopback port: its address and its app, whose `state.asked` holds the requests it got."""
+    app = stub.create(3)
+    with serving(app) as url:
+        yield url, app
 
 
 def config(url: str, **route: Any) -> dict[str, Any]:
@@ -312,7 +346,7 @@ def test_a_chat_route_at_its_concurrency_limit_answers_429_without_reaching_a_pr
         while not app.state.asked and time.monotonic() < deadline:  # the first request is with the provider
             time.sleep(0.01)
         second = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK)
-        malformed = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK | {"stream": True})
+        malformed = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK | {"max_tokens": 1001})
         asked = len(app.state.asked)
         assert error(first.result(timeout=30)) == (504, "upstream_timeout", True)
         metrics = client.get("/metrics").text.splitlines()
@@ -321,12 +355,10 @@ def test_a_chat_route_at_its_concurrency_limit_answers_429_without_reaching_a_pr
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
-def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any) -> None:  # rule 5 of 08 §7
-    url, app = provider
-    gateway = api.create(api.Config.model_validate(config(url, model="slow")), ENVIRON, 4096)
-    body = json.dumps(ASK).encode()
+def scope(body: bytes) -> dict[str, Any]:
+    """The ASGI scope of a chat completion of `body` from `description`, to call the gateway's app without a server."""
     headers = AS_DESCRIPTION | {"Content-Type": "application/json", "Content-Length": str(len(body))}
-    scope = {
+    return {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
@@ -340,6 +372,17 @@ def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any
         "client": ("caller", 1),
         "server": ("gateway", 80),
     }
+
+
+async def metrics_of(gateway: FastAPI) -> list[str]:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://gateway") as client:
+        return (await client.get("/metrics")).text.splitlines()
+
+
+def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any) -> None:  # rule 5 of 08 §7
+    url, app = provider
+    gateway = api.create(api.Config.model_validate(config(url, model="slow")), ENVIRON, 4096)
+    body = json.dumps(ASK).encode()
 
     async def scenario() -> list[str]:
         incoming = [{"type": "http.request", "body": body, "more_body": False}]
@@ -355,9 +398,8 @@ def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any
             pass
 
         app.state.asked.clear()
-        await asyncio.wait_for(gateway(scope, receive, send), 0.9)  # before the route's read timeout
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://gateway") as client:
-            return (await client.get("/metrics")).text.splitlines()
+        await asyncio.wait_for(gateway(scope(body), receive, send), 0.9)  # before the route's read timeout
+        return await metrics_of(gateway)
 
     metrics = asyncio.run(scenario())
     assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
@@ -386,7 +428,7 @@ def test_a_refusal_a_rejected_request_or_a_rate_limit_is_not_tried_again_elsewhe
         ({"messages": [{"role": "system", "content": "a"}]}, "ends with a user"),
         ({"max_tokens": None}, "needs max_tokens"),
         ({"max_tokens": 1001}, "max_tokens up to 1000"),  # the route's cap (08 §4)
-        ({"stream": True}, "does not stream"),
+        ({"max_tokens": 1001, "stream": True}, "max_tokens up to 1000"),  # a plain error: nothing streamed yet
         ({"model": "emb"}, "serves embeddings"),
     ],
 )
@@ -490,3 +532,249 @@ def test_every_routes_file_of_the_compose_project_loads(path: Path) -> None:
     raw = json.loads(path.read_text(encoding="utf-8"))
     named |= {backend["key_variable"] for backend in raw["backends"].values()} | set(raw["callers"].values())
     assert api.load(path, {name: f"value-{name}" for name in named}).routes
+
+
+def test_a_stream_is_the_completion_in_chunks_of_the_contract_with_the_usage_last_then_done(chat: Any) -> None:
+    whole, _ = chat(model="think", thinking="adaptive")
+    response, asked = chat(STREAM, model="think", thinking="adaptive")
+    assert (response.status_code, response.headers["Content-Type"].split(";")[0]) == (200, "text/event-stream")
+    assert (len(asked), asked[0]["stream"]) == (1, True)
+    *chunks, done = read(response.text)
+    assert done == (None, "[DONE]")
+    for name, chunk in chunks:
+        assert name is None
+        valid("ChatChunk", chunk)
+    assert [chunk["choices"][0]["delta"].get("role") for _, chunk in chunks] == ["assistant"] + [None] * (
+        len(chunks) - 1
+    )
+    text = "".join(chunk["choices"][0]["delta"].get("content", "") for _, chunk in chunks)
+    assert text == whole.json()["choices"][0]["message"]["content"]  # the thinking deltas never reach the caller
+    assert len(chunks) > 2  # a chunk per word as the provider sent it, and the closing one
+    *body, (_, last) = chunks
+    assert all("usage" not in chunk and "finish_reason" not in chunk["choices"][0] for _, chunk in body)
+    assert (last["choices"][0]["finish_reason"], last["usage"]) == ("stop", whole.json()["usage"])
+    named = {(c["id"], c["model"], c["route"], c["provider"], c["created"]) for _, c in chunks}
+    assert named == {(chunks[0][1]["id"], "think", "summary", "first", chunks[0][1]["created"])}
+    assert chunks[0][1]["id"].startswith("msg_")  # the provider's message
+
+
+def test_the_provider_s_recorded_stream_passes_the_gateway_as_the_provider_answered_it(chat: Any) -> None:
+    response, _ = chat(STREAM, model="recorded")  # the smoke's request, replayed by the stub (08 §10)
+    *chunks, done = read(response.text)
+    for _, chunk in chunks:
+        valid("ChatChunk", chunk)
+    text = "".join(chunk["choices"][0]["delta"].get("content", "") for _, chunk in chunks)
+    *_, (_, last) = chunks
+    assert (text, last["choices"][0]["finish_reason"], done) == (
+        "one, two, three, four, five",
+        "stop",
+        (None, "[DONE]"),
+    )
+    assert last["usage"] == {
+        "prompt_tokens": 28,
+        "completion_tokens": 11,
+        "total_tokens": 39,
+        "cached_prompt_tokens": 0,
+    }
+    assert {(chunk["id"], chunk["model"]) for _, chunk in chunks} == {("msg_recorded", "claude-haiku-5-5")}
+
+
+def test_a_stream_cut_before_any_text_is_one_closing_chunk_with_length_and_the_usage(chat: Any) -> None:
+    response, _ = chat(STREAM | {"max_tokens": stub.THINKING - 1}, model="think")
+    [(_, chunk), done] = read(response.text)
+    valid("ChatChunk", chunk)
+    assert chunk["choices"] == [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": "length"}]
+    assert (chunk["usage"]["completion_tokens"], done) == (stub.THINKING - 1, (None, "[DONE]"))
+
+
+@pytest.mark.parametrize(
+    ("failing", "expected", "falls_back"),
+    [
+        ("error:500:api_error", (502, "upstream_error", True), True),
+        ("fail-first", (502, "upstream_error", True), True),  # an error event before any text
+        ("empty", (422, "content_rejected", False), True),
+        ("slow", (504, "upstream_timeout", True), True),
+        ("refuse", (422, "content_rejected", False), False),
+        ("error:429:rate_limit_error", (429, "rate_limited", True), False),
+    ],
+)
+def test_a_failure_before_the_first_text_is_a_plain_error_and_the_fallback_may_answer(
+    chat: Any, failing: str, expected: tuple[int, str, bool], falls_back: bool
+) -> None:  # 08 §6, §7 rule 3
+    response, asked = chat(STREAM, model=failing)
+    assert (error(response), len(asked)) == (expected, 1)
+    response, asked = chat(STREAM, model=failing, fallback=[{"backend": "second", "model": "stub"}])
+    if falls_back:
+        assert [sent["model"] for sent in asked] == [failing, "stub"]
+        assert {chunk["provider"] for name, chunk in read(response.text)[:-1]} == {"second"}
+    else:
+        assert (error(response), len(asked)) == (expected, 1)
+
+
+@pytest.mark.parametrize(
+    ("failing", "code"),
+    [("break", "upstream_error"), ("fail", "upstream_error"), ("late-refusal", "content_rejected")],
+)
+def test_a_failure_after_the_first_chunk_is_an_error_event_without_done_and_no_fallback(
+    provider: Any, failing: str, code: str
+) -> None:
+    url, app = provider
+    routes = config(url, model=failing, fallback=[{"backend": "second", "model": "stub"}])
+    with TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 4096)) as client:
+        app.state.asked.clear()
+        response = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM)
+        asked, metrics = list(app.state.asked), client.get("/metrics").text.splitlines()
+    assert f'ig_gateway_upstream_errors_total{{backend="first",outcome="{code}"}} 1' in metrics  # 08 §4
+    events = read(response.text)
+    assert (response.status_code, len(asked)) == (200, 1)  # too late for the next backend
+    (_, first), *_, (name, failure) = events
+    assert (first["choices"][0]["delta"], name) == ({"role": "assistant", "content": "An"}, "error")
+    valid("ErrorResponse", failure)
+    assert (failure["error"]["code"], failure["error"]["correlation_id"]) == (
+        code,
+        response.headers["X-Correlation-Id"],
+    )
+    assert (None, "[DONE]") not in events
+
+
+def test_a_stream_is_logged_as_the_backend_that_answered_and_counted_with_its_time_to_first_token(
+    provider: Any, caplog: pytest.LogCaptureFixture
+) -> None:  # 08 §4
+    url, _ = provider
+    caplog.set_level(logging.INFO)
+    routes = config(url, model="fail-first", fallback=[{"backend": "second", "model": "stub"}])
+    with TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 4096)) as client:
+        used = read(client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM).text)[-2][1]["usage"]
+        failed = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM | {"max_tokens": 1001})
+        metrics = client.get("/metrics").text.splitlines()
+    lines = [record.getMessage() for record in caplog.records if record.getMessage().startswith("chat ")]
+    assert "provider=second model=stub outcome=ok" in lines[0] and f"tokens={used['total_tokens']}" in lines[0]
+    assert (error(failed), "outcome=invalid_request" in lines[1]) == ((400, "invalid_request", False), True)
+    assert 'ig_gateway_first_tokens_total{route="summary",caller="description"} 1' in metrics
+    [seconds] = [line for line in metrics if line.startswith("ig_gateway_first_token_seconds_total{")]
+    assert 0 < float(seconds.split()[-1]) < 5
+    assert f'ig_gateway_tokens_total{{route="summary",caller="description"}} {used["total_tokens"]}' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+def test_a_stream_s_first_chunk_comes_as_the_text_does_and_a_caller_that_leaves_ends_the_upstream_call(
+    provider: Any,
+) -> None:  # rule 5 of 08 §7; the provider pauses after its first word until its reader leaves
+    url, app = provider
+    routes = config(url, model="pause", timeouts={"connect": 2, "read": 10, "write": 2, "pool": 2})
+    gateway = api.create(api.Config.model_validate(routes), ENVIRON, 4096)
+    app.state.left.clear()
+    with serving(gateway) as address, httpx.Client(base_url=address, timeout=5) as client:
+        with client.stream("POST", "/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM) as response:
+            first = next(response.iter_lines())  # while the provider waits
+        assert app.state.left.wait(5)  # the gateway closed the provider's stream
+        deadline, metrics = time.monotonic() + 5, ""
+        while "cancelled" not in metrics and time.monotonic() < deadline:
+            metrics = client.get("/metrics").text
+    assert json.loads(first.removeprefix("data: "))["choices"][0]["delta"] == {"role": "assistant", "content": "An"}
+    assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+def test_a_caller_that_leaves_before_the_first_chunk_ends_the_stream_at_once(provider: Any) -> None:
+    url, _ = provider  # the provider answers after two seconds
+    routes = config(url, model="slow", timeouts={"connect": 2, "read": 10, "write": 2, "pool": 2})
+    gateway = api.create(api.Config.model_validate(routes), ENVIRON, 4096)
+    with serving(gateway) as address, httpx.Client(base_url=address, timeout=5) as client:
+        with pytest.raises(httpx.ReadTimeout):
+            client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM, timeout=0.3)
+        deadline, metrics = time.monotonic() + 1, ""  # well before the provider's answer
+        while "cancelled" not in metrics and time.monotonic() < deadline:
+            metrics = client.get("/metrics").text
+    assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+def test_a_stream_whose_handler_is_stopped_before_the_first_chunk_ends_its_upstream_call(provider: Any) -> None:
+    url, app = provider  # the provider answers after two seconds; a server that stops cancels its handlers
+    routes = config(url, model="slow", timeouts={"connect": 2, "read": 10, "write": 2, "pool": 2})
+    gateway = api.create(api.Config.model_validate(routes), ENVIRON, 4096)
+    body = json.dumps(STREAM).encode()
+
+    async def scenario() -> list[str]:
+        incoming = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive() -> dict[str, Any]:
+            if incoming:
+                return incoming.pop()
+            await asyncio.Event().wait()  # the caller stays
+            raise AssertionError
+
+        async def send(message: dict[str, Any]) -> None:
+            pass
+
+        app.state.asked.clear()
+        handler = asyncio.ensure_future(gateway(scope(body), receive, send))
+        while not app.state.asked:
+            await asyncio.sleep(0.01)
+        handler.cancel()
+        await asyncio.wait((handler,))
+        deadline, metrics = time.monotonic() + 1, []  # well before the provider's answer
+        while 'ig_gateway_in_flight{route="summary"} 0' not in metrics and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+            metrics = await metrics_of(gateway)
+        return metrics
+
+    metrics = asyncio.run(scenario())
+    assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+class Provider:
+    """A provider's client whose every stream is `events`, for what the stub never sends."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.messages, self.events = (
+            self,
+            [pydantic.TypeAdapter(RawMessageStreamEvent).validate_python(e) for e in events],
+        )
+
+    async def create(self, **_: Any) -> "Provider":
+        return self
+
+    async def __aenter__(self) -> "Provider":
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    async def __aiter__(self) -> AsyncIterator[RawMessageStreamEvent]:
+        for event in self.events:
+            yield event
+
+
+def pieces(events: list[dict[str, Any]]) -> list[adapter.Piece]:
+    call = adapter.Call("m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10)
+
+    async def streamed() -> list[adapter.Piece]:
+        return [piece async for piece in adapter.streamed(Provider(events), "first", call)]  # type: ignore[arg-type]
+
+    return asyncio.run(streamed())
+
+
+def test_a_stream_s_usage_takes_the_input_counts_its_end_reports_and_else_those_of_its_start() -> None:
+    answer = stub.message({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "a b c"}]})
+    assert isinstance(answer, dict)
+    sent = [data for _, data in stub.events(answer)]
+    *_, last = pieces(sent)
+    assert isinstance(last, adapter.Answer)
+    assert last.usage == {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8, "cached_prompt_tokens": 0}
+    sent[-2]["usage"] |= {"input_tokens": 4, "cache_read_input_tokens": 2}  # the message_delta's
+    *_, last = pieces(sent)
+    assert isinstance(last, adapter.Answer)
+    assert last.usage == {"prompt_tokens": 6, "completion_tokens": 5, "total_tokens": 11, "cached_prompt_tokens": 2}
+
+
+@pytest.mark.parametrize("cut", ["no start", "no stop"])
+def test_a_stream_without_its_message_s_start_or_stop_is_an_upstream_error(cut: str) -> None:
+    answer = stub.message({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "a b c"}]})
+    assert isinstance(answer, dict)
+    sent = [data for _, data in stub.events(answer)]
+    with pytest.raises(ApiError) as failed:
+        pieces(sent[1:] if cut == "no start" else sent[:-2])
+    assert failed.value.code == "upstream_error"
