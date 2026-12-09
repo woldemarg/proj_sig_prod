@@ -104,7 +104,7 @@ def test_an_embedding_request_gets_unit_vectors_in_input_order_from_one_prefixed
     assert calls[0].headers["Authorization"] == "Bearer k"
     assert {name: calls[0].headers[name] for name in trace} == trace  # propagated upstream (GW-12)
     [line] = [record for record in caplog.records if record.getMessage().startswith("embeddings ")]
-    assert "provider=upstream model=m outcome=ok" in line.getMessage()
+    assert "provider=upstream model=m-1 outcome=ok" in line.getMessage()  # the model that answered
     assert (line.correlation_id, line.trace_id) == (trace["X-Correlation-Id"], "4bf92f3577b34da6a3ce929d0e0e4736")
     body = response.json()
     assert [item["index"] for item in body["data"]] == [0, 1]

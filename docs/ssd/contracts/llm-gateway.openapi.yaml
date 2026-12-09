@@ -24,7 +24,6 @@ paths:
     post:
       tags: [inference]
       operationId: createChatCompletion
-      x-implemented-in: Stage 8
       parameters:
         - $ref: '#/components/parameters/Caller'
         - $ref: '#/components/parameters/Traceparent'
@@ -131,7 +130,7 @@ paths:
       security: []
       responses:
         '200':
-          description: Configuration is valid and start-up validation of every route passed.
+          description: Configuration is valid and every embeddings route passed its start-up probe; a chat route has none.
           content:
             application/json:
               schema:
@@ -328,7 +327,7 @@ components:
               delta:
                 type: object
                 properties:
-                  role: { type: string, enum: [assistant] }
+                  role: { type: string, const: assistant }
                   content: { type: string }
               finish_reason:
                 type: [string, 'null']

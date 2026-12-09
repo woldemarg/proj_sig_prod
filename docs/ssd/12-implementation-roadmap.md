@@ -222,7 +222,7 @@ itself is needed only as a regression reference. The gate's run and its result:
 | **Expected outputs** | layouts per run; the web application (static files drawn on Canvas 2D, PL-61); the pilot measurement of relational expansion |
 | **Integration requirements** | run → community passports → layout → the map switches run and layout together |
 | **Validation** | [07 §10](services/07-navigation-ssd.md#10-testing-and-acceptance-criteria), criteria 3 to 5 and the end-to-end path; the proposal's Phase 3 gate for expansion, quoted: p95 under 10 ms (in M-demo reported at the SQL level on the reference corpus and claimed with Stage 5, PL-65); a review of layout readability on real data |
-| **Main risks** | layout quality and stability have no automatic test; renderer limits at the lowest level. If the expansion gate fails, ADR [0010](adr/0010-graph-navigation-and-visualisation.md) is reopened. |
+| **Main risks** | layout quality and stability have no automatic test; renderer limits at the lowest level. The pilot missed the expansion gate (two hops, p95 about 48 ms at the SQL level against 10 ms); the owner accepted that time for this version (2026-12-09, [Stage 9 report](../reports/stage9-mind-map.md)), so ADR [0010](adr/0010-graph-navigation-and-visualisation.md) stands and the number stays a Stage 5 claim (PL-65). |
 
 ### Stage 10. Hardening and end-to-end validation
 

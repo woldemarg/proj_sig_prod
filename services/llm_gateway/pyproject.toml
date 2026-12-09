@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "The LLM gateway: embeddings behind route keys"
 requires-python = "==3.12.*"
 dependencies = [
+    "anthropic==2.18.0",
     "httpx>=0.29.0",
     "ig-common",
     "uvicorn>=0.55.0",

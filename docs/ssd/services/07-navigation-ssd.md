@@ -597,7 +597,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | N-1 | A read-only backend and a separate web application; relational traversal first. | Accepted (2026-12-04): [ADR 0010](../adr/0010-graph-navigation-and-visualisation.md) |
-| N-2 | Layout algorithm and renderer. | Decided for this version (owner, 2026-12-07; PL-61): nested circle packing computed on the server (section 5), drawn on Canvas 2D. The readability review on real data in Stage 9 is the owner's; a force-directed layout and a WebGL renderer stay the later alternatives |
+| N-2 | Layout algorithm and renderer. | Decided for this version (owner, 2026-12-07; PL-61): nested circle packing computed on the server (section 5), drawn on Canvas 2D. On real data at the Stage 9 gate the owner found the map readable enough for now (2026-12-09, [report](../../reports/stage9-mind-map.md)); a force-directed layout and a WebGL renderer stay the later alternatives |
 | N-3 | Is the search endpoint a product feature of the map (a search box) or an API for other systems as well? It decides rate limits and whether results need access filtering per document (C-1 in [10 §12](../infrastructure/10-contracts-and-data-models.md#12-open-questions); corpus-level access only in this version, decided 2026-12-06). | Decided for this version (PL-61): a search box of the map. An API for other systems, with its rate limits and per-document filtering, stays open for the product owner |
 | N-4 | Path finding between two nodes. | Not in the first version; bounded bidirectional search can be added on the same contracts |
 | N-5 | Question answering: synthesis, a query router, a corpus-wide (community-based) path. | Open (O-6); the proposal's Phase 4 includes it, the brief does not |
