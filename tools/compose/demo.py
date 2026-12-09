@@ -29,7 +29,8 @@ the corpus's status serves the run's map, then walks 07 §10's end-to-end row th
 its top level down to the largest concept, a representative chunk of it, an entity of that chunk to a concept in
 another level-1 community, a lexical and a hybrid search for the concept's first term, and two hops from the concept;
 every answer within the API's bounds (criterion 3). It prints the map's response time by level, the layout's build
-time and one and two hops' expansion in SQL from 100 concepts, a first pass and a repeated one.
+time and one and two hops' expansion in SQL from 100 concepts, a first pass and a repeated one. The reader's token
+is the one `IG_PROXY_TOKEN_READER` names, as for the proxy (`dev-reader` by default).
 
 With `--live <titles file>...` it runs the live upload (plan WP9.7, decisions 26 to 30) in a Compose project of its own,
 with `demo.yaml` over the base file:
@@ -81,7 +82,7 @@ LIVE, LIVE_CORPUS = [*COMPOSE, "-f", str(ROOT / "deploy" / "compose" / "demo.yam
 HOST, QWEN3 = os.environ.get("IG_HOST_PYTHON", ""), "http://127.0.0.1:8090/health"  # the host's model interpreter
 SEALED, COUNTS = "ingestion.batch.sealed.v1", ("concepts", "related_to_edges", "anchors", "comention_edges")
 SERVERS: list[subprocess.Popen[bytes]] = []  # the Qwen3 servers started, the newest last
-READER = {"Authorization": f"Bearer {os.environ.get('IG_READER_TOKEN', 'dev-reader')}"}  # the proxy's reader token
+READER = {"Authorization": f"Bearer {os.environ.get('IG_PROXY_TOKEN_READER', 'dev-reader')}"}
 NODES, EDGES = 200, 1000  # the navigation API's bounds of an answer (07 §9, §10 criterion 3)
 WITHIN: list[bool] = []  # whether each answer `read` got was within them
 EXPANSION = """
@@ -97,7 +98,7 @@ with psycopg.connect(os.environ["IG_DATABASE_URL"]) as conn:
         "SELECT concept_id FROM graph_api.concepts_v1 WHERE corpus_id = %s AND status = 'active' ORDER BY 1", (corpus,)
     )]
     seeds, times = random.Random(7).sample(ids, min(100, len(ids))), {}
-    for done in ("first", "repeated"):  # a cold cache, then a warm one
+    for done in ("first", "repeated"):
         for hops in (1, 2):
             for seed in seeds:
                 started = time.perf_counter()
@@ -379,7 +380,10 @@ def branches(corpus: str, concept: dict[str, Any]) -> Any:
             around = read(corpus, "/subgraph", params={"seeds": seeds, "relations": "ACTIVATES"}) if seeds else {}
             for node in around.get("nodes", []):
                 ref = node["node_ref"]
-                if ref.startswith("concept:") and read(corpus, f"/nodes/{ref}")["parent"] != concept["parent"]:
+                if ref.startswith("concept:") and read(corpus, f"/nodes/{ref}")["parent"] not in (
+                    None,
+                    concept["parent"],
+                ):
                     yield chunk["chunk_id"], entity["node_ref"], ref
 
 
@@ -466,7 +470,8 @@ def part(work: Path, number: int, titles: list[str]) -> dict[str, Any] | None:
 
 
 def live(titles: list[Path]) -> int:
-    """The live upload in two parts; exit 1 if a part's run is not served."""
+    """The live upload in two parts; exit 1 if a part's run is not served, a community the second run merged or split
+    does not resolve to its successors, or the walk fails."""
     project, port = os.environ.get("COMPOSE_PROJECT_NAME", ""), int(os.environ.get("IG_PROXY_PORT", "8080"))
     if project in ("", "insightgraph") or urllib.parse.urlsplit(API).port != port:
         sys.exit("--live runs in a Compose project of its own: set COMPOSE_PROJECT_NAME, its ports and IG_API_URL")

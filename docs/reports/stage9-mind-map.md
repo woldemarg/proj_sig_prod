@@ -84,7 +84,7 @@ Each half is one run (decisions 26 and 30).
 | lineage, both levels | 92 births | 72 continuations, 3 expansions, 2 splits, 15 deaths, 41 births |
 
 The served run switched to the second part's. Each community the second run split answers `split` with the
-communities it split into. The walk passed on the live map: 20 answers, all within the bounds, and `hybrid` search was
+communities it split into. The walk passed on the live map: 20 answers, the two successors' among them, all within the bounds, and `hybrid` search was
 hybrid, since the Qwen3 profile does not centre. With the gateway stopped, the same search answered lexically and the
 map and status still answered; once the gateway was started again, it was hybrid again.
 
@@ -107,7 +107,8 @@ The layout of 418 circles took 0.07 s to build.
 
 The expansion pilot ([11 §8](../ssd/infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks), PL-65) ran the API's walk,
 `expand.WALK`, from 100 random active concepts in SQL, inside the navigation container. That walk follows every
-relation with a fan-out of 200 per node and bounded rows. Each concept was walked once on a cold cache, then again:
+relation with a fan-out of 200 per node and bounded rows. Each concept was walked twice. The corpus is small enough to stay in memory after the import and the walk
+before, so neither pass reads a cold cache, and the two agree:
 
 | Expansion | Median | 95th percentile |
 |---|---:|---:|

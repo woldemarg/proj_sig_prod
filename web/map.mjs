@@ -57,6 +57,12 @@ export function hit(circles, x, y) {
   return found;
 }
 
+// Whether a community leaves its label to a sole child, which the packing lays on its circle; `entry` is the answer
+// that holds its children.
+export function lends(node, entry) {
+  return Boolean(entry?.nodes.some((child) => child.r === node.r));
+}
+
 // Whether `answer` names another run than the map's answers in `tree` hold: the map then starts again, since it never
 // shows positions of one run with communities of another (07 §4).
 export function mixed(tree, answer) {
@@ -116,8 +122,7 @@ export function draw(ctx, view, tree, selected) {
       ctx.stroke();
       drawn.push(node);
       if (open) layer(node.node_ref);
-      const sole = open && tree.get(node.node_ref)?.nodes.some((n) => n.r === node.r); // a sole child on its circle
-      const text = sole ? "" : caption(node, pr); // which carries the label
+      const text = open && lends(node, tree.get(node.node_ref)) ? "" : caption(node, pr);
       if (text) {
         ctx.fillStyle = "#1d2733";
         ctx.font = "12px system-ui, sans-serif";
