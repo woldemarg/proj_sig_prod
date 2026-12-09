@@ -7,10 +7,11 @@ import datetime as dt
 import json
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import anyio.to_thread
 import httpx
 import numpy as np
 import uvicorn
@@ -179,8 +180,9 @@ class Chat:
 
 
 def asked(chat: Chat) -> generate.Ask:
+    """The calls of one generation, a repair's included, each sent once: the deadline ends before the first pause."""
     client = gateway.client("http://gateway", "token", "description", httpx.MockTransport(chat))
-    return generate.asked(client, deadline=0.0)
+    return generate.asked(client, deadline=time.monotonic() + gateway.PAUSE * 0.9)
 
 
 def ready(url: str, config: dict[str, Any] | None = SUMMARY) -> tuple[str, str | None]:
@@ -206,8 +208,19 @@ def prepared(url: str, config: dict[str, Any] = SUMMARY) -> tuple[str, tuple[str
     return node, (profile, config), token
 
 
+def limited(app: FastAPI, threads: int) -> Callable[..., Awaitable[None]]:
+    """`app` on a server that runs its synchronous work on `threads` worker threads at most (anyio's default is 40)."""
+
+    async def served(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "lifespan":  # in the server's event loop, whose limiter it is
+            anyio.to_thread.current_default_thread_limiter().total_tokens = threads
+        await app(scope, receive, send)
+
+    return served
+
+
 @contextlib.contextmanager
-def serving(app: FastAPI) -> Iterator[str]:
+def serving(app: Callable[..., Awaitable[None]]) -> Iterator[str]:
     """`app` on a free loopback port, so that a stream comes as it is sent and its reader can leave: its address."""
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
     thread = threading.Thread(target=server.run, daemon=True)

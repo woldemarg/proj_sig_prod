@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from ig_common import gateway, http, logs, settings
 from ig_common.profiles import register
 from ig_common.worker import Worker, serving
+from pydantic import PositiveInt, ValidationInfo, field_validator
 
 from ig_description import api, communities, concepts
 
@@ -32,12 +33,20 @@ class Settings(settings.Settings):
     description_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0; no port is published
     description_http_port: settings.Port = 8086
     description_poll_seconds: settings.Seconds = 1.0
-    description_request_deadline: settings.Seconds = 60.0  # a summary's whole call, its retries included
+    description_request_deadline: settings.Seconds = 60.0  # a summary's calls, its retries and repair included
     description_generating_lease: settings.Seconds = 120.0  # a claim's time
     description_failed_cooldown: settings.Seconds = 60.0  # before a failed summary is generated again
+    description_prewarm_concurrency: PositiveInt = 4  # generations at once, each holding a connection (06 §7.3)
     description_navigation_token: settings.Secret
     llm_gateway_url: str
     service_token: settings.Secret  # description's, for the gateway
+
+    @field_validator("description_generating_lease")
+    @classmethod
+    def _outlasts(cls, lease: float, known: ValidationInfo) -> float:
+        if lease <= known.data.get("description_request_deadline", 0.0):
+            raise ValueError("a claim must outlast the deadline that bounds its generation")
+        return lease
 
 
 def create(url: str, generator: api.Generator | None = None) -> FastAPI:
@@ -73,6 +82,7 @@ def main() -> None:
         dt.timedelta(seconds=config.description_generating_lease),
         dt.timedelta(seconds=config.description_failed_cooldown),
         config.description_navigation_token.encode("latin-1"),
+        config.description_prewarm_concurrency,
     )
     app = create(config.database_url, generator)
     with serving(worker):

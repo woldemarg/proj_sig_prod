@@ -8,6 +8,7 @@ error as `error`. A stream that finds another caller's claim, or whose own claim
 `POLL` seconds until it leaves `generating`, or the claim's time ends (`upstream_timeout`). A node that is not
 `active` is `not_found` with its successors, whatever its row holds (06 §10 criterion 3)."""
 
+import asyncio
 import datetime as dt
 import hmac
 import json
@@ -16,8 +17,8 @@ import queue
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Callable
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -33,6 +34,16 @@ from ig_description import generate, summaries
 
 log = logging.getLogger("ig_description.api")
 POLL = 0.5  # seconds between a waiting stream's reads of the row
+PIECES = 0.05  # seconds between a stream's looks for the generation's next piece
+OUTCOMES = {
+    "not_found",
+    "rate_limited",
+    "content_rejected",
+    "dependency_unavailable",
+    "upstream_error",
+    "upstream_timeout",
+}
+FAULT = {"code": "internal_error", "message": "the generation failed; the log has its node", "retryable": True}
 STATUS = {
     "concept": """
 SELECT k.status, ARRAY(SELECT 'concept:' || r.to_concept_id FROM graph_api.concept_redirects_v1 r
@@ -125,7 +136,8 @@ class SummaryAnswer(BaseModel):
 class Generator:
     """What a generation needs beside its node: the database at `url` (a generation connects on its own), the
     gateway's `client`, the `deadline` of its whole call in seconds, the claim's `lease` and the `cooldown` of a
-    failed row, and navigation's service `token`."""
+    failed row, navigation's service `token`, and the `concurrency` of generations, each of which holds a connection
+    (`IG_DESCRIPTION_PREWARM_CONCURRENCY`, 06 §7.3)."""
 
     url: str
     client: httpx.Client
@@ -133,6 +145,11 @@ class Generator:
     lease: dt.timedelta
     cooldown: dt.timedelta
     token: bytes
+    concurrency: int = 4
+    slots: threading.Semaphore = field(init=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "slots", threading.Semaphore(self.concurrency))
 
     def start(
         self,
@@ -141,16 +158,27 @@ class Generator:
         token: dt.datetime,
         profile: tuple[str, dict[str, Any]],
         put: Callable[[str | None], None] | None = None,
+        correlation: str | None = None,
     ) -> None:
-        """The claimed node generated on a thread of its own: streamed when given `put`, which then takes the body text
-        as it comes and None at the end, else whole."""
+        """The claimed node generated on a thread of its own once one of the `concurrency` slots is free: streamed
+        when given `put`, which then takes the body text as it comes and None at the end, else whole."""
 
         def run() -> None:
             try:
-                with psycopg.connect(self.url, autocommit=True) as conn:
-                    ask = generate.asked(self.client, time.monotonic() + self.deadline)
-                    generate.generate(conn, corpus, node, token, profile, ask, "on_demand", delta=put)
-            except Exception:  # the claim then expires, and a waiting stream ends with `upstream_timeout`
+                wait = max(0.0, self.lease.total_seconds() - self.deadline)  # the wait and the deadline in the lease
+                if not self.slots.acquire(timeout=wait):
+                    raise TimeoutError("no generation was free in time")  # the claim then expires
+                try:
+                    with psycopg.connect(self.url, autocommit=True) as conn:
+                        try:
+                            ask = generate.asked(self.client, time.monotonic() + self.deadline)
+                            generate.generate(conn, corpus, node, token, profile, ask, "on_demand", put, correlation)
+                        except Exception:  # recorded at once, so that the claim neither waits out its lease
+                            summaries.fail(conn, corpus, node, token, FAULT)
+                            raise
+                finally:
+                    self.slots.release()
+            except Exception:
                 log.exception("a generation failed", extra={"corpus_id": corpus, "node_ref": node})
             finally:
                 if put is not None:
@@ -187,8 +215,10 @@ def summary(row: dict[str, Any], state: str | None = None) -> Summary | None:
 
 
 def stored_error(row: dict[str, Any], passport: Passport | None) -> http.ApiError:
+    """A failed row's error as the reader gets it: an outcome of a generation as itself (06 §6.1), any other code, a
+    refusal of description's own call included, as `upstream_error`, with its `retryable`."""
     error = row["error"] or {"code": "internal_error", "message": "the generation left no error", "retryable": True}
-    code = error["code"] if error["code"] in http.STATUS else "upstream_error"
+    code = error["code"] if error["code"] in OUTCOMES else "upstream_error"
     details = {"passport": None if passport is None else passport.model_dump(mode="json")}
     return http.ApiError(code, error["message"], details, error["retryable"])
 
@@ -245,7 +275,7 @@ def get_summary(
         profile = (bound["profile_id"], bound["config"])
         shown = None if before is None else summary(row, "generating" if row["state"] == "failed" else None)
         if not stream:
-            generator.start(corpus, node_ref, token, profile)
+            generator.start(corpus, node_ref, token, profile, correlation=correlation)
             answer = SummaryAnswer(
                 corpus_id=corpus,
                 node_ref=node_ref,
@@ -255,7 +285,7 @@ def get_summary(
             )
             return JSONResponse(answer.model_dump(mode="json"), status_code=200 if shown else 202)
         pieces: queue.Queue[str | None] = queue.Queue()
-        generator.start(corpus, node_ref, token, profile, pieces.put)
+        generator.start(corpus, node_ref, token, profile, pieces.put, correlation)
         opening = [
             event("summary", shown) if shown else event("meta", {"state": "generating", "passport": _dump(passport)})
         ]
@@ -288,37 +318,54 @@ def _dump(passport: Passport | None) -> dict[str, Any] | None:
     return None if passport is None else passport.model_dump(mode="json")
 
 
-def _generation(
+async def _generation(
     request: Request,
     opening: list[str],
     pieces: "queue.Queue[str | None]",
     named: dict[str, Any],
     passport: Passport | None,
     correlation: str,
-) -> Iterator[str]:
-    """The stream of a generation this request started: its body text as it comes, then the stored result."""
-    yield from opening
-    while (piece := pieces.get()) is not None:
-        yield event("delta", {"text": piece})
-    yield from _waited(request, [], named, passport, correlation)
-
-
-def _waited(
-    request: Request, opening: list[str], named: dict[str, Any], passport: Passport | None, correlation: str
-) -> Iterator[str]:
-    """The row read until it leaves `generating`: the closing `summary` and `done`, or `error`."""
-    yield from opening
+) -> AsyncIterator[str]:
+    """The stream of a generation this request started: its body text as it comes, then the stored result. It holds
+    no worker thread while it waits, so open streams do not stall the process's other routes."""
+    for opened in opening:
+        yield opened
     while True:
-        with request.app.state.pool.connection() as conn:
-            row = conn.execute(ROW, named).fetchone()
-            now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
-        state = None if row is None else row["state"]
+        try:
+            piece = pieces.get_nowait()
+        except queue.Empty:
+            await asyncio.sleep(PIECES)
+            continue
+        if piece is None:
+            break
+        yield event("delta", {"text": piece})
+    async for closed in _waited(request, [], named, passport, correlation):
+        yield closed
+
+
+def _read(request: Request, named: dict[str, Any]) -> tuple[dict[str, Any] | None, dt.datetime]:
+    with request.app.state.pool.connection() as conn:
+        row = conn.execute(ROW, named).fetchone()
+        return row, conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
+
+
+async def _waited(
+    request: Request, opening: list[str], named: dict[str, Any], passport: Passport | None, correlation: str
+) -> AsyncIterator[str]:
+    """The row read until it leaves `generating`: the closing `summary` and `done`, or `error`. Between its reads it
+    holds no worker thread."""
+    for opened in opening:
+        yield opened
+    while True:
+        found, now = await asyncio.to_thread(_read, request, named)
+        row = found or {"state": None}  # no row: as a closed one
+        state = row["state"]
         if state in ("fresh", "stale") and (closing := summary(row)) is not None:
             yield event("summary", closing)
             yield event("done", {})
             return
         if state == "generating" and row["generating_until"] > now:
-            time.sleep(POLL)
+            await asyncio.sleep(POLL)
             continue
         if state == "failed":
             error = stored_error(row, passport)

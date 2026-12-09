@@ -3,6 +3,8 @@ streams a chat completion."""
 
 import functools
 import json
+import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -43,7 +45,8 @@ def chunk(content: str | None = None, finish: str | None = None, usage: dict[str
 
 
 USAGE = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
-FAILED = 'event: error\ndata: {"error": {"code": "upstream_error", "message": "cut", "retryable": true}}\n\n'
+BODY: dict[str, Any] = {"model": "summary", "messages": []}
+FAILED = 'event: error\ndata: {"error": {"code": "rate_limited", "message": "cut", "retryable": true}}\n\n'
 
 
 @pytest.mark.parametrize(
@@ -54,13 +57,14 @@ FAILED = 'event: error\ndata: {"error": {"code": "upstream_error", "message": "c
             ("Hello.", "stop", USAGE),
         ),
         (httpx.Response(200, text=chunk(None, "length", USAGE) + "data: [DONE]\n\n"), ("", "length", USAGE)),
-        (httpx.Response(200, text=chunk("Hel") + FAILED), ("upstream_error", True)),
+        (httpx.Response(200, text=chunk("Hel") + FAILED), ("rate_limited", True)),  # the event's own error
         (httpx.Response(200, text=chunk("Hel") + chunk("lo.")), ("upstream_error", True)),  # no last chunk
         (
             httpx.Response(422, json={"error": {"code": "content_rejected", "message": "no", "retryable": False}}),
             ("content_rejected", False),
         ),
         (httpx.Response(502, text="not JSON"), ("upstream_error", True)),
+        (httpx.Response(200, text="data: {not json\n\n"), ("upstream_error", True)),  # a chunk that is none
     ],
 )
 def test_a_streamed_completion_passes_its_text_as_it_comes_and_raises_a_failure_before_or_after_it(
@@ -75,7 +79,7 @@ def test_a_streamed_completion_passes_its_text_as_it_comes_and_raises_a_failure_
     pieces: list[str] = []
     client = gateway.client("http://gateway", "secret", "description", httpx.MockTransport(respond))
     try:
-        assert gateway.streamed(client, {"model": "summary", "messages": []}, pieces.append) == found
+        assert gateway.streamed(client, BODY, pieces.append, time.monotonic() + 0.4) == found  # before a pause
         assert "".join(pieces) == found[0]
     except JobFailed as failure:
         assert (failure.code, failure.retryable) == found
@@ -88,5 +92,70 @@ def test_a_streamed_completion_that_cannot_reach_the_gateway_is_dependency_unava
 
     client = gateway.client("http://gateway", "secret", "description", httpx.MockTransport(refuse))
     with pytest.raises(JobFailed) as raised:
-        gateway.streamed(client, {"model": "summary", "messages": []}, print)
+        gateway.streamed(client, BODY, print, time.monotonic() + 0.4)
     assert (raised.value.code, raised.value.retryable) == ("dependency_unavailable", True)
+
+
+def test_a_retryable_failure_before_any_text_is_sent_again_and_one_after_it_is_not() -> None:
+    busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
+    good = httpx.Response(200, text=chunk("Hel") + chunk("lo.") + chunk(None, "stop", USAGE) + "data: [DONE]\n\n")
+    answers = [busy, good]
+    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(lambda _: answers.pop(0)))
+    assert gateway.streamed(client, BODY, [].append, time.monotonic() + 5) == ("Hello.", "stop", USAGE)
+    late = httpx.Response(200, text=chunk("Hel") + FAILED)
+    answers[:] = [late, busy]
+    with pytest.raises(JobFailed) as raised:
+        gateway.streamed(client, BODY, [].append, time.monotonic() + 5)
+    assert (raised.value.code, answers) == ("rate_limited", [busy])  # text had come: one attempt
+
+
+def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
+    timeouts: list[float] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={"ok": True})
+
+    def slow() -> Iterator[bytes]:
+        yield chunk("Hel").encode()
+        time.sleep(0.3)
+        yield chunk("lo.").encode()
+
+    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(respond))
+    assert gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 2, bounded=True) == {"ok": True}
+    assert gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 2) == {"ok": True}
+    assert 0 < timeouts[0] <= 2 and timeouts[1] == 90  # what is left, else the client's own
+    passed = time.monotonic() - 1
+    for call in (
+        lambda: gateway.request(client, "POST", "/x", {}, deadline=passed, bounded=True),
+        lambda: gateway.streamed(client, BODY, [].append, passed),
+        lambda: gateway.streamed(
+            gateway.client(
+                "http://gateway", "t", "d", httpx.MockTransport(lambda _: httpx.Response(200, content=slow()))
+            ),
+            BODY,
+            [].append,
+            time.monotonic() + 0.2,
+        ),
+    ):
+        with pytest.raises(JobFailed) as raised:
+            call()
+        assert (raised.value.code, raised.value.retryable) == ("upstream_timeout", True)
+    assert len(timeouts) == 2  # neither call past its deadline was sent
+
+
+def test_a_gateway_silent_past_the_deadline_is_upstream_timeout_and_past_the_client_s_own_unavailable() -> None:
+    def silent(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(silent))
+    found = []
+    for call in (
+        lambda: gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 0.1, bounded=True),
+        lambda: gateway.streamed(client, BODY, [].append, time.monotonic() + 0.1),
+        lambda: gateway.request(client, "POST", "/x", {}),  # the client's own timeout: no deadline passed
+    ):
+        with pytest.raises(JobFailed) as raised:
+            call()
+        found.append(raised.value.code)
+    assert found == ["upstream_timeout", "upstream_timeout", "dependency_unavailable"]

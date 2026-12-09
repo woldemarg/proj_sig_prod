@@ -661,7 +661,7 @@ def create(
     statement_timeout: float,
     embedder: httpx.Client | None = None,
     candidates: int = 200,
-    description: httpx.Client | None = None,
+    description: httpx.AsyncClient | None = None,
 ) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
     nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its

@@ -7,6 +7,7 @@ passport that moved on while the model wrote stores the summary `stale` when its
 
 import datetime as dt
 import random
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -30,6 +31,7 @@ from descriptiontest import (
 )
 from fastapi.responses import Response
 from graphtest import schedule
+from ig_common import gateway
 from ig_common.profiles import profile_set
 from ig_description import communities, concepts, generate, passport
 from ig_llm_gateway import stub
@@ -400,3 +402,19 @@ def test_the_stub_s_summary_answer_is_a_valid_summary_whole_and_streamed() -> No
         "A summary of 2 words",
         [],
     )
+
+
+def test_each_call_of_a_generation_is_given_what_is_left_of_its_deadline() -> None:
+    timeouts: list[float] = []
+    chat = Chat((ANSWER, "stop"), (ANSWER, "stop"))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        return chat(request)
+
+    client = gateway.client("http://gateway", "token", "description", httpx.MockTransport(answer))
+    ask = generate.asked(client, time.monotonic() + 2)
+    body = {"model": "summary", "max_tokens": 600, "messages": [{"role": "user", "content": "a b"}]}
+    ask(body, None)
+    ask(body, [].append)
+    assert len(timeouts) == 2 and all(0 < t <= 2 for t in timeouts)  # whole and streamed; not the client's own 90 s

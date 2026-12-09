@@ -378,7 +378,9 @@ paths:
       tags: [map]
       operationId: getSummary
       description: >
-        (`reader`) The node's summary, forwarded to the description API (06 §6.1); a stream is passed through.
+        (`reader`) The node's summary, forwarded to the description API (06 §6.1); a stream is passed through. An
+        error of the description API comes back as it gave it, but a refusal of navigation's own token, which is
+        `dependency_unavailable`, as is a description API out of reach.
       security:
         - userId: []
           userRoles: []
@@ -403,10 +405,16 @@ paths:
             application/json:
               schema:
                 type: object
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/status:
     parameters:
       - $ref: '#/components/parameters/CorpusId'

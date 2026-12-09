@@ -59,7 +59,7 @@ def main() -> None:
             config.llm_gateway_url, config.service_token, "navigation", timeout=config.navigation_search_deadline
         ),
         config.navigation_search_candidates,
-        httpx.Client(  # a waiting stream may be quiet until the claim's time ends
+        httpx.AsyncClient(  # a waiting stream may be quiet until the claim's time ends
             base_url=config.description_api_url,
             headers={"Authorization": f"Bearer {config.service_token}", "X-Caller": "navigation"},
             timeout=httpx.Timeout(SUMMARY_TIMEOUT, connect=5.0),

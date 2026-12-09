@@ -7,6 +7,7 @@ import contextlib
 import datetime as dt
 import threading
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -20,6 +21,7 @@ from descriptiontest import (
     LEASE,
     TOKEN,
     Chat,
+    limited,
     parsed,
     ready,
     row,
@@ -27,10 +29,11 @@ from descriptiontest import (
     settled,
     shape,
 )
-from ig_common import gateway
+from ig_common import gateway, settings
 from ig_description import __main__ as description
 from ig_description import api
-from pgtest import connect, needs_database, role_url
+from pgtest import connect, needs_database, role_url, rows
+from pipelinetest import logged_events
 from psycopg.types.json import Jsonb
 
 STREAM = JSON | {"Accept": "text/event-stream"}
@@ -64,12 +67,14 @@ def plant(
 def opened(
     url: str, answer: Callable[[httpx.Request], httpx.Response], cooldown: dt.timedelta = COOLDOWN, **given: Any
 ) -> Iterator[httpx.Client]:
-    """The description API served with a gateway that answers by `answer`: a client of it."""
+    """The description API served with a gateway that answers by `answer`: a client of it. `concurrency` bounds the
+    generations, `threads` the server's worker threads."""
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(answer))
-    lease = given.get("lease", LEASE)
-    generator = api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode())
+    lease, concurrency = given.get("lease", LEASE), given.get("concurrency", 4)
+    generator = api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
     app = description.create(role_url(url, "description"), generator)
-    with serving(app) as address, httpx.Client(base_url=address, timeout=30) as caller:
+    served = limited(app, given["threads"]) if "threads" in given else app
+    with serving(served) as address, httpx.Client(base_url=address, timeout=30) as caller:
         yield caller
 
 
@@ -155,12 +160,14 @@ def test_a_call_without_navigation_s_token_or_name_is_refused(url: str, growth: 
 
 
 @needs_database
-def test_a_stored_error_is_answered_by_its_code_and_an_unlisted_code_as_upstream_error(url: str, growth: str) -> None:
+def test_a_stored_error_is_answered_by_its_code_when_a_generation_s_outcome_and_any_other_as_upstream_error(
+    url: str, growth: str
+) -> None:
     node, profile = ready(url)
     assert profile is not None
     with opened(url, Chat()) as caller:
         answers = []
-        for code in ("rate_limited", "unlisted"):
+        for code in ("rate_limited", "unlisted", "unauthenticated", "forbidden"):  # the last two: description's call
             with connect(url, "description") as conn:
                 conn.execute("DELETE FROM description.summaries")
             plant(url, node, "failed", profile, text=False, error={"code": code, "message": "m", "retryable": True})
@@ -168,7 +175,114 @@ def test_a_stored_error_is_answered_by_its_code_and_an_unlisted_code_as_upstream
     assert [(a.status_code, a.json()["error"]["code"]) for a in answers] == [
         (429, "rate_limited"),
         (502, "upstream_error"),
+        (502, "upstream_error"),
+        (502, "upstream_error"),
     ]
+    assert all(a.json()["error"]["retryable"] for a in answers)
+
+
+@needs_database
+def test_a_stream_sends_a_busy_gateway_s_refusal_again_before_any_text(url: str, growth: str) -> None:
+    node, _ = ready(url)
+    busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
+    chat = Chat(busy, (ANSWER, "stop"))
+    with opened(url, chat) as caller:
+        found = parsed(caller.post(path(node), headers=STREAM).text)
+    assert shape(found) == FIRST and len(chat.bodies) == 2
+    assert row(url, node)["state"] == "fresh"
+
+
+def broken(request: httpx.Request) -> httpx.Response:
+    raise RuntimeError("a fault of the generation's own")
+
+
+def unreadable(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, text="data: {not json\n\n", headers={"Content-Type": "text/event-stream"})
+
+
+@needs_database
+@pytest.mark.parametrize("answer", [broken, unreadable], ids=["fault", "unreadable chunk"])
+def test_a_generation_that_breaks_records_its_failure_at_once_and_its_stream_ends(
+    url: str, growth: str, answer: Callable[[httpx.Request], httpx.Response]
+) -> None:
+    node, _ = ready(url)
+    with opened(url, answer) as caller:
+        started = time.monotonic()
+        found = parsed(caller.post(path(node), headers=STREAM).text)
+        took = time.monotonic() - started
+    stored = row(url, node)
+    assert shape(found) == ["meta", "error"] and found[-1][1]["error"]["code"] == "upstream_error"
+    assert stored["state"] == "failed" and stored["error"]["retryable"] and took < 10  # not the claim's five minutes
+
+
+@needs_database
+def test_an_on_demand_summary_appends_its_event_and_a_failed_one_none(url: str, growth: str) -> None:
+    node, profile = ready(url)
+    correlation = str(uuid.uuid4())
+    with opened(url, Chat((ANSWER, "stop"), REJECTED)) as caller:
+        assert caller.post(path(node), headers=JSON | {"X-Correlation-Id": correlation}).status_code == 202
+        settled(url, node)
+        assert caller.post(path(node), headers=JSON, json={"refresh": True}).status_code == 200
+        assert settled(url, node)["state"] == "failed"
+    [event] = [e for e in logged_events(url) if e["event_type"] == "description.summaries.generated.v1"]
+    assert event["payload"] == {"origin": "on_demand", "count": 1, "summary_profile": profile, "node_refs": [node]}
+    assert (event["subject"], event["correlation_id"], event["producer"]) == (
+        f"node:{node}",
+        correlation,
+        "description",
+    )
+
+
+@needs_database
+def test_generations_run_at_most_their_concurrency_at_once(url: str, growth: str) -> None:
+    ready(url)
+    nodes = [
+        n
+        for (n,) in rows(
+            url,
+            "SELECT 'concept:' || c FROM graph_api.concept_related_v1, unnest(array[concept_lo, concept_hi]) c"
+            " GROUP BY c ORDER BY count(*) DESC, c LIMIT 3",
+        )
+    ]
+    chat, lock, running, most = Chat(*[(ANSWER, "stop")] * 3), threading.Lock(), [0], [0]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(0.3)
+        with lock:
+            running[0] -= 1
+            return chat(request)
+
+    with opened(url, answer, concurrency=1) as caller:
+        assert [caller.post(path(n), headers=JSON).status_code for n in nodes] == [202] * 3
+        assert [settled(url, n)["state"] for n in nodes] == ["fresh"] * 3
+    assert most[0] == 1
+
+
+@needs_database
+def test_open_streams_hold_no_worker_thread_so_the_other_routes_answer(url: str, growth: str) -> None:
+    node, profile = ready(url)
+    assert profile is not None
+    plant(url, node, "generating", profile, text=False, until=dt.timedelta(seconds=30))
+    with opened(url, Chat(), threads=1) as caller, contextlib.ExitStack() as streams:
+        kept = []  # each stream's lines, which close it when they are dropped
+        for _ in range(3):  # one worker thread: a stream that held it while it waits would starve the rest
+            kept.append(
+                streams.enter_context(caller.stream("POST", path(node), headers=STREAM, timeout=5)).iter_lines()
+            )
+            assert next(kept[-1]).startswith("event: meta")
+        time.sleep(2 * api.POLL)  # each stream has polled the row
+        assert caller.get("/health", timeout=5).status_code == 200
+
+
+def test_a_claim_must_outlast_the_deadline_that_bounds_its_generation() -> None:
+    given = {"IG_DATABASE_URL": "postgresql://h/d", "IG_DESCRIPTION_NAVIGATION_TOKEN": "t", "IG_LLM_GATEWAY_URL": "g"}
+    given |= {"IG_SERVICE_TOKEN": "s"}
+    assert settings.load(description.Settings, given).description_generating_lease == 120
+    with pytest.raises(settings.SettingsError, match="IG_DESCRIPTION_GENERATING_LEASE"):
+        settings.load(description.Settings, given | {"IG_DESCRIPTION_GENERATING_LEASE": "60"})
 
 
 def row_count(url: str) -> int:
@@ -273,7 +387,7 @@ def test_a_waiting_stream_ends_as_soon_as_the_row_leaves_generating(url: str, gr
 
 
 class Slow:
-    """A gateway whose streamed answer comes a chunk every 0.2 s: the requests it got in `heard`."""
+    """A gateway whose streamed answer comes a chunk every 0.1 s, within the deadline the generation has."""
 
     def __init__(self) -> None:
         self.chat = Chat((ANSWER, "stop"))
@@ -284,7 +398,7 @@ class Slow:
 
         def slowly() -> Iterator[bytes]:
             for block in blocks:
-                time.sleep(0.2)
+                time.sleep(0.1)
                 yield block
 
         return httpx.Response(200, content=slowly(), headers={"Content-Type": "text/event-stream"})
