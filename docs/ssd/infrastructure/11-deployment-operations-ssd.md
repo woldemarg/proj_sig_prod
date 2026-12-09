@@ -291,13 +291,16 @@ would change it).
   be reached `dependency_unavailable`; one that has not begun its answer after `IG_PROXY_TIMEOUT` (120 s)
   `upstream_timeout`. The proxy's `/health` needs no token (PL-47).
 - [Proposed, PL-61] From Stage 9 the proxy serves the static web application
-  ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)): a request for an existing file of
-  `web/`, mounted read-only, and for the root, answered as its `index.html`, needs no token, since the files hold no
-  secret. That route stands before the refusal, and every other path behaves as before: `/v1/` and the diagnostics
-  refuse an anonymous request, and an unknown path is the proxy's `not_found`. The page's answers carry security
-  headers, among them a content security policy without inline script; the application sets every string that comes
-  from a corpus or a model as text, never as markup. The page asks for a role token once and keeps it for the
-  browser session only, and calls the APIs on the same origin.
+  ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)): a request for an existing file of `web/`,
+  mounted read-only, and for the root, answered as its `index.html`, needs no token, since the files hold no secret.
+  That route stands before the refusal, and every other path behaves as before: `/v1/` and the diagnostics refuse an
+  anonymous request, and an unknown path is the proxy's `not_found`. The page's answers carry security headers, among
+  them a content security policy without inline script; the application sets every string that comes from a corpus or a
+  model as text, never as markup. The page asks for a role token once and keeps it for the browser session only, and
+  calls the APIs on the same origin. [Proposed, PL-82] Only a `GET` or `HEAD` takes the route; another method takes the
+  way every other request takes. The headers are `Content-Security-Policy` (`default-src 'none'`; `'self'` for scripts,
+  styles, images and connections; `'none'` for the base address, forms and framing), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer` and `Cache-Control: no-cache`.
 - [Proposed] Each token names the identity `dev-<role>`; the token itself is not passed on. Each answer of a service
   names it in `X-Upstream`, which the route tests read; development only (PL-47).
 - The API ports are no longer published; tools on the host call the APIs through the proxy, at `IG_API_URL` with
