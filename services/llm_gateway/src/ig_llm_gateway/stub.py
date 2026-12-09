@@ -13,8 +13,9 @@ answer as the provider's events, a text delta per word. A model name switches it
 `empty` answers no text, `slow` answers after two seconds, `shapeless` answers JSON without a message's fields, `plain`
 answers text that is no JSON, and `error:<status>:<type>[:<error code>]` answers that provider error. A stream only:
 `break` breaks the connection after the first word, `fail` sends an error event after it and `fail-first` before it,
-and `pause` waits after it until the reader leaves, which sets `app.state.left`. `app.state.asked` holds the bodies of
-its latest Messages requests.
+`pause` waits after it until the reader leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the
+provider's own stream of one request, recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds
+the bodies of its latest Messages requests.
 """
 
 import asyncio
@@ -35,6 +36,7 @@ from ig_common import http, logs, settings
 
 THINKING = 5  # the tokens of the `think` model's thinking block, which count toward `max_tokens`
 OVERLOADED = {"type": "error", "error": {"type": "overloaded_error", "message": "the stub's error"}}
+RECORDED = Path(__file__).with_name("recorded.sse")
 
 
 def vector(text: str, dimensions: int) -> list[float]:
@@ -110,6 +112,12 @@ def events(answer: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     return out + [("message_stop", {"type": "message_stop"})]
 
 
+async def played(stream: str) -> AsyncIterator[str]:
+    """The events of a recorded event stream, one at a time."""
+    for block in filter(None, stream.split("\n\n")):
+        yield block + "\n\n"
+
+
 def create(dimensions: int, replay: Path | None = None) -> FastAPI:
     app = FastAPI(title="Model stub")
     app.state.asked = deque(maxlen=100)  # a stub in a stack runs for long
@@ -149,6 +157,8 @@ def create(dimensions: int, replay: Path | None = None) -> FastAPI:
         answer = message(body)
         if not body.get("stream") or isinstance(answer, Response):
             return answer
+        if model == "recorded":
+            return http.events(played(RECORDED.read_text(encoding="utf-8")))
         sent = events(answer)
         texts = [i for i, (_, data) in enumerate(sent) if data.get("delta", {}).get("type") == "text_delta"]
         if model in ("break", "fail", "pause"):

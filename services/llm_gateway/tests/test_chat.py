@@ -550,6 +550,27 @@ def test_a_stream_is_the_completion_in_chunks_of_the_contract_with_the_usage_las
     assert chunks[0][1]["id"].startswith("msg_")  # the provider's message
 
 
+def test_the_provider_s_recorded_stream_passes_the_gateway_as_the_provider_answered_it(chat: Any) -> None:
+    response, _ = chat(STREAM, model="recorded")  # the smoke's request, replayed by the stub (08 §10)
+    *chunks, done = read(response.text)
+    for _, chunk in chunks:
+        valid("ChatChunk", chunk)
+    text = "".join(chunk["choices"][0]["delta"].get("content", "") for _, chunk in chunks)
+    *_, (_, last) = chunks
+    assert (text, last["choices"][0]["finish_reason"], done) == (
+        "one, two, three, four, five",
+        "stop",
+        (None, "[DONE]"),
+    )
+    assert last["usage"] == {
+        "prompt_tokens": 28,
+        "completion_tokens": 11,
+        "total_tokens": 39,
+        "cached_prompt_tokens": 0,
+    }
+    assert {(chunk["id"], chunk["model"]) for _, chunk in chunks} == {("msg_recorded", "claude-haiku-5-5")}
+
+
 def test_a_stream_cut_before_any_text_is_one_closing_chunk_with_length_and_the_usage(chat: Any) -> None:
     response, _ = chat(STREAM | {"max_tokens": stub.THINKING - 1}, model="think")
     [(_, chunk), done] = read(response.text)
