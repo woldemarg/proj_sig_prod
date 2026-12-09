@@ -18,7 +18,7 @@ on the cosine scale, not one threshold.
   vectors. Every cosine is raised, so every value on the cosine scale must rise with it. A factor `s` on the cosine
   distance, `v ↦ 1 − s · (1 − v)`, raises them all, keeps each below 1 and keeps their order.
 - **Low factors leave the engine almost no related pairs.** At 0.3 the assignment thresholds pass 0.79: about 1,400
-  concepts and 21 related pairs. The related pairs peak at 0.7 (1,907) and fall below the reference's from 0.8.
+  concepts and 21 related pairs. The related pairs peak at 0.7 (1,907) and fall below the reference's 730 from 0.9.
 
 ## The grid
 

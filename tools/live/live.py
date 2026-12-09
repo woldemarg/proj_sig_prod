@@ -2,7 +2,7 @@
 
     live.py embed <vectors.npy>                  the journal's chunk texts, embedded by the host's Qwen3 server
     live.py sweep <vectors.npy>                  the growth engine on them at a grid of factors, and the choice
-    live.py texts <corpus> <texts.jsonl>         a corpus's chunk texts that have no mention row yet
+    live.py texts <corpus> <texts.jsonl>         a corpus's sealed texts that have no mention row yet
     live.py extract <texts.jsonl> <cache.jsonl>  the entity service's extraction of them, on the host's GPU
     live.py import <texts.jsonl> <cache.jsonl>   their mention rows into the corpus's database
 
@@ -18,8 +18,8 @@ their order. It grows the reference's own vectors under the parity profile the s
 concept count is nearest the reference's among those that leave a related pair; `tools/live/profiles.json` holds the
 profile it gives (`docs/reports/stage9-live-profile.md`).
 
-`texts` reads, as role `entity` (`IG_DATABASE_URL`), the distinct texts of the corpus's chunks that have no mention
-row under the parity extractor profile. `extract` runs in an interpreter that has the entity service's `model`
+`texts` reads, as role `entity` (`IG_DATABASE_URL`), the distinct texts of the corpus's sealed chunks that have no
+mention row under the parity extractor profile. `extract` runs in an interpreter that has the entity service's `model`
 extra with GPU support, the library version the profile pins and the model's local cache (`fresh.py`'s, on this
 host): the service's own `load`, `_predict` and `best_spans`, in the handler's order and portions, after a check of
 free GPU memory. It writes a mention cache in the prototype's format, which `ig_entity.mentions` reads: a header with
@@ -183,7 +183,7 @@ BOUND = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id 
 UNEXTRACTED = """
 SELECT DISTINCT c.text FROM ingestion_api.chunks_v1 c
 JOIN pipeline_api.corpus_profiles_v1 p ON (p.corpus_id, p.kind) = (c.corpus_id, 'extractor')
-WHERE c.corpus_id = %s
+WHERE c.corpus_id = %s AND c.batch_seq IS NOT NULL
   AND NOT EXISTS (SELECT FROM entity.mentions m WHERE (m.text_hash, m.extractor_profile) = (c.text_hash, p.profile_id))
 ORDER BY 1
 """

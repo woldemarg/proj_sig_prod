@@ -1,5 +1,5 @@
 """The live corpus's tools (plan WP9.7, decisions 28 and 30; `tools/live/live.py`): the factor of the growth sweep and
-its choice, and the host extraction's round trip on generated texts: the chunk texts without a mention row, a cache
+its choice, and the host extraction's round trip on generated texts: the sealed texts without a mention row, a cache
 in the prototype's format, its import (every text a row, a second run storing nothing, a cache made otherwise or
 missing a text refused)."""
 
@@ -12,7 +12,7 @@ import pytest
 from entitytest import generated
 from ig_entity import mentions
 from ig_ingestion import journal
-from ingestiontest import bind_parity
+from ingestiontest import add, bind_parity
 from pgtest import connect, needs_database, rows
 from pipelinetest import bind
 
@@ -52,13 +52,14 @@ def test_the_factor_chosen_is_the_nearest_concept_count_that_leaves_a_related_pa
 
 
 @needs_database
-def test_the_host_extraction_round_trip_gives_every_text_a_row_once(
+def test_the_host_extraction_round_trip_gives_every_sealed_text_a_row_once(
     url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     bind_parity(url)
     bind(url, "c", "parity", extractor=PARITY)
     with connect(url, "ingestion") as conn:
         journal.load(conn, "c", generated([TEXTS[:2], TEXTS[2:]]))
+        add(conn, "pending", [0], texts=["Not sealed yet."])  # a chunk of no batch: not listed
     monkeypatch.setenv("IG_DATABASE_URL", psycopg.conninfo.make_conninfo(url, options="-c role=entity"))
     texts, cache = tmp_path / "texts.jsonl", tmp_path / "cache.jsonl"
 
@@ -68,7 +69,7 @@ def test_the_host_extraction_round_trip_gives_every_text_a_row_once(
         found: dict[str, int] = json.loads(capsys.readouterr().out)
         return found
 
-    assert run("texts", "c", str(texts))["texts"] == 3  # both batches, each text once
+    assert run("texts", "c", str(texts))["texts"] == 3  # both sealed batches, each text once
     assert sorted(live.read_texts(texts)) == sorted(set(TEXTS))
     spans = {text: [{"surface": text.split()[0], "label": "person", "score": 0.9}] for text in live.read_texts(texts)}
     live.write_cache(cache, live.header(PARITY, PARITY["library"]["version"]), {**spans, TEXTS[3]: []})
@@ -89,7 +90,7 @@ def test_the_host_extraction_round_trip_gives_every_text_a_row_once(
     stored = rows(url, "SELECT text_hash, spans FROM entity.mentions ORDER BY 1")
     assert run("import", str(texts), str(cache))["stored"] == 0  # a second run changes nothing
     assert rows(url, "SELECT text_hash, spans FROM entity.mentions ORDER BY 1") == stored
-    assert run("texts", "c", str(texts))["texts"] == 0  # every text has its row
+    assert run("texts", "c", str(texts))["texts"] == 0  # every sealed text has its row
     reached = rows(url, "SELECT m.spans FROM ingestion.chunks c JOIN entity.mentions m USING (text_hash)")
     assert len(reached) == len(TEXTS)
     assert {"surface": "Bo", "label": "person", "score": 0.9, "start": None, "end": None} in [
