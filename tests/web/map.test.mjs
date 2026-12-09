@@ -1,0 +1,97 @@
+// The map's arithmetic (web/map.mjs): the window, zooming, the communities a view opens, hit testing, labels.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { bounds, caption, fitted, hit, LABEL, meets, OPEN, opened, panned, screen, stale, world, zoomed } from "../../web/map.mjs";
+
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+
+test("a fitted view shows the circle whole, centred", () => {
+  const view = fitted(800, 600, { x: 0.25, y: -0.5, r: 0.1 });
+  const { x0, y0, x1, y1 } = bounds(view);
+  close((x0 + x1) / 2, 0.25);
+  close((y0 + y1) / 2, -0.5);
+  assert.ok(y1 - y0 >= 0.2 && x1 - x0 >= 0.2);
+  close(view.scale, 600 / 0.22);
+});
+
+test("screen and world invert each other", () => {
+  const view = { x: 0.1, y: 0.2, scale: 300, width: 640, height: 480 };
+  const [px, py] = screen(view, -0.3, 0.7);
+  const [x, y] = world(view, px, py);
+  close(x, -0.3);
+  close(y, 0.7);
+});
+
+test("zooming keeps the point under the cursor, within the scale's bounds", () => {
+  const view = fitted(800, 600);
+  const before = world(view, 100, 50);
+  const nearer = zoomed(view, 100, 50, 3);
+  close(nearer.scale, view.scale * 3);
+  const after = world(nearer, 100, 50);
+  close(after[0], before[0]);
+  close(after[1], before[1]);
+  assert.ok(zoomed(view, 0, 0, 1e-9).scale >= view.scale / 4 - 1e-9);
+  assert.ok(zoomed(view, 0, 0, 1e30).scale <= 1e7);
+});
+
+test("panning moves the frame with the pointer", () => {
+  const view = fitted(800, 600);
+  const moved = panned(view, 30, -20);
+  const [x, y] = world(moved, 430, 280);
+  const [x0, y0] = world(view, 400, 300);
+  close(x, x0);
+  close(y, y0);
+});
+
+test("a circle meets the window when its centre is no farther from it than its radius", () => {
+  const view = { x: 0, y: 0, scale: 100, width: 200, height: 200 }; // the window is [-1, 1] squared
+  assert.ok(meets(view, { x: 1.5, y: 0, r: 0.5 }));
+  assert.ok(!meets(view, { x: 1.5, y: 0, r: 0.49 }));
+  assert.ok(meets(view, { x: 0, y: 0, r: 0.01 }));
+  assert.ok(!meets(view, { x: 1.3, y: 1.3, r: 0.4 })); // past the corner by more than its radius
+});
+
+test("only a community drawn large enough and in the window is opened", () => {
+  const view = { x: 0, y: 0, scale: 100, width: 200, height: 200 };
+  const big = OPEN / 200 + 0.01;
+  const nodes = [
+    { node_ref: "community:1", x: 0, y: 0, r: big },
+    { node_ref: "community:2", x: 0, y: 0, r: big / 2 },
+    { node_ref: "concept:3", x: 0, y: 0, r: big },
+    { node_ref: "community:4", x: 5, y: 5, r: big },
+  ];
+  assert.deepEqual(opened(view, nodes).map((n) => n.node_ref), ["community:1"]);
+});
+
+test("a hit is the innermost circle under the point", () => {
+  const circles = [
+    { node_ref: "community:1", x: 0, y: 0, r: 1 },
+    { node_ref: "community:2", x: 0.5, y: 0, r: 0.4 },
+    { node_ref: "concept:3", x: 0.6, y: 0, r: 0.05 },
+  ];
+  assert.equal(hit(circles, 0.6, 0.01).node_ref, "concept:3");
+  assert.equal(hit(circles, 0.3, 0).node_ref, "community:2");
+  assert.equal(hit(circles, -0.5, 0).node_ref, "community:1");
+  assert.equal(hit(circles, 2, 0), null);
+});
+
+test("a caption is the title, else the first terms, else the reference, cut to the circle", () => {
+  const node = { node_ref: "concept:7", title: null, top_terms: ["alpha", "beta", "gamma", "delta"] };
+  assert.equal(caption(node, LABEL - 1), "");
+  assert.equal(caption(node, 200), "alpha, beta, gamma");
+  assert.equal(caption({ ...node, title: "A title" }, 200), "A title");
+  assert.equal(caption({ ...node, top_terms: [] }, 200), "concept:7");
+  const cut = caption(node, 30);
+  assert.ok(cut.endsWith("…") && cut.length === Math.floor(60 / 7));
+  assert.equal(caption({ ...node, title: "<b>x</b>" }, 200), "<b>x</b>"); // characters, which the canvas draws as such
+});
+
+test("only a cut answer is asked again, and only for another window", () => {
+  const window = { x0: -1, y0: -1, x1: 1, y1: 1 };
+  assert.ok(stale(undefined, window));
+  assert.ok(!stale({ truncated: false, window }, { x0: 0, y0: 0, x1: 0.5, y1: 0.5 }));
+  assert.ok(!stale({ truncated: true, window }, { ...window }));
+  assert.ok(stale({ truncated: true, window }, { ...window, x1: 0.9 }));
+});

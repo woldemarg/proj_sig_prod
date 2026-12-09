@@ -511,19 +511,23 @@ the code, keep the API read-only (PL-59). At its start the process registers its
 that its restart policy starts it again (PL-78).
 
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
-build step and no dependency (N-2 for this version; PL-61). The reverse proxy answers a request for an existing file of
-`web/`, and the root as its `index.html`, without a token, before its refusal of an anonymous request: the files hold no
-secret. Every other path behaves as before: `/v1/` and the diagnostics refuse an anonymous request, and an unknown path
-is the proxy's `not_found`. Only a `GET` or `HEAD` takes that route, and its answers carry the security headers of 11 §6
-(PL-82). The page asks once for a token and keeps it for the browser session only; the tokens are the proxy's
-development identities until O-5. The page and the API share one origin, so no CORS is configured. Every string that
-comes from a corpus or a model is set as text, never as markup, under a content security policy that allows no inline
-script ([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The page draws the served window of
-circles and labels, zooms into a circle by asking for its children, and has panels for a node (passport, summary), a
-chunk and an entity's other chunks and concepts, and a search box (N-3 for this version). It follows a successor a
-bounded number of times, and moves its window to the `position` of a node reached in another branch; a node without one
-opens its panel and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's
-`events:stream` arrives with Stage 10.
+build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asks for the corpus with the
+token, since listing corpora is the operator's. A community drawn at least 120 pixels across shows its children; every
+map answer is asked for the window the canvas shows, and a cut one is asked again for another window. Its pure functions
+are tested by `node --test` in the gate's `contracts` stage (`tests/web`); the module that reads a summary's event
+stream arrives with Stage 8 (WP8.7). The reverse proxy answers a request for an existing file of `web/`, and the root as
+its `index.html`, without a token, before its refusal of an anonymous request: the files hold no secret. Every other
+path behaves as before: `/v1/` and the diagnostics refuse an anonymous request, and an unknown path is the proxy's
+`not_found`. Only a `GET` or `HEAD` takes that route, and its answers carry the security headers of 11 §6 (PL-82). The
+page asks once for a token and keeps it for the browser session only; the tokens are the proxy's development identities
+until O-5. The page and the API share one origin, so no CORS is configured. Every string that comes from a corpus or a
+model is set as text, never as markup, under a content security policy that allows no inline script
+([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The page draws the served window of circles and
+labels, zooms into a circle by asking for its children, and has panels for a node (passport, summary), a chunk and an
+entity's other chunks and concepts, and a search box (N-3 for this version). It follows a successor a bounded number of
+times, and moves its window to the `position` of a node reached in another branch; a node without one opens its panel
+and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's `events:stream` arrives
+with Stage 10.
 
 ---
 

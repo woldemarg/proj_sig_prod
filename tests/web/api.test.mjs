@@ -1,0 +1,74 @@
+// The navigation API's client (web/api.mjs): the paths and parameters it sends, the token, and the error body.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { ApiError, client, query } from "../../web/api.mjs";
+
+function recorder(status = 200, body = {}) {
+  const calls = [];
+  const fetching = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: status < 400, status, statusText: "status", json: async () => body };
+  };
+  return { calls, fetching };
+}
+
+test("a query string repeats an array and leaves out what is missing", () => {
+  assert.equal(query({}), "");
+  assert.equal(query({ a: null, b: undefined }), "");
+  assert.equal(query({ seeds: ["entity:1", "entity:2"], hops: 2 }), "?seeds=entity%3A1&seeds=entity%3A2&hops=2");
+});
+
+test("every call names the corpus and carries the token", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("secret", "a b", fetching);
+  await api.status();
+  assert.equal(calls[0].url, "/v1/corpora/a%20b/status");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer secret");
+});
+
+test("the map takes a parent and a window as bbox", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "c", fetching);
+  await api.map({ parent: null, bbox: null });
+  await api.map({ parent: "community:4", bbox: { x0: -1, y0: -0.5, x1: 1, y1: 0.5 } });
+  assert.equal(calls[0].url, "/v1/corpora/c/map");
+  assert.equal(calls[1].url, "/v1/corpora/c/map?parent=community%3A4&bbox=-1%2C-0.5%2C1%2C0.5");
+});
+
+test("reads name their node, chunk and relations", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "c", fetching);
+  await api.node("concept:3");
+  await api.neighbors("entity:5", "MENTIONS", 50);
+  await api.subgraph(["entity:5"], 2, ["MENTIONS", "ACTIVATES"]);
+  await api.chunk(12);
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "/v1/corpora/c/nodes/concept%3A3",
+      "/v1/corpora/c/nodes/entity%3A5/neighbors?relation=MENTIONS&limit=50",
+      "/v1/corpora/c/subgraph?seeds=entity%3A5&hops=2&relations=MENTIONS&relations=ACTIVATES",
+      "/v1/corpora/c/chunks/12",
+    ],
+  );
+});
+
+test("search posts its question as JSON", async () => {
+  const { calls, fetching } = recorder();
+  await client("t", "c", fetching).search("a question", "lexical");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { query: "a question", mode: "lexical" });
+});
+
+test("a refusal is an ApiError with the error body's code", async () => {
+  const body = { error: { code: "unauthenticated", message: "the request carries no role token" } };
+  const api = client("t", "c", recorder(401, body).fetching);
+  await assert.rejects(api.status(), (error) => {
+    assert.ok(error instanceof ApiError);
+    assert.deepEqual([error.status, error.code, error.message], [401, "unauthenticated", body.error.message]);
+    return true;
+  });
+});
