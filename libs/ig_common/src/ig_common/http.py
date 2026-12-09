@@ -21,7 +21,7 @@ from typing import Annotated, Any
 import psycopg
 from fastapi import Depends, FastAPI, Header, Path, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.security import APIKeyHeader
 from psycopg import sql
 from psycopg.rows import dict_row, tuple_row
@@ -112,16 +112,33 @@ def gauges(samples: Iterable[tuple[str, str, Any]]) -> str:
     return "".join(f"# TYPE {name} gauge\n" + "\n".join(lines) + "\n" for name, lines in families.items())
 
 
-def _answer(request: Request, error: ApiError) -> JSONResponse:
+def error_body(error: ApiError, correlation_id: str) -> dict[str, Any]:
+    """The common error object of `error` (10 §7), as an answer carries it and an event stream's `error` event."""
     body = Error(
         code=error.code,
         message=error.message,
         retryable=error.code in RETRYABLE if error.retryable is None else error.retryable,
         details=error.details,
-        correlation_id=request.state.correlation_id,
+        correlation_id=uuid.UUID(correlation_id),
     )
-    content = ErrorResponse(error=body).model_dump(mode="json")
+    return ErrorResponse(error=body).model_dump(mode="json")
+
+
+def _answer(request: Request, error: ApiError) -> JSONResponse:
+    content = error_body(error, request.state.correlation_id)
     return JSONResponse(content, status_code=STATUS[error.code], headers=error.headers)
+
+
+def event(data: str, name: str | None = None) -> str:
+    """One server-sent event: `data`, a line without a line break (JSON as `json.dumps` writes it), under `name` when
+    given."""
+    return (f"event: {name}\n" if name else "") + f"data: {data}\n\n"
+
+
+def events(stream: AsyncIterator[str]) -> StreamingResponse:
+    """An event stream of `stream`'s events, sent as they come, and kept by no cache. The app's middleware passes it
+    through unbuffered, and a caller that leaves cancels `stream` where it waits."""
+    return StreamingResponse(stream, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 def _utc(conn: Conn) -> None:
