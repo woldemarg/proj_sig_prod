@@ -164,22 +164,15 @@ def sweep(source: Path) -> int:
 
 def texts(corpus: str, out: Path) -> int:
     psycopg = importlib.import_module("psycopg")
+    mentions = importlib.import_module("ig_entity.mentions")
     with psycopg.connect(os.environ["IG_DATABASE_URL"]) as conn:
         bound = conn.execute(BOUND, (corpus,)).fetchall()
-        if bound != [(parity_extractor(conn),)]:
+        if bound != [(mentions.parity(conn)[0],)]:
             sys.exit(f"corpus {corpus} does not bind the parity extractor profile")
         found = [text for (text,) in conn.execute(UNEXTRACTED, (corpus,))]
     out.write_text("".join(json.dumps({"text": text}) + "\n" for text in found), encoding="utf-8")
     print(json.dumps({"corpus": corpus, "texts": len(found)}))
     return 0
-
-
-def parity_extractor(conn: Any) -> str:
-    """The parity extractor profile's id, registered as the entity process registers its set."""
-    profiles = importlib.import_module("ig_common.profiles")
-    ids = profiles.register(conn, "ig_entity")
-    [found] = [i for p, i in zip(profiles.profile_set("ig_entity"), ids, strict=True) if p["name"] == "parity"]
-    return found  # type: ignore[no-any-return]
 
 
 BOUND = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s AND kind = 'extractor'"

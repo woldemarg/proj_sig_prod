@@ -2,7 +2,7 @@
 // draws the served map, asking for a community's children as its circle grows; polls the corpus's status.
 
 import { client } from "./api.mjs";
-import { bounds, draw, fitted, hit, opened, panned, stale, world, zoomed } from "./map.mjs";
+import { bounds, draw, fitted, hit, mixed, opened, panned, stale, world, zoomed } from "./map.mjs";
 import { entity, follow, showChunk, showEntity, showNode, showResults } from "./panels.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +56,7 @@ function load() {
       .map({ parent, bbox: now })
       .then((answer) => {
         if (born !== generation) return;
+        if (mixed(tree, answer)) drop(); // another run is served: the map starts again from this answer
         tree.set(key, { ...answer, window: now });
         render();
       })
@@ -89,6 +90,7 @@ const openNode = (ref, move) =>
   showing(
     () => follow(ref, api.node),
     (detail) => {
+      if (mixed(tree, detail)) drop(); // its position is in another run's layout
       selected = detail.node_ref;
       showNode(panel, detail, go);
       const circle = detail.position;

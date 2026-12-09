@@ -15,7 +15,7 @@ from graphtest import ABSOLUTE
 from ig_entity import mentions
 from ig_navigation import api, expand
 from ingestiontest import FIXTURE, READER
-from navigationtest import BATCH, EPOCH, C, chunk_node, client, edge, ref, refs, written
+from navigationtest import BATCH, EPOCH, C, chunk_node, client, edge, planned, ref, refs, written
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
 from psycopg.conninfo import make_conninfo
@@ -82,15 +82,8 @@ def test_every_statement_reads_its_contracts_through_their_indexes(url: str) -> 
     named |= {"communities": [], "run": None}  # the served run's statements: tests/test_navigation_communities.py
     named |= {"types": ["chunk", "concept", "entity"], "ids": [g.a0, g.k2, g.ada], "relations": list(expand.RELATIONS)}
     named |= {"links": ["mention", "name"], "all": False, "fanout": 10, "hops": 2, "rows": expand.ROWS}
+    planned(url, [(name, getattr(expand, name), named) for name in ("BASIS", "NODES", "WALK", "CHUNK", "STATUS")])
     with connect(url, "navigation_reader") as conn:
-        conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
-        for name in ("BASIS", "NODES", "WALK", "CHUNK", "STATUS"):
-            plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + getattr(expand, name), named))
-            assert "Seq Scan" not in plan, (name, plan)
-            lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
-            for at, line in enumerate(lines):
-                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
-        conn.execute("RESET enable_seqscan")
         once = conn.execute(expand.WALK, named | {"types": ["chunk"], "ids": [g.a0], "all": True}).fetchall()
         twice = conn.execute(expand.WALK, named | {"types": ["chunk"] * 2, "ids": [g.a0] * 2, "all": True}).fetchall()
         assert Counter(map(tuple, twice)) == Counter(map(tuple, once))  # `UNION`: the rows a repeat adds are dropped

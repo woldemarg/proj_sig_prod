@@ -35,15 +35,13 @@ class Settings(settings.Settings):
 
 def _metrics(pool: ConnectionPool[http.Conn]) -> str:
     """Every number of each corpus's current run, one gauge family per name; a nested number is named by its path."""
-    families: dict[str, list[str]] = {}
-    with pool.connection() as conn:
-        for row in conn.execute(CURRENT):
-            for name, value in row["metrics"].items():
-                for part, number in value.items() if isinstance(value, dict) else [("", value)]:
-                    if isinstance(number, int | float):  # not a ratio a run without a predecessor leaves null
-                        family = f"ig_analytics_run_{name}" + (f"_{part}" if part else "")
-                        families.setdefault(family, []).append(f'{family}{{corpus_id="{row["corpus_id"]}"}} {number}')
-    return "".join(f"# TYPE {name} gauge\n" + "\n".join(samples) + "\n" for name, samples in families.items())
+    with pool.connection() as conn:  # a ratio a run without a predecessor leaves null is no sample
+        return http.gauges(
+            (f"ig_analytics_run_{name}" + (f"_{part}" if part else ""), row["corpus_id"], number)
+            for row in conn.execute(CURRENT)
+            for name, value in row["metrics"].items()
+            for part, number in (value.items() if isinstance(value, dict) else [("", value)])
+        )
 
 
 def create(url: str) -> FastAPI:

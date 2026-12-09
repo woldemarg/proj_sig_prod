@@ -15,7 +15,7 @@ import importlib.metadata
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from typing import Annotated, Any
 
 import psycopg
@@ -99,6 +99,16 @@ class Diagnostics(BaseModel):
 def errors(*statuses: int) -> dict[int | str, dict[str, Any]]:
     """The `responses` of a route that answers with these error statuses, for its OpenAPI document."""
     return {status: {"model": ErrorResponse, "description": "An error (10 §7)."} for status in statuses}
+
+
+def gauges(samples: Iterable[tuple[str, str, Any]]) -> str:
+    """`/metrics` text of `(family, corpus_id, value)` samples, one gauge family each; a value that is not a number,
+    such as a JSON null, is no sample."""
+    families: dict[str, list[str]] = {}
+    for family, corpus_id, value in samples:
+        if isinstance(value, int | float):
+            families.setdefault(family, []).append(f'{family}{{corpus_id="{corpus_id}"}} {value}')
+    return "".join(f"# TYPE {name} gauge\n" + "\n".join(lines) + "\n" for name, lines in families.items())
 
 
 def _answer(request: Request, error: ApiError) -> JSONResponse:

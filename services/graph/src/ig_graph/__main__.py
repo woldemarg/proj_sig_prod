@@ -51,20 +51,14 @@ class Settings(settings.Settings):
 def _metrics(pool: ConnectionPool[http.Conn]) -> str:
     """Every number of each corpus's latest batch statistics and counts, one gauge family per name, and its retired
     ratio (IM-38)."""
-    families: dict[str, list[str]] = {}
-    with pool.connection() as conn:
-        for row in conn.execute(LATEST):
-            for name, value in (row["statistics"] | row["statistics"]["counts"]).items():
-                if isinstance(value, int | float):  # not the numeric settings, nor a cold start's threshold
-                    sample = f'ig_graph_batch_{name}{{corpus_id="{row["corpus_id"]}"}} {value}'
-                    families.setdefault(name, []).append(sample)
-        retired = [
-            f'ig_graph_retired_ratio{{corpus_id="{r["corpus_id"]}"}} {r["ratio"]}'
-            for r in conn.execute(RETIRED)
-            if r["ratio"] is not None
+    with pool.connection() as conn:  # not the numeric settings, nor a cold start's threshold, nor a null ratio
+        batch = [
+            (f"ig_graph_batch_{name}", row["corpus_id"], value)
+            for row in conn.execute(LATEST)
+            for name, value in (row["statistics"] | row["statistics"]["counts"]).items()
         ]
-    gauges = "".join(f"# TYPE ig_graph_batch_{name} gauge\n" + "\n".join(s) + "\n" for name, s in families.items())
-    return gauges + ("# TYPE ig_graph_retired_ratio gauge\n" + "\n".join(retired) + "\n" if retired else "")
+        retired = [("ig_graph_retired_ratio", r["corpus_id"], r["ratio"]) for r in conn.execute(RETIRED)]
+    return http.gauges(batch + retired)
 
 
 def create(url: str) -> FastAPI:
