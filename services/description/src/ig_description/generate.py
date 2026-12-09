@@ -1,0 +1,290 @@
+"""The generation step (06 §7.5 steps 2 to 5, decision 24): a claimed node's summary written by the chat model.
+
+The context is built from the node's current passport: its terms, its entities, the texts of its representative chunks,
+and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
+edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. The passages
+are cut to an equal share so that the request, and a repair's request, stays within the profile's
+`context.max_input_tokens`, and once they are spent the terms, the names and the list are cut from their ends. The
+answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
+answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
+answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from
+the list; sentences are not counted. An invalid answer, a cut-off one included, takes one repair request that states
+what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a refusal, without a repair; the
+stored error carries whether a retry can succeed (10 §7). The links are stored as the node references their numbers
+stand for, with the passport's sketch and basis, the profile, the origin and the usage of both requests. Under the
+corpus's term-count lock, shared, the store compares that passport with the node's current one and stores `stale` when
+the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A failed
+generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
+
+import datetime as dt
+import math
+import re
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+import psycopg
+from ig_common import gateway
+from ig_common.worker import JobFailed
+
+from ig_description import passport, summaries
+
+PASSPORT = """
+SELECT top_terms, top_entities, medoid_chunks, members_sketch, basis FROM description.passports
+WHERE (corpus_id, node_ref) = (%(corpus)s, %(node)s)
+"""
+TEXTS = "SELECT chunk_id, text FROM ingestion_api.chunks_v1 WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(chunks)s)"
+RELATED = """
+SELECT 'concept:' || other FROM (
+    SELECT CASE WHEN concept_lo = %(id)s THEN concept_hi ELSE concept_lo END AS other, weight
+    FROM graph_api.concept_related_v1 WHERE corpus_id = %(corpus)s AND %(id)s IN (concept_lo, concept_hi)
+) related ORDER BY weight DESC, other LIMIT %(count)s
+"""
+BRIDGED = """
+SELECT 'community:' || other FROM (
+    SELECT CASE WHEN community_lo = %(id)s THEN community_hi ELSE community_lo END AS other, weight
+    FROM analytics_api.community_edges_v1 WHERE run_id = %(run)s AND %(id)s IN (community_lo, community_hi)
+) bridged ORDER BY weight DESC, other LIMIT %(count)s
+"""
+CHILDREN = """
+SELECT ref FROM (
+    SELECT 'community:' || community_id AS ref, community_id AS id, size AS weight FROM analytics_api.communities_v1
+    WHERE run_id = %(run)s AND parent_id = %(id)s
+    UNION ALL
+    SELECT 'concept:' || m.concept_id, m.concept_id, c.member_count FROM analytics_api.community_members_v1 m
+    JOIN graph_api.concepts_v1 c ON c.concept_id = m.concept_id
+    WHERE m.run_id = %(run)s AND m.community_id = %(id)s
+) children ORDER BY weight DESC, id LIMIT %(count)s
+"""  # a level-2 community's level-1 communities, or a level-1 community's concepts
+LABELS = """
+SELECT p.node_ref, s.title, p.top_terms FROM description.passports p
+LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref) AND s.state <> 'closed'
+WHERE p.corpus_id = %(corpus)s AND p.node_ref = ANY(%(refs)s)
+"""
+CURRENT = """
+SELECT p.members_sketch, p.basis, (f.config->'sketch'->>'size')::int FROM description.passports p
+JOIN pipeline_api.profiles_v1 f ON f.profile_id = p.passport_profile
+WHERE (p.corpus_id, p.node_ref) = (%(corpus)s, %(node)s)
+"""
+SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('description.terms'), hashtext(%(corpus)s))"
+# `concepts.LOCK`, shared: every passport writer holds it exclusively before its first write, and so before it locks a
+# summary row, so a store waits for a passport being written and never meets a writer in the other order
+CLOSING = ("title:", "links:")
+LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
+LABEL_TERMS, LABEL_BYTES = 3, 100  # the top terms that name a neighbour without a title; a label's length
+NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
+
+Ask = Callable[[dict[str, Any], Callable[[str], None] | None], tuple[str, str, dict[str, int]]]
+"""A chat completion of a request body: its text, its finish reason and its usage. Given a callable, the answer's text
+is passed to it as it comes."""
+
+
+class Invalid(Exception):
+    """An answer that is not a summary of the fixed shape, and what is wrong with it."""
+
+
+@dataclass(frozen=True)
+class Context:
+    """A generation's request and what its answer is read against."""
+
+    messages: list[dict[str, str]]
+    fields: dict[str, str]  # the user template's fields but the passages
+    passages: list[str]  # the representative chunks' texts, whole
+    neighbours: list[str]  # the node reference of each number of the list, from 1
+    sketch: list[int]  # the member sketch of the passport the context was built from
+    basis: dict[str, Any]  # and that passport's basis
+
+
+def tokens(text: str) -> int:
+    """A text's tokens, estimated from its bytes: three to a token."""
+    # ponytail: an estimate by bytes, no tokeniser; the provider's count is the usage, which WP8.8 sets beside it
+    return math.ceil(len(text.encode()) / 3)
+
+
+def cut(text: str, size: int) -> str:
+    """`text` cut to at most `size` bytes, on a character's boundary."""
+    return text.encode()[:size].decode(errors="ignore")
+
+
+def composed(
+    prompt: dict[str, str], fields: dict[str, str], passages: Sequence[str], bound: int
+) -> list[dict[str, str]]:
+    """The request's messages, the passages cut to an equal share of bytes until the estimate is within `bound`, and
+    once they are spent the fields too, each a list in rank order, so that its last items go first."""
+    share = max((len(p.encode()) for p in passages), default=0)
+    keep = max((len(f.encode()) for f in fields.values()), default=0)
+
+    def user() -> str:
+        cuts = (f"[{n}] {cut(p, share)}" for n, p in enumerate(passages, 1))
+        kept = {name: cut(field, keep) for name, field in fields.items()}
+        return prompt["user"].format(**kept, passages="\n\n".join(cuts))
+
+    text = user()
+    while (over := tokens(prompt["system"]) + tokens(text) - bound) > 0 and (share or keep):
+        if share:
+            share = max(0, share - max(1, 3 * over // len(passages)))
+        else:
+            keep = max(0, keep - max(1, 3 * over // len(fields)))
+        text = user()
+    return [{"role": "system", "content": prompt["system"]}, {"role": "user", "content": text}]
+
+
+def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, Any]) -> Context | None:
+    """The context of `node` under the summary profile `config`, or None when the node has no passport."""
+    named: dict[str, Any] = {"corpus": corpus, "node": node}
+    found = conn.execute(PASSPORT, named).fetchone()
+    if found is None:
+        return None
+    terms, entities, medoids, sketch, basis = found
+    kind, id_ = node.split(":")
+    named |= {"id": int(id_), "count": config["context"]["neighbours"], "run": basis.get("run_id")}
+    queries = [RELATED] if kind == "concept" else [BRIDGED, CHILDREN]
+    refs = [ref for query in queries for (ref,) in conn.execute(query, named)]
+    labels = {
+        ref: cut(title or ", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_BYTES)
+        for ref, title, top in conn.execute(LABELS, named | {"refs": refs})
+    }
+    neighbours = [ref for ref in refs if labels.get(ref)]
+    chunks = [m["chunk_id"] for m in medoids[: config["context"]["chunks"]]]
+    texts: dict[int, str] = dict(conn.execute(TEXTS, named | {"chunks": chunks}).fetchall())
+    fields = {
+        "terms": ", ".join(t["term"] for t in terms) or "none",
+        "entities": ", ".join(e["form"] for e in entities) or "none",
+        "neighbours": "\n".join(f"{n}. {labels[ref]}" for n, ref in enumerate(neighbours, 1)) or "none",
+    }
+    passages = [texts[c] for c in chunks if c in texts]
+    messages = composed(config["prompt"], fields, passages, config["context"]["max_input_tokens"])
+    return Context(messages, fields, passages, neighbours, sketch, basis)
+
+
+def closing(line: str) -> bool | None:
+    """Whether a line is a closing one (`Title:`, `Links:`) as `LINE` reads it: None while what it holds so far could
+    still become one."""
+    if LINE.match(line):
+        return True
+    start = line.lstrip(" \t*#_")
+    return None if start.isascii() and any(c.startswith(start.lower()) for c in CLOSING) else False
+
+
+class Split:
+    """A streamed answer's body let out as it comes, the closing lines held back however the text is cut."""
+
+    def __init__(self) -> None:
+        self.text, self.sent, self.closed = "", 0, False
+
+    def feed(self, piece: str) -> str:
+        """`piece` added to the answer; the body text it lets out."""
+        start = self.sent
+        self.text += piece
+        while not self.closed and self.sent < len(self.text):
+            begin = self.text.rfind("\n", 0, self.sent) + 1  # the line `sent` is in; past its start only if it is body
+            end = self.text.find("\n", self.sent)
+            judged = closing(self.text[begin : len(self.text) if end < 0 else end])
+            if judged:
+                self.closed = True
+            elif end >= 0:
+                self.sent = end + 1
+            elif judged is None:
+                break
+            else:
+                self.sent = len(self.text)
+        return self.text[start : self.sent]
+
+
+def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[str, str, list[int]]:
+    """The answer's title, body and link numbers, or `Invalid` naming what fails."""
+    if finish != "stop":
+        raise Invalid(f"the answer was cut off (`{finish}`)")
+    found = list(LINE.finditer(text))
+    body = (text[: found[0].start()] if found else text).strip()
+    named: dict[str, str] = {}
+    for m in found:
+        named.setdefault(m[1].lower(), m[2].strip(" \t\r*_"))
+    if not named.get("title"):
+        raise Invalid("it has no `Title:` line with a title")
+    if "links" not in named:
+        raise Invalid("it has no `Links:` line")
+    low, high = bounds
+    if not low <= len(body) <= high:
+        raise Invalid(f"its text has {len(body)} characters, not {low} to {high}")
+    numbers = list(dict.fromkeys(int(n) for n in re.findall(r"\d+", named["links"])))
+    if outside := [n for n in numbers if not 1 <= n <= count]:
+        raise Invalid(f"`Links:` names {outside}, not in the list 1 to {count}")
+    return named["title"], body, numbers
+
+
+def asked(client: httpx.Client, deadline: float) -> Ask:
+    """The gateway's chat completion, whole: a retryable failure is sent again while `deadline` allows (08 §7)."""
+
+    def ask(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
+        answer = gateway.request(client, "POST", "/v1/chat/completions", body, deadline=deadline)
+        [choice] = answer["choices"]
+        text: str = choice["message"]["content"]
+        if piece is not None:
+            piece(text)
+        return text, choice["finish_reason"], answer["usage"]
+
+    return ask
+
+
+def generate(
+    conn: psycopg.Connection,
+    corpus: str,
+    node: str,
+    token: dt.datetime,
+    profile: tuple[str, dict[str, Any]],
+    ask: Ask,
+    origin: str,
+    delta: Callable[[str], None] | None = None,
+) -> str | None:
+    """The node claimed with `token` generated under the summary `profile` (its id and configuration) and stored, the
+    body passed to `delta` as it comes when given: the state written (`fresh`, `stale`, `failed`), or None when the
+    claim no longer holds. `conn` holds no transaction across the call (autocommit)."""
+    profile_id, config = profile
+    built = context(conn, corpus, node, config)
+    if built is None:
+        return "failed" if summaries.fail(conn, corpus, node, token, NO_PASSPORT) else None
+    body = {"model": config["route"], "messages": built.messages, "max_tokens": config["output"]["max_tokens"]}
+    bound = config["context"]["max_input_tokens"]
+    used: list[dict[str, int]] = []
+    split = Split()
+
+    def answered(messages: list[dict[str, str]], piece: Callable[[str], None] | None) -> tuple[str, str, list[int]]:
+        text, finish, usage = ask(body | {"messages": messages}, piece)
+        used.append(usage)
+        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"])
+
+    def streamed(piece: str) -> None:
+        if delta is not None and (body_text := split.feed(piece)):
+            delta(body_text)
+
+    try:
+        try:
+            title, text, numbers = answered(built.messages, None if delta is None else streamed)
+        except Invalid as first:  # the repair's request is fitted to the bound as the first one is
+            prompt = config["prompt"] | {"user": config["prompt"]["user"] + "\n\n{repair}"}
+            note = config["prompt"]["repair"].format(error=first)
+            repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound)
+            title, text, numbers = answered(repair, None)
+    except Invalid as second:
+        message = f"the answer failed validation twice: {second}"
+        error = {"code": "content_rejected", "message": message, "retryable": False}
+        return "failed" if summaries.fail(conn, corpus, node, token, error) else None
+    except JobFailed as failure:
+        error = {"code": failure.code, "message": str(failure), "retryable": failure.retryable}
+        return "failed" if summaries.fail(conn, corpus, node, token, error) else None
+    usage = {k: sum(u.get(k, 0) for u in used) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
+    links = [built.neighbours[n - 1] for n in numbers]
+    usage["requests"] = len(used)
+    made = summaries.Summary(title, text, links, built.sketch, built.basis, profile_id, origin, usage)
+    with conn.transaction():
+        conn.execute(SHARED, {"corpus": corpus})
+        current = conn.execute(CURRENT, {"corpus": corpus, "node": node}).fetchone()
+        moved = (
+            current is not None
+            and current[1] != built.basis
+            and 1 - passport.similarity(built.sketch, current[0], current[2]) > config["stale_shift"]
+        )  # the passport moved on while the model wrote, and the members shifted as the refresh would stale them
+        state = "stale" if moved else "fresh"
+        return state if summaries.store(conn, corpus, node, token, made, state) else None
