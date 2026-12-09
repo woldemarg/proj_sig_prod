@@ -17,7 +17,9 @@ LLM gateway down?
   answer is within the bounds of 200 nodes and 1,000 edges. A second run on the same stack imports nothing and finds
   the same. The same walk passes in a browser.
 - The live upload of the reference articles reached a served map in two parts, one run each. Both communities the
-  second run split resolve through the API to their successors. It is reported and gates nothing.
+  second run split resolve through the API to their successors. So did the larger list the owner approved, 120 of its
+  150 articles: its second run's six merges and two splits retired 28 communities, and all 28 resolve to their
+  successors. Both runs are reported and gate nothing.
 
 Still the owner's:
 - **Whether the map reads well** (07's N-2): the screenshots of both walks and the two stacks are handed over outside
@@ -25,12 +27,16 @@ Still the owner's:
 - **The two-hop expansion time**, against the proposal's 10 ms ([below](#measurements)). It is reported here and
   claimed with Stage 5 (PL-65).
 
+The owner's answers at this gate (2026-12-09): Stage 7's passports read well enough for now; the rule that leaves a
+markup command out of a passport's words stays; the 110 titles of `tools/live/titles.txt` are approved, and their
+upload is [below](#the-larger-list).
+
 ## Acceptance criteria
 
 | Criterion | Where it is proven |
 |---|---|
 | 07 §10.3 no answer exceeds `max_nodes` or `max_edges` | `tests/test_navigation_reads.py::test_a_subgraph_reaches_the_nodes_within_its_hops_and_stays_within_its_bounds`; `tests/test_navigation_communities.py::test_a_node_s_children_come_heaviest_first_by_pages_within_the_bound`; `tests/test_navigation_map.py::test_a_window_gives_the_circles_that_meet_it_largest_first_within_the_limit`; `demo.py`: every answer of the walk, on both corpora |
-| 07 §10.4 merged-concept and split-community references resolve to their successors | `tests/test_navigation_reads.py::test_a_node_answers_with_its_details_its_status_and_its_successors` (planted concept redirects); `tests/test_navigation_communities.py::test_a_community_outside_the_served_run_answers_once_with_its_status_and_its_successors` (a planted split); the application follows a merge a bounded number of times (`tests/web/panels.test.mjs`); the live upload's two splits through the API |
+| 07 §10.4 merged-concept and split-community references resolve to their successors | `tests/test_navigation_reads.py::test_a_node_answers_with_its_details_its_status_and_its_successors` (planted concept redirects); `tests/test_navigation_communities.py::test_a_community_outside_the_served_run_answers_once_with_its_status_and_its_successors` (a planted split); the application follows a merge a bounded number of times (`tests/web/panels.test.mjs`); the live uploads' merges and splits through the API |
 | 07 §10.5 with the gateway stopped, the map, a node, a chunk and lexical search answer | `demo.py` walks with the gateway's container stopped; on the live stack, the gateway stopped and started again |
 | Failure row: gateway down → lexical fallback | `tests/test_navigation_search.py::test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_vectors_were`; the live stack: `hybrid`, then `lexical` with the gateway stopped, then `hybrid` again |
 | Failure row: a hub → a truncated answer within the bound | `tests/test_navigation_reads.py` (the fixture's hub, cut at its fan-out); `demo.py`: two hops from the largest concept, cut at 200 nodes and 1,000 edges |
@@ -84,13 +90,33 @@ Each half is one run (decisions 26 and 30).
 | lineage, both levels | 92 births | 72 continuations, 3 expansions, 2 splits, 15 deaths, 41 births |
 
 The served run switched to the second part's. Each community the second run split answers `split` with the
-communities it split into. The walk passed on the live map: 20 answers, the two successors' among them, all within the bounds, and `hybrid` search was
-hybrid, since the Qwen3 profile does not centre. With the gateway stopped, the same search answered lexically and the
-map and status still answered; once the gateway was started again, it was hybrid again.
+communities it split into. The walk passed on the live map: 20 answers, the two successors' among them, all within
+the bounds, and `hybrid` search was hybrid, since the Qwen3 profile does not centre. With the gateway stopped, the
+same search answered lexically and the map and status still answered; once the gateway was started again, it was
+hybrid again.
 
 On the live corpus level 2 is barely coarser than level 1 (57 against 65 communities), more so than on the recorded
 one (13 against 18). The live supergraph has its own components, and a community is connected. Whether the live map
 reads well is part of the owner's review; the profile's calibration is Stage 5's.
+
+### The larger list
+
+`demo.py --live fixtures/reference/titles.txt tools/live/titles.txt` in another Compose project of its own: the 150
+titles in two halves of 75. The source answered `429 Too Many Requests` to 30 of them after the loader's three tries,
+15 in each half and seven of the reference's among them, so the loader skipped them and the corpus holds 120 articles.
+
+| | Part 1 | Part 2 |
+|---|---:|---:|
+| articles, sealed batches | 60, 1–11 | 60, 12–22 |
+| texts extracted, failed | 3,711, 0 | 3,861, 0 |
+| concepts, related pairs | 428, 417 | 520, 494 |
+| anchors, co-mention edges | 2,927, 1,648 | 5,754, 3,308 |
+| communities, level 1 and 2 | 80, 73 | 94, 89 |
+| lineage, both levels | 153 births | 116 continuations, 3 contractions, 6 merges, 2 splits, 6 deaths, 54 births |
+
+Each half was again one run, and the served run switched to the second part's. All 28 communities the second run
+merged or split resolve through the API to their successors; the walk passed with 45 answers, the successors' among
+them, all within the bounds, and `hybrid` search was hybrid. Level 2 is again barely coarser than level 1.
 
 ## Measurements
 
@@ -105,10 +131,11 @@ requests each:
 
 The layout of 418 circles took 0.07 s to build.
 
-The expansion pilot ([11 §8](../ssd/infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks), PL-65) ran the API's walk,
-`expand.WALK`, from 100 random active concepts in SQL, inside the navigation container. That walk follows every
-relation with a fan-out of 200 per node and bounded rows. Each concept was walked twice. The corpus is small enough to stay in memory after the import and the walk
-before, so neither pass reads a cold cache, and the two agree:
+The expansion pilot ([11 §8](../ssd/infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks), PL-65)
+ran the API's walk, `expand.WALK`, from 100 random active concepts in SQL, inside the navigation container. That walk
+follows every relation with a fan-out of 200 per node and bounded rows. Each concept was walked twice. The corpus is
+small enough to stay in memory after the import and the walk before, so neither pass reads a cold cache, and the two
+agree:
 
 | Expansion | Median | 95th percentile |
 |---|---:|---:|
@@ -142,5 +169,6 @@ a failure as an empty row for its comparison, while the import is to refuse one.
 ## What is left to later stages
 
 - The summaries on the map, the description API's failure row, and the summary panel's stream: Stage 8.
-- The larger live upload, about 150 articles, once the owner approves the list in `tools/live/titles.txt`.
+- A fetch that waits as long as the source's `Retry-After` asks, so that a larger list arrives whole: the
+  loader's pause doubles from 1.5 s over three tries, which the source outlasted for 30 of 150 titles.
 - The expansion and map timings on the scale corpus, and the profile's calibration: Stage 5.

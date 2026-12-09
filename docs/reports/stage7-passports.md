@@ -29,7 +29,8 @@ process?
   superseded still emits its passports event, and Stage 8 enqueues a paid pre-warm after every such event: the
   pre-warm job generates nothing for a run that `runs_v1` does not hold as current.
 
-Still the owner's: **whether the passports read well.** A passport holds the corpus's own words: its top terms, entity
+**Whether the passports read well:** well enough for now, the owner answered at the Stage 9 gate (2026-12-09,
+[Stage 9 report](stage9-mind-map.md#verdict)). A passport holds the corpus's own words: its top terms, entity
 forms and the beginnings of its representative chunks. A sample of them cannot be committed, since the repository's
 documents carry no topic words (AGENTS). `demo.py` writes it where `IG_PASSPORT_SAMPLE` names a file, outside the
 repository; this report gives only counts.
