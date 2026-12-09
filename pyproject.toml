@@ -29,7 +29,7 @@ files = ["libs/ig_common/src", "services/analytics/src", "services/coordinator/s
 [tool.pytest.ini_options]
 testpaths = ["libs", "services", "tests", "tools"]
 addopts = "--import-mode=importlib -p no:cacheprovider -m 'not parity'"
-pythonpath = ["tools/parity", "tools/retrieval", "tests"]
+pythonpath = ["tools/parity", "tools/retrieval", "tools/live", "tests"]
 markers = ["parity: grows the reference corpus through the service path; the parity workflow runs it (-m parity)"]
 
 [[tool.mypy.overrides]]

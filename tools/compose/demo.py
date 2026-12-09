@@ -23,20 +23,54 @@ active concept of the corpus and every active community of the run has a passpor
 the nodes and their passports by level and each refresh job type's time per node it updated. Where `IG_PASSPORT_SAMPLE`
 names a file, it writes there the passports of the largest nodes of each level with the beginnings of their
 representative chunks, for the owner's reading: they hold the corpus's text, so the file belongs outside the repository.
+
+With `--live <titles file>...` it runs the live upload (plan WP9.7, decisions 26 to 30) in a Compose project of its own,
+with `demo.yaml` over the base file:
+
+    COMPOSE_PROJECT_NAME=<project> IG_PROXY_PORT=18080 IG_POSTGRES_PORT=15432 IG_API_URL=http://127.0.0.1:18080 \
+        IG_HOST_PYTHON=<interpreter> IG_QWEN3_MODEL=<model directory> \
+        uv run --no-project --with httpx python tools/compose/demo.py --live fixtures/reference/titles.txt
+
+The reference articles' titles, as above, or with `tools/live/titles.txt` after them, about 150 articles. It refuses
+to run without a project name of its own, or with `IG_API_URL` on another port than `IG_PROXY_PORT`, so that it never
+reaches the working stack, and while a server answers on the Qwen3 server's port.
+
+`IG_HOST_PYTHON` names an interpreter with the entity service's `model` extra and a GPU, and the embeddings server's
+packages; `IG_QWEN3_MODEL` the Qwen3 embedding model's directory; `IG_LIVE_WORK` the folder of its working files, which
+hold the corpus's text (a new temporary one by default). It starts the host's Qwen3 server, then the stack, and binds
+corpus `live` to the Qwen3 embedding profile and the `qwen3` growth profile (`tools/live/profiles.json`). It uploads
+the titles in two halves. For each it holds the entity and analytics processes, uploads and seals the half, extracts
+its texts on the host while the Qwen3 server is stopped (one model on the GPU), imports the mentions, then starts the
+entity process and, once the newest epoch reaches the half's last batch, the analytics process, so that the half is one
+run. It prints each half's counts, run and lineage, the summaries the passports event staled and the served run; the
+Qwen3 server keeps running for search's questions. If it stops on the way, it stops the Qwen3 server too, and the
+project is removed (`down -v`) before another run. The server listens on the host's loopback, which Docker Desktop's
+`host.docker.internal` reaches and a Linux engine's bridge address does not.
 """
 
 import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
-from m2 import COMPOSE, FIXTURE, PROFILES, bind, call, epochs, loaded
+from m2 import API, COMPOSE, FIXTURE, HEADERS, PROFILES, ROOT, bind, call, epochs, loaded
+
+sys.path.insert(0, str(ROOT / "tools" / "live"))
+from live import profile  # noqa: E402 - the live tools' folder is not this one
 
 CORPUS, RUN, PASSPORTS = "demo", "analytics.run.completed.v1", "description.passports.updated.v1"
 GATEWAY, SAMPLE = "llm-gateway", os.environ.get("IG_PASSPORT_SAMPLE", "")
+LIVE, LIVE_CORPUS = [*COMPOSE, "-f", str(ROOT / "deploy" / "compose" / "demo.yaml")], "live"
+HOST, QWEN3 = os.environ.get("IG_HOST_PYTHON", ""), "http://127.0.0.1:8090/health"  # the host's model interpreter
+SEALED, COUNTS = "ingestion.batch.sealed.v1", ("concepts", "related_to_edges", "anchors", "comention_edges")
+SERVERS: list[subprocess.Popen[bytes]] = []  # the Qwen3 servers started, the newest last
 CHECK = """
 import json, os, sys
 import psycopg
@@ -105,16 +139,16 @@ print(json.dumps({"levels": levels, "others": others, "sample": sample}))
 """
 
 
-def newest_run() -> dict[str, Any] | None:
-    """The completion of the corpus's `last_run`, if it is on the corpus's last epoch."""
-    corpus = call("GET", f"/corpora/{CORPUS}")
-    found = next((run for run in epochs(CORPUS, RUN) if run["run_id"] == corpus["last_run"]), None)
-    return found if found and found["based_on_epoch"] == corpus["last_epoch"] == 8 else None
+def newest_run(corpus_id: str = CORPUS, epoch: int = 8) -> dict[str, Any] | None:
+    """The completion of the corpus's `last_run`, if it is on the corpus's last epoch, `epoch`."""
+    corpus = call("GET", f"/corpora/{corpus_id}")
+    found = next((run for run in epochs(corpus_id, RUN) if run["run_id"] == corpus["last_run"]), None)
+    return found if found and found["based_on_epoch"] == corpus["last_epoch"] == epoch else None
 
 
-def passported(run: dict[str, Any]) -> bool:
+def passported(run: dict[str, Any], corpus: str = CORPUS) -> bool:
     """Whether the newest passports event of each stream is at or beyond the run's epoch and the run."""
-    newest = {payload["scope"]: payload["basis"] for payload in epochs(CORPUS, PASSPORTS)}
+    newest = {payload["scope"]: payload["basis"] for payload in epochs(corpus, PASSPORTS)}
     concepts, runs = newest.get("concepts", {}), newest.get("communities", {})
     return bool(concepts.get("epoch", 0) >= run["based_on_epoch"] and runs.get("run_id") == run["run_id"])
 
@@ -188,7 +222,152 @@ def passports(run: dict[str, Any]) -> bool:
     return read["others"] > 0 or any(nodes != held for nodes, held in read["levels"].values())
 
 
+def healthy() -> bool:
+    """Whether the host's Qwen3 server answers."""
+    try:
+        with urllib.request.urlopen(QWEN3, timeout=2) as answer:
+            return bool(answer.status == 200)
+    except OSError:
+        return False
+
+
+def serve(work: Path) -> subprocess.Popen[bytes]:
+    """The host's Qwen3 server, once it answers; it logs the texts it embeds in `work`."""
+    command = [
+        HOST,
+        "-B",
+        str(ROOT / "tools/retrieval/embedder.py"),
+        os.environ["IG_QWEN3_MODEL"],
+        str(work / "served.jsonl"),
+    ]
+    server = subprocess.Popen(command, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+    if not waited(lambda: server.poll() is not None or healthy()) or server.poll() is not None:
+        server.terminate()  # a process that never answered leaves the GPU; one that exited is reaped
+        server.wait(60)
+        sys.exit("the Qwen3 server did not start")
+    return server
+
+
+def tool(work: Path, *args: str) -> Any:
+    """`tools/live/live.py <args>`: `extract` in `IG_HOST_PYTHON`, the others in the entity image, which connects as
+    the entity process does; its JSON line."""
+    if args[0] == "extract":
+        files = [str(work / name) for name in args[1:]]
+        command = [HOST, "-B", str(ROOT / "tools/live/live.py"), "extract", *files]
+    else:
+        mounts = ["-v", f"{ROOT / 'tools/live'}:/repo/tools/live:ro", "-v", f"{work}:/work"]
+        files = [f"/work/{name}" if name.endswith(".jsonl") else name for name in args[1:]]
+        command = [
+            *LIVE,
+            "run",
+            "--rm",
+            "--no-deps",
+            *mounts,
+            "entity",
+            "python",
+            "/repo/tools/live/live.py",
+            args[0],
+            *files,
+        ]
+    done = subprocess.run(command, capture_output=True, text=True, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
+    if done.returncode:
+        sys.exit(f"live.py {args[0]}: {done.stderr.strip().splitlines()[-1:]}")
+    return json.loads(done.stdout.splitlines()[-1])
+
+
+def upload(work: Path, part: str, titles: list[str]) -> None:
+    """The loader in the ingestion image, on the part's titles: registered, processed and sealed."""
+    (work / part).write_text("\n".join(titles) + "\n", encoding="utf-8")
+    loader = ["python", "-m", "ig_ingestion.loader", "http://proxy:8080", LIVE_CORPUS, "--titles", f"/source/{part}"]
+    token = ["-e", f"IG_API_TOKEN={HEADERS['Authorization'].removeprefix('Bearer ')}"]
+    subprocess.run(
+        [*LIVE, "run", "--rm", "--no-deps", *token, "-v", f"{work}:/source:ro", "ingestion", *loader], check=True
+    )
+
+
+def reached(seq: int) -> dict[str, Any] | None:
+    """The live corpus's newest epoch, once it reaches batch `seq`."""
+    published = epochs(LIVE_CORPUS)
+    return published[-1] if published and published[-1]["through_batch_seq"] >= seq else None
+
+
+def mapped(run: dict[str, Any]) -> dict[str, Any] | None:
+    """The live corpus's status, once its map is the run's."""
+    status: dict[str, Any] = call("GET", f"/corpora/{LIVE_CORPUS}/status")
+    return status if (status["run_id"], status["map_state"]) == (run["run_id"], "served") else None
+
+
+def part(work: Path, number: int, titles: list[str]) -> dict[str, Any] | None:
+    """One part of the live upload, analytics held until its last epoch; its run, or None if a wait ran out. The Qwen3
+    server embeds the part, is stopped while the extractor holds the GPU, and answers again afterwards."""
+    subprocess.run([*LIVE, "stop", "entity", "analytics"], check=True)
+    upload(work, f"part{number}.txt", titles)
+    sealed = max(event["batch_seq"] for event in epochs(LIVE_CORPUS, SEALED))
+    found = tool(work, "texts", LIVE_CORPUS, "texts.jsonl")
+    SERVERS[-1].terminate()  # one model on the GPU at a time
+    SERVERS[-1].wait(60)
+    extracted = tool(work, "extract", "texts.jsonl", "cache.jsonl")
+    print(f"\npart {number}: {len(titles)} titles, batches through {sealed}; {found['texts']} texts to extract,")
+    print(f"{extracted['extracted']} extracted ({extracted['failed']} failed)", flush=True)
+    SERVERS.append(serve(work))  # for the next part's upload and for search's questions
+    stored = tool(work, "import", "texts.jsonl", "cache.jsonl")
+    print(f"{stored['rows_found']} rows found, {stored['stored']} stored")
+    subprocess.run([*LIVE, "start", "entity"], check=True)
+    if (epoch := waited(reached, sealed)) is None:
+        print(f"no epoch reached batch {sealed}")
+        return None
+    # The queued run is raised to the newest epoch. A job claimed before the raise runs on that epoch too, and the
+    # one the missed raise enqueues then returns that run (IM-06): the part is one run either way.
+    subprocess.run([*LIVE, "start", "analytics"], check=True)
+    run: dict[str, Any] | None = waited(newest_run, LIVE_CORPUS, epoch["epoch"])
+    if run is None or not waited(passported, run, LIVE_CORPUS) or (status := waited(mapped, run)) is None:
+        print(f"no run, passports or served map on epoch {epoch['epoch']}")
+        return None
+    newest = {payload["scope"]: payload for payload in epochs(LIVE_CORPUS, PASSPORTS)}["communities"]
+    print(f"epoch {epoch['epoch']}: " + ", ".join(f"{k} {epoch['counts'][k]}" for k in COUNTS))
+    print(f"run {run['run_id']}: communities by level {run['communities_by_level']}, lineage {run['lineage']}")
+    print(f"summaries staled: {newest['summaries_staled']}; the map: {status['map_state']}, run {status['run_id']}")
+    return run
+
+
+def live(titles: list[Path]) -> int:
+    """The live upload in two parts; exit 1 if a part's run is not served."""
+    project, port = os.environ.get("COMPOSE_PROJECT_NAME", ""), int(os.environ.get("IG_PROXY_PORT", "8080"))
+    if project in ("", "insightgraph") or urllib.parse.urlsplit(API).port != port:
+        sys.exit("--live runs in a Compose project of its own: set COMPOSE_PROJECT_NAME, its ports and IG_API_URL")
+    if healthy():
+        sys.exit("a server already answers on the Qwen3 server's port: stop it first")
+    work = Path(os.environ.get("IG_LIVE_WORK") or tempfile.mkdtemp(prefix="ig-live-")).resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    print(f"working files, which hold corpus text: {work}")
+    lines = [line.strip() for path in titles for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    runs = []
+    try:
+        SERVERS.append(serve(work))  # before the gateway, which probes its embedding routes at its start
+        subprocess.run([*LIVE, "up", "--wait", "--build"], check=True)
+        services = (*PROFILES, "analytics", "description", "navigation")
+        instead = {
+            "embedding": profile(ROOT / "tools/retrieval/profiles.json", "embedding", "qwen3"),
+            "growth": profile(ROOT / "tools/live/profiles.json", "growth", "qwen3"),
+        }
+        bind(LIVE_CORPUS, "the live upload", services, instead)
+        for number, titled in enumerate((lines[: len(lines) // 2], lines[len(lines) // 2 :]), start=1):
+            if (run := part(work, number, titled)) is None:
+                return 1
+            runs.append(run)
+    finally:
+        if len(runs) < 2:
+            for server in SERVERS:
+                server.terminate()
+            print(f"the live upload stopped: remove project {project} (`down -v`) before another run")
+    print(f"\nthe served run switched from {runs[0]['run_id']} to {runs[1]['run_id']}")
+    print(f"the Qwen3 server (process {SERVERS[-1].pid}) keeps answering search's questions; stop it when done")
+    return 0
+
+
 def main() -> int:
+    if sys.argv[1:2] == ["--live"]:
+        return live([Path(name) for name in sys.argv[2:]])
     services = (*PROFILES, "analytics", "description", "navigation")
     bind(CORPUS, "the reference corpus, both layers, communities and passports", services)
     subprocess.run([*COMPOSE, "stop", GATEWAY], check=True)

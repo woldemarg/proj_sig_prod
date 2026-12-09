@@ -1,0 +1,15 @@
+# The live runs of M-demo (plan WP9.7, decisions 27 to 30), over the base file, in a Compose project of their own:
+#
+#     docker compose -p <project> -f deploy/compose/compose.yaml -f deploy/compose/demo.yaml up --wait --build
+#
+# The gateway reads the routes file IG_DEMO_ROUTES names, by default `gateway.live.json`, whose `embedding_qwen3`
+# route a Qwen3 server on the host answers (`tools/retrieval/embedder.py`, on port 8090). The gateway probes its
+# embedding routes once, at its start, so that server is started first. The base file's stub still answers the parity
+# route. `tools/compose/demo.py --live` runs the whole sequence.
+services:
+  llm-gateway:
+    environment:
+      IG_EMBEDDING_HOST_KEY: host
+    extra_hosts: ["host.docker.internal:host-gateway"]  # the host's server; Docker Desktop names it without the entry
+    volumes:
+      - ./${IG_DEMO_ROUTES:-gateway.live.json}:/config/gateway.json:ro
