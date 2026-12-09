@@ -231,10 +231,22 @@ def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:
 
 @pytest.mark.parametrize(
     ("stop", "text", "finish"),
-    [("stop_sequence", "An answer", "stop"), ("model_context_window_exceeded", "", "length")],
+    [
+        ("stop_sequence", "An answer", "stop"),
+        ("model_context_window_exceeded", "", "length"),
+        ("pause_turn", "An answer", "length"),  # a turn that did not finish
+        ("tool_use", "An answer", "length"),
+    ],
 )
-def test_a_stop_sequence_is_a_stop_and_a_full_context_window_a_length(stop: str, text: str, finish: str) -> None:
+def test_a_stop_sequence_is_a_stop_and_a_full_context_window_or_an_unfinished_turn_a_length(
+    stop: str, text: str, finish: str
+) -> None:
     assert adapter.answered(provided(stop, text), "first").finish == finish
+
+
+def test_an_unfinished_turn_without_text_is_an_empty_completion() -> None:
+    with pytest.raises(adapter.Empty):
+        adapter.answered(provided("pause_turn", ""), "first")
 
 
 def test_a_provider_429_reaches_the_caller_as_429_with_retry_after(chat: Any) -> None:  # acceptance criterion 2

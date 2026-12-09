@@ -22,6 +22,7 @@ Finish = Literal["stop", "length"]
 CONFIGURATION = {"authentication_error", "billing_error", "permission_error", "not_found_error"}  # 401, 402, 403, 404
 INVALID = {"invalid_request_error", "request_too_large"}  # 400, 413
 LENGTH = {"max_tokens", "model_context_window_exceeded"}  # thinking shares the cap, so text may not have come
+STOP = {"end_turn", "stop_sequence"}  # a finished answer: any other stop with text did not finish (a pause, a tool)
 SPENT = {"enforced_spend_limit_reached", "contract_spend_limit_reached"}  # requests fail until access resumes
 logging.getLogger("anthropic").setLevel(logging.INFO)
 
@@ -104,7 +105,7 @@ def answered(message: Message, backend: str) -> Answer:
     usage["total_tokens"] = prompt + used.output_tokens
     if read is not None:
         usage["cached_prompt_tokens"] = read
-    finish: Finish = "length" if message.stop_reason in LENGTH else "stop"
+    finish: Finish = "stop" if message.stop_reason in STOP else "length"
     return Answer(message.id, message.model, text, finish, usage)
 
 

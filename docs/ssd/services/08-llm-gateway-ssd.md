@@ -205,7 +205,7 @@ What it maps back:
 | Provider's answer | Gateway's answer |
 |---|---|
 | `stop_reason` `end_turn` or `stop_sequence` | `finish_reason = stop` |
-| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap); [Proposed] `model_context_window_exceeded` alike (PL-86) | `finish_reason = length` |
+| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap); [Proposed] `model_context_window_exceeded` alike, and `pause_turn` or `tool_use` with text, a turn that did not finish (PL-86) | `finish_reason = length` |
 | `stop_reason` `refusal` | before any byte: `422 content_rejected`; after the first: an `error` event with `content_rejected` |
 | no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected` |
 | usage | the Messages usage under the names above: `prompt_tokens` counts every input token, those read from or written to the provider's cache included; `completion_tokens` counts the output tokens, thinking included; `cached_prompt_tokens` the input read from the cache |
