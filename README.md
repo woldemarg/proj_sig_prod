@@ -416,7 +416,8 @@ uv run python scripts/check.py lint types   # лише названі стаді
   COMPOSE_PROJECT_NAME=<проєкт> IG_PROXY_PORT=18080 IG_POSTGRES_PORT=15432 IG_API_URL=http://127.0.0.1:18080 \
     IG_HOST_PYTHON=<інтерпретатор> IG_QWEN3_MODEL=<каталог моделі> \
     uv run python tools/compose/demo.py --live fixtures/reference/titles.txt   # 40 статей еталонного корпусу
-  # ще 110 статей після них (разом ≈ 150; список на погодження власника):
+  # ще 110 статей після них (разом 150; власник погодив список 2026-12-09, з них прийшло 120 —
+  # джерело відповіло 429 на 30, див. звіт етапу 9):
   #   ... demo.py --live fixtures/reference/titles.txt tools/live/titles.txt
   ```
 

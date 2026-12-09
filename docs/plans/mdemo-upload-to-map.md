@@ -725,11 +725,14 @@ the middleware a streamed body (8.2, 8.5); the provider's wire format, the image
   `size_change` 0.25), so that a merge or a split names its successors on the map; they are the owner's to change
   at the same gate. Decided 2026-12-08: level-2 resolution 0.5, the rest as started (PL-77).
 - **The larger live corpus.** A titles file of about 150 articles is proposed in WP9.7's PR; its content is the
-  owner's to approve or replace. Without it the live run stays on the reference list.
+  owner's to approve or replace. Without it the live run stays on the reference list. Decided 2026-12-09: the 110
+  titles are approved; the source answered `429` to 30 of the 150, so the run kept 120
+  ([Stage 9 report](../reports/stage9-mind-map.md#the-larger-list)).
 - **The key and the budget.** The key is first needed for the ten-request smoke after WP8.2, then from WP8.8;
   without it the smoke opens WP8.8 instead. Decision 26's budget of 2,000 requests is a proposal.
 - **Three reviews by eye:** the passport sample (Stage 7), the map (Stage 9), the summary sample and its language
-  rule (Stage 8, D-2).
+  rule (Stage 8, D-2). Decided 2026-12-09 for the passports: they read well enough for now. The map and the
+  summaries stay open.
 - **Stop-word lists:** the default passport profile carries English and Ukrainian and applies their union to a
   chunk without a language; another language is added as data when a corpus needs it.
 - Carried from M2: the 0.02 margin sentence of 07 §10; uploading the same bytes after a `DELETE`; the `ETag` while

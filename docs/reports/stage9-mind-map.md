@@ -18,8 +18,8 @@ LLM gateway down?
   the same. The same walk passes in a browser.
 - The live upload of the reference articles reached a served map in two parts, one run each. Both communities the
   second run split resolve through the API to their successors. So did the larger list the owner approved, 120 of its
-  150 articles, whose second run merged six communities and split two: all 28 that it retired resolve. Both are
-  reported and gate nothing.
+  150 articles: its second run's six merges and two splits retired 28 communities, and all 28 resolve to their
+  successors. Both runs are reported and gate nothing.
 
 Still the owner's:
 - **Whether the map reads well** (07's N-2): the screenshots of both walks and the two stacks are handed over outside
