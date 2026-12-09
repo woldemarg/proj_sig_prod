@@ -9,18 +9,27 @@ const $ = (id) => document.getElementById(id);
 const canvas = $("map");
 const ctx = canvas.getContext("2d");
 const panel = $("panel");
+const blank = panel.cloneNode(true); // the panel before a node is opened
 const tree = new Map(); // "top" or a community's reference → its answer of `GET /map`, with the window it was for
-const asked = new Set();
+const asked = new Set(); // the keys of the map requests in flight since the map was last dropped
 let api = null;
 let view = null;
 let drawn = [];
 let selected = null;
 let served; // the served run, layout profile and map state the last status named: another drops the map
-let generation = 0; // moves when the map is dropped, so that an answer asked before is dropped too
-let shown = 0; // the panel's latest request: an earlier one's answer, arriving later, is dropped
+let generation = 0; // moves when the map is dropped or a session starts: an answer or failure asked before is dropped
+let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
 let timer;
 
+// Drops the map; the requests in flight no longer count, so the next `load` asks again.
+function drop() {
+  tree.clear();
+  asked.clear();
+  generation += 1;
+}
+
 function failed(error) {
+  if (!api) return; // the session was refused already
   if (error.status === 401) {
     sessionStorage.removeItem("token");
     api = null;
@@ -46,11 +55,12 @@ function load() {
     api
       .map({ parent, bbox: now })
       .then((answer) => {
-        if (born === generation) tree.set(key, { ...answer, window: now });
+        if (born !== generation) return;
+        tree.set(key, { ...answer, window: now });
         render();
       })
-      .catch(failed)
-      .finally(() => asked.delete(key));
+      .catch((error) => born === generation && failed(error))
+      .finally(() => born === generation && asked.delete(key));
   }
 }
 
@@ -70,7 +80,7 @@ async function showing(request, show) {
     const answer = await request();
     if (ticket === shown) show(answer);
   } catch (error) {
-    failed(error);
+    if (ticket === shown) failed(error);
   }
 }
 
@@ -103,10 +113,7 @@ async function poll(asking) {
     $("status").textContent = `${status.corpus_id} · epoch ${epoch} · lag ${status.lag ?? "none"} · map ${status.map_state}`;
     const now = [status.run_id, status.layout, status.map_state].join(" ");
     if (now !== served) {
-      if (served !== undefined) {
-        tree.clear();
-        generation += 1;
-      }
+      if (served !== undefined) drop();
       served = now;
       render();
     }
@@ -128,9 +135,12 @@ function start() {
   const [token, corpus] = [sessionStorage.getItem("token"), sessionStorage.getItem("corpus")];
   if (!token || !corpus) return signIn("");
   api = client(token, corpus);
-  tree.clear();
-  generation += 1;
+  drop(); // and nothing of a session before: its panel, selection and view, and its answers still in flight
   served = undefined;
+  shown += 1;
+  selected = null;
+  view = null;
+  panel.replaceChildren(...blank.cloneNode(true).childNodes);
   $("sign-in").hidden = true;
   $("app").hidden = false;
   resize();
