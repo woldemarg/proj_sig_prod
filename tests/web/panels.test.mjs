@@ -1,0 +1,99 @@
+// The panels (web/panels.mjs): a successor followed a bounded number of times, a node's name, and no string set as
+// markup anywhere in the application (11 §6, PL-61).
+
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+
+import { entity, FOLLOW, follow, named, SEEDS } from "../../web/panels.mjs";
+
+const WEB = new URL("../../web/", import.meta.url);
+
+function nodes(entries) {
+  const asked = [];
+  const get = async (ref) => {
+    asked.push(ref);
+    return { node_ref: ref, status: "active", redirect: null, ...entries[ref] };
+  };
+  return { asked, get };
+}
+
+test("a merged node is followed to its successor", async () => {
+  const { asked, get } = nodes({ "concept:1": { status: "merged", redirect: ["concept:2"] } });
+  assert.equal((await follow("concept:1", get)).node_ref, "concept:2");
+  assert.deepEqual(asked, ["concept:1", "concept:2"]);
+});
+
+test("a chain of merges is followed at most FOLLOW times, a cycle included", async () => {
+  const { asked, get } = nodes({
+    "concept:1": { status: "merged", redirect: ["concept:2"] },
+    "concept:2": { status: "merged", redirect: ["concept:1"] },
+  });
+  const detail = await follow("concept:1", get);
+  assert.equal(asked.length, FOLLOW + 1);
+  assert.equal(detail.status, "merged");
+});
+
+test("a split is not followed: its successors are the reader's choice", async () => {
+  const { get } = nodes({ "community:1": { status: "split", redirect: ["community:2", "community:3"] } });
+  assert.equal((await follow("community:1", get)).node_ref, "community:1");
+});
+
+// A client whose entity is mentioned by `mentioned` chunks, each of which activates two concepts.
+function mentions(mentioned) {
+  const calls = [];
+  const api = {
+    node: async (ref) => ({ node_ref: ref, status: "active", redirect: null }),
+    neighbors: async (ref, relation, limit) => {
+      calls.push(["neighbors", ref, relation, limit]);
+      const count = Math.min(mentioned, limit);
+      const nodes = Array.from({ length: count }, (_, i) => ({ node_ref: `chunk:${i + 1}`, label: "a document" }));
+      return { nodes, truncated: mentioned > limit };
+    },
+    subgraph: async (seeds, hops, relations) => {
+      calls.push(["subgraph", seeds, hops, relations]);
+      const concepts = seeds.flatMap((seed) => [1, 2].map((k) => ({ node_ref: `concept:${seed.split(":")[1]}${k}` })));
+      return { nodes: [...seeds.map((node_ref) => ({ node_ref })), ...concepts], truncated: false };
+    },
+  };
+  return { api, calls };
+}
+
+test("an entity of many chunks lists the first SEEDS of them and their concepts, one hop away", async () => {
+  const { api, calls } = mentions(250);
+  const found = await entity("entity:9", api);
+  assert.equal(SEEDS, 20);
+  assert.equal(found.detail.node_ref, "entity:9");
+  assert.equal(found.chunks.length, SEEDS);
+  assert.equal(found.concepts.length, 2 * SEEDS);
+  assert.ok(found.concepts.every((n) => n.node_ref.startsWith("concept:")));
+  assert.deepEqual(found.cut, { chunks: true, concepts: false });
+  assert.deepEqual(calls[0], ["neighbors", "entity:9", "MENTIONS", SEEDS]);
+  assert.deepEqual(calls[1].slice(2), [1, ["ACTIVATES"]]);
+  assert.deepEqual(calls[1][1], found.chunks.map((n) => n.node_ref));
+});
+
+test("an entity no chunk mentions asks for no subgraph", async () => {
+  const { api, calls } = mentions(0);
+  const found = await entity("entity:9", api);
+  assert.deepEqual([found.chunks, found.concepts, found.cut], [[], [], { chunks: false, concepts: false }]);
+  assert.equal(calls.length, 1);
+});
+
+test("a node's name is its title, else its first terms, else its label, else its reference", () => {
+  const terms = [{ term: "alpha" }, { term: "beta" }, { term: "gamma" }, { term: "delta" }];
+  const detail = { node_ref: "concept:1", label: "a label", passport: { top_terms: terms }, summary: { title: "T" } };
+  assert.equal(named(detail), "T");
+  assert.equal(named({ ...detail, summary: null }), "alpha, beta, gamma");
+  assert.equal(named({ ...detail, summary: null, passport: null }), "a label");
+  assert.equal(named({ node_ref: "entity:2", label: null, passport: null, summary: null }), "entity:2");
+});
+
+test("the application sets no string as markup and runs no string as code", () => {
+  const sinks = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|setAttribute\(\s*["']on/;
+  const files = readdirSync(WEB).filter((name) => /\.(mjs|html)$/.test(name));
+  assert.ok(files.includes("app.mjs") && files.includes("index.html"));
+  for (const name of files) assert.doesNotMatch(readFileSync(new URL(name, WEB), "utf8"), sinks, name);
+  const page = readFileSync(new URL("index.html", WEB), "utf8");
+  assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
+});

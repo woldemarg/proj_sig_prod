@@ -1,0 +1,23 @@
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #1d2733; background: #f6f8fb; }
+#sign-in { max-width: 22rem; margin: 15vh auto; display: grid; gap: 0.75rem; }
+#sign-in label { display: grid; gap: 0.25rem; }
+#refused { color: #c0392b; min-height: 1.4em; }
+#app { height: 100%; display: grid; grid-template-rows: auto 1fr; }
+#app[hidden], #sign-in[hidden] { display: none; }
+header { display: flex; gap: 0.75rem; align-items: center; padding: 0.5rem 0.75rem; border-bottom: 1px solid #d5dde8; }
+#search { display: flex; gap: 0.25rem; flex: 1; }
+#search input { flex: 1; min-width: 8rem; }
+#status { color: #4a5a70; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+main { display: grid; grid-template-columns: 1fr min(24rem, 40vw); min-height: 0; }
+#map { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; background: #fff; }
+#map:focus-visible { outline: 2px solid #1f5fa8; outline-offset: -2px; }
+#panel { overflow: auto; padding: 0.75rem 1rem; border-left: 1px solid #d5dde8; }
+#panel h2 { font-size: 1.1rem; margin: 0 0 0.25rem; overflow-wrap: anywhere; }
+#panel h3 { font-size: 0.9rem; margin: 1rem 0 0.25rem; color: #4a5a70; }
+#panel ul { list-style: none; padding: 0; margin: 0; }
+#panel li button { all: unset; cursor: pointer; color: #1f5fa8; overflow-wrap: anywhere; }
+#panel li button:hover, #panel li button:focus-visible { text-decoration: underline; }
+#panel pre { white-space: pre-wrap; font-size: 0.8rem; }
+.meta { color: #4a5a70; margin: 0; overflow-wrap: anywhere; }
+.text { white-space: pre-wrap; }

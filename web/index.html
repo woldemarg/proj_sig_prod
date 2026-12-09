@@ -4,9 +4,37 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>InsightGraph</title>
+  <link rel="icon" href="favicon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.mjs"></script>
 </head>
 <body>
-  <h1>InsightGraph</h1>
-  <p>The map of a corpus is drawn here.</p>
+  <form id="sign-in" hidden>
+    <h1>InsightGraph</h1>
+    <label>Corpus <input name="corpus" required autocomplete="off"></label>
+    <label>Role token <input name="token" type="password" required autocomplete="off"></label>
+    <button>Open the map</button>
+    <p id="refused" role="alert"></p>
+  </form>
+  <div id="app" hidden>
+    <header>
+      <form id="search" role="search">
+        <input name="query" type="search" placeholder="Search the corpus" aria-label="Search" required maxlength="2000">
+        <select name="mode" aria-label="Search mode">
+          <option>hybrid</option>
+          <option>lexical</option>
+          <option>bridge</option>
+        </select>
+        <button>Search</button>
+      </form>
+      <button id="top" type="button">Whole map</button>
+      <output id="status"></output>
+      <button id="sign-out" type="button">Sign out</button>
+    </header>
+    <main>
+      <canvas id="map" tabindex="0" aria-label="The map of the corpus: + and - zoom, the arrows pan, Enter opens the circle at the centre"></canvas>
+      <aside id="panel" aria-live="polite"><p>Click a circle, or search.</p></aside>
+    </main>
+  </div>
 </body>
 </html>
