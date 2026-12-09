@@ -64,5 +64,5 @@ lower factor on a tie. 0.9 is 68 concepts from the reference, 1.0 is 196 and 0.8
 # the host's Qwen3 server on port 8090, in an interpreter with its packages
 <interpreter> -B tools/retrieval/embedder.py <Qwen3 model directory> <log file>
 IG_REFERENCE_JOURNAL=<journal> uv run python tools/live/live.py embed <vectors.npy>
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_CORETYPE=Haswell uv run python tools/live/live.py sweep <vectors.npy>
+uv run python tools/live/live.py sweep <vectors.npy>
 ```

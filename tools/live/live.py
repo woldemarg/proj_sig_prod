@@ -133,6 +133,9 @@ def mean_cosine(vectors: np.ndarray) -> float:
 
 
 def sweep(source: Path) -> int:
+    # one numeric thread per growth, pinned as the image pins it (`ig_graph.latent.NUMERIC`, 04 §4), before NumPy
+    # loads here and before the pool starts its processes, which take it from the environment
+    os.environ |= {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "OPENBLAS_CORETYPE": "Haswell"}
     import numpy as np
 
     parity = profile(ROOT / "services" / "graph" / "src" / "ig_graph" / "profiles.json", "growth", "parity")["config"]

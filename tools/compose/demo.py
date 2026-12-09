@@ -242,6 +242,8 @@ def serve(work: Path) -> subprocess.Popen[bytes]:
     ]
     server = subprocess.Popen(command, env=os.environ | {"PYTHONDONTWRITEBYTECODE": "1"})
     if not waited(lambda: server.poll() is not None or healthy()) or server.poll() is not None:
+        server.terminate()  # a process that never answered leaves the GPU; one that exited is reaped
+        server.wait(60)
         sys.exit("the Qwen3 server did not start")
     return server
 
@@ -314,7 +316,9 @@ def part(work: Path, number: int, titles: list[str]) -> dict[str, Any] | None:
     if (epoch := waited(reached, sealed)) is None:
         print(f"no epoch reached batch {sealed}")
         return None
-    subprocess.run([*LIVE, "start", "analytics"], check=True)  # its queued run has been raised to the newest epoch
+    # The queued run is raised to the newest epoch. A job claimed before the raise runs on that epoch too, and the
+    # one the missed raise enqueues then returns that run (IM-06): the part is one run either way.
+    subprocess.run([*LIVE, "start", "analytics"], check=True)
     run: dict[str, Any] | None = waited(newest_run, LIVE_CORPUS, epoch["epoch"])
     if run is None or not waited(passported, run, LIVE_CORPUS) or (status := waited(mapped, run)) is None:
         print(f"no run, passports or served map on epoch {epoch['epoch']}")
