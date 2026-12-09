@@ -1,6 +1,7 @@
 """The edge of the Compose project (11 §6, PL-36), as far as it is read from the files: the proxy is the only way into
-the APIs, and no process reports a credential in its diagnostics (11 §4). tools/compose/edge.py checks the running
-proxy: tokens, identities, routes and refusals."""
+the APIs, it serves the web application's files from a read-only mount (PL-82), and no process reports a credential in
+its diagnostics (11 §4). tools/compose/edge.py checks the running proxy: tokens, identities, routes, files and
+refusals."""
 
 from pathlib import Path
 

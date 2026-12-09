@@ -11,8 +11,8 @@
 - The `reader` token cannot register a document and the `curator` token cannot seal.
 - Each process's diagnostics answer an operator, with no credential in them, and refuse a reader and a request
   without a token.
-- The root and every file of `web/` answer a GET without a token, from the proxy itself, under the content security
-  policy of 11 §6; a missing file, a path out of the folder and another method are refused as any other path is.
+- The root and every file of `web/` answer a GET without a token, and the root a HEAD, from the proxy itself, with
+  the headers of PL-82; a missing file, a path out of the folder and another method are refused as any other path is.
 
 It changes nothing: every request names a new corpus that does not exist, or is refused, and the one write that a
 broken identity could let through carries a body no corpus accepts. A failed check exits non-zero.
@@ -29,6 +29,13 @@ import yaml
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "ssd" / "contracts"
 WEB = Path(__file__).resolve().parents[2] / "web"
+WEB_HEADERS = {  # PL-82
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';"
+    " connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-cache",
+}
 API = os.environ.get("IG_API_URL", "http://127.0.0.1:8080")
 ROLES = ("admin", "operator", "curator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
@@ -79,12 +86,12 @@ def main() -> int:
         files = [f"/{path.relative_to(WEB).as_posix()}" for path in sorted(WEB.rglob("*")) if path.is_file()]
         for page in ("/", *files):
             answer = api.get(page)
-            policy = answer.headers.get("Content-Security-Policy", "")
             assert answer.status_code == 200 and "X-Upstream" not in answer.headers, (page, answer.status_code)
-            assert "default-src 'none'" in policy and "unsafe" not in policy, (page, policy)
-            assert answer.headers.get("X-Content-Type-Options") == "nosniff", page
+            assert {name: answer.headers.get(name) for name in WEB_HEADERS} == WEB_HEADERS, (page, answer.headers)
         assert api.get("/").content == (WEB / "index.html").read_bytes()
-        for path in ("/missing.js", "/%2e%2e/Caddyfile", "/..%2fCaddyfile", "/srv/web/index.html"):
+        assert api.head("/").status_code == 200
+        # up out of the folder to a file the proxy holds; encoded, since a client drops a plain `..`
+        for path in ("/missing.js", "/%2e%2e/%2e%2e/etc/caddy/Caddyfile", "/..%2f..%2fetc/caddy/Caddyfile"):
             refused(api.get(path), 401, "unauthenticated", by_proxy=True)
         refused(api.post("/"), 401, "unauthenticated", by_proxy=True)
         upload, fields = {"file": ("a.txt", b"text", "text/plain")}, {"external_id": "a", "title": "a"}
