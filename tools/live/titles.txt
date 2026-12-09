@@ -1,0 +1,110 @@
+Abstract algebra
+Linear algebra
+Number theory
+Differential equation
+Probability theory
+Combinatorics
+Set theory
+Mathematical analysis
+Differential geometry
+Algebraic geometry
+Group theory
+Dynamical system
+Chaos theory
+Fractal
+Mathematical optimization
+Numerical analysis
+Markov chain
+Stochastic process
+Fourier transform
+Linear programming
+Computability theory
+Computational complexity theory
+Algorithm
+Data structure
+Programming language
+Functional programming
+Distributed computing
+Computer network
+Information retrieval
+Data mining
+Deep learning
+Support vector machine
+Decision tree learning
+Cluster analysis
+Dimensionality reduction
+Large language model
+Speech recognition
+Robotics
+Computer graphics
+Signal processing
+Control theory
+Cybernetics
+Semantic Web
+Knowledge representation and reasoning
+Ontology (information science)
+Expert system
+Turing machine
+Classical mechanics
+Electromagnetism
+Statistical mechanics
+Special relativity
+Quantum field theory
+Particle physics
+Standard Model
+Condensed matter physics
+Optics
+Astrophysics
+Physical cosmology
+Black hole
+Superconductivity
+Entropy
+Quantum entanglement
+Chemistry
+Organic chemistry
+Biochemistry
+Evolution
+Natural selection
+DNA
+Protein
+Gene expression
+Epigenetics
+Immunology
+Microbiology
+Photosynthesis
+Neuron
+Synapse
+Neuroplasticity
+Ecosystem
+Biodiversity
+Bioinformatics
+Developmental biology
+Phenomenology (philosophy)
+Existentialism
+Pragmatism
+Empiricism
+Rationalism
+Free will
+Philosophy of language
+Aesthetics
+Ontology
+Utilitarianism
+Philosophy of mathematics
+Qualia
+Syntax
+Semantics
+Pragmatics
+Phonology
+Lexicology
+Sociolinguistics
+Psycholinguistics
+Language acquisition
+Psychology
+Cognitive psychology
+Econometrics
+Decision theory
+Social network analysis
+Network theory
+Emergence
+Self-organization
+Systems theory
