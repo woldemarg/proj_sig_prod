@@ -42,6 +42,7 @@ STATUS = {
     "conflict": 409,
     "payload_too_large": 413,
     "unsupported_media_type": 415,
+    "content_rejected": 422,
     "rate_limited": 429,
     "internal_error": 500,
     "upstream_error": 502,
@@ -210,12 +211,14 @@ def idempotent[M: BaseModel](
 
 class _App(FastAPI):
     def openapi(self) -> dict[str, Any]:
-        """FastAPI's document, conformed to 10 §7 and §9: no `422`, which the API answers as `400 invalid_request`,
-        and the two identity headers as one security requirement (both are needed), not as two alternatives."""
+        """FastAPI's document, conformed to 10 §7 and §9: no `422` of its request validation, which the API answers
+        as `400 invalid_request` (a `422` an operation declares, `content_rejected`, stays), and the two identity
+        headers as one security requirement (both are needed), not as two alternatives."""
         if self.openapi_schema is None:
             document = super().openapi()
             for operation in (op for item in document["paths"].values() for op in item.values()):
-                operation["responses"].pop("422", None)
+                if "HTTPValidationError" in str(operation["responses"].get("422")):
+                    del operation["responses"]["422"]
                 if "security" in operation:
                     operation["security"] = [{name: [] for need in operation["security"] for name in need}]
             for unused in ("HTTPValidationError", "ValidationError"):

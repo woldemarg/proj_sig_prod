@@ -1,8 +1,13 @@
 {
   "backends": {
-    "stub": {"type": "openai", "base_url": "http://embedding-stub:8000/v1", "key_variable": "IG_EMBEDDING_STUB_KEY"}
+    "stub": {"type": "openai", "base_url": "http://embedding-stub:8000/v1", "key_variable": "IG_EMBEDDING_STUB_KEY"},
+    "chat-stub": {"type": "anthropic", "base_url": "http://embedding-stub:8000", "key_variable": "IG_EMBEDDING_STUB_KEY"}
   },
-  "callers": {"ingestion": "IG_GATEWAY_TOKEN_INGESTION", "navigation": "IG_GATEWAY_TOKEN_NAVIGATION"},
+  "callers": {
+    "ingestion": "IG_GATEWAY_TOKEN_INGESTION",
+    "navigation": "IG_GATEWAY_TOKEN_NAVIGATION",
+    "description": "IG_GATEWAY_TOKEN_DESCRIPTION"
+  },
   "routes": {
     "embedding_parity": {
       "capability": "embeddings",
@@ -16,6 +21,16 @@
       "passage_prefix": "",
       "max_batch": 64,
       "callers": ["ingestion", "navigation"]
+    },
+    "summary": {
+      "capability": "chat",
+      "backend": "chat-stub",
+      "model": "stub",
+      "timeouts": {"connect": 2, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 4,
+      "effort": "low",
+      "thinking": "disabled",
+      "callers": ["description"]
     }
   }
 }

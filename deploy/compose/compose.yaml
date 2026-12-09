@@ -210,11 +210,12 @@ services:
       IG_EMBEDDING_STUB_KEY: stub
       IG_GATEWAY_TOKEN_INGESTION: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
       IG_GATEWAY_TOKEN_NAVIGATION: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
+      IG_GATEWAY_TOKEN_DESCRIPTION: ${IG_GATEWAY_TOKEN_DESCRIPTION:-description}
     volumes:
       - ./gateway.json:/config/gateway.json:ro
     networks: [default, models]
     restart: unless-stopped
-    healthcheck:  # ready once every route passed its start-up probe (08 §7)
+    healthcheck:  # ready once every embeddings route passed its start-up probe (08 §7)
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready')"]
     depends_on:

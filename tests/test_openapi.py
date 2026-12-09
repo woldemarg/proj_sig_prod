@@ -27,7 +27,7 @@ LATER = {
         ("Stage 5", "put /v1/aliases/{alias}"),
     ],
     "ingestion": [],
-    "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
+    "llm-gateway": [],
     "navigation": [("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary")],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
