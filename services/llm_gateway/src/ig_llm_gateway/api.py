@@ -562,14 +562,13 @@ class Gateway:
         text is there, so a failure before it is raised as a plain error and the route's next backend may answer; the
         usage in the last chunk, then `[DONE]`. A failure after the first chunk is an `error` event, which ends the
         stream. `record` is written when the generator ends, also when its caller left."""
-        streams: list[AsyncGenerator[chat.Piece, None]] = []  # one per backend tried
+        current: AsyncGenerator[chat.Piece, None] | None = None  # the backend's stream being read
         sent = False
         try:
             route, attempts = self.prepared(body, record.caller)
             with self.flight(body.model, route.max_concurrency):
                 for attempt, (backend, call) in enumerate(attempts, 1):
-                    pieces = chat.streamed(self.chats[backend], backend, call)
-                    streams.append(pieces)
+                    pieces = current = chat.streamed(self.chats[backend], backend, call)
                     try:
                         piece = await anext(pieces)
                         break
@@ -606,6 +605,7 @@ class Gateway:
             record.outcome = error.code
             if not sent:
                 raise
+            self.failed(record.provider, error)  # only the provider's stream fails after the first chunk
             yield http.event(json.dumps(http.error_body(error, record.correlation_id)), "error")
         except (asyncio.CancelledError, GeneratorExit):
             if record.outcome == "internal_error":  # nothing came of it yet: the caller left
@@ -613,8 +613,8 @@ class Gateway:
             raise
         finally:
             self.recorded(record)
-            for pieces in streams:
-                await pieces.aclose()  # the provider's stream, if the caller left
+            if current is not None:
+                await current.aclose()  # the provider's stream, if the caller left
 
 
 def create(
@@ -667,9 +667,10 @@ def create(
             await asyncio.wait((first, gone), return_when=asyncio.FIRST_COMPLETED)
         finally:
             gone.cancel()
-        if not first.done():  # the caller left
-            first.cancel()
-            await asyncio.wait((first,))
+            if not first.done():  # the caller left, or the server stops this handler
+                first.cancel()
+                await asyncio.wait((first,))
+        if first.cancelled():
             return Response(status_code=499)
         head = first.result()  # a failure before the first chunk is raised here
 

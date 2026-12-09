@@ -189,9 +189,10 @@ object, and the stream ends. [Proposed] The gateway's first byte follows the pro
 before any text is still a plain error and may fall back. A streamed answer cut off by `max_tokens` before any text
 is one closing chunk with `finish_reason = length` and the usage, then `[DONE]` (PL-62). A chunk is sent for each text
 delta as the provider sends it; the first chunk carries `role`, and only the closing one carries `finish_reason` and
-`usage`, so the other chunks omit both fields. A provider's stream that breaks, sends an error event or ends before its
-message's stop is `upstream_error` (a refusal: `content_rejected`); after the first chunk it is the `error` event, and
-no fallback is tried. A caller that leaves closes the provider's stream. The time to the first chunk, from the
+`usage`, so the other chunks omit both fields. A provider's stream that breaks or ends before its message's stop is
+`upstream_error`, an error event is mapped by its error type as below, and a refusal is `content_rejected`; after the
+first chunk the failure is the `error` event, counted as its backend's upstream error, and no fallback is tried. A
+caller that leaves closes the provider's stream. The time to the first chunk, from the
 request's start, is counted by route and caller (`ig_gateway_first_token_seconds_total` over
 `ig_gateway_first_tokens_total`) (PL-87).
 

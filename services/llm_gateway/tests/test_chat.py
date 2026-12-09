@@ -355,12 +355,10 @@ def test_a_chat_route_at_its_concurrency_limit_answers_429_without_reaching_a_pr
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
-def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any) -> None:  # rule 5 of 08 §7
-    url, app = provider
-    gateway = api.create(api.Config.model_validate(config(url, model="slow")), ENVIRON, 4096)
-    body = json.dumps(ASK).encode()
+def scope(body: bytes) -> dict[str, Any]:
+    """The ASGI scope of a chat completion of `body` from `description`, to call the gateway's app without a server."""
     headers = AS_DESCRIPTION | {"Content-Type": "application/json", "Content-Length": str(len(body))}
-    scope = {
+    return {
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
@@ -374,6 +372,17 @@ def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any
         "client": ("caller", 1),
         "server": ("gateway", 80),
     }
+
+
+async def metrics_of(gateway: FastAPI) -> list[str]:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://gateway") as client:
+        return (await client.get("/metrics")).text.splitlines()
+
+
+def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any) -> None:  # rule 5 of 08 §7
+    url, app = provider
+    gateway = api.create(api.Config.model_validate(config(url, model="slow")), ENVIRON, 4096)
+    body = json.dumps(ASK).encode()
 
     async def scenario() -> list[str]:
         incoming = [{"type": "http.request", "body": body, "more_body": False}]
@@ -389,9 +398,8 @@ def test_a_caller_that_leaves_ends_its_request_and_frees_its_place(provider: Any
             pass
 
         app.state.asked.clear()
-        await asyncio.wait_for(gateway(scope, receive, send), 0.9)  # before the route's read timeout
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://gateway") as client:
-            return (await client.get("/metrics")).text.splitlines()
+        await asyncio.wait_for(gateway(scope(body), receive, send), 0.9)  # before the route's read timeout
+        return await metrics_of(gateway)
 
     metrics = asyncio.run(scenario())
     assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
@@ -608,9 +616,15 @@ def test_a_failure_before_the_first_text_is_a_plain_error_and_the_fallback_may_a
     [("break", "upstream_error"), ("fail", "upstream_error"), ("late-refusal", "content_rejected")],
 )
 def test_a_failure_after_the_first_chunk_is_an_error_event_without_done_and_no_fallback(
-    chat: Any, failing: str, code: str
+    provider: Any, failing: str, code: str
 ) -> None:
-    response, asked = chat(STREAM, model=failing, fallback=[{"backend": "second", "model": "stub"}])
+    url, app = provider
+    routes = config(url, model=failing, fallback=[{"backend": "second", "model": "stub"}])
+    with TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 4096)) as client:
+        app.state.asked.clear()
+        response = client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM)
+        asked, metrics = list(app.state.asked), client.get("/metrics").text.splitlines()
+    assert f'ig_gateway_upstream_errors_total{{backend="first",outcome="{code}"}} 1' in metrics  # 08 §4
     events = read(response.text)
     assert (response.status_code, len(asked)) == (200, 1)  # too late for the next backend
     (_, first), *_, (name, failure) = events
@@ -672,6 +686,41 @@ def test_a_caller_that_leaves_before_the_first_chunk_ends_the_stream_at_once(pro
         deadline, metrics = time.monotonic() + 1, ""  # well before the provider's answer
         while "cancelled" not in metrics and time.monotonic() < deadline:
             metrics = client.get("/metrics").text
+    assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
+    assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
+
+
+def test_a_stream_whose_handler_is_stopped_before_the_first_chunk_ends_its_upstream_call(provider: Any) -> None:
+    url, app = provider  # the provider answers after two seconds; a server that stops cancels its handlers
+    routes = config(url, model="slow", timeouts={"connect": 2, "read": 10, "write": 2, "pool": 2})
+    gateway = api.create(api.Config.model_validate(routes), ENVIRON, 4096)
+    body = json.dumps(STREAM).encode()
+
+    async def scenario() -> list[str]:
+        incoming = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def receive() -> dict[str, Any]:
+            if incoming:
+                return incoming.pop()
+            await asyncio.Event().wait()  # the caller stays
+            raise AssertionError
+
+        async def send(message: dict[str, Any]) -> None:
+            pass
+
+        app.state.asked.clear()
+        handler = asyncio.ensure_future(gateway(scope(body), receive, send))
+        while not app.state.asked:
+            await asyncio.sleep(0.01)
+        handler.cancel()
+        await asyncio.wait((handler,))
+        deadline, metrics = time.monotonic() + 1, []  # well before the provider's answer
+        while 'ig_gateway_in_flight{route="summary"} 0' not in metrics and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+            metrics = await metrics_of(gateway)
+        return metrics
+
+    metrics = asyncio.run(scenario())
     assert 'ig_gateway_requests_total{route="summary",caller="description",outcome="cancelled"} 1' in metrics
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
