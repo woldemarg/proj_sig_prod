@@ -2,17 +2,19 @@
 
 The context is built from the node's current passport: its terms, its entities, the texts of its representative chunks,
 and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
-edges and its largest children), each named by its summary's title or its top terms. The passages are cut to an equal
-share so that the whole request stays within the profile's `context.max_input_tokens`. The answer is plain text: the
-body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed answer the body goes to
-`delta` while it comes, and the closing lines are held back line by line (`Split`). The answer is parsed at its end
-and is valid with a title, a body within `output.body_chars` and only link numbers from the list; sentences are not
-counted. An invalid answer, a cut-off one included, takes one repair request that states what failed, not streamed; a
-second invalid one is `failed` (`content_rejected`), as is a refusal, without a repair. The links are stored as the node
-references their numbers stand for, with the passport's sketch and basis, the profile, the origin and the usage of
-both requests. The store compares that passport with the node's current one under its lock and stores `stale` when the
-current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A failed
-generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
+edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. The passages
+are cut to an equal share so that the request, and a repair's request, stays within the profile's
+`context.max_input_tokens`. The answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers
+from the list. Of a streamed answer the body goes to `delta` while it comes, and the closing lines are held back line
+by line (`Split`). The answer is parsed at its end and is valid with a title, a body within `output.body_chars` and
+only link numbers from the list; sentences are not counted. An invalid answer, a cut-off one included, takes one
+repair request that states what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a
+refusal, without a repair; the stored error carries whether a retry can succeed (10 §7). The links are stored as the
+node references their numbers stand for, with the passport's sketch and basis, the profile, the origin and the usage of
+both requests. Under the corpus's term-count lock, shared, the store compares that passport with the node's current
+one and stores `stale` when the current one has a newer basis and the members shifted beyond the profile's
+`stale_shift` (PL-88). A failed generation's usage is counted by the gateway's metrics only: the row's `usage` is its
+text's."""
 
 import datetime as dt
 import math
@@ -63,12 +65,15 @@ WHERE p.corpus_id = %(corpus)s AND p.node_ref = ANY(%(refs)s)
 CURRENT = """
 SELECT p.members_sketch, p.basis, (f.config->'sketch'->>'size')::int FROM description.passports p
 JOIN pipeline_api.profiles_v1 f ON f.profile_id = p.passport_profile
-WHERE (p.corpus_id, p.node_ref) = (%s, %s) FOR SHARE OF p
+WHERE (p.corpus_id, p.node_ref) = (%(corpus)s, %(node)s)
 """
+SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('description.terms'), hashtext(%(corpus)s))"
+# `concepts.LOCK`, shared: every passport writer holds it exclusively before its first write, and so before it locks a
+# summary row, so a store waits for a passport being written and never meets a writer in the other order
 CLOSING = ("title:", "links:")
-LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE)
-LABEL_TERMS = 3  # the top terms that name a neighbour without a title
-NO_PASSPORT = {"code": "not_found", "message": "the node has no passport"}
+LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
+LABEL_TERMS, LABEL_BYTES = 3, 100  # the top terms that name a neighbour without a title; a label's length
+NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
 
 Ask = Callable[[dict[str, Any], Callable[[str], None] | None], tuple[str, str, dict[str, int]]]
 """A chat completion of a request body: its text, its finish reason and its usage. Given a callable, the answer's text
@@ -84,6 +89,8 @@ class Context:
     """A generation's request and what its answer is read against."""
 
     messages: list[dict[str, str]]
+    fields: dict[str, str]  # the user template's fields but the passages
+    passages: list[str]  # the representative chunks' texts, whole
     neighbours: list[str]  # the node reference of each number of the list, from 1
     sketch: list[int]  # the member sketch of the passport the context was built from
     basis: dict[str, Any]  # and that passport's basis
@@ -129,7 +136,7 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     queries = [RELATED] if kind == "concept" else [BRIDGED, CHILDREN]
     refs = [ref for query in queries for (ref,) in conn.execute(query, named)]
     labels = {
-        ref: title or ", ".join(t["term"] for t in top[:LABEL_TERMS])
+        ref: cut(title or ", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_BYTES)
         for ref, title, top in conn.execute(LABELS, named | {"refs": refs})
     }
     neighbours = [ref for ref in refs if labels.get(ref)]
@@ -142,7 +149,7 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     }
     passages = [texts[c] for c in chunks if c in texts]
     messages = composed(config["prompt"], fields, passages, config["context"]["max_input_tokens"])
-    return Context(messages, neighbours, sketch, basis)
+    return Context(messages, fields, passages, neighbours, sketch, basis)
 
 
 def closing(line: str) -> bool | None:
@@ -186,7 +193,7 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
     body = (text[: found[0].start()] if found else text).strip()
     named: dict[str, str] = {}
     for m in found:
-        named.setdefault(m[1].lower(), m[2].strip(" \t*_"))
+        named.setdefault(m[1].lower(), m[2].strip(" \t\r*_"))
     if not named.get("title"):
         raise Invalid("it has no `Title:` line with a title")
     if "links" not in named:
@@ -232,6 +239,7 @@ def generate(
     if built is None:
         return "failed" if summaries.fail(conn, corpus, node, token, NO_PASSPORT) else None
     body = {"model": config["route"], "messages": built.messages, "max_tokens": config["output"]["max_tokens"]}
+    bound = config["context"]["max_input_tokens"]
     used: list[dict[str, int]] = []
     split = Split()
 
@@ -247,22 +255,25 @@ def generate(
     try:
         try:
             title, text, numbers = answered(built.messages, None if delta is None else streamed)
-        except Invalid as first:
-            *head, user = built.messages
+        except Invalid as first:  # the repair's request is fitted to the bound as the first one is
+            prompt = config["prompt"] | {"user": config["prompt"]["user"] + "\n\n{repair}"}
             note = config["prompt"]["repair"].format(error=first)
-            title, text, numbers = answered([*head, {"role": "user", "content": f"{user['content']}\n\n{note}"}], None)
+            repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound)
+            title, text, numbers = answered(repair, None)
     except Invalid as second:
-        error = {"code": "content_rejected", "message": f"the answer failed validation twice: {second}"}
+        message = f"the answer failed validation twice: {second}"
+        error = {"code": "content_rejected", "message": message, "retryable": False}
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
     except JobFailed as failure:
-        error = {"code": failure.code, "message": str(failure)}
+        error = {"code": failure.code, "message": str(failure), "retryable": failure.retryable}
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
     usage = {k: sum(u.get(k, 0) for u in used) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
     links = [built.neighbours[n - 1] for n in numbers]
     usage["requests"] = len(used)
     made = summaries.Summary(title, text, links, built.sketch, built.basis, profile_id, origin, usage)
     with conn.transaction():
-        current = conn.execute(CURRENT, (corpus, node)).fetchone()
+        conn.execute(SHARED, {"corpus": corpus})
+        current = conn.execute(CURRENT, {"corpus": corpus, "node": node}).fetchone()
         moved = (
             current is not None
             and current[1] != built.basis

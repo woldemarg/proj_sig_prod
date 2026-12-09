@@ -19,7 +19,7 @@ from descriptiontest import DEMO, SIZE, described, detected, grown, key, summary
 from graphtest import schedule
 from ig_common import gateway
 from ig_common.profiles import profile_set
-from ig_description import communities, generate, passport, summaries
+from ig_description import communities, concepts, generate, passport, summaries
 from jsonschema import Draft202012Validator
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
@@ -78,9 +78,12 @@ def test_a_body_line_goes_out_as_it_comes_and_a_line_is_held_only_while_it_may_s
         (f"{BODY}Title: One subject\nLinks:", "stop", ("One subject", BODY.strip(), [])),
         (f"{BODY}Title: One subject\nLinks: none", "stop", ("One subject", BODY.strip(), [])),
         (f"{BODY}**Title:** One subject**\n**Links:** [1]", "stop", ("One subject", BODY.strip(), [1])),
+        (f"{BODY}Title: One subject\r\nLinks: 1\r\n", "stop", ("One subject", BODY.strip(), [1])),
         (ANSWER, "length", "cut off"),
         (f"{BODY}Links: 1", "stop", "no `Title:`"),
         (f"{BODY}Title:  \nLinks: 1", "stop", "no `Title:`"),
+        (f"{BODY}Title:\r\nLinks: 1", "stop", "no `Title:`"),
+        (f"{BODY}Title: One subject\nLinKs: 1", "stop", "no `Links:`"),  # the Kelvin sign lowers to k
         (f"{BODY}Title: One subject", "stop", "no `Links:`"),
         (f"{BODY}Title: One subject\nLinks: 1, 3", "stop", "names [3]"),
         (f"{BODY}Title: One subject\nLinks: 0", "stop", "names [0]"),
@@ -179,15 +182,16 @@ def test_a_valid_answer_is_stored_fresh_with_its_links_as_the_node_references_of
     by_weight = sorted((-w, hi if lo == id_ else lo) for lo, hi, w in pairs if id_ in (lo, hi))
     related = [f"concept:{c}" for _, c in by_weight][: CONFIG["context"]["neighbours"]]
     assert len(related) > 2
-    with connect(url) as admin:  # the heaviest neighbour without a passport, the next with a summary's title
-        admin.execute("DELETE FROM description.passports WHERE node_ref = %s", (related[0],))
     summary(url, related[1], [1])
+    with connect(url) as admin:  # the heaviest neighbour without a passport, the next with a long summary's title
+        admin.execute("DELETE FROM description.passports WHERE node_ref = %s", (related[0],))
+        admin.execute("UPDATE description.summaries SET title = repeat('T', 300) WHERE node_ref = %s", (related[1],))
     chat = Chat((ANSWER.replace("Links: 1", "Links: 2"), "stop"))
     assert generated(url, node, profile, token, asked(chat)) == "fresh"
     [body] = chat.bodies
     assert (body["model"], body["max_tokens"], "stream" in body) == ("summary", 600, False)
     system, user = (m["content"] for m in body["messages"])
-    assert system == CONFIG["prompt"]["system"] and "\nNeighbouring nodes:\n1. T\n2. " in user
+    assert system == CONFIG["prompt"]["system"] and f"\nNeighbouring nodes:\n1. {'T' * 100}\n2. " in user
     [(sketch, basis, medoids, terms)] = rows(
         url,
         "SELECT members_sketch, basis, medoid_chunks, top_terms FROM description.passports WHERE node_ref = %s",
@@ -242,10 +246,10 @@ def test_an_invalid_or_cut_off_answer_is_repaired_once(
 
 @needs_database
 @pytest.mark.parametrize(
-    ("answers", "code", "requests"),
+    ("answers", "code", "retryable", "requests"),
     [
-        (((BODY, "stop"), (ANSWER, "length")), "content_rejected", 2),
-        ((REJECTED,), "content_rejected", 1),
+        (((BODY, "stop"), (ANSWER, "length")), "content_rejected", False, 2),
+        ((REJECTED,), "content_rejected", False, 1),
         (
             (
                 httpx.Response(
@@ -253,18 +257,25 @@ def test_an_invalid_or_cut_off_answer_is_repaired_once(
                 ),
             ),
             "dependency_unavailable",
+            True,
             1,
         ),
     ],
 )
 def test_two_invalid_answers_or_a_refusal_or_a_failure_are_failed_and_a_refusal_takes_no_repair(
-    url: str, growth: str, answers: tuple[Any, ...], code: str, requests: int
+    url: str, growth: str, answers: tuple[Any, ...], code: str, retryable: bool, requests: int
 ) -> None:
     node, profile, token = prepared(url)
     chat = Chat(*answers)
     assert generated(url, node, profile, token, asked(chat)) == "failed"
     stored = row(url, node)
-    assert (len(chat.bodies), stored["state"], stored["error"]["code"]) == (requests, "failed", code)
+    error = stored["error"]
+    assert (len(chat.bodies), stored["state"], error["code"], error["retryable"]) == (
+        requests,
+        "failed",
+        code,
+        retryable,
+    )
     assert stored["text"] is None and stored["usage"] is None and stored["generating_until"] is None
 
 
@@ -293,14 +304,40 @@ def test_a_streamed_answer_lets_out_its_body_only_and_a_repair_is_not_streamed(
 
 
 @needs_database
-def test_the_store_waits_for_a_passport_being_written_and_reads_the_one_written(url: str, growth: str) -> None:
+@pytest.mark.parametrize("writer", ["concepts", "communities"])
+def test_the_store_waits_for_a_passport_writer_and_reads_what_it_wrote(url: str, growth: str, writer: str) -> None:
+    """A passport writer as the refresh jobs write: the term-count lock first, then a concept's new passport, or, as
+    the community refresh's last transaction, the summary closed before the passport is deleted."""
     node, profile, token = prepared(url)
     whole = asked(Chat((ANSWER, "stop")))
     moved = passport.sketch(range(10**6, 10**6 + 50), SIZE)
-    write = "UPDATE description.passports SET members_sketch = %s, basis = %s WHERE node_ref = %s"
-    statements = [(write, (moved, Jsonb({"epoch": 2}), node))]
-    assert held(url, statements, lambda: generated(url, node, profile, token, whole), role="description") == ["stale"]
-    assert row(url, node)["state"] == "stale"
+    statements: list[tuple[str, Any]] = [(concepts.LOCK, {"corpus": "c"})]
+    if writer == "concepts":
+        write = "UPDATE description.passports SET members_sketch = %s, basis = %s WHERE node_ref = %s"
+        statements.append((write, (moved, Jsonb({"epoch": 2}), node)))
+    else:
+        statements.append(("UPDATE description.summaries SET state = 'closed' WHERE node_ref = %s", (node,)))
+        statements.append(("DELETE FROM description.passports WHERE node_ref = %s", (node,)))
+    written = held(url, statements, lambda: generated(url, node, profile, token, whole), role="description")
+    expected = ("stale", "stale") if writer == "concepts" else (None, "closed")
+    assert (written[0], row(url, node)["state"]) == expected
+
+
+@needs_database
+def test_a_repair_s_request_is_fitted_to_the_input_bound_as_the_first_one_is(url: str, growth: str) -> None:
+    node, profile, token = prepared(url)
+    [(medoids,)] = rows(url, "SELECT medoid_chunks FROM description.passports WHERE node_ref = %s", node)
+    with connect(url) as admin:  # passages long enough to be cut
+        admin.execute(
+            "UPDATE ingestion.chunks SET text = repeat('word ', 1000) WHERE chunk_id = ANY(%s)",
+            ([m["chunk_id"] for m in medoids],),
+        )
+    chat = Chat(("Short.\nTitle: T\nLinks:", "stop"), (ANSWER, "stop"))
+    assert generated(url, node, profile, token, asked(chat)) == "fresh"
+    bound = CONFIG["context"]["max_input_tokens"]
+    first, repair = (sum(generate.tokens(m["content"]) for m in body["messages"]) for body in chat.bodies)
+    assert 0.9 * bound < first <= bound and 0.9 * bound < repair <= bound  # cut, not emptied
+    assert "6 characters" in chat.bodies[1]["messages"][1]["content"]
 
 
 @needs_database
