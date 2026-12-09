@@ -307,7 +307,7 @@ is in section 7.5):
 | `stale`, or `fresh` with `refresh` | a `summary` event with the current text and its state; then `delta` events of the new text; then the closing `summary` event; then `done` | `200` with the current summary and its state; generation continues in the background |
 | `absent`, or `failed` once its cool-down is over | `meta` (passport, basis), `delta` events, the closing `summary` event, `done`; a `failed` row that kept earlier text opens with that text, as `stale` does | `202` with the passport and `state: generating`; for a `failed` row that kept earlier text, `200` with that text and `state: generating` |
 | `failed` within its cool-down | the earlier text, if the row kept one, as one `summary` event with `state: failed`, then `done`; without it, `meta` and the stored error as an `error` event | `200` with the earlier text and `state: failed`; without it, the stored error with the passport in `details` |
-| `generating` (another caller holds an unexpired claim) | `meta` with `state: generating`, and a `summary` event with the earlier text if the row has one; the stream polls the row and ends as soon as it leaves `generating`: the closing `summary` event and `done` when it is `fresh`, `error` when it is `failed` or `closed`; `error` (`upstream_timeout`) when the claim's time ends first | `200` with the earlier text and `state: generating`, else `202` |
+| `generating` (another caller holds an unexpired claim) | `meta` with `state: generating`, and a `summary` event with the earlier text if the row has one; the stream polls the row and ends as soon as it leaves `generating`: the closing `summary` event and `done` when it is `fresh`, or `stale` (a generation stores `stale` when the node's passport moved while it was written, §7.5), `error` when it is `failed` or `closed`; `error` (`upstream_timeout`) when the claim's time ends first | `200` with the earlier text and `state: generating`, else `202` |
 
 Stream events: `meta`, `summary` `{title, text, links, state, basis, generated_at}`, `delta` `{text}`, `done`, `error`
 (the error object of [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)).
@@ -342,6 +342,9 @@ refused. Navigation relays the stream as it comes.
 
 [Proposed, PL-90] How the operation is built. A node that is not `active` is `not_found`, with its successors, before
 its row is read, so no summary is served as current for it whatever its row holds (section 10, criterion 3). A
+community's status is its identity's (05 §5): one that a later run has merged, split or retired is `not_found` with its
+successors here even while the served map, whose run is older, still shows it as `active` (07 §6.1), until the next
+layout is served; that run's community refresh closes its summary (§7.3). A
 claimed node is generated on a thread of the description process with a connection of its own, at most
 `IG_DESCRIPTION_PREWARM_CONCURRENCY` at once; one that waits for a free place longer than its lease leaves after the
 deadline gives up, and its claim expires. A JSON request answers at once and the generation uses the whole call,

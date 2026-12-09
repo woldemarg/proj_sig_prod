@@ -32,6 +32,7 @@ from descriptiontest import (
 from ig_common import gateway, settings
 from ig_description import __main__ as description
 from ig_description import api
+from navigationtest import planted as communities
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import logged_events
 from psycopg.types.json import Jsonb
@@ -349,6 +350,11 @@ OUTCOMES = {
         " basis = '{\"epoch\": 1}', generated_at = clock_timestamp(), generating_until = NULL",
         ["meta", "summary", "done"],
     ),
+    "stale": (  # the passport moved while the model wrote (06 §7.5): the stored text still closes the stream
+        "UPDATE description.summaries SET state = 'stale', title = 'New', text = 'The new text.', links = '[]',"
+        " basis = '{\"epoch\": 1}', generated_at = clock_timestamp(), generating_until = NULL",
+        ["meta", "summary", "done"],
+    ),
     "failed": (
         "UPDATE description.summaries SET state = 'failed', generating_until = NULL,"
         ' error = \'{"code": "upstream_error", "message": "the provider failed", "retryable": true}\'',
@@ -384,6 +390,8 @@ def test_a_waiting_stream_ends_as_soon_as_the_row_leaves_generating(url: str, gr
     if events[-1] == "error":
         code = {"failed": "upstream_error", "closed": "not_found", "expired": "upstream_timeout"}[outcome]
         assert found[-1][1]["error"]["code"] == code
+    else:
+        assert found[-2][1]["state"] == outcome
 
 
 class Slow:
@@ -443,6 +451,22 @@ def test_a_node_that_is_not_active_is_not_found_with_its_successors_whatever_its
             error = caller.post(path(node), headers=headers).json()["error"]
             assert (error["code"], error["details"]) == ("not_found", {"successors": [f"concept:{other}"]})
         assert caller.post(path("concept:999999"), headers=JSON).json()["error"]["code"] == "not_found"
+
+
+@needs_database
+def test_a_community_a_later_run_merged_is_not_found_with_its_successor(url: str, growth: str) -> None:
+    ready(url)  # 06 §6.1: a community's status is its identity's, whatever run the served map shows
+    [(one,), (two,)] = rows(url, "SELECT concept_id FROM graph.concepts ORDER BY concept_id LIMIT 2")
+    _, ids = communities(url, 1, {"t": {"a": [one], "b": [two]}})
+    later, _ = communities(url, 2, {})
+    with connect(url) as admin:
+        merged = (later, [ids["a"], ids["b"]], [ids["b"]])
+        admin.execute("INSERT INTO analytics.lineage VALUES (%s, 0, 1, 'merge', %s, %s, NULL)", merged)
+        admin.execute("UPDATE analytics.communities SET status = 'merged' WHERE community_id = %s", (ids["a"],))
+    with opened(url, Chat()) as caller:
+        for headers in (JSON, STREAM):
+            error = caller.post(path(f"community:{ids['a']}"), headers=headers).json()["error"]
+            assert (error["code"], error["details"]) == ("not_found", {"successors": [f"community:{ids['b']}"]})
 
 
 def unreachable(request: httpx.Request) -> httpx.Response:
