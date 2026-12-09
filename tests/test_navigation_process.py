@@ -18,6 +18,7 @@ NEEDED = {
     "IG_NAVIGATION_LAYOUT_DATABASE_URL": "postgresql://layout",
     "IG_LLM_GATEWAY_URL": "http://gateway",
     "IG_SERVICE_TOKEN": "t",
+    "IG_DESCRIPTION_API_URL": "http://description",
 }
 
 

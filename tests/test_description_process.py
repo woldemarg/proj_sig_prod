@@ -11,13 +11,15 @@ from ig_common import settings
 from pgtest import needs_database, role_url, rows
 
 UNREACHABLE = "postgresql://description:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port
+# what the process needs beside its database: navigation's token, the gateway and its own token there
+NEEDED = {"IG_DESCRIPTION_NAVIGATION_TOKEN": "n", "IG_LLM_GATEWAY_URL": "http://gateway", "IG_SERVICE_TOKEN": "s"}
 
 
 def test_the_process_serves_on_loopback_by_default_and_needs_its_database() -> None:
-    config = settings.load(description.Settings, {"IG_DATABASE_URL": "postgresql://unused"})
+    config = settings.load(description.Settings, NEEDED | {"IG_DATABASE_URL": "postgresql://unused"})
     assert (config.description_http_host, config.description_http_port) == ("127.0.0.1", 8086)
     with pytest.raises(settings.SettingsError, match="IG_DATABASE_URL is missing"):
-        settings.load(description.Settings, {})
+        settings.load(description.Settings, NEEDED)
 
 
 def test_the_app_is_not_ready_while_its_database_is_out_of_reach() -> None:
@@ -27,7 +29,8 @@ def test_the_app_is_not_ready_while_its_database_is_out_of_reach() -> None:
 
 
 def test_the_process_ends_when_it_cannot_register_its_profiles(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("IG_DATABASE_URL", UNREACHABLE)
+    for name, value in (NEEDED | {"IG_DATABASE_URL": UNREACHABLE}).items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(description.logs, "configure", lambda service: None)
     monkeypatch.setattr(description.uvicorn, "run", lambda app, **options: pytest.fail("served"))
     with pytest.raises(SystemExit) as ended:
@@ -40,7 +43,8 @@ def test_the_process_registers_its_profiles_the_same_twice_and_is_ready_on_a_mig
     db_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     served: list[dict[str, Any]] = []
-    monkeypatch.setenv("IG_DATABASE_URL", role_url(db_url, "description"))
+    for name, value in (NEEDED | {"IG_DATABASE_URL": role_url(db_url, "description")}).items():
+        monkeypatch.setenv(name, value)
     monkeypatch.setattr(description.logs, "configure", lambda service: None)
     monkeypatch.setattr(description.uvicorn, "run", lambda app, **options: served.append(options))
     description.main()
