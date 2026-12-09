@@ -3,7 +3,8 @@
 
 import { client } from "./api.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, panned, stale, world, zoomed } from "./map.mjs";
-import { entity, follow, showChunk, showEntity, showNode, showResults } from "./panels.mjs";
+import { entity, follow, showChunk, showEntity, showNode, showResults, showSummary, summarisable } from "./panels.mjs";
+import { held, read } from "./sse.mjs";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("map");
@@ -19,6 +20,7 @@ let selected = null;
 let served; // the served run, layout profile and map state the last status named: another drops the map
 let generation = 0; // moves when the map is dropped or a session starts: an answer or failure asked before is dropped
 let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
+let reading = null; // the panel's summary stream: another panel, a refresh or a new session aborts it
 let timer;
 
 // Drops the map; the requests in flight no longer count, so the next `load` asks again, and the next status names
@@ -76,9 +78,28 @@ function resize() {
   view = view ? { ...view, width, height } : fitted(width, height);
 }
 
+// Aborts the panel's summary stream: the generation it started goes on and is stored (06 §6.1).
+function unread() {
+  reading?.abort();
+  reading = null;
+}
+
+// Streams `ref`'s summary into the panel's `part` from `state`, a refresh offered once it has ended.
+function summarise(part, ref, state, refresh) {
+  unread();
+  const mine = (reading = new AbortController());
+  const show = (now) => {
+    if (mine !== reading) return; // aborted: another stream or panel took its place
+    if (now.error?.status === 401) return failed(now.error);
+    showSummary(part, now, now.ended ? () => summarise(part, ref, held(now.summary), true) : null);
+  };
+  read(api.summary(ref, refresh, mine.signal), state, show);
+}
+
 // Shows `request`'s answer in the panel, unless another request was made since.
 async function showing(request, show) {
   const ticket = ++shown;
+  unread();
   try {
     const answer = await request();
     if (ticket === shown) show(answer);
@@ -94,7 +115,8 @@ const openNode = (ref, move) =>
     (detail) => {
       if (mixed(tree, detail)) drop(); // its position is in another run's layout
       selected = detail.node_ref;
-      showNode(panel, detail, go);
+      const summary = showNode(panel, detail, go);
+      if (summarisable(detail)) summarise(summary, detail.node_ref, held(detail.summary));
       const circle = detail.position;
       if (move && circle) view = fitted(view.width, view.height, { ...circle, r: circle.level ? circle.r : 4 * circle.r });
       render();
@@ -141,6 +163,7 @@ function start() {
   api = client(token, corpus);
   drop(); // and nothing of a session before: its panel, selection and view, and its answers still in flight
   shown += 1;
+  unread();
   selected = null;
   view = null;
   panel.replaceChildren(...blank.cloneNode(true).childNodes);
