@@ -131,7 +131,7 @@ def test_each_state_answers_as_06_6_1_says_and_every_generation_closes_with_its_
         body = got.json()
         assert (body["state"], (body["summary"] or {}).get("title")) == answer[1:]
         assert body["passport"]["basis"]["epoch"] == 1 and body["node_ref"] == node
-    assert len(chat.bodies) == int(generates)
+    assert [body.get("stream", False) for body in chat.bodies] == [stream] * int(generates)  # JSON asks whole
     kept = None if planted is None else (planted[0], "Old" if planted[1] else None)
     assert (stored["state"], stored["title"]) == (("fresh", "One subject") if generates else kept)
 
@@ -148,7 +148,27 @@ def test_a_call_without_navigation_s_token_or_name_is_refused(url: str, growth: 
         ]:
             assert caller.post(path(node), headers=headers).json()["error"]["code"] == code
         assert caller.post(path("chunk:1"), headers=JSON).json()["error"]["code"] == "invalid_request"
+    with serving(description.create(role_url(url, "description"))) as address:  # no token configured
+        assert httpx.post(address + path(node), headers=JSON).json()["error"]["code"] == "unauthenticated"
+        assert httpx.post(address + path(node), headers={"X-Caller": "navigation"}).status_code == 401
     assert row_count(url) == 0
+
+
+@needs_database
+def test_a_stored_error_is_answered_by_its_code_and_an_unlisted_code_as_upstream_error(url: str, growth: str) -> None:
+    node, profile = ready(url)
+    assert profile is not None
+    with opened(url, Chat()) as caller:
+        answers = []
+        for code in ("rate_limited", "unlisted"):
+            with connect(url, "description") as conn:
+                conn.execute("DELETE FROM description.summaries")
+            plant(url, node, "failed", profile, text=False, error={"code": code, "message": "m", "retryable": True})
+            answers.append(caller.post(path(node), headers=JSON))
+    assert [(a.status_code, a.json()["error"]["code"]) for a in answers] == [
+        (429, "rate_limited"),
+        (502, "upstream_error"),
+    ]
 
 
 def row_count(url: str) -> int:
@@ -288,7 +308,11 @@ def test_a_node_that_is_not_active_is_not_found_with_its_successors_whatever_its
 ) -> None:  # 06 §10 criterion 3
     node, profile = ready(url)
     assert profile is not None
-    plant(url, node, "fresh", profile)
+    plant(url, node, "closed", profile)
+    with opened(url, Chat()) as caller:  # a closed summary of an active node is no current summary either
+        assert caller.post(path(node), headers=JSON).json()["error"]["code"] == "not_found"
+    with connect(url, "description") as conn:
+        conn.execute("UPDATE description.summaries SET state = 'fresh'")
     old = int(node.split(":")[1])
     with connect(url) as conn:
         [(other,)] = conn.execute("SELECT min(concept_id) FROM graph.concepts WHERE concept_id <> %s", (old,))
