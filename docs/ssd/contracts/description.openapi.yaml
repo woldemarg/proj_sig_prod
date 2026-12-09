@@ -80,7 +80,6 @@ paths:
     post:
       tags: [summaries]
       operationId: getSummary
-      x-implemented-in: Stage 8
       description: >
         The node's summary by the state `summaries_v1` gives it (06 §6.1). A node is claimed for a generation when it
         is `absent`, `stale` (a `fresh` summary of another `summary` profile than the bound one included), `failed`

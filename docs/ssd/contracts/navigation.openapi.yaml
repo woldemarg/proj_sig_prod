@@ -377,7 +377,6 @@ paths:
     post:
       tags: [map]
       operationId: getSummary
-      x-implemented-in: Stage 8
       description: >
         (`reader`) The node's summary, forwarded to the description API (06 §6.1); a stream is passed through.
       security:

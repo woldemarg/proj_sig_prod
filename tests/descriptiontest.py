@@ -1,24 +1,40 @@
 """Helpers of the description service's job tests: the default passport profile, a corpus's texts and vectors, one
-job of a type by a description worker with the process's own handlers, and planted summaries."""
+job of a type by a description worker with the process's own handlers, planted summaries, and the gateway's chat
+route faked as its contract says."""
 
+import contextlib
+import datetime as dt
+import json
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
+import uvicorn
+import yaml
 from contracts import validate
 from entitytest import bound, settle
+from fastapi import FastAPI
 from graphtest import ABSOLUTE, run, schedule, sealed, write
 from ig_analytics import run as analytics
+from ig_common import gateway
 from ig_common.profiles import profile_set
 from ig_common.worker import Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import concepts, passport
+from ig_description import concepts, generate, passport, summaries
 from ig_description.__main__ import HANDLERS
 from ig_graph import epochs
+from jsonschema import Draft202012Validator
 from pgtest import connect, role_url, rows
 from pipelinetest import bind, envelope, publish
 from psycopg.types.json import Jsonb
 
-[PASSPORT, _] = profile_set("ig_description")
+[PASSPORT, SUMMARY_PROFILE] = profile_set("ig_description")
+SUMMARY: dict[str, Any] = SUMMARY_PROFILE["config"]
+LEASE, COOLDOWN = dt.timedelta(minutes=5), dt.timedelta(hours=1)
 CONFIG: dict[str, Any] = PASSPORT["config"]
 SIZE = CONFIG["sketch"]["size"]
 [DEMO] = [p for p in profile_set("ig_analytics") if p["name"] == "demo"]
@@ -114,3 +130,131 @@ def summary(url: str, node: str, members: list[int], state: str = "fresh", shift
 
 def states(url: str) -> dict[str, str]:
     return dict(rows(url, "SELECT node_ref, state FROM description.summaries"))
+
+
+_contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/llm-gateway.openapi.yaml").read_text())
+CHAT_REQUEST, CHAT_RESPONSE, CHAT_CHUNK = (
+    Draft202012Validator({"$ref": f"#/components/schemas/{name}", "components": _contract["components"]})
+    for name in ("ChatRequest", "ChatResponse", "ChatChunk")
+)
+BODY = (
+    "The passages share one subject, e.g. its parts, i.e. the whole, approx. 3 of them, etc.\n"
+    "Links between them are many. They say more of it than of anything else.\n\n"
+)
+ANSWER = f"{BODY}Title: One subject\nLinks: 1\n"
+USAGE = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
+
+
+class Chat:
+    """The gateway's chat route: `answers` in order, each a text and its finish reason, or a response; every request
+    and answer held to the gateway's contract."""
+
+    def __init__(self, *answers: tuple[str, str] | httpx.Response) -> None:
+        self.answers = list(answers)
+        self.bodies: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/chat/completions" and request.headers["X-Caller"] == "description"
+        body = json.loads(request.content)
+        CHAT_REQUEST.validate(body)
+        self.bodies.append(body)
+        answer = self.answers.pop(0)
+        if isinstance(answer, httpx.Response):
+            return answer
+        text, finish = answer
+        head = {"id": "x", "created": 0, "model": "m", "route": "summary", "provider": "stub"}
+        if body.get("stream"):  # a chunk per 7 characters, the finish and the usage in the last one
+            pieces = [{"index": 0, "delta": {"content": text[i : i + 7]}} for i in range(0, len(text), 7)]
+            pieces.append({"index": 0, "delta": {}, "finish_reason": finish})
+            chunks = [head | {"object": "chat.completion.chunk", "choices": [p]} for p in pieces]
+            chunks[-1]["usage"] = USAGE
+            for chunk in chunks:
+                CHAT_CHUNK.validate(chunk)
+            sse = "".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n"
+            return httpx.Response(200, text=sse, headers={"Content-Type": "text/event-stream"})
+        choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}
+        response = head | {"object": "chat.completion", "choices": [choice], "usage": USAGE}
+        CHAT_RESPONSE.validate(response)
+        return httpx.Response(200, json=response)
+
+
+def asked(chat: Chat) -> generate.Ask:
+    client = gateway.client("http://gateway", "token", "description", httpx.MockTransport(chat))
+    return generate.asked(client, deadline=0.0)
+
+
+def ready(url: str, config: dict[str, Any] | None = SUMMARY) -> tuple[str, str | None]:
+    """Corpus `c` grown with its concept passports and `config` bound as its summary profile (none when None): the
+    concept with the most related concepts, and the profile's id."""
+    ids = grown(url, **({} if config is None else {"summary": dict(config)}))
+    assert described(url)
+    [(node,)] = rows(
+        url,
+        "SELECT 'concept:' || c FROM graph_api.concept_related_v1, unnest(array[concept_lo, concept_hi]) c"
+        " GROUP BY c ORDER BY count(*) DESC, c LIMIT 1",
+    )
+    return node, ids.get("summary")
+
+
+def prepared(url: str, config: dict[str, Any] = SUMMARY) -> tuple[str, tuple[str, dict[str, Any]], dt.datetime]:
+    """`ready`, and the node claimed: the node, the profile (its id and configuration) and the claim's token."""
+    node, profile = ready(url, config)
+    assert profile is not None
+    with connect(url, "description") as conn:
+        token = summaries.claim(conn, "c", node, profile, LEASE, COOLDOWN)
+    assert token is not None
+    return node, (profile, config), token
+
+
+@contextlib.contextmanager
+def serving(app: FastAPI) -> Iterator[str]:
+    """`app` on a free loopback port, so that a stream comes as it is sent and its reader can leave: its address."""
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.01)
+    try:
+        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+def row(url: str, node: str) -> dict[str, Any]:
+    [found] = rows(url, "SELECT to_jsonb(s) FROM description.summaries s WHERE node_ref = %s", node)
+    return dict(found[0])
+
+
+# navigation's service token, and the headers of its calls of the description API
+TOKEN = "navigation-token"
+JSON = {"Authorization": f"Bearer {TOKEN}", "X-Caller": "navigation"}
+
+
+def parsed(text: str) -> list[tuple[str, Any]]:
+    """A stream's events: each one's name and data."""
+    found = []
+    for block in text.split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line)
+        if fields:
+            found.append((fields["event"], json.loads(fields["data"])))
+    return found
+
+
+def shape(events: list[tuple[str, Any]]) -> list[str]:
+    """The events' names, a run of `delta` events as one."""
+    names: list[str] = []
+    for name, _ in events:
+        if not (name == "delta" and names[-1:] == ["delta"]):
+            names.append(name)
+    return names
+
+
+def settled(url: str, node: str) -> dict[str, Any]:
+    """The node's row once it has left `generating`."""
+    deadline = time.monotonic() + 10
+    while (found := row(url, node))["state"] == "generating":
+        assert time.monotonic() < deadline, "the generation did not end"
+        time.sleep(0.05)
+    return found

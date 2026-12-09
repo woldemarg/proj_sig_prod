@@ -215,15 +215,15 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
 
 
 def asked(client: httpx.Client, deadline: float) -> Ask:
-    """The gateway's chat completion, whole: a retryable failure is sent again while `deadline` allows (08 §7)."""
+    """The gateway's chat completion: streamed, in one attempt, when its pieces are wanted; else whole, a retryable
+    failure sent again while `deadline` (`time.monotonic`) allows (08 §7)."""
 
     def ask(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
+        if piece is not None:
+            return gateway.streamed(client, body, piece)
         answer = gateway.request(client, "POST", "/v1/chat/completions", body, deadline=deadline)
         [choice] = answer["choices"]
-        text: str = choice["message"]["content"]
-        if piece is not None:
-            piece(text)
-        return text, choice["finish_reason"], answer["usage"]
+        return choice["message"]["content"], choice["finish_reason"], answer["usage"]
 
     return ask
 

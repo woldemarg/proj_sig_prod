@@ -661,10 +661,14 @@ def create(
     statement_timeout: float,
     embedder: httpx.Client | None = None,
     candidates: int = 200,
+    description: httpx.Client | None = None,
 ) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
     nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its
-    question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list."""
+    question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list. A
+    summary is relayed to the description API by its client `description` (`ig_navigation.summary`)."""
+    from ig_navigation import summary  # it reads this module's types
+
     milliseconds = max(1, round(statement_timeout * 1000))
     options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
@@ -685,10 +689,12 @@ def create(
     app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=measured, pool=pool)
     app.state.bounds = (max_nodes, max_edges)
     app.state.search = (embedder, candidates)
+    app.state.description = description
 
     @app.exception_handler(NotModified)
     async def unchanged(request: Request, error: NotModified) -> Response:
         return Response(status_code=304, headers=error.headers)
 
     app.include_router(router)
+    app.include_router(summary.router)
     return app

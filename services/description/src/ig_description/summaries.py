@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import psycopg
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 NODE = "WHERE (corpus_id, node_ref) = (%(corpus)s, %(node)s) AND state = 'generating' AND generating_until = %(claim)s"
@@ -66,7 +67,7 @@ def claim(
     claim's token, or None when the node is not to be claimed (another caller holds it, it is `fresh` and `refresh`
     is not set, `failed` within `cooldown`, or `closed`)."""
     given = {"corpus": corpus, "node": node, "profile": profile, "lease": lease, "cooldown": cooldown}
-    found = conn.execute(CLAIM, given | {"refresh": refresh}).fetchone()
+    found = conn.cursor(row_factory=tuple_row).execute(CLAIM, given | {"refresh": refresh}).fetchone()  # any factory
     return None if found is None else found[0]
 
 

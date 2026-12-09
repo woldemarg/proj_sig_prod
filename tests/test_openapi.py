@@ -27,10 +27,10 @@ LATER = {
         ("Stage 10", "get /v1/corpora/{corpus_id}/events:stream"),  # sorted as text
         ("Stage 5", "put /v1/aliases/{alias}"),
     ],
-    "description": [("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary")],
+    "description": [],
     "ingestion": [],
     "llm-gateway": [],
-    "navigation": [("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary")],
+    "navigation": [],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),

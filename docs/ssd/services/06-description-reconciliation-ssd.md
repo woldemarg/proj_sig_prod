@@ -340,6 +340,19 @@ only caller. It sends `Authorization: Bearer` with a service token that both pro
 `X-Caller: navigation`, and the reader's identity headers (`X-User-Id`, `X-User-Roles`); a call without the token is
 refused. Navigation relays the stream as it comes.
 
+[Proposed, PL-90] How the operation is built. A node that is not `active` is `not_found`, with its successors, before
+its row is read, so no summary is served as current for it whatever its row holds (section 10, criterion 3). A
+claimed node is generated on a thread of the description process with a connection of its own: a JSON request
+answers at once and the generation uses the whole call, retried within the deadline; a stream relays it through the
+streamed call, in one attempt, and its repair is whole. After its own generation a stream reads the row as a waiting
+stream does, so a claim taken over meanwhile ends as the other caller's does; a waiting stream reads the row every
+half second. A node without text in a corpus that binds no `summary` profile is `conflict`, unless another caller is
+generating it. A stored error whose code the error model does not list is answered as `upstream_error`. Navigation
+forwards the request's `Accept`, the identity headers and the correlation id, waits up to 300 s for a quiet stream
+(beyond the default lease), and answers `dependency_unavailable` when description cannot be reached; node details
+read the contract views and answer without it. In `dev` and `ci` the stub's model `summary` answers in the summary's
+shape, so the stack shows summaries without a provider.
+
 ### 6.2 Jobs, events, read contracts
 
 | Direction | Name | Contract |
@@ -581,8 +594,9 @@ Every passport writer takes that lock exclusively before its first write, and so
 the store waits for a passport being written and never meets a writer in the other order. An expansion or a
 contraction, which the community refresh stales without the test, changes the members by more than the default
 `stale_shift` under the default analytics profile (`size_change` 0.25), so the test stales it too, up to the
-sketch's estimate. The lease and the cool-down are settings of the first work package that claims
-(WP8.5 or WP8.6), the deadline and navigation's service token of the API's operation (WP8.5).
+sketch's estimate. [Proposed, PL-90] The lease (`IG_DESCRIPTION_GENERATING_LEASE`, 120 s by default), the cool-down
+(`IG_DESCRIPTION_FAILED_COOLDOWN`, 60 s) and the deadline of a whole call (`IG_DESCRIPTION_REQUEST_DEADLINE`, 60 s,
+its retries included) are settings of the process; a streamed call is one attempt.
 
 [Proposed, PL-89] A concept lists up to `context.neighbours` related concepts by weight. A community lists as many
 communities joined to it by the heaviest edges of the run its passport is based on, then as many of its children by
@@ -635,7 +649,7 @@ Sequence: the description branch of
 |---|---|---|
 | Runtime | CPU container | CPU container, stateless |
 | Replicas | one or more; passport jobs are one per corpus and ordered, so replicas serve several corpora at once, and pre-warming runs beside them | two or more for availability where required |
-| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION`; [Proposed, PL-75] `IG_DESCRIPTION_POLL_SECONDS` (the worker's poll interval, 1 s by default) | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
+| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION`; [Proposed, PL-75] `IG_DESCRIPTION_POLL_SECONDS` (the worker's poll interval, 1 s by default) | `IG_DESCRIPTION_REQUEST_DEADLINE` (60 s by default, PL-90), `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63; 60 s, PL-90), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
 | Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`); `IG_DESCRIPTION_GENERATING_LEASE` (a claim's time, for requests and pre-warming alike, PL-63) | the same |
 | External dependencies | PostgreSQL; `llm-gateway` for pre-warming only | PostgreSQL; `llm-gateway` |
 | Health | `/ready` when the database is reachable | `/ready` when the database is reachable; the gateway's state is reported, not required |

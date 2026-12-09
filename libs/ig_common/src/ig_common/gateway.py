@@ -1,6 +1,8 @@
 """A client of the LLM gateway (08 §6, §7), shared by its callers: requests as a caller with its service token, the
-route check of an embedding profile (ING-9; 07 §8, 08 §8), and the vectors of passages or a query."""
+route check of an embedding profile (ING-9; 07 §8, 08 §8), the vectors of passages or a query, and a chat completion
+streamed."""
 
+import json
 import time
 from collections.abc import Callable
 from typing import Any
@@ -104,9 +106,54 @@ def _attempt(
     if response.is_success:
         answer: dict[str, Any] = response.json()
         return answer
+    raise _failure(response, method, path)
+
+
+def _failure(response: httpx.Response, method: str, path: str) -> JobFailed:
     try:
         error = response.json()["error"]
         code, retryable = str(error["code"]), bool(error["retryable"])
     except (ValueError, KeyError, TypeError):
         code, retryable = "upstream_error", response.status_code >= 500
-    raise JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
+    return JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
+
+
+def streamed(
+    client: httpx.Client, body: dict[str, Any], piece: Callable[[str], None]
+) -> tuple[str, str, dict[str, int]]:
+    """The gateway's chat completion of `body`, streamed (08 §6): each chunk's text passed to `piece` as it comes; the
+    whole text, the finish reason and the usage of the last chunk. One attempt: a failure before the first chunk is the
+    gateway's error, after it the `error` event's, and a stream that ends before its last chunk is `upstream_error`;
+    each is raised as a `JobFailed`."""
+    texts: list[str] = []
+    finish, usage, name = None, None, None
+    try:
+        with client.stream("POST", "/v1/chat/completions", json=body | {"stream": True}) as response:
+            if not response.is_success:
+                response.read()
+                raise _failure(response, "POST", "/v1/chat/completions")
+            for line in response.iter_lines():
+                if line.startswith("event:"):
+                    name = line.removeprefix("event:").strip()
+                elif line.startswith("data:"):
+                    data = line.removeprefix("data:").strip()
+                    if name == "error":
+                        error = json.loads(data)["error"]
+                        raise JobFailed(str(error["code"]), str(error["message"]), bool(error["retryable"]))
+                    if data == "[DONE]":
+                        break
+                    chunk = json.loads(data)
+                    for choice in chunk["choices"]:
+                        if text := choice["delta"].get("content"):
+                            texts.append(text)
+                            piece(text)
+                        finish = choice.get("finish_reason") or finish
+                    usage = chunk.get("usage") or usage
+                elif not line:
+                    name = None
+    except httpx.HTTPError as failure:
+        message = f"the gateway's stream failed: {type(failure).__name__}"
+        raise JobFailed("dependency_unavailable", message, retryable=True) from None
+    if finish is None or usage is None:
+        raise JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True)
+    return "".join(texts), finish, usage
