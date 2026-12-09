@@ -31,7 +31,7 @@ RETURNING generating_until
 """
 STORE = f"""
 UPDATE description.summaries
-SET state = 'fresh', title = %(title)s, text = %(text)s, links = %(links)s, members_sketch = %(sketch)s,
+SET state = %(state)s, title = %(title)s, text = %(text)s, links = %(links)s, members_sketch = %(sketch)s,
     basis = %(basis)s, summary_profile = %(profile)s, origin = %(origin)s, usage = %(usage)s,
     generated_at = clock_timestamp(), generating_until = NULL, error = NULL
 {NODE}
@@ -70,9 +70,13 @@ def claim(
     return None if found is None else found[0]
 
 
-def store(conn: psycopg.Connection, corpus: str, node: str, token: dt.datetime, summary: Summary) -> bool:
-    """`summary` stored as the node's `fresh` summary if the claim `token` still holds; whether it did."""
-    given = {"corpus": corpus, "node": node, "claim": token, "title": summary.title, "text": summary.text}
+def store(
+    conn: psycopg.Connection, corpus: str, node: str, token: dt.datetime, summary: Summary, state: str = "fresh"
+) -> bool:
+    """`summary` stored as the node's summary, `fresh` or (its passport having moved on meanwhile, PL-88) `stale`, if
+    the claim `token` still holds; whether it did."""
+    given = {"corpus": corpus, "node": node, "claim": token, "state": state, "title": summary.title}
+    given |= {"text": summary.text}
     given |= {"links": Jsonb(summary.links), "sketch": summary.sketch, "basis": Jsonb(summary.basis)}
     given |= {"profile": summary.profile, "origin": summary.origin, "usage": Jsonb(summary.usage)}
     return conn.execute(STORE, given).rowcount == 1

@@ -7,6 +7,7 @@ import numpy as np
 from contracts import validate
 from entitytest import bound, settle
 from graphtest import ABSOLUTE, run, schedule, sealed, write
+from ig_analytics import run as analytics
 from ig_common.profiles import profile_set
 from ig_common.worker import Worker
 from ig_coordinator.rules import EPOCH
@@ -20,6 +21,7 @@ from psycopg.types.json import Jsonb
 [PASSPORT, _] = profile_set("ig_description")
 CONFIG: dict[str, Any] = PASSPORT["config"]
 SIZE = CONFIG["sketch"]["size"]
+[DEMO] = [p for p in profile_set("ig_analytics") if p["name"] == "demo"]
 REPUBLISH = """
 INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, through_change_seq, growth_run,
                           structural_profile, counts, thresholds, job_id)
@@ -77,6 +79,13 @@ def planted(url: str, changes: dict[str, str], *statements: tuple[str, Any], sch
     if scheduled:
         schedule(url)
     return int(epoch)
+
+
+def detected(url: str) -> bool:
+    """One run's job, if one is claimable, by an analytics worker that validates its jobs and events."""
+    handlers = {analytics.JOB: analytics.handler(30, 3)}
+    with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
+        return worker.run_once()
 
 
 def described(url: str, job_type: str = concepts.JOB) -> bool:

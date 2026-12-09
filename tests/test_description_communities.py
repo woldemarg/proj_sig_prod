@@ -17,19 +17,14 @@ from typing import Any
 
 import numpy as np
 import pytest
-from contracts import validate
-from descriptiontest import CONFIG, described, grown, key, planted, states, summary
+from descriptiontest import CONFIG, DEMO, described, detected, grown, key, planted, states, summary
 from graphtest import schedule
-from ig_analytics import run as analytics
-from ig_common.profiles import profile_set
-from ig_common.worker import Worker
 from ig_coordinator.rules import RUN
 from ig_description import communities, passport
-from pgtest import connect, needs_database, role_url, rows
+from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, enqueue, envelope, logged_events, once, publish, reclaim
 
 pytestmark = needs_database
-[DEMO] = [p for p in profile_set("ig_analytics") if p["name"] == "demo"]
 JOBS = "SELECT job_id::text, status, result, scope->>'id' FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 PROFILE = "analytics:planted@000000000000"
 MEMBERS = """
@@ -43,13 +38,6 @@ STORED = """
 SELECT node_ref, member_count, members_sketch, top_entities, medoid_chunks, top_terms, basis, updated_at
 FROM description.passports WHERE node_ref LIKE 'community:%%' ORDER BY node_ref
 """
-
-
-def detected(url: str) -> bool:
-    """One run's job, if one is claimable, by an analytics worker that validates its jobs and events."""
-    handlers = {analytics.JOB: analytics.handler(30, 3)}
-    with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
-        return worker.run_once()
 
 
 def jobs(url: str) -> list[tuple[Any, ...]]:

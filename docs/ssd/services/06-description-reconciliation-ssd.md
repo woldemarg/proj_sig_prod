@@ -189,10 +189,10 @@ are data in that file and are left out here. The default passport profile:
 | Parameter | Meaning | Value |
 |---|---|---|
 | `route` | gateway route for generation | `summary` |
-| `prompt` | prompt template and its version | Open (to be written and evaluated) |
-| `context.chunks`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens |
+| `prompt` | prompt template and its version | Open (to be written and evaluated). [Proposed, PL-89] Version 1, in the default profile: a system text (the shape, the language of the passages), a user template of the terms, the names, the numbered neighbours and the passages, and a repair text that states what failed |
+| `context.chunks`, `context.neighbours`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens. [Proposed, PL-89] Up to 8 neighbours of each kind (section 7.5) |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
-| `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2) |
+| `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2). [Proposed, PL-89] `[100, 1200]`, a starting value that the sample of WP8.8 reviews |
 | `language` | language of the summary | Open: the corpus language or the reader's. [Proposed, PL-63] The first: the prompt asks for the language of the passages in the context |
 | `stale_shift` | membership shift that makes a summary stale | Intended: 15–20% (proposal §5). [Proposed, PL-58] It stays in this profile: the passport jobs read it from the profile a summary row names, so they need no `summary` binding |
 | `prewarm.levels`, `prewarm.top_n` | what is generated in advance | Intended: all of L2 and the largest nodes below; the proposal's example is about 5% of the nodes |
@@ -201,15 +201,16 @@ are data in that file and are left out here. The default passport profile:
 the setting `IG_DESCRIPTION_PREWARM_CONCURRENCY` only (section 9).
 
 [Proposed, PL-73] The profile's `config` nests the names above at their dots. Stage 7 reads only `stale_shift`. The
-prompt and the body's bounds do not exist before Stage 8 writes the prompt and reviews its sample, so they are null
-here, and Stage 8 registers the default it binds. The default summary profile:
+prompt and the body's bounds did not exist before Stage 8 wrote the prompt, so they were null. [Proposed, PL-89]
+WP8.4 registers the default with the prompt's version 1 and a starting value of the bounds, which the sample of
+WP8.8 reviews (D-2); the prompt's texts are in the service's profile set. The default summary profile:
 
 ```json
 {
   "route": "summary",
-  "prompt": null,
-  "context": {"chunks": 6, "max_input_tokens": 2000},
-  "output": {"max_tokens": 600, "body_chars": null},
+  "prompt": {"version": 1, "system": "…", "user": "…", "repair": "…"},
+  "context": {"chunks": 6, "neighbours": 8, "max_input_tokens": 2000},
+  "output": {"max_tokens": 600, "body_chars": [100, 1200]},
   "language": "passages",
   "stale_shift": 0.2,
   "prewarm": {"levels": [2], "top_n": 20}
@@ -568,9 +569,20 @@ writes the title, the text, the links, the passport's sketch and basis, the prof
 turn only a `fresh` summary `stale` (sections 7.2 and 7.3), so a node whose members shift while it is `generating`
 would keep a text of its earlier members as `fresh`. The store therefore compares the passport the context was built
 from with the node's current one, under that passport's lock, and stores `stale` when the current one has a newer
-basis and the members have shifted beyond the profile's `stale_shift` (DE-7), as the refresh would have done; WP8.4
-writes this with the store's caller. The lease and the cool-down are settings of the first work package that claims
+basis and the members have shifted beyond the profile's `stale_shift` (DE-7), as the refresh would have done; the
+generation step does this (PL-89). The lease and the cool-down are settings of the first work package that claims
 (WP8.5 or WP8.6), the deadline and navigation's service token of the API's operation (WP8.5).
+
+[Proposed, PL-89] A concept lists up to `context.neighbours` related concepts by weight. A community lists as many
+communities joined to it by the heaviest edges of the run its passport is based on, then as many of its children by
+size: a level-2 community's level-1 communities, a level-1 community's concepts by member count. Ties go to the lower
+id. A neighbour is named by its summary's title, else by its passport's three top terms, and one without a passport is
+left out. The passages are the texts of the first `context.chunks` representative chunks; when the request would pass
+`context.max_input_tokens`, every passage is cut to an equal share of bytes until it does not, a token estimated as
+three bytes (the provider's count is in the stored usage). A node without a passport is `failed` (`not_found`), and no
+request is sent. The caller passes the call: whole for pre-warming, streamed for a request (WP8.5); the repair is whole
+either way. A stored summary's `usage` sums its requests' usage and counts the requests; a failed generation stores
+none, since a row's usage is its text's, and the gateway's metrics count every request's tokens.
 
 ### 7.6 Idempotency and recovery
 
