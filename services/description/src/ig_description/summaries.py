@@ -4,10 +4,11 @@ A node can be claimed in the states `summaries_v1` gives it: `absent`; `stale`, 
 profile than the bound one included; `failed` once its cool-down has passed since the row's `updated_at`; `fresh` with
 `refresh`; `generating` whose claim has expired. The claim is one insert-or-update, so the test and the claim are one
 statement on the locked row, and it returns the `generating_until` it wrote. That value is the claim's token: a
-take-over of an expired claim writes a later one. The store and the fail are conditional on the row still being
-`generating` with that value, so a writer whose claim was taken over, or whose node was closed meanwhile, writes
-nothing. A failed row keeps its earlier text, and until the store an existing row keeps the profile its text was
-written under (06 §7.1).
+take-over of an expired claim writes a later one, read from the clock once the row is locked. The caller passes the
+bound profile, so a corpus that binds none is never claimed (06 §6.1). The store and the fail are conditional on the
+row still being `generating` with that value, so a writer whose claim was taken over, or whose node was closed
+meanwhile, writes nothing. A failed row keeps its earlier text, and until the store an existing row keeps the profile
+its text was written under (06 §7.1).
 """
 
 import datetime as dt
@@ -21,7 +22,7 @@ NODE = "WHERE (corpus_id, node_ref) = (%(corpus)s, %(node)s) AND state = 'genera
 CLAIM = """
 INSERT INTO description.summaries AS s (corpus_id, node_ref, state, summary_profile, generating_until)
 VALUES (%(corpus)s, %(node)s, 'generating', %(profile)s, clock_timestamp() + %(lease)s)
-ON CONFLICT (corpus_id, node_ref) DO UPDATE SET state = 'generating', generating_until = EXCLUDED.generating_until
+ON CONFLICT (corpus_id, node_ref) DO UPDATE SET state = 'generating', generating_until = clock_timestamp() + %(lease)s
 WHERE s.state = 'stale'
    OR s.state = 'fresh' AND (%(refresh)s OR s.summary_profile <> %(profile)s)
    OR s.state = 'failed' AND s.updated_at + %(cooldown)s <= clock_timestamp()

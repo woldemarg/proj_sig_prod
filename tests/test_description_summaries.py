@@ -9,8 +9,8 @@ from typing import Any
 
 import pytest
 from ig_description import concepts
-from ig_description.summaries import Summary, claim, fail, store
-from pgtest import connect, held, needs_database
+from ig_description.summaries import CLAIM, Summary, claim, fail, store
+from pgtest import connect, held, needs_database, rows
 from pipelinetest import bind
 
 pytestmark = needs_database
@@ -76,16 +76,17 @@ def test_what_a_claim_takes_follows_the_state_summaries_v1_gives(
         assert conn.execute(VIEW).fetchone() == after
 
 
-def test_two_callers_of_one_node_get_one_claim(url: str) -> None:
+@pytest.mark.parametrize(("state", "until"), [(None, None), ("stale", None), ("generating", "past")])
+def test_a_second_caller_waits_for_the_first_claim_and_then_finds_the_node_claimed(
+    url: str, state: str | None, until: str | None
+) -> None:
     profile = bind(url, summary={"stale_shift": 0.2})["summary"]
-    lock = "LOCK TABLE description.summaries IN SHARE ROW EXCLUSIVE MODE"  # both wait, then claim together
-    for planted in (None, "stale"):
-        if planted:
-            plant(url, planted, profile)
-        tokens = held(url, [lock], lambda: claimed(url, profile), lambda: claimed(url, profile))
-        assert sum(token is not None for token in tokens) == 1
-        with connect(url) as admin:
-            admin.execute("DELETE FROM description.summaries")
+    if state:
+        plant(url, state, profile, until)
+    first = {"corpus": "c", "node": "concept:1", "profile": profile, "lease": LEASE, "cooldown": HOUR}
+    second = held(url, [(CLAIM, first | {"refresh": False})], lambda: claimed(url, profile), role="description")
+    assert second == [None]  # it met the first claim uncommitted, waited, and found the node claimed
+    assert rows(url, VIEW) == [("generating", None if state is None else "old text")]
 
 
 def test_an_expired_claim_is_taken_over_and_the_writer_that_lost_it_writes_nothing(url: str) -> None:
