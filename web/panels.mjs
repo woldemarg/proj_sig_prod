@@ -2,6 +2,7 @@
 // model is set as text, never as markup (11 §6, PL-61).
 
 export const FOLLOW = 5; // the successors of a merged node followed at most
+export const SEEDS = 20; // the most seeds a subgraph takes (navigation's contract): the chunks an entity's panel lists
 
 // The node `ref` names, through at most `hops` merges; a split names several successors and stops there.
 export async function follow(ref, get, hops = FOLLOW) {
@@ -10,6 +11,16 @@ export async function follow(ref, get, hops = FOLLOW) {
     detail = await get(detail.redirect[0]);
   }
   return detail;
+}
+
+// An entity, at most SEEDS chunks that mention it, and the concepts those chunks activate, one hop from them; each
+// list says whether its answer's limit cut it.
+export async function entity(ref, api) {
+  const [detail, mentions] = await Promise.all([follow(ref, api.node), api.neighbors(ref, "MENTIONS", SEEDS)]);
+  const seeds = mentions.nodes.map((n) => n.node_ref);
+  const around = seeds.length ? await api.subgraph(seeds, 1, ["ACTIVATES"]) : { nodes: [], truncated: false };
+  const concepts = around.nodes.filter((n) => n.node_ref.startsWith("concept:"));
+  return { detail, chunks: mentions.nodes, concepts, cut: { chunks: mentions.truncated, concepts: around.truncated } };
 }
 
 // A node's name: its summary's title, else its passport's first terms, else its label, else its reference.
@@ -73,15 +84,20 @@ export function showChunk(panel, chunk, go) {
   panel.replaceChildren(...parts);
 }
 
-// An entity, the chunks that mention it and the concepts of those chunks, each of which may lie in another branch.
-export function showEntity(panel, detail, chunks, concepts, go) {
-  const chunk = (n) => button(n.label || n.node_ref, () => go.chunk(n.node_ref.split(":")[1]));
+// An entity as `entity` finds it: the chunks that mention it and the concepts of those chunks, each of which may lie
+// in another branch.
+export function showEntity(panel, { detail, chunks, concepts, cut }, go) {
+  const titled = (title, items, more) => (more ? `${title} (the first ${items.length})` : title);
+  const chunk = (n) => {
+    const id = n.node_ref.split(":")[1];
+    return button(n.label ? `chunk ${id} · ${n.label}` : `chunk ${id}`, () => go.chunk(id));
+  };
   const concept = (n) => button(n.label || n.node_ref, () => go.node(n.node_ref));
   panel.replaceChildren(
     el("h2", named(detail)),
     el("p", `${detail.node_ref} · ${detail.status}`, { className: "meta" }),
-    section("Chunks that mention it", list(chunks, chunk)),
-    section("Concepts of those chunks", list(concepts, concept)),
+    section(titled("Chunks that mention it", chunks, cut.chunks), list(chunks, chunk)),
+    section(titled("Concepts of those chunks", concepts, cut.concepts), list(concepts, concept)),
   );
 }
 

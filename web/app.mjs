@@ -3,7 +3,7 @@
 
 import { client } from "./api.mjs";
 import { bounds, draw, fitted, hit, opened, panned, stale, world, zoomed } from "./map.mjs";
-import { follow, showChunk, showEntity, showNode, showResults } from "./panels.mjs";
+import { entity, follow, showChunk, showEntity, showNode, showResults } from "./panels.mjs";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("map");
@@ -15,7 +15,9 @@ let api = null;
 let view = null;
 let drawn = [];
 let selected = null;
-let layout;
+let served; // the served run, layout profile and map state the last status named: another drops the map
+let generation = 0; // moves when the map is dropped, so that an answer asked before is dropped too
+let shown = 0; // the panel's latest request: an earlier one's answer, arriving later, is dropped
 let timer;
 
 function failed(error) {
@@ -35,14 +37,16 @@ function render() {
 }
 
 function load() {
+  if (!api) return;
   const now = bounds(view);
+  const born = generation;
   for (const [key, parent] of [["top", null], ...opened(view, drawn).map((n) => [n.node_ref, n.node_ref])]) {
     if (asked.has(key) || !stale(tree.get(key), now)) continue;
     asked.add(key);
     api
       .map({ parent, bbox: now })
       .then((answer) => {
-        tree.set(key, { ...answer, window: now });
+        if (born === generation) tree.set(key, { ...answer, window: now });
         render();
       })
       .catch(failed)
@@ -59,57 +63,57 @@ function resize() {
   view = view ? { ...view, width, height } : fitted(width, height);
 }
 
-// A node's details in the panel; with `move`, the view goes to its circle, in whatever branch it lies.
-async function openNode(ref, move) {
+// Shows `request`'s answer in the panel, unless another request was made since.
+async function showing(request, show) {
+  const ticket = ++shown;
   try {
-    const detail = await follow(ref, api.node);
-    selected = detail.node_ref;
-    showNode(panel, detail, go);
-    const circle = detail.position;
-    if (move && circle) view = fitted(view.width, view.height, { ...circle, r: circle.level ? circle.r : 4 * circle.r });
-    render();
+    const answer = await request();
+    if (ticket === shown) show(answer);
   } catch (error) {
     failed(error);
   }
 }
 
-async function openEntity(ref) {
-  try {
-    const [detail, mentions, around] = await Promise.all([
-      follow(ref, api.node),
-      api.neighbors(ref, "MENTIONS", 50),
-      api.subgraph([ref], 2, ["MENTIONS", "ACTIVATES"]),
-    ]);
-    const concepts = around.nodes.filter((n) => n.node_ref.startsWith("concept:"));
-    showEntity(panel, detail, mentions.nodes, concepts, go);
-  } catch (error) {
-    failed(error);
-  }
-}
+// A node's details in the panel; with `move`, the view goes to its circle, in whatever branch it lies.
+const openNode = (ref, move) =>
+  showing(
+    () => follow(ref, api.node),
+    (detail) => {
+      selected = detail.node_ref;
+      showNode(panel, detail, go);
+      const circle = detail.position;
+      if (move && circle) view = fitted(view.width, view.height, { ...circle, r: circle.level ? circle.r : 4 * circle.r });
+      render();
+    },
+  );
 
 const go = {
   node: (ref) => openNode(ref, true),
-  entity: openEntity,
-  chunk: (id) =>
-    api
-      .chunk(id)
-      .then((chunk) => showChunk(panel, chunk, go))
-      .catch(failed),
+  entity: (ref) => showing(() => entity(ref, api), (found) => showEntity(panel, found, go)),
+  chunk: (id) => showing(() => api.chunk(id), (chunk) => showChunk(panel, chunk, go)),
 };
 
-async function poll() {
-  if (!api) return;
+// Polls the status while `asking` is the page's client; a sign-in since has its own loop.
+async function poll(asking) {
+  if (asking !== api) return;
   try {
-    const status = await api.status();
+    const status = await asking.status();
+    if (asking !== api) return;
     const epoch = status.epoch ?? "none";
     $("status").textContent = `${status.corpus_id} · epoch ${epoch} · lag ${status.lag ?? "none"} · map ${status.map_state}`;
-    if (layout !== undefined && status.layout !== layout) tree.clear();
-    if (status.layout !== layout) render();
-    layout = status.layout;
+    const now = [status.run_id, status.layout, status.map_state].join(" ");
+    if (now !== served) {
+      if (served !== undefined) {
+        tree.clear();
+        generation += 1;
+      }
+      served = now;
+      render();
+    }
   } catch (error) {
-    failed(error);
+    if (asking === api) failed(error);
   }
-  setTimeout(poll, 5000);
+  setTimeout(() => poll(asking), 5000);
 }
 
 function signIn(message) {
@@ -117,7 +121,7 @@ function signIn(message) {
   $("sign-in").hidden = false;
   $("refused").textContent = message;
   const form = $("sign-in");
-  form.corpus.value = sessionStorage.getItem("corpus") || decodeURIComponent(location.hash.slice(1));
+  form.corpus.value = sessionStorage.getItem("corpus") || location.hash.slice(1);
 }
 
 function start() {
@@ -125,12 +129,13 @@ function start() {
   if (!token || !corpus) return signIn("");
   api = client(token, corpus);
   tree.clear();
-  layout = undefined;
+  generation += 1;
+  served = undefined;
   $("sign-in").hidden = true;
   $("app").hidden = false;
   resize();
   render();
-  poll();
+  poll(api);
 }
 
 $("sign-in").addEventListener("submit", (event) => {
@@ -147,10 +152,7 @@ $("sign-out").addEventListener("click", () => {
 $("search").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
-  api
-    .search(form.get("query"), form.get("mode"))
-    .then((found) => showResults(panel, found, go))
-    .catch(failed);
+  showing(() => api.search(form.get("query"), form.get("mode")), (found) => showResults(panel, found, go));
 });
 $("top").addEventListener("click", () => {
   view = fitted(view.width, view.height);
@@ -187,6 +189,20 @@ canvas.addEventListener(
   },
   { passive: false },
 );
+// The keyboard: + and - zoom about the centre, the arrows pan, Enter opens the circle at the centre.
+canvas.addEventListener("keydown", (event) => {
+  const step = Math.min(view.width, view.height) / 10;
+  const pan = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[event.key];
+  const factor = { "+": 1.25, "=": 1.25, "-": 0.8 }[event.key];
+  if (event.key === "Enter") {
+    const node = hit(drawn, view.x, view.y);
+    if (node) openNode(node.node_ref, node.node_ref.startsWith("community:"));
+  } else if (pan || factor) {
+    view = pan ? panned(view, ...pan) : zoomed(view, view.width / 2, view.height / 2, factor);
+    render();
+  } else return;
+  event.preventDefault();
+});
 window.addEventListener("resize", () => {
   if (!api) return;
   resize();

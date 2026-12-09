@@ -64,11 +64,14 @@ export function caption(node, radius) {
   return text.length <= room ? text : `${text.slice(0, room - 1)}…`;
 }
 
-// Whether `entry`, an answer for its `window`, must be asked again for the window `now`: only a cut answer is.
+// Whether `entry`, an answer for its `window`, must be asked again for the window `now`. An answer holds the circles
+// that meet its window, all of them unless its limit cut it: a whole one is asked again for a window it does not
+// contain, a cut one for any other window.
 export function stale(entry, now) {
   if (!entry) return true;
   const { x0, y0, x1, y1 } = entry.window;
-  return entry.truncated && (x0 !== now.x0 || y0 !== now.y0 || x1 !== now.x1 || y1 !== now.y1);
+  if (entry.truncated) return x0 !== now.x0 || y0 !== now.y0 || x1 !== now.x1 || y1 !== now.y1;
+  return now.x0 < x0 || now.y0 < y0 || now.x1 > x1 || now.y1 > y1;
 }
 
 const FILL = ["#e8eef7", "#d3e0f0", "#bcd0ea", "#a5c0e3"];

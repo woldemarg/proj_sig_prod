@@ -88,10 +88,14 @@ test("a caption is the title, else the first terms, else the reference, cut to t
   assert.equal(caption({ ...node, title: "<b>x</b>" }, 200), "<b>x</b>"); // characters, which the canvas draws as such
 });
 
-test("only a cut answer is asked again, and only for another window", () => {
+test("a whole answer is asked again for a window it does not contain, a cut one for any other window", () => {
   const window = { x0: -1, y0: -1, x1: 1, y1: 1 };
   assert.ok(stale(undefined, window));
+  assert.ok(!stale({ truncated: false, window }, { ...window }));
   assert.ok(!stale({ truncated: false, window }, { x0: 0, y0: 0, x1: 0.5, y1: 0.5 }));
+  for (const side of [{ x0: -1.1 }, { y0: -1.1 }, { x1: 1.1 }, { y1: 1.1 }]) {
+    assert.ok(stale({ truncated: false, window }, { ...window, ...side }), JSON.stringify(side)); // zoomed out or panned
+  }
   assert.ok(!stale({ truncated: true, window }, { ...window }));
   assert.ok(stale({ truncated: true, window }, { ...window, x1: 0.9 }));
 });

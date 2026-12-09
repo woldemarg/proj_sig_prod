@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { FOLLOW, follow, named } from "../../web/panels.mjs";
+import { entity, FOLLOW, follow, named, SEEDS } from "../../web/panels.mjs";
 
 const WEB = new URL("../../web/", import.meta.url);
 
@@ -37,6 +37,47 @@ test("a chain of merges is followed at most FOLLOW times, a cycle included", asy
 test("a split is not followed: its successors are the reader's choice", async () => {
   const { get } = nodes({ "community:1": { status: "split", redirect: ["community:2", "community:3"] } });
   assert.equal((await follow("community:1", get)).node_ref, "community:1");
+});
+
+// A client whose entity is mentioned by `mentioned` chunks, each of which activates two concepts.
+function mentions(mentioned) {
+  const calls = [];
+  const api = {
+    node: async (ref) => ({ node_ref: ref, status: "active", redirect: null }),
+    neighbors: async (ref, relation, limit) => {
+      calls.push(["neighbors", ref, relation, limit]);
+      const count = Math.min(mentioned, limit);
+      const nodes = Array.from({ length: count }, (_, i) => ({ node_ref: `chunk:${i + 1}`, label: "a document" }));
+      return { nodes, truncated: mentioned > limit };
+    },
+    subgraph: async (seeds, hops, relations) => {
+      calls.push(["subgraph", seeds, hops, relations]);
+      const concepts = seeds.flatMap((seed) => [1, 2].map((k) => ({ node_ref: `concept:${seed.split(":")[1]}${k}` })));
+      return { nodes: [...seeds.map((node_ref) => ({ node_ref })), ...concepts], truncated: false };
+    },
+  };
+  return { api, calls };
+}
+
+test("an entity of many chunks lists the first SEEDS of them and their concepts, one hop away", async () => {
+  const { api, calls } = mentions(250);
+  const found = await entity("entity:9", api);
+  assert.equal(SEEDS, 20);
+  assert.equal(found.detail.node_ref, "entity:9");
+  assert.equal(found.chunks.length, SEEDS);
+  assert.equal(found.concepts.length, 2 * SEEDS);
+  assert.ok(found.concepts.every((n) => n.node_ref.startsWith("concept:")));
+  assert.deepEqual(found.cut, { chunks: true, concepts: false });
+  assert.deepEqual(calls[0], ["neighbors", "entity:9", "MENTIONS", SEEDS]);
+  assert.deepEqual(calls[1].slice(2), [1, ["ACTIVATES"]]);
+  assert.deepEqual(calls[1][1], found.chunks.map((n) => n.node_ref));
+});
+
+test("an entity no chunk mentions asks for no subgraph", async () => {
+  const { api, calls } = mentions(0);
+  const found = await entity("entity:9", api);
+  assert.deepEqual([found.chunks, found.concepts, found.cut], [[], [], { chunks: false, concepts: false }]);
+  assert.equal(calls.length, 1);
 });
 
 test("a node's name is its title, else its first terms, else its label, else its reference", () => {

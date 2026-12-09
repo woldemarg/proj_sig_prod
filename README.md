@@ -337,7 +337,7 @@ flowchart LR
 ## 5. Дорожня карта
 
 Послідовність етапів — [12](docs/ssd/12-implementation-roadmap.md); плани віх — [`docs/plans/`](docs/plans), звіти
-gate і віх — [`docs/reports/`](docs/reports). Стан на 2026-12-08:
+gate і віх — [`docs/reports/`](docs/reports). Стан на 2026-12-09:
 
 | Етап | Що дає | Віха | Стан |
 |---|---|---|---|

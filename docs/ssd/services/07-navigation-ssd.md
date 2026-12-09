@@ -513,7 +513,10 @@ that its restart policy starts it again (PL-78).
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
 build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asks for the corpus with the
 token, since listing corpora is the operator's. A community drawn at least 120 pixels across shows its children; every
-map answer is asked for the window the canvas shows, and a cut one is asked again for another window. Its pure functions
+map answer holds the circles that meet the window it was asked for, so it is asked again for a window it does not
+contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
+status names another served run, layout profile or map state. An entity's panel lists at most 20 chunks that mention
+it and the concepts those chunks activate, and says when a list was cut. Its pure functions
 are tested by `node --test` in the gate's `contracts` stage (`tests/web`); the module that reads a summary's event
 stream arrives with Stage 8 (WP8.7). The reverse proxy answers a request for an existing file of `web/`, and the root as
 its `index.html`, without a token, before its refusal of an anonymous request: the files hold no secret. Every other
