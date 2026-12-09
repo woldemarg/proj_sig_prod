@@ -2,7 +2,7 @@
 // draws the served map, asking for a community's children as its circle grows; polls the corpus's status.
 
 import { client } from "./api.mjs";
-import { bounds, draw, fitted, hit, opened, panned, stale, world, zoomed } from "./map.mjs";
+import { bounds, draw, fitted, hit, mixed, opened, panned, stale, world, zoomed } from "./map.mjs";
 import { entity, follow, showChunk, showEntity, showNode, showResults } from "./panels.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -21,11 +21,13 @@ let generation = 0; // moves when the map is dropped or a session starts: an ans
 let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
 let timer;
 
-// Drops the map; the requests in flight no longer count, so the next `load` asks again.
+// Drops the map; the requests in flight no longer count, so the next `load` asks again, and the next status names
+// the served run without dropping the map again.
 function drop() {
   tree.clear();
   asked.clear();
   generation += 1;
+  served = undefined;
 }
 
 function failed(error) {
@@ -56,6 +58,7 @@ function load() {
       .map({ parent, bbox: now })
       .then((answer) => {
         if (born !== generation) return;
+        if (mixed(tree, answer)) drop(); // another run is served: the map starts again from this answer
         tree.set(key, { ...answer, window: now });
         render();
       })
@@ -89,6 +92,7 @@ const openNode = (ref, move) =>
   showing(
     () => follow(ref, api.node),
     (detail) => {
+      if (mixed(tree, detail)) drop(); // its position is in another run's layout
       selected = detail.node_ref;
       showNode(panel, detail, go);
       const circle = detail.position;
@@ -136,7 +140,6 @@ function start() {
   if (!token || !corpus) return signIn("");
   api = client(token, corpus);
   drop(); // and nothing of a session before: its panel, selection and view, and its answers still in flight
-  served = undefined;
   shown += 1;
   selected = null;
   view = null;

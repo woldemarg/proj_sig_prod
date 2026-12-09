@@ -4,10 +4,10 @@
 export const FOLLOW = 5; // the successors of a merged node followed at most
 export const SEEDS = 20; // the most seeds a subgraph takes (navigation's contract): the chunks an entity's panel lists
 
-// The node `ref` names, through at most `hops` merges; a split names several successors and stops there.
-export async function follow(ref, get, hops = FOLLOW) {
+// The node `ref` names, through at most FOLLOW merges; a split names several successors and stops there.
+export async function follow(ref, get) {
   let detail = await get(ref);
-  for (let hop = 0; hop < hops && detail.status === "merged" && detail.redirect?.length; hop += 1) {
+  for (let hop = 0; hop < FOLLOW && detail.status === "merged" && detail.redirect?.length; hop += 1) {
     detail = await get(detail.redirect[0]);
   }
   return detail;

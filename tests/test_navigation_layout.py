@@ -9,12 +9,11 @@ import uuid
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
 from ig_common.profiles import register
-from ig_navigation import api, layout
+from ig_navigation import layout
 from ig_navigation.layout import Node
-from navigationtest import built, planted, pruned
-from pgtest import connect, needs_database, role_url, rows
+from navigationtest import EPOCH, built, client, planted, pruned
+from pgtest import connect, needs_database, rows
 from pipelinetest import PROFILE, logged_events
 from psycopg.types.json import Jsonb
 
@@ -39,11 +38,7 @@ def profile(url: str) -> str:
             (PROFILE,),
         ).fetchall()
         for epoch in range(1, 6):
-            admin.execute(
-                "INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)"
-                " VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')",
-                (epoch, epoch, run),
-            )
+            admin.execute(EPOCH, (epoch, epoch, run))
         for ordinal, (concept, count) in enumerate(COUNTS.items()):
             admin.execute(
                 "INSERT INTO graph.concepts (concept_id, corpus_id, growth_run, run_ordinal, centroid, member_count,"
@@ -196,13 +191,13 @@ def test_a_run_without_communities_and_a_layout_already_ready_complete_without_w
 
 
 def test_metrics_give_the_served_layouts_build_time(url: str, profile: str) -> None:
-    with TestClient(api.create(role_url(url, "navigation_reader"), 1, 1, 1.0)) as client:
-        assert "ig_navigation_layout" not in client.get("/metrics").text
+    with client(url, 1, 1, 1.0) as c:
+        assert "ig_navigation_layout" not in c.get("/metrics").text
         run_id, _ = planted(url, 2, TREE)
         older, _ = planted(url, 1, TREE)
         assert built(url, profile, run_id, 2)[0] == built(url, profile, older, 1)[0] == "succeeded"
         [(metrics,)] = rows(url, "SELECT metrics FROM navigation.layouts WHERE run_id = %s", run_id)
-        lines = [line for line in client.get("/metrics").text.splitlines() if "{" in line]
+        lines = [line for line in c.get("/metrics").text.splitlines() if "{" in line]
     assert sorted(lines) == [  # the served layout's only
         'ig_navigation_layout_epoch{corpus_id="c"} 5',
         'ig_navigation_layout_nodes{corpus_id="c"} 13',
@@ -213,7 +208,7 @@ def test_metrics_give_the_served_layouts_build_time(url: str, profile: str) -> N
             "UPDATE navigation.layouts SET metrics = metrics || jsonb_build_object('epoch', NULL) WHERE run_id = %s",
             (run_id,),
         )
-    with TestClient(api.create(role_url(url, "navigation_reader"), 1, 1, 1.0)) as client:
-        text = client.get("/metrics").text
+    with client(url, 1, 1, 1.0) as c:
+        text = c.get("/metrics").text
     assert "ig_navigation_layout_epoch" not in text and "None" not in text
     assert sorted(line for line in text.splitlines() if "{" in line) == sorted(lines)[1:]

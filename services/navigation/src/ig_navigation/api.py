@@ -270,14 +270,8 @@ class NotModified(Exception):
 def metrics(conn: http.Conn) -> str:
     """Each corpus's served layout: its build time and its circles (`layouts.metrics`), one gauge family each, of the
     values that are numbers (a layout of a corpus without an epoch has a null `epoch`)."""
-    families: dict[str, list[str]] = {}
-    for row in conn.execute(SERVED_METRICS):
-        for name, number in row["metrics"].items():
-            if not isinstance(number, int | float):  # a JSON null is no sample
-                continue
-            family = f"ig_navigation_layout_{name}"
-            families.setdefault(family, []).append(f'{family}{{corpus_id="{row["corpus_id"]}"}} {number}')
-    return "".join(f"# TYPE {name} gauge\n" + "\n".join(samples) + "\n" for name, samples in families.items())
+    rows = conn.execute(SERVED_METRICS)
+    return http.gauges((f"ig_navigation_layout_{n}", r["corpus_id"], v) for r in rows for n, v in r["metrics"].items())
 
 
 def missing(conn: http.Conn) -> list[str]:

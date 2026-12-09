@@ -64,14 +64,20 @@ def from_fixture(chunks: list[list[list[Any]]]) -> dict[str, Rows]:
     }
 
 
-def load(conn: psycopg.Connection, header: dict[str, Any], mentions: dict[str, Rows]) -> int:
-    """Stores `mentions` (rows by text), made as `header` says, under the parity extractor profile, which it registers;
-    the number of texts stored, 0 when they all were. Refuses a source made otherwise than the profile says."""
-    [(profile_id, config)] = [
+def parity(conn: psycopg.Connection) -> tuple[str, dict[str, Any]]:
+    """The parity extractor profile's id and configuration, registered as the entity process registers its set."""
+    [found] = [
         (profile_id, p["config"])
         for p, profile_id in zip(PROFILES, register(conn, "ig_entity"), strict=True)
         if (p["kind"], p["name"]) == ("extractor", "parity")
     ]
+    return found
+
+
+def load(conn: psycopg.Connection, header: dict[str, Any], mentions: dict[str, Rows]) -> int:
+    """Stores `mentions` (rows by text), made as `header` says, under the parity extractor profile, which it registers;
+    the number of texts stored, 0 when they all were. Refuses a source made otherwise than the profile says."""
+    profile_id, config = parity(conn)
     made = {"model": config["models"]["default"]["name"], "labels": config["labels"], "threshold": config["threshold"]}
     if (header.get("config"), header.get("gliner")) != (made, config["library"]["version"]):
         raise ValueError(f"the mentions were made otherwise than the profile {profile_id} says: {header}")

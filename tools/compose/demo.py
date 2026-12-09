@@ -24,6 +24,14 @@ the nodes and their passports by level and each refresh job type's time per node
 names a file, it writes there the passports of the largest nodes of each level with the beginnings of their
 representative chunks, for the owner's reading: they hold the corpus's text, so the file belongs outside the repository.
 
+Its third part is the Stage 9 gate (plan WP9.8), with the gateway still stopped (07 §10 criterion 5). It waits until
+the corpus's status serves the run's map, then walks 07 §10's end-to-end row through the API as a reader: the map from
+its top level down to the largest concept, a representative chunk of it, an entity of that chunk to a concept in
+another level-1 community, a lexical and a hybrid search for the concept's first term, and two hops from the concept;
+every answer within the API's bounds (criterion 3). It prints the map's response time by level, the layout's build
+time and one and two hops' expansion in SQL from 100 concepts, a first pass and a repeated one. The reader's token
+is the one `IG_PROXY_TOKEN_READER` names, as for the proxy (`dev-reader` by default).
+
 With `--live <titles file>...` it runs the live upload (plan WP9.7, decisions 26 to 30) in a Compose project of its own,
 with `demo.yaml` over the base file:
 
@@ -42,14 +50,16 @@ corpus `live` to the Qwen3 embedding profile and the `qwen3` growth profile (`to
 the titles in two halves. For each it holds the entity and analytics processes, uploads and seals the half, extracts
 its texts on the host while the Qwen3 server is stopped (one model on the GPU), imports the mentions, then starts the
 entity process and, once the newest epoch reaches the half's last batch, the analytics process, so that the half is one
-run. It prints each half's counts, run and lineage, the summaries the passports event staled and the served run; the
-Qwen3 server keeps running for search's questions. If it stops on the way, it stops the Qwen3 server too, and the
-project is removed (`down -v`) before another run. The server listens on the host's loopback, which Docker Desktop's
-`host.docker.internal` reaches and a Linux engine's bridge address does not.
+run. It prints each half's counts, run and lineage, the summaries the passports event staled and the served run, then
+resolves each community the second run merged or split to its successors (criterion 4) and walks the live map as
+above; exit 1 if any of it fails. The Qwen3 server keeps running for search's questions. If it stops on the way, it
+stops the Qwen3 server too, and the project is removed (`down -v`) before another run. The server listens on the
+host's loopback, which Docker Desktop's `host.docker.internal` reaches and a Linux engine's bridge address does not.
 """
 
 import json
 import os
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -60,6 +70,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 from m2 import API, COMPOSE, FIXTURE, HEADERS, PROFILES, ROOT, bind, call, epochs, loaded
 
 sys.path.insert(0, str(ROOT / "tools" / "live"))
@@ -71,6 +82,43 @@ LIVE, LIVE_CORPUS = [*COMPOSE, "-f", str(ROOT / "deploy" / "compose" / "demo.yam
 HOST, QWEN3 = os.environ.get("IG_HOST_PYTHON", ""), "http://127.0.0.1:8090/health"  # the host's model interpreter
 SEALED, COUNTS = "ingestion.batch.sealed.v1", ("concepts", "related_to_edges", "anchors", "comention_edges")
 SERVERS: list[subprocess.Popen[bytes]] = []  # the Qwen3 servers started, the newest last
+READER = {"Authorization": f"Bearer {os.environ.get('IG_PROXY_TOKEN_READER', 'dev-reader')}"}
+NODES, EDGES = 200, 1000  # the navigation API's bounds of an answer (07 §9, §10 criterion 3)
+WITHIN: list[bool] = []  # whether each answer `read` got was within them
+EXPANSION = """
+import json, os, random, sys, time
+import psycopg
+from ig_navigation import expand
+
+corpus, run = sys.argv[1:]
+named = {"corpus": corpus, "types": ["concept"], "relations": list(expand.RELATIONS), "all": False, "fanout": 200,
+         "rows": expand.ROWS, "run": run, "links": list(expand.LINKS.values())}
+with psycopg.connect(os.environ["IG_DATABASE_URL"]) as conn:
+    ids = [i for (i,) in conn.execute(
+        "SELECT concept_id FROM graph_api.concepts_v1 WHERE corpus_id = %s AND status = 'active' ORDER BY 1", (corpus,)
+    )]
+    seeds, times = random.Random(7).sample(ids, min(100, len(ids))), {}
+    for done in ("first", "repeated"):
+        for hops in (1, 2):
+            for seed in seeds:
+                started = time.perf_counter()
+                conn.execute(expand.WALK, named | {"ids": [seed], "hops": hops}).fetchall()
+                walked = f"{hops} hop{'s' * (hops > 1)}, {done}"
+                times.setdefault(walked, []).append(1000 * (time.perf_counter() - started))
+print(json.dumps(times))
+"""
+SUCCESSORS = """
+import json, os, sys
+import psycopg
+
+with psycopg.connect(os.environ["IG_DATABASE_URL"]) as conn:
+    rows = conn.execute(
+        "SELECT event, from_ids, to_ids FROM analytics_api.lineage_v1"
+        " WHERE run_id = %s AND event IN ('merge', 'split')",
+        (sys.argv[1],),
+    ).fetchall()
+print(json.dumps(rows))
+"""
 CHECK = """
 import json, os, sys
 import psycopg
@@ -156,12 +204,9 @@ def passported(run: dict[str, Any], corpus: str = CORPUS) -> bool:
 def per_node(job_type: str) -> str:
     """The succeeded jobs' time per node they updated."""
     jobs = call("GET", "/jobs", params={"corpus_id": CORPUS, "job_type": job_type, "status": "succeeded"})["items"]
-    took = sum(
-        (datetime.fromisoformat(j["finished_at"]) - datetime.fromisoformat(j["started_at"])).total_seconds()
-        for j in jobs
-    )
+    seconds = sum(took(j) for j in jobs)
     nodes = sum((j["result"] or {}).get("nodes_updated", 0) for j in jobs)
-    return f"{job_type}: {len(jobs)} jobs, {nodes} nodes, {1000 * took / max(nodes, 1):.1f} ms per node"
+    return f"{job_type}: {len(jobs)} jobs, {nodes} nodes, {1000 * seconds / max(nodes, 1):.1f} ms per node"
 
 
 def inside(script: str, *args: str) -> Any:
@@ -202,6 +247,18 @@ def communities() -> tuple[bool, dict[str, Any] | None]:
     print("seconds: " + ", ".join(f"{step} {value}" for step, value in metrics["seconds"].items()))
     print(f"the analytics process's peak resident memory: {metrics['peak_rss_bytes'] / 2**20:.0f} MiB")
     return differs, run
+
+
+def served(run: dict[str, Any]) -> bool:
+    """The Stage 9 part, with the gateway still stopped (07 §10 criterion 5): whether it differs."""
+    status = waited(mapped, run, CORPUS)
+    if status is None:
+        print("\nthe run's map was not served")
+        return True
+    print(f"\nthe map: {status['map_state']}, run {status['run_id']}, layout {status['layout']}")
+    differs = walk(CORPUS)
+    measure(CORPUS, run["run_id"])
+    return differs
 
 
 def passports(run: dict[str, Any]) -> bool:
@@ -291,10 +348,92 @@ def reached(seq: int) -> dict[str, Any] | None:
     return published[-1] if published and published[-1]["through_batch_seq"] >= seq else None
 
 
-def mapped(run: dict[str, Any]) -> dict[str, Any] | None:
-    """The live corpus's status, once its map is the run's."""
-    status: dict[str, Any] = call("GET", f"/corpora/{LIVE_CORPUS}/status")
+def mapped(run: dict[str, Any], corpus: str = LIVE_CORPUS) -> dict[str, Any] | None:
+    """The corpus's status, once its map is the run's."""
+    status: dict[str, Any] = call("GET", f"/corpora/{corpus}/status")
     return status if (status["run_id"], status["map_state"]) == (run["run_id"], "served") else None
+
+
+def read(corpus: str, path: str, method: str = "GET", **kwargs: Any) -> Any:
+    """A navigation read as a `reader`; whether its answer is within the bounds of an answer is kept in `WITHIN`."""
+    answer = httpx.request(method, f"{API}/corpora/{corpus}{path}", headers=READER, timeout=60, **kwargs)
+    assert answer.is_success, (path, answer.status_code, answer.text)
+    body = answer.json()
+    WITHIN.append(len(body.get("nodes", [])) <= NODES and len(body.get("edges", [])) <= EDGES)
+    return body
+
+
+def largest(nodes: list[dict[str, Any]]) -> str:
+    return str(max(nodes, key=lambda n: n["size"])["node_ref"])
+
+
+def branches(corpus: str, concept: dict[str, Any]) -> Any:
+    """(chunk, entity, concept) for each concept in another level-1 community than `concept` that an entity of one of
+    its representative chunks reaches: the entity's chunks (`MENTIONS`), then the concepts they activate."""
+    for medoid in concept["passport"]["medoid_chunks"]:
+        chunk = read(corpus, f"/chunks/{medoid['chunk_id']}")
+        for entity in chunk["entities"]:
+            chunks = read(
+                corpus, f"/nodes/{entity['node_ref']}/neighbors", params={"relation": "MENTIONS", "limit": 20}
+            )
+            seeds = [n["node_ref"] for n in chunks["nodes"]]
+            around = read(corpus, "/subgraph", params={"seeds": seeds, "relations": "ACTIVATES"}) if seeds else {}
+            for node in around.get("nodes", []):
+                ref = node["node_ref"]
+                if ref.startswith("concept:") and read(corpus, f"/nodes/{ref}")["parent"] not in (
+                    None,
+                    concept["parent"],
+                ):
+                    yield chunk["chunk_id"], entity["node_ref"], ref
+
+
+def walk(corpus: str) -> bool:
+    """07 §10's end-to-end row through the API: open the map, zoom to a concept, open a chunk, follow an entity to
+    another branch, run a search; and a hub's two hops. Whether a step failed or an answer passed its bounds."""
+    path = [largest(read(corpus, "/map")["nodes"])]
+    while not path[-1].startswith("concept:"):
+        path.append(largest(read(corpus, "/map", params={"parent": path[-1]})["nodes"]))
+    concept = read(corpus, f"/nodes/{path[-1]}")
+    print(f"\n{corpus}: the map down to its largest concept: {' > '.join(path)}")
+    other = next(branches(corpus, concept), None)
+    print(f"a chunk, an entity of it and a concept of the entity in another level-1 community: {other}")
+    word = concept["passport"]["top_terms"][0]["term"]
+    for mode in ("lexical", "hybrid"):
+        found = read(corpus, "/search", method="POST", json={"query": word, "mode": mode})
+        print(f"search ({mode}) for the concept's first term: {len(found['results'])} results, {found['mode_used']}")
+    hub = read(corpus, "/subgraph", params={"seeds": path[-1], "hops": 2})
+    print(f"two hops from that concept: {len(hub['nodes'])} nodes, {len(hub['edges'])} edges, cut {hub['truncated']}")
+    print(f"answers within {NODES} nodes and {EDGES} edges: {sum(WITHIN)} of {len(WITHIN)}")
+    return other is None or not all(WITHIN)
+
+
+def measure(corpus: str, run: str) -> None:
+    """The map's response time by level, the layout's build time, one and two hops' expansion in SQL."""
+    level2 = largest(read(corpus, "/map")["nodes"])
+    level1 = largest(read(corpus, "/map", params={"parent": level2})["nodes"])
+    print("\n| `GET /map` | median ms | 95th percentile ms |\n|---|---:|---:|")
+    for name, params in (("the top level", {}), ("a level-2 community's children", {"parent": level2})) + (
+        ("a level-1 community's concepts", {"parent": level1}),
+    ):
+        spent = []
+        for _ in range(20):
+            started = time.perf_counter()
+            read(corpus, "/map", params=params)
+            spent.append(1000 * (time.perf_counter() - started))
+        print(f"| {name} | {statistics.median(spent):.0f} | {p95(spent):.0f} |")
+    jobs = call("GET", "/jobs", params={"corpus_id": corpus, "job_type": "navigation.build_layout"})["items"]
+    print("layout builds, seconds: " + ", ".join(f"{took(j):.2f}" for j in jobs if j["status"] == "succeeded"))
+    print("\n| expansion in SQL from 100 concepts | median ms | 95th percentile ms |\n|---|---:|---:|")
+    for walked, times in inside(EXPANSION, corpus, run).items():
+        print(f"| {walked} | {statistics.median(times):.1f} | {p95(times):.1f} |")
+
+
+def p95(values: list[float]) -> float:
+    return sorted(values)[round(0.95 * (len(values) - 1))]
+
+
+def took(job: dict[str, Any]) -> float:
+    return (datetime.fromisoformat(job["finished_at"]) - datetime.fromisoformat(job["started_at"])).total_seconds()
 
 
 def part(work: Path, number: int, titles: list[str]) -> dict[str, Any] | None:
@@ -331,7 +470,8 @@ def part(work: Path, number: int, titles: list[str]) -> dict[str, Any] | None:
 
 
 def live(titles: list[Path]) -> int:
-    """The live upload in two parts; exit 1 if a part's run is not served."""
+    """The live upload in two parts; exit 1 if a part's run is not served, a community the second run merged or split
+    does not resolve to its successors, or the walk fails."""
     project, port = os.environ.get("COMPOSE_PROJECT_NAME", ""), int(os.environ.get("IG_PROXY_PORT", "8080"))
     if project in ("", "insightgraph") or urllib.parse.urlsplit(API).port != port:
         sys.exit("--live runs in a Compose project of its own: set COMPOSE_PROJECT_NAME, its ports and IG_API_URL")
@@ -361,8 +501,17 @@ def live(titles: list[Path]) -> int:
                 server.terminate()
             print(f"the live upload stopped: remove project {project} (`down -v`) before another run")
     print(f"\nthe served run switched from {runs[0]['run_id']} to {runs[1]['run_id']}")
+    ended = [(e, f, t) for e, fs, t in inside(SUCCESSORS, runs[1]["run_id"]) for f in fs]
+    resolved = [read(LIVE_CORPUS, f"/nodes/community:{f}") for _, f, _ in ended]
+    named = [
+        (node["status"], sorted(node["redirect"] or []))
+        == ({"merge": "merged", "split": "split"}[e], sorted(f"community:{i}" for i in t))
+        for (e, _, t), node in zip(ended, resolved, strict=True)
+    ]
+    print(f"communities the second run merged or split, resolved to their successors: {sum(named)} of {len(named)}")
+    differs = walk(LIVE_CORPUS) or not all(named)
     print(f"the Qwen3 server (process {SERVERS[-1].pid}) keeps answering search's questions; stop it when done")
-    return 0
+    return int(differs)
 
 
 def main() -> int:
@@ -374,7 +523,7 @@ def main() -> int:
     try:
         loaded(CORPUS)
         differs, run = communities()
-        return int(run is None or passports(run) | differs)
+        return int(run is None or passports(run) | differs | served(run))
     finally:
         subprocess.run([*COMPOSE, "start", GATEWAY], check=True)
 

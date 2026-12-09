@@ -49,11 +49,25 @@ export function opened(view, nodes) {
   return nodes.filter((n) => n.node_ref.startsWith("community:") && 2 * n.r * view.scale >= OPEN && meets(view, n));
 }
 
-// The innermost circle under the frame's point (x, y), or null.
+// The innermost circle under the frame's point (x, y), or null. A sole child lies on its parent's circle and is drawn
+// after it: of equal circles the later one is innermost.
 export function hit(circles, x, y) {
   let found = null;
-  for (const c of circles) if (Math.hypot(x - c.x, y - c.y) <= c.r && (!found || c.r < found.r)) found = c;
+  for (const c of circles) if (Math.hypot(x - c.x, y - c.y) <= c.r && (!found || c.r <= found.r)) found = c;
   return found;
+}
+
+// Whether a community leaves its label to a sole child, which the packing lays on its circle; `entry` is the answer
+// that holds its children.
+export function lends(node, entry) {
+  return Boolean(entry?.nodes.some((child) => child.r === node.r));
+}
+
+// Whether `answer` names another run than the map's answers in `tree` hold: the map then starts again, since it never
+// shows positions of one run with communities of another (07 §4).
+export function mixed(tree, answer) {
+  const [held] = tree.values();
+  return held !== undefined && held.basis.run_id !== answer.basis.run_id;
 }
 
 // What a circle of `radius` pixels says: its summary's title, else its top terms, else its reference; cut to fit.
@@ -74,7 +88,7 @@ export function stale(entry, now) {
   return now.x0 < x0 || now.y0 < y0 || now.x1 > x1 || now.y1 > y1;
 }
 
-const FILL = ["#e8eef7", "#d3e0f0", "#bcd0ea", "#a5c0e3"];
+const FILL = ["#ffffff", "#d3e0f0", "#bcd0ea"]; // by level: a concept, then the two levels of communities
 
 // Draws the top level and every opened community's children; returns the circles drawn, for `hit`.
 export function draw(ctx, view, tree, selected) {
@@ -101,14 +115,14 @@ export function draw(ctx, view, tree, selected) {
       const open = node.node_ref.startsWith("community:") && 2 * pr >= OPEN;
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, 2 * Math.PI);
-      ctx.fillStyle = node.node_ref.startsWith("concept:") ? "#ffffff" : FILL[Math.min(node.level, FILL.length - 1)];
+      ctx.fillStyle = FILL[node.level];
       ctx.fill();
       ctx.lineWidth = node.node_ref === selected ? 3 : 1;
       ctx.strokeStyle = node.node_ref === selected ? "#c0392b" : "#6b7f99";
       ctx.stroke();
       drawn.push(node);
       if (open) layer(node.node_ref);
-      const text = caption(node, pr);
+      const text = open && lends(node, tree.get(node.node_ref)) ? "" : caption(node, pr);
       if (text) {
         ctx.fillStyle = "#1d2733";
         ctx.font = "12px system-ui, sans-serif";

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bounds, caption, fitted, hit, LABEL, meets, OPEN, opened, panned, screen, stale, world, zoomed } from "../../web/map.mjs";
+import { bounds, caption, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, panned, screen, stale, world, zoomed } from "../../web/map.mjs";
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -75,6 +75,30 @@ test("a hit is the innermost circle under the point", () => {
   assert.equal(hit(circles, 0.3, 0).node_ref, "community:2");
   assert.equal(hit(circles, -0.5, 0).node_ref, "community:1");
   assert.equal(hit(circles, 2, 0), null);
+  const sole = [circles[0], { node_ref: "community:5", x: 0, y: 0, r: 1 }, { node_ref: "concept:6", x: 0, y: 0, r: 1 }];
+  assert.equal(hit(sole, 0, 0).node_ref, "concept:6"); // a sole child on its parent's circle, drawn after it
+});
+
+test("a community leaves its label to a sole child on its circle, and only then", () => {
+  const node = { node_ref: "community:1", x: 0, y: 0, r: 0.5 };
+  assert.equal(lends(node, undefined), false); // its children not asked for yet
+  assert.equal(lends(node, { nodes: [{ node_ref: "community:2", x: 0, y: 0, r: 0.5 }] }), true);
+  const two = [
+    { node_ref: "community:2", x: -0.25, y: 0, r: 0.25 },
+    { node_ref: "community:3", x: 0.25, y: 0, r: 0.25 },
+  ];
+  assert.equal(lends(node, { nodes: two }), false);
+  assert.equal(lends(node, { nodes: two.slice(0, 1) }), false); // one child of several in a window
+});
+
+test("an answer of another run than the map holds mixes runs", () => {
+  const tree = new Map();
+  const of = (run_id) => ({ basis: { epoch: 8, run_id } });
+  assert.equal(mixed(tree, of("r1")), false); // an empty map holds no run
+  tree.set("top", of("r1"));
+  assert.equal(mixed(tree, of("r1")), false);
+  assert.equal(mixed(tree, of("r2")), true);
+  assert.equal(mixed(tree, of(null)), true); // the map is no longer served
 });
 
 test("a caption is the title, else the first terms, else the reference, cut to the circle", () => {
