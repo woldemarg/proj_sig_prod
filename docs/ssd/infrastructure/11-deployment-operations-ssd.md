@@ -122,7 +122,9 @@ deployables run as threads of one process, selected by an entry-point flag; no p
 | `analytics` | `analytics-worker` | from Stage 6; its own memory limit |
 | `description` | `description-worker`, `description-api` | from Stage 7 (the worker); `description-api` from Stage 8 |
 | `navigation` | `navigation-api`, `navigation-layout` | [Proposed, PL-59] from Stage 9 the API runs under the read-only role `navigation_reader` and the layout worker thread under `navigation`, each with its own database address; before it the API alone, under `navigation` ([07 §9](../services/07-navigation-ssd.md#9-deployment-and-configuration)) |
-| model server | embeddings; chat from Stage 8 | external to this repository; optional when the gateway routes to an existing endpoint; on the M-demo path chat is a hosted provider's (section 6, Models; PL-62) |
+| model server | embeddings; chat from Stage 8 | external to this repository ([Proposed, PL-96] amended for the single node by `embeddings` below); optional when the gateway routes to an existing endpoint; on the M-demo path chat is a hosted provider's (section 6, Models; PL-62) |
+| `model-init` | lays the model files out in the `models` volume and verifies them, then exits | [Proposed, PL-96] the override of real models only (below); from the `ig-common` image |
+| `embeddings` | the gateway package's embeddings server ([08 §9](../services/08-llm-gateway-ssd.md#9-deployment-and-configuration)) | [Proposed, PL-96] the override of real models only; on the internal `models` network; the GPU |
 
 Telemetry on a single node: JSON logs to standard output and `/metrics` on every process; the collector and its back
 ends (section 7) are added where the environment has them.
@@ -156,6 +158,46 @@ key and the chat provider's block (section 3), and mounts the routes file that `
 `gateway.live.json` (the host's embeddings), `gateway.chat.json` (the stub's embeddings, the provider's chat) or
 `gateway.live-chat.json` (the host's embeddings, the provider's chat). `gate.yaml` stays the M2 retrieval gate's.
 
+[Proposed, PL-96] **Local models in the Compose project (M-run).** The embedding model and the extractor run inside
+the project, and the host-run path above leaves the repository once the same corpus has gone through the stack's own
+models. The base file stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are
+one override file, `deploy/compose/models.yaml`:
+
+- **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
+  repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
+  model, the extractor's model, its label encoder), each at the revision the manifest pins. The README gives the
+  model hub client's commands; a copy from another machine is as good, since the manifest decides. Nothing in the
+  repository downloads a model, and nothing does while an image is built, the project is deployed or a container
+  starts.
+- **`model-init`** (`python -m ig_common.model_store`, a one-shot service) copies the files into the named volume
+  `models`, each where its loader reads it: the embedding model as a plain folder; the extractor's model and label
+  encoder as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
+  checks every file against the committed manifest `deploy/compose/models.json` (the repository, the place in the
+  volume, the size and the SHA-256), copies only when the volume does not already verify, and writes a marker holding
+  the manifest's hash last, so an interrupted copy is done again. A missing or different file ends it with the file's
+  name, and no model service starts. A new revision is a new manifest, and for the extractor a new profile.
+- **One model image** runs both model processes: the gateway's and the entity service's packages with their model
+  extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every other image
+  stays without `torch`. The build downloads wheels from the lock, never a model.
+- **The model services** mount the volume read-only (the extractor's `HF_HUB_CACHE` names it), set `HF_HUB_OFFLINE`
+  and `TRANSFORMERS_OFFLINE`, keep `HOME` and `HF_HOME` on the container's temporary file system, and take the
+  host's GPU. The embeddings server is on the
+  internal `models` network only, which has no route out; the entity process stays on its database's network.
+- **The gateway** mounts `gateway.models.json`, or `gateway.models-chat.json` when the chat provider's key is set
+  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution in the
+  form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves the key's
+  line empty. The same substitution adds `summary=default` to the deployment's default profiles
+  ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+- **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
+  process after `model-init`. Both model services have a start period long enough for a cold volume. After a host
+  restart containers come back in any order, and the stack recovers by itself: the gateway probes a failed route
+  again and ingestion claims nothing while it is not ready
+  ([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions),
+  [02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)).
+
+`gate.yaml` stays the retrieval gate's: alone it replays recorded vectors; its live check runs with it laid over
+`models.yaml`, which brings the embeddings server.
+
 The single-node reference is a Compose project; the cluster form is a chart per deployable. ADS, the
 reference project, ships both forms for its services, with the gateway hardened in each (read-only root file system,
 dropped capabilities, a network policy, secrets by reference); the same conventions apply here.
@@ -176,9 +218,9 @@ data is not copied to other environments.
 
 [Proposed] The extractor has a built-in `stub` model for `dev` and `ci`: it marks runs of capitalised words as
 mentions, so no test needs a model, a GPU or a download. The real model is an optional dependency of the `entity`
-service, installed only where it runs (its GPU image arrives with Stage 5); its profile pins the model's revision,
-and its files are read offline from a local cache, never fetched at run time (PL-28;
-[03 §3.1](../services/03-entity-ssd.md#31-extractor-profile)).
+service, installed only where it runs (its GPU image, the project's model image, arrives with M-run: PL-96); its
+profile pins the model's revision, and its files are read offline from a local cache, never fetched at run time
+(PL-28; [03 §3.1](../services/03-entity-ssd.md#31-extractor-profile)).
 
 [Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with the hosted chat
 provider uses the override file of the live runs (section 2.1). The provider's block is environment variables, as in
@@ -188,6 +230,12 @@ and are named in the gateway's `environment` by the override file, since an envi
 Compose's substitution. They reach the gateway and no other container; the gateway's diagnostics leave the key out,
 as every secret (section 4), and no tool prints it. `env.sample`, at the repository's root, documents every variable
 the Compose files read, the override files' included, without a secret value; a test holds it to the Compose files.
+
+[Proposed, PL-103] M-run replaces the live runs' override file with the model override, and removes with it what only
+the host-run path and finished stages used: the live runs' override and routes files, the host tools of embedding
+and extraction, the one-off measuring and checking tools, and the report and raw note that nothing names. The work
+package that proves a replacement removes what it replaces, and the history at M-demo's merge keeps every removed
+file.
 
 ---
 
@@ -224,6 +272,10 @@ Conventions:
   each of the process's own packages and every setting the process loaded but those it declares secret (PL-47).
 - [Proposed] The proxy's development tokens, one per role (section 6), are read from the environment with
   development defaults (`dev-<role>`), as the gateway's service tokens are (PL-36, PL-47).
+- [Proposed, PL-96] Model files are a mounted input, checked against a committed manifest (section 5.4): which model
+  a corpus uses is its profile's (the extractor profile pins the revision, the embedding profile names the model), and
+  the files only have to be the ones the manifest names. The model hub's own variables (`HF_HUB_CACHE`,
+  `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) are set by the model override, not by a deployment.
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 
@@ -256,6 +308,13 @@ No message broker, workflow engine, graph database, separate vector database or 
 ([01 §10](../01-target-architecture.md#10-infrastructure-components) gives the reason for each and the condition that
 would change it).
 
+### 5.4 Model files
+
+[Proposed, PL-96] On the single node the model files live in the named volume `models`, filled by `model-init` from
+the user's `models/` directory (section 2.1) and mounted read-only by the two model services. The volume is
+recomputable from that directory and holds no corpus data; removing it costs one copy at the next start. The
+directory is the deployment's input, not the repository's, and is never committed or copied into an image.
+
 ---
 
 ## 6. Security
@@ -263,13 +322,13 @@ would change it).
 | Layer | Requirement |
 |---|---|
 | Edge | TLS terminates at the reverse proxy. Users authenticate with OpenID Connect against the operator's identity provider (O-5). The proxy forwards a verified identity in the headers of [10 §9](10-contracts-and-data-models.md#9-http-api-conventions); APIs behind it reject requests without one. [Proposed] A development deployment without an identity provider configures one fixed identity per role in the proxy (below); no other environment has that setting. [Proposed] Until the proxy is deployed (Stage 4), API ports are published on the loopback interface only and callers send the identity headers themselves; no API has a default identity. |
-| Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. Until O-5, a role named in `X-User-Roles` holds for every corpus. |
+| Authorisation | [Proposed, provisional until O-5 decides the roles model] roles per corpus: `reader` (map, search, chunks; [Proposed, PL-98] the corpus list and a corpus's record; [Proposed, PL-99] a corpus's submissions), `curator` (plus document registration and deletion), `operator` (plus the operations API, sealing, campaigns, health reports; [Proposed, PL-99] a load), `admin` (plus corpus and profile management). Enforcement is in each API, not only at the proxy. Until O-5, a role named in `X-User-Roles` holds for every corpus. |
 | Document-level access | not in this version: the owner decided on 2026-12-06 for corpus-level access only, so a role holds for a whole corpus (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions); PL-37). If a later version needs it, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
 | Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |
 | Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. [Proposed] The read-only role, `navigation_reader`, arrives with the first table of that schema (Stage 9), with `EXECUTE` on the search functions navigation calls; until then `navigation-api` uses the `navigation` role, which owns no table (PL-34, PL-59). Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
-| Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache. No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). |
+| Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address |
 | Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses. It must not appear in logs, metrics, traces, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
-| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider; embeddings and entity extraction stay local. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. |
+| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider; embeddings and entity extraction stay local. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model |
 | Untrusted content | uploaded files are parsed in the worker with size and type limits; parsed text is data, never instructions: it is delimited in prompts ([06 §4](../services/06-description-reconciliation-ssd.md#4-non-functional-requirements)) and rendered as plain text by the web application, under a content security policy without inline script (PL-61). |
 | Supply chain | pinned dependencies and base images; images scanned in CI; containers run as non-root with a read-only root file system where the process allows it. |
 | Audit | the event log records every pipeline action with its correlation id; operator actions through the operations API are recorded with the acting identity. |
@@ -300,7 +359,9 @@ would change it).
   calls the APIs on the same origin. [Proposed, PL-82] Only a `GET` or `HEAD` takes the route; another method takes the
   way every other request takes. The headers are `Content-Security-Policy` (`default-src 'none'`; `'self'` for scripts,
   styles, images and connections; `'none'` for the base address, forms and framing), `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer` and `Cache-Control: no-cache`.
+  `Referrer-Policy: no-referrer` and `Cache-Control: no-cache`. [Proposed, PL-101] The policy gains `font-src 'self'`
+  and nothing else, for the page's own font files; the demonstration's titles file (`web/demo/titles.txt`) is a file
+  of the page like any other.
 - [Proposed] Each token names the identity `dev-<role>`; the token itself is not passed on. Each answer of a service
   names it in `X-Upstream`, which the route tests read; development only (PL-47).
 - The API ports are no longer published; tools on the host call the APIs through the proxy, at `IG_API_URL` with
@@ -377,6 +438,20 @@ coalesced run ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)), 
 succeeded run on the last epoch, not a run per epoch, and a per-batch measurement drives one job at a time. A
 resilience run is compared on the counts [09 §11](09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria)
 names, not on the number of runs or of communities, which depend on timing.
+
+[Proposed, PL-96] **Two models on one card.** On the single node the embeddings server and the extractor share one
+GPU of 8 GB, of which at least 7.2 GiB must be free before the project starts. The budget is the embedding model at
+most 3.0 GiB and the extractor at most 3.5 GiB reserved, with 0.7 GiB of headroom. The extractor's 3.5 GiB is a
+target, not a measurement: its tensors peaked at 2.4 GiB, but the allocator reserved 5.9 GiB in one sorted pass and
+9.5 GiB batch by batch, on a driver that lends system memory
+([fresh-extraction report](../../reports/stage3-fresh-extraction.md)); the remedies below are expected to bring it
+there. Each process checks the free memory before it loads and refuses with the numbers, and both release the
+allocator's cache: the extractor after each job, the embeddings server after a request when no other waits. A load
+uses the models in turn (documents are embedded before a batch is sealed, extraction follows the seal), while a
+search may embed one question meanwhile. The budget is measured as memory reserved, not only as errors, before
+anything depends on it; no value is tuned silently, and the remedies (the allocator's expandable segments, a smaller
+extraction batch, then a memory cap with halving of a batch that does not fit) are the plan's. Half precision for
+the embeddings changes the vectors, so it is a new embedding profile and the owner's decision.
 
 **The scale corpus.** A corpus large enough to exercise growth is a prerequisite of Stage 5 and does not exist yet
 (P-1). The proposal's target range is 100 GB and more of source text; the reference corpus is 40 documents. Parity is

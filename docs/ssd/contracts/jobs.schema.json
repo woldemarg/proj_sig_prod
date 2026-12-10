@@ -39,6 +39,7 @@
     { "if": { "properties": { "job_type": { "const": "entity.extract" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/batch" } } } },
     { "if": { "properties": { "job_type": { "const": "entity.resolve" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/entity.resolve" } } } },
     { "if": { "properties": { "job_type": { "const": "ingestion.copy_documents" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/ingestion.copy_documents" } } } },
+    { "if": { "properties": { "job_type": { "const": "ingestion.load_articles" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/ingestion.load_articles" } } } },
     { "if": { "properties": { "job_type": { "const": "graph.grow_latent" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/graph.grow_latent" } } } },
     { "if": { "properties": { "job_type": { "enum": ["entity.consolidate", "graph.consolidate_concepts"] } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/corpus" } } } },
     { "if": { "properties": { "job_type": { "const": "graph.publish_epoch" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/inputs/graph.publish_epoch" } } } },
@@ -51,6 +52,7 @@
       "enum": [
         "ingestion.process_document",
         "ingestion.copy_documents",
+        "ingestion.load_articles",
         "entity.extract",
         "entity.resolve",
         "entity.consolidate",
@@ -110,6 +112,12 @@
         "type": "object",
         "required": ["from_corpus_id"],
         "properties": { "from_corpus_id": { "$ref": "common.schema.json#/$defs/corpus_id" } }
+      },
+      "ingestion.load_articles": {
+        "description": "A load of the submission's titles, which ingestion stores with it (02 §7.7); the job's scope id is the submission_id.",
+        "type": "object",
+        "required": ["submission_id"],
+        "properties": { "submission_id": { "$ref": "common.schema.json#/$defs/uuid" } }
       },
       "graph.grow_latent": {
         "description": "A regrow replay job carries its campaign in the job's campaign_id and emits no event and no pending change; the job of its last batch has switch = true.",

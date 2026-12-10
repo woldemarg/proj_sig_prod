@@ -189,13 +189,16 @@ are data in that file and are left out here. The default passport profile:
 | Parameter | Meaning | Value |
 |---|---|---|
 | `route` | gateway route for generation | `summary` |
-| `prompt` | prompt template and its version | Open (to be written and evaluated). [Proposed, PL-89] Version 1, in the default profile: a system text (the shape, the language of the passages), a user template of the terms, the names, the numbered neighbours and the passages, and a repair text that states what failed |
+| `prompt` | prompt template and its version | Open (to be written and evaluated). [Proposed, PL-89] Version 1, in the default profile: a system text (the shape, the language of the passages), a user template of the terms, the names, the numbered neighbours and the passages, and a repair text that states what failed. [Proposed, PL-102] Version 2 replaces it: the text says what the node is about, in the language of its passages, never names its own input (passages, node, terms), and fixes the title's case; the user template lists a community's parts apart from its neighbours |
 | `context.chunks`, `context.neighbours`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens. [Proposed, PL-89] Up to 8 neighbours of each kind (section 7.5) |
+| `context.children` | a community's parts | [Proposed, PL-102] The number of a community's largest children, of the run its passport was computed on, listed as its parts with their top terms, apart from its neighbours but numbered with them; its passages are drawn from them (section 7.5). A concept has none |
+| `context.min_words` | the floor of a passage | [Proposed, PL-102] A representative chunk of fewer words is passed over; when every one is below it, the longest is kept, so a request never goes out without a passage |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
 | `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2). [Proposed, PL-89] `[100, 1200]`, a starting value that the sample of WP8.8 reviews |
 | `language` | language of the summary | Open: the corpus language or the reader's. [Proposed, PL-63] The first: the prompt asks for the language of the passages in the context |
 | `stale_shift` | membership shift that makes a summary stale | Intended: 15–20% (proposal §5). [Proposed, PL-58] It stays in this profile: the passport jobs read it from the profile a summary row names, so they need no `summary` binding |
 | `prewarm.levels`, `prewarm.top_n` | what is generated in advance | Intended: all of L2 and the largest nodes below; the proposal's example is about 5% of the nodes |
+| `prewarm.min_size` | the smallest node pre-warmed | [Proposed, PL-102] A node below it is not pre-warmed, at any level, by the size the pre-warm ranks by: a community's memberships, a concept's member count (section 7.4). It is still generated on request |
 
 [Proposed, PL-63] The number of parallel generations is not a profile parameter: it depends on the deployment and is
 the setting `IG_DESCRIPTION_PREWARM_CONCURRENCY` only (section 9).
@@ -221,6 +224,13 @@ WP8.8 reviews (D-2). The default summary profile:
   "prewarm": {"levels": [2], "top_n": 20}
 }
 ```
+
+[Proposed, PL-102] M-run replaces version 1 with version 2 in the default profile, adding `context.children`,
+`context.min_words` and `prewarm.min_size`; the values are starting values, which the A/B of the same nodes under
+both versions reports before the change is merged (`docs/reports/mrun-summaries.md`), and the JSON above is then
+rewritten. The profile's content changes, so its id does: a new deployment registers only version 2, and a corpus
+rebound to it reads its version 1 summaries as `stale` (section 7.1), as wanted. Version 1's text stays in the
+history.
 
 ---
 
@@ -574,6 +584,11 @@ the run (`run:<run_id>`). It names what this attempt stored, the nodes themselve
 §6.2), so a repeat after an interrupted attempt names what the repeat stored. The job runs on the worker of the passport
 jobs, which wait while it runs.
 
+[Proposed, PL-102] A node smaller than the profile's `prewarm.min_size` is not selected, at a level of
+`prewarm.levels` as below them, by the size the selection already ranks by: a community's memberships, a concept's
+member count. The `top_n` largest are chosen first, as above, so the floor only drops nodes from them and never reaches
+further down. A reader's request still generates such a node.
+
 [Intended] The proposal also pre-warms the most visited nodes. `summaries.requests` counts on-demand requests per
 node so that this can be added without a new data flow; it is not used in the first version (section 12, D-3).
 
@@ -598,7 +613,8 @@ node so that this can be added without a new data flow; it is not used in the fi
    and `Links:` lines are held back line by line, so neither reaches a `delta`, however the gateway cuts its chunks.
 4. Validate the output shape. On failure, one repair attempt with the validation error in the prompt; then `failed`.
    [Proposed, PL-63] The answer is parsed at its end and is valid when it has a title, a body within
-   `output.body_chars`, and only link numbers from the list. An empty `Links:` line is valid: a node without
+   `output.body_chars`, and only link numbers from the list ([Proposed, PL-102] under version 2, the one numbering of
+   the parts and then the neighbours, section 7.5). An empty `Links:` line is valid: a node without
    neighbours can give none. Sentences are not counted, since an abbreviation's full stop would fail a good answer. A
    `length` finish is invalid like any other. The repair request states what failed and is not streamed. A refusal
    (`content_rejected` from the gateway) is `failed` without a repair.
@@ -652,6 +668,19 @@ for pre-warming, streamed for a request (WP8.5); the repair is whole either way.
 invalid twice and a node without a passport. A stored summary's `usage` sums its requests' usage and counts the
 requests; a failed generation stores none, since a row's usage is its text's, and the gateway's metrics count every
 request's tokens.
+
+[Proposed, PL-102] Under version 2 of the prompt the context changes in three ways. First, a community's
+`context.children` largest children, of the run its passport is based on, ordered as above (a level-1 community by
+its `size`, a concept by its member count), are listed as its parts with their three top terms, under a heading of
+their own and no longer among the neighbours; the neighbours keep the communities joined by the heaviest edges. The
+parts come first and the neighbours after them in one numbering, which the validation counts and the store resolves
+to the node a number stands for (steps 4 and 5), so `Links:` may still name a part. Second, its passages are drawn from the parts'
+representative chunks in turn, the first of each part, then the second of each, up to `context.chunks`, each chunk
+once (a chunk can represent more than one node), and topped up from the community's own when the parts give fewer, so
+a community of one or two parts still gets its full number. Third, for every node, a representative chunk of fewer
+than `context.min_words` words is passed over; when every one is below it the longest is kept, so a request never goes
+out without a passage. The fitting to `context.max_input_tokens` is as above, the parts cut with the terms and names.
+A concept has no parts; its passages follow the floor only.
 
 ### 7.6 Idempotency and recovery
 
@@ -742,7 +771,7 @@ Quality of the generated text is evaluated outside these criteria: a reviewed sa
 | # | Topic | Status |
 |---|---|---|
 | D-1 | Is this service what the brief means by "Model Relationship and Reconciliation"? | **Decided 2026-12-07 by the owner: yes, reading C** ([ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md); section 1.3; PL-50). Stage 7 is no longer blocked. |
-| D-2 | Model, prompt and language for summaries; acceptance of text quality. | Open; needs a model available behind the gateway and a reviewed sample. The language: the prompt asks for the language of the passages (PL-63). The model is the one the gateway's `summary` route names ([08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)); the prompt and the reviewed sample remain for Stage 8. WP8.8 wrote the reference corpus's summaries with that model and handed the owner a sample of every level and of both `thinking` settings, outside the repository since it holds the corpus's text ([report](../../reports/stage8-summaries.md)); the owner's reading of it is open |
+| D-2 | Model, prompt and language for summaries; acceptance of text quality. | Open; needs a model available behind the gateway and a reviewed sample. The language: the prompt asks for the language of the passages (PL-63). The model is the one the gateway's `summary` route names ([08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)); the prompt and the reviewed sample remain for Stage 8. WP8.8 wrote the reference corpus's summaries with that model and handed the owner a sample of every level and of both `thinking` settings, outside the repository since it holds the corpus's text ([report](../../reports/stage8-summaries.md)); the owner's reading of it is open. [Proposed, PL-102] M-run's plan reads both samples ([plan](../../plans/mrun-clone-to-map.md)): the prose holds; the frame (the passages, not their subject) and the largest nodes (too few passages) do not. Version 2 of the prompt and its context (sections 3.2, 7.5) answer that, judged by an A/B on the same nodes before it merges. The language rule stays; for a node whose passages are in more than one language it is read as the language of most of the passages placed in the prompt. A sample of another language and of a mixed node checks it: if the model answers in the passages' language, the rule is closed as it stands; if not, the validator compares scripts, the repair states the miss, and the result goes to the owner. Thinking stays `disabled` ([08 §9](08-llm-gateway-ssd.md#9-deployment-and-configuration)) |
 | D-3 | Pre-warming by visits. | Deferred; the counter exists |
 | D-4 | Deep analysis of a large node on request (the proposal's map-reduce over claims). | Open; not in the first version; it is question answering in all but name and is decided with O-6 |
 | D-5 | Values of `stale_shift`, `prewarm.top_n`, `terms.kept_per_node`, `sketch.size`. | Open; starting values from the proposal where it gives them. WP8.8 measured the pre-warm at the default values (`prewarm.levels` [2], `top_n` 20) on the reference corpus: 33 nodes, well inside the proposal's time target ([report](../../reports/stage8-summaries.md)); the values stay open for a corpus of Stage 5's size |

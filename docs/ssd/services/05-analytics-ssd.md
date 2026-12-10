@@ -252,6 +252,10 @@ stateDiagram-v2
     superseded --> [*]
 ```
 
+[Proposed, PL-100] A run begins when the coordinator's run policy asks for one, and the policy waits for the
+corpus's newest sealed batch ([09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)):
+the epochs of a load sealed together give one run, on the last of them, so the run's layout and pre-warm happen once.
+
 ### 7.2 Steps of a run
 
 | Step | Action |
@@ -472,5 +476,5 @@ Acceptance criteria:
 | A-3 | Library choice. | Decided (owner, 2026-12-08): `leidenalg` on `igraph`, GPL-3.0-or-later, the only candidate with connected communities, a resolution parameter, warm start and deterministic seeding together ([stage6-library-check](../../reports/stage6-library-check.md); PL-72) |
 | A-4 | **Local selectivity.** [Intended] The proposal (§3) lets an entity that is a hub in the whole corpus keep a bridging role inside one community where it is selective. Applying it in the structural build would make the graph depend on analytics, and analytics on the graph. If adopted, this service computes it as an additional edge set (`local_bridges`: entity, community, chunks) that navigation reads; `anchor_status` in `graph` does not change. | Open; not in the first version. Needed: evidence that hubs carry useful bridges inside communities. |
 | A-5 | More than two levels above concepts. | Proposed: two, as the proposal; the tables do not limit the number |
-| A-6 | Run cadence: after every epoch (the proposal) or by policy. | Proposed: by policy, coalesced. Until run time is measured, the policy runs after every epoch (`analytics.min_epochs_between_runs = 1`, [09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)); the thresholds are revised after measuring |
+| A-6 | Run cadence: after every epoch (the proposal) or by policy. | Proposed: by policy, coalesced. Until run time is measured, the policy runs after every epoch (`analytics.min_epochs_between_runs = 1`, [09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)), but not on a batch epoch behind the newest sealed batch (PL-100); the thresholds are revised after measuring |
 | A-7 | Communities for the structural layer alone (the prototype's co-mention communities align better with article fields than `RELATED_TO`'s). | Not planned: the supergraph's entity term carries that signal; revisit if calibration shows it lost |

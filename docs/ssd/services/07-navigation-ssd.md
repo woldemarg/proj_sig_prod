@@ -512,7 +512,7 @@ that its restart policy starts it again (PL-78).
 
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
 build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asks for the corpus with the
-token, since listing corpora is the operator's. A community drawn at least 120 pixels across shows its children; every
+token, since listing corpora is the operator's (until M-run, which lets a reader list them: PL-98). A community drawn at least 120 pixels across shows its children; every
 map answer holds the circles that meet the window it was asked for, so it is asked again for a window it does not
 contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
 status names another served run, layout profile or map state, or an answer names another run than the map holds
@@ -537,6 +537,25 @@ entity's other chunks and concepts, and a search box (N-3 for this version). It 
 times, and moves its window to the `position` of a node reached in another branch; a node without one opens its panel
 and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's `events:stream` arrives
 with Stage 10.
+
+[Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
+the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
+a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
+`#<corpus>` still opens one directly, and an unknown one leads back to the list. With no corpus, and on a corpus
+`demo` that has no load yet, it offers the demonstration load as its empty state, with one button, which needs the
+administrator's token. The button creates corpus `demo` with the
+deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
+([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
+repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
+polled as the status is; a load whose job died shows a retry. The page holds a
+token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
+The page takes the design of the owner's visual reference (its tokens, type scale, components and layout, as the
+plan lists them) and none of its identity: no icon, mark or name of the reference or its makers, and not its own
+typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their
+open licence, so the content security policy allows fonts from the page's own origin
+([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
+page's custom properties, and the canvas is drawn again once the page's fonts have loaded. Only what the page has is
+drawn: no screen, tab or dialog is built because the reference shows one.
 
 ---
 

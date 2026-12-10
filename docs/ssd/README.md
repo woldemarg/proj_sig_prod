@@ -4,11 +4,12 @@ This folder is the architecture documentation for turning the InsightGraph v4 pr
 concepts and entity bridges over a corpus of text) into a system of services that can build, update, analyse and
 explore that graph at production scale.
 
-**Everything here is a specification: the contract the code in this repository is built against.** Milestones M1
-and M2 (roadmap Stages 0 to 4) are implemented: the ingestion boundary, the dual graph grown batch by batch in
-PostgreSQL equal to the prototype, three in-place campaigns, and the prototype's bridge query as a service behind
-the edge proxy. Everything else is specified and not yet built; [12](12-implementation-roadmap.md) says what comes
-next.
+**Everything here is a specification: the contract the code in this repository is built against.** Milestones M1,
+M2 and M-demo (roadmap Stages 0 to 4, then 6, 7, 9 and 8) are implemented: the ingestion boundary, the dual graph
+grown batch by batch in PostgreSQL equal to the prototype, three in-place campaigns, the prototype's bridge query as
+a service behind the edge proxy, communities in two levels, a passport for every node and its summary when a chat model is bound, and the map in
+the browser. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built; [12](12-implementation-roadmap.md)
+says what comes next.
 
 ---
 
@@ -150,7 +151,8 @@ milestones, and each stage names the sections it implements and the acceptance c
 
 Three milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4) and **M-demo,
 upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
-gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)):
+gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). The next, **M-run, clone to map**, adds no
+stage: it makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95):
 [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
 [12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 

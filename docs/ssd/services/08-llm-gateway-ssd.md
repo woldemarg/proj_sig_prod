@@ -133,6 +133,12 @@ refuses the start. The replacement acts on values after parsing, so a variable c
 (PL-62). The values that name a variable, `key_variable` and the callers' variables, are not replaced: a key written
 where its variable's name belongs would otherwise reach the start-up error that names an unset variable (PL-86).
 
+[Proposed, PL-96] The Compose project's routes files are `gateway.json` (the stub's embeddings and chat; the base
+file), `gateway.models.json` (the stub's parity route and the stack's Qwen3 route), `gateway.models-chat.json` (the
+same and the provider's `summary` route) and `gateway.gate.json` (the retrieval gate's corpus). The model override
+mounts the one with the chat route only when the provider's key is set, so a deployment without a key never names an
+unset variable ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)).
+
 Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, or `anthropic`, the Anthropic
 Messages API. A backend type is one adapter (section 4). The `anthropic` adapter serves chat only, since the provider
 serves no embeddings; a chat adapter for `openai` arrives with the first self-hosted chat server, so until then a chat
@@ -230,6 +236,7 @@ What it maps back:
 | provider rejected the request as invalid (4xx other than 408 and 429; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
 | provider error, connection failure, or provider authentication failure (an `anthropic` backend: also 402 and 404) | 502 | `upstream_error` | true (false for authentication and, on an `anthropic` backend, for 402 and 404) |
 | provider timeout | 504 | `upstream_timeout` | true |
+| [Proposed, PL-96] an embedding route's backend cannot be reached (no connection) | 503 | `dependency_unavailable` | true |
 
 [Proposed] An `anthropic` backend's failures are mapped by the SDK's exception class and the provider's error type,
 not by status alone, since an error inside a stream carries no useful status: a timeout and a 504 are
@@ -238,7 +245,10 @@ and 404 are `upstream_error`, not retryable, since they concern the gateway's co
 400 and 413 are `invalid_request`; 429 is `rate_limited`, not retryable when the provider's error says a spend limit
 is reached. A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62). The SDK does
 not check an answer's shape, so an answer that is no message, a body that is no JSON or JSON without a message's
-fields, is `upstream_error` too, and the route's fallback may answer (PL-86).
+fields, is `upstream_error` too, and the route's fallback may answer (PL-86). [Proposed, PL-96] On an embedding
+route a connection failure is `dependency_unavailable`, not `upstream_error`, so that a caller can tell a backend
+that is away, which comes back, from a failure that an input may cause again (02 §7.2); a chat route keeps
+`upstream_error`, which its fallback reads.
 
 Versioning: `/v1`; [10 §10](../infrastructure/10-contracts-and-data-models.md#10-versioning-and-compatibility).
 
@@ -271,7 +281,12 @@ Rules:
    false. [Proposed] A chat route has no probe: `/ready` stays the embedding probes, so a refused key or an
    unreachable chat provider never stops ingestion, which waits for `/ready`. An unset key variable, or an unset
    `${NAME}` of the routes file, refuses the start, as for every backend; a wrong key is a non-retryable
-   `upstream_error` on the first request (PL-62).
+   `upstream_error` on the first request (PL-62). [Proposed, PL-96] An embedding route whose probe failed is probed
+   again at a bounded pace until it passes, and `/ready` follows, so a gateway that started before its model server
+   was up needs no restart. An embedding route whose request cannot reach its backend (`dependency_unavailable`)
+   is marked unprobed again and probed at the same pace until it passes; a time-out or a failure the backend answers
+   leaves it as it is, and a route that passed is never probed on a timer. `/ready` is therefore the gateway's one statement that every embedding route answers,
+   and the callers that wait for it (ingestion, 02 §9) follow it.
 2. **No retries.** One attempt per backend in the route's list. [Proposed] An `anthropic` backend's SDK client has its
    own retries off (PL-62).
 3. **Fallback** applies to chat routes only, only on `upstream_error`, `upstream_timeout` or an empty completion, and
@@ -324,12 +339,25 @@ Several corpora with different embedding models need several embedding routes; t
 | Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names. [Proposed] The chat provider's key is `IG_ANTHROPIC_API_KEY` (PL-62) |
 | Network | inbound from the four callers only; outbound to the configured model endpoints only |
 | External dependencies | the model endpoints |
-| Health | `/health` (liveness), `/ready` (start-up validation passed) |
+| Health | `/health` (liveness), `/ready` (start-up validation passed, and every embedding route's probe passing: rule 1 of section 7) |
 
 Model servers. [Intended] The proposal recommends a self-hosted inference server with continuous batching for the
 chat model and warns against a single-user runtime for production (§5). Which servers and models are deployed is an
 operational decision outside this contract; the gateway requires an OpenAI-compatible endpoint, or for chat the
 Anthropic Messages API.
+
+Embeddings server. [Proposed, PL-96] For the single-node reference the gateway's package ships an embeddings server
+of its own, as it ships the stub: `python -m ig_llm_gateway.embedder`, behind the package's `local` extra, serves the
+OpenAI embeddings shape for one model from a local folder. It is the server the `qwen3` growth profile was fitted on
+(PL-64), moved into the package unchanged in what decides a vector: the same library and call, float32, the same
+maximum length. It reads `IG_EMBEDDER_MODEL_DIR` and `IG_EMBEDDER_DEVICE`, answers `/health` only once its model is
+loaded, checks the device's free memory before it loads and refuses with the numbers below its share of the card
+([11 §8](../infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks)), serves one request at a time,
+and releases the allocator's cache after a request when no other waits. It runs in the Compose project's `embeddings`
+service, on the internal `models` network only, from the files `model-init` laid out
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). A newer library build may give
+vectors that differ in the last bits; the retrieval gate's live check, a mean cosine of at least 0.999 against the
+recorded question vectors, decides whether its vectors are the fitted ones.
 
 Chat provider. [Proposed] In this version the `summary` route calls Claude Haiku through the Anthropic API (owner,
 2026-12-07; L-2 and L-5 in section 12; PL-62). The provider is configured as the reference project configures one: a
@@ -340,8 +368,14 @@ the real values live in an environment file that is never committed. The route s
 second. Stage 8 measured both settings of `thinking` on the reference corpus, the adaptive one under a larger cap, as
 two routes of the live runs' routes file, `summary` and `summary_adaptive` (PL-93,
 [report](../../reports/stage8-summaries.md)). Adaptive thinking thought on six of ten requests, and then wrote 1.5 to
-2.4 times the output tokens, and its first text came up to 2.3 times later, for summaries of the same shape. So the
-route keeps `disabled` unless the owner's reading of the sample asks otherwise. In the Compose project's base file the `summary` route names the stub,
+2.4 times the output tokens, and its first text came up to 2.3 times later, for summaries of the same shape. M-demo's
+gate repeated the comparison on five nodes: adaptive thinking thought on three, wrote 489 output tokens on average
+against 224, and its first text came after a median of 2.86 s against 1.04 s (the times in the gate's
+[report](../../reports/mdemo-upload-to-map.md); the tokens and the count of nodes that thought, from the samples
+outside the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); the
+texts had the same shape and the same faults, which come from the prompt and its context. [Proposed, PL-102] So
+`thinking` stays `disabled`, the question the owner left open at that gate is closed, and one chat route remains: `summary_adaptive` leaves with
+the live runs' routes files. In the Compose project's base file the `summary` route names the stub,
 which answers the Messages shape, so tests call no model.
 
 ---
@@ -387,7 +421,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
-| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9). The embedding model stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
+| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project (section 9); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |
 | L-5 | Hosted providers at all: may corpus text leave the deployment? | Decided for chat by the owner on 2026-12-07 (PL-62): chunk text in summary contexts goes to a hosted provider. A corpus whose text may not leave binds no `summary` profile and keeps its passports. Embeddings and entity extraction stay local; for them the question stays open, and the proposal assumes on-premises models. |
