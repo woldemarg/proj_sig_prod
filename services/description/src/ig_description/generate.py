@@ -218,15 +218,18 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
     return named["title"], body, numbers
 
 
-def asked(client: httpx.Client, deadline: float) -> Ask:
+def asked(client: httpx.Client, deadline: float, correlation: str | None = None) -> Ask:
     """The gateway's chat completion, streamed when its pieces are wanted, else whole: a retryable failure is sent again
     (a stream's, until text has come) while `deadline` (`time.monotonic`) allows, and every call, a repair's included,
-    ends by it (08 §7)."""
+    ends by it (08 §7). Each carries `correlation` as its correlation id, when given (10 §2)."""
+    headers = {"X-Correlation-Id": correlation} if correlation else None
 
     def ask(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
         if piece is not None:
-            return gateway.streamed(client, body, piece, deadline)
-        answer = gateway.request(client, "POST", "/v1/chat/completions", body, deadline=deadline, bounded=True)
+            return gateway.streamed(client, body, piece, deadline, headers)
+        answer = gateway.request(
+            client, "POST", "/v1/chat/completions", body, headers=headers, deadline=deadline, bounded=True
+        )
         [choice] = answer["choices"]
         return choice["message"]["content"], choice["finish_reason"], answer["usage"]
 
@@ -279,8 +282,9 @@ def generate(
         message = f"the answer failed validation twice: {second}"
         error = {"code": "content_rejected", "message": message, "retryable": False}
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
-    except JobFailed as failure:
-        error = {"code": failure.code, "message": str(failure), "retryable": failure.retryable}
+    except JobFailed as failure:  # the gateway's not_found is a route it lacks: its configuration, not the node
+        code = "upstream_error" if failure.code == "not_found" else failure.code
+        error = {"code": code, "message": str(failure), "retryable": failure.retryable}
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
     usage = {k: sum(u.get(k, 0) for u in used) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
     links = [built.neighbours[n - 1] for n in numbers]

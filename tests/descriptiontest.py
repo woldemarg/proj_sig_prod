@@ -2,19 +2,16 @@
 job of a type by a description worker with the process's own handlers, planted summaries, and the gateway's chat
 route faked as its contract says."""
 
-import contextlib
 import datetime as dt
 import json
-import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
 import anyio.to_thread
 import httpx
 import numpy as np
-import uvicorn
 import yaml
 from contracts import validate
 from entitytest import bound, settle
@@ -23,9 +20,9 @@ from graphtest import ABSOLUTE, run, schedule, sealed, write
 from ig_analytics import run as analytics
 from ig_common import gateway
 from ig_common.profiles import profile_set
-from ig_common.worker import Worker
+from ig_common.worker import Handler, Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import concepts, generate, passport, summaries
+from ig_description import api, concepts, generate, passport, summaries
 from ig_description.__main__ import HANDLERS
 from ig_graph import epochs
 from jsonschema import Draft202012Validator
@@ -36,6 +33,7 @@ from psycopg.types.json import Jsonb
 [PASSPORT, SUMMARY_PROFILE] = profile_set("ig_description")
 SUMMARY: dict[str, Any] = SUMMARY_PROFILE["config"]
 LEASE, COOLDOWN = dt.timedelta(minutes=5), dt.timedelta(hours=1)
+REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 CONFIG: dict[str, Any] = PASSPORT["config"]
 SIZE = CONFIG["sketch"]["size"]
 [DEMO] = [p for p in profile_set("ig_analytics") if p["name"] == "demo"]
@@ -98,9 +96,17 @@ def planted(url: str, changes: dict[str, str], *statements: tuple[str, Any], sch
     return int(epoch)
 
 
-def detected(url: str) -> bool:
+def generator(
+    url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta = COOLDOWN, lease: dt.timedelta = LEASE
+) -> api.Generator:
+    """Description's generations, their gateway answering by `chat`, each within five seconds."""
+    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(chat))
+    return api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
+
+
+def detected(url: str, handler: Handler | None = None, keep: int = 3) -> bool:
     """One run's job, if one is claimable, by an analytics worker that validates its jobs and events."""
-    handlers = {analytics.JOB: analytics.handler(30, 3)}
+    handlers = {analytics.JOB: handler or analytics.handler(30, keep)}
     with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
         return worker.run_once()
 
@@ -153,12 +159,14 @@ class Chat:
     def __init__(self, *answers: tuple[str, str] | httpx.Response) -> None:
         self.answers = list(answers)
         self.bodies: list[dict[str, Any]] = []
+        self.correlations: list[str | None] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/v1/chat/completions" and request.headers["X-Caller"] == "description"
         body = json.loads(request.content)
         CHAT_REQUEST.validate(body)
         self.bodies.append(body)
+        self.correlations.append(request.headers.get("X-Correlation-Id"))
         answer = self.answers.pop(0)
         if isinstance(answer, httpx.Response):
             return answer
@@ -218,22 +226,6 @@ def limited(app: FastAPI, threads: int) -> Callable[..., Awaitable[None]]:
         await app(scope, receive, send)
 
     return served
-
-
-@contextlib.contextmanager
-def serving(app: Callable[..., Awaitable[None]]) -> Iterator[str]:
-    """`app` on a free loopback port, so that a stream comes as it is sent and its reader can leave: its address."""
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started and time.monotonic() < deadline:
-        time.sleep(0.01)
-    try:
-        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
-    finally:
-        server.should_exit = True
-        thread.join(10)
 
 
 def row(url: str, node: str) -> dict[str, Any]:

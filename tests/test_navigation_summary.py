@@ -9,24 +9,34 @@ import uuid
 from collections.abc import Iterator
 
 import httpx
-from descriptiontest import ANSWER, COOLDOWN, JSON, LEASE, TOKEN, Chat, limited, parsed, ready, serving, settled, shape
+from descriptiontest import (
+    ANSWER,
+    COOLDOWN,
+    JSON,
+    LEASE,
+    TOKEN,
+    Chat,
+    generator,
+    limited,
+    parsed,
+    ready,
+    settled,
+    shape,
+)
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from ig_common import gateway
 from ig_description import __main__ as description
-from ig_description import api as described
 from ig_description import summaries
 from ig_navigation import api
 from ingestiontest import READER
+from loopback import serving
 from pgtest import connect, needs_database, role_url
 
 
 @contextlib.contextmanager
 def described_at(url: str, chat: Chat) -> Iterator[str]:
     """A served description API whose gateway answers by `chat`: its address."""
-    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(chat))
-    generator = described.Generator(role_url(url, "description"), client, 5.0, LEASE, COOLDOWN, TOKEN.encode())
-    with serving(description.create(role_url(url, "description"), generator)) as address:
+    with serving(description.create(role_url(url, "description"), generator(url, chat))) as address:
         yield address
 
 

@@ -267,13 +267,6 @@ class NotModified(Exception):
         self.headers = headers
 
 
-def metrics(conn: http.Conn) -> str:
-    """Each corpus's served layout: its build time and its circles (`layouts.metrics`), one gauge family each, of the
-    values that are numbers (a layout of a corpus without an epoch has a null `epoch`)."""
-    rows = conn.execute(SERVED_METRICS)
-    return http.gauges((f"ig_navigation_layout_{n}", r["corpus_id"], v) for r in rows for n, v in r["metrics"].items())
-
-
 def missing(conn: http.Conn) -> list[str]:
     """What the read contracts lack of what this release reads: `<view>.<column>`, or a function's signature."""
     found = {(row["view"], row["name"]) for row in conn.execute(COLUMNS, (list(READS),))}
@@ -683,8 +676,13 @@ def create(
         return not gaps
 
     def measured() -> str:
+        """Each corpus's served layout: its build time and its circles (`layouts.metrics`), one gauge family each, of
+        the values that are numbers (a layout of a corpus without an epoch has a null `epoch`)."""
         with pool.connection() as conn:
-            return metrics(conn)
+            rows = conn.execute(SERVED_METRICS)
+            return http.gauges(
+                (f"ig_navigation_layout_{n}", r["corpus_id"], v) for r in rows for n, v in r["metrics"].items()
+            )
 
     app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=measured, pool=pool)
     app.state.bounds = (max_nodes, max_edges)

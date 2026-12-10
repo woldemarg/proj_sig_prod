@@ -148,7 +148,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     centroid = conn.execute(CENTROID, named).fetchone()
     if centroid is None:  # not active, or a concept of a batch beyond the epoch's
         with conn.transaction():
-            return not ahead(conn, {**named, "node": node}) and removed(conn, corpus, 0, node), False
+            return not ahead(conn, {**named, "node": node}) and removed(conn, corpus, node), False
     members = conn.execute(MEMBERS, named).fetchall()
     terms = config["terms"]
     counts: Counter[str] = Counter()
@@ -169,7 +169,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     with conn.transaction():
         if ahead(conn, {**named, "node": node}) or conn.execute(CENTROID, named).fetchone() is None:
             return False, False  # written by a later attempt, or no longer active and perhaps removed by one
-        f, a = stored(conn, corpus, 0, node, kept, keeps=True)
+        f, a = stored(conn, corpus, node, kept, keeps=True)
         top = passport.top_terms(kept, f, a, terms["count"])
         entities = passport.top_entities(rows, config["entities"]["count"])
         given = (Jsonb(top), Jsonb(entities), Jsonb(chosen), len(members), sketch, Jsonb({"epoch": named["epoch"]}))
@@ -185,12 +185,12 @@ def ahead(conn: psycopg.Connection, named: Mapping[str, Any]) -> bool:
 
 
 def stored(
-    conn: psycopg.Connection, corpus: str, level: int, node: str, new: Mapping[str, int], keeps: bool
+    conn: psycopg.Connection, corpus: str, node: str, new: Mapping[str, int], keeps: bool
 ) -> tuple[dict[str, int], float]:
-    """The node's stored counts replaced by `new`, and the level's `term_totals` and `level_stats` moved by the
+    """The concept's stored counts replaced by `new`, and level 0's `term_totals` and `level_stats` moved by the
     difference (PL-58); `keeps`: whether the node has a passport afterwards. The level's totals of `new`'s terms and
     its terms per node, `A`, after the move."""
-    named = {"corpus": corpus, "level": level, "node": node}
+    named = {"corpus": corpus, "level": 0, "node": node}
     conn.execute(LOCK, named)  # a node's counts and the level's totals move one transaction at a time (09 §4)
     old: dict[str, int] = dict(conn.execute(f"SELECT term, tf FROM description.node_terms {NODE}", named).fetchall())
     had = conn.execute(f"SELECT FROM description.passports {NODE} FOR UPDATE", named).fetchone() is not None
@@ -212,9 +212,10 @@ def stored(
     return f, total / nodes if nodes else 0.0
 
 
-def removed(conn: psycopg.Connection, corpus: str, level: int, node: str) -> bool:
-    """The node's passport and term counts removed and its summary closed; whether there was any to remove or close."""
-    stored(conn, corpus, level, node, {}, keeps=False)
+def removed(conn: psycopg.Connection, corpus: str, node: str) -> bool:
+    """The concept's passport and term counts removed and its summary closed; whether there was any to remove or
+    close."""
+    stored(conn, corpus, node, {}, keeps=False)
     named = {"corpus": corpus, "node": node}
     gone = conn.execute(f"DELETE FROM description.passports {NODE}", named).rowcount
     closed = conn.execute(CLOSE, named).rowcount

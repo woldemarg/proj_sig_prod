@@ -15,7 +15,20 @@ from typing import Any
 import httpx
 import pytest
 from contracts import validate
-from descriptiontest import BODY, COOLDOWN, DEMO, LEASE, SIZE, SUMMARY, TOKEN, Chat, described, detected, grown, planted
+from descriptiontest import (
+    BODY,
+    COOLDOWN,
+    DEMO,
+    LEASE,
+    SIZE,
+    SUMMARY,
+    Chat,
+    described,
+    detected,
+    generator,
+    grown,
+    planted,
+)
 from graphtest import schedule
 from ig_common import gateway
 from ig_common.worker import Worker
@@ -60,11 +73,6 @@ def warm(url: str, run_id: str, levels: tuple[int, ...] = (2,)) -> list[str]:
         found = admin.execute(NODES, {"run": run_id}).fetchall()
     below = sorted((n for n in found if n[1] < min(levels)), key=lambda n: (-n[2], n[0]))[:TOP]
     return [n[0] for n in sorted([n for n in found if n[1] in levels] + below, key=lambda n: (-n[1], -n[2], n[0]))]
-
-
-def generator(url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta = COOLDOWN) -> api.Generator:
-    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(chat))
-    return api.Generator(role_url(url, "description"), client, 5.0, LEASE, cooldown, TOKEN.encode(), concurrency)
 
 
 def prewarmed(url: str, made: api.Generator) -> bool:
@@ -225,13 +233,73 @@ def test_a_node_that_fails_or_that_another_caller_holds_is_skipped_and_one_the_m
     again = always()
     assert prewarmed(url, generator(url, again, cooldown=dt.timedelta(0)))
     assert again.bodies == [] and summaries_of(url)[refused][0] == "failed"  # declined: left to a reader
-    with connect(url) as admin:  # a failure the gateway called retryable, and the job once more
-        admin.execute(
-            "UPDATE description.summaries SET error = error || '{\"retryable\": true}' WHERE node_ref = %s", (refused,)
-        )
+    with connect(url) as admin:  # a failure of the deployment, not retryable, and the job once more
+        failed = '{"code": "upstream_error", "message": "the key was refused", "retryable": false}'
+        admin.execute("UPDATE description.summaries SET error = %s WHERE node_ref = %s", (failed, refused))
         admin.execute(AGAIN, (None, job_id(url)))
     assert prewarmed(url, generator(url, again, cooldown=dt.timedelta(0)))
     assert len(again.bodies) == 1 and summaries_of(url)[refused] == ("fresh", "prewarm")
+
+
+@pytest.mark.parametrize("status, code, retryable", [(502, "upstream_error", True), (404, "not_found", False)])
+def test_a_failure_of_the_gateway_stops_the_job_claiming_more_and_its_calls_carry_the_job_s_correlation_id(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch, status: int, code: str, retryable: bool
+) -> None:  # a provider that is down, or a route the gateway lacks
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": {"levels": [1, 2], "top_n": TOP}})
+    selected = warm(url, passported(url), (1, 2))
+    assert len(selected) > 2
+    down = {"error": {"code": code, "message": "the gateway failed", "retryable": retryable}}
+    sent: list[str] = []
+
+    def chat(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers["X-Correlation-Id"])
+        return httpx.Response(status, json=down)
+
+    monkeypatch.setattr(gateway, "PAUSE", 60.0)  # each call fails once: its pause would end past the deadline
+    assert prewarmed(url, generator(url, chat, concurrency=2))
+    found = summaries_of(url)
+    assert len(sent) == len(found) <= 2 and all(s == "failed" for s, _ in found.values())  # the slots, no more
+    codes = rows(url, "SELECT DISTINCT error->>'code' FROM description.summaries")
+    assert codes == [("upstream_error",)]  # the gateway's failure, never the node's own not_found
+    [(status, result, _, _)] = jobs(url)
+    [(correlation,)] = rows(url, "SELECT correlation_id::text FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
+    assert (status, result, generated(url), set(sent)) == ("succeeded", None, [], {correlation})
+
+
+def test_a_node_whose_passport_went_before_it_was_asked_for_fails_alone(url: str, growth: str) -> None:
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": {"levels": [1, 2], "top_n": TOP}})
+    selected = warm(url, passported(url), (1, 2))
+    assert len(selected) > 2
+    ok, gone = always(), selected[1]
+
+    def meanwhile(request: httpx.Request) -> httpx.Response:  # while the first node is written, the next one's goes
+        with connect(url) as admin:
+            admin.execute("DELETE FROM description.passports WHERE node_ref = %s", (gone,))
+        return ok(request)
+
+    assert prewarmed(url, generator(url, meanwhile, concurrency=1))
+    found = summaries_of(url)
+    assert found.pop(gone)[0] == "failed" and found == {n: ("fresh", "prewarm") for n in selected if n != gone}
+
+
+def test_a_node_that_failed_for_the_gateway_before_is_asked_again_and_stops_nothing_while_it_is_written(
+    url: str, growth: str
+) -> None:
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": {"levels": [1, 2], "top_n": TOP}})
+    selected = warm(url, passported(url), (1, 2))
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
+    down = {"code": "upstream_error", "message": "the provider is down", "retryable": True}
+    with connect(url, "description") as conn:  # an earlier failure of the gateway: a claim keeps the row's error
+        token = summaries.claim(conn, "c", selected[0], profile, LEASE, COOLDOWN)
+        assert token is not None and summaries.fail(conn, "c", selected[0], token, down)
+    ok = always()
+
+    def slow(request: httpx.Request) -> httpx.Response:  # the first node is still written when the next is claimed
+        time.sleep(0.5 if not ok.bodies else 0)
+        return ok(request)
+
+    assert prewarmed(url, generator(url, slow, concurrency=2, cooldown=dt.timedelta(0)))
+    assert summaries_of(url) == {n: ("fresh", "prewarm") for n in selected}
 
 
 def test_a_node_is_claimed_only_once_a_generation_slot_shared_with_readers_is_free(url: str, growth: str) -> None:

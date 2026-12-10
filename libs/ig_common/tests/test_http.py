@@ -1,22 +1,20 @@
 """The HTTP base (10 §7, §9; 09 §10) on a toy app: errors, identity, correlation, health, readiness and metrics."""
 
 import asyncio
-import contextlib
 import importlib.metadata
 import json
 import threading
-import time
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
 import httpx
 import pytest
-import uvicorn
 from fastapi import Depends, FastAPI
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from ig_common import http, settings
+from loopback import serving
 from pydantic import BaseModel
 
 ADMIN = {"X-User-Id": "u1", "X-User-Roles": "admin"}
@@ -189,22 +187,6 @@ def test_diagnostics_give_an_operator_the_build_and_the_settings_but_every_secre
     assert answer.json()["settings"] == {"toy_url": "http://gw", "toy_port": 1}
     assert answer.json()["build"]["ig-common"] == importlib.metadata.version("ig-common")
     assert "pw-1" not in answer.text + repr(loaded) and "tok-2" not in answer.text + repr(loaded)
-
-
-@contextlib.contextmanager
-def serving(app: FastAPI) -> Iterator[str]:
-    """`app` on a free loopback port, for what the test client cannot show: it reads a whole body before it answers."""
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started and time.monotonic() < deadline:
-        time.sleep(0.01)
-    try:
-        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
-    finally:
-        server.should_exit = True
-        thread.join(10)
 
 
 def test_an_event_stream_passes_the_middleware_as_it_comes_and_a_caller_that_leaves_cancels_it() -> None:
