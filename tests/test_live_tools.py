@@ -36,8 +36,6 @@ def test_a_factor_scales_the_cosine_distance_of_the_cosine_scale_values_only() -
         k: v for k, v in config.items() if k not in live.SCALED
     }
     assert half["min_assign_threshold"] < half["max_assign_threshold"] < half["soft_merge_low"] < 1  # order kept
-    qwen3 = live.profile(live.ROOT / "tools" / "live" / "profiles.json", "growth", "qwen3")
-    assert qwen3["config"] == live.scaled(config, 0.9)  # the sweep's choice (docs/reports/stage9-live-profile.md)
 
 
 def test_the_factor_chosen_is_the_nearest_concept_count_that_leaves_a_related_pair() -> None:

@@ -58,6 +58,8 @@ lower factor on a tie. 0.9 is 68 concepts from the reference, 1.0 is 196 and 0.8
 `tools/compose/demo.py --live` binds corpus `live` to the gate's `qwen3` embedding profile and this growth profile
 (decisions 28 to 30). The live upload is reported at the Stage 9 gate (WP9.8) and gates nothing.
 
+Since M-run (PL-97) the profile is a default of the graph service, its `live.json`, registered at its start, and `services/graph/tests/test_profiles.py` holds it equal to the parity profile at 0.9.
+
 ## Reproduce
 
 ```bash

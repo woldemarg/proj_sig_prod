@@ -46,7 +46,7 @@ reaches the working stack, and while a server answers on the Qwen3 server's port
 `IG_HOST_PYTHON` names an interpreter with the entity service's `model` extra and a GPU, and the embeddings server's
 packages; `IG_QWEN3_MODEL` the Qwen3 embedding model's directory; `IG_LIVE_WORK` the folder of its working files, which
 hold the corpus's text (a new temporary one by default). It starts the host's Qwen3 server, then the stack, and binds
-corpus `live` to the Qwen3 embedding profile and the `qwen3` growth profile (`tools/live/profiles.json`). It uploads
+corpus `live` to the `qwen3` embedding and growth profiles (the services' `live.json`). It uploads
 the titles in two halves. For each it holds the entity and analytics processes, uploads and seals the half, extracts
 its texts on the host while the Qwen3 server is stopped (one model on the GPU), imports the mentions, then starts the
 entity process and, once the newest epoch reaches the half's last batch, the analytics process, so that the half is one
@@ -568,8 +568,8 @@ def live(titles: list[Path]) -> int:
         if chat and not LEDGER:
             sys.exit("the provider's summary route needs IG_REQUEST_LEDGER")
         instead = {
-            "embedding": profile(ROOT / "tools/retrieval/profiles.json", "embedding", "qwen3"),
-            "growth": profile(ROOT / "tools/live/profiles.json", "growth", "qwen3"),
+            "embedding": profile(ROOT / "services/ingestion/src/ig_ingestion/live.json", "embedding", "qwen3"),
+            "growth": profile(ROOT / "services/graph/src/ig_graph/live.json", "growth", "qwen3"),
         }
         instead |= {"summary": profile(DESCRIPTION, "summary", "default")} if chat else {}
         bind(LIVE_CORPUS, "the live upload", SERVICES, instead)
