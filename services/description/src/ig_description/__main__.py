@@ -1,6 +1,7 @@
 """The description process (06 §9): `python -m ig_description` registers the service's profile set (09 §3.1), serves
 `/health`, `/ready`, `/metrics` and the summary endpoint (`ig_description.api`) on its main thread and runs one worker
-of the two passport jobs, `description.refresh_concepts` and `description.refresh_communities`, on another.
+of the two passport jobs, `description.refresh_concepts` and `description.refresh_communities`, and of
+`description.prewarm` on another.
 `IG_DATABASE_URL` connects as role `description`. `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as
 caller `description`; `IG_DESCRIPTION_NAVIGATION_TOKEN` is the service token navigation presents. A database out of
 reach at the start ends the process, so that it is restarted. When the server stops, the job being run goes back to the
@@ -20,7 +21,7 @@ from ig_common.profiles import register
 from ig_common.worker import Worker, serving
 from pydantic import PositiveInt, ValidationInfo, field_validator
 
-from ig_description import api, communities, concepts
+from ig_description import api, communities, concepts, prewarm
 
 log = logging.getLogger("ig_description")
 POOL_SIZE = 8  # a stream holds a connection only while it reads its row
@@ -36,7 +37,7 @@ class Settings(settings.Settings):
     description_request_deadline: settings.Seconds = 60.0  # a summary's calls, its retries and repair included
     description_generating_lease: settings.Seconds = 120.0  # a claim's time
     description_failed_cooldown: settings.Seconds = 60.0  # before a failed summary is generated again
-    description_prewarm_concurrency: PositiveInt = 4  # generations at once, each holding a connection (06 §7.3)
+    description_prewarm_concurrency: PositiveInt = 4  # generations at once, each holding a connection (06 §7.4)
     description_navigation_token: settings.Secret
     llm_gateway_url: str
     service_token: settings.Secret  # description's, for the gateway
@@ -68,13 +69,6 @@ def create(url: str, generator: api.Generator | None = None) -> FastAPI:
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("description")
-    try:
-        worker = Worker(config.database_url, "description", HANDLERS)
-        register(worker.conn, "ig_description")
-    except psycopg.Error:
-        log.exception("the profile set could not be registered")
-        sys.exit(1)
-    worker.start(config.description_poll_seconds)
     generator = api.Generator(
         config.database_url,
         gateway.client(config.llm_gateway_url, config.service_token, "description"),
@@ -84,6 +78,13 @@ def main() -> None:
         config.description_navigation_token.encode("latin-1"),
         config.description_prewarm_concurrency,
     )
+    try:  # ponytail: pre-warming shares the passport jobs' worker; a worker of its own if it delays their refreshes
+        worker = Worker(config.database_url, "description", HANDLERS | {prewarm.JOB: prewarm.handler(generator)})
+        register(worker.conn, "ig_description")
+    except psycopg.Error:
+        log.exception("the profile set could not be registered")
+        sys.exit(1)
+    worker.start(config.description_poll_seconds)
     app = create(config.database_url, generator)
     with serving(worker):
         uvicorn.run(app, host=config.description_http_host, port=config.description_http_port, log_config=None)

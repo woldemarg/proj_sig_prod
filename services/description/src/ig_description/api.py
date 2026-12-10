@@ -137,7 +137,7 @@ class Generator:
     """What a generation needs beside its node: the database at `url` (a generation connects on its own), the
     gateway's `client`, the `deadline` of its whole call in seconds, the claim's `lease` and the `cooldown` of a
     failed row, navigation's service `token`, and the `concurrency` of generations, each of which holds a connection
-    (`IG_DESCRIPTION_PREWARM_CONCURRENCY`, 06 §7.3)."""
+    (`IG_DESCRIPTION_PREWARM_CONCURRENCY`, 06 §7.4)."""
 
     url: str
     client: httpx.Client
@@ -151,6 +151,34 @@ class Generator:
     def __post_init__(self) -> None:
         object.__setattr__(self, "slots", threading.Semaphore(self.concurrency))
 
+    def run(
+        self,
+        corpus: str,
+        node: str,
+        token: dt.datetime,
+        profile: tuple[str, dict[str, Any]],
+        origin: str,
+        put: Callable[[str | None], None] | None = None,
+        correlation: str | None = None,
+    ) -> str | None:
+        """The node claimed with `token` generated once one of the `concurrency` slots is free, on demand and by
+        pre-warming alike: streamed to `put` when given, else whole. The state written, or None when the claim no
+        longer holds; an unexpected error is recorded as `failed` at once and raised, and a slot not free within the
+        lease raises `TimeoutError` and leaves the claim to expire."""
+        wait = max(0.0, self.lease.total_seconds() - self.deadline)  # the wait and the deadline in the lease
+        if not self.slots.acquire(timeout=wait):
+            raise TimeoutError("no generation was free in time")
+        try:
+            with psycopg.connect(self.url, autocommit=True) as conn:
+                try:
+                    ask = generate.asked(self.client, time.monotonic() + self.deadline)
+                    return generate.generate(conn, corpus, node, token, profile, ask, origin, put, correlation)
+                except Exception:  # recorded at once, so that the claim neither waits out its lease
+                    summaries.fail(conn, corpus, node, token, FAULT)
+                    raise
+        finally:
+            self.slots.release()
+
     def start(
         self,
         corpus: str,
@@ -160,24 +188,12 @@ class Generator:
         put: Callable[[str | None], None] | None = None,
         correlation: str | None = None,
     ) -> None:
-        """The claimed node generated on a thread of its own once one of the `concurrency` slots is free: streamed
-        when given `put`, which then takes the body text as it comes and None at the end, else whole."""
+        """The claimed node generated on demand on a thread of its own: streamed when given `put`, which then takes
+        the body text as it comes and None at the end, else whole."""
 
         def run() -> None:
             try:
-                wait = max(0.0, self.lease.total_seconds() - self.deadline)  # the wait and the deadline in the lease
-                if not self.slots.acquire(timeout=wait):
-                    raise TimeoutError("no generation was free in time")  # the claim then expires
-                try:
-                    with psycopg.connect(self.url, autocommit=True) as conn:
-                        try:
-                            ask = generate.asked(self.client, time.monotonic() + self.deadline)
-                            generate.generate(conn, corpus, node, token, profile, ask, "on_demand", put, correlation)
-                        except Exception:  # recorded at once, so that the claim neither waits out its lease
-                            summaries.fail(conn, corpus, node, token, FAULT)
-                            raise
-                finally:
-                    self.slots.release()
+                self.run(corpus, node, token, profile, "on_demand", put, correlation)
             except Exception:
                 log.exception("a generation failed", extra={"corpus_id": corpus, "node_ref": node})
             finally:
