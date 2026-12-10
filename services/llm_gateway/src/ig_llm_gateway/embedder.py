@@ -2,7 +2,8 @@
 
 The live runs' Qwen3 server (PL-64), moved from the host unchanged in what decides a vector: the model in a local folder
 (`IG_EMBEDDER_MODEL_DIR`), the same library and call, float32, at most `MAX_TOKENS` tokens, unit length. It serves the
-OpenAI-compatible `POST /v1/embeddings` and `GET /health` on port `PORT`, and only once its model is loaded. On a GPU
+OpenAI-compatible `POST /v1/embeddings` and `GET /health` on port `PORT` of `IG_EMBEDDER_HTTP_HOST` (`0.0.0.0` in a
+container), and only once its model is loaded; it never downloads one. On a GPU
 (`IG_EMBEDDER_DEVICE`) it loads only when the device has `FREE` bytes free, its share of the card (11 §8), and refuses
 with the numbers otherwise. It embeds one request at a time and gives the allocator's cache back after a request when
 no other waits, so the extractor does not meet a card held by an idle cache. A request it cannot embed is answered
@@ -12,6 +13,7 @@ no other waits, so the extractor does not meet a card held by an idle cache. A r
 import importlib
 import json
 import logging
+import os
 import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +28,7 @@ log = logging.getLogger("ig_llm_gateway.embedder")
 class Settings(settings.Settings):
     embedder_model_dir: str
     embedder_device: str = "cuda"
-    embedder_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0
+    embedder_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, or the gateway cannot reach it
 
 
 class Embedder:
@@ -42,19 +44,26 @@ class Embedder:
         with self.lock:
             with self.guard:
                 self.waiting -= 1
-            vectors = self.model.encode(texts, batch_size=BATCH, normalize_embeddings=True, convert_to_numpy=True)
-            with self.guard:
-                idle = self.waiting == 0
-            if idle:
-                self.release()
-        return [vector.tolist() for vector in vectors]
+            try:
+                vectors = self.model.encode(texts, batch_size=BATCH, normalize_embeddings=True, convert_to_numpy=True)
+            finally:  # a request that failed gives its memory back too
+                with self.guard:
+                    idle = self.waiting == 0
+                if idle:
+                    self.release()
+        return list(vectors.tolist())
 
 
 def load(folder: str, device: str) -> Embedder:
-    """The model on `device`; on a GPU only when `FREE` bytes of it are free."""
+    """The model on `device`, from the folder only (never a download); on a GPU only when `FREE` bytes are free."""
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")  # a folder that is not one would read as a hub id
     torch = importlib.import_module("torch")  # the `local` extra's; no other image has it
     gpu = device.startswith("cuda")
-    if gpu and (free := torch.cuda.mem_get_info(device)[0]) < FREE:
+    try:
+        free = torch.cuda.mem_get_info(device)[0] if gpu else FREE
+    except RuntimeError as unusable:  # no card, or a driver the locked build cannot use
+        raise SystemExit(f"{device} cannot be used: {unusable}") from None
+    if free < FREE:
         raise SystemExit(f"{free / 2**30:.1f} GiB of {device}'s memory free, {FREE / 2**30:.1f} GiB needed")
     sentence_transformers = importlib.import_module("sentence_transformers")
     model = sentence_transformers.SentenceTransformer(folder, device=device, model_kwargs={"dtype": torch.float32})
@@ -100,6 +109,7 @@ def server(embed: Callable[[list[str]], list[list[float]]], host: str, port: int
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("embeddings")
+    logging.getLogger("sentence_transformers").setLevel(logging.WARNING)  # at INFO it draws a bar per request
     embed = load(config.embedder_model_dir, config.embedder_device)
     log.info("serving on port %d", PORT)
     server(embed, config.embedder_http_host).serve_forever()

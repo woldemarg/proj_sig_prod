@@ -18,7 +18,8 @@ corpus against the prototype's recorded results, on the MuSiQue questions.
     harness.py vectors <server url> <out.json>
                                         an embeddings server's vectors of every recorded question
                                         (`ig_llm_gateway.embedder`, 08 §9), asked as the gateway asks, against the
-                                        recorded ones: a mean cosine of at least 0.999 agrees
+                                        recorded ones: a mean cosine of at least 0.999 agrees; where the server
+                                        is on an internal network, from a container on that network
 
 `IG_RETRIEVAL_DATA` is the saved MuSiQue set, checked against its `SHA256SUMS`; `IG_PROTOTYPE_DIR` the prototype.
 """

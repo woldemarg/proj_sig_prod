@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import threading
 import time
@@ -105,9 +106,10 @@ def test_one_request_at_a_time_and_the_cache_released_when_none_waits(
 def test_a_text_it_cannot_embed_is_a_backends_failure_without_the_text(
     served: Served, caplog: pytest.LogCaptureFixture
 ) -> None:
-    url, _, _, _ = served
+    url, _, released, _ = served
     assert post(url, ["ok", "fail"]) == (500, {"error": {"type": "server_error", "message": "RuntimeError"}})
     assert "fail'" not in caplog.text
+    assert released == [1]  # a request that failed gives its memory back too
     assert post(url, ["ok"])[0] == 200  # the server still serves
 
 
@@ -126,7 +128,9 @@ def library(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
     class SentenceTransformer:
         def __init__(self, folder: str, device: str, model_kwargs: dict[str, Any]) -> None:
-            seen.update(folder=folder, device=device, model_kwargs=model_kwargs)
+            seen.update(
+                folder=folder, device=device, model_kwargs=model_kwargs, offline=os.environ.get("HF_HUB_OFFLINE")
+            )
 
     monkeypatch.setitem(sys.modules, "torch", torch)
     monkeypatch.setitem(
@@ -135,8 +139,12 @@ def library(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return seen
 
 
-def test_the_model_loads_in_float32_with_the_host_servers_length(library: dict[str, Any]) -> None:
+def test_the_model_loads_in_float32_with_the_host_servers_length_and_never_downloads(
+    library: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     embed = embedder.load("/models/qwen", "cuda")
+    assert library["offline"] == "1"  # a folder that is not one is never read as a hub id to fetch
     assert (library["folder"], library["device"], library["model_kwargs"]) == (
         "/models/qwen",
         "cuda",
@@ -152,3 +160,13 @@ def test_a_card_below_its_share_is_refused_with_the_numbers(library: dict[str, A
         embedder.load("/models/qwen", "cuda")
     assert "folder" not in library  # nothing loaded
     embedder.load("/models/qwen", "cpu")  # no card, no check
+
+
+def test_a_card_the_build_cannot_use_is_refused_with_a_message(library: dict[str, Any]) -> None:
+    def unusable(device: str) -> tuple[int, int]:
+        raise RuntimeError("no driver found")
+
+    sys.modules["torch"].cuda.mem_get_info = unusable
+    with pytest.raises(SystemExit, match="cuda cannot be used: no driver found"):
+        embedder.load("/models/qwen", "cuda")
+    assert "folder" not in library
