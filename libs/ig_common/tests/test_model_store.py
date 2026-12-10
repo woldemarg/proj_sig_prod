@@ -40,11 +40,11 @@ def test_a_tree_equal_to_the_manifest_is_laid_out_as_each_loader_reads_it(
 ) -> None:
     store = tmp_path / "store"
     assert model_store.lay_out(manifest, source, store) == 6
-    hub = store / "hub" / "models--org-b--hub-model"
+    hub = store / "models--org-b--hub-model"  # the store is the hub cache's root: `HF_HUB_CACHE` names it
+    assert sorted(p.name for p in store.iterdir()) == [".complete", hub.name, "plain-model"]
     for folder in (store / "plain-model", hub / "snapshots" / REVISION):
         assert {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()} == FILES
     assert (hub / "refs" / "main").read_text() == REVISION  # the reference the extractor reads the label encoder by
-    assert (store / ".complete").is_file()
 
 
 def test_every_missing_or_short_file_is_named_before_anything_is_copied(
@@ -115,22 +115,28 @@ def test_a_new_manifests_copy_leaves_no_file_of_the_earlier_one(
     del newer["models"][0]["files"]["weights.bin"]  # a plain model's weights dropped, a hub model's revision moved
     newer["models"][1]["revision"] = "f" * 40
     assert model_store.lay_out(newer, source, store) == 5
-    hub = store / "hub" / "models--org-b--hub-model"
+    hub = store / "models--org-b--hub-model"
     assert not (store / "plain-model" / "weights.bin").exists()
     assert [p.name for p in (hub / "snapshots").iterdir()] == ["f" * 40]
     assert (hub / "refs" / "main").read_text() == "f" * 40
 
 
-def test_every_file_and_reference_is_on_the_disk_before_the_marker(
+def test_every_file_reference_and_name_is_on_the_disk_before_the_marker(
     manifest: dict[str, Any], source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store, synced = tmp_path / "store", []
     monkeypatch.setattr(os, "fsync", lambda fd: synced.append(os.fstat(fd).st_ino))
     model_store.lay_out(manifest, source, store)
-    written = [p for p in store.rglob("*") if p.is_file()]
-    assert len(synced) == len(set(synced)) == len(written) == 8  # six files, a reference, the marker
-    assert set(synced) == {p.stat().st_ino for p in written}
-    assert synced[-1] == (store / ".complete").stat().st_ino
+    written = {p.stat().st_ino for p in store.rglob("*") if p.is_file()}
+    files, marker = [i for i in synced if i in written], (store / ".complete").stat().st_ino
+    assert len(files) == len(set(files)) == len(written) == 8  # six files, a reference, the marker
+    assert files[-1] == marker
+    if os.name == "posix":  # every folder's entries before the marker, then the store's with the marker's (fsync(2))
+        folders = {p.stat().st_ino for p in [store, *store.rglob("*")] if p.is_dir()}
+        assert folders <= set(synced[: synced.index(marker)])
+        assert synced[synced.index(marker) + 1 :] == [store.stat().st_ino]
+    else:
+        assert synced == files  # a folder cannot be opened on Windows
 
 
 def test_the_module_imports_no_network_client() -> None:

@@ -2,12 +2,13 @@
 
 The user fetches each model repository the manifest names, once, as a plain folder `<source>/<name>`, `name` being
 the part of the repository's id after its organisation. The store lays each one out where its loader reads it: a
-`plain` model as the folder `<store>/<name>`; a `hub` model as the model hub's cache, under
-`<store>/hub/models--<organisation>--<name>/snapshots/<revision>/`, with the `refs/main` reference that names the
-revision. Every file is checked against the manifest's size before anything is copied and against its SHA-256 as it
-is copied; a copy first clears the store, so no file of an earlier manifest stays. The marker `<store>/.complete`,
-the manifest's digest, is written last, after every file is on the disk: a store that holds it is not copied again,
-and a copy that was cut short has none and is done again. Nothing here downloads.
+`plain` model as the folder `<store>/<name>`; a `hub` model as a repository of the model hub's cache, which is the
+store itself (`HF_HUB_CACHE` names it), under `<store>/models--<organisation>--<name>/snapshots/<revision>/`, with
+the `refs/main` reference that names the revision. Every file is checked against the manifest's size before anything
+is copied and against its SHA-256 as it is copied; a copy first clears the store, so no file of an earlier manifest
+stays. The marker `<store>/.complete`, the manifest's digest, is written last, after every file and every name is on
+the disk: a store that holds it is not copied again, and a copy that was cut short has none and is done again.
+Nothing here downloads.
 """
 
 import hashlib
@@ -63,17 +64,24 @@ def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
     )
     for m in manifest["models"]:
         if m["layout"] == "hub":  # the extractor reads its label encoder at `main`, never at a revision
-            (ref := _place(m, store).parents[1] / "refs" / "main").parent.mkdir(exist_ok=True)
+            (ref := _folder(m, store) / "refs" / "main").parent.mkdir(exist_ok=True)
             _write(ref, m["revision"])
+    _sync_names(*(folder for folder, _, _ in os.walk(store, topdown=False)))  # every file's name before the marker's
     _write(marker, digest)
+    _sync_names(str(store))
     return len(files)
 
 
-def _place(model: dict[str, Any], store: Path) -> Path:
+def _folder(model: dict[str, Any], store: Path) -> Path:
+    """A model's folder: its name, or for a `hub` model its repository in the model hub's cache."""
     organisation, name = str(model["repository"]).split("/")
-    if model["layout"] == "plain":
-        return store / name
-    return store / "hub" / f"models--{organisation}--{name}" / "snapshots" / str(model["revision"])
+    return store / (f"models--{organisation}--{name}" if model["layout"] == "hub" else name)
+
+
+def _place(model: dict[str, Any], store: Path) -> Path:
+    """Where a model's files go: its folder, or a `hub` model's snapshot of its revision."""
+    folder = _folder(model, store)
+    return folder / "snapshots" / str(model["revision"]) if model["layout"] == "hub" else folder
 
 
 def _copy(source: Path, to: Path) -> str:
@@ -98,6 +106,19 @@ def _sync(file: IO[Any]) -> None:
     """On the disk before the marker: a power cut must not keep the marker and lose a file's end."""
     file.flush()
     os.fsync(file.fileno())
+
+
+def _sync_names(*folders: str) -> None:
+    """The folders' entries on the disk: `fsync` of a file keeps its bytes, not its name (fsync(2)). Only where a
+    folder can be opened, as on Linux, the image's system; Windows, where the unit tests also run, cannot."""
+    if os.name != "posix":
+        return
+    for folder in folders:
+        descriptor = os.open(folder, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 def _stop(wrong: list[str]) -> None:
