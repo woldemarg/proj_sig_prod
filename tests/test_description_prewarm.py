@@ -1,9 +1,11 @@
 """`description.prewarm` (06 §7.4, §10 criterion 4; plan WP8.6). On a corpus grown through the real analytics and
 passport jobs, with the job the scheduler queues after a run's community passports: the run's level-2 communities and
 its largest nodes below them are generated once, whole, and named by one event; a run on an epoch that changes no
-concept pre-warms nothing; a summary turned stale, and every summary after a rebind of `summary`, is generated again;
-a node that fails, or that another caller holds, is skipped without failing the job; generations share the process's
-slots; a job whose run is no longer current claims nothing more; a corpus without a `summary` profile gets no job."""
+concept pre-warms nothing; a summary turned stale, an expired claim and every summary after a rebind of `summary` are
+generated again; a node that fails, or that another caller holds, is skipped without failing the job, and one the
+model declined is not asked for again; a node is claimed only once a generation slot, shared with readers, is free; a
+job whose run is no longer current, or whose profile is no longer bound, claims nothing more; a corpus without a
+`summary` profile gets no job, and a profile without levels pre-warms nothing."""
 
 import datetime as dt
 import threading
@@ -37,6 +39,7 @@ UNION ALL
 SELECT 'concept:' || k.concept_id, 0, k.member_count FROM analytics_api.community_members_v1 m
 JOIN graph_api.concepts_v1 k ON k.concept_id = m.concept_id WHERE m.run_id = %(run)s
 """
+REBIND = "UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE kind = 'summary'"
 
 
 def passported(url: str) -> str:
@@ -64,14 +67,22 @@ def generator(url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta 
     return api.Generator(role_url(url, "description"), client, 5.0, LEASE, cooldown, TOKEN.encode(), concurrency)
 
 
-def prewarmed(url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta = COOLDOWN) -> bool:
+def prewarmed(url: str, made: api.Generator) -> bool:
     """One pre-warm job, if one is claimable, by a description worker that validates its jobs and events."""
-    handlers = {prewarm.JOB: prewarm.handler(generator(url, chat, concurrency, cooldown))}
+    handlers = {prewarm.JOB: prewarm.handler(made)}
     with Worker(role_url(url, "description"), "description", handlers, validate=validate) as worker:
         return worker.run_once()
 
 
-def jobs_id(url: str) -> str:
+def rebound(url: str) -> str:
+    """Another `summary` profile, registered and not yet bound; its id."""
+    with connect(url, "coordinator") as conn:
+        given = ("summary", "r", Jsonb(WARM | {"stale_shift": 0.3}))
+        [(profile,)] = conn.execute("SELECT pipeline.register_profile(%s, %s, %s)", given).fetchall()
+    return str(profile)
+
+
+def job_id(url: str) -> str:
     [(job,)] = rows(url, "SELECT job_id::text FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
     return str(job)
 
@@ -102,7 +113,7 @@ def test_a_run_s_top_level_and_largest_nodes_are_generated_once_and_a_run_that_c
     chat = always()
     selected = warm(url, run_id)
     monkeypatch.setattr(prewarm, "NAMED", len(selected))  # as many as it stores: the event names them
-    assert prewarmed(url, chat)
+    assert prewarmed(url, generator(url, chat))
     assert len(selected) > TOP and any(n.startswith("community:") for n in selected)
     assert summaries_of(url) == {n: ("fresh", "prewarm") for n in selected}
     assert len(chat.bodies) == len(selected)
@@ -118,58 +129,70 @@ def test_a_run_s_top_level_and_largest_nodes_are_generated_once_and_a_run_that_c
     planted(url, {})  # an epoch that changes no concept: a run of equal membership (06 §10 criterion 4)
     second = passported(url)
     assert second != run_id and warm(url, second) == selected
-    assert prewarmed(url, chat)
+    made = generator(url, chat, concurrency=1)
+    assert made.slots.acquire(timeout=0)  # every slot busy with readers: a job with nothing to write does not wait
+    done: list[bool] = []
+    job = threading.Thread(target=lambda: done.append(prewarmed(url, made)), daemon=True)
+    job.start()
+    job.join(timeout=30)
+    assert done == [True]
     assert summaries_of(url) == {n: ("fresh", "prewarm") for n in selected}  # nothing stale
     assert len(chat.bodies) == len(selected) and generated(url) == [payload]  # nothing generated, no event
     assert [(s, r) for s, r, *_ in jobs(url)] == [("succeeded", payload), ("succeeded", None)]
 
 
-def test_a_summary_turned_stale_and_every_summary_after_a_rebind_are_generated_again(url: str, growth: str) -> None:
+def test_a_summary_turned_stale_an_expired_claim_and_every_summary_after_a_rebind_are_generated_again(
+    url: str, growth: str
+) -> None:
     grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM)
     run_id = passported(url)
     chat = always()
-    assert prewarmed(url, chat)
+    assert prewarmed(url, generator(url, chat))
     selected = warm(url, run_id)
-    shifted, bare = selected[0], selected[1]
+    shifted, bare, expired = selected[:3]
     with connect(url, "description") as conn:  # as a refresh does to a node whose members shifted (06 §7.2, §7.3)
         conn.execute("UPDATE description.summaries SET state = 'stale' WHERE node_ref IN (%s, %s)", (shifted, bare))
+        conn.execute(  # a claim that a stopped process left behind
+            "UPDATE description.summaries SET state = 'generating', generating_until = now() - interval '1 second'"
+            " WHERE node_ref = %s",
+            (expired,),
+        )
     with connect(url) as admin:  # a node without a passport is not selected, its summary stale or not
         admin.execute("DELETE FROM description.passports WHERE node_ref = %s", (bare,))
-    job = jobs_id(url)
+    job = job_id(url)
     with connect(url) as admin:  # the same run's job, once more
         admin.execute(AGAIN, (None, job))
     before = len(chat.bodies)
-    assert prewarmed(url, chat)
-    assert len(chat.bodies) - before == 1 and summaries_of(url)[shifted] == ("fresh", "prewarm")
-    assert summaries_of(url)[bare] == ("stale", "prewarm")
-    with connect(url, "coordinator") as conn:
-        given = ("summary", "r", Jsonb(WARM | {"stale_shift": 0.3}))
-        [(rebound,)] = conn.execute("SELECT pipeline.register_profile(%s, %s, %s)", given).fetchall()
+    assert prewarmed(url, generator(url, chat))
+    assert len(chat.bodies) - before == 2
+    assert [summaries_of(url)[n] for n in (shifted, bare, expired)] == [("fresh", "prewarm"), ("stale", "prewarm")] + [
+        ("fresh", "prewarm")
+    ]
+    profile = rebound(url)
     with connect(url) as admin:  # a rebind, and the job queued before it, once more
-        admin.execute("UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE kind = 'summary'", (rebound,))
+        admin.execute(REBIND, (profile,))
         admin.execute(AGAIN, (None, job))
     before = len(chat.bodies)
-    assert prewarmed(url, chat)  # its profile is no longer bound: nothing
+    assert prewarmed(url, generator(url, chat))  # its profile is no longer bound: nothing
     assert len(chat.bodies) == before
     with connect(url) as admin:  # the job the next run brings under the bound profile
-        admin.execute(AGAIN, (rebound, job))
-    assert prewarmed(url, chat)  # every row is of another profile than the bound one: `stale` in summaries_v1
+        admin.execute(AGAIN, (profile, job))
+    assert prewarmed(url, generator(url, chat))  # every row is of another profile than the bound one: `stale`
     assert len(chat.bodies) - before == len(selected) - 1  # but the node without a passport
-    assert rows(url, "SELECT DISTINCT summary_profile FROM description.summaries WHERE node_ref <> %s", bare) == [
-        (rebound,)
-    ]
+    found = rows(url, "SELECT DISTINCT summary_profile FROM description.summaries WHERE node_ref <> %s", bare)
+    assert found == [(profile,)]
 
 
-def test_a_node_that_fails_or_that_another_caller_holds_is_skipped_and_generations_share_the_slots(
+def test_a_node_that_fails_or_that_another_caller_holds_is_skipped_and_one_the_model_declined_is_not_asked_again(
     url: str, growth: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": {"levels": [1, 2], "top_n": TOP}})
     run_id = passported(url)
     selected = warm(url, run_id, (1, 2))  # both levels of communities, and the largest concepts
     assert any(n.startswith("concept:") for n in selected)
-    held, refused = selected[0], selected[1]
+    held = selected[0]
     [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
-    with connect(url, "description") as conn:
+    with connect(url, "description") as conn:  # selected, and refused by the claim: another caller's
         assert summaries.claim(conn, "c", held, profile, LEASE, COOLDOWN) is not None
     busy = {"now": 0, "most": 0}
     lock = threading.Lock()
@@ -188,36 +211,64 @@ def test_a_node_that_fails_or_that_another_caller_holds_is_skipped_and_generatio
         return httpx.Response(422, json=rejected) if refuse else ok(request)
 
     monkeypatch.setattr(prewarm, "NAMED", 1)  # fewer than it stores: the event names none
-    assert prewarmed(url, chat, concurrency=2)
+    assert prewarmed(url, generator(url, chat, concurrency=2))
     found = summaries_of(url)
-    assert found[held][0] == "generating"  # untouched: another caller's
-    assert [n for n, (s, _) in found.items() if s == "failed"] == [refused]  # the first one asked: declined
+    assert found[held][0] == "generating"  # untouched
+    [refused] = [n for n, (s, _) in found.items() if s == "failed"]  # whichever was asked first: declined
     stored = sorted(n for n in selected if n not in (held, refused))
-    assert all(found[n] == ("fresh", "prewarm") for n in stored)
+    assert refused in selected and all(found[n] == ("fresh", "prewarm") for n in stored)
     [(status, result, _, _)] = jobs(url)
     assert status == "succeeded" and result == {"origin": "prewarm", "count": len(stored), "summary_profile": profile}
     assert busy["most"] == 2  # side by side, never more than the slots
     with connect(url) as admin:  # the job once more, the failed node's cool-down over
-        admin.execute(AGAIN, (None, jobs_id(url)))
+        admin.execute(AGAIN, (None, job_id(url)))
     again = always()
-    assert prewarmed(url, again, cooldown=dt.timedelta(0))
-    assert again.bodies == [] and summaries_of(url)[refused][0] == "failed"  # declined once, left to a reader
+    assert prewarmed(url, generator(url, again, cooldown=dt.timedelta(0)))
+    assert again.bodies == [] and summaries_of(url)[refused][0] == "failed"  # declined: left to a reader
+    with connect(url) as admin:  # a failure the gateway called retryable, and the job once more
+        admin.execute(
+            "UPDATE description.summaries SET error = error || '{\"retryable\": true}' WHERE node_ref = %s", (refused,)
+        )
+        admin.execute(AGAIN, (None, job_id(url)))
+    assert prewarmed(url, generator(url, again, cooldown=dt.timedelta(0)))
+    assert len(again.bodies) == 1 and summaries_of(url)[refused] == ("fresh", "prewarm")
 
 
-def test_a_job_whose_run_is_no_longer_current_claims_nothing_more(url: str, growth: str) -> None:
+def test_a_node_is_claimed_only_once_a_generation_slot_shared_with_readers_is_free(url: str, growth: str) -> None:
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM)
+    run_id = passported(url)
+    chat = always()
+    made = generator(url, chat, concurrency=1)
+    assert made.slots.acquire(timeout=0)  # a reader's generation holds the one slot
+    done: list[bool] = []
+    job = threading.Thread(target=lambda: done.append(prewarmed(url, made)))
+    job.start()
+    time.sleep(0.5)
+    assert summaries_of(url) == {} and chat.bodies == []  # nothing claimed while it waits
+    made.slots.release()
+    job.join(timeout=60)
+    assert done == [True] and summaries_of(url) == {n: ("fresh", "prewarm") for n in warm(url, run_id)}
+    assert made.slots.acquire(timeout=0)  # the slot is free again
+
+
+@pytest.mark.parametrize("ending", ["run", "rebind"])
+def test_a_job_whose_run_is_no_longer_current_or_whose_profile_is_no_longer_bound_claims_nothing_more(
+    url: str, growth: str, ending: str
+) -> None:
     grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM)
     passported(url)
     ok = always()
     moved = (passport.sketch(range(10**6, 10**6 + 50), SIZE), Jsonb({"moved": True}))
+    end = ("DELETE FROM analytics.current_run", ()) if ending == "run" else (REBIND, (rebound(url),))
 
-    def ending(request: httpx.Request) -> httpx.Response:  # while its first node is written, the run stops being
-        with connect(url) as admin:  # current and the communities' passports move on (06 §7.5)
-            admin.execute("DELETE FROM analytics.current_run")
+    def meanwhile(request: httpx.Request) -> httpx.Response:  # while its first node is written, the run stops being
+        with connect(url) as admin:  # current or another profile is bound, and the communities' passports move on
+            admin.execute(*end)
             sql = "UPDATE description.passports SET members_sketch = %s, basis = basis || %s WHERE node_ref ~ '^comm'"
             admin.execute(sql, moved)
         return ok(request)
 
-    assert prewarmed(url, ending, concurrency=1)
+    assert prewarmed(url, generator(url, meanwhile, concurrency=1))
     assert len(ok.bodies) == 1 and list(summaries_of(url).values()) == [("stale", "prewarm")]
     assert jobs(url)[0][1]["count"] == 1  # a summary stored stale is stored
     planted(url, {})
@@ -226,11 +277,23 @@ def test_a_job_whose_run_is_no_longer_current_claims_nothing_more(url: str, grow
     with connect(url) as admin:
         admin.execute(AGAIN, (None, *first))
         admin.execute("UPDATE pipeline.jobs SET available_at = now() + interval '1 hour' WHERE job_id <> %s", first)
-    assert prewarmed(url, ok)  # the first run is no longer current at the start: nothing
+    assert prewarmed(url, generator(url, ok))  # the first run is no longer current: nothing
     assert len(ok.bodies) == 1
 
 
-def test_a_corpus_without_a_summary_profile_gets_no_prewarm_job(url: str, growth: str) -> None:
-    grown(url, 4, analytics=dict(DEMO["config"]))
+@pytest.mark.parametrize("given", [None, {"levels": [], "top_n": 0}])
+def test_a_corpus_without_a_summary_profile_gets_no_job_and_a_profile_without_levels_prewarms_nothing(
+    url: str, growth: str, given: dict[str, Any] | None
+) -> None:
+    grown(
+        url, 4, analytics=dict(DEMO["config"]), **({} if given is None else {"summary": SUMMARY | {"prewarm": given}})
+    )
     passported(url)
-    assert jobs(url) == []
+    if given is None:
+        assert jobs(url) == []
+    else:
+        chat = always()
+        assert prewarmed(url, generator(url, chat))
+        assert (
+            chat.bodies == [] and generated(url) == [] and [(s, r) for s, r, *_ in jobs(url)] == [("succeeded", None)]
+        )
