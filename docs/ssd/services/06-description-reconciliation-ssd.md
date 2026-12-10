@@ -613,7 +613,8 @@ node so that this can be added without a new data flow; it is not used in the fi
    and `Links:` lines are held back line by line, so neither reaches a `delta`, however the gateway cuts its chunks.
 4. Validate the output shape. On failure, one repair attempt with the validation error in the prompt; then `failed`.
    [Proposed, PL-63] The answer is parsed at its end and is valid when it has a title, a body within
-   `output.body_chars`, and only link numbers from the list. An empty `Links:` line is valid: a node without
+   `output.body_chars`, and only link numbers from the list ([Proposed, PL-102] under version 2, the one numbering of
+   the parts and then the neighbours, section 7.5). An empty `Links:` line is valid: a node without
    neighbours can give none. Sentences are not counted, since an abbreviation's full stop would fail a good answer. A
    `length` finish is invalid like any other. The repair request states what failed and is not streamed. A refusal
    (`content_rejected` from the gateway) is `failed` without a repair.
@@ -672,7 +673,8 @@ request's tokens.
 `context.children` largest children, of the run its passport is based on, ordered as above (a level-1 community by
 its `size`, a concept by its member count), are listed as its parts with their three top terms, under a heading of
 their own and no longer among the neighbours; the neighbours keep the communities joined by the heaviest edges. The
-parts and the neighbours share one numbering, so `Links:` may still name a part. Second, its passages are drawn from the parts'
+parts come first and the neighbours after them in one numbering, which the validation counts and the store resolves
+to the node a number stands for (steps 4 and 5), so `Links:` may still name a part. Second, its passages are drawn from the parts'
 representative chunks in turn, the first of each part, then the second of each, up to `context.chunks`, each chunk
 once (a chunk can represent more than one node), and topped up from the community's own when the parts give fewer, so
 a community of one or two parts still gets its full number. Third, for every node, a representative chunk of fewer

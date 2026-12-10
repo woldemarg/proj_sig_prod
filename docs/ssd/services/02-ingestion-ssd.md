@@ -282,7 +282,7 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 
 | API | Use | Failure handling |
 |---|---|---|
-| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches of at most `IG_INGESTION_EMBED_REQUEST_TEXTS` texts and the route's `max_batch` | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; any other error, and vectors of another dimension (`profile_mismatch`): fail without retry |
+| `llm-gateway` `POST /v1/embeddings` with `input_type = passage` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)) | embed chunk texts in request batches of at most `IG_INGESTION_EMBED_REQUEST_TEXTS` texts and the route's `max_batch` | `retryable` errors: retry inside the job within its deadline, then fail the job for a queue retry; any other error, and vectors of another dimension (`profile_mismatch`): fail without retry. [Proposed, PL-96] After the deadline, `dependency_unavailable` (the gateway or the route's backend cannot be reached) is no queue retry: the job is released with its attempt unspent (`release_job`; section 7.2); only a time-out, a failure the backend answers or an answer of another shape fails it for a queue retry |
 | `llm-gateway` `GET /v1/routes` | start-up and per-job check of the route against the profile: model label, dimension, normalisation, prefixes. [Proposed] The route's `model` is compared, not an embeddings response's, which names the provider's model and may be more precise | not ready until it succeeds; a job whose route differs fails at `embed` with `profile_mismatch`, not retryable |
 | blob store | read source files; write uploads | retryable; a source missing from it is `not_found`, not retryable |
 
@@ -526,8 +526,10 @@ itself, so that a page can start one and a restart neither loses nor repeats it.
    with the identity headers of an operator, which the proxy would otherwise set: fetch each of the submission's
    titles that has no document, register it under the submission and record the document on the title's row (the
    source may return the article under another title, after a redirect or a normalisation), or record why it was
-   skipped; then wait until none of the submission's documents is `registered` or `processing`, and seal until
-   nothing is pending. Every wait, a `429`'s included, is slept in short slices that check the lease, so a job that
+   skipped; then wait until no document job of the submission is `queued` or `running`, and seal until nothing is
+   pending. The wait reads the jobs, not the versions: a document whose job an operator cancelled stays `registered`
+   and would hold the load for ever, while a cancelled or dead job is finished for the load, and its retry is an
+   operator's own action. Every wait, a `429`'s included, is slept in short slices that check the lease, so a job that
    lost its lease stops within one slice.
 3. **Again after a failure or a restart.** The job fetches only the titles whose row has no document: nothing is
    registered twice (ING-1), the source is not asked again for what is stored, and an article edited meanwhile does
