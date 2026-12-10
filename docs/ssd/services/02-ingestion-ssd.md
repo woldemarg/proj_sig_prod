@@ -405,7 +405,9 @@ gives the job back to the queue with its attempt unspent, as a job released at s
 readiness (section 9): no worker claims again until the gateway serves the route. Only such an absence is treated so.
 A time-out, a failure the backend answers and an answer of another shape may come from the input itself and spend an
 attempt as before, so one document cannot hold the worker in a loop. A restart of the embeddings server in the middle
-of a load therefore loses no document.
+of a load therefore loses no document. Not bounded yet: a document whose own request brings the embeddings server
+down is given back each time the server's restart outlasts the step's deadline; a cap on a job's releases comes
+once that is seen.
 
 **Earlier content again.** Content equal to the current version is a no-op (`200`). Content equal to an older,
 superseded version gets a new version number; chunk texts and mentions are reused by `text_hash`.

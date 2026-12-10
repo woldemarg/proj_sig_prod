@@ -142,8 +142,7 @@ Docker Desktop forwards the name to the host's loopback). The base file is uncha
 [Proposed, PL-64] **The live runs of M-demo.** A corpus uploaded through the edge and processed by real models (the
 live corpus) runs in a Compose project of its own, with its own volumes, so no recorded mention answers for a text
 the host did not extract. Embedding is live: the ingestion worker embeds through the gateway's route to the host's
-Qwen3 embeddings server ([02 §3.2](../services/02-ingestion-ssd.md#32-embedding-profile)). The gateway probes an
-embedding route once, at its start, so it is started only while that server is up. Extraction is a host run
+Qwen3 embeddings server ([02 §3.2](../services/02-ingestion-ssd.md#32-embedding-profile)). Extraction is a host run
 ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)): the stack's entity process is stopped while a
 part of the upload is uploaded and sealed, so the extraction jobs wait; a host tool extracts the sealed texts with the
 service's own code and imports the rows by text hash; then the entity process is started again and completes every

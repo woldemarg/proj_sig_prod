@@ -137,6 +137,8 @@ def handler(
                 if failure.code != "dependency_unavailable":  # a time-out or a backend's failure may be the input's
                     raise
                 routes.passed = False  # no worker claims until the gateway serves the route again (02 §9)
+                # ponytail: a document whose own request brings the embeddings server down is released, unspent, each
+                # time the server's restart outlasts the step's deadline; a cap on a job's releases once that is seen
                 raise Released(str(failure)) from failure
             fields = ("document_id", "document_version", "chunking_profile", "embedding_profile")
             payload = {name: given[name] for name in fields} | {"chunk_count": chunks}
@@ -300,6 +302,8 @@ class RoutesReady:
         if self.passed:
             return True
         call = functools.partial(gateway.request, self.client)  # one request each
+        # ponytail: while no embeddable profile is bound, each poll opens a connection and asks the gateway; the
+        # worker's own connection if that cost shows
         with psycopg.connect(self.url) as conn:
             configs = [config for (config,) in conn.execute(BOUND)]
         try:
