@@ -337,8 +337,11 @@ block of environment variables, `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` and
 routes file names as `${NAME}` (section 3.1). A committed `env.sample` documents every variable the deployment reads;
 the real values live in an environment file that is never committed. The route starts at effort `low` with thinking
 `disabled`: the output is a title and a few sentences, and the proposal's target is a first token within half a
-second. Stage 8 measures both settings of `thinking`, the adaptive one under a larger cap, and keeps the one the
-numbers and the owner's sample support. In the Compose project's base file the `summary` route names the stub,
+second. Stage 8 measured both settings of `thinking` on the reference corpus, the adaptive one under a larger cap, as
+two routes of the live runs' routes file, `summary` and `summary_adaptive` (PL-93,
+[report](../../reports/stage8-summaries.md)). Adaptive thinking thought on six of ten requests, and then wrote 1.5 to
+2.4 times the output tokens, and its first text came up to 2.3 times later, for summaries of the same shape. So the
+route keeps `disabled` unless the owner's reading of the sample asks otherwise. In the Compose project's base file the `summary` route names the stub,
 which answers the Messages shape, so tests call no model.
 
 ---

@@ -5,7 +5,8 @@ of the two passport jobs, `description.refresh_concepts` and `description.refres
 `IG_DATABASE_URL` connects as role `description`. `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as
 caller `description`; `IG_DESCRIPTION_NAVIGATION_TOKEN` is the service token navigation presents. A database out of
 reach at the start ends the process, so that it is restarted. When the server stops, the job being run goes back to the
-queue (11 §9). ponytail: no metrics yet; the passports and summaries by state arrive with WP8.8's measurements.
+queue (11 §9). ponytail: no metrics yet; WP8.8 measured the summaries from their rows
+(docs/reports/stage8-summaries.md), and the passports and summaries by state arrive with Stage 10's observability.
 """
 
 import datetime as dt

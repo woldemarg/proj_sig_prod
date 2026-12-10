@@ -1,0 +1,48 @@
+{
+  "backends": {
+    "stub": {"type": "openai", "base_url": "http://embedding-stub:8000/v1", "key_variable": "IG_EMBEDDING_STUB_KEY"},
+    "anthropic": {"type": "anthropic", "base_url": "${IG_ANTHROPIC_BASE_URL}", "key_variable": "IG_ANTHROPIC_API_KEY"}
+  },
+  "callers": {
+    "ingestion": "IG_GATEWAY_TOKEN_INGESTION",
+    "navigation": "IG_GATEWAY_TOKEN_NAVIGATION",
+    "description": "IG_GATEWAY_TOKEN_DESCRIPTION"
+  },
+  "routes": {
+    "embedding_parity": {
+      "capability": "embeddings",
+      "backend": "stub",
+      "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "timeouts": {"connect": 2, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 8,
+      "dimensions": 384,
+      "normalize": true,
+      "query_prefix": "",
+      "passage_prefix": "",
+      "max_batch": 64,
+      "callers": ["ingestion", "navigation"]
+    },
+    "summary": {
+      "capability": "chat",
+      "backend": "anthropic",
+      "model": "${IG_ANTHROPIC_MODEL}",
+      "timeouts": {"connect": 5, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 4,
+      "max_tokens": 4096,
+      "effort": "low",
+      "thinking": "disabled",
+      "callers": ["description"]
+    },
+    "summary_adaptive": {
+      "capability": "chat",
+      "backend": "anthropic",
+      "model": "${IG_ANTHROPIC_MODEL}",
+      "timeouts": {"connect": 5, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 4,
+      "max_tokens": 4096,
+      "effort": "low",
+      "thinking": "adaptive",
+      "callers": ["description"]
+    }
+  }
+}

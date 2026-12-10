@@ -6,10 +6,18 @@
 # route a Qwen3 server on the host answers (`tools/retrieval/embedder.py`, on port 8090). The gateway probes its
 # embedding routes once, at its start, so that server is started first. The base file's stub still answers the parity
 # route. `tools/compose/demo.py --live` runs the whole sequence.
+#
+# `gateway.chat.json` keeps the stub's embeddings and writes summaries with the chat provider (plan WP8.8, decision
+# 27): its block of variables reaches the gateway from the file `--env-file` names (`env.sample` lists them), and the
+# gateway refuses to start on that routes file without the key. `tools/compose/demo.py --model` runs the summaries.
+# `gateway.live-chat.json` has both: the host's embeddings and the provider's `summary` route, for the live corpus.
 services:
   llm-gateway:
     environment:
       IG_EMBEDDING_HOST_KEY: host
+      IG_ANTHROPIC_API_KEY: ${IG_ANTHROPIC_API_KEY:-}
+      IG_ANTHROPIC_MODEL: ${IG_ANTHROPIC_MODEL:-claude-haiku-5-5}
+      IG_ANTHROPIC_BASE_URL: ${IG_ANTHROPIC_BASE_URL:-https://api.anthropic.com}
     extra_hosts: ["host.docker.internal:host-gateway"]  # the host's server; Docker Desktop names it without the entry
     volumes:
       - ./${IG_DEMO_ROUTES:-gateway.live.json}:/config/gateway.json:ro

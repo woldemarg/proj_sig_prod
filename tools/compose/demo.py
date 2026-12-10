@@ -55,10 +55,41 @@ resolves each community the second run merged or split to its successors (criter
 above; exit 1 if any of it fails. The Qwen3 server keeps running for search's questions. If it stops on the way, it
 stops the Qwen3 server too, and the project is removed (`down -v`) before another run. The server listens on the
 host's loopback, which Docker Desktop's `host.docker.internal` reaches and a Linux engine's bridge address does not.
+
+With `--model` it writes the reference corpus's summaries with the chat provider (plan WP8.8, decisions 23 and 26), in
+a Compose project of its own that is started with `demo.yaml` over the base file, the routes file `gateway.chat.json`
+and the provider's variables (`env.sample`) in a file `--env-file` names:
+
+    COMPOSE_PROJECT_NAME=<project> IG_PROXY_PORT=18080 IG_POSTGRES_PORT=15432 IG_DEMO_ROUTES=gateway.chat.json \
+        docker compose --env-file <file> -f deploy/compose/compose.yaml -f deploy/compose/demo.yaml up --wait --build
+    COMPOSE_PROJECT_NAME=<project> IG_PROXY_PORT=18080 IG_API_URL=http://127.0.0.1:18080 \
+        IG_REFERENCE_JOURNAL=<journal> IG_REQUEST_LEDGER=<file> \
+        uv run --no-project --with httpx python tools/compose/demo.py --model
+
+It binds corpus `demo` as above and to the default `summary` profile, holds the analytics process while it imports the
+recorded mentions and the reference corpus with its texts, and starts it once the newest epoch reaches the last batch,
+so that the load is one run and one pre-warm. It prints the pre-warm's time, the summaries it stored and the provider's
+tokens per summary. It then streams through the proxy as a reader the summaries of the 13 largest concepts without one,
+five one at a time and eight at once, and those of five pre-warmed nodes under an adaptive-thinking profile (route
+`summary_adaptive`, a larger output cap) and again under the default one. It prints the seconds to each stream's first
+text and to its end, beside the gateway's own seconds to the provider's first text for the same requests, the tokens,
+lengths and links per summary, and the gateway's counters by chat route. Where `IG_SUMMARY_SAMPLE` names a file, it
+writes there every summary and the five nodes' summaries under both settings, for the owner's reading: they hold the
+corpus's text. `IG_REQUEST_LEDGER` names the milestone's request ledger, a tab-separated file outside the repository
+with the header `date phase requests note`, which the tool writes into an empty ledger; it ends the run before any
+request if the first line is another. Before each request a phase makes, before the eight it asks at once, and while the
+pre-warm runs, the tool ends the run if the ledger's total, the requests the gateway took in the phase and those it is
+about to make would pass the milestone's budget of 4,000 (PL-93): the request that reaches it is made, the next is not.
+Each phase adds those requests to the ledger, also when it fails, after stopping the description process so that no
+generation starts after the count. The gateway is stopped at the end, so that no model answers behind the map; exit 1 if
+a stream did not end with `done`.
 """
 
+import contextlib
+import csv
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -66,12 +97,14 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
-from m2 import API, COMPOSE, FIXTURE, HEADERS, PROFILES, ROOT, bind, call, epochs, loaded
+from m2 import API, COMPOSE, FIXTURE, HEADERS, JOURNAL, PROFILES, ROOT, bind, call, epochs, loaded
 
 sys.path.insert(0, str(ROOT / "tools" / "live"))
 from live import profile  # noqa: E402 - the live tools' folder is not this one
@@ -85,6 +118,29 @@ SERVERS: list[subprocess.Popen[bytes]] = []  # the Qwen3 servers started, the ne
 READER = {"Authorization": f"Bearer {os.environ.get('IG_PROXY_TOKEN_READER', 'dev-reader')}"}
 NODES, EDGES = 200, 1000  # the navigation API's bounds of an answer (07 §9, §10 criterion 3)
 WITHIN: list[bool] = []  # whether each answer `read` got was within them
+PREWARM, GENERATED = "description.prewarm", "description.summaries.generated.v1"
+LEDGER, BUDGET = os.environ.get("IG_REQUEST_LEDGER", ""), 4000  # the milestone's model requests (PL-93)
+HEADER = ("date", "phase", "requests", "note")  # the ledger's first line, tab-separated
+CHAT, SUMMARIES = ("summary", "summary_adaptive"), os.environ.get("IG_SUMMARY_SAMPLE", "")
+METRICS = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/metrics').read().decode())"
+WRITTEN = """
+import json, os, sys
+import psycopg
+
+FIELDS = ("node", "level", "size", "state", "origin", "title", "text", "links", "usage", "error", "profile")
+with psycopg.connect(os.environ["IG_DATABASE_URL"]) as conn:
+    rows = conn.execute(
+        "SELECT p.node_ref, coalesce(c.level, 0), coalesce(c.memberships, k.member_count), s.state, s.origin, s.title,"
+        " s.text, s.links, s.usage, s.error, s.summary_profile FROM description_api.passports_v1 p"
+        " LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref)"
+        " LEFT JOIN graph_api.concepts_v1 k ON 'concept:' || k.concept_id = p.node_ref"
+        " LEFT JOIN (analytics_api.communities_v1 c JOIN analytics_api.runs_v1 r ON r.run_id = c.run_id AND r.current)"
+        "  ON (r.corpus_id, 'community:' || c.community_id) = (p.corpus_id, p.node_ref)"
+        " WHERE p.corpus_id = %s ORDER BY 2 DESC, 3 DESC, 1",
+        (sys.argv[1],),
+    ).fetchall()
+print(json.dumps([dict(zip(FIELDS, row)) for row in rows], default=str))
+"""
 EXPANSION = """
 import json, os, random, sys, time
 import psycopg
@@ -209,10 +265,12 @@ def per_node(job_type: str) -> str:
     return f"{job_type}: {len(jobs)} jobs, {nodes} nodes, {1000 * seconds / max(nodes, 1):.1f} ms per node"
 
 
-def inside(script: str, *args: str) -> Any:
-    """`script` run by navigation's interpreter, as the API's role, `navigation_reader`; its JSON line."""
-    command = [*COMPOSE, "exec", "-T", "navigation", "python", "-", *args]
-    return json.loads(subprocess.run(command, input=script, capture_output=True, text=True, check=True).stdout)
+def inside(script: str, *args: str, service: str = "navigation") -> Any:
+    """`script` run by a service's interpreter as its role, navigation's being the API's, `navigation_reader`; its
+    JSON line."""
+    command = [*COMPOSE, "exec", "-T", service, "python", "-", *args]
+    done = subprocess.run(command, input=script, capture_output=True, text=True, check=True, timeout=300)
+    return json.loads(done.stdout)
 
 
 def waited(found: Any, *args: Any) -> Any:
@@ -342,9 +400,9 @@ def upload(work: Path, part: str, titles: list[str]) -> None:
     )
 
 
-def reached(seq: int) -> dict[str, Any] | None:
-    """The live corpus's newest epoch, once it reaches batch `seq`."""
-    published = epochs(LIVE_CORPUS)
+def reached(seq: int, corpus: str = LIVE_CORPUS) -> dict[str, Any] | None:
+    """The corpus's newest epoch, once it reaches batch `seq`."""
+    published = epochs(corpus)
     return published[-1] if published and published[-1]["through_batch_seq"] >= seq else None
 
 
@@ -469,12 +527,18 @@ def part(work: Path, number: int, titles: list[str]) -> dict[str, Any] | None:
     return run
 
 
+def own(mode: str) -> str:
+    """The Compose project's name, which must be another than the working stack's, as must the proxy's port."""
+    project, port = os.environ.get("COMPOSE_PROJECT_NAME", ""), int(os.environ.get("IG_PROXY_PORT", "8080"))
+    if project in ("", "insightgraph") or urllib.parse.urlsplit(API).port != port:
+        sys.exit(f"{mode} runs in a Compose project of its own: set COMPOSE_PROJECT_NAME, its ports and IG_API_URL")
+    return project
+
+
 def live(titles: list[Path]) -> int:
     """The live upload in two parts; exit 1 if a part's run is not served, a community the second run merged or split
     does not resolve to its successors, or the walk fails."""
-    project, port = os.environ.get("COMPOSE_PROJECT_NAME", ""), int(os.environ.get("IG_PROXY_PORT", "8080"))
-    if project in ("", "insightgraph") or urllib.parse.urlsplit(API).port != port:
-        sys.exit("--live runs in a Compose project of its own: set COMPOSE_PROJECT_NAME, its ports and IG_API_URL")
+    project = own("--live")
     if healthy():
         sys.exit("a server already answers on the Qwen3 server's port: stop it first")
     work = Path(os.environ.get("IG_LIVE_WORK") or tempfile.mkdtemp(prefix="ig-live-")).resolve()
@@ -514,9 +578,247 @@ def live(titles: list[Path]) -> int:
     return int(differs)
 
 
+def metrics() -> list[tuple[str, dict[str, str], float]]:
+    """The gateway's counters and gauges, read inside its container: they live in its memory, from its start."""
+    command = [*COMPOSE, "exec", "-T", GATEWAY, "python", "-c", METRICS]
+    lines = subprocess.run(command, capture_output=True, text=True, check=True, timeout=60).stdout.splitlines()
+    found = (re.fullmatch(r"(\w+)\{(.*)\} (\S+)", line) for line in lines)
+    return [(m[1], dict(re.findall(r'(\w+)="([^"]*)"', m[2])), float(m[3])) for m in found if m]
+
+
+def requests() -> int:
+    """The chat requests the gateway took since its start, those in flight included: each a call of the provider, or a
+    refusal of its own."""
+    named = ("ig_gateway_requests_total", "ig_gateway_in_flight")
+    return round(sum(v for name, label, v in metrics() if name in named and label["route"] in CHAT))
+
+
+def ledger(path: str = LEDGER) -> int:
+    """The model requests the ledger at `path` holds, of every run of the milestone. An empty ledger gets its header
+    first; one whose first line is another ends the run, before any request."""
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write("\t".join(HEADER) + "\n")
+    with open(path, encoding="utf-8", newline="") as handle:
+        rows = csv.reader(handle, delimiter="\t")
+        if tuple(next(rows, ())) != HEADER:
+            sys.exit(f"{path}: the ledger's first line is not its header {' '.join(HEADER)}")
+        return sum(int(row[2]) for row in rows)
+
+
+def over(spent: int, coming: int) -> bool:
+    """Whether `coming` more model requests, `spent` made already, pass the budget (PL-93): the request that reaches
+    it is made, the next is not."""
+    return spent + coming > BUDGET
+
+
+@contextlib.contextmanager
+def ledgered(phase: str) -> Iterator[Callable[..., None]]:
+    """A phase of model requests. It yields a check, called before each request the phase makes, with the count of those
+    it is about to make at once, and while the pre-warm runs: it ends the run if the ledger's total, the requests the
+    gateway took since the phase began and those to come would pass the budget. The phase's requests are added to the
+    ledger, also when it fails: then the description process, the chat routes' only caller, is stopped first, so that no
+    generation starts after the count."""
+    spent, before = ledger(), requests()
+
+    def check(coming: int = 1) -> None:
+        if over(spent + requests() - before, coming):
+            sys.exit(f"{phase}: the budget of {BUDGET} model requests is spent")
+
+    check()
+    try:
+        yield check
+    except BaseException:
+        subprocess.run([*COMPOSE, "stop", "description"], check=False)
+        raise
+    finally:
+        try:
+            made = requests() - before
+        except subprocess.SubprocessError:
+            made = -1
+        lost = "" if made >= 0 else ", the gateway's count was lost: correct the row by hand"  # a restart resets it
+        with open(LEDGER, "a", encoding="utf-8", newline="") as handle:
+            handle.write(
+                f"{datetime.now():%Y-%m-%d}\t{phase}\t{max(made, 0)}\t{os.environ['COMPOSE_PROJECT_NAME']}{lost}\n"
+            )
+        print(f"{phase}: {made} model requests{lost}; the ledger holds {ledger()} of {BUDGET}", flush=True)
+
+
+def prewarmed(check: Callable[[], None]) -> list[dict[str, Any]] | None:
+    """The corpus's succeeded pre-warm jobs, once there is one; meanwhile `check` ends the run at the budget."""
+    check()
+    jobs = call("GET", "/jobs", params={"corpus_id": CORPUS, "job_type": PREWARM, "status": "succeeded"})["items"]
+    return jobs or None
+
+
+def rebound(summary: dict[str, Any]) -> None:
+    """The corpus bound to the `summary` profile, every other binding kept."""
+    corpus = call("GET", f"/corpora/{CORPUS}")
+    profiles = corpus["profiles"] | {"summary": call("POST", "/profiles", json=summary)["profile_id"]}
+    call("PUT", f"/corpora/{CORPUS}", json={"title": corpus["title"], "profiles": profiles})
+
+
+def streamed(node: str) -> dict[str, Any]:
+    """A node's summary streamed through the proxy as a reader: seconds to its first `delta` and to its end, and the
+    event that ended it."""
+    started, first, end = time.perf_counter(), None, None
+    url, accept = f"{API}/corpora/{CORPUS}/nodes/{node}/summary", READER | {"Accept": "text/event-stream"}
+    with httpx.stream("POST", url, headers=accept, json={}, timeout=300) as answer:
+        for line in answer.iter_lines():
+            if line == "event: delta" and first is None:
+                first = time.perf_counter() - started
+            elif line in ("event: done", "event: error"):
+                end = line.removeprefix("event: ")
+    return {"node": node, "first": first, "whole": time.perf_counter() - started, "end": end or answer.status_code}
+
+
+def one_by_one(nodes: list[str], check: Callable[[], None]) -> list[dict[str, Any]]:
+    """The nodes' summaries streamed one after another, the budget checked before each."""
+    asked = []
+    for node in nodes:
+        check()
+        asked.append(streamed(node))
+    return asked
+
+
+def first_texts() -> tuple[float, float]:
+    """The gateway's seconds from a streamed `summary` request to the provider's first text, summed, and the count of
+    those requests."""
+    counted = {name: v for name, label, v in metrics() if label.get("route") == "summary"}
+    return counted.get("ig_gateway_first_token_seconds_total", 0.0), counted.get("ig_gateway_first_tokens_total", 0.0)
+
+
+def timed(name: str, asked: list[dict[str, Any]]) -> None:
+    firsts = [a["first"] for a in asked if a["first"] is not None]
+    wholes = [a["whole"] for a in asked]
+    ended = ", ".join(f"{end} {sum(a['end'] == end for a in asked)}" for end in sorted({str(a["end"]) for a in asked}))
+    shown = f"{statistics.median(firsts):.2f} | {max(firsts):.2f}" if firsts else "- | -"
+    print(f"| {name} | {len(asked)} | {shown} | {statistics.median(wholes):.2f} | {max(wholes):.2f} | {ended} |")
+
+
+def used(rows: list[dict[str, Any]]) -> str:
+    """The stored summaries' provider token counts, per summary, and their bodies' lengths and links."""
+    usage = [row["usage"] for row in rows if row["usage"]]
+    if not usage:
+        return "no usage"
+    mean = {k: statistics.mean(u[k] for u in usage) for k in ("prompt_tokens", "completion_tokens", "requests")}
+    largest = max((u["prompt_tokens"] for u in usage if u["requests"] == 1), default=0)  # a repair's usage is a sum
+    bodies = [len(row["text"]) for row in rows if row["usage"]]
+    links = [len(row["links"]) for row in rows if row["usage"]]
+    return (
+        f"{len(usage)} summaries, per summary {mean['prompt_tokens']:.0f} input and {mean['completion_tokens']:.0f}"
+        f" output tokens in {mean['requests']:.2f} requests; largest input of a summary made in one request"
+        f" {largest}; bodies {min(bodies)} to {max(bodies)} characters (median {statistics.median(bodies):.0f}),"
+        f" links {min(links)} to {max(links)}"
+    )
+
+
+def written() -> dict[str, dict[str, Any]]:
+    """Every node with a passport and its summary's row, read inside description's container, largest first."""
+    return {row["node"]: row for row in inside(WRITTEN, CORPUS, service="description")}
+
+
+def warmed(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The reference corpus loaded with `summary` bound and the analytics process held until its last epoch, so that
+    the load is one run and one pre-warm (decision 26); the rows the pre-warm stored `fresh`."""
+    services = (*PROFILES, "analytics", "description", "navigation")
+    with ledgered("WP8.8 pre-warm") as check:
+        subprocess.run([*COMPOSE, "stop", "analytics"], check=True)
+        bind(CORPUS, "the reference corpus with summaries", services, {"summary": summary})
+        loaded(CORPUS)
+        sealed = max(event["batch_seq"] for event in epochs(CORPUS, SEALED))
+        if (epoch := waited(reached, sealed, CORPUS)) is None:
+            sys.exit(f"no epoch reached batch {sealed}")
+        subprocess.run([*COMPOSE, "start", "analytics"], check=True)
+        if (run := waited(newest_run, CORPUS, epoch["epoch"])) is None or not waited(passported, run):
+            sys.exit("no run on the last epoch, or no passports of it")
+        [job] = waited(prewarmed, check) or sys.exit("no pre-warm")
+    rows = written()
+    [event] = [payload for payload in epochs(CORPUS, GENERATED) if payload["origin"] == "prewarm"]
+    warm = {node: row for node, row in rows.items() if row["origin"] == "prewarm" and row["state"] == "fresh"}
+    states = [str(row["state"]) for row in rows.values()]
+    print(f"\nrun {run['run_id']} on epoch {run['based_on_epoch']}: communities by level {run['communities_by_level']}")
+    print(f"pre-warm: {took(job):.1f} s, {event['count']} summaries stored; {used(list(warm.values()))}")
+    counts = ", ".join(f"{state} {states.count(state)}" for state in sorted(set(states)))
+    print(f"summary states of the nodes with a passport: {counts}")
+    return warm
+
+
+def routes() -> None:
+    """The gateway's counters by chat route and outcome."""
+    counted = metrics()
+    print("\n| gateway route | outcome | requests | mean s | first text, mean s | tokens |")
+    print("|---|---|---:|---:|---:|---:|")
+    for route in CHAT:
+        mine = {(name, label.get("outcome")): v for name, label, v in counted if label.get("route") == route}
+        first = mine.get(("ig_gateway_first_token_seconds_total", None), 0.0)
+        first /= max(mine.get(("ig_gateway_first_tokens_total", None), 0.0), 1.0)
+        tokens = mine.get(("ig_gateway_tokens_total", None), 0.0)
+        for (name, outcome), count in sorted(mine.items(), key=str):
+            if name == "ig_gateway_requests_total":
+                spent = mine[("ig_gateway_request_seconds_total", outcome)] / count
+                print(f"| {route} | {outcome} | {count:.0f} | {spent:.2f} | {first:.2f} | {tokens:.0f} |")
+
+
+def model() -> int:
+    """The reference corpus's summaries by the chat provider (plan WP8.8, decisions 23 and 26): the pre-warm, summaries
+    on demand one at a time and eight at once, and both `thinking` settings on a sample; exit 1 if a stream did not end
+    with `done`. The gateway is stopped at the end, so that no model answers behind the map."""
+    project = own("--model")
+    if not (JOURNAL and LEDGER):
+        sys.exit("--model needs IG_REFERENCE_JOURNAL, whose texts the summaries read, and IG_REQUEST_LEDGER")
+    if not any(label.get("route") == "summary_adaptive" for _, label, _ in metrics()):
+        sys.exit("--model needs the gateway on the routes file gateway.chat.json (IG_DEMO_ROUTES)")
+    print(f"project {project}: summaries by the chat provider; the ledger holds {ledger()} of {BUDGET}", flush=True)
+    summary = profile(ROOT / "services/description/src/ig_description/profiles.json", "summary", "default")
+    config = summary["config"]  # the adaptive setting under a larger cap, which thinking shares (decision 23)
+    larger = config | {"route": "summary_adaptive", "output": config["output"] | {"max_tokens": 2000}}
+    try:
+        warm = warmed(summary)
+        unasked = [node for node, row in written().items() if row["state"] is None and row["level"] == 0][:13]
+        with ledgered("WP8.8 on demand") as check:
+            opened = first_texts()
+            alone = one_by_one(unasked[:5], check)
+            closed = first_texts()
+            check(len(unasked[5:]))  # the eight start together: counted before they start
+            with ThreadPoolExecutor(8) as pool:
+                together = list(pool.map(streamed, unasked[5:]))
+        sample = sorted(warm)[:5]
+        with ledgered("WP8.8 thinking sample") as check:
+            rebound(summary | {"name": "adaptive", "config": larger})
+            thought = one_by_one(sample, check)
+            between = written()
+            rebound(summary)
+            again = one_by_one(sample, check)
+        after = written()
+        print("\n| streamed through the proxy | count | first text, median s | max | whole, median s | max | ended |")
+        print("|---|---:|---:|---:|---:|---:|---|")
+        timed("on demand, one at a time", alone)
+        timed("on demand, eight at once", together)
+        timed("thinking adaptive, one at a time", thought)
+        timed("thinking disabled again, one at a time", again)
+        gateway = (closed[0] - opened[0]) / max(closed[1] - opened[1], 1.0)
+        reader = statistics.mean(a["first"] for a in alone if a["first"] is not None)
+        print(f"\none at a time, the same requests: the first text after {reader:.2f} s for the reader, on average,")
+        print(f"and after {gateway:.2f} s from the gateway's receipt of the request to the provider's first text")
+        print(f"on demand: {used([after[a['node']] for a in alone + together])}")
+        print(f"thinking adaptive: {used([between[node] for node in sample])}")
+        print(f"thinking disabled again: {used([after[node] for node in sample])}")
+        routes()
+        if SUMMARIES:
+            pairs = {n: {"pre-warmed": warm[n], "adaptive": between[n], "disabled": after[n]} for n in sample}
+            with open(SUMMARIES, "w", encoding="utf-8") as handle:
+                json.dump({"summaries": list(after.values()), "thinking": pairs}, handle, ensure_ascii=False, indent=1)
+        return int(any(asked["end"] != "done" for asked in alone + together + thought + again))
+    finally:
+        subprocess.run([*COMPOSE, "stop", GATEWAY], check=True)
+
+
 def main() -> int:
     if sys.argv[1:2] == ["--live"]:
         return live([Path(name) for name in sys.argv[2:]])
+    if sys.argv[1:2] == ["--model"]:
+        return model()
     services = (*PROFILES, "analytics", "description", "navigation")
     bind(CORPUS, "the reference corpus, both layers, communities and passports", services)
     subprocess.run([*COMPOSE, "stop", GATEWAY], check=True)

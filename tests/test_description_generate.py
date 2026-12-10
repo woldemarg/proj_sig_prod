@@ -233,8 +233,15 @@ def test_an_invalid_or_cut_off_answer_is_repaired_once(
     ],
 )
 def test_two_invalid_answers_or_a_refusal_or_a_failure_are_failed_and_a_refusal_takes_no_repair(
-    url: str, growth: str, answers: tuple[Any, ...], code: str, retryable: bool, requests: int
+    url: str,
+    growth: str,
+    answers: tuple[Any, ...],
+    code: str,
+    retryable: bool,
+    requests: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(gateway, "PAUSE", 120.0)  # a retryable failure's pause ends past the deadline: sent once
     node, profile, token = prepared(url)
     chat = Chat(*answers)
     assert generated(url, node, profile, token, asked(chat)) == "failed"

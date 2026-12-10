@@ -3,6 +3,7 @@ the APIs, it serves the web application's files from a read-only mount (PL-82), 
 its diagnostics (11 §4). tools/compose/edge.py checks the running proxy: tokens, identities, routes, files and
 refusals."""
 
+import re
 from pathlib import Path
 
 import yaml
@@ -19,7 +20,8 @@ from ig_llm_gateway import __main__ as gateway
 from ig_llm_gateway import stub
 from ig_navigation import __main__ as navigation
 
-COMPOSE = Path(__file__).resolve().parents[1] / "deploy" / "compose" / "compose.yaml"
+ROOT = Path(__file__).resolve().parents[1]
+COMPOSE = ROOT / "deploy" / "compose" / "compose.yaml"
 PROCESSES = (
     coordinator,
     entity,
@@ -53,3 +55,11 @@ def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out(
         fields = process.Settings.model_fields
         named = {name for name in fields if any(word in name for word in credentials)}
         assert {name for name in named if not fields[name].exclude} == set(), process.__name__
+
+
+def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:
+    texts = [path.read_text(encoding="utf-8") for path in COMPOSE.parent.glob("*.yaml")]
+    read = {name for text in texts for name in re.findall(r"\$\{(\w+)", text)}
+    lines = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
+    named = [line.split("=", 1)[0] for line in lines if line.strip() and not line.startswith("#")]
+    assert sorted(named) == sorted(read)
