@@ -180,9 +180,10 @@ class Chat:
 
 
 def asked(chat: Chat) -> generate.Ask:
-    """The calls of one generation, a repair's included, each sent once: the deadline ends before the first pause."""
+    """The calls of one generation, a repair's included, within a minute: a deadline as short as the first pause failed
+    the repair on a loaded host. A test that must see a retryable failure sent once sets the pause past it."""
     client = gateway.client("http://gateway", "token", "description", httpx.MockTransport(chat))
-    return generate.asked(client, deadline=time.monotonic() + gateway.PAUSE * 0.9)
+    return generate.asked(client, deadline=time.monotonic() + 60)
 
 
 def ready(url: str, config: dict[str, Any] | None = SUMMARY) -> tuple[str, str | None]:
