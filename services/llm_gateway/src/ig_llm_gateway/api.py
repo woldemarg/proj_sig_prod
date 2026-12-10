@@ -3,9 +3,11 @@ GW-12), chat whole or streamed.
 
 `create(config, environ, max_body_bytes)` builds the app on a `Gateway`, the state that a routes file (08 §3.1) and the
 environment give: the callers' service tokens and the backends' keys, under the variables the file names. At start-up
-every embeddings route is probed once, and `/ready` holds only while every probe returned a vector of its route's
-`dimensions`; a chat route has no probe, so a chat provider never holds ingestion back. A request makes exactly one
-upstream attempt per backend, never retried: an embeddings route has one backend, a chat route its fallback list too.
+every embeddings route is probed, and `/ready` holds only while every route has passed: its probe returned a vector of
+its `dimensions`. A route that failed, or whose backend a request could not reach (`dependency_unavailable`), is
+probed again every `PROBE_SECONDS` until it passes; a route that passed is never probed on a timer (08 §7, rule 1). A
+chat route has no probe, so a chat provider never holds ingestion back. A request makes exactly one upstream attempt
+per backend, never retried: an embeddings route has one backend, a chat route its fallback list too.
 A caller that disconnects cancels the attempt, also inside a stream. No text, vector or credential is logged.
 """
 
@@ -33,7 +35,8 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstrai
 from ig_llm_gateway import chat
 
 log = logging.getLogger("ig_llm_gateway")
-PROBE = "probe"  # the one input of a route's start-up probe
+PROBE = "probe"  # the one input of a route's probe
+PROBE_SECONDS = 5.0  # the pace at which a route that has not passed is probed again (08 §7, rule 1)
 UNKNOWN = "_unknown"  # the route label of a request for no route: never a route key, so a caller adds no label
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # `${NAME}` in a string value of the routes file
 NAMES = {"key_variable", "callers"}  # values that name a variable: never expanded, so a slip cannot print a key
@@ -358,10 +361,12 @@ class Gateway:
                 headers={"Authorization": f"Bearer {self.keys[route.backend]}", **headers},
                 timeout=httpx.Timeout(**route.timeouts.model_dump()),
             )
+        except (httpx.ConnectError, httpx.ConnectTimeout):  # away, not failing: a probe finds it back (08 §6)
+            raise ApiError("dependency_unavailable", f"backend {route.backend} could not be reached") from None
         except httpx.TimeoutException:
             raise ApiError("upstream_timeout", f"backend {route.backend} did not answer in time") from None
         except httpx.RequestError:
-            raise ApiError("upstream_error", f"backend {route.backend} could not be reached") from None
+            raise ApiError("upstream_error", f"backend {route.backend} broke off the request") from None
         if not response.is_success:
             raise _failure(response, route.backend)
         try:  # the provider's model name, which may be more precise than the route's, and its usage
@@ -384,18 +389,40 @@ class Gateway:
 
     @contextlib.asynccontextmanager
     async def lifespan(self, app: FastAPI) -> AsyncIterator[None]:
-        for key in self.probed:  # rule 1 of 08 §7: a failed probe keeps /ready false
+        await self.probe(start=True)
+        probing = asyncio.create_task(self.reprobe())
+        yield
+        probing.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await probing
+        await self.client.aclose()
+        for client in self.chats.values():
+            await client.close()
+
+    async def probe(self, start: bool = False) -> None:
+        """Every embeddings route that has not passed, probed once: a vector of its `dimensions` passes it (08 §7,
+        rule 1). A failure is told at the start, a pass after it; the probes between are quiet."""
+        for key in [key for key, passed in self.probed.items() if not passed]:
             route = self.config.routes[key]
             assert isinstance(route, EmbeddingsRoute)
             try:
                 await self.upstream(route, [PROBE], {})
-                self.probed[key] = True
             except ApiError as error:
-                log.error("route %s failed its start-up probe: %s", key, error.message)
-        yield
-        await self.client.aclose()
-        for client in self.chats.values():
-            await client.close()
+                if start:
+                    log.error("route %s failed its start-up probe: %s", key, error.message)
+                continue
+            self.probed[key] = True
+            if not start:
+                log.info("route %s passed its probe", key)
+
+    async def reprobe(self) -> None:
+        """`probe`, every `PROBE_SECONDS` for as long as the process serves."""
+        while True:
+            await asyncio.sleep(PROBE_SECONDS)
+            try:
+                await self.probe()
+            except Exception:  # told, not fatal: a task that died would keep its routes unready for good
+                log.exception("the probe of the embeddings routes failed")
 
     def ready(self) -> bool:
         return all(self.probed.values())
@@ -463,6 +490,9 @@ class Gateway:
                 vectors, model, used = await self.upstream(route, [prefix + text for text in texts], headers)
             except ApiError as error:
                 self.failed(route.backend, error)
+                if error.code == "dependency_unavailable" and self.probed[body.model]:  # 08 §7, rule 1
+                    self.probed[body.model] = False
+                    log.warning("route %s cannot reach its backend; it is probed until it answers", body.model)
                 raise
         return EmbeddingsResponse(
             object="list",
@@ -704,7 +734,7 @@ def create(
         "/v1/embeddings",
         tags=["inference"],
         response_model=EmbeddingsResponse,
-        responses=http.errors(400, 401, 403, 404, 413, 429, 502, 504),
+        responses=http.errors(400, 401, 403, 404, 413, 429, 502, 503, 504),
     )
     async def embeddings(
         request: Request, body: EmbeddingsRequest, caller: Authenticated, traceparent: Traceparent = None

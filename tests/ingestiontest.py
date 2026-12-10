@@ -180,6 +180,7 @@ class Gateway:
         self.requests: list[list[str]] = []
         self.during: Callable[[], None] | None = None  # called once, inside the first embeddings request
         self.down = 0  # requests of any kind refused first, as by a gateway that is not up
+        self.ready = True  # the gateway's own `/ready`: every route it probes has passed (08 §7, rule 1)
         self.heard: list[tuple[str | None, str | None]] = []  # each request's correlation id and traceparent
         self.caller, self.input_type = "ingestion", "passage"  # whose requests, and for what
 
@@ -189,6 +190,11 @@ class Gateway:
         if self.down:
             self.down -= 1
             raise httpx.ConnectError("refused")
+        if request.url.path == "/ready":
+            if self.ready:
+                return httpx.Response(200, json={"status": "ready"})
+            refusal = {"code": "dependency_unavailable", "message": "not ready", "retryable": True}
+            return httpx.Response(503, json={"error": refusal})
         if request.url.path == "/v1/routes":
             return httpx.Response(200, json={"routes": [self.route]})
         assert request.url.path == "/v1/embeddings"
@@ -215,9 +221,14 @@ def client_of(fake: Gateway) -> httpx.Client:
     return gateway.client("http://gateway", "token", "ingestion", httpx.MockTransport(fake))
 
 
-def run(url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0) -> bool:
-    """One job, if one is claimable, by a worker that validates its jobs and events."""
-    process = worker.handler(blobs, client_of(gateway), PER_REQUEST, deadline)
+def run(
+    url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0, routes: worker.RoutesReady | None = None
+) -> bool:
+    """One job, if one is claimable, by a worker that validates its jobs and events; `routes` is the readiness a job
+    that finds the route away clears."""
+    client = client_of(gateway)
+    routes = routes or worker.RoutesReady(role_url(url, "ingestion"), client)
+    process = worker.handler(blobs, client, PER_REQUEST, deadline, routes)
     with Worker(role_url(url, "ingestion"), "ingestion", {worker.JOB: process}, validate=validate) as one:
         return one.run_once()
 

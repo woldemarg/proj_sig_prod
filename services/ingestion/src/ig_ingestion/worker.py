@@ -9,6 +9,10 @@ The handler never sets a version `failed`: it raises, and the queue retries the 
 every version whose job is dead, with `ingestion.document.failed.v1` in the same transaction (IM-28), so an attempt an
 operator cancelled cannot fail a version that a retry has queued again. A transaction that writes a document or a
 version locks the document's row first, as the API's retry does.
+
+A job whose embed step finds the gateway or the route's backend away (`dependency_unavailable`) once its deadline has
+passed goes back to the queue with its attempt unspent and clears the worker's readiness (`RoutesReady`), so no job is
+claimed until the gateway serves the route again (02 §7.2, §9).
 """
 
 import functools
@@ -20,7 +24,7 @@ from typing import Any, Literal
 import httpx
 import psycopg
 from ig_common import gateway
-from ig_common.worker import JobFailed, Task, envelope
+from ig_common.worker import JobFailed, Released, Task, envelope
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
@@ -104,10 +108,11 @@ class _Unprocessed(Exception):
 
 
 def handler(
-    blobs: Path, client: httpx.Client, texts_per_request: int, deadline_seconds: float
+    blobs: Path, client: httpx.Client, texts_per_request: int, deadline_seconds: float, routes: "RoutesReady"
 ) -> Callable[[Task], None]:
     """`ingestion.process_document` with sources in `blobs` and the gateway behind `client`: at most
-    `texts_per_request` texts an embeddings request, a failed request sent again while `deadline_seconds` last."""
+    `texts_per_request` texts an embeddings request, a failed request sent again while `deadline_seconds` last. A job
+    that then finds the route away goes back unspent and clears `routes`."""
 
     def process(task: Task) -> None:
         cur = task.conn.cursor(row_factory=dict_row)
@@ -124,7 +129,15 @@ def handler(
             chunks = _chunk(task, cur, scope, _profile(cur, given["chunking_profile"], Chunking), text)
             _stage(task, cur, key, "embed")
             embedding = _profile(cur, given["embedding_profile"], gateway.Embedding)
-            _embed(task, cur, scope, embedding, given["embedding_profile"], client, texts_per_request, deadline_seconds)
+            try:
+                _embed(
+                    task, cur, scope, embedding, given["embedding_profile"], client, texts_per_request, deadline_seconds
+                )
+            except JobFailed as failure:
+                if failure.code != "dependency_unavailable":  # a time-out or a backend's failure may be the input's
+                    raise
+                routes.passed = False  # no worker claims until the gateway serves the route again (02 §9)
+                raise Released(str(failure)) from failure
             fields = ("document_id", "document_version", "chunking_profile", "embedding_profile")
             payload = {name: given[name] for name in fields} | {"chunk_count": chunks}
             with task.finish([(READY, f"document:{key[0]}", payload)]):
@@ -274,29 +287,27 @@ WHERE b.kind = 'embedding'
 """
 
 
-def routes_ready(url: str, client: httpx.Client) -> Callable[[], bool]:
-    """The worker's `/ready` (02 §9; criterion 6 of 02 §10): true once the gateway's routes report every embedding
-    profile bound to a corpus that this worker embeds under, and from then on. While none is bound, true whenever the
-    gateway answers. Each job checks its own profile again."""
-    passed = False
+class RoutesReady:
+    """The worker's readiness and its `/ready` (02 §9; criterion 6 of 02 §10): the gateway is ready (08 §7, rule 1)
+    and its routes report every embedding profile bound to a corpus that this worker embeds under. Once that holds it
+    is not asked again until a job finds the route away and clears `passed`; while none is bound it is asked each time.
+    Each job checks its own profile again."""
 
-    def ready() -> bool:
-        nonlocal passed
-        if passed:
+    def __init__(self, url: str, client: httpx.Client) -> None:
+        self.url, self.client, self.passed = url, client, False
+
+    def __call__(self) -> bool:
+        if self.passed:
             return True
-        call = functools.partial(gateway.request, client)  # one request each
-        with psycopg.connect(url) as conn:
+        call = functools.partial(gateway.request, self.client)  # one request each
+        with psycopg.connect(self.url) as conn:
             configs = [config for (config,) in conn.execute(BOUND)]
         try:
             profiles = [profile for profile in map(gateway.Embedding.model_validate, configs) if profile.embeddable]
-            if not profiles:
-                call("GET", "/v1/routes")
-                return True
+            call("GET", "/ready")
             for profile in profiles:
                 gateway.check_route(call, profile)
         except (JobFailed, ValidationError):
             return False
-        passed = True
+        self.passed = bool(profiles)
         return True
-
-    return ready

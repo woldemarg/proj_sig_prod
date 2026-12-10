@@ -88,6 +88,7 @@ paths:
         '413': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
         '504': { $ref: '#/components/responses/Error' }
   /v1/routes:
     get:
@@ -130,7 +131,9 @@ paths:
       security: []
       responses:
         '200':
-          description: Configuration is valid and every embeddings route passed its start-up probe; a chat route has none.
+          description: >
+            Configuration is valid and every embeddings route passes its probe; a route that failed it, or whose
+            backend a request could not reach, is probed again until it passes. A chat route has none.
           content:
             application/json:
               schema:
@@ -416,7 +419,8 @@ components:
               description: >
                 A code of the common error model (10 §7). This API answers with invalid_request,
                 unauthenticated, forbidden, not_found, payload_too_large, content_rejected (chat), rate_limited,
-                upstream_error, upstream_timeout, internal_error and, from /ready, dependency_unavailable.
+                upstream_error, upstream_timeout, internal_error and dependency_unavailable: from /ready, and from
+                an embeddings route whose backend cannot be reached.
             message: { type: string }
             retryable: { type: boolean }
             details: { type: object }
