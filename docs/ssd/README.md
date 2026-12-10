@@ -141,7 +141,9 @@ reopened.
 ## Specifications and the roadmap
 
 The specifications describe the complete target. The roadmap delivers it in eleven stages grouped into six
-milestones, and each stage names the sections it implements and the acceptance criteria it must pass.
+milestones, and two intermediate milestones the owner added (M-demo and M-run;
+[12 §2](12-implementation-roadmap.md#2-stages-at-a-glance)); each stage names the sections it implements and the
+acceptance criteria it must pass.
 
 - Stages 0 to 4 rebuild the prototype's behaviour on the production core and are validated against the prototype's
   own numbers. Sections tagged for the parity profiles (`exact`, `absolute`, the parity chunker) are what these stages
@@ -152,8 +154,8 @@ milestones, and each stage names the sections it implements and the acceptance c
 
 Three milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4) and **M-demo,
 upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
-gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). The next, **M-run, clone to map**, adds no
-stage: it makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95):
+gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). The fourth, **M-run, clone to map**, is under
+way and adds no stage: it makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95):
 [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
 [12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 
