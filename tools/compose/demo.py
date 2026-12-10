@@ -76,11 +76,13 @@ text and to its end, beside the gateway's own seconds to the provider's first te
 lengths and links per summary, and the gateway's counters by chat route. Where `IG_SUMMARY_SAMPLE` names a file, it
 writes there every summary and the five nodes' summaries under both settings, for the owner's reading: they hold the
 corpus's text. `IG_REQUEST_LEDGER` names the milestone's request ledger, a tab-separated file outside the repository
-with the header `date phase requests note`. Before each request a phase makes, and while the pre-warm runs, the tool
-ends the run once the ledger's total and the requests the gateway took in the phase reach the milestone's budget of
-4,000 (PL-93). Each phase adds those requests to the ledger, also when it fails, after stopping the description
-process so that no generation starts after the count. The gateway is stopped at the end, so that no model answers
-behind the map; exit 1 if a stream did not end with `done`.
+with the header `date phase requests note`, which the tool writes into an empty ledger; it ends the run before any
+request if the first line is another. Before each request a phase makes, before the eight it asks at once, and while the
+pre-warm runs, the tool ends the run if the ledger's total, the requests the gateway took in the phase and those it is
+about to make would pass the milestone's budget of 4,000 (PL-93): the request that reaches it is made, the next is not.
+Each phase adds those requests to the ledger, also when it fails, after stopping the description process so that no
+generation starts after the count. The gateway is stopped at the end, so that no model answers behind the map; exit 1 if
+a stream did not end with `done`.
 """
 
 import contextlib
@@ -118,6 +120,7 @@ NODES, EDGES = 200, 1000  # the navigation API's bounds of an answer (07 §9, §
 WITHIN: list[bool] = []  # whether each answer `read` got was within them
 PREWARM, GENERATED = "description.prewarm", "description.summaries.generated.v1"
 LEDGER, BUDGET = os.environ.get("IG_REQUEST_LEDGER", ""), 4000  # the milestone's model requests (PL-93)
+HEADER = ("date", "phase", "requests", "note")  # the ledger's first line, tab-separated
 CHAT, SUMMARIES = ("summary", "summary_adaptive"), os.environ.get("IG_SUMMARY_SAMPLE", "")
 METRICS = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/metrics').read().decode())"
 WRITTEN = """
@@ -590,22 +593,36 @@ def requests() -> int:
     return round(sum(v for name, label, v in metrics() if name in named and label["route"] in CHAT))
 
 
-def ledger() -> int:
-    """The model requests the ledger holds, of every run of the milestone."""
-    with open(LEDGER, encoding="utf-8", newline="") as handle:
-        return sum(int(row["requests"]) for row in csv.DictReader(handle, delimiter="\t"))
+def ledger(path: str = LEDGER) -> int:
+    """The model requests the ledger at `path` holds, of every run of the milestone. An empty ledger gets its header
+    first; one whose first line is another ends the run, before any request."""
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        with open(path, "w", encoding="utf-8", newline="") as handle:
+            handle.write("\t".join(HEADER) + "\n")
+    with open(path, encoding="utf-8", newline="") as handle:
+        rows = csv.reader(handle, delimiter="\t")
+        if tuple(next(rows, ())) != HEADER:
+            sys.exit(f"{path}: the ledger's first line is not its header {' '.join(HEADER)}")
+        return sum(int(row[2]) for row in rows)
+
+
+def over(spent: int, coming: int) -> bool:
+    """Whether `coming` more model requests, `spent` made already, pass the budget (PL-93): the request that reaches
+    it is made, the next is not."""
+    return spent + coming > BUDGET
 
 
 @contextlib.contextmanager
-def ledgered(phase: str) -> Iterator[Callable[[], None]]:
-    """A phase of model requests. It yields a check, called before each request the phase makes and while the pre-warm
-    runs, that ends the run once the ledger's total and the requests the gateway took since the phase began reach the
-    budget. The phase's requests are added to the ledger, also when it fails: then the description process, the chat
-    routes' only caller, is stopped first, so that no generation starts after the count."""
+def ledgered(phase: str) -> Iterator[Callable[..., None]]:
+    """A phase of model requests. It yields a check, called before each request the phase makes, with the count of those
+    it is about to make at once, and while the pre-warm runs: it ends the run if the ledger's total, the requests the
+    gateway took since the phase began and those to come would pass the budget. The phase's requests are added to the
+    ledger, also when it fails: then the description process, the chat routes' only caller, is stopped first, so that no
+    generation starts after the count."""
     spent, before = ledger(), requests()
 
-    def check() -> None:
-        if spent + requests() - before >= BUDGET:
+    def check(coming: int = 1) -> None:
+        if over(spent + requests() - before, coming):
             sys.exit(f"{phase}: the budget of {BUDGET} model requests is spent")
 
     check()
@@ -763,7 +780,7 @@ def model() -> int:
             opened = first_texts()
             alone = one_by_one(unasked[:5], check)
             closed = first_texts()
-            check()
+            check(len(unasked[5:]))  # the eight start together: counted before they start
             with ThreadPoolExecutor(8) as pool:
                 together = list(pool.map(streamed, unasked[5:]))
         sample = sorted(warm)[:5]
