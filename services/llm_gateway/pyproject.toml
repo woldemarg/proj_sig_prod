@@ -10,6 +10,9 @@ dependencies = [
     "uvicorn>=0.55.0",
 ]
 
+[project.optional-dependencies]
+local = ["sentence-transformers==6.3.0"]  # the embeddings server's library (08 §9)
+
 [tool.uv.sources]
 ig-common = { workspace = true }
 
