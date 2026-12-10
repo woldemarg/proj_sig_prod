@@ -1,0 +1,92 @@
+# Real models in the stack (11 §2.1, §5.4; PL-96), over the base file, on a host with a GPU:
+#
+#     docker compose -f deploy/compose/compose.yaml -f deploy/compose/models.yaml up --wait --build
+#
+# The model files are fetched beforehand into `models/` at the repository's root (the README's section on them).
+# `model-init` lays them out in the volume `models` and checks them against `models.json`, then exits; the Qwen3
+# embeddings server and the entity process's extractor read them there, read-only and offline. Nothing is downloaded
+# while an image is built or a container starts. With IG_ANTHROPIC_API_KEY set to a value, the gateway also gets the
+# chat provider's `summary` route (`gateway.models-chat.json`); unset or empty, it has none (`gateway.models.json`).
+x-hardened: &hardened  # the base file's hardening (11 §2.1): an anchor does not reach across files
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+x-model-image: &model-image  # one image for both model processes, built once: the same build under one name
+  image: ${COMPOSE_PROJECT_NAME}-models
+  build: { context: ../.., args: { PACKAGE: ig-llm-gateway ig-entity, EXTRAS: local model } }
+x-offline: &offline  # the model hub's client never asks the network; its cache is the volume (11 §5.4)
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_HUB_CACHE: /var/lib/insightgraph/models
+  HF_HOME: /tmp/hf
+  HOME: /tmp
+
+services:
+  model-init:  # lays the model files out in the volume and checks them against the manifest, then exits
+    <<: *hardened
+    build: { context: ../.., args: { PACKAGE: ig-common } }
+    command: ["python", "-m", "ig_common.model_store"]
+    network_mode: none
+    environment:
+      IG_MODEL_SOURCE: /source
+      IG_MODEL_STORE: /var/lib/insightgraph/models
+      IG_MODEL_MANIFEST: /etc/insightgraph/models.json
+    volumes:
+      - models:/var/lib/insightgraph/models  # the image makes the directory the service user's, and so the new volume
+      - ../../models:/source:ro
+      - ./models.json:/etc/insightgraph/models.json:ro
+
+  embeddings:  # the Qwen3 embeddings server (08 §9); on the internal network only, so no route out (11 §6)
+    <<: [*hardened, *model-image]
+    command: ["python", "-m", "ig_llm_gateway.embedder"]
+    environment:
+      <<: *offline
+      IG_EMBEDDER_MODEL_DIR: /var/lib/insightgraph/models/Qwen3-Embedding-0.6B
+      IG_EMBEDDER_DEVICE: cuda
+      IG_EMBEDDER_HTTP_HOST: 0.0.0.0
+    tmpfs: [/tmp]
+    volumes:
+      - models:/var/lib/insightgraph/models:ro
+    networks: [models]
+    gpus: all
+    restart: unless-stopped
+    healthcheck:  # answers once the model is loaded
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 300s  # a cold volume
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health')"]
+    depends_on:
+      model-init: { condition: service_completed_successfully }
+
+  llm-gateway:
+    environment:
+      IG_EMBEDDINGS_KEY: local  # the server asks for none, and the gateway for a value of every backend's variable
+      IG_ANTHROPIC_API_KEY: ${IG_ANTHROPIC_API_KEY:-}
+      IG_ANTHROPIC_MODEL: ${IG_ANTHROPIC_MODEL:-claude-haiku-5-5}
+      IG_ANTHROPIC_BASE_URL: ${IG_ANTHROPIC_BASE_URL:-https://api.anthropic.com}
+    volumes:  # an empty key, as a copied env.sample leaves it, counts as none
+      - ./gateway.models${IG_ANTHROPIC_API_KEY:+-chat}.json:/config/gateway.json:ro
+    depends_on:  # its probe of the Qwen3 route passes at once (08 §7, rule 1)
+      embeddings: { condition: service_healthy }
+
+  entity:  # the parity extractor on the GPU (03 §9)
+    <<: *model-image
+    environment:
+      <<: *offline
+      IG_ENTITY_MODEL: parity
+      IG_ENTITY_DEVICE: cuda
+      # the first remedy of the memory budget (plan decision 8): docs/reports/stage3-fresh-extraction.md measured
+      # 3.9 to 6.3 GiB reserved per batch without it, beyond the extractor's 3.5 GiB, and 1.8 to 2.6 GiB with it
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    tmpfs: [/tmp]
+    volumes:
+      - models:/var/lib/insightgraph/models:ro
+    gpus: all
+    healthcheck:
+      start_period: 300s  # a cold volume
+    depends_on:
+      model-init: { condition: service_completed_successfully }
+
+volumes:
+  models:

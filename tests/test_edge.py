@@ -57,9 +57,19 @@ def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out(
         assert {name for name in named if not fields[name].exclude} == set(), process.__name__
 
 
+def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> None:
+    merged: dict[str, dict[str, object]] = {}  # the base file, then the model override over it
+    for name in ("compose.yaml", "models.yaml"):
+        for service, keys in yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"].items():
+            merged[service] = merged.get(service, {}) | keys
+    probed = {name for name, keys in merged.items() if "healthcheck" in keys}  # all but the one-shots
+    assert "postgres" in probed and "embeddings" in probed
+    assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set()
+
+
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:
     texts = [path.read_text(encoding="utf-8") for path in COMPOSE.parent.glob("*.yaml")]
-    read = {name for text in texts for name in re.findall(r"\$\{(\w+)", text)}
+    read = {name for text in texts for name in re.findall(r"\$\{(?!COMPOSE_)(\w+)", text)}  # not Compose's own
     lines = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
     named = [line.split("=", 1)[0] for line in lines if line.strip() and not line.startswith("#")]
     assert sorted(named) == sorted(read)

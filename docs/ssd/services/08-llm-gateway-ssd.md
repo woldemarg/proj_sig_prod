@@ -375,7 +375,7 @@ against 224, and its first text came after a median of 2.86 s against 1.04 s (th
 [report](../../reports/mdemo-upload-to-map.md); the tokens and the count of nodes that thought, from the samples
 outside the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); the
 texts had the same shape and the same faults, which come from the prompt and its context. [Proposed, PL-102] So
-`thinking` stays `disabled`, the question the owner left open at that gate is closed, and one chat route remains: `summary_adaptive` leaves with
+`thinking` stays `disabled`, the question the owner left open at that gate is closed, and one chat route remains: `summary_adaptive` left with
 the live runs' routes files. In the Compose project's base file the `summary` route names the stub,
 which answers the Messages shape, so tests call no model.
 
