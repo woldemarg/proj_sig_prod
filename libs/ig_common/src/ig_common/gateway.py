@@ -137,7 +137,11 @@ def _failure(response: httpx.Response, method: str, path: str) -> JobFailed:
 
 
 def streamed(
-    client: httpx.Client, body: dict[str, Any], piece: Callable[[str], None], deadline: float
+    client: httpx.Client,
+    body: dict[str, Any],
+    piece: Callable[[str], None],
+    deadline: float,
+    headers: dict[str, str] | None = None,
 ) -> tuple[str, str, dict[str, int]]:
     """The gateway's chat completion of `body`, streamed (08 §6): each chunk's text passed to `piece` as it comes; the
     whole text, the finish reason and the usage of the last chunk. A failure before any text is the gateway's error,
@@ -149,7 +153,7 @@ def streamed(
     while True:
         texts: list[str] = []
         try:
-            return _streamed(client, body, piece, deadline, texts)
+            return _streamed(client, body, piece, deadline, texts, headers)
         except JobFailed as failure:
             if texts or not failure.retryable or time.monotonic() + pause > deadline:
                 raise
@@ -158,12 +162,19 @@ def streamed(
 
 
 def _streamed(
-    client: httpx.Client, body: dict[str, Any], piece: Callable[[str], None], deadline: float, texts: list[str]
+    client: httpx.Client,
+    body: dict[str, Any],
+    piece: Callable[[str], None],
+    deadline: float,
+    texts: list[str],
+    headers: dict[str, str] | None,
 ) -> tuple[str, str, dict[str, int]]:
     finish, usage, name = None, None, None
     path = "/v1/chat/completions"
     try:
-        with client.stream("POST", path, json=body | {"stream": True}, timeout=_left(deadline)) as response:
+        with client.stream(
+            "POST", path, json=body | {"stream": True}, headers=headers, timeout=_left(deadline)
+        ) as response:
             if not response.is_success:
                 response.read()
                 raise _failure(response, "POST", path)

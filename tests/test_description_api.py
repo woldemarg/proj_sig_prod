@@ -19,26 +19,27 @@ from descriptiontest import (
     COOLDOWN,
     JSON,
     LEASE,
+    REJECTED,
     TOKEN,
     Chat,
+    generator,
     limited,
     parsed,
     ready,
     row,
-    serving,
     settled,
     shape,
 )
-from ig_common import gateway, settings
+from ig_common import settings
 from ig_description import __main__ as description
 from ig_description import api
+from loopback import serving
 from navigationtest import planted as communities
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import logged_events
 from psycopg.types.json import Jsonb
 
 STREAM = JSON | {"Accept": "text/event-stream"}
-REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 FAILED = {"code": "content_rejected", "message": "the answer failed validation twice", "retryable": False}
 PLANT = """
 INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, basis, summary_profile, generated_at,
@@ -70,10 +71,8 @@ def opened(
 ) -> Iterator[httpx.Client]:
     """The description API served with a gateway that answers by `answer`: a client of it. `concurrency` bounds the
     generations, `threads` the server's worker threads."""
-    client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(answer))
-    lease, concurrency = given.get("lease", LEASE), given.get("concurrency", 4)
-    generator = api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
-    app = description.create(role_url(url, "description"), generator)
+    made = generator(url, answer, given.get("concurrency", 4), cooldown, given.get("lease", LEASE))
+    app = description.create(role_url(url, "description"), made)
     served = limited(app, given["threads"]) if "threads" in given else app
     with serving(served) as address, httpx.Client(base_url=address, timeout=30) as caller:
         yield caller
@@ -217,14 +216,19 @@ def test_a_generation_that_breaks_records_its_failure_at_once_and_its_stream_end
 
 
 @needs_database
-def test_an_on_demand_summary_appends_its_event_and_a_failed_one_none(url: str, growth: str) -> None:
+def test_an_on_demand_summary_appends_its_event_and_a_failed_one_none_and_each_call_carries_its_correlation_id(
+    url: str, growth: str
+) -> None:
     node, profile = ready(url)
-    correlation = str(uuid.uuid4())
-    with opened(url, Chat((ANSWER, "stop"), REJECTED)) as caller:
+    correlation, streamed = str(uuid.uuid4()), str(uuid.uuid4())
+    chat = Chat((ANSWER, "stop"), REJECTED)
+    with opened(url, chat) as caller:
         assert caller.post(path(node), headers=JSON | {"X-Correlation-Id": correlation}).status_code == 202
         settled(url, node)
-        assert caller.post(path(node), headers=JSON, json={"refresh": True}).status_code == 200
+        stream = STREAM | {"X-Correlation-Id": streamed}
+        assert caller.post(path(node), headers=stream, json={"refresh": True}).status_code == 200
         assert settled(url, node)["state"] == "failed"
+    assert chat.correlations == [correlation, streamed]  # each request's, on its gateway call (10 §2)
     [event] = [e for e in logged_events(url) if e["event_type"] == "description.summaries.generated.v1"]
     assert event["payload"] == {"origin": "on_demand", "count": 1, "summary_profile": profile, "node_refs": [node]}
     assert (event["subject"], event["correlation_id"], event["producer"]) == (

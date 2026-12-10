@@ -166,7 +166,7 @@ class Generator:
         longer holds; an unexpected error is recorded as `failed` at once and raised."""
         with psycopg.connect(self.url, autocommit=True) as conn:
             try:
-                ask = generate.asked(self.client, time.monotonic() + self.deadline)
+                ask = generate.asked(self.client, time.monotonic() + self.deadline, correlation)
                 return generate.generate(conn, corpus, node, token, profile, ask, origin, put, correlation)
             except Exception:  # recorded at once, so that the claim neither waits out its lease
                 summaries.fail(conn, corpus, node, token, FAULT)

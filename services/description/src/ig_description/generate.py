@@ -218,15 +218,18 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
     return named["title"], body, numbers
 
 
-def asked(client: httpx.Client, deadline: float) -> Ask:
+def asked(client: httpx.Client, deadline: float, correlation: str | None = None) -> Ask:
     """The gateway's chat completion, streamed when its pieces are wanted, else whole: a retryable failure is sent again
     (a stream's, until text has come) while `deadline` (`time.monotonic`) allows, and every call, a repair's included,
-    ends by it (08 §7)."""
+    ends by it (08 §7). Each carries `correlation` as its correlation id, when given (10 §2)."""
+    headers = {"X-Correlation-Id": correlation} if correlation else None
 
     def ask(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
         if piece is not None:
-            return gateway.streamed(client, body, piece, deadline)
-        answer = gateway.request(client, "POST", "/v1/chat/completions", body, deadline=deadline, bounded=True)
+            return gateway.streamed(client, body, piece, deadline, headers)
+        answer = gateway.request(
+            client, "POST", "/v1/chat/completions", body, headers=headers, deadline=deadline, bounded=True
+        )
         [choice] = answer["choices"]
         return choice["message"]["content"], choice["finish_reason"], answer["usage"]
 

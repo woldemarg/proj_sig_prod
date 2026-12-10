@@ -4,11 +4,9 @@ wire it speaks."""
 
 import asyncio
 import concurrent.futures
-import contextlib
 import json
 import logging
 import socket
-import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -19,7 +17,6 @@ import httpx
 import httpx2
 import pydantic
 import pytest
-import uvicorn
 import yaml
 from anthropic.types import Message, RawMessageStreamEvent
 from fastapi import FastAPI
@@ -28,6 +25,7 @@ from ig_common.http import ApiError
 from ig_llm_gateway import api, stub
 from ig_llm_gateway import chat as adapter
 from jsonschema import Draft202012Validator
+from loopback import serving
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -60,22 +58,6 @@ def read(stream: str) -> list[tuple[str | None, Any]]:
             (fields.get("event"), fields["data"] if fields["data"] == "[DONE]" else json.loads(fields["data"]))
         )
     return events
-
-
-@contextlib.contextmanager
-def serving(app: FastAPI) -> Iterator[str]:
-    """`app` on a free loopback port: its address."""
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started and time.monotonic() < deadline:
-        time.sleep(0.01)
-    try:
-        yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
-    finally:
-        server.should_exit = True
-        thread.join(10)
 
 
 @pytest.fixture(scope="module")

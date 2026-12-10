@@ -12,9 +12,8 @@ from types import ModuleType
 from typing import Any
 
 import ig_analytics.__main__ as process
-import numpy as np
 import pytest
-from contracts import validate
+from descriptiontest import detected, planted, scattered
 from entitytest import bound, settle
 from fastapi.testclient import TestClient
 from graphtest import ABSOLUTE, run, schedule, sealed, write
@@ -22,11 +21,10 @@ from ig_analytics import detect, export, health, lineage, supergraph
 from ig_analytics import run as analytics
 from ig_analytics.profile import Profile
 from ig_common.profiles import profile_set
-from ig_common.worker import Handler, LeaseLost, Task, Worker
-from ig_coordinator.rules import EPOCH
+from ig_common.worker import LeaseLost, Task
 from ig_graph import epochs
 from pgtest import connect, needs_database, role_url, rows
-from pipelinetest import Crash, bind, envelope, logged_events, once, publish, reclaim, until
+from pipelinetest import Crash, bind, logged_events, once, reclaim, until
 
 pytestmark = needs_database
 [_DEMO] = profile_set("ig_analytics")
@@ -37,22 +35,7 @@ LEVELS = """
 SELECT m.concept_id, m.community_id, c.parent_id FROM analytics_api.community_members_v1 m
 JOIN analytics_api.communities_v1 c USING (run_id, community_id) WHERE m.run_id = %s
 """
-REPUBLISH = """
-INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, through_change_seq, growth_run,
-                          structural_profile, counts, thresholds, job_id)
-SELECT corpus_id, epoch + 1, 'consolidation', through_batch_seq, through_change_seq, growth_run, structural_profile,
-       counts, thresholds, gen_random_uuid()
-FROM graph.epochs ORDER BY epoch DESC LIMIT 1
-RETURNING epoch, through_batch_seq, growth_run
-"""
 STATE = ("communities", "lineage", "current_run", *analytics.PER_RUN)  # every table but `runs`
-
-
-def scattered(seed: int) -> np.ndarray:
-    """Six unit rows in five random directions: a concept each, the first one with the last row as a second member."""
-    x = np.random.default_rng(seed).normal(size=(6, 32))
-    x[5] = x[0]
-    return (x / np.linalg.norm(x, axis=1, keepdims=True)).astype(np.float32)
 
 
 def texts(key: str, other: str = "") -> list[str]:
@@ -79,25 +62,6 @@ def grown(url: str, config: Mapping[str, Any] = CONFIG) -> str:
     assert run(url, epochs.JOB)
     schedule(url)
     return profile
-
-
-def republished(url: str) -> int:
-    """The graph published again, unchanged, as the next epoch of another cause, and its run queued; the epoch."""
-    with connect(url) as admin:
-        [(epoch, through, growth_run)] = admin.execute(REPUBLISH).fetchall()
-    payload = {"epoch": epoch, "cause": "consolidation", "through_batch_seq": through, "growth_run": growth_run}
-    publish(
-        url, envelope(EPOCH, f"epoch:{epoch}", payload | {"counts": {}, "changed_concepts": 0, "changed_entities": 0})
-    )
-    schedule(url)
-    return int(epoch)
-
-
-def detected(url: str, handler: Handler | None = None, keep: int = 3) -> bool:
-    """One job of the run, if one is claimable, by an analytics worker that validates its jobs and events."""
-    handlers = {analytics.JOB: handler or analytics.handler(30, keep)}
-    with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
-        return worker.run_once()
 
 
 def levels_of(url: str, run_id: Any) -> tuple[dict[int, int], dict[int, int]]:
@@ -214,7 +178,7 @@ def test_a_run_on_an_unchanged_graph_continues_every_community_and_supersedes_th
     grown(url)
     assert detected(url)
     [(first,)] = rows(url, "SELECT run_id FROM analytics.runs")
-    assert republished(url) == 2
+    assert planted(url, {}) == 2
     assert detected(url)
     [(second, previous, epoch, metrics)] = rows(
         url, "SELECT run_id, previous_run_id, based_on_epoch, metrics FROM analytics.runs WHERE status = 'succeeded'"
@@ -244,7 +208,7 @@ def test_a_concept_gone_from_the_graph_counts_as_changed_unless_its_successor_st
         admin.execute("UPDATE graph.concepts SET status = %s WHERE concept_id = %s", (status, gone))
         if merged:
             admin.execute("INSERT INTO graph.concept_redirects VALUES (%s, %s, 'merge', 1)", (gone, successor))
-    republished(url)
+    planted(url, {})
     assert detected(url)
     [(second, metrics)] = rows(url, "SELECT run_id, metrics FROM analytics.runs WHERE status = 'succeeded'")
     after = levels_of(url, second)[0]
@@ -265,7 +229,7 @@ def test_a_job_that_finds_a_run_on_its_epoch_and_profile_completes_with_that_run
         admin.execute(other + " VALUES (gen_random_uuid(), gen_random_uuid(), 'c', 'analytics:x@0', 2, 'succeeded')")
 
     def raised(task: Task) -> None:  # epoch 2 arrives while the job runs: the scheduler queues a job for it
-        republished(url)
+        planted(url, {})
         analytics.handler(30, 3)(task)
 
     assert detected(url, raised)
@@ -286,7 +250,7 @@ def test_a_failed_run_leaves_the_previous_run_current_and_nothing_of_its_own(
     assert detected(url)
     [(first,)] = rows(url, "SELECT run_id FROM analytics.runs")
     state = [rows(url, f"SELECT * FROM analytics.{table} ORDER BY 1, 2") for table in STATE]
-    republished(url)
+    planted(url, {})
     copy = analytics.copy
 
     def failing(conn: Any, table: str, written: Any) -> None:
@@ -393,11 +357,11 @@ def test_the_rows_of_runs_beyond_the_kept_ones_are_pruned_and_every_community_id
             [(planted_run,)] = admin.execute("SELECT gen_random_uuid()").fetchall()
             admin.execute(other, (planted_run, epoch))
             admin.execute("INSERT INTO analytics.health_reports VALUES (%s, 'latent', 'concepts', 1)", (planted_run,))
-    for planted in (apart, None, None):
-        republished(url)
+    for levels in (apart, None, None):
+        planted(url, {})
         with monkeypatch.context() as patched:
-            if planted:
-                patched.setattr(detect, "levels", planted)
+            if levels:
+                patched.setattr(detect, "levels", levels)
             assert detected(url, keep=1)
     runs = rows(url, "SELECT run_id, status FROM analytics.runs WHERE corpus_id = 'c' ORDER BY finished_at")
     assert [status for _, status in runs] == ["superseded"] * 3 + ["succeeded"]

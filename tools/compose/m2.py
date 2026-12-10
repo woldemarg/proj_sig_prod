@@ -82,15 +82,15 @@ def imported(service: str, *command: str) -> None:
     subprocess.run([*COMPOSE, "run", "--rm", "--no-deps", *mounts, service, *command], check=True)
 
 
+def took(job: dict[str, Any]) -> float:
+    """A finished job's run time, in seconds."""
+    return (datetime.fromisoformat(job["finished_at"]) - datetime.fromisoformat(job["started_at"])).total_seconds()
+
+
 def seconds(job_type: str) -> dict[str, float]:
     """Each succeeded job's run time, by batch."""
     jobs = call("GET", "/jobs", params={"corpus_id": CORPUS, "job_type": job_type, "status": "succeeded"})
-    return {
-        job["scope"]["id"]: (
-            datetime.fromisoformat(job["finished_at"]) - datetime.fromisoformat(job["started_at"])
-        ).total_seconds()
-        for job in jobs["items"]
-    }
+    return {job["scope"]["id"]: took(job) for job in jobs["items"]}
 
 
 def loaded(corpus: str) -> None:

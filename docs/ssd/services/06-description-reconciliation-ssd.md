@@ -559,15 +559,19 @@ ranked by its memberships and a concept by its member count, ties by reference; 
 pre-warms nothing. The `top_n` largest are chosen before their state, so that each run keeps the same nodes warm rather
 than reaching further down. A node without a passport is not selected. Of the rest the job selects every node whose
 summary is not `fresh`, and leaves to the claim (section 7.5) a live claim of another caller and a failure within its
-cool-down: an expired claim, such as one a stopped process left, is taken over, and a failure whose error is retryable
-is generated again once its cool-down is over. A `failed` node whose error is not retryable is not selected: a model
-that declined it would decline it at every run, and a reader's request generates it again. A node is claimed only once
-one of the process's generation slots is free, the `IG_DESCRIPTION_PREWARM_CONCURRENCY` slots that summaries asked for
-on demand take too, so that no claim spends its lease waiting. Before each claim the job reads whether its run is still
-current and its profile still bound: once another profile is bound it claims no more, and the next run's job pre-warms
-under the new one. The event's subject is the run (`run:<run_id>`). It names what this attempt stored, the nodes
-themselves only when there are at most 100 (10 §6.2), so a repeat after an interrupted attempt names what the repeat
-stored. The job runs on the worker of the passport jobs, which wait while it runs.
+cool-down: an expired claim, such as one a stopped process left, is taken over, and a failure is generated again once
+its cool-down is over. [Proposed, PL-94] But a node the model declined is not selected (`content_rejected`: a refusal,
+an empty answer, or an answer invalid twice): the model would decline it at every run, and a reader's request generates
+it again. A node whose passport went after it was selected fails alone (`not_found`). Any other failure is the
+gateway's, the provider's or the deployment's (a refused key, a missing route, a spend limit, an outage) and would fail
+the next node too: once a node the job handed out has failed so, it claims no more, as the caller's circuit breaker (08
+§7), and the next run's job takes the rest. A node is claimed only once one of the process's generation slots is free,
+the `IG_DESCRIPTION_PREWARM_CONCURRENCY` slots that summaries asked for on demand take too, so that no claim spends its
+lease waiting. Before each claim the job reads whether its run is still current and its profile still bound: once
+another profile is bound it claims no more, and the next run's job pre-warms under the new one. The event's subject is
+the run (`run:<run_id>`). It names what this attempt stored, the nodes themselves only when there are at most 100 (10
+§6.2), so a repeat after an interrupted attempt names what the repeat stored. The job runs on the worker of the passport
+jobs, which wait while it runs.
 
 [Intended] The proposal also pre-warms the most visited nodes. `summaries.requests` counts on-demand requests per
 node so that this can be added without a new data flow; it is not used in the first version (section 12, D-3).
@@ -654,7 +658,7 @@ request's tokens.
 |---|---|---|
 | concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset; [Proposed, PL-58] through the newest epoch it reads, which a coalesced job's later trigger may have raised; a node no epoch touched keeps the passport of its older basis |
 | community passports | (`node_ref`, `run_id`) | skips passports already on that basis; [Proposed, PL-76] a level whose passports are all on it is skipped whole, and a summary already made from the run's passport is not turned stale again; [Proposed, PL-58] the set-based close of section 7.3 runs again and changes nothing |
-| pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63), takes over an expired claim and generates a retryable failure again after its cool-down, never a node the model declined (PL-92) |
+| pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63), takes over an expired claim and generates a retryable failure again after its cool-down, never a node the model declined (PL-92, PL-94) |
 | generation | the claim on the row | an expired claim is taken over; a late writer that lost its claim discards its result. [Proposed, PL-63] The claim's own `generating_until` is the token: a take-over writes a later one, and the store is conditional on the value the claim returned |
 
 ---
@@ -665,7 +669,7 @@ request's tokens.
 |---|---|---|
 | `graph` | reads changes per epoch | this service is behind: passports name an older basis; readers can see it |
 | `analytics` | reads a run and its lineage | a run completes before the concept passports of its epoch exist: the community refresh is not enqueued until they do (the precondition of section 7.3), so community passports are never built from missing concept data. [Proposed, PL-58] Only the newest such run then gets a job; what an earlier one retired is closed by that job's set-based step (section 7.3) |
-| `llm-gateway` | chat calls | down or rate-limited: requests return the passport with an error; pre-warming skips a node that fails, which its row records; the next pre-warm takes it again once its cool-down is over, unless the model declined it (PL-92) |
+| `llm-gateway` | chat calls | down or rate-limited: requests return the passport with an error; pre-warming skips a node that fails, which its row records; the next pre-warm takes it again once its cool-down is over, unless the model declined it (PL-92); once a node fails for the gateway or the provider, the job claims no more (PL-94) |
 | `navigation` | calls the API; reads both contracts | navigation shows the passport whenever there is no fresh summary |
 | `coordinator` | jobs and events | [09 §7](../infrastructure/09-orchestration-messaging-ssd.md#7-reliability) |
 

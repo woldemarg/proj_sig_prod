@@ -19,7 +19,7 @@ from entitytest import bound, settle
 from graphtest import ABSOLUTE, run, schedule, start_graph
 from ig_analytics import export, health
 from ig_analytics import run as analytics
-from ig_analytics.detect import levels
+from ig_analytics.detect import groups, levels
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import edges
 from ig_common.profiles import profile_set
@@ -68,10 +68,7 @@ def test_every_concept_of_the_reference_corpus_is_in_one_community_of_each_level
     assert level1.keys() == level2.keys() == found.concepts.keys()
     graph = health.graph(found.concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in supergraph))
     for level in (level1, level2):
-        parts: dict[int, set[int]] = {}
-        for concept, community in level.items():
-            parts.setdefault(community, set()).add(concept)
-        assert all(nx.is_connected(graph.subgraph(part)) for part in parts.values())
+        assert all(nx.is_connected(graph.subgraph(part)) for part in groups(level).values())
     assert all(len({level2[c] for c in level1 if level1[c] == community}) == 1 for community in set(level1.values()))
     previous = ({c: 1000 + k for c, k in level1.items()}, {c: 2000 + k for c, k in level2.items()})  # as identifiers
     assert levels(found.concepts, supergraph, DEMO, previous, {}) == (level1, level2)

@@ -8,6 +8,7 @@ from typing import Any
 
 from contracts import validate
 from fastapi.testclient import TestClient
+from ig_analytics.run import PER_RUN
 from ig_common.profiles import register
 from ig_common.worker import Worker
 from ig_navigation import api, layout
@@ -181,7 +182,7 @@ def planted(url: str, epoch: int, tree: dict[str, dict[str, list[int]]]) -> tupl
 def pruned(url: str, run_id: str) -> None:
     """What analytics' write does to a run it no longer keeps (05 §5): its row stays, its per-run rows go."""
     with connect(url) as admin:
-        for table in ("supergraph_edges", "community_members", "run_communities", "community_edges", "health_reports"):
+        for table in PER_RUN:
             admin.execute(f"DELETE FROM analytics.{table} WHERE run_id = %s", (run_id,))
 
 

@@ -17,6 +17,7 @@ from descriptiontest import (
     ANSWER,
     BODY,
     DEMO,
+    REJECTED,
     SIZE,
     USAGE,
     Chat,
@@ -29,18 +30,16 @@ from descriptiontest import (
     row,
     summary,
 )
+from descriptiontest import (
+    SUMMARY as CONFIG,
+)
 from fastapi.responses import Response
 from graphtest import schedule
 from ig_common import gateway
-from ig_common.profiles import profile_set
 from ig_description import communities, concepts, generate, passport
 from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
-
-[_, SUMMARY] = profile_set("ig_description")
-CONFIG: dict[str, Any] = SUMMARY["config"]
-REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 
 
 @pytest.mark.parametrize(
