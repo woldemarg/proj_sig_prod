@@ -5,15 +5,18 @@ the part of the repository's id after its organisation. The store lays each one 
 `plain` model as the folder `<store>/<name>`; a `hub` model as the model hub's cache, under
 `<store>/hub/models--<organisation>--<name>/snapshots/<revision>/`, with the `refs/main` reference that names the
 revision. Every file is checked against the manifest's size before anything is copied and against its SHA-256 as it
-is copied. The marker `<store>/.complete`, the manifest's digest, is written last: a store that holds it is not
-copied again, and a copy that was cut short has none and is done again. Nothing here downloads.
+is copied; a copy first clears the store, so no file of an earlier manifest stays. The marker `<store>/.complete`,
+the manifest's digest, is written last, after every file is on the disk: a store that holds it is not copied again,
+and a copy that was cut short has none and is done again. Nothing here downloads.
 """
 
 import hashlib
 import json
 import logging
+import os
+import shutil
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from ig_common import logs, settings
 
@@ -28,8 +31,8 @@ class Settings(settings.Settings):
 
 
 def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
-    """The number of files copied: none when the store holds this manifest's marker. A missing or different file
-    stops it with the file's name, and no marker is written."""
+    """The number of files copied: none when the store holds this manifest's marker, else every file, into a cleared
+    store. A missing or different file stops it with the file's name, and no marker is written."""
     digest = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     marker = store / ".complete"
     if marker.is_file() and marker.read_text() == digest:
@@ -46,7 +49,11 @@ def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
         elif (held := (source / name).stat().st_size) != size:
             wrong.append(f"{name.as_posix()} holds {held} bytes, the manifest says {size}")
     _stop(wrong)
-    marker.unlink(missing_ok=True)
+    for child in store.iterdir() if store.is_dir() else ():  # an earlier manifest's files, its marker among them
+        if child.is_dir():
+            shutil.rmtree(child)
+        else:
+            child.unlink()
     _stop(
         [
             f"{name.as_posix()} differs from the manifest"
@@ -57,8 +64,8 @@ def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
     for m in manifest["models"]:
         if m["layout"] == "hub":  # the extractor reads its label encoder at `main`, never at a revision
             (ref := _place(m, store).parents[1] / "refs" / "main").parent.mkdir(exist_ok=True)
-            ref.write_text(m["revision"])
-    marker.write_text(digest)
+            _write(ref, m["revision"])
+    _write(marker, digest)
     return len(files)
 
 
@@ -77,7 +84,20 @@ def _copy(source: Path, to: Path) -> str:
         while block := reader.read(1 << 20):
             digest.update(block)
             writer.write(block)
+        _sync(writer)
     return digest.hexdigest()
+
+
+def _write(path: Path, text: str) -> None:
+    with path.open("w") as file:
+        file.write(text)
+        _sync(file)
+
+
+def _sync(file: IO[Any]) -> None:
+    """On the disk before the marker: a power cut must not keep the marker and lose a file's end."""
+    file.flush()
+    os.fsync(file.fileno())
 
 
 def _stop(wrong: list[str]) -> None:

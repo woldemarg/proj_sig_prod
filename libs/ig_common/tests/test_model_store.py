@@ -1,6 +1,7 @@
 import ast
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,33 @@ def test_a_copy_that_fails_takes_the_previous_manifests_marker_with_it(
         model_store.lay_out(another, source, store)
     (store / "plain-model" / "weights.bin").write_bytes(b"overwritten")  # what the failed copy may have left
     assert model_store.lay_out(manifest, source, store) == 6
+
+
+def test_a_new_manifests_copy_leaves_no_file_of_the_earlier_one(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    store = tmp_path / "store"
+    model_store.lay_out(manifest, source, store)
+    newer = json.loads(json.dumps(manifest))
+    del newer["models"][0]["files"]["weights.bin"]  # a plain model's weights dropped, a hub model's revision moved
+    newer["models"][1]["revision"] = "f" * 40
+    assert model_store.lay_out(newer, source, store) == 5
+    hub = store / "hub" / "models--org-b--hub-model"
+    assert not (store / "plain-model" / "weights.bin").exists()
+    assert [p.name for p in (hub / "snapshots").iterdir()] == ["f" * 40]
+    assert (hub / "refs" / "main").read_text() == "f" * 40
+
+
+def test_every_file_and_reference_is_on_the_disk_before_the_marker(
+    manifest: dict[str, Any], source: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, synced = tmp_path / "store", []
+    monkeypatch.setattr(os, "fsync", lambda fd: synced.append(os.fstat(fd).st_ino))
+    model_store.lay_out(manifest, source, store)
+    written = [p for p in store.rglob("*") if p.is_file()]
+    assert len(synced) == len(set(synced)) == len(written) == 8  # six files, a reference, the marker
+    assert set(synced) == {p.stat().st_ino for p in written}
+    assert synced[-1] == (store / ".complete").stat().st_ino
 
 
 def test_the_module_imports_no_network_client() -> None:
