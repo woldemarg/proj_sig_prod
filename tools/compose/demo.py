@@ -42,6 +42,8 @@ a Compose project of its own that is started with `models.yaml` over the base fi
         IG_REFERENCE_JOURNAL=<journal> IG_REQUEST_LEDGER=<file> \
         uv run --no-project --with httpx python tools/compose/demo.py --model
 
+The card holds one model stack (11 §8): stop the working stack's `embeddings` and `entity` first.
+
 It binds corpus `demo` as above and to the default `summary` profile, holds the analytics process while it imports the
 recorded mentions and the reference corpus with its texts, and starts it once the newest epoch reaches the last batch,
 so that the load is one run and one pre-warm. It prints the pre-warm's time, the summaries it stored and the provider's
@@ -73,7 +75,6 @@ import urllib.parse
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -91,6 +92,10 @@ SERVICES = (*PROFILES, "analytics", "description", "navigation")  # whose defaul
 LEDGER, BUDGET = os.environ.get("IG_REQUEST_LEDGER", ""), 4000  # the milestone's model requests (PL-93)
 HEADER = ("date", "phase", "requests", "note")  # the ledger's first line, tab-separated
 CHAT, SUMMARIES = "summary", os.environ.get("IG_SUMMARY_SAMPLE", "")  # the chat route
+PROVIDER = (  # the key variable of the gateway's `summary` backend, read inside its container
+    "import json; c = json.load(open('/config/gateway.json')); r = c['routes'].get('summary');"
+    " print(r and c['backends'][r['backend']]['key_variable'])"
+)
 METRICS = "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8080/metrics').read().decode())"
 WRITTEN = """
 import json, os, sys
@@ -210,22 +215,16 @@ print(json.dumps({"levels": levels, "others": others, "sample": sample}))
 """
 
 
-def profile(path: Path, kind: str, name: str) -> dict[str, Any]:
-    """The profile of a profiles file by kind and name."""
-    [found] = [p for p in json.loads(path.read_text(encoding="utf-8")) if (p["kind"], p["name"]) == (kind, name)]
-    return found  # type: ignore[no-any-return]
-
-
-def newest_run(corpus_id: str = CORPUS, epoch: int = 8) -> dict[str, Any] | None:
+def newest_run(epoch: int = 8) -> dict[str, Any] | None:
     """The completion of the corpus's `last_run`, if it is on the corpus's last epoch, `epoch`."""
-    corpus = call("GET", f"/corpora/{corpus_id}")
-    found = next((run for run in epochs(corpus_id, RUN) if run["run_id"] == corpus["last_run"]), None)
+    corpus = call("GET", f"/corpora/{CORPUS}")
+    found = next((run for run in epochs(CORPUS, RUN) if run["run_id"] == corpus["last_run"]), None)
     return found if found and found["based_on_epoch"] == corpus["last_epoch"] == epoch else None
 
 
-def passported(run: dict[str, Any], corpus: str = CORPUS) -> bool:
+def passported(run: dict[str, Any]) -> bool:
     """Whether the newest passports event of each stream is at or beyond the run's epoch and the run."""
-    newest = {payload["scope"]: payload["basis"] for payload in epochs(corpus, PASSPORTS)}
+    newest = {payload["scope"]: payload["basis"] for payload in epochs(CORPUS, PASSPORTS)}
     concepts, runs = newest.get("concepts", {}), newest.get("communities", {})
     return bool(concepts.get("epoch", 0) >= run["based_on_epoch"] and runs.get("run_id") == run["run_id"])
 
@@ -282,7 +281,7 @@ def communities() -> tuple[bool, dict[str, Any] | None]:
 
 def served(run: dict[str, Any]) -> bool:
     """The Stage 9 part, with the gateway still stopped (07 §10 criterion 5): whether it differs."""
-    status = waited(mapped, run, CORPUS)
+    status = waited(mapped, run)
     if status is None:
         print("\nthe run's map was not served")
         return True
@@ -310,15 +309,15 @@ def passports(run: dict[str, Any]) -> bool:
     return read["others"] > 0 or any(nodes != held for nodes, held in read["levels"].values())
 
 
-def reached(seq: int, corpus: str = CORPUS) -> dict[str, Any] | None:
+def reached(seq: int) -> dict[str, Any] | None:
     """The corpus's newest epoch, once it reaches batch `seq`."""
-    published = epochs(corpus)
+    published = epochs(CORPUS)
     return published[-1] if published and published[-1]["through_batch_seq"] >= seq else None
 
 
-def mapped(run: dict[str, Any], corpus: str = CORPUS) -> dict[str, Any] | None:
+def mapped(run: dict[str, Any]) -> dict[str, Any] | None:
     """The corpus's status, once its map is the run's."""
-    status: dict[str, Any] = call("GET", f"/corpora/{corpus}/status")
+    status: dict[str, Any] = call("GET", f"/corpora/{CORPUS}/status")
     return status if (status["run_id"], status["map_state"]) == (run["run_id"], "served") else None
 
 
@@ -474,11 +473,11 @@ def ledgered(phase: str) -> Iterator[Callable[..., None]]:
         print(f"{phase}: {made} model requests{lost}; the ledger holds {ledger()} of {BUDGET}", flush=True)
 
 
-def prewarmed(check: Callable[[], None], corpus: str = CORPUS, count: int = 1) -> list[dict[str, Any]] | None:
-    """The corpus's succeeded pre-warm jobs, once there are `count`; meanwhile `check` ends the run at the budget."""
+def prewarmed(check: Callable[[], None]) -> list[dict[str, Any]] | None:
+    """The corpus's succeeded pre-warm jobs, once there is one; meanwhile `check` ends the run at the budget."""
     check()
-    jobs = call("GET", "/jobs", params={"corpus_id": corpus, "job_type": PREWARM, "status": "succeeded"})["items"]
-    return jobs if len(jobs) >= count else None
+    jobs = call("GET", "/jobs", params={"corpus_id": CORPUS, "job_type": PREWARM, "status": "succeeded"})["items"]
+    return jobs or None
 
 
 def shown_titles(corpus: str) -> str:
@@ -567,10 +566,10 @@ def warmed(summary: dict[str, Any]) -> None:
         bind(CORPUS, "the reference corpus with summaries", SERVICES, {"summary": summary})
         loaded(CORPUS)
         sealed = max(event["batch_seq"] for event in epochs(CORPUS, SEALED))
-        if (epoch := waited(reached, sealed, CORPUS)) is None:
+        if (epoch := waited(reached, sealed)) is None:
             sys.exit(f"no epoch reached batch {sealed}")
         subprocess.run([*COMPOSE, "start", "analytics"], check=True)
-        if (run := waited(newest_run, CORPUS, epoch["epoch"])) is None or not waited(passported, run):
+        if (run := waited(newest_run, epoch["epoch"])) is None or not waited(passported, run):
             sys.exit("no run on the last epoch, or no passports of it")
         [job] = waited(prewarmed, check) or sys.exit("no pre-warm")
     rows = written()
@@ -581,7 +580,7 @@ def warmed(summary: dict[str, Any]) -> None:
     print(f"pre-warm: {took(job):.1f} s, {event['count']} summaries stored; {used(list(warm.values()))}")
     counts = ", ".join(f"{state} {states.count(state)}" for state in sorted(set(states)))
     print(f"summary states of the nodes with a passport: {counts}")
-    if waited(mapped, run, CORPUS) is None:
+    if waited(mapped, run) is None:
         sys.exit("no served map of the run")
     print(shown_titles(CORPUS))
 
@@ -607,10 +606,12 @@ def model() -> int:
     project = own("--model")
     if not (JOURNAL and LEDGER):
         sys.exit("--model needs IG_REFERENCE_JOURNAL, whose texts the summaries read, and IG_REQUEST_LEDGER")
-    if not any(label.get("route") == CHAT for _, label, _ in metrics()):
-        sys.exit("--model needs the gateway's summary route: models.yaml with the provider's key in the --env-file")
+    COMPOSE.extend(["-f", str(ROOT / "deploy" / "compose" / "models.yaml")])  # its `run`s: the model image's entity
+    held = subprocess.run([*COMPOSE, "exec", "-T", GATEWAY, "python", "-c", PROVIDER], capture_output=True, text=True)
+    if held.stdout.strip() != "IG_ANTHROPIC_API_KEY":  # the base file's `summary` route is the stub's
+        sys.exit("--model needs the provider's summary route: models.yaml with the provider's key in the --env-file")
     print(f"project {project}: summaries by the chat provider; the ledger holds {ledger()} of {BUDGET}", flush=True)
-    summary = profile(DESCRIPTION, "summary", "default")
+    [summary] = [p for p in json.loads(DESCRIPTION.read_text(encoding="utf-8")) if p["kind"] == "summary"]
     try:
         warmed(summary)
         unasked = [node for node, row in written().items() if row["state"] is None and row["level"] == 0][:13]

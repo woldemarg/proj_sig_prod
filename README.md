@@ -453,7 +453,8 @@ uv run python scripts/check.py lint types   # лише названі стаді
 - **Описи від чат-моделі** (`demo.py --model`, план WP8.8) ідуть у власному проєкті Compose з `models.yaml` і ключем
   провайдера у власному файлі змінних (зразок — [`env.sample`](env.sample)), який Compose отримує через `--env-file`:
   ембединги еталонного корпусу — заглушка, а описи пише Claude Haiku через Anthropic API. Тексти чанків з контекстів
-  описів ідуть до провайдера.
+  описів ідуть до провайдера. Картка вміщує один стек моделей: спершу зупиніть `embeddings` і `entity` робочого
+  стеку.
 
   ```bash
   COMPOSE_PROJECT_NAME=<проєкт> IG_PROXY_PORT=18080 IG_POSTGRES_PORT=15432 \

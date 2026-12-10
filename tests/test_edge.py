@@ -67,6 +67,19 @@ def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> 
     assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set()
 
 
+def test_the_model_override_gives_the_gateway_every_variable_of_either_routes_file() -> None:
+    base, models = (
+        yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"]["llm-gateway"]
+        for name in ("compose.yaml", "models.yaml")
+    )
+    environment = base["environment"] | models["environment"]
+    [mount] = models["volumes"]
+    for suffix in ("", "-chat"):  # the key unset or empty, and set: `${IG_ANTHROPIC_API_KEY:+-chat}`
+        name = mount.rsplit(":", 2)[0].removeprefix("./").replace("${IG_ANTHROPIC_API_KEY:+-chat}", suffix)
+        read = set(re.findall(r"IG_\w+", COMPOSE.with_name(name).read_text(encoding="utf-8")))
+        assert read and read <= set(environment), (name, read - set(environment))
+
+
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:
     texts = [path.read_text(encoding="utf-8") for path in COMPOSE.parent.glob("*.yaml")]
     read = {name for text in texts for name in re.findall(r"\$\{(?!COMPOSE_)(\w+)", text)}  # not Compose's own

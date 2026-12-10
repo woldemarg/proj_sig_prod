@@ -61,6 +61,9 @@ lower factor on a tie. 0.9 is 68 concepts from the reference, 1.0 is 196 and 0.8
 
 ## Reproduce
 
+`tools/live/`, `tools/retrieval/embedder.py` and `tests/test_live_tools.py` left the repository with M-run's model
+override (PL-96, PL-103); they can be read in the history at M-demo's merge.
+
 ```bash
 # the host's Qwen3 server on port 8090, in an interpreter with its packages
 <interpreter> -B tools/retrieval/embedder.py <Qwen3 model directory> <log file>

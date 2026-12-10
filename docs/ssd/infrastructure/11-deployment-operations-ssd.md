@@ -441,10 +441,14 @@ most 3.0 GiB and the extractor at most 3.5 GiB, with 0.7 GiB of headroom. A shar
 the driver reports it, its CUDA context included. Without the first remedy below the extractor's allocator reserved
 5.9 GiB in one sorted pass and 9.5 GiB batch by batch, on a driver that lends system memory
 ([fresh-extraction report](../../reports/stage3-fresh-extraction.md)). Measured on that card with the allocator's
-expandable segments (M-run, R2.6): both models resident and idle hold 3.2 GiB (the embeddings server 2.3, the
-extractor 0.9); the embeddings server peaked at 3.0 GiB while a load's documents were embedded, and the extractor at
-2.6 GiB over a load's seven batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was
-5.3 GiB of 8, the desktop's 0.4 GiB included, and both processes went back to their idle figures after the load.
+expandable segments for the extractor (M-run, R2.6), a process's figure being a difference of the card's totals,
+since that driver reports none per process: both models resident and idle hold 3.2 GiB (the embeddings server 2.3,
+by the drop when it restarted, and the extractor 0.8); the embeddings server reached its share, 3.0 GiB, while a
+load's documents were embedded in the route's batches of 64, and the extractor peaked at 2.6 GiB over a load's seven
+batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was 5.3 GiB of 8, the
+desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. The embeddings
+server has no room left in its share: the allocator's expandable segments, set for the extractor only, are its
+first remedy too, and a smaller batch of the route the next, both measured before they are relied on.
 Each process checks the free memory before it loads and refuses with the numbers, and both release the
 allocator's cache: the extractor after each job, the embeddings server after a request when no other waits. A load
 uses the models in turn (documents are embedded before a batch is sealed, extraction follows the seal), while a

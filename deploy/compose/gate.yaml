@@ -4,7 +4,8 @@
 #
 # The gateway gains the gate corpus's route. The stub answers it with the recorded question vectors, from the file
 # IG_GATE_REPLAY names (`tools/retrieval/harness.py replay`). Its live check needs no override of its own:
-# `models.yaml`'s routes file sends the same route to the stack's Qwen3 server.
+# `models.yaml`'s routes file sends the same route to the stack's Qwen3 server. Not laid over `models.yaml`: its
+# routes file would take that one's place, and the stub's replay would answer.
 services:
   embedding-stub:
     environment:
