@@ -7,9 +7,9 @@ explore that graph at production scale.
 **Everything here is a specification: the contract the code in this repository is built against.** Milestones M1,
 M2 and M-demo (roadmap Stages 0 to 4, then 6, 7, 9 and 8) are implemented: the ingestion boundary, the dual graph
 grown batch by batch in PostgreSQL equal to the prototype, three in-place campaigns, the prototype's bridge query as
-a service behind the edge proxy, communities in two levels, a passport for every node and its summary when a chat model is bound, and the map in
-the browser. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built; [12](12-implementation-roadmap.md)
-says what comes next.
+a service behind the edge proxy, communities in two levels, a passport for every node and its summary when a chat
+model is bound, and the map in the browser. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built;
+[12](12-implementation-roadmap.md) says what comes next.
 
 ---
 
@@ -118,8 +118,9 @@ docs/ssd/
 
 **All eleven decision records are accepted**: ten by the owner on 2026-12-04, ADR 0009 on 2026-12-07 (below). The
 first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
-second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md); the third, M-demo, follows
-[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md).
+second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md), the third, M-demo, to
+[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md); the fourth, M-run, follows
+[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
 
 One decision rested on an interpretation that the sources could not settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node
