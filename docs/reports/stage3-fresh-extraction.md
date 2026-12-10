@@ -20,12 +20,14 @@ library versions ([In the model image](#in-the-model-image-m-run)).
 | Failures | no text failed, and none exceeded the model's 2,048-word window |
 
 **Speed and memory.**
-- On one 8 GB laptop GPU, the extractor reads 58 texts a second in portions of 16. That is about a third of the Stage 5
-  gate's lower bound, 150 chunks a second on one GPU
+- On one 8 GB laptop GPU, the extractor reads 58 texts a second in portions of 16 on the host, and 76 in the model
+  image. That is about a third, and half, of the Stage 5 gate's lower bound, 150 chunks a second on one GPU
   ([12 Stage 5](../ssd/12-implementation-roadmap.md#stage-5-scale-mechanics)).
 - Its tensors need at most 2.4 GiB.
-- What the memory allocator reserves on top of that depends on the run, and on this host it grew past the card (see
-  [Throughput and memory](#throughput-and-memory)).
+- What the memory allocator reserves on top of that depends on the run. On the host it grew past the card (see
+  [Throughput and memory](#throughput-and-memory)); in the model image, with the cache given back after each batch,
+  it stayed under the card, and inside the extractor's share with expandable segments (see
+  [In the model image](#in-the-model-image-m-run)).
 
 ## How it ran
 
@@ -102,8 +104,9 @@ id as before, and its log holds no request to the model hub. Loaded and idle, it
 
 - **Parity keeps the imported cache** (decision 12). Under the `parity` profile on this stack, a fresh extraction would
   reproduce it, apart from a score's last decimal.
-- **The worker keeps its model loaded from job to job.** On a host like this one its reserved memory can therefore
-  creep past the card, as in the batch-by-batch run.
+- **The worker keeps its model loaded from job to job, and gives the allocator's cache back after each.** On the host,
+  without that release, the reservation crept past the card batch by batch. In the model image, with it, one job of
+  the default allocator reserved up to 6.3 GiB, and with expandable segments 2.6 GiB.
 - **For Stage 5**, the throughput gate measures on its own driver.
   - The gap to the gate's 150 chunks a second is a factor of two on this laptop GPU.
   - The worker now gives the allocator's cache back after each job; with expandable segments a batch stays inside the
