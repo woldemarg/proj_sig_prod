@@ -101,7 +101,8 @@ class Context:
 
 def tokens(text: str) -> int:
     """A text's tokens, estimated from its bytes: three to a token."""
-    # ponytail: an estimate by bytes, no tokeniser; the provider's count is the usage, which WP8.8 sets beside it
+    # ponytail: an estimate by bytes, no tokeniser; on the reference corpus it stays above the provider's count
+    # (docs/reports/stage8-summaries.md), a tokeniser if a corpus's script packs fewer bytes into a token
     return math.ceil(len(text.encode()) / 3)
 
 
