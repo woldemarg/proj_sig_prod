@@ -1,9 +1,8 @@
 name: parity
 
 # Latent parity, batch by batch (04 §10; docs/reports/m1-latent-parity.md): the engine against the reference run, the
-# service path against the engine, and the reference corpus through the Compose project, latent-only and with both
-# layers (docs/reports/stage3-structural-parity.md). The last two pass through every service, so it runs on every
-# change, beside the gate, and nightly.
+# service path against the engine, and the reference corpus through the Compose project with both layers. The last
+# passes through every service, so it runs on every change, beside the gate, and nightly.
 on:
   push:
     branches: [main, develop]
@@ -49,7 +48,7 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync pytest -m parity -rP tests/test_latent_parity.py tests/test_analytics_levels.py  # -rP: the levels' report
 
-  stack:  # the images on read-only root file systems, the edge, an upload end to end, the M1, Stage 3 and Stage 6 demonstrations
+  stack:  # the images on read-only root file systems, the edge, an upload end to end, the Stage 3 gate and the Stage 6, 7 and 9 demonstrations
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -65,8 +64,6 @@ jobs:
         run: uv run --no-project --with httpx --with pyyaml python tools/compose/edge.py
       - name: end to end through the stack (12 Stage 1)
         run: docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py
-      - name: the reference corpus through the stack to eight epochs
-        run: uv run --no-project --with httpx python tools/compose/m1.py
       - name: the reference corpus with both layers through the stack to eight epochs (12 Stage 3)
         run: uv run --no-project --with httpx python tools/compose/m2.py
       - name: the reference corpus through the stack to a run on its eighth epoch and its passports (12 Stages 6, 7)

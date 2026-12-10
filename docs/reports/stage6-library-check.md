@@ -1,5 +1,7 @@
 # Stage 6 library check and health reference (WP6.1)
 
+> M-run removed `tools/analytics/library_check.py`, `tools/parity/health.py` and `tools/parity/test_health.py` (PL-103); the history at M-demo's merge (`f95cd48`) keeps them.
+
 Questions (plan WP6.1; [ADR 0006](../ssd/adr/0006-community-detection-on-analytical-projection.md);
 [05 §12](../ssd/services/05-analytics-ssd.md#12-open-questions-and-decisions), A-3): which community-detection
 library may analytics use? It must give connected communities, take a resolution parameter, start from a given
