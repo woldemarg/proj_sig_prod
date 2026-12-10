@@ -105,7 +105,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
 | `cancel_document_job(job_id uuid)` | `ingestion-api` (document deletion) | `cancel_job` for a job of type `ingestion.process_document`; returns null for any other (PL-35) | as `cancel_job` |
 | `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled or completed campaign is returned unchanged (the API answers `conflict` for a completed one); null for an unknown one |
-| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`, and `live.json` where a service has one: PL-97) | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
+| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`; [Proposed, PL-97] and `live.json` where a service has one) | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
 
@@ -273,7 +273,8 @@ The kinds of the coalesced job types are bindable from the stages that run those
 refuses with `conflict` to change its `analytics` profile, and once it has a job of `description.refresh_concepts`,
 to change its `passport` profile, as it refuses the per-batch kinds after a sealed batch: a job runs under the
 profile it was enqueued with, and the run or the passports it makes would fix a profile the corpus no longer
-binds. A kind that the request omits counts as a change, since an omitted kind is unbound. Those kinds change
+binds. A kind that the request's `profiles` omits counts as a change, since an omitted kind is unbound; [Proposed,
+PL-98] a request without `profiles` changes no binding of an existing corpus (section 3.2). Those kinds change
 by the `reanalyse` and `repassport` campaigns, which arrive with the calibrated analytics profile (Stage 5; section 8).
 `summary` and `layout` change freely: a summary of another profile than the bound one reads as stale, and the next
 layout is built under the new one.
@@ -525,7 +526,7 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 | Aspect | Requirement |
 |---|---|
 | Runtime | one stateless process, the operations API on its main thread and the scheduler loop on a daemon thread, which ends with the process (a pass stopped part-way rolls back); two or more replicas are allowed: the scheduler loop takes a per-corpus advisory lock so that one replica schedules a corpus at a time |
-| Configuration | the trigger table (shipped with the release); timer schedules are rows of `pipeline.timers`, seeded at deployment; per job type, rows of `pipeline.job_type_config` seeded at deployment: `max_attempts`, back-off base and cap, lease length, concurrency limits; `analytics.min_epochs_between_runs`, `analytics.changed_fraction`; event retention; the process reads `IG_DATABASE_URL` (role `coordinator`), `IG_COORDINATOR_HTTP_HOST`, `IG_COORDINATOR_HTTP_PORT` and `IG_COORDINATOR_POLL_SECONDS` (the scheduler's poll interval) |
+| Configuration | the trigger table (shipped with the release); timer schedules are rows of `pipeline.timers`, seeded at deployment; per job type, rows of `pipeline.job_type_config` seeded at deployment: `max_attempts`, back-off base and cap, lease length, concurrency limits; `analytics.min_epochs_between_runs`, `analytics.changed_fraction`; event retention; the process reads `IG_DATABASE_URL` (role `coordinator`), `IG_COORDINATOR_HTTP_HOST`, `IG_COORDINATOR_HTTP_PORT` and `IG_COORDINATOR_POLL_SECONDS` (the scheduler's poll interval); [Proposed, PL-98] `IG_COORDINATOR_DEFAULT_PROFILES` (a new corpus's profiles, section 3.2) |
 | Secrets | the database credential of role `coordinator` |
 | Health | `GET /health` (process alive); `GET /ready` (database reachable, and its migration ledger at the last migration this release reads or beyond) |
 | Metrics | queue depth and oldest queued age by job type; running jobs; job duration; attempts; dead jobs; scheduler lag (newest `event_seq` minus cursor); pipeline lag (newest sealed `batch_seq` minus newest epoch's `through_batch_seq`, both from event payloads). [Proposed] Gauges read from the database at each scrape. By job type: `pipeline_jobs_queued`, `pipeline_oldest_queued_seconds` (since the oldest queued job became available), `pipeline_jobs_running`, `pipeline_jobs_dead`, and `pipeline_jobs_succeeded` with the totals `pipeline_succeeded_job_seconds` and `pipeline_succeeded_job_attempts`. By corpus: `pipeline_scheduler_lag_events`, `pipeline_lag_batches`. Every replica reports the same values, so a dashboard takes `max` across replicas, never `sum`; the totals are read as gauges, not counters |

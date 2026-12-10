@@ -163,7 +163,7 @@ itself is needed only as a regression reference. The gate's run and its result:
 | | |
 |---|---|
 | **Objectives** | Remove every cost that grows with the corpus per batch; adopt the proposal's Phase 2 mechanisms one at a time, each validated against the parity profile. |
-| **Components** | `ingestion` (document parsers, adaptive chunker, the per-corpus vector index and partitions, created at run time: PL-30), `entity` (extractor optimisations, language routing, `normalised` and `blocked` resolution, automaton projection), `graph` (`ann` and `sampled` modes, corpus-relative caps). [Proposed] Also what M2 defers (PL-27 to PL-29): `merge` changes, `entity.consolidate`, timer firing, `redirects` and `cooccurrence`; the running limits of `claim_job` and the extractor's GPU image; the `lexical` retro-projection mode; `reextract`, `rebuild_corpus` and per-batch `reresolve` jobs with kept staging |
+| **Components** | `ingestion` (document parsers, adaptive chunker, the per-corpus vector index and partitions, created at run time: PL-30), `entity` (extractor optimisations, language routing, `normalised` and `blocked` resolution, automaton projection), `graph` (`ann` and `sampled` modes, corpus-relative caps). [Proposed] Also what M2 defers (PL-27 to PL-29): `merge` changes, `entity.consolidate`, timer firing, `redirects` and `cooccurrence`; the running limits of `claim_job` and the extractor's GPU image ([Proposed, PL-96] which M-run brings forward); the `lexical` retro-projection mode; `reextract`, `rebuild_corpus` and per-batch `reresolve` jobs with kept staging |
 | **Prerequisites** | M2; **a scale corpus** (P-1 in [11 §11](infrastructure/11-deployment-operations-ssd.md#11-open-questions-and-prerequisites)); GPU capacity for a full extraction |
 | **Required contracts** | none new; new profiles of existing kinds |
 | **Implementation dependencies** | benchmarks of Stages 1–4 on the reference corpus as the baseline |
@@ -326,8 +326,8 @@ choices (the chat model, ADR 0009, the corpora, the renderer, the demo profile):
 [`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md). Its gate, passed:
 [`docs/reports/mdemo-upload-to-map.md`](../reports/mdemo-upload-to-map.md).
 
-**M-run: clone to map** follows M-demo, before M3 (owner, 2026-12-10; PL-95). It changes no stage's scope: the
-models run inside the Compose project from files fetched beforehand, a person starts a load from the page, the page
+**M-run: clone to map** follows M-demo, before M3 (owner, 2026-12-10; PL-95). It adds no stage and takes one item
+from Stage 5, the extractor's GPU image (PL-96): the models run inside the Compose project from files fetched beforehand, a person starts a load from the page, the page
 takes the design the owner chose, and the summaries' prompt answers M-demo's gate (PL-102). Its implementation plan,
 with its work packages, its gates and the owner's choices (the demo list, summaries only with a key, the documents
 that stay, the request budget, the design): [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).

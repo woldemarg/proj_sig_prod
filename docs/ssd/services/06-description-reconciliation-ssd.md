@@ -191,7 +191,7 @@ are data in that file and are left out here. The default passport profile:
 | `route` | gateway route for generation | `summary` |
 | `prompt` | prompt template and its version | Open (to be written and evaluated). [Proposed, PL-89] Version 1, in the default profile: a system text (the shape, the language of the passages), a user template of the terms, the names, the numbered neighbours and the passages, and a repair text that states what failed. [Proposed, PL-102] Version 2 replaces it: the text says what the node is about, in the language of its passages, never names its own input (passages, node, terms), and fixes the title's case; the user template lists a community's parts apart from its neighbours |
 | `context.chunks`, `context.neighbours`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens. [Proposed, PL-89] Up to 8 neighbours of each kind (section 7.5) |
-| `context.children` | a community's parts | [Proposed, PL-102] The number of a community's largest children, of the run its passport was computed on, listed as its parts with their top terms, apart from its neighbours; its passages are drawn from them (section 7.5). A concept has none |
+| `context.children` | a community's parts | [Proposed, PL-102] The number of a community's largest children, of the run its passport was computed on, listed as its parts with their top terms, apart from its neighbours but numbered with them; its passages are drawn from them (section 7.5). A concept has none |
 | `context.min_words` | the floor of a passage | [Proposed, PL-102] A representative chunk of fewer words is passed over; when every one is below it, the longest is kept, so a request never goes out without a passage |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
 | `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2). [Proposed, PL-89] `[100, 1200]`, a starting value that the sample of WP8.8 reviews |
@@ -587,8 +587,7 @@ jobs, which wait while it runs.
 [Proposed, PL-102] A node smaller than the profile's `prewarm.min_size` is not selected, at a level of
 `prewarm.levels` as below them, by the size the selection already ranks by: a community's memberships, a concept's
 member count. The `top_n` largest are chosen first, as above, so the floor only drops nodes from them and never reaches
-further down. In WP8.9's run eight of the thirteen top-level communities held six memberships or fewer and each got a
-paid summary nobody had asked for; a reader's request still generates such a node.
+further down. A reader's request still generates such a node.
 
 [Intended] The proposal also pre-warms the most visited nodes. `summaries.requests` counts on-demand requests per
 node so that this can be added without a new data flow; it is not used in the first version (section 12, D-3).
@@ -669,11 +668,11 @@ invalid twice and a node without a passport. A stored summary's `usage` sums its
 requests; a failed generation stores none, since a row's usage is its text's, and the gateway's metrics count every
 request's tokens.
 
-[Proposed, PL-102] Under version 2 of the prompt a community's context changes in three ways, because WP8.9's sample
-showed its largest communities written from the few passages nearest their centre, which described another thing than
-their terms. First, its `context.children` largest children, of the run its passport is based on, by the order above,
-are listed as its parts with their three top terms, in a list of their own and no longer among the neighbours; the
-neighbours keep the communities joined by the heaviest edges. Second, its passages are drawn from the parts'
+[Proposed, PL-102] Under version 2 of the prompt the context changes in three ways. First, a community's
+`context.children` largest children, of the run its passport is based on, ordered as above (a level-1 community by
+its `size`, a concept by its member count), are listed as its parts with their three top terms, under a heading of
+their own and no longer among the neighbours; the neighbours keep the communities joined by the heaviest edges. The
+parts and the neighbours share one numbering, so `Links:` may still name a part. Second, its passages are drawn from the parts'
 representative chunks in turn, the first of each part, then the second of each, up to `context.chunks`, each chunk
 once (a chunk can represent more than one node), and topped up from the community's own when the parts give fewer, so
 a community of one or two parts still gets its full number. Third, for every node, a representative chunk of fewer

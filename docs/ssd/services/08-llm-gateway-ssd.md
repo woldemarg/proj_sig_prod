@@ -236,6 +236,7 @@ What it maps back:
 | provider rejected the request as invalid (4xx other than 408 and 429; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
 | provider error, connection failure, or provider authentication failure (an `anthropic` backend: also 402 and 404) | 502 | `upstream_error` | true (false for authentication and, on an `anthropic` backend, for 402 and 404) |
 | provider timeout | 504 | `upstream_timeout` | true |
+| [Proposed, PL-96] an embedding route's backend cannot be reached (no connection) | 503 | `dependency_unavailable` | true |
 
 [Proposed] An `anthropic` backend's failures are mapped by the SDK's exception class and the provider's error type,
 not by status alone, since an error inside a stream carries no useful status: a timeout and a 504 are
@@ -244,7 +245,10 @@ and 404 are `upstream_error`, not retryable, since they concern the gateway's co
 400 and 413 are `invalid_request`; 429 is `rate_limited`, not retryable when the provider's error says a spend limit
 is reached. A wrong key thus surfaces as a non-retryable `upstream_error` on the first request (PL-62). The SDK does
 not check an answer's shape, so an answer that is no message, a body that is no JSON or JSON without a message's
-fields, is `upstream_error` too, and the route's fallback may answer (PL-86).
+fields, is `upstream_error` too, and the route's fallback may answer (PL-86). [Proposed, PL-96] On an embedding
+route a connection failure is `dependency_unavailable`, not `upstream_error`, so that a caller can tell a backend
+that is away, which comes back, from a failure that an input may cause again (02 §7.2); a chat route keeps
+`upstream_error`, which its fallback reads.
 
 Versioning: `/v1`; [10 §10](../infrastructure/10-contracts-and-data-models.md#10-versioning-and-compatibility).
 
@@ -279,9 +283,9 @@ Rules:
    `${NAME}` of the routes file, refuses the start, as for every backend; a wrong key is a non-retryable
    `upstream_error` on the first request (PL-62). [Proposed, PL-96] An embedding route whose probe failed is probed
    again at a bounded pace until it passes, and `/ready` follows, so a gateway that started before its model server
-   was up needs no restart. A route whose request finds its backend away (no connection, a time-out, a retryable
-   failure of the backend) is marked unprobed again and probed at the same pace until it passes; a route that passed
-   is never probed on a timer. `/ready` is therefore the gateway's one statement that every embedding route answers,
+   was up needs no restart. An embedding route whose request cannot reach its backend (`dependency_unavailable`)
+   is marked unprobed again and probed at the same pace until it passes; a time-out or a failure the backend answers
+   leaves it as it is, and a route that passed is never probed on a timer. `/ready` is therefore the gateway's one statement that every embedding route answers,
    and the callers that wait for it (ingestion, 02 §9) follow it.
 2. **No retries.** One attempt per backend in the route's list. [Proposed] An `anthropic` backend's SDK client has its
    own retries off (PL-62).
@@ -366,8 +370,9 @@ two routes of the live runs' routes file, `summary` and `summary_adaptive` (PL-9
 [report](../../reports/stage8-summaries.md)). Adaptive thinking thought on six of ten requests, and then wrote 1.5 to
 2.4 times the output tokens, and its first text came up to 2.3 times later, for summaries of the same shape. M-demo's
 gate repeated the comparison on five nodes: adaptive thinking thought on three, wrote 489 output tokens on average
-against 224, and its first text came after 2.86 s against 1.04 s (the times in the gate's
-[report](../../reports/mdemo-upload-to-map.md), the tokens in M-run's [plan](../../plans/mrun-clone-to-map.md)); the
+against 224, and its first text came after a median of 2.86 s against 1.04 s (the times in the gate's
+[report](../../reports/mdemo-upload-to-map.md); the tokens and the count of nodes that thought, from the samples
+outside the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); the
 texts had the same shape and the same faults, which come from the prompt and its context. [Proposed, PL-102] So
 `thinking` stays `disabled`, the question the owner left open at that gate is closed, and one chat route remains: `summary_adaptive` leaves with
 the live runs' routes files. In the Compose project's base file the `summary` route names the stub,

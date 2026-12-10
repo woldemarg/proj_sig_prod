@@ -103,6 +103,8 @@ The values the proposal mentions (`l_min` 120–150 tokens; `l_max` at most 450 
 512–600 for the English one; parents of 1,500–2,000 tokens) are the proposal's starting points, not validated
 settings. They go into the first `adaptive_parent_child` profile and are tuned in Stage 5.
 
+[Proposed, PL-97] The service registers its chunking profiles at start, with its embedding profiles (section 3.2).
+
 ### 3.2 Embedding profile
 
 | Parameter | Meaning |
@@ -170,6 +172,7 @@ the retrieval gate's corpus keeps its own profiles with its tool.
 | `batches` | `batch_id`; unique (`corpus_id`, `batch_seq`) | `state` (`open`, `sealed`), `sealed_at`, `chunks_added`, `chunks_retired`, `documents` |
 | `batch_chunks` | (`corpus_id`, `batch_seq`, `chunk_id`) | `op` (`add`, `retire`), `position` (for `add`: 0-based, deterministic) |
 | `submissions` | `submission_id` | `corpus_id`, `label`, `declared_documents`, `created_at`; [Proposed, PL-99] `job_id`, the load job of a submission that `submissions:load` opened, null otherwise |
+| `submission_titles` | [Proposed, PL-99] (`submission_id`, `ordinal`) | `title` as requested; `document_id`, the document registered for it, whatever title the source returned it under, or `skipped`, why it holds none; written by the load job (section 7.7) |
 | `failures` | (`document_id`, `document_version`, `stage`, `attempt`) | `error` (jsonb), `occurred_at` |
 
 A document's state is its current version's: no column of `documents` copies it, and its readers join the current version (IM-36).
@@ -228,8 +231,8 @@ writes, `reader` for reads.
 | `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
-| `POST /v1/corpora/{corpus_id}/submissions:load` | [Proposed, PL-99] `{label, titles}` (role `operator`) | `202` `{submission_id, job_id}`: a submission that declares as many documents as there are titles, and its load job (section 7.7); `conflict`, naming the job, while a load of the corpus is queued or running |
-| `GET /v1/corpora/{corpus_id}/submissions` | [Proposed, PL-99] `cursor?`, `limit?` | page of the corpus's submissions, newest first, each with its documents by state against the number declared and, for a load, its job's state and result |
+| `POST /v1/corpora/{corpus_id}/submissions:load` | [Proposed, PL-99] `{label, titles}` (role `operator`): 1 to 1,000 titles, each as a document's title | `202` `{submission_id, job_id}`: a submission that declares as many documents as there are titles, its titles, and its load job (section 7.7); `conflict`, naming the job, while a load of the corpus is queued or running |
+| `GET /v1/corpora/{corpus_id}/submissions` | [Proposed, PL-99] `cursor?`, `limit?` (role `reader`) | page of the corpus's submissions, newest first, each with its documents by state against the number declared and, for a load, its job's state and result |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
 | `GET /v1/corpora/{corpus_id}/batches` | `cursor?`, `limit?` | page of batches |
 
@@ -289,7 +292,7 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 |---|---|---|
 | consumes job | `ingestion.process_document` | input: `document_id`, `document_version`, `chunking_profile`, `embedding_profile`; the job's `profile_id` is the chunking profile (an embedding profile change is a new corpus, [09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
 | consumes job | `ingestion.copy_documents` | `rebuild_corpus` campaign; scope: the new corpus; input `{from_corpus_id}`; registers the current version of every document of the old corpus that is not `deleted`, from its stored source file, as at `POST documents`, and enqueues its `ingestion.process_document`; resumable by the natural key (`corpus_id`, `external_id`) |
-| consumes job | `ingestion.load_articles` | [Proposed, PL-99] `submissions:load`; scope: the corpus; input `{submission_id, titles}`; result `{registered, skipped, documents, batches}`; no completion event: the documents' own jobs and the seals report (section 7.7) |
+| consumes job | `ingestion.load_articles` | [Proposed, PL-99] `submissions:load`; scope: the corpus, id the `submission_id`; input `{submission_id}`; result `{documents, skipped, batches}`; no completion event: the documents' own jobs and the seals report (section 7.7) |
 | emits | `ingestion.document.ready.v1` | on completion of `ingestion.process_document` |
 | emits | `ingestion.document.failed.v1` | on a final failure of `ingestion.process_document` (section 7.2) |
 | emits | `ingestion.batch.sealed.v1` | by the sealing step (section 7.3) |
@@ -331,12 +334,8 @@ it as a version of its own (IM-27). It calls the API through the edge proxy with
 registers and seals, read from `IG_API_TOKEN`, and sends no identity header (PL-47). Other sources get their own loader
 on the same API.
 
-[Proposed, PL-99] The loader's functions also run inside the service, as the load job (section 7.7), and it changes
-in three ways for both: it registers under a submission it is given, where the job's request opened one; when the
-source answers `429` it waits as long as the source asks, up to a bound, without spending a try; and it sends the
-user agent the deployment names (`IG_INGESTION_SOURCE_USER_AGENT`) to the source the deployment names
-(`IG_INGESTION_SOURCE_URL`, the MediaWiki API by default). A run that registered nothing fails instead of succeeding
-empty, and a title skipped is counted, not only printed.
+[Proposed, PL-99] The loader's functions also run inside the service, as the load job (section 7.7); its wait on
+`429` and the source's address and user agent hold for the command line too.
 
 ---
 
@@ -400,11 +399,13 @@ one sign of a final failure, whatever the cause (not retryable, last attempt, le
 operator cancelled cannot fail a version that a retry has queued again (IM-28).
 
 **The route away.** [Proposed, PL-96] An embed step whose gateway call fails, once its deadline has passed, because
-the route's backend or the gateway is away (a retryable `upstream_error` or `upstream_timeout` from the gateway, or
-`dependency_unavailable` when the gateway cannot be reached) gives the job back to the queue with its attempt unspent,
-as a job released at shutdown is, and clears the worker's readiness (section 9): no worker claims again until the
-gateway serves the route. Only such an absence is treated so; any other failure, a refused input among them, spends
-an attempt as before. A restart of the embeddings server in the middle of a load therefore loses no document.
+the gateway or the route's backend cannot be reached (`dependency_unavailable`: from the gateway's client when the
+gateway is away, and from the gateway when it cannot connect to the backend, [08 §7](08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions))
+gives the job back to the queue with its attempt unspent, as a job released at shutdown is, and clears the worker's
+readiness (section 9): no worker claims again until the gateway serves the route. Only such an absence is treated so.
+A time-out, a failure the backend answers and an answer of another shape may come from the input itself and spend an
+attempt as before, so one document cannot hold the worker in a loop. A restart of the embeddings server in the middle
+of a load therefore loses no document.
 
 **Earlier content again.** Content equal to the current version is a no-op (`200`). Content equal to an older,
 superseded version gets a new version number; chunk texts and mentions are reused by `text_hash`.
@@ -514,24 +515,29 @@ itself, so that a page can start one and a restart neither loses nor repeats it.
 1. **The request.** `POST /v1/corpora/{corpus_id}/submissions:load` (role `operator`) takes `{label, titles}`. In one
    transaction, under the corpus's advisory lock that registration takes, it refuses with `conflict`, naming the job,
    when a load of the corpus is queued or running; otherwise it opens a submission declaring as many documents as
-   there are titles, enqueues `ingestion.load_articles` through `pipeline.enqueue_load_job`
+   there are titles, stores the titles in `submission_titles` (section 5), enqueues `ingestion.load_articles` through
+   `pipeline.enqueue_load_job`
    ([09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)) under
-   the corpus's bound `chunking` profile, and stores the job's id in the submission. Two requests at once start one
-   load.
+   the corpus's bound `chunking` profile, scoped by the submission, and stores the job's id in the submission. Two
+   requests at once start one load. The job's input names the submission only: the titles are data of the service,
+   not of the job (10 §5).
 2. **The job.** A second worker thread of the ingestion process runs it, so documents are processed while titles are
    still being fetched. Its handler is the loader (section 6.5), called on the service's own API over the loopback
-   with the identity headers of an operator, which the proxy would otherwise set: fetch, register under the job's
-   submission, wait until none of its documents is `registered` or `processing`, seal until nothing is pending. Every
-   wait, a `429`'s included, is slept in short slices that check the lease, so a job that lost its lease stops
-   within one slice.
-3. **Again after a failure or a restart.** The job first reads the submission's documents and fetches only the titles
-   that have none: nothing is registered twice (ING-1), the source is not asked again for what is stored, and an
-   article edited meanwhile does not become a second version.
-4. **The result.** `{registered, skipped, documents, batches}`: a title with no article, or a disambiguation page,
-   registers nothing and is counted as skipped. A run that registered nothing fails, so a machine without a route to
-   the source ends in a dead job, which an operator retries with `POST /v1/jobs/{job_id}:retry`. The job has no
-   completion event; it is unfinished work of the corpus, so a campaign is refused while it is queued, running or
-   dead ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)).
+   with the identity headers of an operator, which the proxy would otherwise set: fetch each of the submission's
+   titles that has no document, register it under the submission and record the document on the title's row (the
+   source may return the article under another title, after a redirect or a normalisation), or record why it was
+   skipped; then wait until none of the submission's documents is `registered` or `processing`, and seal until
+   nothing is pending. Every wait, a `429`'s included, is slept in short slices that check the lease, so a job that
+   lost its lease stops within one slice.
+3. **Again after a failure or a restart.** The job fetches only the titles whose row has no document: nothing is
+   registered twice (ING-1), the source is not asked again for what is stored, and an article edited meanwhile does
+   not become a second version. A job that stopped after its last registration only waits and seals.
+4. **The result.** `{documents, skipped, batches}`: the titles that hold a document, those that do not (no article, a
+   disambiguation page, or no answer after the tries), and the batches the job sealed. A job that ends with no title
+   holding a document fails, so a machine without a route to the source ends in a dead job, which an operator retries
+   with `POST /v1/jobs/{job_id}:retry`. The job has no completion event; it is unfinished work of the corpus, so a
+   campaign is refused while it is queued, running or dead
+   ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)).
 
 A load is finished when its job is, not when the count of documents reaches the number declared. It seals as the
 loader does, so automatic sealing stays open (IM-28).
@@ -560,7 +566,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 | External dependencies | PostgreSQL with the vector extension (no BM25 extension: O-3); blob store; `llm-gateway` |
 | Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11). [Proposed, PL-99] A second thread runs the load job (section 7.7); `IG_INGESTION_SOURCE_URL` (the article source's API; the MediaWiki API by default) and `IG_INGESTION_SOURCE_USER_AGENT` (the user agent sent to it, which a deployment sets to name a contact; empty means the default) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
-| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route, once, after which the check holds; while no such profile is bound, the gateway answers `GET /v1/routes` (IM-35). [Proposed, PL-96] The check does not latch: it is the gateway's own `/ready` together with the route check, asked at the worker's poll pace while it fails, and cleared by a document job that finds the route away (section 7.2); the workers claim no job while it fails, so a job queued while a model loads keeps its tries |
+| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route, once, after which the check holds; while no such profile is bound, the gateway answers `GET /v1/routes` (IM-35). [Proposed, PL-96] IM-35's latch is amended: the check does not latch; it is the gateway's own `/ready` together with the route check, asked at the worker's poll pace while it fails, and cleared by a document job that finds the route away (section 7.2); the workers claim no job while it fails, so a job queued while a model loads keeps its tries |
 
 Common variables and conventions: [11 §4](../infrastructure/11-deployment-operations-ssd.md#4-configuration).
 

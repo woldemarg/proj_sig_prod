@@ -119,7 +119,7 @@ calibration.
 [Proposed, PL-97] The `qwen3` profile becomes a default of the service: a file `live.json` beside `profiles.json`,
 registered at start-up with it, so a deployment can name it for a new corpus without a tool. Its content is the
 sweep's result at the fitted factor 0.9 ([report](../../reports/stage9-live-profile.md)); the id does not change. Every
-`profiles.json` stays one profile per kind, as the tests and tools that read it expect.
+`profiles.json` stays as it is, as the tests and tools that read it expect.
 
 ### 3.2 Structural profile
 

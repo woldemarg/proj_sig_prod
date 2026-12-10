@@ -7,7 +7,7 @@ explore that graph at production scale.
 **Everything here is a specification: the contract the code in this repository is built against.** Milestones M1,
 M2 and M-demo (roadmap Stages 0 to 4, then 6, 7, 9 and 8) are implemented: the ingestion boundary, the dual graph
 grown batch by batch in PostgreSQL equal to the prototype, three in-place campaigns, the prototype's bridge query as
-a service behind the edge proxy, communities in two levels, a passport and a summary for every node, and the map in
+a service behind the edge proxy, communities in two levels, a passport for every node and its summary when a chat model is bound, and the map in
 the browser. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built; [12](12-implementation-roadmap.md)
 says what comes next.
 
