@@ -202,11 +202,13 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
         state.update(versions=versions, revision=revision, max_len=max_len)
         with pytest.raises(RuntimeError, match=refusal):
             extract.load(PARITY, "cuda", 8)
-    state.update(max_len=PARITY["max_tokens"], free=3 * 2**30)
-    calls.clear()
-    with pytest.raises(RuntimeError, match="3.0 GiB of cuda's memory free, 3.5 GiB needed"):
-        extract.load(PARITY, "cuda", 8)
-    assert calls == {"mem_get_info": "cuda"}  # refused before the model is read (11 §8)
+    state["max_len"] = PARITY["max_tokens"]
+    for free, said in [(3 * 2**30, 3072), (extract.FREE - 1, 3583)]:  # a byte short still reads as short
+        state["free"] = free
+        calls.clear()
+        with pytest.raises(RuntimeError, match=f"{said} MiB of cuda's memory free, 3584 MiB needed"):
+            extract.load(PARITY, "cuda", 8)
+        assert calls == {"mem_get_info": "cuda"}  # refused before the model is read (11 §8)
     calls.clear()
     extract.load(PARITY, "cpu", 8)
     assert "mem_get_info" not in calls  # the processor's memory is not the card's

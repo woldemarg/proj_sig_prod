@@ -102,7 +102,7 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
         if Path(cached).name != encoder["revision"]:
             raise RuntimeError(f"the cache's `main` of the label encoder {encoder['name']} is not the pinned revision")
     if device.startswith("cuda") and (free := importlib.import_module("torch").cuda.mem_get_info(device)[0]) < FREE:
-        raise RuntimeError(f"{free / 2**30:.1f} GiB of {device}'s memory free, {FREE / 2**30:.1f} GiB needed (11 §8)")
+        raise RuntimeError(f"{free // 2**20} MiB of {device}'s memory free, {FREE // 2**20} MiB needed (11 §8)")
     gliner = importlib.import_module(library["name"]).GLiNER.from_pretrained(
         model["name"], revision=model["revision"], local_files_only=True, map_location=device
     )
