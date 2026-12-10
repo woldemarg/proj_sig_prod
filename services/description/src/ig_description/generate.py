@@ -101,8 +101,8 @@ class Context:
 
 def tokens(text: str) -> int:
     """A text's tokens, estimated from its bytes: three to a token."""
-    # ponytail: an estimate by bytes, no tokeniser; on the reference corpus it stays above the provider's count
-    # (docs/reports/stage8-summaries.md), a tokeniser if a corpus's script packs fewer bytes into a token
+    # ponytail: an estimate by bytes, no tokeniser; on the reference corpus the provider counted at most the input that
+    # docs/reports/stage8-summaries.md gives for a first request, under the bound; a tokeniser if a corpus nears it
     return math.ceil(len(text.encode()) / 3)
 
 
