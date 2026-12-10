@@ -4,14 +4,15 @@ worker back."""
 
 import json
 from pathlib import Path
+from typing import Any, cast
 
+import pytest
 from ig_common.profiles import profile_set, register
 from ig_ingestion.worker import RoutesReady
 from ingestiontest import Gateway, client_of
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
 
-pytestmark = needs_database
 ROOT = Path(__file__).resolve().parents[1]
 SETS = [("ig_ingestion", "ingestion"), ("ig_graph", "graph")]  # each service's package and role
 IDS = {  # the ids under which the live tools registered these profiles (M-demo's live corpus)
@@ -29,6 +30,7 @@ def started(url: str) -> dict[str, list[str]]:
     return ids
 
 
+@needs_database
 def test_each_live_set_has_the_ids_the_tools_registered_and_a_second_start_adds_nothing(url: str) -> None:
     first = started(url)
     assert {package: ids[len(profile_set(package)) :] for package, ids in first.items()} == IDS  # after profiles.json
@@ -47,6 +49,7 @@ def test_the_live_embeddings_are_the_parity_route_uncentred_and_the_gate_corpus_
     ]
 
 
+@needs_database
 def test_a_registered_qwen3_profile_that_no_corpus_binds_holds_ingestion_back_only_once_bound(url: str) -> None:
     started(url)
     gateway = Gateway()  # its routes serve no Qwen3 route, as the stub stack's do
@@ -54,3 +57,8 @@ def test_a_registered_qwen3_profile_that_no_corpus_binds_holds_ingestion_back_on
     [qwen3] = [p["config"] for p in profile_set("ig_ingestion", "live.json") if p["name"] == "qwen3"]
     bind(url, "c", "qwen3", embedding=qwen3)
     assert not RoutesReady(role_url(url, "ingestion"), client_of(gateway))()
+
+
+def test_a_service_without_its_profiles_json_does_not_start() -> None:  # only `live.json` is optional
+    with pytest.raises(FileNotFoundError):
+        register(cast(Any, None), "ig_common")  # read before any statement, so no connection is asked

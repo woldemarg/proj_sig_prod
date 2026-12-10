@@ -8,9 +8,9 @@ on the cosine scale, not one threshold.
 ## Answer
 
 - **The `qwen3` growth profile is the parity profile with the cosine distance of its five cosine-scale values
-  multiplied by 0.9** (`tools/live/profiles.json`). On the reference articles' 3,115 chunks, embedded by Qwen3, it
-  grows **319 concepts, 353 related pairs and 7,899 memberships**. The reference, grown from its own vectors under the
-  parity profile, has 387, 730 and 6,400, the M1 gate's counts.
+  multiplied by 0.9** (`tools/live/profiles.json`; since PL-97, the graph service's `live.json`). On the reference
+  articles' 3,115 chunks, embedded by Qwen3, it grows **319 concepts, 353 related pairs and 7,899 memberships**. The
+  reference, grown from its own vectors under the parity profile, has 387, 730 and 6,400, the M1 gate's counts.
 - **It is not a calibration.** The factor keeps the live map from being one concept or three thousand. It was chosen
   from the grid set before the sweep by the rule decision 28 states, and the grid was not refined: the concept count
   falls from 799 at 0.8 to 319 at 0.9.
@@ -51,14 +51,13 @@ lower factor on a tie. 0.9 is 68 concepts from the reference, 1.0 is 196 and 0.8
    batches, once per factor, and the reference's own vectors once under the parity profile. Each growth ran in a
    process of its own with one numeric thread, under the graph image's settings (`OPENBLAS_NUM_THREADS=1`,
    `OMP_NUM_THREADS=1`, `OPENBLAS_CORETYPE=Haswell`): ten and a half minutes for the nine growths on 16 cores.
-3. `tests/test_live_tools.py` holds the scaling, the choice and `profiles.json` equal to the parity profile at 0.9.
+3. `tests/test_live_tools.py` holds the scaling, the choice and `profiles.json` equal to the parity profile at 0.9
+   (the last, since PL-97, `services/graph/tests/test_profiles.py`).
 
 ## Use
 
 `tools/compose/demo.py --live` binds corpus `live` to the gate's `qwen3` embedding profile and this growth profile
 (decisions 28 to 30). The live upload is reported at the Stage 9 gate (WP9.8) and gates nothing.
-
-Since M-run (PL-97) the profile is a default of the graph service, its `live.json`, registered at its start, and `services/graph/tests/test_profiles.py` holds it equal to the parity profile at 0.9.
 
 ## Reproduce
 
