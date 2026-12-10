@@ -155,9 +155,10 @@ def test_the_model_loads_in_float32_with_the_host_servers_length_and_never_downl
 
 
 def test_a_card_below_its_share_is_refused_with_the_numbers(library: dict[str, Any]) -> None:
-    library["free"] = 2 * 2**30
-    with pytest.raises(SystemExit, match=r"2\.0 GiB of cuda's memory free, 3\.0 GiB needed"):
-        embedder.load("/models/qwen", "cuda")
+    for free, said in [(2 * 2**30, 2048), (embedder.FREE - 1, 3071)]:  # a byte short still reads as short
+        library["free"] = free
+        with pytest.raises(SystemExit, match=f"{said} MiB of cuda's memory free, 3072 MiB needed"):
+            embedder.load("/models/qwen", "cuda")
     assert "folder" not in library  # nothing loaded
     embedder.load("/models/qwen", "cpu")  # no card, no check
 

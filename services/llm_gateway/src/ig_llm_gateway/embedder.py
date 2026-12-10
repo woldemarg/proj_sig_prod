@@ -64,7 +64,7 @@ def load(folder: str, device: str) -> Embedder:
     except RuntimeError as unusable:  # no card, or a driver the locked build cannot use
         raise SystemExit(f"{device} cannot be used: {unusable}") from None
     if free < FREE:
-        raise SystemExit(f"{free / 2**30:.1f} GiB of {device}'s memory free, {FREE / 2**30:.1f} GiB needed")
+        raise SystemExit(f"{free // 2**20} MiB of {device}'s memory free, {FREE // 2**20} MiB needed")  # never equal
     sentence_transformers = importlib.import_module("sentence_transformers")
     model = sentence_transformers.SentenceTransformer(folder, device=device, model_kwargs={"dtype": torch.float32})
     model.max_seq_length = MAX_TOKENS
