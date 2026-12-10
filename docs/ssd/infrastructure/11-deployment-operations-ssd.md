@@ -275,7 +275,9 @@ Conventions:
 - [Proposed, PL-96] Model files are a mounted input, checked against a committed manifest (section 5.4): which model
   a corpus uses is its profile's (the extractor profile pins the revision, the embedding profile names the model), and
   the files only have to be the ones the manifest names. The model hub's own variables (`HF_HUB_CACHE`,
-  `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) are set by the model override, not by a deployment.
+  `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) are set by the model override, not by a deployment, and so are
+  `model-init`'s own: `IG_MODEL_SOURCE` (the mounted directory), `IG_MODEL_STORE` (the volume) and
+  `IG_MODEL_MANIFEST`.
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 

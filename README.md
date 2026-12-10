@@ -185,8 +185,36 @@ curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/w
   рекомендовано Qwen3-Embedding-0.6B, 1 024, без центрування).
 - **Сутності.** Екстрактор `stub` позначає кожен ряд слів з великої літери як згадку; паритетні прогони імпортують
   записані згадки прототипу. Справжній екстрактор (GLiNER) у стеку ще не ввімкнено: потрібні extra `model` в
-  образі, файли моделі і GPU (`IG_ENTITY_MODEL=parity`, `IG_ENTITY_DEVICE=cuda`) — це етап 5. Офлайн він працює вже
-  зараз: `tools/parity/fresh.py` на 8 ГБ GPU читає 58 чанків за секунду.
+  образі, файли моделі (2.5) і GPU (`IG_ENTITY_MODEL=parity`, `IG_ENTITY_DEVICE=cuda`) — це віха M-run. Офлайн він
+  працює вже зараз: `tools/parity/fresh.py` на 8 ГБ GPU читає 58 чанків за секунду.
+
+### 2.5 Файли моделей
+
+Справжні моделі стеку — сервер ембедингів Qwen3-Embedding-0.6B і екстрактор GLiNER із кодувальником міток — читають
+файли з каталогу `models/` у корені репозиторію. Його заповнюють один раз, до розгортання: ні збірка образів, ні
+розгортання, ні старт контейнера нічого не завантажують, а git і збірка образів цей каталог ігнорують. Три теки,
+кожна на ревізії, яку закріплює маніфест [`deploy/compose/models.json`](deploy/compose/models.json), разом ≈ 2 ГБ:
+
+```bash
+uvx --from huggingface_hub==1.33.0 hf download Qwen/Qwen3-Embedding-0.6B \
+  --revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3 --local-dir models/Qwen3-Embedding-0.6B
+uvx --from huggingface_hub==1.33.0 hf download knowledgator/gliner-bi-base-v2.0 \
+  --revision 3fdae58db008a8b4e0a803a920ce9bf6566aceed --local-dir models/gliner-bi-base-v2.0
+uvx --from huggingface_hub==1.33.0 hf download BAAI/bge-small-en-v1.5 \
+  config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
+  --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir models/bge-small-en-v1.5
+```
+
+Від кодувальника міток потрібні лише конфігурація й токенізатор: його ваги вже є в моделі екстрактора. Без uv — ті
+самі команди `hf` в одноразовому контейнері `python:3.12.16-slim-trixie` після `pip install huggingface_hub==1.33.0`, з
+`-v "$PWD/models:/models"` і `--local-dir /models/<тека>`. Теки, скопійовані з іншої машини, так само придатні:
+вирішує маніфест, а зайві файли (`README.md`, кеш клієнта) не заважають.
+
+Ці теки розкладатиме в том `models` одноразовий сервіс `model-init` (`python -m ig_common.model_store`), якого
+разом із сервісами моделей додасть файл перевизначення `models.yaml` віхи M-run ([план](docs/plans/mrun-clone-to-map.md),
+етап R2): так, як їх читає кожен завантажувач, звіривши кожен файл із маніфестом за розміром і SHA-256, з маркером,
+записаним останнім, тож наступний старт нічого не копіює, а перерване копіювання виконується знову. Відсутній,
+короткий чи змінений файл зупинить його з назвою файлу, і жоден сервіс моделей не стартує.
 
 ---
 
@@ -474,7 +502,7 @@ uv run python scripts/check.py lint types   # лише названі стаді
 |---|---|
 | [`docs/ssd/`](docs/ssd/README.md) | специфікація: огляд, цільова архітектура, SSD кожного сервісу, інфраструктура, ADR, машинозчитувані контракти, матриця простежуваності, дорожня карта |
 | [`docs/plans/`](docs/plans), [`docs/reports/`](docs/reports) | плани віх; звіти спайків, gate і віх |
-| [`libs/ig_common`](libs/ig_common) | спільний код сервісів: налаштування, логи, HTTP, міграції, словоформи, клієнт LLM-шлюзу |
+| [`libs/ig_common`](libs/ig_common) | спільний код сервісів: налаштування, логи, HTTP, міграції, словоформи, клієнт LLM-шлюзу, сховище файлів моделей |
 | [`services/`](services) | `coordinator`, `ingestion`, `llm_gateway`, `graph`, `entity`, `analytics`, `description`, `navigation` — по пакету на сервіс; `python -m <пакет>` запускає його |
 | [`web/`](web) | вебзастосунок карти знань: сторінка, стиль і модулі, які віддає проксі; їхні node-тести — у [`tests/web/`](tests/web) |
 | [`deploy/compose/`](deploy/compose), [`deploy/postgres/`](deploy/postgres) | Compose-проєкт; міграції всіх сервісів в одному порядку і тіла функцій бази |
