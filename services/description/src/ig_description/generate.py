@@ -19,6 +19,7 @@ generation's usage is counted by the gateway's metrics only: the row's `usage` i
 import datetime as dt
 import math
 import re
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -26,7 +27,8 @@ from typing import Any
 import httpx
 import psycopg
 from ig_common import gateway
-from ig_common.worker import JobFailed
+from ig_common.worker import JobFailed, envelope
+from psycopg.types.json import Jsonb
 
 from ig_description import passport, summaries
 
@@ -74,6 +76,7 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 LABEL_TERMS, LABEL_BYTES = 3, 100  # the top terms that name a neighbour without a title; a label's length
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
+GENERATED = "description.summaries.generated.v1"
 
 Ask = Callable[[dict[str, Any], Callable[[str], None] | None], tuple[str, str, dict[str, int]]]
 """A chat completion of a request body: its text, its finish reason and its usage. Given a callable, the answer's text
@@ -215,15 +218,16 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
 
 
 def asked(client: httpx.Client, deadline: float) -> Ask:
-    """The gateway's chat completion, whole: a retryable failure is sent again while `deadline` allows (08 §7)."""
+    """The gateway's chat completion, streamed when its pieces are wanted, else whole: a retryable failure is sent again
+    (a stream's, until text has come) while `deadline` (`time.monotonic`) allows, and every call, a repair's included,
+    ends by it (08 §7)."""
 
     def ask(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
-        answer = gateway.request(client, "POST", "/v1/chat/completions", body, deadline=deadline)
-        [choice] = answer["choices"]
-        text: str = choice["message"]["content"]
         if piece is not None:
-            piece(text)
-        return text, choice["finish_reason"], answer["usage"]
+            return gateway.streamed(client, body, piece, deadline)
+        answer = gateway.request(client, "POST", "/v1/chat/completions", body, deadline=deadline, bounded=True)
+        [choice] = answer["choices"]
+        return choice["message"]["content"], choice["finish_reason"], answer["usage"]
 
     return ask
 
@@ -237,10 +241,13 @@ def generate(
     ask: Ask,
     origin: str,
     delta: Callable[[str], None] | None = None,
+    correlation: str | None = None,
 ) -> str | None:
     """The node claimed with `token` generated under the summary `profile` (its id and configuration) and stored, the
     body passed to `delta` as it comes when given: the state written (`fresh`, `stale`, `failed`), or None when the
-    claim no longer holds. `conn` holds no transaction across the call (autocommit)."""
+    claim no longer holds. An `on_demand` summary stored appends `description.summaries.generated.v1` in the store's
+    transaction, under the request's `correlation` id (06 §7.5 step 5). `conn` holds no transaction across the call
+    (autocommit)."""
     profile_id, config = profile
     built = context(conn, corpus, node, config)
     if built is None:
@@ -287,4 +294,19 @@ def generate(
             and 1 - passport.similarity(built.sketch, current[0], current[2]) > config["stale_shift"]
         )  # the passport moved on while the model wrote, and the members shifted as the refresh would stale them
         state = "stale" if moved else "fresh"
-        return state if summaries.store(conn, corpus, node, token, made, state) else None
+        if not summaries.store(conn, corpus, node, token, made, state):
+            return None
+        if origin == "on_demand":  # pre-warming appends one event for its job (06 §7.4)
+            cause = correlation or str(uuid.uuid4())
+            payload = {"origin": origin, "count": 1, "summary_profile": profile_id, "node_refs": [node]}
+            event = envelope(
+                GENERATED,
+                f"node:{node}",
+                payload,
+                producer="description",
+                corpus_id=corpus,
+                correlation_id=cause,
+                causation_id=cause,
+            )
+            conn.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
+        return state

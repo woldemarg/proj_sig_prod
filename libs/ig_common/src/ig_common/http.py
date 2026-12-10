@@ -135,9 +135,10 @@ def event(data: str, name: str | None = None) -> str:
     return (f"event: {name}\n" if name else "") + f"data: {data}\n\n"
 
 
-def events(stream: AsyncIterator[str]) -> StreamingResponse:
+def events(stream: AsyncIterator[str] | Iterator[str]) -> StreamingResponse:
     """An event stream of `stream`'s events, sent as they come, and kept by no cache. The app's middleware passes it
-    through unbuffered, and a caller that leaves cancels `stream` where it waits."""
+    through unbuffered, and a caller that leaves cancels `stream` where it waits; a plain iterator is read on a worker
+    thread, and stops at its next event."""
     return StreamingResponse(stream, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 

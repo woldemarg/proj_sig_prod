@@ -8,14 +8,16 @@ dimension.
 
 It also answers the Anthropic Messages API's `POST /v1/messages`, the chat routes' provider in `dev` and `ci` (08 §9):
 a sentence that counts the words it read, a token being a word, cut by `max_tokens`; with `stream: true` the same
-answer as the provider's events, a text delta per word. A model name switches it, for the gateway's tests (08 §10):
-`think` leads with a thinking block of `THINKING` tokens, `refuse` declines, `late-refusal` declines after its text,
-`empty` answers no text, `slow` answers after two seconds, `shapeless` answers JSON without a message's fields, `plain`
-answers text that is no JSON, and `error:<status>:<type>[:<error code>]` answers that provider error. A stream only:
-`break` breaks the connection after the first word, `fail` sends an error event after it and `fail-first` before it,
-`pause` waits after it until the reader leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the
-provider's own stream of one request, recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds
-the bodies of its latest Messages requests.
+answer as the provider's events, a text delta per word. A model name switches it: `summary` answers in the shape of a
+summary (06 §7.5: a body, a `Title:` line and an empty `Links:` line), the base routes file's summary route; and for
+the gateway's tests (08 §10), `think` leads with a thinking block of `THINKING` tokens, `refuse` declines,
+`late-refusal` declines after its text, `empty` answers no text, `slow` answers after two seconds, `shapeless`
+answers JSON without a message's fields, `plain` answers text that is no JSON, and
+`error:<status>:<type>[:<error code>]` answers that provider error. A stream only: `break` breaks the connection after
+the first word, `fail` sends an error event after it and `fail-first` before it, `pause` waits after it until the
+reader leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the provider's own stream of one request,
+recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds the bodies of its latest Messages
+requests.
 """
 
 import asyncio
@@ -37,6 +39,11 @@ from ig_common import http, logs, settings
 THINKING = 5  # the tokens of the `think` model's thinking block, which count toward `max_tokens`
 OVERLOADED = {"type": "error", "error": {"type": "overloaded_error", "message": "the stub's error"}}
 RECORDED = Path(__file__).with_name("recorded.sse")
+
+SUMMARY = (
+    "The passages hold {words} words between them. This text stands in for their summary, since the stub is no model;"
+    " every node gets the same kind of text.\nTitle: A summary of {words} words\nLinks:"
+)
 
 
 def vector(text: str, dimensions: int) -> list[float]:
@@ -63,7 +70,8 @@ def message(body: dict[str, Any]) -> dict[str, Any] | Response:
     thought = min(THINKING, cap) if model == "think" else 0
     if thought:
         content.append({"type": "thinking", "thinking": "", "signature": "stub"})
-    reply = [] if model in ("refuse", "empty") else f"An answer to {len(read)} words.".split()
+    text = SUMMARY.format(words=len(read)) if model == "summary" else f"An answer to {len(read)} words."
+    reply = [] if model in ("refuse", "empty") else text.split(" ")  # a line break stays inside its word
     kept = reply[: cap - thought]
     if kept:
         content.append({"type": "text", "text": " ".join(kept)})

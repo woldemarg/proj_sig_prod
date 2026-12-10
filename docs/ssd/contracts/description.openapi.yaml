@@ -80,28 +80,27 @@ paths:
     post:
       tags: [summaries]
       operationId: getSummary
-      x-implemented-in: Stage 8
       description: >
-        The node's summary by the state `summaries_v1` gives it (06 §6.1). A node is claimed for a generation when it
-        is `absent`, `stale` (a `fresh` summary of another `summary` profile than the bound one included), `failed`
-        once its cool-down has passed, `fresh` with `refresh`, or `generating` under an expired claim (06 §7.5). A
-        generation outlives its reader. A `stale` row without text (a node closed before its first summary and active
-        again) answers as `absent` does (PL-88). A stream that waits for another caller's claim ends with the
-        closing `summary` and `done` when the row turns `fresh`, with `error` carrying the stored error when it fails,
+        The node's summary by the state `summaries_v1` gives it (06 §6.1). A node is claimed for a generation when it is
+        `absent`, `stale` (a `fresh` summary of another `summary` profile than the bound one included), `failed` once
+        its cool-down has passed, `fresh` with `refresh`, or `generating` under an expired claim (06 §7.5). A generation
+        outlives its reader. A `stale` row without text (a node closed before its first summary and active again)
+        answers as `absent` does (PL-88). A stream that waits for another caller's claim ends with the closing `summary`
+        and `done` when the row turns `fresh` or `stale`, with `error` carrying the stored error when it fails,
         `not_found` when it is closed, and `upstream_timeout` when the claim's time ends first. A repeated request finds
-        the node claimed or answered, so the claim is this operation's idempotency and it takes no `Idempotency-Key`
-        (10 §9, PL-88). `Accept: text/event-stream` streams the events below; `application/json`
-        answers at once. Events, each a server-sent event whose name is its type: `meta` (`SummaryMeta`), `summary`
-        (`Summary`: the text a stream opens with, and the stored text every generation closes with, which replaces
-        what the deltas showed), `delta` (`SummaryDelta`: body text only; the closing `Title:` and `Links:` lines
-        never reach a delta), `done` (`{}`), `error` (`ErrorResponse`, which ends the stream; the summary the stream
-        opened with, if it sent one, stands). Errors: `invalid_request` (a malformed body or node reference),
-        `unauthenticated`, `not_found` (an unknown node, or one whose status is not `active`; `details` names its
-        successors where redirects or lineage give them), `conflict` (the node is to be generated, but the corpus
-        binds no `summary` profile; a summary the row holds is still answered by its state), `rate_limited`,
-        `content_rejected` (the model declined, or its answer failed validation twice), `dependency_unavailable` (the
-        gateway is down; `details` carries the passport), and a `failed` summary within its cool-down and without
-        earlier text answers its stored error, with the passport in `details`.
+        the node claimed or answered, so the claim is this operation's idempotency and it takes no `Idempotency-Key` (10
+        §9, PL-88). `Accept: text/event-stream` streams the events below; `application/json` answers at once. Events,
+        each a server-sent event whose name is its type: `meta` (`SummaryMeta`), `summary` (`Summary`: the text a stream
+        opens with, and the stored text every generation closes with, which replaces what the deltas showed), `delta`
+        (`SummaryDelta`: body text only; the closing `Title:` and `Links:` lines never reach a delta), `done` (`{}`),
+        `error` (`ErrorResponse`, which ends the stream; the summary the stream opened with, if it sent one, stands).
+        Errors: `invalid_request` (a malformed body or node reference), `unauthenticated`, `not_found` (an unknown node,
+        or one whose status is not `active`, a community's being its identity's even while an older served map shows it;
+        `details` names its successors where redirects or lineage give them), `conflict` (the node is to be generated,
+        but the corpus binds no `summary` profile; a summary the row holds is still answered by its state),
+        `rate_limited`, `content_rejected` (the model declined, or its answer failed validation twice),
+        `dependency_unavailable` (the gateway is down; `details` carries the passport), and a `failed` summary within
+        its cool-down and without earlier text answers its stored error, with the passport in `details`.
       security:
         - serviceToken: []
       parameters:

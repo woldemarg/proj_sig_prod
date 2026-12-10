@@ -4,11 +4,13 @@ writes nothing; `IG_NAVIGATION_LAYOUT_DATABASE_URL` connects as role `navigation
 which registers the profiles and runs one worker of `navigation.build_layout` on another thread (PL-59). A database out
 of reach at the start ends the process, so that it is restarted. When the server stops, the layout being built goes back
 to the queue (11 §9). `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller
-`navigation`, which embeds a search's question."""
+`navigation`, which embeds a search's question; `IG_DESCRIPTION_API_URL` and the same token reach the description API,
+which answers a node's summary (06 §9)."""
 
 import logging
 import sys
 
+import httpx
 import psycopg
 import uvicorn
 from ig_common import gateway, logs, settings
@@ -19,6 +21,7 @@ from pydantic import PositiveInt
 from ig_navigation import api, layout
 
 log = logging.getLogger("ig_navigation")
+SUMMARY_TIMEOUT = 300.0  # seconds a summary's answer may be silent: beyond description's default claim of 120 s
 
 
 class Settings(settings.Settings):
@@ -33,6 +36,7 @@ class Settings(settings.Settings):
     navigation_search_candidates: PositiveInt = 200  # of each list, dense and lexical (07 §7.3)
     navigation_search_deadline: settings.Seconds = 2.0  # for each gateway request of a search (07 §8)
     llm_gateway_url: str
+    description_api_url: str
     service_token: settings.Secret
 
 
@@ -55,6 +59,11 @@ def main() -> None:
             config.llm_gateway_url, config.service_token, "navigation", timeout=config.navigation_search_deadline
         ),
         config.navigation_search_candidates,
+        httpx.AsyncClient(  # a waiting stream may be quiet until the claim's time ends
+            base_url=config.description_api_url,
+            headers={"Authorization": f"Bearer {config.service_token}", "X-Caller": "navigation"},
+            timeout=httpx.Timeout(SUMMARY_TIMEOUT, connect=5.0),
+        ),
     )
     with serving(worker):
         uvicorn.run(app, host=config.navigation_http_host, port=config.navigation_http_port, log_config=None)

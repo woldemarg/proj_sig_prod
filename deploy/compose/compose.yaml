@@ -143,6 +143,9 @@ services:
     environment:
       IG_DATABASE_URL: postgresql://description:${IG_DESCRIPTION_DB_PASSWORD:-description}@postgres:5432/insightgraph
       IG_DESCRIPTION_HTTP_HOST: 0.0.0.0
+      IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # summaries; without the gateway a held text is still answered
+      IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_DESCRIPTION:-description}
+      IG_DESCRIPTION_NAVIGATION_TOKEN: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}  # the token navigation presents
     restart: unless-stopped
     healthcheck:
       <<: *probe
@@ -160,6 +163,7 @@ services:
       IG_NAVIGATION_HTTP_HOST: 0.0.0.0
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # a search's question; without the gateway, search is lexical
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
+      IG_DESCRIPTION_API_URL: http://description:8086  # a node's summary; without description, node details still answer
     restart: unless-stopped
     healthcheck:  # ready once the read contracts hold what the release reads (07 §8)
       <<: *probe

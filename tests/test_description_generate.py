@@ -6,38 +6,40 @@ stays within the profile's input bound; links outside the list are refused, and 
 passport that moved on while the model wrote stores the summary `stale` when its members shifted."""
 
 import datetime as dt
-import json
 import random
+import time
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-import yaml
-from descriptiontest import DEMO, SIZE, described, detected, grown, key, summary
+from descriptiontest import (
+    ANSWER,
+    BODY,
+    DEMO,
+    SIZE,
+    USAGE,
+    Chat,
+    asked,
+    described,
+    detected,
+    grown,
+    key,
+    prepared,
+    row,
+    summary,
+)
+from fastapi.responses import Response
 from graphtest import schedule
 from ig_common import gateway
 from ig_common.profiles import profile_set
-from ig_description import communities, concepts, generate, passport, summaries
-from jsonschema import Draft202012Validator
+from ig_description import communities, concepts, generate, passport
+from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
 
 [_, SUMMARY] = profile_set("ig_description")
 CONFIG: dict[str, Any] = SUMMARY["config"]
-LEASE, COOLDOWN = dt.timedelta(minutes=5), dt.timedelta(hours=1)
-_contract = yaml.safe_load((Path(__file__).parents[1] / "docs/ssd/contracts/llm-gateway.openapi.yaml").read_text())
-CHAT_REQUEST, CHAT_RESPONSE = (
-    Draft202012Validator({"$ref": f"#/components/schemas/{name}", "components": _contract["components"]})
-    for name in ("ChatRequest", "ChatResponse")
-)
-BODY = (
-    "The passages share one subject, e.g. its parts, i.e. the whole, approx. 3 of them, etc.\n"
-    "Links between them are many. They say more of it than of anything else.\n\n"
-)
-ANSWER = f"{BODY}Title: One subject\nLinks: 1\n"
-USAGE = {"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120}
 REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 
 
@@ -133,61 +135,11 @@ def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_
         assert all(user.count(text) == 1 for text in more.values())  # a field within the share stays whole
 
 
-class Chat:
-    """The gateway's chat route: `answers` in order, each a text and its finish reason, or a response; every request
-    and answer held to the gateway's contract."""
-
-    def __init__(self, *answers: tuple[str, str] | httpx.Response) -> None:
-        self.answers = list(answers)
-        self.bodies: list[dict[str, Any]] = []
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/v1/chat/completions" and request.headers["X-Caller"] == "description"
-        body = json.loads(request.content)
-        CHAT_REQUEST.validate(body)
-        self.bodies.append(body)
-        answer = self.answers.pop(0)
-        if isinstance(answer, httpx.Response):
-            return answer
-        text, finish = answer
-        choice = {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": finish}
-        response = {"id": "x", "object": "chat.completion", "created": 0, "model": "m", "route": "summary"}
-        response |= {"provider": "stub", "choices": [choice], "usage": USAGE}
-        CHAT_RESPONSE.validate(response)
-        return httpx.Response(200, json=response)
-
-
-def asked(chat: Chat) -> generate.Ask:
-    client = gateway.client("http://gateway", "token", "description", httpx.MockTransport(chat))
-    return generate.asked(client, deadline=0.0)
-
-
-def prepared(url: str, config: dict[str, Any] = CONFIG) -> tuple[str, tuple[str, dict[str, Any]], dt.datetime]:
-    """Corpus `c` grown with its concept passports and `config` bound as its summary profile, and the concept with the
-    most related concepts claimed: the node, the profile (its id and configuration) and the claim's token."""
-    ids = grown(url, summary=dict(config))
-    assert described(url)
-    [(node,)] = rows(
-        url,
-        "SELECT 'concept:' || c FROM graph_api.concept_related_v1, unnest(array[concept_lo, concept_hi]) c"
-        " GROUP BY c ORDER BY count(*) DESC, c LIMIT 1",
-    )
-    with connect(url, "description") as conn:
-        token = summaries.claim(conn, "c", node, ids["summary"], LEASE, COOLDOWN)
-    assert token is not None
-    return node, (ids["summary"], config), token
-
-
 def generated(
     url: str, node: str, profile: tuple[str, dict[str, Any]], token: dt.datetime, ask: generate.Ask, **given: Any
 ) -> str | None:
     with connect(url, "description") as conn:
         return generate.generate(conn, "c", node, token, profile, ask, "prewarm", **given)
-
-
-def row(url: str, node: str) -> dict[str, Any]:
-    [found] = rows(url, "SELECT to_jsonb(s) FROM description.summaries s WHERE node_ref = %s", node)
-    return dict(found[0])
 
 
 @needs_database
@@ -303,22 +255,12 @@ def test_a_streamed_answer_lets_out_its_body_only_and_a_repair_is_not_streamed(
     url: str, growth: str, answers: list[tuple[str, str]]
 ) -> None:
     node, profile, token = prepared(url)
-    whole = asked(Chat(*answers))
-    streams: list[bool] = []
-
-    def streamed(body: dict[str, Any], piece: Callable[[str], None] | None) -> tuple[str, str, dict[str, int]]:
-        text, finish, usage = whole(body, None)
-        streams.append(piece is not None)
-        if piece is not None:
-            for letter in text:
-                piece(letter)
-        return text, finish, usage
-
+    chat = Chat(*answers)
     deltas: list[str] = []
-    assert generated(url, node, profile, token, streamed, delta=deltas.append) == "fresh"
+    assert generated(url, node, profile, token, asked(chat), delta=deltas.append) == "fresh"
     first = answers[0][0]
     assert "".join(deltas) == first[: first.index("Title:")] and all(deltas)
-    assert streams == [True, False][: len(answers)]
+    assert [body.get("stream", False) for body in chat.bodies] == [True, False][: len(answers)]
 
 
 @needs_database
@@ -439,3 +381,40 @@ def test_a_community_s_neighbours_are_its_heaviest_bridges_then_its_largest_chil
         assert built is not None and built.neighbours == expected
         checked += bool(bridges) and bool(children)
     assert checked
+
+
+def test_the_stub_s_summary_answer_is_a_valid_summary_whole_and_streamed() -> None:  # the stack's dev and ci model
+    body = {
+        "model": "summary",
+        "max_tokens": CONFIG["output"]["max_tokens"],
+        "messages": [{"role": "user", "content": "a b"}],
+    }
+    answer = stub.message(body)
+    assert not isinstance(answer, Response)
+    [text] = [block["text"] for block in answer["content"]]
+    title, body_text, links = generate.valid(text, "stop", 0, CONFIG["output"]["body_chars"])
+    pieces = [
+        data["delta"]["text"] for _, data in stub.events(answer) if data.get("delta", {}).get("type") == "text_delta"
+    ]
+    split = generate.Split()
+    assert ("".join(split.feed(piece) for piece in pieces).strip(), title, links) == (
+        body_text,
+        "A summary of 2 words",
+        [],
+    )
+
+
+def test_each_call_of_a_generation_is_given_what_is_left_of_its_deadline() -> None:
+    timeouts: list[float] = []
+    chat = Chat((ANSWER, "stop"), (ANSWER, "stop"))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        timeouts.append(request.extensions["timeout"]["read"])
+        return chat(request)
+
+    client = gateway.client("http://gateway", "token", "description", httpx.MockTransport(answer))
+    ask = generate.asked(client, time.monotonic() + 2)
+    body = {"model": "summary", "max_tokens": 600, "messages": [{"role": "user", "content": "a b"}]}
+    ask(body, None)
+    ask(body, [].append)
+    assert len(timeouts) == 2 and all(0 < t <= 2 for t in timeouts)  # whole and streamed; not the client's own 90 s

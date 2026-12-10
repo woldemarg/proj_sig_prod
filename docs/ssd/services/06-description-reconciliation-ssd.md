@@ -307,7 +307,7 @@ is in section 7.5):
 | `stale`, or `fresh` with `refresh` | a `summary` event with the current text and its state; then `delta` events of the new text; then the closing `summary` event; then `done` | `200` with the current summary and its state; generation continues in the background |
 | `absent`, or `failed` once its cool-down is over | `meta` (passport, basis), `delta` events, the closing `summary` event, `done`; a `failed` row that kept earlier text opens with that text, as `stale` does | `202` with the passport and `state: generating`; for a `failed` row that kept earlier text, `200` with that text and `state: generating` |
 | `failed` within its cool-down | the earlier text, if the row kept one, as one `summary` event with `state: failed`, then `done`; without it, `meta` and the stored error as an `error` event | `200` with the earlier text and `state: failed`; without it, the stored error with the passport in `details` |
-| `generating` (another caller holds an unexpired claim) | `meta` with `state: generating`, and a `summary` event with the earlier text if the row has one; the stream polls the row and ends as soon as it leaves `generating`: the closing `summary` event and `done` when it is `fresh`, `error` when it is `failed` or `closed`; `error` (`upstream_timeout`) when the claim's time ends first | `200` with the earlier text and `state: generating`, else `202` |
+| `generating` (another caller holds an unexpired claim) | `meta` with `state: generating`, and a `summary` event with the earlier text if the row has one; the stream polls the row and ends as soon as it leaves `generating`: the closing `summary` event and `done` when it is `fresh`, or `stale` (a generation stores `stale` when the node's passport moved while it was written, §7.5), `error` when it is `failed` or `closed`; `error` (`upstream_timeout`) when the claim's time ends first | `200` with the earlier text and `state: generating`, else `202` |
 
 Stream events: `meta`, `summary` `{title, text, links, state, basis, generated_at}`, `delta` `{text}`, `done`, `error`
 (the error object of [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)).
@@ -339,6 +339,33 @@ Authentication: service token of `navigation`; the user's identity and correlati
 only caller. It sends `Authorization: Bearer` with a service token that both processes are given (section 9),
 `X-Caller: navigation`, and the reader's identity headers (`X-User-Id`, `X-User-Roles`); a call without the token is
 refused. Navigation relays the stream as it comes.
+
+[Proposed, PL-90] How the operation is built. A node that is not `active` is `not_found`, with its successors, before
+its row is read, so no summary is served as current for it whatever its row holds (section 10, criterion 3). A
+community's status is its identity's (05 §5): one that a later run has merged, split or retired is `not_found` with its
+successors here even while the served map, whose run is older, still shows it as `active` (07 §6.1), until the next
+layout is served; that run's community refresh closes its summary (§7.3). A
+claimed node is generated on a thread of the description process with a connection of its own, at most
+`IG_DESCRIPTION_PREWARM_CONCURRENCY` at once; one that waits for a free place longer than its lease leaves after the
+deadline gives up, and its claim expires. A JSON request answers at once and the generation uses the whole call,
+retried within the deadline; a stream relays it through the streamed call, which is sent again within the deadline
+on a retryable failure before any text and not after the first, and its repair is whole. The deadline bounds every
+call of a generation, its retries and its repair included: an attempt has what is left of it, a stream ends at its
+first line past it, and a gateway silent past it is `upstream_timeout`. A generation that breaks on an unexpected error records `failed` at once (`internal_error`,
+retryable), so its stream ends without waiting for the claim's time. After its own generation a stream reads the row
+as a waiting stream does, so a claim taken over meanwhile ends as the other caller's does; a waiting stream reads the
+row every half second. A stream holds no worker thread while it waits: the stream's body and navigation's relay are
+asynchronous, so open streams do not stall the other routes. A node without text in a corpus that binds no `summary`
+profile is `conflict`, unless another caller is generating it. A stored error is answered by its own code only when
+it is an outcome a generation records (`not_found`, `rate_limited`, `content_rejected`, `dependency_unavailable`,
+`upstream_error`, `upstream_timeout`), and any other as `upstream_error`. A summary stored on demand appends
+`description.summaries.generated.v1` in its store's transaction (section 7.5, step 5): `count` 1, its node's
+reference, and the request's correlation id. Navigation forwards the request's `Accept`, the identity headers and the
+correlation id, waits up to 300 s for a quiet stream (beyond the default lease), and answers `dependency_unavailable`
+when description cannot be reached or refuses navigation's own token, which is the deployment's fault and not the
+reader's; every other answer comes back as description gave it, and the navigation contract declares its statuses.
+Node details read the contract views and answer without description. In `dev` and `ci` the stub's model `summary`
+answers in the summary's shape, so the stack shows summaries without a provider.
 
 ### 6.2 Jobs, events, read contracts
 
@@ -544,8 +571,9 @@ node so that this can be added without a new data flow; it is not used in the fi
    community also its largest children). Trim to `context.max_input_tokens`. [Proposed, PL-63] The neighbours are a
    numbered list. The prompt asks for three or four sentences in the language of the passages, then a line `Title:`
    and a line `Links:` with the numbers of the neighbours the summary relates to.
-3. Call the gateway (`summary` route; streamed for a request, not streamed for pre-warming). The caller owns the
-   deadline and the retries ([08 §7](08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions)).
+3. Call the gateway (`summary` route; [Proposed, PL-90] streamed for a request that asks for a stream, retried only
+   before its first text; whole, retried within the deadline, for a JSON request and for pre-warming). The caller
+   owns the deadline and the retries ([08 §7](08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions)).
    [Proposed, PL-63] Of a streamed answer, body text goes out as `delta` events while it comes; the closing `Title:`
    and `Links:` lines are held back line by line, so neither reaches a `delta`, however the gateway cuts its chunks.
 4. Validate the output shape. On failure, one repair attempt with the validation error in the prompt; then `failed`.
@@ -581,8 +609,10 @@ Every passport writer takes that lock exclusively before its first write, and so
 the store waits for a passport being written and never meets a writer in the other order. An expansion or a
 contraction, which the community refresh stales without the test, changes the members by more than the default
 `stale_shift` under the default analytics profile (`size_change` 0.25), so the test stales it too, up to the
-sketch's estimate. The lease and the cool-down are settings of the first work package that claims
-(WP8.5 or WP8.6), the deadline and navigation's service token of the API's operation (WP8.5).
+sketch's estimate. [Proposed, PL-90] The lease (`IG_DESCRIPTION_GENERATING_LEASE`, 120 s by default), the cool-down
+(`IG_DESCRIPTION_FAILED_COOLDOWN`, 60 s) and the deadline of a generation (`IG_DESCRIPTION_REQUEST_DEADLINE`, 60 s,
+every call of it, its retries and its repair included) are settings of the process; the lease must be longer than
+the deadline, and a start with a shorter one is refused.
 
 [Proposed, PL-89] A concept lists up to `context.neighbours` related concepts by weight. A community lists as many
 communities joined to it by the heaviest edges of the run its passport is based on, then as many of its children by
@@ -635,8 +665,8 @@ Sequence: the description branch of
 |---|---|---|
 | Runtime | CPU container | CPU container, stateless |
 | Replicas | one or more; passport jobs are one per corpus and ordered, so replicas serve several corpora at once, and pre-warming runs beside them | two or more for availability where required |
-| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63), `IG_DESCRIPTION_RETENTION`; [Proposed, PL-75] `IG_DESCRIPTION_POLL_SECONDS` (the worker's poll interval, 1 s by default) | `IG_DESCRIPTION_REQUEST_DEADLINE`, `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
-| Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`); `IG_DESCRIPTION_GENERATING_LEASE` (a claim's time, for requests and pre-warming alike, PL-63) | the same |
+| Configuration | [Proposed, PL-73] `IG_DESCRIPTION_HTTP_HOST`, `IG_DESCRIPTION_HTTP_PORT` (loopback and 8086 by default; one process serves the API and runs the worker, 11 §2.1); `IG_DESCRIPTION_PREWARM_CONCURRENCY` (the only setting of parallel generations; no profile parameter, PL-63; 4 by default, and it bounds a process's on-demand generations too, PL-90), `IG_DESCRIPTION_RETENTION`; [Proposed, PL-75] `IG_DESCRIPTION_POLL_SECONDS` (the worker's poll interval, 1 s by default) | `IG_DESCRIPTION_REQUEST_DEADLINE` (60 s by default, the bound of a generation's every call, PL-90), `IG_DESCRIPTION_FAILED_COOLDOWN` (counted from the row's `updated_at`, PL-63; 60 s, PL-90), `IG_DESCRIPTION_NAVIGATION_TOKEN` (the service token navigation presents, PL-63) |
+| Shared | `IG_LLM_GATEWAY_URL`, service token, database credential (role `description`); `IG_DESCRIPTION_GENERATING_LEASE` (a claim's time, for requests and pre-warming alike, PL-63; longer than the deadline, PL-90) | the same |
 | External dependencies | PostgreSQL; `llm-gateway` for pre-warming only | PostgreSQL; `llm-gateway` |
 | Health | `/ready` when the database is reachable | `/ready` when the database is reachable; the gateway's state is reported, not required |
 
