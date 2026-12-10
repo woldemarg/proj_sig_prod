@@ -48,7 +48,7 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync pytest -m parity -rP tests/test_latent_parity.py tests/test_analytics_levels.py  # -rP: the levels' report
 
-  stack:  # the images on read-only root file systems, the edge, an upload end to end, the M1, Stage 3 and Stage 6 demonstrations
+  stack:  # the images on read-only root file systems, the edge, an upload end to end, the Stage 3 gate and the Stage 6, 7 and 9 demonstrations
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:

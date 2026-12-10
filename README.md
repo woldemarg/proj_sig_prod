@@ -466,7 +466,7 @@ uv run python scripts/check.py lint types   # лише названі стаді
 
 - **CI** ([`.github/workflows`](.github/workflows)): `ci` — gate на кожен push і PR у `main` та `develop`;
   `parity` — рушій проти еталонного прогону в образі, сервісний шлях проти рушія і весь стек наскрізно (`edge`,
-  `e2e`, `m1`, `m2`) на кожну зміну і щоночі.
+  `e2e`, `m2`, `demo`) на кожну зміну і щоночі.
 
 ### 6.2 Структура репозиторію
 
