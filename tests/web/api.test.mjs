@@ -72,3 +72,36 @@ test("a refusal is an ApiError with the error body's code", async () => {
     return true;
   });
 });
+
+test("a summary is asked for as a stream and read as text as it comes, a character cut between pieces", async () => {
+  const bytes = new TextEncoder().encode("event: delta\ndata: {\"text\": \"é\"}\n\n");
+  const cut = bytes.indexOf(0xc3) + 1; // inside the two bytes of one character
+  const calls = [];
+  const fetching = async (url, init) => {
+    calls.push({ url, init });
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, cut));
+        controller.enqueue(bytes.slice(cut));
+        controller.close();
+      },
+    });
+    return { ok: true, status: 200, body };
+  };
+  const signal = new AbortController().signal;
+  const pieces = [];
+  for await (const piece of client("t", "c", fetching).summary("concept:3", true, signal)) pieces.push(piece);
+  assert.equal(pieces.join(""), new TextDecoder().decode(bytes));
+  assert.equal(calls[0].url, "/v1/corpora/c/nodes/concept%3A3/summary");
+  const { method, body, signal: sent } = calls[0].init;
+  assert.deepEqual([method, JSON.parse(body), sent], ["POST", { refresh: true }, signal]);
+  assert.equal(calls[0].init.headers.Accept, "text/event-stream");
+  assert.equal(calls[0].init.headers.Authorization, "Bearer t");
+});
+
+test("a summary refused before its stream is an ApiError", async () => {
+  const body = { error: { code: "conflict", message: "no summary profile" } };
+  const summary = client("t", "c", recorder(409, body).fetching).summary("concept:3", false);
+  const refused = (error) => error instanceof ApiError && error.status === 409 && error.code === "conflict";
+  await assert.rejects(summary.next(), refused);
+});

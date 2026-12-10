@@ -21,16 +21,15 @@ export function query(params) {
 
 export function client(token, corpus, fetching = fetch) {
   const base = `/v1/corpora/${encodeURIComponent(corpus)}`;
-  const call = async (path, init = {}) => {
-    const headers = { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) };
+  const send = async (path, init = {}) => {
+    const json = init.body ? { "Content-Type": "application/json" } : {};
+    const headers = { Authorization: `Bearer ${token}`, ...json, ...init.headers };
     const answer = await fetching(base + path, { ...init, headers });
-    const body = await answer.json().catch(() => null);
-    if (!answer.ok) {
-      const error = body?.error ?? {};
-      throw new ApiError(answer.status, error.code ?? "unknown", error.message ?? answer.statusText);
-    }
-    return body;
+    if (answer.ok) return answer;
+    const error = (await answer.json().catch(() => null))?.error ?? {};
+    throw new ApiError(answer.status, error.code ?? "unknown", error.message ?? answer.statusText);
   };
+  const call = async (path, init) => (await send(path, init)).json().catch(() => null);
   const node = (ref) => `/nodes/${encodeURIComponent(ref)}`;
   return {
     map: ({ parent, bbox }) =>
@@ -41,5 +40,12 @@ export function client(token, corpus, fetching = fetch) {
     chunk: (id) => call(`/chunks/${encodeURIComponent(id)}`),
     search: (text, mode) => call("/search", { method: "POST", body: JSON.stringify({ query: text, mode }) }),
     status: () => call("/status"),
+    // A node's summary as its event stream (06 §6.1): the text as it comes; a refusal before it is an ApiError.
+    summary: async function* (ref, refresh, signal) {
+      const asked = { method: "POST", body: JSON.stringify({ refresh }), headers: { Accept: "text/event-stream" } };
+      const answer = await send(`${node(ref)}/summary`, { ...asked, signal });
+      const reader = answer.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let piece = await reader.read(); !piece.done; piece = await reader.read()) yield piece.value;
+    },
   };
 }

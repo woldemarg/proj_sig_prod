@@ -1,11 +1,11 @@
-// The panels (web/panels.mjs): a successor followed a bounded number of times, a node's name, and no string set as
-// markup anywhere in the application (11 §6, PL-61).
+// The panels (web/panels.mjs): a successor followed a bounded number of times, a node's name, a summary as it streams,
+// and no string set as markup anywhere in the application (11 §6, PL-61).
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { entity, FOLLOW, follow, named, SEEDS } from "../../web/panels.mjs";
+import { entity, FOLLOW, follow, named, SEEDS, showSummary, summarisable } from "../../web/panels.mjs";
 
 const WEB = new URL("../../web/", import.meta.url);
 
@@ -96,4 +96,45 @@ test("the application sets no string as markup and runs no string as code", () =
   for (const name of files) assert.doesNotMatch(readFileSync(new URL(name, WEB), "utf8"), sinks, name);
   const page = readFileSync(new URL("index.html", WEB), "utf8");
   assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
+});
+
+test("a summary's part shows the streamed text, else the summary and its mark, the error, a refresh once ended", () => {
+  const element = (tag) => ({
+    tag,
+    children: [],
+    append(...c) {
+      this.children.push(...c);
+    },
+    replaceChildren(...c) {
+      this.children = c;
+    },
+  });
+  globalThis.document = { createElement: element }; // the least of a document the panels need
+  const part = element("section");
+  const shown = () => part.children.slice(1).map((c) => c.textContent);
+  const stale = { title: "T", text: "Old.", state: "stale" };
+  const refresh = () => {};
+  showSummary(part, { summary: null, text: null, error: null, ended: false }, refresh);
+  assert.deepEqual(shown(), ["asking for it…"]);
+  showSummary(part, { summary: stale, text: "New", error: null, ended: false }, refresh);
+  assert.deepEqual(shown(), ["being written…", "New"]);
+  const error = { code: "upstream_error", message: "failed" };
+  showSummary(part, { summary: stale, text: null, error, ended: true }, refresh);
+  const mark = "stale: the node has changed since it was written";
+  assert.deepEqual(shown(), ["T", mark, "Old.", "No new summary: failed (upstream_error)", "Write it again"]);
+  assert.equal(part.children.at(-1).onclick, refresh);
+  const earlier = { ...stale, state: "generating" }; // a waiting stream's, or a failed row's kept text
+  showSummary(part, { summary: earlier, text: null, error: null, ended: false }, refresh);
+  assert.equal(shown()[1], "an earlier text, being written again");
+  showSummary(part, { summary: earlier, text: null, error, ended: true }, refresh);
+  assert.equal(shown()[1], "an earlier text");
+  showSummary(part, { summary: null, text: null, error: { code: "conflict", message: "none" }, ended: true }, null);
+  assert.deepEqual(shown(), ["No new summary: none (conflict)"]);
+  delete globalThis.document;
+});
+
+test("only an active concept or community has a summary written", () => {
+  assert.ok(summarisable({ node_ref: "community:4", status: "active" }));
+  assert.ok(!summarisable({ node_ref: "concept:3", status: "merged" }));
+  assert.ok(!summarisable({ node_ref: "entity:5", status: "active" }));
 });

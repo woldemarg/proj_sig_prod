@@ -1,6 +1,8 @@
 // The side panel (07 §9): a node, a chunk, an entity, search results. Every string that comes from a corpus or a
 // model is set as text, never as markup (11 §6, PL-61).
 
+import { held } from "./sse.mjs";
+
 export const FOLLOW = 5; // the successors of a merged node followed at most
 export const SEEDS = 20; // the most seeds a subgraph takes (navigation's contract): the chunks an entity's panel lists
 
@@ -53,11 +55,43 @@ function section(title, ...children) {
   return part;
 }
 
+// A node the description service writes a summary for (06 §6.1).
+export const summarisable = (detail) => detail.status === "active" && /^(concept|community):/.test(detail.node_ref);
+
+// What a summary's state says beside its text.
+const MARKS = {
+  fresh: "current",
+  stale: "stale: the node has changed since it was written",
+  generating: "an earlier text, being written again",
+  failed: "an earlier text: writing it again failed",
+};
+
+// A summary's part of the panel in a state of sse.mjs: the text as it streams, else the summary held with its mark,
+// the error a stream ended with, and `refresh` offered once it has ended.
+export function showSummary(part, { summary, text, error, ended }, refresh) {
+  const shown = [el("h3", "Summary")];
+  const meta = (line) => el("p", line, { className: "meta" });
+  if (text !== null) shown.push(meta("being written…"), el("p", text, { className: "text" }));
+  else if (summary) {
+    const mark = ended && summary.state === "generating" ? "an earlier text" : MARKS[summary.state] ?? summary.state;
+    shown.push(el("h4", summary.title), meta(mark));
+    shown.push(el("p", summary.text, { className: "text" }));
+  } else if (!ended) shown.push(meta("asking for it…"));
+  if (error) shown.push(meta(`No new summary: ${error.message} (${error.code})`));
+  if (ended && refresh) shown.push(button("Write it again", refresh));
+  part.replaceChildren(...shown);
+}
+
+// A node's details; the summary's part, which a stream fills, is returned (empty for a node without one).
 export function showNode(panel, detail, go) {
   const parts = [el("h2", named(detail)), el("p", `${detail.node_ref} · ${detail.status}`, { className: "meta" })];
   if (detail.redirect?.length) parts.push(section("Became", list(detail.redirect, (ref) => button(ref, () => go.node(ref)))));
   if (detail.parent) parts.push(section("Part of", button(detail.parent, () => go.node(detail.parent))));
-  if (detail.summary) parts.push(section(`Summary (${detail.summary.state})`, el("p", detail.summary.text)));
+  const summary = el("section");
+  if (detail.summary?.text || summarisable(detail)) {
+    showSummary(summary, held(detail.summary), null);
+    parts.push(summary);
+  }
   const passport = detail.passport;
   if (passport) {
     parts.push(section("Terms", el("p", passport.top_terms.map((t) => t.term).join(", "))));
@@ -68,6 +102,7 @@ export function showNode(panel, detail, go) {
   }
   parts.push(section("Counts", el("pre", JSON.stringify(detail.counts, null, 1))));
   panel.replaceChildren(...parts);
+  return summary;
 }
 
 export function showChunk(panel, chunk, go) {

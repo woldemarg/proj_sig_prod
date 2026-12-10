@@ -518,8 +518,13 @@ contain, and a cut one for any other window; the page drops its map, with every 
 status names another served run, layout profile or map state, or an answer names another run than the map holds
 (PL-84). An entity's panel lists at most 20 chunks that mention
 it and the concepts those chunks activate, and says when a list was cut. Its pure functions
-are tested by `node --test` in the gate's `contracts` stage (`tests/web`); the module that reads a summary's event
-stream arrives with Stage 8 (WP8.7). The reverse proxy answers a request for an existing file of `web/`, and the root as
+are tested by `node --test` in the gate's `contracts` stage (`tests/web`), the reading of a summary's event stream
+on streams cut anywhere, a broken one included. A node's panel asks for the summary of an active concept or community
+as a stream when it opens (06 §6.1): the body text shows as it comes, marked as being written, and the closing
+`summary` replaces it; an `error`, or a stream that breaks or ends without `done`, drops that text, shows again the
+summary the stream opened with, if any, and says why no new one came. A held summary shows with its state (`stale`
+among them), and once a stream has ended the panel offers to write the summary again (`refresh`). Opening another
+panel aborts the stream; the generation it started goes on and is stored (PL-91). The reverse proxy answers a request for an existing file of `web/`, and the root as
 its `index.html`, without a token, before its refusal of an anonymous request: the files hold no secret. Every other
 path behaves as before: `/v1/` and the diagnostics refuse an anonymous request, and an unknown path is the proxy's
 `not_found`. Only a `GET` or `HEAD` takes that route, and its answers carry the security headers of 11 §6 (PL-82). The
