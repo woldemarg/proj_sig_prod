@@ -241,23 +241,26 @@ def test_a_node_that_fails_or_that_another_caller_holds_is_skipped_and_one_the_m
     assert len(again.bodies) == 1 and summaries_of(url)[refused] == ("fresh", "prewarm")
 
 
+@pytest.mark.parametrize("status, code, retryable", [(502, "upstream_error", True), (404, "not_found", False)])
 def test_a_failure_of_the_gateway_stops_the_job_claiming_more_and_its_calls_carry_the_job_s_correlation_id(
-    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch, status: int, code: str, retryable: bool
+) -> None:  # a provider that is down, or a route the gateway lacks
     grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": {"levels": [1, 2], "top_n": TOP}})
     selected = warm(url, passported(url), (1, 2))
     assert len(selected) > 2
-    down = {"error": {"code": "upstream_error", "message": "the provider is down", "retryable": True}}
+    down = {"error": {"code": code, "message": "the gateway failed", "retryable": retryable}}
     sent: list[str] = []
 
     def chat(request: httpx.Request) -> httpx.Response:
         sent.append(request.headers["X-Correlation-Id"])
-        return httpx.Response(502, json=down)
+        return httpx.Response(status, json=down)
 
     monkeypatch.setattr(gateway, "PAUSE", 60.0)  # each call fails once: its pause would end past the deadline
     assert prewarmed(url, generator(url, chat, concurrency=2))
     found = summaries_of(url)
     assert len(sent) == len(found) <= 2 and all(s == "failed" for s, _ in found.values())  # the slots, no more
+    codes = rows(url, "SELECT DISTINCT error->>'code' FROM description.summaries")
+    assert codes == [("upstream_error",)]  # the gateway's failure, never the node's own not_found
     [(status, result, _, _)] = jobs(url)
     [(correlation,)] = rows(url, "SELECT correlation_id::text FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
     assert (status, result, generated(url), set(sent)) == ("succeeded", None, [], {correlation})

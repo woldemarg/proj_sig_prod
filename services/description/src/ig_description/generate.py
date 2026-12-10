@@ -282,8 +282,9 @@ def generate(
         message = f"the answer failed validation twice: {second}"
         error = {"code": "content_rejected", "message": message, "retryable": False}
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
-    except JobFailed as failure:
-        error = {"code": failure.code, "message": str(failure), "retryable": failure.retryable}
+    except JobFailed as failure:  # the gateway's not_found is a route it lacks: its configuration, not the node
+        code = "upstream_error" if failure.code == "not_found" else failure.code
+        error = {"code": code, "message": str(failure), "retryable": failure.retryable}
         return "failed" if summaries.fail(conn, corpus, node, token, error) else None
     usage = {k: sum(u.get(k, 0) for u in used) for k in ("prompt_tokens", "completion_tokens", "total_tokens")}
     links = [built.neighbours[n - 1] for n in numbers]

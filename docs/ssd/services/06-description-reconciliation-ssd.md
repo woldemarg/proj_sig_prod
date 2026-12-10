@@ -562,7 +562,8 @@ summary is not `fresh`, and leaves to the claim (section 7.5) a live claim of an
 cool-down: an expired claim, such as one a stopped process left, is taken over, and a failure is generated again once
 its cool-down is over. [Proposed, PL-94] But a node the model declined is not selected (`content_rejected`: a refusal,
 an empty answer, or an answer invalid twice): the model would decline it at every run, and a reader's request generates
-it again. A node whose passport went after it was selected fails alone (`not_found`). Any other failure is the
+it again. A node whose passport went after it was selected fails alone (`not_found`); the gateway's own `not_found`,
+a route it lacks, is stored as `upstream_error`. Any other failure is the
 gateway's, the provider's or the deployment's (a refused key, a missing route, a spend limit, an outage) and would fail
 the next node too: once a node the job handed out has failed so, it claims no more, as the caller's circuit breaker (08
 §7), and the next run's job takes the rest. A node is claimed only once one of the process's generation slots is free,
@@ -658,7 +659,7 @@ request's tokens.
 |---|---|---|
 | concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset; [Proposed, PL-58] through the newest epoch it reads, which a coalesced job's later trigger may have raised; a node no epoch touched keeps the passport of its older basis |
 | community passports | (`node_ref`, `run_id`) | skips passports already on that basis; [Proposed, PL-76] a level whose passports are all on it is skipped whole, and a summary already made from the run's passport is not turned stale again; [Proposed, PL-58] the set-based close of section 7.3 runs again and changes nothing |
-| pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63), takes over an expired claim and generates a retryable failure again after its cool-down, never a node the model declined (PL-92, PL-94) |
+| pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63), takes over an expired claim and generates a failed node again after its cool-down, never a node the model declined (`content_rejected`; PL-92, PL-94) |
 | generation | the claim on the row | an expired claim is taken over; a late writer that lost its claim discards its result. [Proposed, PL-63] The claim's own `generating_until` is the token: a take-over writes a later one, and the store is conditional on the value the claim returned |
 
 ---

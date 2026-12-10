@@ -148,9 +148,10 @@ milestones, and each stage names the sections it implements and the acceptance c
   tagged [Intended] with open parameters are implemented there, after calibration.
 - Stage 10 applies [11](infrastructure/11-deployment-operations-ssd.md) in full.
 
-The first two milestones are done: **latent parity** (Stages 0 to 2) and **prototype parity** (Stages 3 and 4). The
-next is **M-demo, upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of
-2026-12-07: [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
+Three milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4) and **M-demo,
+upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
+gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)):
+[12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
 [12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 
 A specification section is not obsolete because its stage is late; it is the contract the earlier stages must not

@@ -576,7 +576,7 @@ def live(titles: list[Path]) -> int:
         for number, titled in enumerate((lines[: len(lines) // 2], lines[len(lines) // 2 :]), start=1):
             with ledgered(f"live part {number}") if chat else contextlib.nullcontext() as check:
                 if (run := part(work, number, titled)) is None or (check and not rewarmed(check, number)):
-                    return 1
+                    sys.exit(f"live part {number}: no run, served map or pre-warm")  # stops description first
             runs.append(run)
     finally:
         if len(runs) < 2:
