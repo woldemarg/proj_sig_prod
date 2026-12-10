@@ -7,3 +7,5 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+# the model files, fetched before deployment (README); never committed
+/models/

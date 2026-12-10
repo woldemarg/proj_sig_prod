@@ -1,5 +1,7 @@
 # M-demo "Upload to map" — implementation plan (roadmap Stages 6, 7, 9, 8)
 
+> M-run removed `tools/parity/scale.py` (PL-103); the history at M-demo's merge (`f95cd48`) keeps it.
+
 ## Context
 
 M1 and M2 are done: documents enter through the ingestion boundary, the dual graph (latent, structural and name

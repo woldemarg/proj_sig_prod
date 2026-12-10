@@ -37,5 +37,5 @@ module = ["networkx.*", "scipy.*", "sklearn.*", "threadpoolctl", "yaml"]  # ship
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["graspologic_native", "igraph", "leidenalg"]  # the library check's candidates, untyped; analytics locks two
+module = ["igraph", "leidenalg"]  # untyped; the analytics service's community detection
 ignore_missing_imports = true

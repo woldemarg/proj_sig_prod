@@ -399,8 +399,8 @@ uv run python scripts/check.py lint types   # лише названі стаді
 
   ```bash
   docker compose -f deploy/compose/compose.yaml exec -T ingestion python - < tools/compose/e2e.py  # етап 1 наскрізно
-  uv run python tools/compose/m1.py   # еталонний корпус до 8 епох, лише латентний шар; звіряє з pinned.json
-  uv run python tools/compose/m2.py   # те саме з обома шарами; з IG_REFERENCE_JOURNAL — і шар назв (815)
+  uv run python tools/compose/m2.py   # еталонний корпус до 8 епох з обома шарами, звіряє з pinned.json;
+                                      # з IG_REFERENCE_JOURNAL — і шар назв (815)
   uv run python tools/compose/demo.py # те саме зі спільнотами й паспортами: корпус demo, прогін на 8-й епосі, маркери
                                       # здоров'я, паспорт кожного вузла, подана карта, прохід через API читача
                                       # і вимірювання (LLM-шлюз зупинено)

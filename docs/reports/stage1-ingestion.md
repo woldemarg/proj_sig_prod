@@ -1,5 +1,7 @@
 # Stage 1 gate: the ingestion boundary and the embeddings gateway (WP1.6)
 
+> M-run removed `tools/compose/measure.py` (PL-103); the history at M-demo's merge (`f95cd48`) keeps it.
+
 Question ([12 Stage 1](../ssd/12-implementation-roadmap.md#stage-1-ingestion-boundary-and-the-embeddings-gateway)):
 do documents become chunks with vectors in PostgreSQL, in sealed batches that a consumer reads, with the prototype's
 journal imported unchanged? And how fast does that path run?

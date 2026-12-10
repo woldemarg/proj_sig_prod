@@ -9,7 +9,8 @@
 
 The engine's results depend on the BLAS library behind scipy, its thread count and its kernel (see
 `docs/reports/stage0-parity-spike.md`), so a reference is only comparable under the variables it recorded.
-`prototype.json` is the prototype's own environment; `pinned.json` is the service image.
+`pinned.json` is the service image's; the prototype's own environment's, `prototype.json`, equal to it batch by batch,
+left the repository with M-run (PL-103) and is in the history at M-demo's merge.
 """
 
 from __future__ import annotations
