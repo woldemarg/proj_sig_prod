@@ -93,6 +93,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `lock_events(corpus_id text)` | `coordinator` (a request that must exclude seals) | takes the per-corpus append lock of `publish_event` until the transaction ends | — |
 | `enqueue_job(job jsonb)` | `coordinator` | inserts a job in `queued` | unique `idempotency_key`: a repeated call returns the existing `job_id` |
 | `enqueue_document_job(job jsonb)` | `ingestion` (the API on registration, the worker in `ingestion.copy_documents`) | `enqueue_job` for a job of type `ingestion.process_document`; any other type raises `insufficient_privilege` (IM-34) | as `enqueue_job` |
+| `enqueue_load_job(job jsonb)` | `ingestion` (the API on `submissions:load`) | [Proposed, PL-99] `enqueue_job` for a job of type `ingestion.load_articles`; any other type raises `insufficient_privilege` | as `enqueue_job` |
 | `claim_job(job_types text[], worker_id text, lease_seconds int)` | workers | returns one claimable job and marks it `running`, or returns nothing | row lock with skip-locked semantics |
 | `heartbeat(job_id uuid, worker_id text, lease_seconds int)` | workers | extends the lease; returns false if the lease is no longer the caller's | — |
 | `complete_job(job_id uuid, worker_id text, result jsonb, events jsonb[])` | workers | marks `succeeded`, stores `result`, clears the error of an earlier attempt, appends the events, all in the caller's transaction | lease owner check; deterministic event ids |
@@ -104,7 +105,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
 | `cancel_document_job(job_id uuid)` | `ingestion-api` (document deletion) | `cancel_job` for a job of type `ingestion.process_document`; returns null for any other (PL-35) | as `cancel_job` |
 | `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled or completed campaign is returned unchanged (the API answers `conflict` for a completed one); null for an unknown one |
-| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for the default profile set only | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
+| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`, and `live.json` where a service has one: PL-97) | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
 
@@ -126,9 +127,9 @@ of section 7.1 holds regardless.
 | Method and path | Purpose |
 |---|---|
 | `POST /v1/profiles` | (`admin`) register a profile; body `{kind, name, config}`; returns `profile_id` |
-| `PUT /v1/corpora/{corpus_id}` | (`admin`) create a corpus or change its bound profiles; body: `{title, profiles: {kind: profile_id}}`; the changes it refuses are in section 6 |
+| `PUT /v1/corpora/{corpus_id}` | (`admin`) create a corpus or change its bound profiles; body: `{title, profiles: {kind: profile_id}}`; the changes it refuses are in section 6. [Proposed, PL-98] `profiles` may be left out: a corpus the request creates then binds the deployment's default profiles (below), and a corpus that exists keeps its bindings |
 | `PUT /v1/aliases/{alias}` | (`admin`) point a corpus alias at a corpus (section 8, `rebuild_corpus`); `conflict` if the name is a `corpus_id`, and `PUT /v1/corpora/{corpus_id}` refuses a name that is an alias ([10 §2](10-contracts-and-data-models.md#2-core-identifiers)) |
-| `GET /v1/corpora`, `GET /v1/corpora/{corpus_id}` | corpus registry with progress summary: last sealed batch, last epoch, last run, read from the payloads of the corpus's newest `ingestion.batch.sealed.v1`, `graph.epoch.published.v1` and `analytics.run.completed.v1` |
+| `GET /v1/corpora`, `GET /v1/corpora/{corpus_id}` | corpus registry with progress summary: last sealed batch, last epoch, last run, read from the payloads of the corpus's newest `ingestion.batch.sealed.v1`, `graph.epoch.published.v1` and `analytics.run.completed.v1`. [Proposed, PL-98] Role `reader`: access is by corpus for every reader in this version (C-1), so the list tells a reader nothing the status endpoint would not, and the page lists the corpora with a reader's token |
 | `GET /v1/corpora/{corpus_id}/progress` | per batch and stage: job state, attempts, durations |
 | `GET /v1/jobs?corpus_id=&job_type=&status=&cursor=&limit=` | list jobs |
 | `GET /v1/jobs/{job_id}` | one job with its error and events |
@@ -143,6 +144,17 @@ of section 7.1 holds regardless.
 
 All `POST` endpoints accept `Idempotency-Key`. Errors follow [10 §7](10-contracts-and-data-models.md#7-error-model).
 Machine-readable: [`coordinator.openapi.yaml`](../contracts/coordinator.openapi.yaml).
+
+[Proposed, PL-98] **A deployment's default profiles.** `IG_COORDINATOR_DEFAULT_PROFILES` lists one `kind=name` pair
+per kind a corpus binds, comma-separated. The coordinator refuses to start when it lacks a kind a corpus is processed
+under (`chunking`, `embedding`, `extractor`, `resolution`, `structural`, `growth`, `analytics`, `passport`,
+`layout`); `summary` may be absent, and a corpus then has passports and no summaries. A `PUT` without `profiles` that
+creates a corpus binds, for each pair, the profile of that kind and name registered last; when one is not registered
+yet (a service registers its sets at its start, the entity process only once its model has loaded) it answers
+`conflict`, naming the kind, and binds nothing. On a corpus that exists the request leaves the bindings as they are,
+so a repeated request is harmless. The Compose project's base file names the stub stack's set, the model override
+the live one, and `summary=default` only when the chat provider's key is set
+([11 §2.1](11-deployment-operations-ssd.md#21-reference-packaging)). A request with `profiles` behaves as before.
 
 ### 3.3 Read contracts
 
@@ -302,6 +314,15 @@ of the last run reaches `analytics.min_epochs_between_runs`; the share of concep
 are configuration, set from measured run time. [Proposed] Until run time is measured on Stage 5's scale corpus,
 `analytics.min_epochs_between_runs = 1`: a run follows every epoch, coalesced (section 6.1). While that holds,
 `analytics.changed_fraction` is not evaluated, since every epoch already asks for a run (PL-51).
+
+[Proposed, PL-100] **A run waits for the newest sealed batch.** No run is asked for on an epoch of cause `batch` whose
+`through_batch_seq` is below the newest sealed batch of the corpus, read from the corpus's newest
+`ingestion.batch.sealed.v1` event, as the rules read everything else; an open batch has no such event and holds
+nothing back. A load whose batches are sealed together is then one run, one layout and one pre-warm, with every
+container up. An epoch of another cause, a campaign's included, is judged as before, and an operator's run
+(below) runs at once. A layer job that died stops the epochs, as before, and then no run comes until an operator
+retries it or asks for a run. Under uploads that never pause a run would wait for ever; in this version nothing seals
+without an operator or a load (IM-28), and the bound on the wait arrives with automatic sealing in Stage 5.
 
 [Proposed, PL-51] **An operator's run.** `POST /v1/corpora/{corpus_id}/analytics:run` takes the scheduler's hold on
 the corpus (the per-corpus lock of section 6), asks for a run on the newest epoch through the same coalescing, and

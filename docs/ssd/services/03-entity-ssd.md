@@ -427,6 +427,18 @@ needs no model. The host tools import only the repository's code; they need an i
 `model` extra with GPU support, named by a variable. The embeddings server on the host is stopped while they run, so
 one model holds the GPU at a time. The GPU image and the extractor inside the stack stay Stage 5.
 
+[Proposed, PL-96] M-run brings the extractor into the stack before Stage 5 (PL-28 amended) and replaces the host run
+above once its replacement is proven. The `entity` container runs from the project's model image, which installs
+this package with its `model` extra beside the gateway's embeddings server
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), with `IG_ENTITY_MODEL=parity`
+and `IG_ENTITY_DEVICE=cuda`. It reads the model and its label encoder from the read-only `models` volume, laid out as
+the model hub's cache by `model-init` with the `main` reference the start-up checks; `HF_HUB_CACHE` names the volume,
+`HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE` are set, and `HOME` and `HF_HOME` lie on the container's temporary file
+system, so nothing is downloaded and nothing written outside it. `IG_ENTITY_MODEL_CACHE` gives way to the hub's own
+variable. The process releases the allocator's cache after each job, and checks the device's free memory before it
+loads, refusing with the numbers when it is below its share of the card (11 §8). The locked library versions are not
+the host run's: the fresh-extraction comparison is repeated in the image before the host run is removed.
+
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). On CPU the same code runs more slowly; the throughput is to be
 measured. A slow batch does not lose its lease, because mentions are written in portions with a heartbeat between

@@ -232,6 +232,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 |---|---|---|---|---|---|---|
 | `ingestion.process_document` | `ingestion` | `document_version` | `chunking` (the embedding profile is in `input`) | no | document registration (API); `ingestion.copy_documents` | `ingestion.document.ready.v1`; a final failure appends `ingestion.document.failed.v1` instead ([02 §7.2](../services/02-ingestion-ssd.md#72-ingestionprocess_document)) |
 | `ingestion.copy_documents` | `ingestion` | `corpus` | `chunking` | no | a `rebuild_corpus` campaign | none; the documents' own jobs report |
+| `ingestion.load_articles` | `ingestion` | `corpus` | `chunking` | no | `POST …/submissions:load` (API; [Proposed, PL-99]) | none; the documents' own jobs and the seals report; its result counts the titles registered and skipped ([02 §7.7](../services/02-ingestion-ssd.md#77-a-load-ingestionload_articles)) |
 | `entity.extract` | `entity` | `batch` | `extractor` | no | `ingestion.batch.sealed.v1`; a `reextract` campaign | `entity.batch.extracted.v1` |
 | `entity.resolve` | `entity` | `batch`, or `corpus` for the one job of a `reresolve` campaign (input `cause = reresolve`) | `resolution` | yes; a `reresolve` on a key of its campaign | `entity.batch.extracted.v1`; a `reresolve` campaign | `entity.batch.resolved.v1` |
 | `entity.consolidate` | `entity` | `corpus` | `resolution` | yes (shares the `entity.resolve` key) | timer | `entity.batch.resolved.v1` with `cause = consolidation` |
