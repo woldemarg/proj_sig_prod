@@ -9,7 +9,8 @@ The report gates nothing. Parity uses the imported cache (plan decision 12).
 
 ## Verdict
 
-**A fresh extraction gives the cache's mentions.**
+**A fresh extraction gives the cache's mentions,** on the host and again in the project's model image with the locked
+library versions ([In the model image](#in-the-model-image-m-run)).
 
 | | |
 |---|---|
@@ -61,14 +62,51 @@ changed by 0.0001. Which scores move in the last decimal depends on the portions
   throughput of that run fits memory that has spilled into system RAM.
 - On a driver without that fallback, the allocator frees its cache and retries before it reports a lack of memory.
 
+## In the model image (M-run)
+
+M-run runs the extractor inside the Compose project, from the model image the lock builds
+([11 §2.1](../ssd/infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), so the comparison was
+repeated there before the host run is removed (work package R2.4).
+
+| | |
+|---|---|
+| Where | <ul><li>The model image, on the same 8 GB laptop GPU, with no network, a read-only root and a temporary `/tmp`.</li><li>The model files from a volume that `model-init` filled with the manifest's files only; `HF_HUB_CACHE` names it, and `HF_HUB_OFFLINE` and `TRANSFORMERS_OFFLINE` are set.</li><li>The journal and the prototype's code mounted read-only.</li></ul> |
+| Versions | gliner 0.2.29, as the profile pins; transformers 5.16.1; torch 2.15.0 with CUDA 13.2 |
+| Code | as above, and the allocator's cache is given back after each batch, as the worker now does after each job ([03 §9](../ssd/services/03-entity-ssd.md#9-deployment-and-configuration)) |
+| Forms and labels | all 3,115 chunks keep the cache's forms and labels: none lost, none gained, none relabelled |
+| Scores | eight differ, each by 0.0001, the last decimal |
+| The five numbers | the same: 2,396, 522, 1,681, 1,198 and 815 |
+| Failures | none; no text exceeded the window |
+| Speed | 18.6 s to import and load; 3,102 texts in 40.6 s, 76.4 texts a second, in portions of 16 |
+
+**Memory, batch by batch.** Each batch's peak, with the cache given back after it:
+
+| | Allocated by tensors | Reserved by the allocator, per batch | Peak reserved |
+|---|---|---|---|
+| The allocator's default | 2.36 GiB | 6.34, 4.17, 3.92, 4.69, 4.90, 6.23, 5.51, 4.13 GiB | 6.34 GiB |
+| `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` | 2.34 GiB | 1.81, 1.87, 2.12, 2.62, 1.83, 1.95, 1.91, 2.18 GiB | 2.62 GiB |
+
+- Giving the cache back after each batch stops the creep: the reservation no longer grows from batch to batch, as it
+  did up to 9.5 GiB on the host.
+- Within a batch the default allocator still reserves up to 6.3 GiB, above the extractor's 3.5 GiB share of the
+  card ([11 §8](../ssd/infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks)).
+- With expandable segments, the first remedy of that section, it reserves at most 2.6 GiB, inside the share, at the
+  same speed (77.8 texts a second) and with the same result (eight scores in the last decimal, the same five numbers).
+  The setting is the model override's, and R2.6 measures it with both models on the card.
+
+**The process.** In the same image, the entity process with `IG_ENTITY_MODEL=parity` and `IG_ENTITY_DEVICE=cuda`
+answered `/ready` 46 s after it started, from a new volume; it registered the parity extractor profile under the same
+id as before, and its log holds no request to the model hub. Loaded and idle, it holds 0.9 GiB of the card.
+
 ## What follows
 
 - **Parity keeps the imported cache** (decision 12). Under the `parity` profile on this stack, a fresh extraction would
   reproduce it, apart from a score's last decimal.
 - **The worker keeps its model loaded from job to job.** On a host like this one its reserved memory can therefore
   creep past the card, as in the batch-by-batch run.
-- **For Stage 5**, the GPU image and the throughput gate measure on their own driver.
-  - The gap to the gate's 150 chunks a second is a factor of two to three on this laptop GPU.
-  - Releasing the allocator's cache between jobs is the first remedy to try if the reserved memory grows there too.
-- **The result holds for the versions above.** Another build of torch, transformers or CUDA needs its own run, which
-  takes about a minute.
+- **For Stage 5**, the throughput gate measures on its own driver.
+  - The gap to the gate's 150 chunks a second is a factor of two on this laptop GPU.
+  - The worker now gives the allocator's cache back after each job; with expandable segments a batch stays inside the
+    extractor's share of one card.
+- **The result holds for the two builds above.** Another build of torch, transformers or CUDA needs its own run, which
+  takes about a minute in the model image.
