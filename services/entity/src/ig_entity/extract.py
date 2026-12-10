@@ -13,7 +13,8 @@
    `FLOOR` distinct texts, those extracted before included, or, in a smaller batch, when every text failed. A text
    without spans gets a row with none. A fault of the device is no text's failure: the job is retried.
 
-A worker holds the one model its settings name, loaded at start-up; it loads no other. A batch whose texts all have
+A worker holds the one model its settings name, loaded at start-up once the device has the extractor's share free;
+it loads no other, and gives the allocator's cache back after every job (03 §9). A batch whose texts all have
 rows completes on any worker; one with a text to extract fails with `profile_mismatch` on a worker whose model does
 not match the profile's models, routing and library. A batch that is missing or not sealed fails with `not_found`
 (03 §8). The `stub` model marks every run of capitalised words, with the profile's first label and a fixed score. A
@@ -25,6 +26,7 @@ import importlib.metadata
 import json
 import os
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -36,6 +38,7 @@ from psycopg.types.json import Jsonb
 
 JOB, EXTRACTED = "entity.extract", "entity.batch.extracted.v1"
 FLOOR = 20  # the guard's floor: a smaller batch fails only when every text failed
+FREE = 7 * 2**29  # 3.5 GiB: the extractor's share of one 8 GB card beside the embeddings server (11 §8)
 DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError"}  # faults of the device, not of a text: a retry
 # ponytail: device faults known by class name; any other fault fails the texts it met for good
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
@@ -85,7 +88,8 @@ def key(config: dict[str, Any]) -> str:
 
 def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
     """The model an extractor profile's `models.default` names, from the local cache only: `stub`, or a model of the
-    library the profile pins, at the pinned revisions of the model and its label encoder, with the profile's window."""
+    library the profile pins, at the pinned revisions of the model and its label encoder, with the profile's window,
+    read only when a card has the extractor's share free."""
     model, library = config["models"]["default"], config.get("library")
     if model["name"] == "stub":
         return stub
@@ -97,6 +101,8 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
         cached = importlib.import_module("huggingface_hub").snapshot_download(encoder["name"], local_files_only=True)
         if Path(cached).name != encoder["revision"]:
             raise RuntimeError(f"the cache's `main` of the label encoder {encoder['name']} is not the pinned revision")
+    if device.startswith("cuda") and (free := importlib.import_module("torch").cuda.mem_get_info(device)[0]) < FREE:
+        raise RuntimeError(f"{free / 2**30:.1f} GiB of {device}'s memory free, {FREE / 2**30:.1f} GiB needed (11 §8)")
     gliner = importlib.import_module(library["name"]).GLiNER.from_pretrained(
         model["name"], revision=model["revision"], local_files_only=True, map_location=device
     )
@@ -110,6 +116,13 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
         return found
 
     return predict
+
+
+def release() -> None:
+    """The allocator's cache given back to the device, where a real model's library is loaded: so that the embeddings
+    server never meets a card held by this process's idle cache (11 §8)."""
+    if (torch := sys.modules.get("torch")) is not None:
+        torch.cuda.empty_cache()
 
 
 def best_spans(entities: list[Entity]) -> list[dict[str, Any]]:
@@ -169,7 +182,13 @@ def handler(models: Models, batch_size: int) -> Callable[[Task], None]:
         with task.finish([(EXTRACTED, f"batch:{params['seq']}", result)]):
             pass
 
-    return extract
+    def released(task: Task) -> None:
+        try:
+            extract(task)
+        finally:
+            release()  # after every job, a failed one too (03 §9)
+
+    return released
 
 
 def _predict(predict: Predict, texts: list[str], config: dict[str, Any]) -> tuple[list[list[Entity] | None], list[str]]:
