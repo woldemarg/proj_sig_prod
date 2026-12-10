@@ -1,0 +1,136 @@
+import ast
+import hashlib
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from ig_common import model_store
+
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+FILES = {"config.json": b'{"size": 4}', "pooling/config.json": b"{}", "weights.bin": bytes(range(256)) * 4}
+
+
+def model(repository: str, layout: str) -> dict[str, Any]:
+    files = {name: [len(data), hashlib.sha256(data).hexdigest()] for name, data in FILES.items()}
+    return {"repository": repository, "revision": REVISION, "layout": layout, "files": files}
+
+
+@pytest.fixture
+def manifest() -> dict[str, Any]:
+    return {"models": [model("org-a/plain-model", "plain"), model("org-b/hub-model", "hub")]}
+
+
+@pytest.fixture
+def source(tmp_path: Path) -> Path:
+    """The user's directory: one plain folder per model repository, named after the repository, plus a stray file."""
+    for folder in ("plain-model", "hub-model"):
+        for name, data in FILES.items():
+            path = tmp_path / "source" / folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+    (tmp_path / "source" / "plain-model" / "README.md").write_text("not in the manifest")
+    return tmp_path / "source"
+
+
+def test_a_tree_equal_to_the_manifest_is_laid_out_as_each_loader_reads_it(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    store = tmp_path / "store"
+    assert model_store.lay_out(manifest, source, store) == 6
+    hub = store / "hub" / "models--org-b--hub-model"
+    for folder in (store / "plain-model", hub / "snapshots" / REVISION):
+        assert {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()} == FILES
+    assert (hub / "refs" / "main").read_text() == REVISION  # the reference the extractor reads the label encoder by
+    assert (store / ".complete").is_file()
+
+
+def test_every_missing_or_short_file_is_named_before_anything_is_copied(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    (source / "plain-model" / "weights.bin").unlink()
+    (source / "hub-model" / "pooling" / "config.json").write_bytes(b"{")
+    with pytest.raises(SystemExit, match="README") as stopped:
+        model_store.lay_out(manifest, source, tmp_path / "store")
+    assert "plain-model/weights.bin is missing" in str(stopped.value)
+    assert "hub-model/pooling/config.json holds 1 bytes, the manifest says 2" in str(stopped.value)
+    assert not (tmp_path / "store").exists()
+
+
+def test_a_changed_file_is_named_and_the_store_gets_no_marker(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    (source / "hub-model" / "config.json").write_bytes(b'{"size": 5}')  # the same size, another content
+    with pytest.raises(SystemExit, match="README") as stopped:
+        model_store.lay_out(manifest, source, tmp_path / "store")
+    assert "hub-model/config.json differs from the manifest" in str(stopped.value)
+    assert "plain-model" not in str(stopped.value)
+    assert not (tmp_path / "store" / ".complete").exists()
+
+
+def test_a_second_run_copies_nothing(manifest: dict[str, Any], source: Path, tmp_path: Path) -> None:
+    store = tmp_path / "store"
+    model_store.lay_out(manifest, source, store)
+    (source / "plain-model" / "weights.bin").unlink()  # the source is not even read
+    assert model_store.lay_out(manifest, source, store) == 0
+
+
+@pytest.mark.parametrize("marker", [None, "another manifest's digest"])
+def test_a_copy_without_this_manifests_marker_is_done_again(
+    manifest: dict[str, Any], source: Path, tmp_path: Path, marker: str | None
+) -> None:
+    store = tmp_path / "store"
+    model_store.lay_out(manifest, source, store)
+    (store / "plain-model" / "weights.bin").write_bytes(b"cut short")
+    if marker is None:
+        (store / ".complete").unlink()
+    else:
+        (store / ".complete").write_text(marker)
+    assert model_store.lay_out(manifest, source, store) == 6
+    assert (store / "plain-model" / "weights.bin").read_bytes() == FILES["weights.bin"]
+    assert model_store.lay_out(manifest, source, store) == 0
+
+
+def test_a_copy_that_fails_takes_the_previous_manifests_marker_with_it(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    store = tmp_path / "store"
+    model_store.lay_out(manifest, source, store)
+    another = json.loads(json.dumps(manifest))
+    another["models"][1]["files"]["config.json"][1] = "0" * 64  # the copy overwrites the store, then fails
+    with pytest.raises(SystemExit, match="hub-model/config.json differs"):
+        model_store.lay_out(another, source, store)
+    (store / "plain-model" / "weights.bin").write_bytes(b"overwritten")  # what the failed copy may have left
+    assert model_store.lay_out(manifest, source, store) == 6
+
+
+def test_the_module_imports_no_network_client() -> None:
+    tree = ast.parse(Path(model_store.__file__).read_text(encoding="utf-8"))
+    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names} | {
+        f"{node.module}.{alias.name}"
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        for alias in node.names
+    }
+    roots = {name.split(".")[0] for name in imported}
+    assert roots <= set(sys.stdlib_module_names) | {"ig_common"}
+    assert not roots & {"socket", "ssl", "http", "urllib", "ftplib"}
+    assert {name for name in imported if name.startswith("ig_common")} <= {"ig_common.logs", "ig_common.settings"}
+
+
+def test_the_committed_manifest_holds_the_extractor_profiles_revisions() -> None:
+    root = Path(__file__).parents[3]
+    manifest = json.loads((root / "deploy/compose/models.json").read_text(encoding="utf-8"))
+    pinned = next(
+        p["config"]["models"]["default"]
+        for p in json.loads((root / "services/entity/src/ig_entity/profiles.json").read_text(encoding="utf-8"))
+        if p["kind"] == "extractor" and p["name"] == "parity"
+    )
+    revisions = {m["repository"]: (m["layout"], m["revision"]) for m in manifest["models"]}
+    assert revisions.pop(pinned["name"]) == ("hub", pinned["revision"])
+    assert revisions.pop(pinned["labels_encoder"]["name"]) == ("hub", pinned["labels_encoder"]["revision"])
+    assert [(name, layout, len(revision)) for name, (layout, revision) in revisions.items()] == [
+        ("Qwen/Qwen3-Embedding-0.6B", "plain", 40)
+    ]
+    assert all(len(sha) == 64 and size > 0 for m in manifest["models"] for size, sha in m["files"].values())
