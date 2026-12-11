@@ -147,6 +147,7 @@ def test_a_corpus_created_without_profiles_binds_the_newest_registered_default_o
         analytics = register(url, "analytics")["analytics"]
         [newer] = register(url, "growth", name="test", config='{"other": 1}').values()  # the same kind and name, later
         assert put("d").json()["profiles"] == {"growth": newer, "analytics": analytics}
+        sealed(url, 1)  # where a binding request that left a kind out would unbind it, and be refused (09 §6)
         assert put("c").json()["profiles"] == {"growth": PROFILE}  # a corpus that exists keeps its bindings
     assert audit(url) == [("admin-1", "put_corpus", "d"), ("admin-1", "put_corpus", "c")]
 

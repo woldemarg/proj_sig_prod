@@ -352,13 +352,10 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         if conn.execute("SELECT FROM pipeline.corpus_aliases WHERE alias = %s", (corpus_id,)).fetchone() is not None:
             raise http.ApiError("conflict", f"{corpus_id} is a corpus alias")
         profiles = body.profiles  # left out: a new corpus binds the defaults, one that exists keeps its own (PL-98)
-        if (
-            profiles is None
-            and conn.execute("SELECT FROM pipeline.corpora WHERE corpus_id = %s", (corpus_id,)).fetchone() is None
-        ):
-            profiles = _defaults(conn, request.app.state.defaults)
         if profiles is not None:
             _bindable(conn, corpus_id, profiles)
+        elif conn.execute("SELECT FROM pipeline.corpora WHERE corpus_id = %s", (corpus_id,)).fetchone() is None:
+            profiles = _defaults(conn, request.app.state.defaults)  # registered profiles, of a corpus with no history
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
             " ON CONFLICT (corpus_id) DO UPDATE SET title = excluded.title",
@@ -687,5 +684,5 @@ def create(url: str, defaults: dict[ProfileKind, str] | None = None) -> FastAPI:
         pool=pool,
     )
     app.include_router(router)
-    app.state.defaults = dict(defaults or {})
+    app.state.defaults = defaults or {}
     return app
