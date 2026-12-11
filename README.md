@@ -137,14 +137,18 @@ uv run python tools/compose/m2.py   # профілі паритету, корп�
 підставним джерелом статей і батчем в один чанк:
 
 ```bash
+docker compose -f deploy/compose/compose.yaml down -v
 docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml up --wait --build
 uv run --no-project --with httpx python tools/compose/first_run.py
+docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml down -v
+docker compose -f deploy/compose/compose.yaml up --wait
 ```
 
 Список корпусів порожній; корпус `demo`, створений без профілів, бере типові профілі розгортання; завантаження чотирьох
 назв, яке прохід читає так, як читатиме сторінка, доходить до поданої карти з одним прогоном аналітики й одним
 прогрівом на всі його батчі; після перезапуску всіх контейнерів разом корпус у списку, а нових задач немає. Прохід
-потребує порожньої бази.
+потребує порожньої бази, тож перша команда видаляє томи проєкту разом з усіма даними. Перевизначення `first_run.yaml`
+— лише для проходу: після нього стек знімається й піднімається знову без перевизначення.
 
 **Статті Вікіпедії.** Список статей еталонного корпусу — [`fixtures/reference/titles.txt`](fixtures/reference/titles.txt):
 40 назв, по одній у рядку, у порядку журналу прототипу. Це і є формат завантажувача (UTF-8, один заголовок на рядок,
@@ -159,6 +163,9 @@ docker compose -f deploy/compose/compose.yaml run --rm --no-deps -e IG_API_TOKEN
 curl -s -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/wiki/progress
 curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/wiki/status
 ```
+
+У Git Bash на Windows команду `docker compose ... run` починайте з `MSYS_NO_PATHCONV=1`: без цього Git Bash переписує
+шляхи `/source/...` на шляхи Windows.
 
 1. `PUT` без профілів створює корпус `wiki` і прив'язує типові профілі розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`):
    у стеку-заглушці — екстрактор `stub` і профіль ембедингів `live` без центрування, з `models.yaml` — Qwen3 і GLiNER.

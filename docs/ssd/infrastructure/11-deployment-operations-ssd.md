@@ -488,7 +488,7 @@ proven on the latter and scale on the former; neither replaces the other.
 | Restore | a restore to a moment in the middle of a run completes the run after restart |
 | Observability | one trace links an upload to its epoch; no log line of a full run contains fixture text |
 | Security | unauthenticated requests are refused at every API; a `reader` cannot register a document; a service token of one service is refused for another's routes |
-| First run | [Proposed, PL-98 to PL-100] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty; a corpus created without profiles binds the deployment's defaults; a load of a few titles, followed through the list, the newest submission and the status, ends in a served map with one analytics run and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
+| First run | [Proposed, PL-98 to PL-100] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty; a corpus created without profiles binds the deployment's defaults; a load of a few titles, followed through the list, the newest submission and the status, ends in a served map with one analytics run, on the epoch of its last batch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
 
 Acceptance criteria for the deployment as a whole:
 

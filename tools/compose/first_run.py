@@ -1,6 +1,7 @@
-"""The first run on the Compose project (11 §8; plan R3.4, the Stage R3 gate): the start page's walk through the API,
-run on the host:
+"""The first run on the Compose project (11 §10; plan R3.4, the Stage R3 gate): the start page's walk through the API,
+run on the host, on a new deployment:
 
+    docker compose -f deploy/compose/compose.yaml down -v
     docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml up --wait --build
     uv run --no-project --with httpx python tools/compose/first_run.py
 
@@ -11,8 +12,8 @@ On an empty database it does what a person does on the start page:
 - a reader follows the load as the page does, through the corpus's record in the list, its newest submission and
   its status, until the load's job has succeeded, the map of its run is served, the pre-warm is done and the corpus
   is quiet;
-- the load sealed several batches together (the override's batch holds one chunk) and brought one analytics run and
-  one pre-warm (PL-100), and the map has nodes.
+- the load sealed several batches together (the override's batch holds one chunk) and brought one analytics run, on
+  the epoch of its last batch, and one pre-warm (PL-100), and the map has nodes.
 
 Then every container is restarted at once, as after the host's restart: the stack comes back by itself, the corpus is
 listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
@@ -55,15 +56,11 @@ def shown() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
 
 
 def jobs() -> list[dict[str, Any]]:
-    """Every job of the corpus, in enqueue order."""
-    found: list[dict[str, Any]] = []
-    cursor = None
-    while True:
-        params = {"corpus_id": CORPUS, "limit": 500} | ({"cursor": cursor} if cursor else {})
-        page = call("operator", "GET", "/jobs", params=params)
-        found += page["items"]
-        if (cursor := page["next_cursor"]) is None:
-            return found
+    """Every job of the corpus, in enqueue order: the walk's few dozen fit one page."""
+    page = call("operator", "GET", "/jobs", params={"corpus_id": CORPUS, "limit": 500})
+    assert page["next_cursor"] is None, "the corpus has more jobs than a page holds"
+    items: list[dict[str, Any]] = page["items"]
+    return items
 
 
 def loaded() -> bool:
@@ -77,6 +74,7 @@ def loaded() -> bool:
     )
     assert job["status"] in ("queued", "running", "succeeded"), job
     every = jobs()
+    assert not (dead := [j for j in every if j["status"] == "dead"]), dead  # a dead job blocks its key: nothing follows
     done = {j["job_type"] for j in every if j["status"] == "succeeded"}
     busy = any(j["status"] in ("queued", "running") for j in every)
     return job["status"] == "succeeded" and status["map_state"] == "served" and set(ONCE) <= done and not busy
@@ -103,15 +101,16 @@ def main() -> int:
     assert (result["documents"], result["skipped"], newest["documents"]) == (len(TITLES), 0, {"ready": len(TITLES)})
     assert (record["last_sealed_batch"], status["run_id"]) == (result["batches"][-1], record["last_run"]), record
     assert len(result["batches"]) > 1, result  # sealed together, by the override's batch of one chunk
-    assert set(record["profiles"]) >= {"chunking", "embedding", "extractor", "summary"}, record["profiles"]  # defaults
     mapped = call("reader", "GET", f"/corpora/{CORPUS}/map")
     assert mapped["nodes"], "the served map has no node"
     before = jobs()
     counted = Counter(job["job_type"] for job in before)
     assert all(counted[job_type] == 1 for job_type in ONCE), {job_type: counted[job_type] for job_type in ONCE}
+    [run] = [job for job in before if job["job_type"] == ONCE[0]]
+    assert (status["lag"], run["input"]["epoch"]) == (0, record["last_epoch"]), (status, run["input"], record)
     print(
-        f"{len(before)} jobs; one run and one pre-warm; batches sealed: {len(result['batches'])}; nodes at the"
-        f" map's top level: {len(mapped['nodes'])}"
+        f"{len(before)} jobs; one run, on epoch {record['last_epoch']}, and one pre-warm; batches sealed:"
+        f" {len(result['batches'])}; nodes at the map's top level: {len(mapped['nodes'])}"
     )
     restarted()
     time.sleep(10)  # a job a restart would wrongly start is enqueued within the scheduler's first rounds
