@@ -205,16 +205,16 @@ the setting `IG_DESCRIPTION_PREWARM_CONCURRENCY` only (section 9).
 
 [Proposed, PL-73] The profile's `config` nests the names above at their dots. Stage 7 reads only `stale_shift`. The
 prompt and the body's bounds did not exist before Stage 8 wrote the prompt, so they were null. [Proposed, PL-89]
-WP8.4 registers the default with the prompt's version 1 and a starting value of the bounds, which the sample of
-WP8.8 reviews (D-2). The default summary profile:
+WP8.4 registered the default with the prompt's version 1 and a starting value of the bounds, which the sample of
+WP8.8 reviewed (D-2). [Proposed, PL-102] M-run replaced it with version 2. The default summary profile:
 
 ```json
 {
   "route": "summary",
   "prompt": {
     "version": 2,
-    "system": "You write the summary of one node of a map of a document collection. A node groups related passages. You are given its most characteristic terms and names, a numbered list of its parts and of its neighbouring nodes, and some of its passages. Write three or four sentences about the node's subject: what it is and, when it has parts, what they cover, using only what the material shows, in the language that most of the passages are written in. Write about the subject itself and never mention the material you were given: no passages, terms, names, nodes, lists or map. Then write a line that starts with Title: and gives a title of at most eight words in sentence case, with a capital letter only at its start and on proper names, and a last line that starts with Links: and gives the numbers of the parts and neighbouring nodes your summary relates to, separated by commas, or no number. Write nothing else: no heading, no list, no markup.",
-    "user": "Terms: {terms}\nNames: {entities}\n\nParts:\n{parts}\n\nNeighbouring nodes:\n{neighbours}\n\nPassages:\n{passages}",
+    "system": "You describe one subject of a document collection, for a reader who explores the collection as a map. You are given the subject's most characteristic terms and names, a numbered list of its parts and of neighbouring subjects, and some passages about it. Write three or four sentences about the subject: what it is and, when it has parts, what they cover, using only what the material shows, in the language that most of the passages are written in. Begin the first sentence with the subject itself, as an encyclopedia entry does, and never mention the material you were given: no passages, terms, names, nodes, lists or map. Then write a line that starts with Title: and gives a title of at most eight words in sentence case, with a capital letter only at its start and on proper names, and a last line that starts with Links: and gives the numbers of the parts and neighbouring subjects your summary relates to, separated by commas, or no number. Write nothing else: no heading, no list, no markup.",
+    "user": "Terms: {terms}\nNames: {entities}\n\nParts:\n{parts}\n\nNeighbouring subjects:\n{neighbours}\n\nPassages:\n{passages}",
     "repair": "Your previous answer could not be used: {error}. Answer again in the same shape: three or four sentences, then a line that starts with Title: and a last line that starts with Links:."
   },
   "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000},
@@ -225,12 +225,13 @@ WP8.8 reviews (D-2). The default summary profile:
 }
 ```
 
-[Proposed, PL-102] M-run replaces version 1 with version 2 in the default profile, adding `context.children`,
-`context.min_words` and `prewarm.min_size`; the values are starting values, which the A/B of the same nodes under
-both versions reports before the change is merged (`docs/reports/mrun-summaries.md`), and the JSON above is then
-rewritten. The profile's content changes, so its id does: a new deployment registers only version 2, and a corpus
-rebound to it reads its version 1 summaries as `stale` (section 7.1), as wanted. Version 1's text stays in the
-history.
+[Proposed, PL-102] M-run replaced version 1 with version 2 in the default profile, adding `context.children`,
+`context.min_words` and `prewarm.min_size`. An A/B on the same 46 nodes of the reference corpus under both versions
+chose version 2's wording out of two and kept the starting values
+([report](../../reports/mrun-summaries.md)). The node is called a subject in the text, so that the model writes
+about the subject and not about "this node". The profile's content changed, so its id did: a new deployment registers
+only version 2, and a corpus rebound to it reads its version 1 summaries as `stale` (section 7.1), as wanted.
+Version 1's text stays in the history.
 
 ---
 

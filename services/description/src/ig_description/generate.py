@@ -11,21 +11,24 @@ are cut to an equal share so that the request, and a repair's request, stays wit
 `context.max_input_tokens`, and once they are spent the terms, the names and the list are cut from their ends. The
 answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
 answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
-answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from
-the list; sentences are not counted. An invalid answer, a cut-off one included, takes one repair request that states
-what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a refusal, without a repair; the
-stored error carries whether a retry can succeed (10 §7). The links are stored as the node references their numbers
-stand for, with the passport's sketch and basis, the profile, the origin and the usage of both requests. Under the
-corpus's term-count lock, shared, the store compares that passport with the node's current one and stores `stale` when
-the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A failed
-generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
+answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from the
+list, and, under the profile's `language` `passages`, a body in the script most of the prompt's passages are written in
+(none is asked for when two scripts are tied); sentences are not counted. An invalid answer, a cut-off one included,
+takes one repair request that states what failed, not streamed; a second invalid one is `failed` (`content_rejected`),
+as is a refusal, without a repair; the stored error carries whether a retry can succeed (10 §7). The links are stored as
+the node references their numbers stand for, with the passport's sketch and basis, the profile, the origin and the usage
+of both requests. Under the corpus's term-count lock, shared, the store compares that passport with the node's current
+one and stores `stale` when the current one has a newer basis and the members shifted beyond the profile's `stale_shift`
+(PL-88). A failed generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
 
 import datetime as dt
 import itertools
 import math
 import re
+import unicodedata
 import uuid
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -102,6 +105,22 @@ class Context:
     neighbours: list[str]  # the node reference of each number of the list, from 1
     sketch: list[int]  # the member sketch of the passport the context was built from
     basis: dict[str, Any]  # and that passport's basis
+    script: str | None  # the script most of the passages are written in, which the answer's must be; None: unchecked
+
+
+def script(text: str) -> str | None:
+    """The script most of `text`'s letters are written in, by the first word of their Unicode names (`LATIN`,
+    `CYRILLIC`, `CJK`...), or None without a letter."""
+    # ponytail: a script, not a language: two languages of one script pass, and a language written in two scripts
+    # (kanji and kana) counts as either; a language detector when a corpus needs one
+    letters = Counter(unicodedata.name(c, "?").split()[0] for c in text if c.isalpha())
+    return letters.most_common(1)[0][0] if letters else None
+
+
+def most(scripts: Iterable[str | None]) -> str | None:
+    """The script of most of the passages, or None when none has one or two are tied (06 §12 D-2)."""
+    ranked = Counter(s for s in scripts if s).most_common(2)
+    return ranked[0][0] if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]) else None
 
 
 def tokens(text: str) -> int:
@@ -178,7 +197,8 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     kept = [t for t in stored if len(forms.WORD.findall(t)) >= floor]
     passages = (kept or sorted(stored, key=len, reverse=True)[:1])[: given["chunks"]]  # all below: the longest, first
     messages = composed(config["prompt"], fields, passages, given["max_input_tokens"])
-    return Context(messages, fields, passages, parts + neighbours, sketch, basis)
+    written = most(script(p) for p in passages) if config["language"] == "passages" else None
+    return Context(messages, fields, passages, parts + neighbours, sketch, basis, written)
 
 
 def closing(line: str) -> bool | None:
@@ -215,8 +235,11 @@ class Split:
         return self.text[start : self.sent]
 
 
-def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[str, str, list[int]]:
-    """The answer's title, body and link numbers, or `Invalid` naming what fails."""
+def valid(
+    text: str, finish: str, count: int, bounds: Sequence[int], written: str | None = None
+) -> tuple[str, str, list[int]]:
+    """The answer's title, body and link numbers, or `Invalid` naming what fails; its body in the script `written`,
+    when given."""
     if finish != "stop":
         raise Invalid(f"the answer was cut off (`{finish}`)")
     found = list(LINE.finditer(text))
@@ -231,6 +254,10 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
     low, high = bounds
     if not low <= len(body) <= high:
         raise Invalid(f"its text has {len(body)} characters, not {low} to {high}")
+    if written and (found := script(body)) and found != written:  # D-2: the language of most of the passages
+        raise Invalid(
+            f"its text is in {found.title()} script, not in the {written.title()} script most of the passages are in"
+        )
     numbers = list(dict.fromkeys(int(n) for n in re.findall(r"\d+", named["links"])))
     if outside := [n for n in numbers if not 1 <= n <= count]:
         raise Invalid(f"`Links:` names {outside}, not in the list 1 to {count}")
@@ -283,7 +310,7 @@ def generate(
     def answered(messages: list[dict[str, str]], piece: Callable[[str], None] | None) -> tuple[str, str, list[int]]:
         text, finish, usage = ask(body | {"messages": messages}, piece)
         used.append(usage)
-        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"])
+        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"], built.script)
 
     def streamed(piece: str) -> None:
         if delta is not None and (body_text := split.feed(piece)):

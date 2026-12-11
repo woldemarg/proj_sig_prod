@@ -6,7 +6,9 @@ stays within the profile's input bound; links outside the list are refused, and 
 passport that moved on while the model wrote stores the summary `stale` when its members shifted. Under the prompt's
 version 2 (PL-102) a community's largest children are its parts, named by their terms and numbered before its bridges,
 its passages are its parts' chunks in turn, each once, then its own, and a passage below the floor of words is passed
-over, the longest kept when every one is; a profile without `context.children` keeps version 1's context."""
+over, the longest kept when every one is; a profile without `context.children` keeps version 1's context. An answer
+in another script than most of the passages placed in the prompt is repaired once, stating the miss, unless the
+profile names a language other than the passages' or the passages are tied (D-2)."""
 
 import datetime as dt
 import random
@@ -177,7 +179,8 @@ def test_a_valid_answer_is_stored_fresh_with_its_links_as_the_node_references_of
     assert (body["model"], body["max_tokens"], "stream" in body) == ("summary", 600, False)
     system, user = (m["content"] for m in body["messages"])
     assert (
-        system == CONFIG["prompt"]["system"] and f"\nParts:\nnone\n\nNeighbouring nodes:\n1. {'T' * 100}\n2. " in user
+        system == CONFIG["prompt"]["system"]
+        and f"\nParts:\nnone\n\nNeighbouring subjects:\n1. {'T' * 100}\n2. " in user
     )
     [(sketch, basis, medoids, terms)] = rows(
         url,
@@ -484,6 +487,50 @@ def test_a_passage_below_the_floor_is_passed_over_and_the_longest_is_kept_when_e
         admin.execute(LONG + " WHERE chunk_id = %s", (own[1],))
         [(long,)] = admin.execute("SELECT text FROM ingestion.chunks WHERE chunk_id = %s", (own[1],)).fetchall()
     assert built(url, node, CONFIG).passages == [long]  # the one above the floor; the others passed over
+
+
+@pytest.mark.parametrize(
+    ("passages", "found"),
+    [
+        (["word " * 9, "слово " * 9, "word " * 9], "LATIN"),
+        (["a слово слово", "слово 12"], "CYRILLIC"),  # each passage by most of its letters, not its first
+        (["語語語 ab", "語語"], "CJK"),
+        (["word", "слово"], None),  # as many of each: a tie
+        (["123", "— …"], None),  # no letters
+    ],
+)
+def test_the_passages_language_is_the_script_most_of_them_are_written_in(
+    passages: list[str], found: str | None
+) -> None:
+    assert generate.most(generate.script(p) for p in passages) == found
+
+
+def test_an_answer_in_another_script_than_most_of_the_passages_is_invalid() -> None:
+    cyrillic = "Слово про одну річ, її частини та ціле. Їх багато, і кажуть вони більше про неї, ніж про інше.\n"
+    with pytest.raises(generate.Invalid, match="in Cyrillic script, not in the Latin script most of the passages"):
+        generate.valid(f"{cyrillic}Title: One subject\nLinks: 1", "stop", 2, [20, 600], "LATIN")
+    assert generate.valid(ANSWER, "stop", 2, [20, 600], "LATIN")[1] == BODY.strip()
+    assert generate.valid(f"{cyrillic}Title: T\nLinks:", "stop", 2, [20, 600], None)  # a tie, or a named language
+
+
+@needs_database
+@pytest.mark.parametrize("language", ["passages", "the reader's"])
+def test_a_summary_in_another_script_than_most_of_its_passages_is_repaired_once_unless_the_profile_names_one(
+    url: str, growth: str, language: str
+) -> None:
+    node, profile, token = prepared(url, CONFIG | {"language": language})
+    lengthened(url)  # every passage in Latin script
+    assert built(url, node, profile[1]).script == ("LATIN" if language == "passages" else None)
+    cyrillic = ANSWER.replace(
+        BODY.strip(), "Слово про одну річ, її частини та ціле. Їх багато, і всі вони про неї. " * 2
+    )
+    chat = Chat((cyrillic, "stop"), (ANSWER, "stop"))
+    assert generated(url, node, profile, token, asked(chat)) == "fresh"
+    if language == "passages":  # the repair states the miss, and the second answer is stored
+        assert "not in the Latin script most of the passages" in chat.bodies[1]["messages"][1]["content"]
+        assert row(url, node)["title"] == "One subject" and row(url, node)["usage"]["requests"] == 2
+    else:  # a profile that names its language is not held to the passages' script
+        assert len(chat.bodies) == 1 and row(url, node)["usage"]["requests"] == 1
 
 
 def test_the_stub_s_summary_answer_is_a_valid_summary_whole_and_streamed() -> None:  # the stack's dev and ci model
