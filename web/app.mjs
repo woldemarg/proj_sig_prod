@@ -157,7 +157,7 @@ async function poll(asking) {
 }
 
 // The list, polled as the status is: each corpus's row from its record, its newest submission and its status, and
-// the demonstration's offer while no corpus exists or `demo` has no load (07 §9).
+// the demonstration's offer while no corpus exists, or `demo` has neither a load nor a sealed batch (07 §9).
 async function refresh(mine) {
   if (mine !== listing) return;
   try {
