@@ -72,6 +72,27 @@ M-run follows M-demo, before M3 (owner, 2026-12-10; PL-95): it adds no stage, an
 person can clone and run with real models. Its plan:
 [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
 
+**Status on 2026-12-11.** This table is the project's status; the PR that closes a work package or a milestone keeps
+it current, and the project README points here (PL-95).
+
+| Stage | Milestone | Status |
+|---|---|---|
+| 0 Foundations and decisions | M1 | done ([parity spike](../reports/stage0-parity-spike.md), [extension spike](../reports/stage0-extension-spike.md), [queue note](../reports/stage0-queue-note.md)) |
+| 1 Ingestion boundary and the embeddings gateway | M1 | done ([report](../reports/stage1-ingestion.md)) |
+| 2 Latent layer (parity) | M1 | done: eight epochs equal to the prototype's, 387 concepts, 6,400 memberships, 730 relations ([report](../reports/m1-latent-parity.md)) |
+| 3 Entities, the structural layer and the name layer (parity) | M2 | done: both layers equal to the prototype's after every batch, 815 name bridges ([report](../reports/m2-prototype-parity.md)) |
+| 4 Read path v0 and the retrieval gate | M2 | done: `bridge` recall@5 0.6016 against the prototype's 0.6028 on 1,600 questions ([report](../reports/m2-prototype-parity.md)) |
+| 5 Scale mechanics | M3 | planned |
+| 6 Communities | M-demo | done ([report](../reports/stage6-communities.md)) |
+| 7 Passports and reconciliation | M-demo | done ([report](../reports/stage7-passports.md)) |
+| 8 Summaries | M-demo | done ([report](../reports/stage8-summaries.md)) |
+| 9 The Mind Map | M-demo | done ([report](../reports/stage9-mind-map.md)) |
+| 10 Hardening and end-to-end validation | M6 | planned |
+
+Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
+2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; every work package of it but its gate
+(R5.3) is merged.
+
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
 introduces the first new chunking, embedding and extractor profiles; `reanalyse` and `repassport` with the calibrated
