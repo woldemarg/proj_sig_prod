@@ -65,7 +65,7 @@ the volumes are removed?
 | the restart after the load: `down`, then `up --wait --build` | 19 s, 2 min 3 s |
 | the command-line loader, 40 titles (5.3) | 3 min 57 s |
 | the stub stack's `up --wait --build` (3.6), the images built | 48 s |
-| `down -v`, then `up --wait --build`, the images built | 13 s, TBD |
+| `down -v`, then `up --wait --build`, the images built and `model-init` filling a new volume | 13 s, 2 min 57 s |
 
 Without the restart, the demonstration takes about 23 minutes on this host. Most of it is the embedding model on the
 fetched articles, and then the extractor: the load seals its batches together at its end, so extraction waits for the
