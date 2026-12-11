@@ -63,7 +63,6 @@
   --control-pressed: #ffffff1f;
   --control-primary: #ffffff;
   --control-primary-pressed: #e6e6e6;
-  --control-disabled: #33333366;
   --line: #dedcd114;
   --line-strong: #dedcd13d;
   --line-focus: #4682d5;
@@ -75,7 +74,6 @@
   --text-yellow: #f2b948;
   --text-red: #ee8884;
   --text-purple: #ada6f2;
-  --text-disabled: #ffffff80;
   --text-inverse: #111111;
   --accent: #c2a564;
   --accent-pressed: #aa9054;
@@ -94,7 +92,9 @@ body {
 }
 button, input, fieldset { font: inherit; color: inherit; background: none; border: none; }
 button { cursor: pointer; text-align: left; }
-:focus-visible { outline: 1px solid var(--line-focus); outline-offset: 1px; box-shadow: var(--focus-glow); }
+:focus-visible, .segmented label:has(:focus-visible) {
+  outline: 1px solid var(--line-focus); outline-offset: 1px; box-shadow: var(--focus-glow);
+}
 h1 { font-size: 20px; line-height: 24px; font-weight: 600; color: var(--text-primary); }
 h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-primary); }
 .label, #panel h3 {
@@ -113,7 +113,6 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
 .button.outline { background: var(--surface-input); border: 1px solid var(--line); }
 .button.outline:hover { background: var(--control); }
 .button.small { height: 24px; }
-.button:disabled { background: var(--control-disabled); color: var(--text-disabled); cursor: default; }
 .input {
   height: 32px; width: 100%; padding: 0 8px; border-radius: var(--radius-s); border: 1px solid var(--line);
   background: var(--surface-input); color: var(--text-primary);
@@ -131,9 +130,6 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
 }
 .segmented label:hover { color: var(--text-primary); }
 .segmented label:has(:checked) { background: var(--surface-selected); color: var(--text-primary); }
-.segmented label:has(:focus-visible) {
-  outline: 1px solid var(--line-focus); outline-offset: 1px; box-shadow: var(--focus-glow);
-}
 .segmented input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 /* sign-in: one pane in the middle of the page */
@@ -164,10 +160,10 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .pane.map { flex: 1; }
 .pane.side { flex: 0 0 340px; }
 .pane-head {
-  min-height: 64px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 16px;
+  min-height: 64px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px;
   border-bottom: 1px solid var(--line);
 }
-#search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
+#search { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #search .input { flex: 1; min-width: 8rem; }
 .stage { flex: 1; min-height: 0; position: relative; }
 #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
@@ -176,7 +172,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 /* the details: a node, a chunk, an entity or search results, as panels.mjs builds them */
 #panel {
   flex: 1; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 4px;
-  scrollbar-width: thin; scrollbar-color: var(--control) transparent; user-select: text;
+  scrollbar-width: thin; scrollbar-color: var(--control) transparent;
 }
 #panel h2 { overflow-wrap: anywhere; }
 #panel h3 { margin: 16px 0 4px; }

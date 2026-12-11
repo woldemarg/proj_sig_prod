@@ -42,10 +42,10 @@ test("every custom property the sheet and the modules read is defined", () => {
   assert.deepEqual(read.filter((name) => !(name in ROOT)), []);
 });
 
-test("every text colour has a contrast of at least 4.5 on every surface, disabled text aside", () => {
+test("every text colour has a contrast of at least 4.5 on every surface, the inverse on its own fills", () => {
   const pane = ROOT["--surface-pane"];
   const surfaces = names("--surface-").map((name) => [name, over(ROOT[name], pane)]);
-  const texts = names("--text-").filter((name) => !["--text-disabled", "--text-inverse"].includes(name));
+  const texts = names("--text-").filter((name) => name !== "--text-inverse");
   assert.ok(surfaces.length >= 4 && texts.length >= 4);
   const low = [];
   for (const text of texts) {
@@ -54,12 +54,14 @@ test("every text colour has a contrast of at least 4.5 on every surface, disable
       if (ratio < 4.5) low.push(`${text} on ${surface}: ${ratio.toFixed(2)}`);
     }
   }
-  // a control's text on its fills: the primary button's on white, the others' on the pane's tints
+  // a control's text on its fills: the primary button's on white, the others' on the pane's tints, and an input's
+  // placeholder under the pointer
   const controls = [
     ["--text-inverse", "--control-primary"],
     ["--text-inverse", "--control-primary-pressed"],
     ["--text-primary", "--control"],
     ["--text-primary", "--control-pressed"],
+    ["--text-tertiary", "--control"],
   ];
   for (const [text, fill] of controls) {
     const ratio = contrast(over(ROOT[text], pane), over(ROOT[fill], pane));
@@ -78,9 +80,10 @@ test("every file the sheet names is a file of the page, and each typeface has it
 });
 
 test("the markup and the modules hold no image, no icon element and no inline style", () => {
-  assert.doesNotMatch(file("index.html"), /<(svg|img)\b|\sstyle\s*=/i);
+  assert.doesNotMatch(file("index.html"), /<(svg|img|style)\b|\sstyle\s*=/i);
   for (const name of MODULES) {
+    // a tag or attribute named by a string reaches the page through any helper, so the strings are what is checked
     const code = file(name);
-    assert.doesNotMatch(code, /createElement(NS)?\([^)]*["'](svg|img)["']|\.style\b|innerHTML|["']style["']/, name);
+    assert.doesNotMatch(code, /["'`](svg|img)["'`]|createElementNS|\.style\b|\bstyle\s*:|["'`]style["'`]|innerHTML/, name);
   }
 });
