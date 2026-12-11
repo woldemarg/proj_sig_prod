@@ -6,6 +6,21 @@ import demo
 import pytest
 
 
+@pytest.mark.parametrize(
+    ("routes", "key"),
+    [
+        ("gateway.json", "IG_EMBEDDING_STUB_KEY"),
+        ("gateway.models.json", "None"),
+        ("gateway.models-chat.json", "IG_ANTHROPIC_API_KEY"),
+    ],
+)
+def test_model_mode_knows_the_providers_summary_route_from_the_stubs(
+    routes: str, key: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    exec(demo.PROVIDER.replace("/config/gateway.json", str(demo.ROOT / "deploy" / "compose" / routes)))
+    assert capsys.readouterr().out.strip() == key
+
+
 def test_the_request_that_reaches_the_budget_is_made_and_a_burst_that_would_pass_it_is_not() -> None:
     assert not demo.over(3999, 1) and demo.over(4000, 1)  # one at a time
     assert not demo.over(3992, 8) and demo.over(3993, 8)  # eight at once, counted before they start

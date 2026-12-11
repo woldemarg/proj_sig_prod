@@ -22,6 +22,7 @@ services:
       - "127.0.0.1:${IG_POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
     healthcheck:
       <<: *probe
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "insightgraph"]  # TCP: not up during init
@@ -200,6 +201,7 @@ services:
     environment:
       IG_STUB_HTTP_HOST: 0.0.0.0
     networks: [models]  # only the gateway reaches the model server (11 §6)
+    restart: unless-stopped
     healthcheck:
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]

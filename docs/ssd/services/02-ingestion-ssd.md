@@ -129,8 +129,9 @@ revision in [01 §16](../01-target-architecture.md#16-open-questions), O-2).
 [Proposed, PL-64] O-2 is decided for M-demo's live corpus, the articles uploaded through the edge and embedded live:
 it binds the Qwen3 profile above, 1,024 dimensions, without centring, the profile of the Stage 4 gate's live run. The
 parity profile centres vectors on a running mean and cannot embed live. The ingestion worker embeds through the
-gateway's route to an embeddings server on the host
-([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). The live corpus also binds its
+gateway's route to the stack's embeddings server
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)); until PL-96 that server ran on
+the host. The live corpus also binds its
 own growth profile, `qwen3`, fitted to these vectors
 ([04 §3.1](04-graph-ssd.md#31-growth-profile)), since the parity growth profile's cosine-scale values belong to the
 centred 384-dimension vectors. O-2 stays open for production.

@@ -134,31 +134,25 @@ answers the chat of the `summary` route (PL-62). The Stage 4 retrieval
 gate ([07 §10](../services/07-navigation-ssd.md#10-testing-and-acceptance-criteria)) adds a Compose override file
 (`deploy/compose/gate.yaml`) that gives the gateway the gate corpus's route. For the verdict run the stub answers it
 with the recorded question vectors: `IG_STUB_REPLAY` names a file of one model's vectors by the text the gateway
-sends, and a text the file lacks, such as the gateway's start-up probe, gets a seeded vector of their dimension. For
-the live-question run an embeddings server on the host answers it, reached at the host's address
-(`host.docker.internal:host-gateway`, which Linux needs; there the server listens on the bridge's address, while
-Docker Desktop forwards the name to the host's loopback). The base file is unchanged (PL-36, PL-48).
+sends, and a text the file lacks, such as the gateway's start-up probe, gets a seeded vector of their dimension.
+[Proposed, PL-96] For the live-question run the stack's own embeddings server answers it: the model override (below)
+serves the same route, and the run needs no override of its own. The base file is unchanged (PL-36, PL-48).
 
-[Proposed, PL-64] **The live runs of M-demo.** A corpus uploaded through the edge and processed by real models (the
-live corpus) runs in a Compose project of its own, with its own volumes, so no recorded mention answers for a text
-the host did not extract. Embedding is live: the ingestion worker embeds through the gateway's route to the host's
-Qwen3 embeddings server ([02 §3.2](../services/02-ingestion-ssd.md#32-embedding-profile)). Extraction is a host run
-([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)): the stack's entity process is stopped while a
-part of the upload is uploaded and sealed, so the extraction jobs wait; a host tool extracts the sealed texts with the
-service's own code and imports the rows by text hash; then the entity process is started again and completes every
-job from the stored rows. One model holds the GPU at a time: the embeddings server is stopped before the extraction
-and started again for the questions of search. The upload comes in two parts, of the reference articles or of a titles file of about 150 articles once the owner
-approves it. In each part, and in every load while a
-paid chat model is bound, the analytics process is held while the load is sealed and the layers catch up, and started
-when the newest epoch reaches the load's last batch. The coordinator has meanwhile raised the one queued run
-([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)), so a part is one run and one layout, and one pre-warm where `summary` is bound.
-The override file of the live runs is `deploy/compose/demo.yaml`. It gives the gateway the host server's address and
-key and the chat provider's block (section 3), and mounts the routes file that `IG_DEMO_ROUTES` names:
-`gateway.live.json` (the host's embeddings), `gateway.chat.json` (the stub's embeddings, the provider's chat) or
-`gateway.live-chat.json` (the host's embeddings, the provider's chat). `gate.yaml` stays the M2 retrieval gate's.
+[Proposed, PL-64; replaced by PL-96] **The live runs of M-demo.** A corpus uploaded through the edge and processed by
+real models (the live corpus) ran in a Compose project of its own, with its own volumes, so no recorded mention answered
+for a text the host did not extract. The model override below replaced this path, and the history at M-demo's merge
+keeps its files (PL-103). What follows is how it ran, the evidence of the M-demo gate
+([report](../../reports/mdemo-upload-to-map.md)). Embedding was live: the ingestion worker embedded through the
+gateway's route to the host's Qwen3 embeddings server ([02 §3.2](../services/02-ingestion-ssd.md#32-embedding-profile)).
+Extraction was a host run ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)): the stack's entity
+process was stopped while a part of the upload was uploaded and sealed; a host tool extracted the sealed texts with the
+service's own code and imported the rows by text hash; then the entity process completed every job from the stored rows.
+One model held the GPU at a time. In each part the analytics process was held while the load was sealed and the layers
+caught up, so that a part was one run and one layout, and one pre-warm where `summary` was bound
+([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)).
 
 [Proposed, PL-96] **Local models in the Compose project (M-run).** The embedding model and the extractor run inside
-the project, and the host-run path above leaves the repository once the same corpus has gone through the stack's own
+the project, and the host-run path above has left the repository, once the same corpus went through the stack's own
 models. The base file stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are
 one override file, `deploy/compose/models.yaml`:
 
@@ -188,14 +182,15 @@ one override file, `deploy/compose/models.yaml`:
   line empty. The same substitution adds `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
-  process after `model-init`. Both model services have a start period long enough for a cold volume. After a host
-  restart containers come back in any order, and the stack recovers by itself: the gateway probes a failed route
+  process after `model-init`. Both model services have a start period long enough for a cold volume. Every service
+  but the one-shots has the restart policy `unless-stopped`; after a host restart containers come back in any order,
+  and the stack recovers by itself: the gateway probes a failed route
   again and ingestion claims nothing while it is not ready
   ([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions),
   [02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)).
 
-`gate.yaml` stays the retrieval gate's: alone it replays recorded vectors; its live check runs with it laid over
-`models.yaml`, which brings the embeddings server.
+`gate.yaml` stays the retrieval gate's, and replays recorded vectors; its live check runs on `models.yaml`, whose
+routes file sends the gate corpus's route to the embeddings server.
 
 The single-node reference is a Compose project; the cluster form is a chart per deployable. ADS, the
 reference project, ships both forms for its services, with the gateway hardened in each (read-only root file system,
@@ -222,7 +217,7 @@ profile pins the model's revision, and its files are read offline from a local c
 (PL-28; [03 §3.1](../services/03-entity-ssd.md#31-extractor-profile)).
 
 [Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with the hosted chat
-provider uses the override file of the live runs (section 2.1). The provider's block is environment variables, as in
+provider uses the model override with the provider's key set (section 2.1). The provider's block is environment variables, as in
 the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) and
 `IG_ANTHROPIC_BASE_URL`. They are kept in a `.env` file that is never committed, reach Compose through `--env-file`,
 and are named in the gateway's `environment` by the override file, since an environment file alone only feeds
@@ -442,16 +437,24 @@ names, not on the number of runs or of communities, which depend on timing.
 
 [Proposed, PL-96] **Two models on one card.** On the single node the embeddings server and the extractor share one
 GPU of 8 GB, of which at least 7.2 GiB must be free before the project starts. The budget is the embedding model at
-most 3.0 GiB and the extractor at most 3.5 GiB reserved, with 0.7 GiB of headroom. The extractor's 3.5 GiB is a
-target, not a measurement: its tensors peaked at 2.4 GiB, but the allocator reserved 5.9 GiB in one sorted pass and
-9.5 GiB batch by batch, on a driver that lends system memory
-([fresh-extraction report](../../reports/stage3-fresh-extraction.md)); the remedies below are expected to bring it
-there. Each process checks the free memory before it loads and refuses with the numbers, and both release the
+most 3.0 GiB and the extractor at most 3.5 GiB, with 0.7 GiB of headroom. A share is the whole process's memory as
+the driver reports it, its CUDA context included. Without the first remedy below the extractor's allocator reserved
+5.9 GiB in one sorted pass and 9.5 GiB batch by batch, on a driver that lends system memory
+([fresh-extraction report](../../reports/stage3-fresh-extraction.md)). Measured on that card with the allocator's
+expandable segments for the extractor (M-run, R2.6), a process's figure being a difference of the card's totals,
+since that driver reports none per process: both models resident and idle hold 3.2 GiB (the embeddings server 2.3,
+by the drop when it restarted, and the extractor 0.8); the embeddings server reached its share, 3.0 GiB, while a
+load's documents were embedded in the route's batches of 64, and the extractor peaked at 2.6 GiB over a load's seven
+batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was 5.3 GiB of 8, the
+desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. The embeddings
+server has no room left in its share: the allocator's expandable segments, set for the extractor only, are its
+first remedy too, and a smaller batch of the route the next, both measured before they are relied on.
+Each process checks the free memory before it loads and refuses with the numbers, and both release the
 allocator's cache: the extractor after each job, the embeddings server after a request when no other waits. A load
 uses the models in turn (documents are embedded before a batch is sealed, extraction follows the seal), while a
-search may embed one question meanwhile. The budget is measured as memory reserved, not only as errors, before
-anything depends on it; no value is tuned silently, and the remedies (the allocator's expandable segments, a smaller
-extraction batch, then a memory cap with halving of a batch that does not fit) are the plan's. Half precision for
+search may embed one question meanwhile. No value is tuned silently: where a card does not hold the budget, the
+further remedies come in the plan's order (a smaller extraction batch, then a memory cap with halving of a batch that
+does not fit). Half precision for
 the embeddings changes the vectors, so it is a new embedding profile and the owner's decision.
 
 **The scale corpus.** A corpus large enough to exercise growth is a prerequisite of Stage 5 and does not exist yet
