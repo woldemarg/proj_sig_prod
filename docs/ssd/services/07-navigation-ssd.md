@@ -554,7 +554,11 @@ plan lists them) and none of its identity: no icon, mark or name of the referenc
 typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their
 open licence, so the content security policy allows fonts from the page's own origin
 ([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
-page's custom properties, and the canvas is drawn again once the page's fonts have loaded. Only what the page has is
+page's custom properties, read once, and the canvas is drawn again once the page's fonts have loaded: a concept is
+a dark disc, a community a tint of the pane that deepens with each level, outlines and bridges are hairlines, the
+accent marks the selected circle, and labels are in the page's sans-serif face. The reference has no graph screen,
+so the drawing takes these from its tokens; it has no mark for a search hit or a state, since search results are
+listed in the details' pane and the map shows no state. Only what the page has is
 drawn: no screen, tab or dialog is built because the reference shows one. Every colour is a custom property of the
 style sheet, and its node tests hold every text colour to a contrast of 4.5 on every surface, the inverse text held on
 its own fills (the reference's third text step is nudged up to pass on the raised surface), every property read to

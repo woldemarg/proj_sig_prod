@@ -2,7 +2,7 @@
 // draws the served map, asking for a community's children as its circle grows; polls the corpus's status.
 
 import { client } from "./api.mjs";
-import { bounds, draw, fitted, hit, mixed, opened, panned, stale, world, zoomed } from "./map.mjs";
+import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import { entity, follow, showChunk, showEntity, showNode, showResults, showSummary, summarisable } from "./panels.mjs";
 import { held, read } from "./sse.mjs";
 
@@ -11,6 +11,8 @@ const canvas = $("map");
 const ctx = canvas.getContext("2d");
 const panel = $("panel");
 const blank = panel.cloneNode(true); // the panel before a node is opened
+const style = getComputedStyle(document.documentElement); // the style sheet has loaded before a module runs
+const colours = palette((name) => style.getPropertyValue(name).trim()); // read once (07 §9)
 const tree = new Map(); // "top" or a community's reference → its answer of `GET /map`, with the window it was for
 const asked = new Set(); // the keys of the map requests in flight since the map was last dropped
 let api = null;
@@ -44,7 +46,7 @@ function failed(error) {
 }
 
 function render() {
-  drawn = draw(ctx, view, tree, selected);
+  drawn = draw(ctx, view, tree, selected, colours);
   clearTimeout(timer);
   timer = setTimeout(load, 150);
 }
@@ -245,5 +247,7 @@ window.addEventListener("resize", () => {
   resize();
   render();
 });
+// Labels drawn before the page's typefaces arrived are in a fallback face until the canvas is drawn again.
+document.fonts.addEventListener("loadingdone", () => api && view && render());
 
 start();
