@@ -2,6 +2,8 @@
 the ingestion API under one submission and sealed once none is waiting for the worker."""
 
 import sys
+import threading
+import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from ig_common.worker import LeaseLost, Task
 from ig_ingestion import api, loader
 from ingestiontest import ROUTED, SPLITTING, Gateway, run, sweep
 from pgtest import connect, needs_database, role_url
@@ -24,6 +27,7 @@ QUERY = {
     "explaintext": "1",
     "redirects": "1",
 }
+STAND_IN = "http://source.test/w/api.php"  # the source's address as a deployment names it
 
 
 def page(title: str, **fields: Any) -> httpx.Response:
@@ -138,6 +142,45 @@ def test_titles_are_fetched_with_the_prototypes_delays_and_one_that_fails_every_
     assert reported[2].startswith("skipped 'Epsilon': ") and len(reported) == 3
 
 
+def test_a_429_is_waited_as_long_as_the_source_asks_within_a_bound_and_otherwise_spends_a_try() -> None:
+    answers = {
+        "Alpha": [  # two waits the source names, within the bound: no try spent
+            httpx.Response(429, headers={"Retry-After": "7"}),
+            httpx.Response(429, headers={"Retry-After": "0"}),
+            page("Alpha", pageid=1, extract="Alpha text."),
+        ],
+        "Beta": [  # a wait beyond the bound, and one the source does not name: a try each
+            httpx.Response(429, headers={"Retry-After": str(loader.WAIT + 1)}),
+            httpx.Response(429),
+            page("Beta", pageid=2, extract="Beta text."),
+        ],
+    }
+    asked: list[str] = []
+
+    def source(request: httpx.Request) -> httpx.Response:
+        assert str(request.url.copy_with(query=None)) == STAND_IN
+        asked.append(request.url.params["titles"])
+        return answers[asked[-1]].pop(0)
+
+    slept: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(source)) as client:
+        fetched = list(loader.articles(client, list(answers), slept.append, STAND_IN))
+    assert [title for title, *_ in fetched] == ["Alpha", "Beta"]
+    assert asked == ["Alpha"] * 3 + ["Beta"] * 3
+    assert slept == [7.0, 0.0, 1.5, 3.0, 6.0]
+
+
+def test_a_pause_of_the_load_job_ends_as_soon_as_its_lease_is_lost() -> None:
+    lost = threading.Event()
+    task = Task({"job_id": "j"}, None, lost, "ingestion", "w", None)  # type: ignore[arg-type]
+    loader.pause(task, 0.01)  # the lease holds: the whole pause
+    threading.Timer(0.2, lost.set).start()
+    started = time.monotonic()
+    with pytest.raises(LeaseLost):
+        loader.pause(task, 600)
+    assert time.monotonic() - started < 10
+
+
 def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -148,8 +191,8 @@ def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_erro
         loads.append((corpus_id, label, list(documents)))
         return {}, []
 
-    def articles(source: httpx.Client, titles: list[str]) -> Iterator[loader.Document]:
-        yield source.headers["User-Agent"], "-", "|".join(titles).encode(), "text/plain"
+    def articles(source: httpx.Client, titles: list[str], url: str) -> Iterator[loader.Document]:
+        yield source.headers["User-Agent"], url, "|".join(titles).encode(), "text/plain"
 
     monkeypatch.setattr(loader, "load", load)
     monkeypatch.setattr(loader, "articles", articles)
@@ -162,12 +205,13 @@ def test_the_command_line_labels_its_submission_reads_titles_and_ends_on_an_erro
     with pytest.raises(SystemExit):  # no token for the proxy
         loader.main()
     monkeypatch.setenv("IG_API_TOKEN", "t1")
-    for given in (["--directory", "."], ["--titles", "../titles.txt", "--user-agent", "agent/2"]):
+    titles = ["--titles", "../titles.txt", "--user-agent", "agent/2", "--source", STAND_IN]
+    for given in (["--directory", "."], titles):
         monkeypatch.setattr(sys, "argv", ["loader", "http://api", "c", *given])
         loader.main()
     assert loads == [
         ("c", "set", [("a.txt", "a", b"x", "text/plain")]),
-        ("c", "titles.txt", [("agent/2", "-", b"One|Two", "text/plain")]),
+        ("c", "titles.txt", [("agent/2", STAND_IN, b"One|Two", "text/plain")]),
     ]
 
     def refused(*given: Any) -> Any:

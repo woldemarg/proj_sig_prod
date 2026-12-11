@@ -86,6 +86,7 @@ services:
       IG_INGESTION_HTTP_HOST: 0.0.0.0
       IG_LLM_GATEWAY_URL: http://llm-gateway:8080
       IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
+      IG_INGESTION_SOURCE_USER_AGENT: ${IG_INGESTION_SOURCE_USER_AGENT:-}  # empty: the loader's default
     volumes:
       - blobs:/var/lib/insightgraph/blobs  # the image makes the directory the service user's, and so the new volume
     tmpfs: [/tmp]  # an upload above 1 MiB is spooled to a file while its request is read

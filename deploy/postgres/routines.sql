@@ -255,6 +255,19 @@ BEGIN
     RETURN id;
 END $function$;
 
+CREATE OR REPLACE FUNCTION pipeline.enqueue_load_job(job jsonb)
+ RETURNS uuid
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+AS $function$
+BEGIN
+    IF job->>'job_type' IS DISTINCT FROM 'ingestion.load_articles' THEN
+        RAISE EXCEPTION 'only an ingestion.load_articles job' USING ERRCODE = 'insufficient_privilege';
+    END IF;
+    RETURN pipeline.enqueue_job(job);
+END $function$;
+
 CREATE OR REPLACE FUNCTION pipeline.fail_job(job_id uuid, worker_id text, error jsonb)
  RETURNS text
  LANGUAGE plpgsql

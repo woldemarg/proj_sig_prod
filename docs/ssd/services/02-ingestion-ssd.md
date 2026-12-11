@@ -232,7 +232,7 @@ writes, `reader` for reads.
 | `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
-| `POST /v1/corpora/{corpus_id}/submissions:load` | [Proposed, PL-99] `{label, titles}` (role `operator`): 1 to 1,000 titles, each as a document's title | `202` `{submission_id, job_id}`: a submission that declares as many documents as there are titles, its titles, and its load job (section 7.7); `conflict`, naming the job, while a load of the corpus is queued or running |
+| `POST /v1/corpora/{corpus_id}/submissions:load` | [Proposed, PL-99] `{label, titles}` (role `operator`): 1 to 1,000 titles, each as a document's title | `202` `{submission_id, job_id}`: a submission that declares as many documents as there are titles, its titles, and its load job (section 7.7); `conflict`, naming the job, while a load of the corpus is queued or running, and when the corpus binds no `chunking` profile |
 | `GET /v1/corpora/{corpus_id}/submissions` | [Proposed, PL-99] `cursor?`, `limit?` (role `reader`) | page of the corpus's submissions, newest first, each with its documents by state against the number declared and, for a load, its job's state and result |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
 | `GET /v1/corpora/{corpus_id}/batches` | `cursor?`, `limit?` | page of batches |
@@ -516,8 +516,8 @@ completed (IM-25).
 itself, so that a page can start one and a restart neither loses nor repeats it.
 
 1. **The request.** `POST /v1/corpora/{corpus_id}/submissions:load` (role `operator`) takes `{label, titles}`. In one
-   transaction, under the corpus's advisory lock that registration takes, it refuses with `conflict`, naming the job,
-   when a load of the corpus is queued or running; otherwise it opens a submission declaring as many documents as
+   transaction, under the corpus's advisory lock that registration takes, it refuses with `conflict` when the corpus
+   binds no `chunking` profile, and, naming the job, when a load of the corpus is queued or running; otherwise it opens a submission declaring as many documents as
    there are titles, stores the titles in `submission_titles` (section 5), enqueues `ingestion.load_articles` through
    `pipeline.enqueue_load_job`
    ([09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)) under

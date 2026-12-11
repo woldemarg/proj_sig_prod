@@ -242,12 +242,13 @@ def test_cancel_job_cancels_a_job_without_an_ordering_key_and_returns_any_other_
 
 
 def test_ingestion_enqueues_retries_and_cancels_its_document_jobs_and_no_other(url: str) -> None:
-    # 09 §3.1's Caller column: ingestion for ingestion.process_document only
+    # 09 §3.1's Caller column: ingestion for ingestion.process_document, and ingestion.load_articles through its own
     document = job(1, key=None, kind="document_version", scope_id="d:1") | {"job_type": "ingestion.process_document"}
     with connect(url, "ingestion") as ingestion, connect(url, "coordinator") as coordinator:
         [(job_id,)] = ingestion.execute("SELECT pipeline.enqueue_document_job(%s)", (Jsonb(document),)).fetchall()
         refused = [
             ("SELECT pipeline.enqueue_document_job(%s)", Jsonb(job(1))),
+            ("SELECT pipeline.enqueue_load_job(%s)", Jsonb(document)),
             ("SELECT pipeline.enqueue_job(%s)", Jsonb(document)),
             ("SELECT pipeline.retry_job(%s)", job_id),
             ("SELECT pipeline.cancel_job(%s)", job_id),
@@ -496,7 +497,7 @@ def test_the_append_and_the_claim_refuse_a_snapshot_taken_before_their_lock(url:
 # The callers of 09 §3.1 where they are not every service role.
 COORDINATOR = ("enqueue_job", "retry_job", "reclaim_expired_leases", "cancel_job", "cancel_campaign")
 CALLERS = {name: {"coordinator"} for name in COORDINATOR}
-CALLERS |= {"lock_events": {"coordinator"}} | {
+CALLERS |= {"lock_events": {"coordinator"}, "enqueue_load_job": {"ingestion"}} | {
     f"{verb}_document_job": {"ingestion"} for verb in ("enqueue", "retry", "cancel")
 }
 
@@ -510,7 +511,7 @@ def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_
             " JOIN pg_proc p USING (oid), unnest(%s::text[]) r"
         )
         rights = admin.execute(executable.encode(), (services,)).fetchall()
-        assert len(rights) == 16 * len(services)  # the sixteen functions of 09 §3.1
+        assert len(rights) == 17 * len(services)  # the seventeen functions of 09 §3.1
         for name, role, allowed in rights:
             assert allowed == (role in CALLERS.get(name, set(services))), (name, role)
         public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"
