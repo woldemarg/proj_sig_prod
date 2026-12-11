@@ -229,6 +229,23 @@ def test_a_newer_epoch_raises_the_queued_run_and_the_same_trigger_enqueued_again
     assert runs(url) == [("queued", "3", 3)]
 
 
+def test_a_run_waits_for_the_epoch_of_the_corpus_s_newest_sealed_batch(url: str) -> None:
+    bind(url, analytics={})  # nothing else bound: the sealed events ask for no job
+    for n in (1, 2, 3):  # sealed together
+        sealed(url, n)
+    epoch(url, 1)
+    epoch(url, 2)
+    schedule(url)
+    assert runs(url) == []  # both behind batch 3
+    epoch(url, 3)
+    schedule(url)
+    assert runs(url) == [("queued", "3", 3)]
+    sealed(url, 4)  # sealed alone
+    epoch(url, 4)
+    schedule(url)
+    assert runs(url) == [("queued", "4", 4)]
+
+
 def test_a_run_claimed_between_the_pass_s_read_and_its_raise_keeps_its_epoch_and_the_trigger_is_enqueued(
     url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -6,7 +6,8 @@ resolution on every graph. So is the grid of entity weights and level-2 resoluti
 owner's choice of the default. With both layers grown one batch at a time and a run after each, consecutive runs are
 one batch apart:
 the share of the communities that kept their identifier and the lineage events by type are reported after each batch
-(PL-53)."""
+(PL-53). The eight batches are sealed first, so the run policy asks for a run only on the eighth epoch (PL-100), and
+the test asks for each run as an operator does."""
 
 import itertools
 import json
@@ -16,6 +17,7 @@ import networkx as nx
 import pytest
 from contracts import validate
 from entitytest import bound, settle
+from fastapi.testclient import TestClient
 from graphtest import ABSOLUTE, run, schedule, start_graph
 from ig_analytics import export, health
 from ig_analytics import run as analytics
@@ -24,10 +26,11 @@ from ig_analytics.profile import Profile
 from ig_analytics.supergraph import edges
 from ig_common.profiles import profile_set
 from ig_common.worker import Worker
+from ig_coordinator import api
 from ig_entity import mentions
 from ig_graph import epochs, latent, structural
 from ig_ingestion import journal
-from ingestiontest import FIXTURE, bind_parity
+from ingestiontest import FIXTURE, OPERATOR, bind_parity
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
 
@@ -99,39 +102,45 @@ def test_a_run_after_each_batch_of_the_reference_corpus_reports_what_its_communi
     settle(url, build=False)  # every batch extracted and resolved; both layers then grow one batch at a time
     builds, handlers = {structural.JOB: structural.build}, {analytics.JOB: analytics.handler(60, 3)}
     previous, report = None, []
-    for seq in range(1, 9):
-        with Worker(role_url(url, "graph"), "graph", builds, validate=validate) as builder:
-            assert builder.run_once()  # the batch's structural build
-        assert run(url, latent.JOB)
-        schedule(url)
-        assert run(url, epochs.JOB)
-        schedule(url)
-        with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
-            assert worker.run_once()
-        [(run_id, epoch, metrics)] = rows(
-            url, "SELECT run_id, based_on_epoch, metrics FROM analytics_api.runs_v1 WHERE corpus_id = 'c' AND current"
-        )
-        assert epoch == seq  # one batch after the previous run
-        members = rows(
-            url,
-            "SELECT count(*), count(DISTINCT concept_id) FROM analytics.community_members WHERE run_id = %s",
-            run_id,
-        )
-        assert members == [(metrics["concepts"], metrics["concepts"])]  # criterion 1
-        lineage = rows(url, "SELECT level, event FROM analytics.lineage WHERE run_id = %s", run_id)
-        by_level = [Counter(event for level, event in lineage if level == n) for n in (1, 2)]
-        kept = sum(by_level[0][event] for event in ("continuation", "expansion", "contraction"))
-        before = previous["communities_by_level"]["1"] if previous else 0
-        report.append(
-            {
-                "epoch": epoch,
-                "concepts": metrics["concepts"],
-                "communities": metrics["communities_by_level"],
-                "kept_l1": round(kept / before, 3) if before else None,  # of the previous run's level-1 communities
-                "events_l1": dict(by_level[0]),
-                "events_l2": dict(by_level[1]),
-                "changed": metrics["changed"],
-            }
-        )
-        previous = metrics
+    queued = "SELECT count(*) FROM pipeline.jobs WHERE job_type = %s AND status = 'queued'"
+    with TestClient(api.create(role_url(url, "coordinator"))) as operations:
+        for seq in range(1, 9):
+            with Worker(role_url(url, "graph"), "graph", builds, validate=validate) as builder:
+                assert builder.run_once()  # the batch's structural build
+            assert run(url, latent.JOB)
+            schedule(url)
+            assert run(url, epochs.JOB)
+            schedule(url)
+            assert rows(url, queued, analytics.JOB) == [(int(seq == 8),)]  # the eight were sealed first (09 §6.2)
+            asked = operations.post("/v1/corpora/c/analytics:run", headers=OPERATOR)  # so it asks as an operator
+            assert (asked.status_code, asked.json()["scope"]["id"]) == (202, str(seq))
+            with Worker(role_url(url, "analytics"), "analytics", handlers, validate=validate) as worker:
+                assert worker.run_once()
+            [(run_id, epoch, metrics)] = rows(
+                url,
+                "SELECT run_id, based_on_epoch, metrics FROM analytics_api.runs_v1 WHERE corpus_id = 'c' AND current",
+            )
+            assert epoch == seq  # one batch after the previous run
+            members = rows(
+                url,
+                "SELECT count(*), count(DISTINCT concept_id) FROM analytics.community_members WHERE run_id = %s",
+                run_id,
+            )
+            assert members == [(metrics["concepts"], metrics["concepts"])]  # criterion 1
+            lineage = rows(url, "SELECT level, event FROM analytics.lineage WHERE run_id = %s", run_id)
+            by_level = [Counter(event for level, event in lineage if level == n) for n in (1, 2)]
+            kept = sum(by_level[0][event] for event in ("continuation", "expansion", "contraction"))
+            before = previous["communities_by_level"]["1"] if previous else 0
+            report.append(
+                {
+                    "epoch": epoch,
+                    "concepts": metrics["concepts"],
+                    "communities": metrics["communities_by_level"],
+                    "kept_l1": round(kept / before, 3) if before else None,  # of the previous run's level-1 ones
+                    "events_l1": dict(by_level[0]),
+                    "events_l2": dict(by_level[1]),
+                    "changed": metrics["changed"],
+                }
+            )
+            previous = metrics
     print(json.dumps({"batches": report}))  # reported in the Stage 6 report

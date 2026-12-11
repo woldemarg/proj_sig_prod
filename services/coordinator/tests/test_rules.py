@@ -194,6 +194,23 @@ def test_the_run_policy_asks_for_a_run_with_no_run_yet_or_enough_epochs_since_th
     ]
 
 
+def test_a_batch_epoch_behind_the_newest_sealed_batch_asks_for_no_run_and_other_epochs_are_judged_as_before() -> None:
+    def asked(trigger: Event, fake: Fake) -> list[tuple[str, str, str, int | None]]:
+        return jobs([a for a in evaluate(trigger, fake) if a.job["job_type"] == "analytics.detect_communities"])
+
+    def ran(n: int) -> list[tuple[str, str, str, int | None]]:
+        return [("analytics.detect_communities", f"epoch:{n}", "analytics.detect_communities|c", n)]
+
+    load = Fake(log=[(SEALED, sealed(n).payload) for n in range(1, 9)])  # eight batches sealed together
+    assert [asked(epoch(n), load) for n in range(1, 8)] == [[]] * 7
+    assert asked(epoch(8), load) == ran(8)  # the epoch of the newest sealed batch
+    assert asked(epoch(1), Fake(log=[(SEALED, sealed(1).payload)])) == ran(1)  # a batch sealed alone
+    assert asked(epoch(1), Fake()) == ran(1)  # an open batch has no sealed event: it holds nothing back
+    for cause in ("consolidation", "rebuild"):  # another cause, a campaign's included, is judged as before
+        other = event(EPOCH, epoch=9, cause=cause, through_batch_seq=3, changed_concepts=3)
+        assert asked(other, load) == ran(9)
+
+
 def test_an_operator_s_run_asks_for_the_epoch_s_job_regardless_of_the_policy_through_the_coalescing() -> None:
     cause, key, profile = str(uuid.uuid4()), "analytics.detect_communities|c", "analytics:p@000000000000"
     ran = Fake(kinds=("analytics",), log=[(RUN, {"run_id": RUN_ID, "based_on_epoch": 5})])  # not due at 5
@@ -207,6 +224,8 @@ def test_an_operator_s_run_asks_for_the_epoch_s_job_regardless_of_the_policy_thr
     raised = operator_run("c", 5, profile, cause, Fake(keys={key: Key(4, "q", False)}))
     assert [(a.job_id, a.job["sequence"]) for a in raised if isinstance(a, Raise)] == [("q", 5)]
     assert operator_run("c", 5, profile, cause, Fake(keys={key: Key(5, None, False)})) == []
+    behind = Fake(log=[(SEALED, sealed(n).payload) for n in range(1, 9)])  # its epoch behind the newest sealed batch
+    assert jobs(operator_run("c", 5, profile, cause, behind)) == [("analytics.detect_communities", "epoch:5", key, 5)]
 
 
 def run_done(based_on: int) -> dict[str, Any]:
