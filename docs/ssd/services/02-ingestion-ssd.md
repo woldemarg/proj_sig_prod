@@ -232,7 +232,7 @@ writes, `reader` for reads.
 | `POST /v1/corpora/{corpus_id}/documents/{document_id}:retry` | — | `202`; the current version returns to `registered` and its dead or cancelled job is retried (`pipeline.retry_document_job`, same job and key) |
 | `POST /v1/corpora/{corpus_id}/submissions` | `{label, declared_documents?}` | `201` `{submission_id}` |
 | `GET /v1/corpora/{corpus_id}/submissions/{submission_id}` | — | counts of documents by state |
-| `POST /v1/corpora/{corpus_id}/submissions:load` | [Proposed, PL-99] `{label, titles}` (role `operator`): 1 to 1,000 titles, each as a document's title | `202` `{submission_id, job_id}`: a submission that declares as many documents as there are titles, its titles, and its load job (section 7.7); `conflict`, naming the job, while a load of the corpus is queued or running |
+| `POST /v1/corpora/{corpus_id}/submissions:load` | [Proposed, PL-99] `{label, titles}` (role `operator`): 1 to 1,000 titles, each as a document's title | `202` `{submission_id, job_id}`: a submission that declares as many documents as there are titles, its titles, and its load job (section 7.7); `conflict`, naming the job, while a load of the corpus is queued or running, and when the corpus binds no `chunking` or no `embedding` profile |
 | `GET /v1/corpora/{corpus_id}/submissions` | [Proposed, PL-99] `cursor?`, `limit?` (role `reader`) | page of the corpus's submissions, newest first, each with its documents by state against the number declared and, for a load, its job's state and result |
 | `POST /v1/corpora/{corpus_id}/batches:seal` | — | `200` `{batch_id, batch_seq}` or `204` when there is nothing to seal (role `operator`) |
 | `GET /v1/corpora/{corpus_id}/batches` | `cursor?`, `limit?` | page of batches |
@@ -516,9 +516,10 @@ completed (IM-25).
 itself, so that a page can start one and a restart neither loses nor repeats it.
 
 1. **The request.** `POST /v1/corpora/{corpus_id}/submissions:load` (role `operator`) takes `{label, titles}`. In one
-   transaction, under the corpus's advisory lock that registration takes, it refuses with `conflict`, naming the job,
-   when a load of the corpus is queued or running; otherwise it opens a submission declaring as many documents as
-   there are titles, stores the titles in `submission_titles` (section 5), enqueues `ingestion.load_articles` through
+   transaction, under the corpus's advisory lock that registration takes, it refuses with `conflict` when the corpus
+   binds no `chunking` or no `embedding` profile, which every registration needs, and, naming the job, when a load of
+   the corpus is queued or running; otherwise it opens a submission declaring as many documents as there are titles,
+   stores the titles in `submission_titles` (section 5), enqueues `ingestion.load_articles` through
    `pipeline.enqueue_load_job`
    ([09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)) under
    the corpus's bound `chunking` profile, scoped by the submission, and stores the job's id in the submission. Two
@@ -526,19 +527,24 @@ itself, so that a page can start one and a restart neither loses nor repeats it.
    not of the job (10 §5).
 2. **The job.** A second worker thread of the ingestion process runs it, so documents are processed while titles are
    still being fetched. Its handler is the loader (section 6.5), called on the service's own API over the loopback
-   with the identity headers of an operator, which the proxy would otherwise set: fetch each of the submission's
+   with the identity headers of an operator, which the proxy would otherwise set, and with the job's correlation id
+   and trace, so that its documents and batches are the load's chain (10 §2); the thread claims only once that API
+   answers, so a load a restart gave back is not claimed before the listener is up. It fetches each of the submission's
    titles that has no document, register it under the submission and record the document on the title's row (the
    source may return the article under another title, after a redirect or a normalisation), or record why it was
-   skipped; then wait until no document job of the submission is `queued` or `running`, and seal until nothing is
+   skipped, a registration the API refuses (`4xx`, such as an empty article) included; then wait until no document job of the submission is `queued` or `running`, and seal until nothing is
    pending. The wait reads the jobs, not the versions: a document whose job an operator cancelled stays `registered`
    and would hold the load for ever, while a cancelled or dead job is finished for the load, and its retry is an
-   operator's own action. Every wait, a `429`'s included, is slept in short slices that check the lease, so a job that
-   lost its lease stops within one slice.
+   operator's own action. The wait has no deadline: while the documents' route is away their jobs stay queued and the
+   load waits; an operator who wants the corpus free cancels the load's job. Every wait, a `429`'s included, ends as
+   soon as the lease is lost, and every `429` waits at least the fetch's pause, so the requests for a title stay
+   bounded.
 3. **Again after a failure or a restart.** The job fetches only the titles whose row has no document: nothing is
    registered twice (ING-1), the source is not asked again for what is stored, and an article edited meanwhile does
    not become a second version. A job that stopped after its last registration only waits and seals.
 4. **The result.** `{documents, skipped, batches}`: the titles that hold a document, those that do not (no article, a
-   disambiguation page, or no answer after the tries), and the batches the job sealed. A job that ends with no title
+   disambiguation page, no answer after the tries, or a registration the API refused), and the batches the job sealed
+   on any of its attempts, read from their sealed events, which carry the load's correlation id. A job that ends with no title
    holding a document fails, so a machine without a route to the source ends in a dead job, which an operator retries
    with `POST /v1/jobs/{job_id}:retry`. The job has no completion event; it is unfinished work of the corpus, so a
    campaign is refused while it is queued, running or dead
@@ -571,7 +577,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 | External dependencies | PostgreSQL with the vector extension (no BM25 extension: O-3); blob store; `llm-gateway` |
 | Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11). [Proposed, PL-99] A second thread runs the load job (section 7.7); `IG_INGESTION_SOURCE_URL` (the article source's API; the MediaWiki API by default) and `IG_INGESTION_SOURCE_USER_AGENT` (the user agent sent to it, which a deployment sets to name a contact; empty means the default) |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
-| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route. [Proposed, PL-96] IM-35's latch is amended: the check is the gateway's own `/ready` together with the route check, asked at the worker's poll pace while it fails, and on every poll while no such profile is bound; once it holds with one bound it is asked again only after a document job finds the route away (section 7.2), which clears it; the workers claim no job while it fails, so a job queued while a model loads keeps its tries |
+| Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route. [Proposed, PL-96] IM-35's latch is amended: the check is the gateway's own `/ready` together with the route check, asked at the worker's poll pace while it fails, and on every poll while no such profile is bound; once it holds with one bound it is asked again only after a document job finds the route away (section 7.2), which clears it; the document worker claims no job while it fails, so a job queued while a model loads keeps its tries, and the load worker claims once the service's own API answers (section 7.7) |
 
 Common variables and conventions: [11 §4](../infrastructure/11-deployment-operations-ssd.md#4-configuration).
 

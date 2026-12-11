@@ -219,7 +219,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `available_at` | timestamp | yes | earliest claim time (back-off) |
 | `lease_owner` / `lease_expires_at` | string / timestamp | when `running` | |
 | `input` | object | yes | per job type; references and watermarks only, never bulk data |
-| `result` | object or null | when `succeeded` | per job type; becomes the payload of the completion event |
+| `result` | object or null | when `succeeded` | per job type; becomes the payload of the completion event; [Proposed, PL-99] a job type without one (section 5.1) keeps it as the job's own, as the load's `{documents, skipped, batches}` |
 | `error` | error object (section 7) or null | when `failed` or `dead` | |
 | `correlation_id`, `causation_id` | UUID | yes | |
 | `traceparent` | string | no | W3C trace context, when tracing is on |

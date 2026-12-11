@@ -1,12 +1,15 @@
 """The ingestion process (02 §9; plan decision 11): `python -m ig_ingestion` serves the ingestion API on the main thread
-and runs the worker on a daemon thread, once it has registered the service's profile sets (09 §3.1: `profiles.json`,
-the parity set; `live.json`, the `live` and `qwen3` embedding profiles, 02 §3.2). When the server stops, the job being
-run goes back to the queue (11 §9); a step stopped part-way rolls back.
+and runs two workers on daemon threads, once it has registered the service's profile sets (09 §3.1: `profiles.json`,
+the parity set; `live.json`, the `live` and `qwen3` embedding profiles, 02 §3.2): the documents' and the loads'
+(`ig_ingestion.loader.handler`, 02 §7.7), so that documents are processed while a load still fetches. When the server
+stops, the jobs being run go back to the queue (11 §9); a step stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `ingestion`; `IG_BLOB_STORE_URL` is a `file://` URL of the blob directory;
-`IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller `ingestion`. ponytail: one worker thread,
-one job at a time (`IG_INGESTION_WORKER_CONCURRENCY` when one is not enough); one process runs both, and a flag that
-runs either alone comes when a deployment splits them.
+`IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller `ingestion`. A load fetches its titles
+from `IG_INGESTION_SOURCE_URL` with the user agent `IG_INGESTION_SOURCE_USER_AGENT` (empty: the loader's own) and calls
+the API it serves over the loopback. ponytail: one document worker thread, one job at a time
+(`IG_INGESTION_WORKER_CONCURRENCY` when one is not enough); one process runs both, and a flag that runs either alone
+comes when a deployment splits them.
 """
 
 import logging
@@ -16,13 +19,14 @@ import urllib.request
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import uvicorn
 from ig_common import gateway, logs, settings
 from ig_common.profiles import register
 from ig_common.worker import Worker, serving
 from pydantic import Field, PositiveInt
 
-from ig_ingestion import api, worker
+from ig_ingestion import api, loader, worker
 
 log = logging.getLogger("ig_ingestion")
 
@@ -39,6 +43,8 @@ class Settings(settings.Settings):
     ingestion_embed_deadline_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 120.0
     ingestion_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     ingestion_http_port: settings.Port = 8081
+    ingestion_source_url: str = loader.SOURCE
+    ingestion_source_user_agent: str = ""  # a deployment names a contact there, as the source asks
 
 
 def directory(url: str) -> Path:
@@ -59,14 +65,20 @@ def main() -> None:
     process = worker.handler(
         blobs, client, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds, routes
     )
-    try:  # a database out of reach at the start ends the process, so that it is restarted with a worker
+    source = httpx.Client(headers={"User-Agent": config.ingestion_source_user_agent or loader.USER_AGENT}, timeout=60)
+    own = loader.loopback(config.ingestion_http_port)
+    load = loader.handler(own, source, config.ingestion_source_url)
+    try:  # a database out of reach at the start ends the process, so that it is restarted with its workers
         loop = Worker(config.database_url, "ingestion", {worker.JOB: process})
+        loads = Worker(config.database_url, "ingestion", {loader.JOB: load})
         register(loop.conn, "ig_ingestion")  # before the listener answers
     except Exception:
         log.exception("the worker stopped")
         sys.exit(1)
     # one job at a time, claimed only while the gateway serves the routes (02 §9); the sweep after each round
     loop.start(1.0, after=worker.sweep, ready=routes)
+    # a load needs no route, only the listener it registers through: its documents wait for their own worker
+    loads.start(1.0, ready=loader.listening(own))
     app = api.create(
         config.database_url,
         blobs,
@@ -75,7 +87,7 @@ def main() -> None:
         config.ingestion_seal_max_chunks,
         routes,
     )
-    with serving(loop):  # on SIGTERM the server returns; the job being run goes back to the queue (11 §9)
+    with serving(loop, loads):  # on SIGTERM the server returns; the jobs being run go back to the queue (11 §9)
         uvicorn.run(app, host=config.ingestion_http_host, port=config.ingestion_http_port, log_config=None)
 
 

@@ -102,7 +102,7 @@ def test_every_operation_refuses_a_request_without_the_identity_headers(client: 
         if path.startswith("/v1/")
         for method in item
     ]
-    assert len(operations) == 9
+    assert len(operations) == 11
     for method, path in operations:
         assert error(client.request(method, path)) == (401, "unauthenticated"), (method, path)
     assert error(register(client, "a", b"x", headers=READER)) == (403, "forbidden")  # registration needs curator

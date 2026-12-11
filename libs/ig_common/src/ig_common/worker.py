@@ -71,22 +71,29 @@ class Task:
             raise LeaseLost(self.job["job_id"])
 
     @contextlib.contextmanager
-    def finish(self, events: Sequence[Event]) -> Iterator[psycopg.Connection]:
+    def finish(self, events: Sequence[Event], result: dict[str, Any] | None = None) -> Iterator[psycopg.Connection]:
         """A transaction for the handler's last writes; on a clean exit the job completes in it with `events`.
 
-        The first event is the job's completion event: its payload is the job's result (10 §2).
+        The first event is the job's completion event: its payload is the job's result (10 §2). A job type with no
+        completion event gives its `result` instead (10 §5.1).
         """
         self.check()
         envelopes = [self._envelope(ordinal, *event) for ordinal, event in enumerate(events)]
         for envelope in envelopes:
             _checked(self.validate, "events", envelope, "internal_error", retryable=True)
-        result = Jsonb(envelopes[0]["payload"]) if envelopes else None
+        if envelopes:
+            result = envelopes[0]["payload"]
         with self.conn.transaction():
             yield self.conn
             try:
                 self.conn.execute(
                     "SELECT pipeline.complete_job(%s, %s, %s, %s::jsonb[])",
-                    (self.job["job_id"], self.worker_id, result, [Jsonb(e) for e in envelopes]),
+                    (
+                        self.job["job_id"],
+                        self.worker_id,
+                        None if result is None else Jsonb(result),
+                        [Jsonb(e) for e in envelopes],
+                    ),
                 )
             except errors.ObjectNotInPrerequisiteState as refused:  # not the owner any more (09 §3.1)
                 raise LeaseLost(self.job["job_id"]) from refused
