@@ -68,6 +68,11 @@ WHERE t.submission_id = %s AND j.status IN ('queued', 'running')"""
 COUNTS = (
     "SELECT count(document_id), count(*) - count(document_id) FROM ingestion.submission_titles WHERE submission_id = %s"
 )
+# The batches the load sealed, an attempt's before a restart included: their events carry its correlation id (10 §2)
+SEALED = (
+    "SELECT (payload->>'batch_seq')::int FROM pipeline_api.events_v1 WHERE corpus_id = %s"
+    " AND event_type = 'ingestion.batch.sealed.v1' AND correlation_id = %s::uuid ORDER BY event_seq"
+)
 
 
 def directory(path: Path) -> Iterator[Document]:
@@ -235,8 +240,9 @@ def handler(
         # free cancels the load (`jobs/{id}:cancel`); a deadline when loads run unattended for long
         while task.conn.execute(UNPROCESSED, (submission,)).fetchall() != [(0,)]:
             sleep(POLL)
-        result = {"documents": documents, "skipped": skipped, "batches": seal(api, corpus, chain)}
-        with task.finish([], result):
+        seal(api, corpus, chain)
+        sealed = task.conn.execute(SEALED, (corpus, task.job["correlation_id"])).fetchall()
+        with task.finish([], {"documents": documents, "skipped": skipped, "batches": [seq for (seq,) in sealed]}):
             pass
 
     return load_articles

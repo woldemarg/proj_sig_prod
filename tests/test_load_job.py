@@ -323,6 +323,25 @@ def test_a_registration_that_fails_on_the_services_side_fails_the_attempt_and_re
     assert titles(url, submission) == [(1, "Alpha", None, None)]  # fetched again then
 
 
+def test_a_load_stopped_after_a_seal_reports_the_batches_an_earlier_attempt_sealed(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    start(client, ["Alpha"])
+
+    def stopped(response: httpx.Response) -> None:  # the process stops once a seal has committed
+        if response.request.url.path.endswith("/batches:seal") and response.status_code == 200:
+            raise RuntimeError("the process stops")
+
+    with source({"Alpha": [article("Alpha")]}, []) as fetch:
+        client.event_hooks = {"response": [stopped]}
+        assert load(url, client, fetch, working(url, blobs, []))
+        client.event_hooks = {"response": []}
+        assert job(url)[:2] == ("queued", 1)
+        again(url)
+        assert load(url, client, fetch, working(url, blobs, []))  # nothing is left to seal
+    assert job(url) == ("succeeded", 2, {"documents": 1, "skipped": 0, "batches": [1]}, None)
+
+
 def test_a_load_in_which_no_title_holds_a_document_fails_for_good(client: TestClient, url: str, blobs: Path) -> None:
     submission, _ = start(client, ["Gamma", "Delta"])
     answers = {"Gamma": [page("Gamma", missing=True)] * 3, "Delta": [httpx.ConnectError("no route")] * 3}
