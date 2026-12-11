@@ -34,7 +34,7 @@ def test_a_value_outside_its_bounds_stops_the_process(name: str, value: str) -> 
         settings.load(process.Settings, REQUIRED | {name: value})
 
 
-def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_server_returns(
+def test_the_profile_sets_are_registered_and_the_worker_started_before_the_server_answers_and_its_job_released_after(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[str] = []
@@ -42,6 +42,7 @@ def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_serve
     class Worker:
         def __init__(self, *args: object) -> None:
             calls.append("connect")
+            self.conn = object()
 
         def start(self, *args: object, **kwargs: object) -> None:
             calls.append("start")
@@ -53,10 +54,11 @@ def test_the_worker_starts_before_the_server_and_releases_its_job_once_the_serve
     for name, value in (REQUIRED | {"IG_BLOB_STORE_URL": tmp_path.as_uri()}).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(process, "Worker", Worker)
+    monkeypatch.setattr(process, "register", lambda conn, package: calls.append(f"register {package}"))
     monkeypatch.setattr(process.logs, "configure", lambda service: None)
     monkeypatch.setattr(process.uvicorn, "run", lambda *args, **kwargs: calls.append("serve"))
     process.main()
-    assert calls == ["connect", "start", "serve", "release"]
+    assert calls == ["connect", "register ig_ingestion", "start", "serve", "release"]  # 02 §3.1, before the listener
 
 
 def test_a_database_out_of_reach_at_the_start_ends_the_process(

@@ -1,4 +1,5 @@
-"""The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile set (09 §3.1),
+"""The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile sets (09 §3.1:
+`profiles.json`, and `live.json` with the `qwen3` growth profile of the live corpora, 04 §3),
 serves `/health`, `/ready` and `/metrics` on the main thread and runs two workers on daemon threads, `graph-latent`
 and `graph-structural` (04 §9), so that a structural build never waits behind a growth. When the server stops, the
 jobs being run go back to the queue (11 §9); a batch stopped part-way rolls back.
@@ -74,7 +75,7 @@ def create(url: str) -> FastAPI:
 
 
 def main() -> None:
-    """The profile set registered, the workers started, then the server; a database out of reach at the start ends
+    """The profile sets registered, the workers started, then the server; a database out of reach at the start ends
     the process, so that it is restarted rather than serve without its workers. On SIGTERM the server returns and the
     jobs being run go back to the queue (11 §9)."""
     config = settings.load(Settings)

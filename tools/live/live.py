@@ -15,8 +15,8 @@ batches, once per factor `s` of `GRID`. A factor scales the cosine distance of e
 growth profile (`SCALED`): a value `v` becomes `1 - s * (1 - v)`. A component shared by all vectors raises every
 cosine, and the parity vectors were centred to take it out; the factor keeps each value below 1 and the values in
 their order. It grows the reference's own vectors under the parity profile the same way, and chooses the factor whose
-concept count is nearest the reference's among those that leave a related pair; `tools/live/profiles.json` holds the
-profile it gives (`docs/reports/stage9-live-profile.md`).
+concept count is nearest the reference's among those that leave a related pair; the graph service's `live.json` holds
+the profile it gives (`docs/reports/stage9-live-profile.md`).
 
 `texts` reads, as role `entity` (`IG_DATABASE_URL`), the distinct texts of the corpus's sealed chunks that have no
 mention row under the parity extractor profile. `extract` runs in an interpreter that has the entity service's `model`

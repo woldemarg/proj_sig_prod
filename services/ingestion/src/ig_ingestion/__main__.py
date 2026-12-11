@@ -1,6 +1,7 @@
 """The ingestion process (02 §9; plan decision 11): `python -m ig_ingestion` serves the ingestion API on the main thread
-and runs the worker on a daemon thread. When the server stops, the job being run goes back to the queue (11 §9); a
-step stopped part-way rolls back.
+and runs the worker on a daemon thread, once it has registered the service's profile sets (09 §3.1: `profiles.json`,
+the parity set; `live.json`, the `live` and `qwen3` embedding profiles, 02 §3.2). When the server stops, the job being
+run goes back to the queue (11 §9); a step stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `ingestion`; `IG_BLOB_STORE_URL` is a `file://` URL of the blob directory;
 `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller `ingestion`. ponytail: one worker thread,
@@ -17,6 +18,7 @@ from typing import Annotated
 
 import uvicorn
 from ig_common import gateway, logs, settings
+from ig_common.profiles import register
 from ig_common.worker import Worker, serving
 from pydantic import Field, PositiveInt
 
@@ -59,6 +61,7 @@ def main() -> None:
     )
     try:  # a database out of reach at the start ends the process, so that it is restarted with a worker
         loop = Worker(config.database_url, "ingestion", {worker.JOB: process})
+        register(loop.conn, "ig_ingestion")  # before the listener answers
     except Exception:
         log.exception("the worker stopped")
         sys.exit(1)
