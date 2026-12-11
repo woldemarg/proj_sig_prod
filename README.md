@@ -521,7 +521,7 @@ uv run python scripts/check.py lint types   # лише названі стаді
 | [`docs/plans/`](docs/plans), [`docs/reports/`](docs/reports) | плани віх; звіти спайків, gate і віх |
 | [`libs/ig_common`](libs/ig_common) | спільний код сервісів: налаштування, логи, HTTP, міграції, словоформи, клієнт LLM-шлюзу, сховище файлів моделей |
 | [`services/`](services) | `coordinator`, `ingestion`, `llm_gateway`, `graph`, `entity`, `analytics`, `description`, `navigation` — по пакету на сервіс; `python -m <пакет>` запускає його |
-| [`web/`](web) | вебзастосунок карти знань: сторінка, стиль і модулі, які віддає проксі; їхні node-тести — у [`tests/web/`](tests/web) |
+| [`web/`](web) | вебзастосунок карти знань: сторінка, стиль і модулі, які віддає проксі; шрифти IBM Plex з їхньою ліцензією — у [`web/fonts/`](web/fonts); їхні node-тести — у [`tests/web/`](tests/web) |
 | [`deploy/compose/`](deploy/compose), [`deploy/postgres/`](deploy/postgres) | Compose-проєкт; міграції всіх сервісів в одному порядку і тіла функцій бази |
 | [`fixtures/reference/`](fixtures/reference) | еталонний корпус без текстів: вектори, межі документів і батчів, записані згадки, еталонні числа, список статей |
 | [`tools/`](tools) | `compose` — демонстрації і наповнення на стеку; `parity` — паритет із прототипом; `retrieval` — інструменти gate пошуку |

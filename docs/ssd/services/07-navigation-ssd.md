@@ -555,7 +555,12 @@ typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page 
 open licence, so the content security policy allows fonts from the page's own origin
 ([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
 page's custom properties, and the canvas is drawn again once the page's fonts have loaded. Only what the page has is
-drawn: no screen, tab or dialog is built because the reference shows one.
+drawn: no screen, tab or dialog is built because the reference shows one. Every colour is a custom property of the
+style sheet, and its node tests hold every text colour to a contrast of 4.5 on every surface, disabled text aside
+(the reference's third text step is nudged up to pass on the raised surface), every property read to its definition,
+and the markup and the modules to no image, icon element or inline style. The top bar holds the product's name, the
+status line and sign-out; the map's pane holds search, its mode as a segmented control, and the canvas; the details
+are the right pane, 340 pixels wide.
 
 ---
 

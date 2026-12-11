@@ -12,8 +12,9 @@
   `curator` token cannot seal.
 - Each process's diagnostics answer an operator, with no credential in them, and refuse a reader and a request
   without a token.
-- The root and every file of `web/` answer a GET without a token, and the root a HEAD, from the proxy itself, with
-  the headers of PL-82; a missing file, a path out of the folder and another method are refused as any other path is.
+- The root and every file of `web/`, the font files among them, answer a GET without a token, and the root a HEAD,
+  from the proxy itself, with the headers of PL-82 and PL-101; a missing file, a path out of the folder and another
+  method are refused as any other path is.
 
 It changes nothing: every request names a new corpus that does not exist, or is refused, and the one write that a
 broken identity could let through carries a body no corpus accepts. A failed check exits non-zero.
@@ -30,9 +31,9 @@ import yaml
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "docs" / "ssd" / "contracts"
 WEB = Path(__file__).resolve().parents[2] / "web"
-WEB_HEADERS = {  # PL-82
+WEB_HEADERS = {  # PL-82; fonts from the page's own files (PL-101)
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';"
-    " connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    " font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "Cache-Control": "no-cache",
