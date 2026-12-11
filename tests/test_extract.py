@@ -2,6 +2,7 @@
 failure guard and its floor, portions, repeats and concurrent jobs of one batch; the real model's loading, faked."""
 
 import os
+import sys
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -132,6 +133,24 @@ def test_a_fault_of_the_device_is_retried_and_charges_no_text(url: str) -> None:
     assert rows(url, "SELECT text_hash FROM entity.extraction_failures") == []
 
 
+def test_every_job_gives_the_allocator_s_cache_back_a_failed_one_too(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    released: list[str] = []
+    torch = SimpleNamespace(cuda=SimpleNamespace(empty_cache=lambda: released.append("released")))
+    monkeypatch.setitem(sys.modules, "torch", torch)  # a real model's library, loaded
+    corpus(url, [["Ab Cd."]])
+
+    class OutOfMemoryError(RuntimeError):
+        """What the model library raises when the device's memory runs out."""
+
+    def full(texts: list[str], labels: list[str], threshold: float) -> list[list[extract.Entity]]:
+        raise OutOfMemoryError("device memory")
+
+    assert run(url, holding(full)) == 1 and released == ["released"]  # the job goes back, and the cache with it
+    requeue(url)
+    assert run(url) == 1 and released == ["released"] * 2
+    assert [status for status, _, _ in rows(url, STATES)] == ["succeeded"]
+
+
 def test_a_worker_s_model_serves_a_profile_with_the_same_models_routing_and_library() -> None:
     encoder = {**PARITY["models"]["default"]["labels_encoder"], "revision": "other"}
     others = [
@@ -145,7 +164,7 @@ def test_a_worker_s_model_serves_a_profile_with_the_same_models_routing_and_libr
 
 def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monkeypatch: pytest.MonkeyPatch) -> None:
     model, encoder = PARITY["models"]["default"], PARITY["models"]["default"]["labels_encoder"]
-    state: dict[str, Any] = {"versions": [], "revision": "other", "max_len": 512}
+    state: dict[str, Any] = {"versions": [], "revision": "other", "max_len": 512, "free": 4 * 2**30}
     calls: dict[str, Any] = {}
 
     class Model:
@@ -160,7 +179,12 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
         calls["from_pretrained"] = (name, options)
         return Model()
 
+    def mem_get_info(device: str) -> tuple[int, int]:
+        calls["mem_get_info"] = device
+        return state["free"], 8 * 2**30
+
     modules = {
+        "torch": SimpleNamespace(cuda=SimpleNamespace(mem_get_info=mem_get_info)),
         "gliner": SimpleNamespace(GLiNER=SimpleNamespace(from_pretrained=pretrained)),
         "huggingface_hub": SimpleNamespace(snapshot_download=lambda name, local_files_only: f"s/{state['revision']}"),
     }
@@ -179,6 +203,16 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
         with pytest.raises(RuntimeError, match=refusal):
             extract.load(PARITY, "cuda", 8)
     state["max_len"] = PARITY["max_tokens"]
+    for free, said in [(3 * 2**30, 3072), (extract.FREE - 1, 3583)]:  # a byte short still reads as short
+        state["free"] = free
+        calls.clear()
+        with pytest.raises(RuntimeError, match=f"{said} MiB of cuda's memory free, 3584 MiB needed"):
+            extract.load(PARITY, "cuda", 8)
+        assert calls == {"mem_get_info": "cuda"}  # refused before the model is read (11 §8)
+    calls.clear()
+    extract.load(PARITY, "cpu", 8)
+    assert "mem_get_info" not in calls  # the processor's memory is not the card's
+    state["free"] = 4 * 2**30
     predict = extract.load(PARITY, "cuda", 8)
     assert os.environ["HF_HUB_OFFLINE"] == "1"
     assert calls["from_pretrained"] == (

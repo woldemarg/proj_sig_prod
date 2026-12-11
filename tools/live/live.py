@@ -33,9 +33,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
 import sys
+import types
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
 from importlib import metadata
@@ -210,7 +212,12 @@ def write_cache(path: Path, head: dict[str, Any], spans: dict[str, list[dict[str
 def extract(source: Path, out: Path) -> int:
     """In the host's interpreter: the service's extraction of `source`'s texts, in the handler's order and portions."""
     sys.path.insert(0, str(ROOT / "tools" / "parity"))
-    service = importlib.import_module("fresh").service_extract()  # with stand-ins for the database it does not use
+    if importlib.util.find_spec("psycopg") is None:  # the host's interpreter: stand-ins for the database it never uses
+        stand_in = types.ModuleType("stand_in")
+        vars(stand_in).update(dict.fromkeys(("Connection", "Jsonb", "JobFailed", "Task"), object))
+        names = ("psycopg", "psycopg.types", "psycopg.types.json", "ig_common.worker")
+        sys.modules.update(dict.fromkeys(names, stand_in))
+    service = importlib.import_module("fresh").service_extract()
     torch = importlib.import_module("torch")
     free, _ = torch.cuda.mem_get_info()
     if free < FREE:
