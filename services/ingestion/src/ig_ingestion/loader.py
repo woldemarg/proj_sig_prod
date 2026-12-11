@@ -211,6 +211,8 @@ def _own(ready: Listening) -> Iterator[None]:
         yield
     except (httpx.ConnectError, httpx.RemoteProtocolError) as gone:
         ready.up = False
+        # ponytail: unbounded, as a document job's give-back is (02 §7.2): an API whose health answers while its
+        # calls fail at the connection gives the load back each time; a cap on a job's releases once that is seen
         raise Released(str(gone)) from gone
 
 

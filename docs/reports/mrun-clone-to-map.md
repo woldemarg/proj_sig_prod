@@ -22,7 +22,7 @@ the volumes are removed?
 - The README's section 5 ran as written on a second corpus, and the stub stack of its section 3.6 started and offered
   the demonstration. What the run and the reviews found wrong in the README is fixed.
 - The milestone review found no must-fix; its one should-fix, a restart that could spend a load's attempt, is fixed
-  here, and the gate passed again after the fixes.
+  here, and the repository's gate (`check.py`) passed again on the fixes; the live run was not repeated.
 - The gate used 82 Claude Haiku requests of the milestone's 300.
 
 ## Acceptance criteria
