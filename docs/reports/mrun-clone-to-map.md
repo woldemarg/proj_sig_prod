@@ -20,7 +20,9 @@ the volumes are removed?
 - No model request leaves the model services: the embeddings server is on an internal network only, both model
   processes run with the hub's offline variables, and their logs hold no request to the hub.
 - The README's section 5 ran as written on a second corpus, and the stub stack of its section 3.6 started and offered
-  the demonstration. Two of its sentences were wrong, and are fixed here.
+  the demonstration. What the run and the reviews found wrong in the README is fixed.
+- The milestone review found no must-fix; its one should-fix, a restart that could spend a load's attempt, is fixed
+  here, and the gate passed again after the fixes.
 - The gate used 82 Claude Haiku requests of the milestone's 300.
 
 ## Acceptance criteria
@@ -42,8 +44,10 @@ the volumes are removed?
   and `up`.
 - Where the run departs from the README:
   - The environment file names a project and ports of its own, as 3.4 offers: the host holds images of a project
-    `insightgraph` that are not the gate's. The stub stack of 3.6 got the same by variables on its command line, as
-    its command reads no environment file.
+    `insightgraph` that are not the gate's.
+  - 3.6's command, as the gate first ran it, read no environment file, so the stub stack got its project and ports
+    by variables on its command line. Cursor's review of #202 found the same; 3.6 now passes the file, and the
+    fixed command ran again ([The stub stack](#the-stub-stack)).
   - The user agent, in the environment file and in the loader's `--user-agent`, is the gate's name without a
     contact; the README asks a user for a contact.
   - The key's line was copied into the environment file from one outside the clone.
@@ -157,8 +161,8 @@ The commands of section 5, as written, on a corpus `articles`:
 - **Runs:** one on the first epoch, one on epoch 10 (the loader's eight batches and the upload's), one on epoch 11
   (the deletion); pre-warms of 18, 28 and no summaries, 47 requests in all.
 
-Two sentences of section 5 were wrong and are fixed by this gate: the query for dead jobs named the reference corpus
-where every other example names `articles`, and `analytics:run` is now said to answer with the existing run when the
+The run found the query for dead jobs naming the reference corpus where every other example names `articles`, which
+#202 fixes (Cursor's review found it too); this PR says that `analytics:run` answers with the existing run when the
 newest epoch already has one.
 
 ## The stub stack
@@ -166,6 +170,10 @@ newest epoch already has one.
 `up --wait --build` of 3.6 under a project name of its own took 48 s with the images built; the page offered the
 demonstration, and a corpus created without profiles bound the stub set (the `live` embeddings, the `parity` growth
 profile, the stub extractor). It was removed with its volumes and images.
+
+Run again as fixed after Cursor's review of #202, with `--env-file` and an environment file of its own project and
+ports, as 3.6 offers for running both stacks: 42 s; its ingestion carries the file's user agent, the page offered
+the demonstration, and a new corpus bound the same stub set. Removed again with its volumes and images.
 
 ## Requests
 
@@ -183,7 +191,36 @@ each `down` and after each phase.
 
 ## The milestone review and the audit
 
-TBD.
+Both ran read-only while the gate ran: an independent review of the milestone as a whole (`f95cd48` to the gate's
+first head, through the profile's lenses) and an over-engineering audit of the tree. Cursor's reviews of #201 and
+#202 came in at the same time.
+
+- **The review found no must-fix.** Its should-fix: a call of the service's own API that met the listener closed,
+  as at shutdown, where the server closes it before the worker gives the job back, spent the load's attempt, and
+  three such restarts would leave the load dead. Fixed here: such a call gives the job back unspent and clears the
+  load worker's readiness, so it claims again only once the API answers (02 §7.7). Two tests, a registration and a
+  seal that meet the listener gone, each kill their mutant. The gate's restart in the middle did not meet that
+  window.
+- **Its nits.** Three kept reports named files M-run removed without the note the others carry; the note is added.
+  README §4 overstated the wait on `429`, which #202 fixes with Cursor's same finding. This section was empty.
+- **The font files** are IBM's split files from its npm releases, unmodified, as #199 records, so the licence's
+  reserved name does not touch them; the review could not see that from the tree.
+- **The audit found the code lean**: the standard library where it can, no dependency to drop, nothing dead. Taken:
+  the loader tests' shared helpers move to `ingestiontest`, and the one-caller `loader.loopback` and an unused
+  default go. Not taken, each for its reason:
+  - the command-line loader's `--titles` mode: the plan keeps it (decision 12), the README shows it and this gate
+    ran it; dropping it is the owner's call;
+  - the `qwen3` profile in the retrieval tool's file: decision 9 keeps the gate corpus's profiles with its tool, and
+    a test holds the two copies equal;
+  - the test that `model_store` imports no network client: it is R2.1's proof, and `network_mode: none` holds
+    only under Compose;
+  - the gateway's start-probe flag, the first-run tool's own `call` (it signs as three roles, `m2`'s as one),
+    `demo.py`'s `corpus` parameter (no line saved), `IG_EMBEDDER_DEVICE` (the override names both model services'
+    device), and the embedder test's own wait helper (its package has no shared test module).
+- **Cursor** found one nit on #201, a comment that stated the offer's earlier rule, and six findings on #202, all of
+  which held: the stub stack's command reads no environment file, the `429` cap, the two containers without the
+  hardening, the job retry's `200`, the dead-job query's corpus, the image's 730 relations against the
+  prototype's 731. Each is fixed on its PR.
 
 ## What is left
 

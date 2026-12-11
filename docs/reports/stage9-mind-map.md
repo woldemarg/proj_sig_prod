@@ -1,5 +1,8 @@
 # Stage 9 gate: the Mind Map (WP9.8)
 
+> M-run removed `demo.py --live` and `tools/live/`, whose titles are now behind the reference titles in
+> `web/demo/titles.txt` (PL-103); the history at M-demo's merge (`f95cd48`) keeps them.
+
 Question ([12 Stage 9](../ssd/12-implementation-roadmap.md)): does a corpus, once uploaded, give a map that a browser
 opens and walks, from the top level down to a concept, a chunk and across by an entity to another branch, with search
 beside it? Does every answer stay within its bounds, every published reference resolve, and the map answer with the

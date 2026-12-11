@@ -1,5 +1,8 @@
 # M-demo: upload to map (WP8.9, the milestone gate)
 
+> M-run removed `demo.yaml`, the routes files `gateway.chat.json` and `gateway.live-chat.json`, and `demo.py --live`
+> (PL-103); the history at M-demo's merge (`f95cd48`) keeps them. `demo.py --model` now runs over `models.yaml`.
+
 Question ([12 §2](../ssd/12-implementation-roadmap.md), M-demo): does a person who uploads documents get a map of them
 in a browser, with communities in two levels above the concepts, every node described without a model, a summary per
 node from a chat model, search, and the way from a node down to its chunks and across by an entity? Does it hold on
