@@ -1,0 +1,39 @@
+# The first-run walk (tools/compose/first_run.py; plan R3.4), over the base file:
+#
+#     docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml up --wait --build
+#
+# A stand-in of the article source, on the proxy's image, answers every title with a short synthetic article in the
+# source's own shape, so that a load needs no route out of the Compose host; ingestion's loads ask it. A batch holds
+# one chunk, so that a load of a few articles seals several batches together, which the run policy turns into one run.
+services:
+  ingestion:
+    environment:
+      IG_INGESTION_SOURCE_URL: http://source:8090/w/api.php
+      IG_INGESTION_SEAL_MAX_CHUNKS: 1
+  source:
+    image: caddy:2.11.4-alpine
+    user: "65534:65534"
+    security_opt: [no-new-privileges:true]  # not read-only: Compose writes an inline config into the container
+    configs:
+      - source: source
+        target: /etc/caddy/Caddyfile
+    tmpfs: ["/data:uid=65534,gid=65534", "/config:uid=65534,gid=65534"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+configs:
+  source:  # braces escaped but the title's placeholder; the article holds the title, so no two are duplicates (ING-2)
+    content: |
+      {
+        admin off
+        auto_https off
+        persist_config off
+      }
+
+      :8090 {
+        header Content-Type application/json
+        respond `\{"batchcomplete":true,"query":\{"pages":[\{"ns":0,"pageid":1,"title":"{query.titles}","extract":"{query.titles} is a synthetic article of the first run. It names the parts of {query.titles}, how they connect and what each of them does. Each part of {query.titles} is measured once, and its measure is explained in plain words. The other articles of the walk use the same words for their own parts."\}]\}\}`
+      }

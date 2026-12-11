@@ -48,9 +48,11 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run --no-sync pytest -m parity -rP tests/test_latent_parity.py tests/test_analytics_levels.py  # -rP: the levels' report
 
-  stack:  # the images on read-only root file systems, the edge, an upload end to end, the Stage 3 gate and the Stage 6, 7 and 9 demonstrations
+  stack:  # the images on read-only root file systems, the edge, an upload end to end, the Stage 3 gate, the Stage 6, 7 and 9 demonstrations and the first run
     runs-on: ubuntu-24.04
     timeout-minutes: 50
+    env:  # the base file and the first run's override, which `logs` and `down` name whatever ran last
+      FILES: -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
@@ -68,7 +70,12 @@ jobs:
         run: uv run --no-project --with httpx python tools/compose/m2.py
       - name: the reference corpus through the stack to a run on its eighth epoch and its passports (12 Stages 6, 7)
         run: uv run --no-project --with httpx python tools/compose/demo.py
+      - name: the first run on a new deployment, with its stand-in source, and the stack restarted (Stage R3 gate)
+        run: |
+          docker compose -f deploy/compose/compose.yaml down -v
+          docker compose $FILES up --wait
+          uv run --no-project --with httpx python tools/compose/first_run.py
       - name: the services' logs
         if: failure()
-        run: docker compose -f deploy/compose/compose.yaml logs
-      - run: docker compose -f deploy/compose/compose.yaml down -v
+        run: docker compose $FILES logs
+      - run: docker compose $FILES down -v

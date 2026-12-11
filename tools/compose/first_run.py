@@ -1,0 +1,126 @@
+"""The first run on the Compose project (11 §10; plan R3.4, the Stage R3 gate): the start page's walk through the API,
+run on the host, on a new deployment:
+
+    docker compose -f deploy/compose/compose.yaml down -v
+    docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml up --wait --build
+    uv run --no-project --with httpx python tools/compose/first_run.py
+
+On an empty database it does what a person does on the start page:
+- the corpora's list is empty;
+- the administrator creates corpus `demo` without profiles, so that it binds the deployment's defaults (PL-98);
+- an operator loads a few titles, which the override's stand-in source answers (`submissions:load`, PL-99);
+- a reader follows the load as the page does, through the corpus's record in the list, its newest submission and
+  its status, until the load's job has succeeded, the map of its run is served, the pre-warm is done and the corpus
+  is quiet;
+- the load sealed several batches together (the override's batch holds one chunk) and brought one analytics run, on
+  the epoch of its last batch, and one pre-warm (PL-100), and the map has nodes.
+
+Then every container is restarted at once, as after the host's restart: the stack comes back by itself, the corpus is
+listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
+"""
+
+import os
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+ROOT = Path(__file__).resolve().parents[2]
+FILES = ("compose.yaml", "first_run.yaml")
+COMPOSE = ["docker", "compose", *(arg for name in FILES for arg in ("-f", str(ROOT / "deploy" / "compose" / name)))]
+API = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1"  # the proxy, as Compose publishes it
+ROLES = ("admin", "operator", "reader")
+TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
+CORPUS, TITLES = "demo", ["Alpha", "Beta", "Gamma", "Delta"]
+DEADLINE = 900  # seconds for a load to reach a quiet corpus; the stub stack takes about a minute
+ONCE = ("analytics.detect_communities", "description.prewarm")  # what a load brings once, however many its batches
+
+
+def call(role: str, method: str, path: str, **kwargs: Any) -> Any:
+    """The API's answer to `role`, which must be a success."""
+    headers = {"Authorization": f"Bearer {TOKENS[role]}"}
+    response = httpx.request(method, f"{API}{path}", headers=headers, timeout=60, **kwargs)
+    assert response.is_success, (method, path, response.status_code, response.text)
+    return response.json() if response.content else None
+
+
+def shown() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """What the start page reads of the corpus: its record in the list, its newest submission, its status."""
+    [record] = [corpus for corpus in call("reader", "GET", "/corpora")["items"] if corpus["corpus_id"] == CORPUS]
+    [newest] = call("reader", "GET", f"/corpora/{CORPUS}/submissions", params={"limit": 1})["items"]
+    return record, newest, call("reader", "GET", f"/corpora/{CORPUS}/status")
+
+
+def jobs() -> list[dict[str, Any]]:
+    """Every job of the corpus, in enqueue order: the walk's few dozen fit one page."""
+    page = call("operator", "GET", "/jobs", params={"corpus_id": CORPUS, "limit": 500})
+    assert page["next_cursor"] is None, "the corpus has more jobs than a page holds"
+    items: list[dict[str, Any]] = page["items"]
+    return items
+
+
+def loaded() -> bool:
+    """Whether the load has ended as the page sees it, with its run's map served, pre-warmed and nothing left to do."""
+    record, newest, status = shown()
+    job = newest["job"]
+    print(
+        f"load {job['status']}, documents {newest['documents']} of {newest['declared_documents']}, batch"
+        f" {record['last_sealed_batch']}, epoch {record['last_epoch']}, map {status['map_state']}",
+        flush=True,
+    )
+    assert job["status"] in ("queued", "running", "succeeded"), job
+    every = jobs()
+    assert not (dead := [j for j in every if j["status"] == "dead"]), dead  # a dead job blocks its key: nothing follows
+    done = {j["job_type"] for j in every if j["status"] == "succeeded"}
+    busy = any(j["status"] in ("queued", "running") for j in every)
+    return job["status"] == "succeeded" and status["map_state"] == "served" and set(ONCE) <= done and not busy
+
+
+def restarted() -> None:
+    """Every container restarted at once, in no order, and the stack healthy again by itself."""
+    for step in (["restart"], ["up", "--wait", "--no-build"]):
+        done = subprocess.run([*COMPOSE, *step], capture_output=True, text=True)  # `up` prints the services' logs
+        assert done.returncode == 0, (step, done.stdout[-4000:], done.stderr[-4000:])
+
+
+def main() -> int:
+    assert call("reader", "GET", "/corpora")["items"] == [], "the walk needs an empty database"
+    call("admin", "PUT", f"/corpora/{CORPUS}", json={"title": "Demonstration"})
+    call("operator", "POST", f"/corpora/{CORPUS}/submissions:load", json={"label": "first run", "titles": TITLES})
+    started = time.monotonic()
+    while not loaded():
+        assert time.monotonic() - started < DEADLINE, f"no quiet corpus with a served map within {DEADLINE} s"
+        time.sleep(3)
+    print(f"loaded in {time.monotonic() - started:.0f} s")
+    record, newest, status = shown()
+    result = newest["job"]["result"]
+    assert (result["documents"], result["skipped"], newest["documents"]) == (len(TITLES), 0, {"ready": len(TITLES)})
+    assert (record["last_sealed_batch"], status["run_id"]) == (result["batches"][-1], record["last_run"]), record
+    assert len(result["batches"]) > 1, result  # sealed together, by the override's batch of one chunk
+    mapped = call("reader", "GET", f"/corpora/{CORPUS}/map")
+    assert mapped["nodes"], "the served map has no node"
+    before = jobs()
+    counted = Counter(job["job_type"] for job in before)
+    assert all(counted[job_type] == 1 for job_type in ONCE), {job_type: counted[job_type] for job_type in ONCE}
+    [run] = [job for job in before if job["job_type"] == ONCE[0]]
+    assert (status["lag"], run["input"]["epoch"]) == (0, record["last_epoch"]), (status, run["input"], record)
+    print(
+        f"{len(before)} jobs; one run, on epoch {record['last_epoch']}, and one pre-warm; batches sealed:"
+        f" {len(result['batches'])}; nodes at the map's top level: {len(mapped['nodes'])}"
+    )
+    restarted()
+    time.sleep(10)  # a job a restart would wrongly start is enqueued within the scheduler's first rounds
+    record, newest, status = shown()
+    after = jobs()
+    assert status["map_state"] == "served" and newest["job"]["status"] == "succeeded", (status, newest)
+    assert [job["job_id"] for job in after] == [job["job_id"] for job in before], "a restart added a job"
+    print("restarted: the corpus is listed, its map served, and no job was added")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
