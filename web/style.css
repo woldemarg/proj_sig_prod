@@ -69,14 +69,12 @@
   --text-primary: #ffffff;
   --text-secondary: #c2c0b6;
   --text-tertiary: #9d9b93;
-  --text-blue: #80aadd;
   --text-green: #7ab948;
   --text-yellow: #f2b948;
   --text-red: #ee8884;
   --text-purple: #ada6f2;
   --text-inverse: #111111;
   --accent: #c2a564;
-  --accent-pressed: #aa9054;
   --focus-glow: 0 0 4px #305381;
   --radius-s: 2px;
   --radius-m: 4px;
@@ -140,7 +138,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
 #sign-in label { display: flex; flex-direction: column; gap: 8px; }
 #refused { color: var(--text-red); min-height: 1.4em; }
 #app { height: 100%; display: flex; flex-direction: column; }
-#app[hidden], #sign-in[hidden] { display: none; }
+[hidden] { display: none !important; } /* over the sheet's own display of a hidden view */
 
 /* the shell: a top bar, then the map's pane and the details' pane, 4 pixels apart on the page's ground */
 .topbar {
@@ -159,6 +157,10 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 }
 .pane.map { flex: 1; }
 .pane.side { flex: 0 0 340px; }
+.pane.wide { flex: 1; }
+.scroll {
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--control) transparent;
+}
 .pane-head {
   min-height: 64px; flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px;
   border-bottom: 1px solid var(--line);
@@ -189,5 +191,35 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 }
 #panel section > button:hover { background: var(--control-pressed); }
 #panel pre { white-space: pre-wrap; font: 400 11px/16px var(--font-mono); color: var(--text-secondary); }
+/* the start view: the corpora's table, a state as coloured text, a load's progress, the demonstration's offer */
+#corpora { width: 100%; border-collapse: collapse; }
+#corpora th {
+  height: 32px; padding: 0 16px; text-align: left; background: var(--surface-raised); color: var(--text-secondary);
+  font: 400 11px/16px var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase;
+}
+#corpora td { padding: 8px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+#corpora td > button:not(.button) { font-weight: 500; color: var(--text-primary); overflow-wrap: anywhere; }
+#corpora td > button:not(.button):hover { text-decoration: underline; }
+#corpora td:last-child { width: 40%; }
+#corpora td:last-child > * + * { margin-top: 4px; }
+.state { display: block; font: 400 11px/16px var(--font-mono); }
+.state.ok { color: var(--text-green); }
+.state.busy { color: var(--text-purple); }
+.state.warn { color: var(--text-yellow); }
+.state.bad { color: var(--text-red); }
+.state.quiet { color: var(--text-tertiary); }
+progress {
+  appearance: none; display: block; width: 100%; height: 4px; border: none; border-radius: var(--radius-s);
+  background: var(--control);
+}
+progress::-webkit-progress-bar { background: var(--control); border-radius: var(--radius-s); }
+progress::-webkit-progress-value { background: var(--text-purple); border-radius: var(--radius-s); }
+progress::-moz-progress-bar { background: var(--text-purple); border-radius: var(--radius-s); }
+.offer {
+  max-width: 480px; margin: 64px auto; padding: 0 16px; display: flex; flex-direction: column; align-items: flex-start;
+  gap: 16px;
+}
+.offer code { font: 400 12px var(--font-mono); color: var(--text-primary); }
+#offered { color: var(--text-red); min-height: 1.4em; }
 .meta { font-size: 11px; line-height: 16px; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .text { white-space: pre-wrap; }

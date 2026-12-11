@@ -11,18 +11,37 @@
 <body>
   <form id="sign-in" hidden>
     <h1>InsightGraph</h1>
-    <label><span class="label">Corpus</span><input class="input" name="corpus" required autocomplete="off"></label>
     <label><span class="label">Role token</span><input class="input" name="token" type="password" required autocomplete="off"></label>
-    <button class="button primary">Open the map</button>
+    <button class="button primary">Sign in</button>
     <p id="refused" role="alert"></p>
   </form>
   <div id="app" hidden>
     <header class="topbar">
       <span class="product">InsightGraph</span>
+      <button id="corpus" class="button small outline" type="button" title="Back to the corpora" hidden></button>
       <output id="status"></output>
       <button id="sign-out" class="button small" type="button">Sign out</button>
     </header>
-    <main>
+    <main id="start" hidden>
+      <section class="pane wide">
+        <div class="pane-head"><h2>Corpora</h2></div>
+        <div class="scroll">
+          <table id="corpora" hidden>
+            <thead><tr><th>Corpus</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div id="offer" class="offer" hidden>
+            <span class="label">Demonstration</span>
+            <p>Loads the 150 article titles of the page's demonstration list from the article source into the corpus
+              <code>demo</code>, processes them with the deployment's models and draws their map. It needs the
+              administrator's token, and runs once: a restart does not repeat it.</p>
+            <button id="demo" class="button primary" type="button">Load the demonstration</button>
+            <p id="offered" role="alert"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+    <main id="mapped" hidden>
       <section class="pane map">
         <div class="pane-head">
           <form id="search" role="search">
