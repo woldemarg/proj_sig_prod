@@ -542,8 +542,8 @@ with Stage 10.
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
 `#<corpus>` still opens one directly, and an unknown one leads back to the list. With no corpus, and on a corpus
-`demo` that has no load yet, it offers the demonstration load as its empty state, with one button, which needs the
-administrator's token. The button creates corpus `demo` with the
+`demo` that has neither a load nor a sealed batch yet (a start that failed before its load), it offers the
+demonstration load as its empty state, with one button, which needs the administrator's token. The button creates corpus `demo` with the
 deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
 ([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,

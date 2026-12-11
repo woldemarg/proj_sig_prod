@@ -31,13 +31,13 @@ export function named(detail) {
   return detail.summary?.title || terms || detail.label || detail.node_ref;
 }
 
-function el(tag, text, props = {}) {
+export function el(tag, text, props = {}) {
   const node = Object.assign(document.createElement(tag), props);
   if (text !== undefined && text !== null) node.textContent = String(text);
   return node;
 }
 
-const button = (text, onclick) => el("button", text, { type: "button", onclick });
+export const button = (text, onclick) => el("button", text, { type: "button", onclick });
 
 function list(items, render) {
   const ul = el("ul");

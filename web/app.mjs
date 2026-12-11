@@ -1,10 +1,12 @@
-// The Mind Map (07 §9, PL-61): asks once for a corpus and a role token, keeps them for the browser session only, and
-// draws the served map, asking for a community's children as its circle grows; polls the corpus's status.
+// The Mind Map (07 §9, PL-61, PL-101): asks once for a role token and keeps it for the browser session only; opens on
+// the corpora and the demonstration's offer, and `#<corpus>` on its served map, asking for a community's children as
+// its circle grows; polls the list, or the corpus's status.
 
 import { client } from "./api.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import { entity, follow, showChunk, showEntity, showNode, showResults, showSummary, summarisable } from "./panels.mjs";
 import { held, read } from "./sse.mjs";
+import { DEMO, offered, refusal, row, showCorpora, titles } from "./start.mjs";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("map");
@@ -23,6 +25,7 @@ let served; // the served run, layout profile and map state the last status name
 let generation = 0; // moves when the map is dropped or a session starts: an answer or failure asked before is dropped
 let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
 let reading = null; // the panel's summary stream: another panel, a refresh or a new session aborts it
+let listing = null; // the start view's session: a map, another list or a sign-in ends its poll
 let timer;
 
 // Drops the map; the requests in flight no longer count, so the next `load` asks again, and the next status names
@@ -35,14 +38,9 @@ function drop() {
 }
 
 function failed(error) {
-  if (!api) return; // the session was refused already
-  if (error.status === 401) {
-    sessionStorage.removeItem("token");
-    api = null;
-    signIn("The token was refused.");
-    return;
-  }
-  $("status").textContent = `${error.code ?? "error"}: ${error.message}`;
+  if (!api && !listing) return; // the session was refused already
+  if (error.status === 401) return signIn("The token was refused.");
+  $("status").textContent = refusal(error);
 }
 
 function render() {
@@ -147,46 +145,130 @@ async function poll(asking) {
       render();
     }
   } catch (error) {
-    if (asking === api) failed(error);
+    if (asking !== api) return;
+    if (error.status !== 404) failed(error);
+    else {
+      // the corpus is gone, as after the volumes were removed: back to the list, saying why
+      history.replaceState(null, "", location.pathname);
+      return openList(sessionStorage.getItem("token"), refusal(error));
+    }
   }
   setTimeout(() => poll(asking), 5000);
 }
 
-function signIn(message) {
-  $("app").hidden = true;
-  $("sign-in").hidden = false;
-  $("refused").textContent = message;
-  const form = $("sign-in");
-  form.corpus.value = sessionStorage.getItem("corpus") || location.hash.slice(1);
+// The list, polled as the status is: each corpus's row from its record, its newest submission and its status, and
+// the demonstration's offer while no corpus exists or `demo` has no load (07 §9).
+async function refresh(mine) {
+  if (mine !== listing) return;
+  try {
+    const { items } = await mine.list.corpora();
+    const answers = await Promise.all(
+      items.map(async (corpus) => {
+        const one = client(mine.token, corpus.corpus_id);
+        const [newest, status] = await Promise.all([one.submissions(1), one.status().catch(() => null)]);
+        return [corpus, newest.items[0], status];
+      }),
+    );
+    if (mine !== listing) return;
+    const open = (id) => (location.hash = encodeURIComponent(id));
+    showCorpora($("corpora").tBodies[0], answers.map((a) => row(...a)), open, (job) => retry(mine, job));
+    $("corpora").hidden = !items.length;
+    $("offer").hidden = !offered(items, answers.find(([corpus]) => corpus.corpus_id === DEMO)?.[1]);
+  } catch (error) {
+    if (mine === listing) failed(error);
+  }
+  setTimeout(() => refresh(mine), 5000);
 }
 
-function start() {
-  const [token, corpus] = [sessionStorage.getItem("token"), sessionStorage.getItem("corpus")];
-  if (!token || !corpus) return signIn("");
+// A dead load's job queued again (an operator); the list then starts again, to show it at once.
+function retry(mine, job) {
+  const again = () => mine === listing && openList(mine.token);
+  mine.list.retry(job).then(again, (error) => mine === listing && failed(error));
+}
+
+function views(map) {
+  $("sign-in").hidden = true;
+  $("app").hidden = false;
+  $("start").hidden = map;
+  $("mapped").hidden = !map;
+  $("corpus").hidden = !map;
+}
+
+function openList(token, note = "") {
+  api = null; // the map's poll and its answers in flight stop
+  unread();
+  const mine = (listing = { token, list: client(token, "") });
+  $("status").textContent = note;
+  views(false);
+  refresh(mine);
+}
+
+function openMap(token, corpus) {
+  listing = null;
   api = client(token, corpus);
-  drop(); // and nothing of a session before: its panel, selection and view, and its answers still in flight
+  drop(); // and nothing of a map before: its panel, selection and view, and its answers still in flight
   shown += 1;
   unread();
   selected = null;
   view = null;
   panel.replaceChildren(...blank.cloneNode(true).childNodes);
-  $("sign-in").hidden = true;
-  $("app").hidden = false;
+  $("corpus").textContent = corpus;
+  $("status").textContent = "";
+  views(true);
   resize();
   render();
   poll(api);
 }
 
+function signIn(message) {
+  sessionStorage.removeItem("token");
+  api = null;
+  listing = null;
+  unread();
+  $("app").hidden = true;
+  $("sign-in").hidden = false;
+  $("refused").textContent = message;
+}
+
+// The token from the session, then `#<corpus>`'s map, or the list.
+function route() {
+  const token = sessionStorage.getItem("token");
+  if (!token) return signIn("");
+  const corpus = decodeURIComponent(location.hash.slice(1));
+  if (corpus) openMap(token, corpus);
+  else openList(token);
+}
+
 $("sign-in").addEventListener("submit", (event) => {
   event.preventDefault();
-  sessionStorage.setItem("corpus", event.target.corpus.value.trim());
   sessionStorage.setItem("token", event.target.token.value);
   event.target.token.value = "";
-  start();
+  route();
 });
 $("sign-out").addEventListener("click", () => {
   sessionStorage.clear();
   location.reload();
+});
+$("corpus").addEventListener("click", () => (location.hash = ""));
+window.addEventListener("hashchange", route);
+// The demonstration (07 §9): corpus `demo` created with the deployment's defaults (the administrator), then a load of
+// the page's titles file; a refusal is shown beside the button.
+$("demo").addEventListener("click", async () => {
+  const mine = listing;
+  if (!mine) return;
+  $("offered").textContent = "";
+  try {
+    const file = await fetch("demo/titles.txt");
+    if (!file.ok) throw new Error(`the titles file answered ${file.status}`);
+    const demo = client(mine.token, DEMO);
+    await demo.create("Demonstration");
+    await demo.load("demonstration", titles(await file.text()));
+    if (mine === listing) openList(mine.token);
+  } catch (error) {
+    if (mine !== listing) return;
+    if (error.status === 401) failed(error);
+    else $("offered").textContent = refusal(error);
+  }
 });
 $("search").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -250,4 +332,4 @@ window.addEventListener("resize", () => {
 // Labels drawn before the page's typefaces arrived are in a fallback face until the canvas is drawn again.
 document.fonts.addEventListener("loadingdone", () => api && view && render());
 
-start();
+route();

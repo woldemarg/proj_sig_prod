@@ -55,6 +55,27 @@ test("reads name their node, chunk and relations", async () => {
   );
 });
 
+test("the start view lists the corpora, creates one, starts and lists its loads and retries a job", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "a b", fetching);
+  await api.corpora();
+  await api.create("A title");
+  await api.submissions(1);
+  await api.load("a label", ["One", "Two"]);
+  await api.retry("job 1");
+  assert.deepEqual(
+    calls.map((c) => [c.init.method ?? "GET", c.url, c.init.body && JSON.parse(c.init.body)]),
+    [
+      ["GET", "/v1/corpora", undefined],
+      ["PUT", "/v1/corpora/a%20b", { title: "A title" }],
+      ["GET", "/v1/corpora/a%20b/submissions?limit=1", undefined],
+      ["POST", "/v1/corpora/a%20b/submissions:load", { label: "a label", titles: ["One", "Two"] }],
+      ["POST", "/v1/jobs/job%201:retry", undefined],
+    ],
+  );
+  assert.ok(calls.every((c) => c.init.headers.Authorization === "Bearer t"));
+});
+
 test("search posts its question as JSON", async () => {
   const { calls, fetching } = recorder();
   await client("t", "c", fetching).search("a question", "lexical");
