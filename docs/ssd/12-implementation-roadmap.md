@@ -72,8 +72,7 @@ M-run follows M-demo, before M3 (owner, 2026-12-10; PL-95): it adds no stage, an
 person can clone and run with real models. Its plan:
 [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
 
-**Status on 2026-12-11.** This table is the project's status; the PR that closes a work package or a milestone keeps
-it current, and the project README points here (PL-95).
+**Status on 2026-12-11.**
 
 | Stage | Milestone | Status |
 |---|---|---|

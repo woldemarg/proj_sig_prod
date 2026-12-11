@@ -36,11 +36,9 @@ PostgreSQL, які будують граф інкрементально, бат�
 | спільнота, прогін аналітики | група тем (рівень 1) і група спільнот (рівень 2); один розрахунок спільнот на одній епосі | `community`; analytics `run` |
 | паспорт, опис | підпис вузла без LLM; текст про вузол від чат-моделі | `passport`, `summary` |
 | профіль, кампанія | як корпус обробляється (розбиття, ембединги, ріст тем, екстрактор, …); перебудова шару під новим профілем без простою | `profile`, `campaign` |
-| stub | детермінована заглушка моделі, для розробки і CI | `embedding-stub`, екстрактор `stub` |
 
-На **еталонному корпусі** прототипу (40 статей, 3 115 чанків у 8 батчах) система після кожного батча відтворює числа
-прототипу (після восьмого — 387 тем, 6 400 зв'язків чанк–тема, 815 назв-мостів), а пошук `bridge` дає recall@5
-0,6016 проти 0,6028 прототипу на 1 600 запитаннях MuSiQue ([звіт](docs/reports/m2-prototype-parity.md)).
+На еталонному корпусі прототипу система після кожного батча відтворює його числа, а пошук `bridge` — його якість
+([звіт](docs/reports/m2-prototype-parity.md)).
 
 ---
 
@@ -70,7 +68,7 @@ PostgreSQL, які будують граф інкрементально, бат�
 | `coordinator` | перетворює події на завдання, стежить за ними й повторює; операційний API |
 | `llm-gateway` | один інтерфейс до моделей ембедингів і чату за маршрутами, незалежний від постачальника |
 | `embeddings`, `model-init` | сервер ембедингів Qwen3-Embedding-0.6B і одноразове розкладання файлів моделей у том (лише з [`deploy/compose/models.yaml`](deploy/compose/models.yaml), 3.3) |
-| `embedding-stub` | заглушка ембедингів і чату для стеку без моделей |
+| `embedding-stub` | заглушка моделей: у стеку-заглушці — ембединги й чат, у стеку з моделями — лише паритетний маршрут ембедингів |
 | `postgres`, `migrate`, `credentials` | PostgreSQL 17 з pgvector; одноразові міграції всіх сервісів і паролі їхніх ролей |
 
 ```mermaid
@@ -105,7 +103,8 @@ flowchart TB
 ```
 
 Назовні опубліковано лише порти проксі (8080) і PostgreSQL (5432), обидва на loopback. Сервісні контейнери працюють
-від непривілейованого користувача на файловій системі лише для читання, без capabilities.
+від непривілейованого користувача на файловій системі лише для читання, без capabilities (проксі лишає собі одну,
+`NET_BIND_SERVICE`).
 
 ### 2.2 Від документа до епохи
 
@@ -122,23 +121,8 @@ flowchart TB
 | `entity.batch.resolved.v1` | `graph.build_structural` | за позицією у стрічці змін |
 | `graph.latent.grown.v1` **і** `graph.structural.built.v1` одного батча | `graph.publish_epoch` | епоха виходить, коли обидва шари застосували батч |
 | `graph.epoch.published.v1` | `description.refresh_concepts`; `analytics.detect_communities` | прогін — на найновішому запечатаному батчі (2.5) |
+| `analytics.run.completed.v1` | `description.refresh_communities` | паспорти спільнот прогону, коли паспорти тем його епохи готові |
 | `description.passports.updated.v1` для спільнот | `navigation.build_layout`; `description.prewarm` | розкладка карти і описи наперед |
-
-```mermaid
-flowchart LR
-    SEAL(["батч запечатано"]) --> EX["entity.extract"]
-    SEAL --> GL["graph.grow_latent"]
-    EX --> RES["entity.resolve"]
-    RES --> GS["graph.build_structural"]
-    GL --> PE["graph.publish_epoch"]
-    GS --> PE
-    PE --> AN["analytics.detect_communities"]
-    PE --> RC["description.refresh_concepts"]
-    AN --> RCM["description.refresh_communities"]
-    RC --> RCM
-    RCM --> LAY["navigation.build_layout"]
-    RCM --> PW["description.prewarm"]
-```
 
 ### 2.3 Спільноти, паспорт і опис
 
@@ -147,18 +131,19 @@ flowchart LR
 ідентифікатор переживає прогони, а злиття й розщеплення лишають наступників.
 
 **Паспорт** складається без LLM: для кожної теми — після кожної епохи, для кожної спільноти — після кожного прогону.
-У ньому вісім характерних термінів (слова й пари слів, зважені відносно інших вузлів того ж рівня), п'ять провідних
-сутностей, три представницькі чанки — близькі до центру вузла і несхожі між собою — та ескіз членів вузла.
+У ньому характерні терміни (слова й пари слів, зважені відносно інших вузлів того ж рівня), провідні сутності,
+представницькі чанки — близькі до центру вузла і несхожі між собою — та ескіз членів вузла.
 
 **Опис** пише чат-модель (Claude Haiku через LLM-шлюз), лише коли корпус прив'язав профіль `summary`. Контекст
-береться з паспорта, у межах 2 000 токенів: терміни й сутності вузла; для спільноти — до шести її найбільших частин
-окремим списком; до восьми сусідніх вузлів; до шести уривків — текстів представницьких чанків, для спільноти взятих по
-черзі з її частин; уривок, коротший за 20 слів, пропускається. Модель пише три–чотири речення про сам предмет, мовою
-більшості уривків, і заголовок до восьми слів; відповідь перевіряється (довжина, номери посилань), а невдала дістає
-один ремонт. Опис прив'язаний до стану паспорта: коли вузол помітно зсувається, опис стає застарілим, і новий
-пишеться за потреби. Після кожного прогону описи верхнього рівня і двадцяти найбільших вузлів під ним пишуться
-наперед, крім вузлів, менших за 10 членів; решта — на вимогу, коли вузол відкривають, потоком: текст з'являється, як
-пишеться. Режим міркувань моделі вимкнено ([звіт про описи](docs/reports/mrun-summaries.md)).
+береться з паспорта: терміни й сутності вузла; для спільноти — її найбільші частини окремим списком; сусідні вузли;
+уривки — тексти представницьких чанків, для спільноти взяті по черзі з її частин, без надто коротких. Модель пише
+кілька речень про сам предмет, мовою більшості уривків, і заголовок; відповідь перевіряється (довжина, номери
+посилань), а невдала дістає один ремонт. Опис прив'язаний до стану паспорта: коли вузол помітно зсувається, опис
+стає застарілим, і новий пишеться за потреби. Після кожного прогону описи верхнього рівня і найбільших вузлів під ним
+пишуться наперед, крім зовсім малих; решта — на вимогу, коли вузол відкривають, потоком: текст з'являється, як
+пишеться. Режим міркувань моделі вимкнено. Межі контексту, числа і промпт — у профілях
+[`services/description/src/ig_description/profiles.json`](services/description/src/ig_description/profiles.json);
+порівняння версій промпту — у [звіті про описи](docs/reports/mrun-summaries.md).
 
 ### 2.4 Пошук
 
@@ -183,8 +168,9 @@ flowchart LR
   розкладку й один прогрів описів. Оператор може попросити прогін одразу (5.6).
 - **Описи** йдуть за паспортами, паспорти — за епохами й прогонами. Читачі ніколи не викликають сервіси обробки: поки
   батч іде конвеєром, їм видно попередню епоху, а `status` корпусу показує відставання.
-- **Профіль**, прив'язаний до корпусу, після першого батча не правиться: шар під новим профілем перебудовує кампанія
-  (`regrow`, `reresolve`, `restructure`) у тіні й перемикає однією епохою.
+- **Профіль**, прив'язаний до корпусу, після першого батча не правиться. Профіль росту тем, зведення сутностей чи
+  точного шару міняє кампанія (`regrow`, `reresolve`, `restructure`): вона перебудовує шар у тіні й перемикає його
+  однією епохою. Решта видів — лише в новому корпусі.
 
 ### 2.6 Надійність
 
@@ -203,15 +189,14 @@ flowchart LR
 
 | | Стек зі справжніми моделями | Стек-заглушка (3.6) |
 |---|---|---|
-| ОС і Docker | Linux з Docker Engine і NVIDIA Container Toolkit або Windows 11 з Docker Desktop на WSL 2; Docker Compose 2 або новіший (перевірено на Docker 29 і Compose 5.8) | будь-яка ОС з Docker і Docker Compose 2 або новішим |
+| ОС і Docker | Linux з Docker Engine і NVIDIA Container Toolkit або Windows 11 з Docker Desktop на WSL 2; Docker Compose 2.30 або новіший, бо файл моделей просить GPU (перевірено на Docker 29 і Compose 5.8) | будь-яка ОС з Docker і Docker Compose 2 або новішим |
 | GPU | NVIDIA з 8 ГБ пам'яті, з них щонайменше 7,2 ГіБ вільних на старті; драйвер для CUDA 13 (версія 580 або новіша; перевірено з 610) | не потрібен |
 | Процесор | x86-64 з AVX2: на іншій архітектурі стек працює, але числа паритету можуть відрізнятися | те саме |
 | Пам'ять | 16 ГБ | 8 ГБ |
 | Диск | ≈ 35 ГБ вільних для Docker: образ моделей ≈ 10 ГБ, і збірка тримає в кеші ще стільки ж; інші образи ≈ 4 ГБ; файли моделей ≈ 2 ГБ у каталозі `models/` і стільки ж у томі | ≈ 5 ГБ |
 | На хості | Git; `uv` або лише Docker — для файлів моделей (3.3) | Git |
 
-Перша збірка образу моделей триває до пів години (перевірено: 35 хвилин без кешу, 9 — з кешем коліс). Чи бачить
-Docker відеокарту, перевіряє одноразовий контейнер — він має надрукувати таблицю `nvidia-smi` з вашою карткою:
+Перша збірка образу моделей триває до 40 хвилин. Чи бачить Docker відеокарту, перевіряє одноразовий контейнер — він має надрукувати таблицю `nvidia-smi` з вашою карткою:
 
 ```bash
 docker run --rm --gpus all python:3.12.16-slim-trixie nvidia-smi
@@ -245,15 +230,23 @@ uvx --from huggingface_hub==1.33.0 hf download BAAI/bge-small-en-v1.5 \
   --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir models/bge-small-en-v1.5
 ```
 
-Від кодувальника міток потрібні лише конфігурація й токенізатор: його ваги вже є в моделі екстрактора. Без `uv` —
-ті самі команди `hf` в одноразовому контейнері `python:3.12.16-slim-trixie` після `pip install huggingface_hub==1.33.0`,
-з `-v "$PWD/models:/models"` і `--local-dir /models/<тека>`. Теки, скопійовані з іншої машини, так само придатні:
-вирішує маніфест, а зайві файли (`README.md`, кеш клієнта) не заважають.
+Без `uv` те саме робить одноразовий контейнер:
 
-Ці теки розкладає в том `models` одноразовий сервіс `model-init`: так, як їх читає кожен завантажувач, звіривши кожен
-файл із маніфестом за розміром і SHA-256, з маркером, записаним останнім, тож наступний старт нічого не копіює, а
-перерване копіювання виконується знову. Відсутній, короткий чи змінений файл зупиняє його з назвою файлу, і жоден
-сервіс моделей не стартує.
+```bash
+MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/models:/models" python:3.12.16-slim-trixie sh -c '
+  pip install -q huggingface_hub==1.33.0 &&
+  hf download Qwen/Qwen3-Embedding-0.6B --revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3 \
+    --local-dir /models/Qwen3-Embedding-0.6B &&
+  hf download knowledgator/gliner-bi-base-v2.0 --revision 3fdae58db008a8b4e0a803a920ce9bf6566aceed \
+    --local-dir /models/gliner-bi-base-v2.0 &&
+  hf download BAAI/bge-small-en-v1.5 config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
+    --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir /models/bge-small-en-v1.5'
+```
+
+`MSYS_NO_PATHCONV=1` потрібен Git Bash на Windows, щоб він не переписував шляхи контейнера; на Linux він нічого не
+змінює. Теки, скопійовані з іншої машини, так само придатні: вирішує маніфест. На старті одноразовий сервіс
+`model-init` звіряє їх із маніфестом і розкладає в том `models`; відсутній чи змінений файл зупиняє його з назвою
+файлу, і жоден сервіс моделей не стартує.
 
 ### 3.4 Файл змінних
 
@@ -271,6 +264,9 @@ cp env.sample ../insightgraph.env
   `IG_ANTHROPIC_BASE_URL`.
 - Паролі ролей бази й токени ролей (`IG_PROXY_TOKEN_*`) у зразку — значення для розробки, не секрети; спільне
   розгортання задає свої.
+- `IG_PROXY_PORT` і `IG_POSTGRES_PORT` — інші порти на хості, якщо 8080 чи 5432 зайняті; тоді сторінка й API — на
+  порту проксі. Рядок `COMPOSE_PROJECT_NAME=<назва>`, дописаний у файл, дає стеку іншу назву проєкту, а з нею — власні
+  образи й томи, якщо на машині вже є проєкт `insightgraph`.
 
 Файл змінних із ключем ніколи не комітьте.
 
@@ -287,8 +283,7 @@ docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f 
 відтак корпус можна створювати одразу. Відкрийте `http://127.0.0.1:8080/` і увійдіть токеном ролі: `dev-admin` —
 щоб запустити демонстрацію (розділ 4), `dev-reader` — щоб лише читати. Сторінка тримає токен лише в сесії браузера.
 
-Контейнери мають політику `unless-stopped`: Docker піднімає їх знову після збою і після власного перезапуску, а стек
-стає готовим сам, у якому б порядку вони не піднялися. Зупинити й стерти:
+Зупинити й стерти:
 
 ```bash
 docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml down
@@ -297,7 +292,7 @@ docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f 
 
 Перша команда зупиняє стек, а дані лишаються в томах; друга стирає й дані — корпуси, завантаження і розкладені файли
 моделей (каталог `models/` лишається). Логи — JSON-рядки: `docker compose ... logs -f <сервіс>` з тими самими
-параметрами. У Git Bash на Windows команди, що монтують каталог (`-v`), починайте з `MSYS_NO_PATHCONV=1`.
+параметрами.
 
 ### 3.6 Без GPU: стек-заглушка
 
@@ -305,9 +300,11 @@ docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f 
 docker compose -f deploy/compose/compose.yaml up --wait --build
 ```
 
-Без `models.yaml` ембединги рахує заглушка, а сутностями вона позначає кожен ряд слів із великої літери: сторінка,
+Без `deploy/compose/models.yaml` ембединги рахує заглушка, а сутностями вона позначає кожен ряд слів із великої літери: сторінка,
 API, завантаження і демонстрація працюють так само, але теми над довільним текстом безглузді. На цьому стеку
-працюють тести й CI.
+працюють тести й CI. Обидва стеки — один проєкт Compose з тими самими томами, а корпус тримає профілі, з якими
+його створено: корпус стеку з моделями не стає готовим у стеку-заглушці, і навпаки. Перед переходом зітріть дані
+(`down -v` з параметрами стеку, який лишаєте) або дайте іншому стекові власну назву проєкту (3.4).
 
 ---
 
@@ -320,9 +317,8 @@ API, завантаження і демонстрація працюють та�
 кнопкою.
 
 1. **Хід.** Рядок корпусу в списку показує стан завантаження і смугу документів за станами проти оголошених;
-   наприкінці — скільки назв пропущено (сторінки немає, або це сторінка-неоднозначність). Батчі запечатуються разом,
-   тож завантаження дає один прогін аналітики і, з ключем, один прогрів описів; стовпець `Map` показує, коли карту
-   подано.
+   наприкінці — скільки назв пропущено (сторінки немає, або це сторінка-неоднозначність). Стовпець `Map` показує,
+   коли карту подано.
 2. **Збої.** Джерело статей, що відповідає `429`, завантаження чекає стільки, скільки воно просить, не витрачаючи
    спроб. Завантаження, чиє завдання вичерпало спроби (наприклад, без доступу до джерела), показує кнопку `Retry`:
    повтор бере лише назви, що ще не мають документа.
@@ -360,11 +356,11 @@ API, завантаження і демонстрація працюють та�
 ```bash
 curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora
 curl -s -X PUT -H "Authorization: Bearer dev-admin" -H "Content-Type: application/json" \
-  -d '{"title": "Еталонні статті"}' http://127.0.0.1:8080/v1/corpora/reference
+  -d '{"title": "Articles"}' http://127.0.0.1:8080/v1/corpora/articles
 ```
 
 Ідентифікатор корпусу — до 40 малих латинських літер, цифр і дефісів, з літери на початку. `PUT` без `profiles`
-створює корпус із типовими профілями розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`): з `models.yaml` — Qwen3 і GLiNER,
+створює корпус із типовими профілями розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`): з `deploy/compose/models.yaml` — Qwen3 і GLiNER,
 а з ключем і `summary`; у стеку-заглушці — заглушки. Повтор запиту лишає профілі як є; інша назва змінює лише
 заголовок.
 
@@ -375,7 +371,7 @@ curl -s -X PUT -H "Authorization: Bearer dev-admin" -H "Content-Type: applicatio
 ```bash
 curl -s -X POST -H "Authorization: Bearer dev-operator" -H "Content-Type: application/json" \
   -d '{"label": "first", "titles": ["<назва статті>", "<назва статті>"]}' \
-  http://127.0.0.1:8080/v1/corpora/reference/submissions:load
+  http://127.0.0.1:8080/v1/corpora/articles/submissions:load
 ```
 
 Відповідь містить пакет завантаження і його завдання. Друге завантаження того самого корпусу, поки перше в черзі чи
@@ -383,12 +379,12 @@ curl -s -X POST -H "Authorization: Bearer dev-operator" -H "Content-Type: applic
 
 **Завантажувач з командного рядка** робить те саме зі списку назв у файлі (UTF-8, одна назва в рядку, порожні рядки
 пропускаються) або з каталогу текстових файлів (`--directory`: `.txt` і `.md` на будь-якій глибині). Він працює в
-образі `ingestion`; каталог зі списком монтується в контейнер:
+образі `ingestion`; каталог зі списком монтується в контейнер (`MSYS_NO_PATHCONV=1` — для Git Bash, як у 3.3):
 
 ```bash
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml \
+MSYS_NO_PATHCONV=1 docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml \
   run --rm --no-deps -e IG_API_TOKEN=dev-operator -v "$(pwd)/fixtures/reference:/source:ro" ingestion \
-  python -m ig_ingestion.loader http://proxy:8080 reference --titles /source/titles.txt --user-agent "name/1.0 (address)"
+  python -m ig_ingestion.loader http://proxy:8080 articles --titles /source/titles.txt --user-agent "name/1.0 (address)"
 ```
 
 [`fixtures/reference/titles.txt`](fixtures/reference/titles.txt) — 40 назв еталонного корпусу; у `--user-agent`
@@ -398,12 +394,25 @@ docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f 
 пропущені назви він перелічує в stderr. Повторний запуск на тому самому списку нічого не реєструє вдруге і добирає
 те, що пропустив.
 
+**Файл через API.** Текстовий файл (`text/plain` або `text/markdown`, до 16 МіБ) реєструє куратор, а в граф він
+потрапляє з наступною печаткою батча:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer dev-curator" -F external_id=note-1 -F title="Note 1" \
+  -F "file=@note-1.txt;type=text/plain" http://127.0.0.1:8080/v1/corpora/articles/documents
+curl -s -X POST -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/articles/batches:seal
+```
+
+`note-1.txt` — ваш файл; `external_id` — його ключ у корпусі: файл з тим самим ключем стає новою версією документа.
+Печатка бере лише розбиті й ембедовані документи, тож запечатуйте, коли `submissions` чи `GET .../documents`
+показують їх готовими.
+
 ### 5.4 Стан обробки
 
 ```bash
-curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/reference/submissions
-curl -s -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/reference/progress
-curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/reference/status
+curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/submissions
+curl -s -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/articles/progress
+curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/status
 ```
 
 `submissions` — пакети завантаження, від найновішого: документи за станами проти оголошених і, для завантаження назв,
@@ -414,8 +423,8 @@ curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/r
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer dev-reader" -H "Content-Type: application/json" \
-  -d '{"query": "<питання>", "mode": "bridge"}' http://127.0.0.1:8080/v1/corpora/reference/search
-curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/reference/map
+  -d '{"query": "<питання>", "mode": "bridge"}' http://127.0.0.1:8080/v1/corpora/articles/search
+curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/map
 ```
 
 Вузол називається `<вид>:<номер>`, де вид — `chunk`, `entity`, `concept` чи `community`:
@@ -427,11 +436,11 @@ curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/r
 ### 5.6 Видалення, повтор, прогін
 
 ```bash
-curl -s -X DELETE -H "Authorization: Bearer dev-curator" http://127.0.0.1:8080/v1/corpora/reference/documents/<номер>
+curl -s -X DELETE -H "Authorization: Bearer dev-curator" http://127.0.0.1:8080/v1/corpora/articles/documents/<id документа>
 curl -s -X POST -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/jobs/<завдання>:retry
-curl -s -X POST -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/reference/analytics:run
+curl -s -X POST -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/articles/analytics:run
 ```
 
-Видалення відповідає `202`, і повтор теж; чанки видаленого документа виводяться з корпусу наступною печаткою
+Ідентифікатор документа дає `GET /v1/corpora/articles/documents`. Видалення відповідає `202`, і повтор теж; чанки видаленого документа виводяться з корпусу наступною печаткою
 (`batches:seal`). `GET /v1/jobs?corpus_id=reference&status=dead` знаходить завдання, що вичерпали спроби; `:cancel`
 скасовує завдання. `analytics:run` просить прогін на найновішій епосі одразу, не чекаючи наступного батча.
