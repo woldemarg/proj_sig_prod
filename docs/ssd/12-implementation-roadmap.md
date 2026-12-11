@@ -78,7 +78,7 @@ person can clone and run with real models. Its plan:
 |---|---|---|
 | 0 Foundations and decisions | M1 | done ([parity spike](../reports/stage0-parity-spike.md), [extension spike](../reports/stage0-extension-spike.md), [queue note](../reports/stage0-queue-note.md)) |
 | 1 Ingestion boundary and the embeddings gateway | M1 | done ([report](../reports/stage1-ingestion.md)) |
-| 2 Latent layer (parity) | M1 | done: eight epochs equal to the prototype's, 387 concepts, 6,400 memberships, 730 relations ([report](../reports/m1-latent-parity.md)) |
+| 2 Latent layer (parity) | M1 | done: eight epochs equal to the graph image's reference run, 387 concepts, 6,400 memberships, 730 relations; the prototype's own environment has 731 relations ([report](../reports/m1-latent-parity.md)) |
 | 3 Entities, the structural layer and the name layer (parity) | M2 | done: both layers equal to the prototype's after every batch, 815 name bridges ([report](../reports/m2-prototype-parity.md)) |
 | 4 Read path v0 and the retrieval gate | M2 | done: `bridge` recall@5 0.6016 against the prototype's 0.6028 on 1,600 questions ([report](../reports/m2-prototype-parity.md)) |
 | 5 Scale mechanics | M3 | planned |
