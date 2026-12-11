@@ -117,8 +117,8 @@ def _attempt(
         limit = httpx.USE_CLIENT_DEFAULT if timeout is None else timeout
         response = client.request(method, path, json=body, headers=headers, timeout=limit)
     except httpx.HTTPError as failure:
-        if timeout is not None and isinstance(failure, httpx.ReadTimeout):  # what was left of the deadline passed
-            raise JobFailed("upstream_timeout", "the call's deadline passed while the gateway answered", True) from None
+        if isinstance(failure, httpx.ReadTimeout):  # connected, and silent past the deadline or the client's timeout
+            raise JobFailed("upstream_timeout", "the gateway did not answer in time", retryable=True) from None
         message = f"the gateway could not be reached: {type(failure).__name__}"
         raise JobFailed("dependency_unavailable", message, retryable=True) from None
     if response.is_success:

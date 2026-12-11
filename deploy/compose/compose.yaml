@@ -219,7 +219,7 @@ services:
       - ./gateway.json:/config/gateway.json:ro
     networks: [default, models]
     restart: unless-stopped
-    healthcheck:  # ready once every embeddings route passed its start-up probe (08 §7)
+    healthcheck:  # ready while every embeddings route passes its probe (08 §7, rule 1)
       <<: *probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/ready')"]
     depends_on:

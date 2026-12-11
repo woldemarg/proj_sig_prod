@@ -180,7 +180,7 @@ service generates keeps the `422` the contract declares for chat, so the two sti
 | `POST /v1/embeddings` | `model` (route key), `input` (string or array of strings), `input_type` (`query` or `passage`) | `data[]` `{index, embedding}`, `model`, `route`, `provider`, `dimensions`, `usage` |
 | `GET /v1/routes` | — | `routes[]` `{route, capability, provider, model, dimensions?, normalize?, query_prefix?, passage_prefix?, max_input_tokens?, max_batch?}` |
 | `GET /health` | — | process is alive |
-| `GET /ready` | — | configuration valid and every embeddings route's probe passed at start-up; [Proposed] a chat route has no probe (section 7, rule 1; PL-62) |
+| `GET /ready` | — | configuration valid and every embeddings route's probe passing: [Proposed, PL-96] a route that failed it, or whose backend a request could not reach, is probed again until it passes; [Proposed] a chat route has no probe (section 7, rule 1; PL-62) |
 | `GET /metrics` | — | Prometheus text format |
 
 Headers: `Authorization: Bearer <service token>`, `X-Caller: <service id>`, `traceparent`, optional

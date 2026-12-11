@@ -144,18 +144,22 @@ def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
     assert len(timeouts) == 2  # neither call past its deadline was sent
 
 
-def test_a_gateway_silent_past_the_deadline_is_upstream_timeout_and_past_the_client_s_own_unavailable() -> None:
+def test_a_silent_gateway_is_upstream_timeout_and_one_that_cannot_be_reached_dependency_unavailable() -> None:
     def silent(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("no answer", request=request)
+
+    def away(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused", request=request)
 
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(silent))
     found = []
     for call in (
         lambda: gateway.request(client, "POST", "/x", {}, deadline=time.monotonic() + 0.1, bounded=True),
         lambda: gateway.streamed(client, BODY, [].append, time.monotonic() + 0.1),
-        lambda: gateway.request(client, "POST", "/x", {}),  # the client's own timeout: no deadline passed
+        lambda: gateway.request(client, "POST", "/x", {}),  # the client's own timeout: connected, and silent
+        lambda: gateway.request(gateway.client("http://gateway", "t", "d", httpx.MockTransport(away)), "GET", "/x"),
     ):
         with pytest.raises(JobFailed) as raised:
             call()
         found.append(raised.value.code)
-    assert found == ["upstream_timeout", "upstream_timeout", "dependency_unavailable"]
+    assert found == ["upstream_timeout", "upstream_timeout", "upstream_timeout", "dependency_unavailable"]

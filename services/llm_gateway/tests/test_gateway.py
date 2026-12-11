@@ -202,7 +202,9 @@ def defect(request: httpx.Request) -> httpx.Response:
     ("respond", "expected"),
     [
         (fails(500), (502, "upstream_error", True)),
-        (raises(httpx.ConnectError), (502, "upstream_error", True)),
+        (raises(httpx.ConnectError), (503, "dependency_unavailable", True)),  # the backend is away (08 §6)
+        (raises(httpx.ConnectTimeout), (503, "dependency_unavailable", True)),
+        (raises(httpx.RemoteProtocolError), (502, "upstream_error", True)),  # it broke off: maybe the input
         (fails(401), (502, "upstream_error", False)),  # the provider refused the gateway's key
         (fails(403), (502, "upstream_error", False)),
         (fails(302), (502, "upstream_error", True)),  # a redirect is not followed
@@ -230,6 +232,65 @@ def test_a_provider_failure_maps_to_its_error_after_exactly_one_attempt(
     assert f'ig_gateway_requests_total{{route="emb",caller="ingestion",outcome="{expected[1]}"}} 1' in metrics
     if expected[1] == "invalid_request":
         assert response.json()["error"]["details"] == {"status": 400}
+
+
+def waited(condition: Callable[[], bool], seconds: float = 10.0) -> bool:
+    """Whether `condition` came true within `seconds`, asked every 10 ms."""
+    end = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def test_a_route_that_failed_its_probe_is_probed_at_a_bounded_pace_until_it_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # 08 §7, rule 1: a gateway that started before its model server needs no restart
+    monkeypatch.setattr(api, "PROBE_SECONDS", 0.05)
+    respond = [raises(httpx.ConnectError)]
+    with gateway(lambda request: respond[0](request)) as (client, calls):
+        started = time.monotonic()
+        assert waited(lambda: len(calls) >= 3)  # probed again, and again, while the backend is away
+        assert client.get("/ready").status_code == 503
+        assert len(calls) <= 2 * (time.monotonic() - started) / 0.05 + 2  # at its pace, not in a loop
+        respond[0] = answer
+        assert waited(lambda: client.get("/ready").status_code == 200)  # without a restart
+        probes = len(calls)
+        time.sleep(0.3)
+        assert len(calls) == probes  # a route that passed is not probed again
+
+
+def test_a_route_whose_backend_is_away_under_a_request_is_unready_until_its_probe_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # 08 §6, §7 rule 1
+    monkeypatch.setattr(api, "PROBE_SECONDS", 0.05)
+    respond = [answer]
+    with gateway(lambda request: respond[0](request)) as (client, calls):
+        time.sleep(0.2)
+        assert (client.get("/ready").status_code, calls) == (200, [])  # a healthy route is not probed on a timer
+        for away in (httpx.ConnectError, httpx.ConnectTimeout):
+            respond[0] = raises(away)
+            response = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST)
+            assert error(response) == (503, "dependency_unavailable", True)
+            assert client.get("/ready").status_code == 503
+            respond[0] = answer
+            assert waited(lambda: client.get("/ready").status_code == 200)
+
+
+@pytest.mark.parametrize(
+    "respond", [fails(500), raises(httpx.ReadTimeout), raises(httpx.RemoteProtocolError), answering(data=[])]
+)
+def test_a_time_out_or_a_failure_the_backend_answers_leaves_the_route_ready(
+    respond: Callable[[httpx.Request], httpx.Response], monkeypatch: pytest.MonkeyPatch
+) -> None:  # 08 §7, rule 1: such a failure may be the input's, and its route stays as it is
+    monkeypatch.setattr(api, "PROBE_SECONDS", 0.05)
+    backend = [answer]
+    with gateway(lambda request: backend[0](request)) as (client, calls):
+        backend[0] = respond
+        assert client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST).status_code in (502, 504)
+        time.sleep(0.2)
+        assert (client.get("/ready").status_code, len(calls)) == (200, 1)  # the request alone: no probe
 
 
 def test_a_caller_needs_its_own_token_and_reaches_only_its_routes() -> None:  # 08 §10 security row

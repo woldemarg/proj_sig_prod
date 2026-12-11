@@ -5,10 +5,13 @@ writes its output and the job completes; the job's result is the payload of the 
 lost lease stops it there, either before the transaction (the heartbeat saw the loss and set `task.lost`) or by
 rolling the whole transaction back (`complete_job` refuses a stale owner). Output a handler commits earlier, in its
 own transactions, must be idempotent (09 §7.1): a repeated job finds it. A handler signals a failure by raising
-`JobFailed`; any other exception, its own SQL errors included, is a retryable `internal_error` (10 §7).
+`JobFailed`; any other exception, its own SQL errors included, is a retryable `internal_error` (10 §7). A handler
+that finds a dependency away raises `Released`: the job goes back to the queue with its attempt unspent, as at
+shutdown (02 §7.2).
 
 The worker holds two connections, one for the handler and one for the heartbeat thread; each is reopened after a drop.
-A process that serves HTTP runs it with `start` and calls `release` once its server returns (11 §9).
+A process that serves HTTP runs it with `start` and calls `release` once its server returns (11 §9). Given a
+`ready` callable, the loop claims only while it holds (02 §9).
 It validates the claimed job and the events it emits when given a `validate` callable (tests and CI, 10 §11).
 `envelope` is the event envelope of every producer, a job's events or not.
 """
@@ -45,6 +48,11 @@ class JobFailed(Exception):
     def __init__(self, code: str, message: str, retryable: bool) -> None:
         super().__init__(message)
         self.code, self.retryable = code, retryable
+
+
+class Released(Exception):
+    """The job goes back to the queue with its attempt unspent (`pipeline.release_job`), as at shutdown: a dependency
+    it needs is away, which no attempt of its own can mend (02 §7.2)."""
 
 
 @dataclasses.dataclass
@@ -173,15 +181,17 @@ class Worker:
         stop: threading.Event,
         poll_seconds: float = 1.0,
         after: Callable[[psycopg.Connection], object] | None = None,
+        ready: Callable[[], bool] | None = None,
     ) -> None:
-        """Take jobs until `stop` is set, waiting `poll_seconds` whenever none is claimable or the database is out of
-        reach, and call `after` with the worker's connection after each attempt to claim. A connection the database
-        dropped is reopened; a job it dropped mid-way is reclaimed when its lease expires."""
+        """Take jobs until `stop` is set, claiming only while `ready` holds (asked before each attempt to claim),
+        waiting `poll_seconds` whenever it does not, none is claimable or the database is out of reach, and call
+        `after` with the worker's connection after each round. A connection the database dropped is reopened; a job it
+        dropped mid-way is reclaimed when its lease expires."""
         while not stop.is_set():
             try:
                 if self.conn.closed:
                     self.conn = psycopg.connect(self.url, autocommit=True)
-                worked = self.run_once()
+                worked = (ready is None or ready()) and self.run_once()
                 if after is not None:
                     after(self.conn)
                 if worked:
@@ -190,13 +200,18 @@ class Worker:
                 log.warning("the database is out of reach", exc_info=True)
             stop.wait(poll_seconds)
 
-    def start(self, poll_seconds: float, after: Callable[[psycopg.Connection], object] | None = None) -> None:
+    def start(
+        self,
+        poll_seconds: float,
+        after: Callable[[psycopg.Connection], object] | None = None,
+        ready: Callable[[], bool] | None = None,
+    ) -> None:
         """`run` on a daemon thread beside the process's HTTP server (plan decision 11) until `release`. An error the
         loop does not absorb ends the process, so that it is restarted rather than serve without a worker."""
 
         def loop() -> None:
             try:
-                self.run(self.stopping, poll_seconds, after)
+                self.run(self.stopping, poll_seconds, after, ready)
             except Exception:
                 log.exception("the worker stopped")
                 os._exit(1)
@@ -241,6 +256,9 @@ class Worker:
                 raise JobFailed("internal_error", "the handler returned without finishing", retryable=True)
         except LeaseLost:
             log.warning("lease lost; the job's uncommitted work is dropped", extra=context)
+        except Released:
+            log.warning("a dependency is away; the job goes back to the queue unspent", extra=context)
+            self.conn.execute("SELECT pipeline.release_job(%s, %s)", (job["job_id"], self.worker_id))
         except JobFailed as failure:
             self._fail(job, failure.code, str(failure), failure.retryable, context)
         except Exception as failure:

@@ -17,7 +17,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from ig_ingestion import api, splitter, worker
-from ig_ingestion.worker import routes_ready
+from ig_ingestion.worker import RoutesReady
 from ingestiontest import (
     CURATOR,
     DOCUMENTS,
@@ -183,23 +183,29 @@ def test_the_worker_is_ready_once_the_gateway_reports_every_bound_embedding_prof
 ) -> None:
     other = Gateway()
     other.route["model"] = "provider/model-b"
-    ready = routes_ready(role_url(url, "ingestion"), client_of(other))
+    ready = RoutesReady(role_url(url, "ingestion"), client_of(other))
     assert not ready()  # criterion 6 of 02 §10
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400, ready)
     with TestClient(app) as process:
         assert process.get("/ready").status_code == 503
         other.route["model"] = MODEL
+        other.ready = False  # the route is reported, but the gateway's probe of it has not passed (08 §7, rule 1)
+        assert process.get("/ready").status_code == 503
+        other.ready = True
         assert process.get("/ready").status_code == 200
         other.route["model"] = "provider/model-b"
-        assert process.get("/ready").status_code == 200  # checked until it passes once; each job checks again
+        assert process.get("/ready").status_code == 200  # held until a job finds the route away; each job checks again
 
 
 def test_with_no_profile_it_embeds_under_bound_the_worker_is_ready_while_the_gateway_answers(url: str) -> None:
     gateway = Gateway()
     gateway.route["model"] = "provider/model-b"  # the route reports no profile of this test
-    ready = routes_ready(role_url(url, "ingestion"), client_of(gateway))
+    ready = RoutesReady(role_url(url, "ingestion"), client_of(gateway))
     gateway.down = 1
     assert not ready()  # the gateway does not answer
+    gateway.ready = False
+    assert not ready()  # it answers, and is not ready
+    gateway.ready = True
     assert ready()  # nothing bound to compare with
     journal = bind(
         url, chunking=SPLITTING, embedding=ROUTED | {"centring": "running_mean"}
@@ -221,7 +227,7 @@ def test_a_bound_profile_without_prefixes_matches_a_route_without_them(url: str)
         chunking=SPLITTING,
         embedding={name: value for name, value in ROUTED.items() if not name.endswith("_prefix")},
     )
-    assert routes_ready(role_url(url, "ingestion"), client_of(Gateway()))()
+    assert RoutesReady(role_url(url, "ingestion"), client_of(Gateway()))()
 
 
 FAILURES: dict[str, tuple[str, str, dict[str, Any]]] = {  # case: stage, code, what differs from a clean run
@@ -318,6 +324,50 @@ def test_a_gateway_down_at_the_route_check_is_waited_for_and_hears_the_jobs_corr
     assert job_state(url) == [("succeeded", 1)]
     [job] = rows(url, "SELECT correlation_id::text, traceparent FROM pipeline.jobs")
     assert len(gateway.heard) > 3 and set(gateway.heard) == {job}  # every request carries the job's (10 §9)
+
+
+@pytest.mark.parametrize("away", ["the backend", "the backend, under a request", "the gateway"])
+def test_a_job_that_finds_the_route_away_goes_back_unspent_and_no_job_is_claimed_until_it_is_back(
+    client: TestClient, url: str, blobs: Path, away: str
+) -> None:  # 02 §7.2 "The route away", §9
+    body = register(client, "a", TEXT.encode()).json()
+    gateway = Gateway()
+    routes = RoutesReady(role_url(url, "ingestion"), client_of(gateway))
+    assert routes()  # a good start
+    deadline = 0.0  # no try inside the job
+    if away == "the backend":  # the gateway cannot reach the embeddings server, and marks its route unprobed
+        gateway.failures.append(error(503, "dependency_unavailable", True))
+    elif (
+        away == "the backend, under a request"
+    ):  # it broke off the request, then a try within the deadline finds it gone
+        gateway.failures += [error(502, "upstream_error", True), error(503, "dependency_unavailable", True)]
+        deadline = 1.0  # two tries, 0.5 s apart; a third would start past it
+    else:  # the gateway itself: its client cannot connect, the route check first
+        gateway.down = 1
+    gateway.ready = False
+    assert run(url, blobs, gateway, deadline, routes)  # the step's last failure decides
+    assert job_state(url) == [("queued", 0)] and not routes.passed  # back with its try unspent, the readiness cleared
+    assert not routes()  # asked again at the next poll: still away, so nothing is claimed
+    gateway.ready = True
+    assert routes() and run(url, blobs, gateway, routes=routes)
+    assert job_state(url) == [("succeeded", 1)] and sweep(url) == 0
+    assert client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["state"] == "ready"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [error(504, "upstream_timeout", True), error(502, "upstream_error", True), httpx.ReadTimeout("silent")],
+)
+def test_a_failure_of_another_kind_spends_a_try_and_keeps_the_readiness(
+    client: TestClient, url: str, blobs: Path, failure: httpx.Response | Exception
+) -> None:  # 02 §7.2: a time-out or a backend's failure may be the input's, so one document cannot hold the worker
+    register(client, "a", TEXT.encode())
+    gateway = Gateway()
+    routes = RoutesReady(role_url(url, "ingestion"), client_of(gateway))
+    assert routes()
+    gateway.failures.append(failure)
+    assert run(url, blobs, gateway, routes=routes)
+    assert job_state(url) == [("queued", 1)] and routes.passed
 
 
 def test_the_sweep_fails_a_version_whose_job_died_before_its_first_step_and_none_whose_job_was_cancelled(
