@@ -255,9 +255,9 @@ def valid(
     low, high = bounds
     if not low <= len(body) <= high:
         raise Invalid(f"its text has {len(body)} characters, not {low} to {high}")
-    if written and (found := script(body)) and found != written:  # D-2: the language of most of the passages
+    if written and (wrote := script(body)) and wrote != written:  # D-2: the language of most of the passages
         raise Invalid(
-            f"its text is in {found.title()} script, not in the {written.title()} script most of the passages are in"
+            f"its text is in {wrote.title()} script, not in the {written.title()} script most of the passages are in"
         )
     numbers = list(dict.fromkeys(int(n) for n in re.findall(r"\d+", named["links"])))
     if outside := [n for n in numbers if not 1 <= n <= count]:
