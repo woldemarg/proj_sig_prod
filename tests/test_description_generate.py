@@ -514,23 +514,24 @@ def test_an_answer_in_another_script_than_most_of_the_passages_is_invalid() -> N
 
 
 @needs_database
-@pytest.mark.parametrize("language", ["passages", "the reader's"])
+@pytest.mark.parametrize(("language", "again"), [("passages", "same"), ("passages", "other"), ("the reader's", "")])
 def test_a_summary_in_another_script_than_most_of_its_passages_is_repaired_once_unless_the_profile_names_one(
-    url: str, growth: str, language: str
+    url: str, growth: str, language: str, again: str
 ) -> None:
     node, profile, token = prepared(url, CONFIG | {"language": language})
     lengthened(url)  # every passage in Latin script
     assert built(url, node, profile[1]).script == ("LATIN" if language == "passages" else None)
-    cyrillic = ANSWER.replace(
-        BODY.strip(), "Слово про одну річ, її частини та ціле. Їх багато, і всі вони про неї. " * 2
-    )
-    chat = Chat((cyrillic, "stop"), (ANSWER, "stop"))
+    other = "Слово про одну річ, її частини та ціле. Їх багато, і всі вони про неї. " * 2
+    cyrillic = ANSWER.replace(BODY.strip(), other)
+    chat = Chat((cyrillic, "stop"), (cyrillic if again == "other" else ANSWER, "stop"))
     assert generated(url, node, profile, token, asked(chat)) == "fresh"
-    if language == "passages":  # the repair states the miss, and the second answer is stored
+    stored = row(url, node)
+    if language == "passages":  # the repair states the miss; its answer is stored in either script, never failed
         assert "not in the Latin script most of the passages" in chat.bodies[1]["messages"][1]["content"]
-        assert row(url, node)["title"] == "One subject" and row(url, node)["usage"]["requests"] == 2
+        assert stored["usage"]["requests"] == 2
+        assert stored["text"] == (other.strip() if again == "other" else BODY.strip())
     else:  # a profile that names its language is not held to the passages' script
-        assert len(chat.bodies) == 1 and row(url, node)["usage"]["requests"] == 1
+        assert len(chat.bodies) == 1 and stored["usage"]["requests"] == 1
 
 
 def test_the_stub_s_summary_answer_is_a_valid_summary_whole_and_streamed() -> None:  # the stack's dev and ci model

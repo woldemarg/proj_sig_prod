@@ -13,13 +13,14 @@ answer is plain text: the body, then a line `Title:` and a line `Links:` with nu
 answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
 answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from the
 list, and, under the profile's `language` `passages`, a body in the script most of the prompt's passages are written in
-(none is asked for when two scripts are tied); sentences are not counted. An invalid answer, a cut-off one included,
-takes one repair request that states what failed, not streamed; a second invalid one is `failed` (`content_rejected`),
-as is a refusal, without a repair; the stored error carries whether a retry can succeed (10 §7). The links are stored as
-the node references their numbers stand for, with the passport's sketch and basis, the profile, the origin and the usage
-of both requests. Under the corpus's term-count lock, shared, the store compares that passport with the node's current
-one and stores `stale` when the current one has a newer basis and the members shifted beyond the profile's `stale_shift`
-(PL-88). A failed generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
+(none is asked for when two scripts are tied; the repair's answer is stored in either); sentences are not counted. An
+invalid answer, a cut-off one included, takes one repair request that states what failed, not streamed; a second invalid
+one is `failed` (`content_rejected`), as is a refusal, without a repair; the stored error carries whether a retry can
+succeed (10 §7). The links are stored as the node references their numbers stand for, with the passport's sketch and
+basis, the profile, the origin and the usage of both requests. Under the corpus's term-count lock, shared, the store
+compares that passport with the node's current one and stores `stale` when the current one has a newer basis and the
+members shifted beyond the profile's `stale_shift` (PL-88). A failed generation's usage is counted by the gateway's
+metrics only: the row's `usage` is its text's."""
 
 import datetime as dt
 import itertools
@@ -307,10 +308,12 @@ def generate(
     used: list[dict[str, int]] = []
     split = Split()
 
-    def answered(messages: list[dict[str, str]], piece: Callable[[str], None] | None) -> tuple[str, str, list[int]]:
+    def answered(
+        messages: list[dict[str, str]], piece: Callable[[str], None] | None, written: str | None
+    ) -> tuple[str, str, list[int]]:
         text, finish, usage = ask(body | {"messages": messages}, piece)
         used.append(usage)
-        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"], built.script)
+        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"], written)
 
     def streamed(piece: str) -> None:
         if delta is not None and (body_text := split.feed(piece)):
@@ -318,12 +321,13 @@ def generate(
 
     try:
         try:
-            title, text, numbers = answered(built.messages, None if delta is None else streamed)
+            title, text, numbers = answered(built.messages, None if delta is None else streamed, built.script)
         except Invalid as first:  # the repair's request is fitted to the bound as the first one is
             prompt = config["prompt"] | {"user": config["prompt"]["user"] + "\n\n{repair}"}
             note = config["prompt"]["repair"].format(error=first)
             repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound)
-            title, text, numbers = answered(repair, None)
+            # the script is held once: a node of two languages may keep the other one rather than no summary (D-2)
+            title, text, numbers = answered(repair, None, None)
     except Invalid as second:
         message = f"the answer failed validation twice: {second}"
         error = {"code": "content_rejected", "message": message, "retryable": False}
