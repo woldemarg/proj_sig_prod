@@ -21,7 +21,9 @@ import pytest
 from descriptiontest import (
     ANSWER,
     BODY,
+    COOLDOWN,
     DEMO,
+    LEASE,
     REJECTED,
     SIZE,
     USAGE,
@@ -42,7 +44,7 @@ from descriptiontest import (
 from fastapi.responses import Response
 from graphtest import schedule
 from ig_common import gateway
-from ig_description import communities, concepts, generate, passport
+from ig_description import communities, concepts, generate, passport, summaries
 from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
@@ -376,10 +378,10 @@ def test_a_node_without_a_passport_is_failed_without_a_request(url: str, growth:
     assert not chat.bodies and row(url, node)["error"] == generate.NO_PASSPORT
 
 
-def communities_of(url: str) -> list[tuple[str, list[str], list[str]]]:
+def communities_of(url: str, **profiles: dict[str, Any]) -> list[tuple[str, list[str], list[str]]]:
     """Corpus `c` grown to a run with its community passports: each community, its bridges by weight and its children
     by size (a level-1 community's concepts by member count), as node references."""
-    grown(url, 4, analytics=dict(DEMO["config"]))
+    grown(url, 4, analytics=dict(DEMO["config"]), **profiles)
     for step in (detected, described):
         assert step(url)
         schedule(url)
@@ -450,9 +452,39 @@ def test_a_community_lists_its_largest_children_as_its_parts_before_its_bridges_
 
 
 @needs_database
+def test_a_community_s_links_name_its_parts_and_then_its_bridges_in_one_numbering(url: str, growth: str) -> None:
+    found = communities_of(url, summary=dict(CONFIG))
+    lengthened(url)
+    community, bridges, children = next((c, b, k) for c, b, k in found if b and k)
+    parts, listed = children[: CONFIG["context"]["children"]], bridges[: CONFIG["context"]["neighbours"]]
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE kind = 'summary'")
+    with connect(url, "description") as conn:
+        token = summaries.claim(conn, "c", community, profile, LEASE, COOLDOWN)
+    assert token is not None
+    beyond = len(parts) + len(listed) + 1
+    chat = Chat(
+        (ANSWER.replace("Links: 1", f"Links: {beyond}"), "stop"),
+        (ANSWER.replace("Links: 1", f"Links: 1, {len(parts) + 1}"), "stop"),
+    )
+    assert generated(url, community, (profile, CONFIG), token, asked(chat)) == "fresh"
+    assert f"names [{beyond}]" in chat.bodies[1]["messages"][1]["content"]  # past the parts and the bridges: repaired
+    assert row(url, community)["links"] == [parts[0], listed[0]]  # 1 is the first part, the next the first bridge
+
+
+@needs_database
 def test_a_community_s_passages_are_its_parts_chunks_in_turn_each_once_then_its_own(url: str, growth: str) -> None:
     found = communities_of(url)
     lengthened(url)
+    community, _, children = next(f for f in found if f[2])
+    with connect(url) as admin:  # a chunk that represents both a community and its first part
+        [(own, first)] = admin.execute(
+            "SELECT c.medoid_chunks, p.medoid_chunks->0 FROM description.passports c, description.passports p"
+            " WHERE c.node_ref = %s AND p.node_ref = %s",
+            (community, children[0]),
+        ).fetchall()
+        admin.execute(
+            "UPDATE description.passports SET medoid_chunks = %s WHERE node_ref = %s", (Jsonb([*own, first]), community)
+        )
     medoids = medoids_of(url)
     texts = dict(rows(url, "SELECT chunk_id, text FROM ingestion_api.chunks_v1"))
     chunks = CONFIG["context"]["chunks"]
@@ -469,7 +501,7 @@ def test_a_community_s_passages_are_its_parts_chunks_in_turn_each_once_then_its_
             drawn += len(parts) > 1 and len(medoids[parts[0]]) > 1  # in turn, not one part after another
             shared += len(order) < len(turns) + len(medoids[community])
             topped += many == 1 and bool(parts) and len(order) > len(medoids[parts[0]])
-    assert drawn and topped, (drawn, shared, topped)
+    assert drawn and shared and topped, (drawn, shared, topped)
 
 
 @needs_database
@@ -481,8 +513,12 @@ def test_a_passage_below_the_floor_is_passed_over_and_the_longest_is_kept_when_e
     texts = dict(rows(url, "SELECT chunk_id, text FROM ingestion_api.chunks_v1 WHERE chunk_id = ANY(%s)", own))
     floor = CONFIG["context"]["min_words"]
     assert len(own) > 1 and all(len(texts[c].split()) < floor for c in own)  # the fixture's chunks are short
-    assert built(url, node, CONFIG).passages == [max((texts[c] for c in own), key=len)]
+    assert built(url, node, CONFIG).passages == [max((texts[c] for c in own), key=len)]  # of equals, the first
     assert built(url, node, V1).passages == [texts[c] for c in own]  # version 1 has no floor
+    with connect(url) as admin:  # the last one made the longest, still below the floor
+        admin.execute("UPDATE ingestion.chunks SET text = text || ' one two three' WHERE chunk_id = %s", (own[-1],))
+    longest = texts[own[-1]] + " one two three"
+    assert len(longest.split()) < floor and built(url, node, CONFIG).passages == [longest]
     with connect(url) as admin:
         admin.execute(LONG + " WHERE chunk_id = %s", (own[1],))
         [(long,)] = admin.execute("SELECT text FROM ingestion.chunks WHERE chunk_id = %s", (own[1],)).fetchall()

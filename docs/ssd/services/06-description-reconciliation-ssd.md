@@ -294,7 +294,9 @@ Notes:
   and then deleted.
 
 **Provenance.** A passport names its basis and lists the chunks it shows. A summary names the profile (model route and
-prompt version), the basis, and through the passport of that basis the chunks that were in its context.
+prompt version), the basis, and through the passport of that basis the chunks that were in its context. [Proposed,
+PL-102] Under version 2 a community's passages are also drawn from its parts' representative chunks, as their
+passports hold them when the context is built (section 7.5), which neither its passport nor its summary's row records.
 
 ---
 
