@@ -200,7 +200,7 @@ first head, through the profile's lenses) and an over-engineering audit of the t
   three such restarts would leave the load dead. Fixed here: such a call gives the job back unspent and clears the
   load worker's readiness, so it claims again only once the API answers (02 §7.7). Two tests, a registration and a
   seal that meet the listener gone, each kill their mutant. The gate's restart in the middle did not meet that
-  window.
+  window. The repository's gate (`check.py`) passed on the fixes: 1,055 tests and the page's 49.
 - **Its nits.** Three kept reports named files M-run removed without the note the others carry; the note is added.
   README §4 overstated the wait on `429`, which #202 fixes with Cursor's same finding. This section was empty.
 - **The font files** are IBM's split files from its npm releases, unmodified, as #199 records, so the licence's
