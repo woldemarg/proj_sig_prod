@@ -3,7 +3,8 @@ below them, generated before anyone asks.
 
 The job's run is its scope, and its profile the `summary` profile bound when it was queued. It selects the run's active
 nodes of the profile's `prewarm.levels`, and the `prewarm.top_n` largest of the levels below them (a community by its
-memberships, a concept by its member count). The largest are chosen before their state, so a run keeps the same nodes
+memberships, a concept by its member count), and drops those smaller than `prewarm.min_size` by the same size (PL-102),
+which a reader's request still generates. The largest are chosen before their state, so a run keeps the same nodes
 warm rather than reaching further down each time. Of those it takes the nodes with a passport whose summary is not
 `fresh` as `summaries_v1` gives it (a row of another profile reads `stale`), but for a node the model declined
 (`content_rejected`), which would be declined at every run; a reader's request generates it again. The claim (06 §7.5)
@@ -60,6 +61,7 @@ JOIN description_api.passports_v1 p ON (p.corpus_id, p.node_ref) = (%(corpus)s, 
 LEFT JOIN description_api.summaries_v1 s ON (s.corpus_id, s.node_ref) = (%(corpus)s, h.node_ref)
 LEFT JOIN description.summaries d ON (d.corpus_id, d.node_ref) = (%(corpus)s, h.node_ref)
 WHERE coalesce(s.state, 'absent') <> 'fresh'  -- a node with nothing to write takes no generation slot
+  AND h.size >= %(min_size)s  -- too small to need it: it is written on request (PL-102)
   AND (s.state = 'failed' AND d.error->>'code' = 'content_rejected') IS NOT TRUE  -- the model declined it
 ORDER BY h.level DESC, h.size DESC, h.node_ref
 """
@@ -75,7 +77,8 @@ def handler(generator: api.Generator) -> Callable[[Task], None]:
         named = {"run": run_id, "corpus": corpus, "profile": profile_id}
         [(config,)] = conn.execute(CONFIG, (profile_id,)).fetchall()
         levels, top = config["prewarm"]["levels"], config["prewarm"]["top_n"]
-        given = named | {"levels": levels, "below": min(levels, default=0), "top": top}
+        floor = config["prewarm"].get("min_size", 0)  # version 1 has none
+        given = named | {"levels": levels, "below": min(levels, default=0), "top": top, "min_size": floor}
         nodes = [n for (n,) in conn.execute(SELECTED, given)]
         stored: list[str] = []
         handed: list[str] = []

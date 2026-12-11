@@ -2,31 +2,40 @@
 
 The context is built from the node's current passport: its terms, its entities, the texts of its representative chunks,
 and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
-edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. The passages
+edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. Under a profile
+with `context.children` (the prompt's version 2, PL-102) a community's largest children are its parts instead, named by
+their top terms and numbered before its neighbours, and its passages are drawn from the parts' representative chunks in
+turn, each chunk once, then from its own; for every node a chunk of fewer than `context.min_words` words is passed over,
+and the longest is kept when every one is. The passages
 are cut to an equal share so that the request, and a repair's request, stays within the profile's
 `context.max_input_tokens`, and once they are spent the terms, the names and the list are cut from their ends. The
 answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
 answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
-answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from
-the list; sentences are not counted. An invalid answer, a cut-off one included, takes one repair request that states
-what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a refusal, without a repair; the
-stored error carries whether a retry can succeed (10 §7). The links are stored as the node references their numbers
-stand for, with the passport's sketch and basis, the profile, the origin and the usage of both requests. Under the
-corpus's term-count lock, shared, the store compares that passport with the node's current one and stores `stale` when
-the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A failed
-generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
+answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from the
+list, and, under the profile's `language` `passages`, a body in the script most of the prompt's passages are written in
+(none is asked for when two scripts are tied; the repair's answer is stored in either); sentences are not counted. An
+invalid answer, a cut-off one included, takes one repair request that states what failed, not streamed; a second invalid
+one is `failed` (`content_rejected`), as is a refusal, without a repair; the stored error carries whether a retry can
+succeed (10 §7). The links are stored as the node references their numbers stand for, with the passport's sketch and
+basis, the profile, the origin and the usage of both requests. Under the corpus's term-count lock, shared, the store
+compares that passport with the node's current one and stores `stale` when the current one has a newer basis and the
+members shifted beyond the profile's `stale_shift` (PL-88). A failed generation's usage is counted by the gateway's
+metrics only: the row's `usage` is its text's."""
 
 import datetime as dt
+import itertools
 import math
 import re
+import unicodedata
 import uuid
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 import psycopg
-from ig_common import gateway
+from ig_common import forms, gateway
 from ig_common.worker import JobFailed, envelope
 from psycopg.types.json import Jsonb
 
@@ -60,7 +69,7 @@ SELECT ref FROM (
 ) children ORDER BY weight DESC, id LIMIT %(count)s
 """  # a level-2 community's level-1 communities, or a level-1 community's concepts
 LABELS = """
-SELECT p.node_ref, s.title, p.top_terms FROM description.passports p
+SELECT p.node_ref, s.title, p.top_terms, p.medoid_chunks FROM description.passports p
 LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref) AND s.state <> 'closed'
 WHERE p.corpus_id = %(corpus)s AND p.node_ref = ANY(%(refs)s)
 """
@@ -97,6 +106,22 @@ class Context:
     neighbours: list[str]  # the node reference of each number of the list, from 1
     sketch: list[int]  # the member sketch of the passport the context was built from
     basis: dict[str, Any]  # and that passport's basis
+    script: str | None  # the script most of the passages are written in, which the answer's must be; None: unchecked
+
+
+def script(text: str) -> str | None:
+    """The script most of `text`'s letters are written in, by the first word of their Unicode names (`LATIN`,
+    `CYRILLIC`, `CJK`...), or None without a letter."""
+    # ponytail: a script, not a language: two languages of one script pass, and a language written in two scripts
+    # (kanji and kana) counts as either; a language detector when a corpus needs one
+    letters = Counter(unicodedata.name(c, "?").split()[0] for c in text if c.isalpha())
+    return letters.most_common(1)[0][0] if letters else None
+
+
+def most(scripts: Iterable[str | None]) -> str | None:
+    """The script of most of the passages, or None when none has one or two are tied (06 §12 D-2)."""
+    ranked = Counter(s for s in scripts if s).most_common(2)
+    return ranked[0][0] if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]) else None
 
 
 def tokens(text: str) -> int:
@@ -142,24 +167,39 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
         return None
     terms, entities, medoids, sketch, basis = found
     kind, id_ = node.split(":")
-    named |= {"id": int(id_), "count": config["context"]["neighbours"], "run": basis.get("run_id")}
-    queries = [RELATED] if kind == "concept" else [BRIDGED, CHILDREN]
+    given = config["context"]
+    parted = "children" in given  # version 2 (PL-102); version 1 lists a community's children among its neighbours
+    named |= {"id": int(id_), "count": given["neighbours"], "run": basis.get("run_id")}
+    queries = [RELATED] if kind == "concept" else [BRIDGED] if parted else [BRIDGED, CHILDREN]
     refs = [ref for query in queries for (ref,) in conn.execute(query, named)]
-    labels = {
-        ref: cut(title or ", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_BYTES)
-        for ref, title, top in conn.execute(LABELS, named | {"refs": refs})
+    wanted = named | {"count": given["children"]} if parted and kind == "community" else None
+    children = [ref for (ref,) in conn.execute(CHILDREN, wanted)] if wanted else []
+    passports = {r: (title, top, m) for r, title, top, m in conn.execute(LABELS, named | {"refs": refs + children})}
+    by_terms = {
+        r: cut(", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_BYTES) for r, (_, top, _) in passports.items()
     }
+    labels = {r: cut(title, LABEL_BYTES) if title else by_terms[r] for r, (title, _, _) in passports.items()}
+    parts = [ref for ref in children if by_terms.get(ref)]  # a part is named by its terms, not its title
     neighbours = [ref for ref in refs if labels.get(ref)]
-    chunks = [m["chunk_id"] for m in medoids[: config["context"]["chunks"]]]
-    texts: dict[int, str] = dict(conn.execute(TEXTS, named | {"chunks": chunks}).fetchall())
     fields = {
         "terms": ", ".join(t["term"] for t in terms) or "none",
         "entities": ", ".join(e["form"] for e in entities) or "none",
-        "neighbours": "\n".join(f"{n}. {labels[ref]}" for n, ref in enumerate(neighbours, 1)) or "none",
+        "parts": "\n".join(f"{n}. {by_terms[ref]}" for n, ref in enumerate(parts, 1)) or "none",  # version 1 has none
+        "neighbours": "\n".join(f"{n}. {labels[ref]}" for n, ref in enumerate(neighbours, len(parts) + 1)) or "none",
     }
-    passages = [texts[c] for c in chunks if c in texts]
-    messages = composed(config["prompt"], fields, passages, config["context"]["max_input_tokens"])
-    return Context(messages, fields, passages, neighbours, sketch, basis)
+    turns = itertools.zip_longest(*([m["chunk_id"] for m in passports[ref][2]] for ref in parts))
+    drawn = [c for turn in turns for c in turn if c is not None] + [m["chunk_id"] for m in medoids]
+    chunks = list(dict.fromkeys(drawn))  # the parts' in turn, then its own; each chunk once
+    texts: dict[int, str] = dict(conn.execute(TEXTS, named | {"chunks": chunks}).fetchall())
+    stored = [texts[c] for c in chunks if c in texts]
+    floor = given.get("min_words", 0)
+    # ponytail: words as `forms.WORD` finds them, so a script written without spaces counts a passage as few words;
+    # a tokeniser per script when a corpus in one arrives
+    kept = [t for t in stored if len(forms.WORD.findall(t)) >= floor]
+    passages = (kept or sorted(stored, key=len, reverse=True)[:1])[: given["chunks"]]  # all below: the longest, first
+    messages = composed(config["prompt"], fields, passages, given["max_input_tokens"])
+    written = most(script(p) for p in passages) if config["language"] == "passages" else None
+    return Context(messages, fields, passages, parts + neighbours, sketch, basis, written)
 
 
 def closing(line: str) -> bool | None:
@@ -196,8 +236,11 @@ class Split:
         return self.text[start : self.sent]
 
 
-def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[str, str, list[int]]:
-    """The answer's title, body and link numbers, or `Invalid` naming what fails."""
+def valid(
+    text: str, finish: str, count: int, bounds: Sequence[int], written: str | None = None
+) -> tuple[str, str, list[int]]:
+    """The answer's title, body and link numbers, or `Invalid` naming what fails; its body in the script `written`,
+    when given."""
     if finish != "stop":
         raise Invalid(f"the answer was cut off (`{finish}`)")
     found = list(LINE.finditer(text))
@@ -212,6 +255,10 @@ def valid(text: str, finish: str, count: int, bounds: Sequence[int]) -> tuple[st
     low, high = bounds
     if not low <= len(body) <= high:
         raise Invalid(f"its text has {len(body)} characters, not {low} to {high}")
+    if written and (wrote := script(body)) and wrote != written:  # D-2: the language of most of the passages
+        raise Invalid(
+            f"its text is in {wrote.title()} script, not in the {written.title()} script most of the passages are in"
+        )
     numbers = list(dict.fromkeys(int(n) for n in re.findall(r"\d+", named["links"])))
     if outside := [n for n in numbers if not 1 <= n <= count]:
         raise Invalid(f"`Links:` names {outside}, not in the list 1 to {count}")
@@ -261,10 +308,12 @@ def generate(
     used: list[dict[str, int]] = []
     split = Split()
 
-    def answered(messages: list[dict[str, str]], piece: Callable[[str], None] | None) -> tuple[str, str, list[int]]:
+    def answered(
+        messages: list[dict[str, str]], piece: Callable[[str], None] | None, written: str | None
+    ) -> tuple[str, str, list[int]]:
         text, finish, usage = ask(body | {"messages": messages}, piece)
         used.append(usage)
-        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"])
+        return valid(text, finish, len(built.neighbours), config["output"]["body_chars"], written)
 
     def streamed(piece: str) -> None:
         if delta is not None and (body_text := split.feed(piece)):
@@ -272,12 +321,13 @@ def generate(
 
     try:
         try:
-            title, text, numbers = answered(built.messages, None if delta is None else streamed)
+            title, text, numbers = answered(built.messages, None if delta is None else streamed, built.script)
         except Invalid as first:  # the repair's request is fitted to the bound as the first one is
             prompt = config["prompt"] | {"user": config["prompt"]["user"] + "\n\n{repair}"}
             note = config["prompt"]["repair"].format(error=first)
             repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound)
-            title, text, numbers = answered(repair, None)
+            # the script is held once: a node of two languages may keep the other one rather than no summary (D-2)
+            title, text, numbers = answered(repair, None, None)
     except Invalid as second:
         message = f"the answer failed validation twice: {second}"
         error = {"code": "content_rejected", "message": message, "retryable": False}

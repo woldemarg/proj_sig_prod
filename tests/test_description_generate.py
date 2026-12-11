@@ -3,7 +3,12 @@ contract says. A valid answer is stored `fresh`, its links as the node reference
 cut-off one is repaired once; two invalid ones are `failed`; a refusal is `failed` without a repair; the closing lines
 never reach a `delta`, however the answer is cut; an answer whose sentences end in abbreviations is valid; the context
 stays within the profile's input bound; links outside the list are refused, and an answer without links is valid; a
-passport that moved on while the model wrote stores the summary `stale` when its members shifted."""
+passport that moved on while the model wrote stores the summary `stale` when its members shifted. Under the prompt's
+version 2 (PL-102) a community's largest children are its parts, named by their terms and numbered before its bridges,
+its passages are its parts' chunks in turn, each once, then its own, and a passage below the floor of words is passed
+over, the longest kept when every one is; a profile without `context.children` keeps version 1's context. An answer
+in another script than most of the passages placed in the prompt is repaired once, stating the miss, unless the
+profile names a language other than the passages' or the passages are tied (D-2)."""
 
 import datetime as dt
 import random
@@ -16,7 +21,9 @@ import pytest
 from descriptiontest import (
     ANSWER,
     BODY,
+    COOLDOWN,
     DEMO,
+    LEASE,
     REJECTED,
     SIZE,
     USAGE,
@@ -27,6 +34,7 @@ from descriptiontest import (
     grown,
     key,
     prepared,
+    ready,
     row,
     summary,
 )
@@ -36,7 +44,7 @@ from descriptiontest import (
 from fastapi.responses import Response
 from graphtest import schedule
 from ig_common import gateway
-from ig_description import communities, concepts, generate, passport
+from ig_description import communities, concepts, generate, passport, summaries
 from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
@@ -107,7 +115,7 @@ def test_an_answer_is_valid_with_a_title_a_body_within_its_bounds_and_links_from
 @pytest.mark.parametrize("letter", ["a", "ж", "語"])
 def test_the_passages_are_cut_to_an_equal_share_so_that_the_request_stays_within_its_bound(letter: str) -> None:
     prompt = CONFIG["prompt"]
-    fields = {"terms": "a, b", "entities": "c", "neighbours": "1. d"}
+    fields = {"terms": "a, b", "entities": "c", "parts": "none", "neighbours": "1. d"}
     for passages in ([letter * 50_000] * 6, [letter * 10, letter * 90_000, letter * 300]):
         messages = generate.composed(prompt, fields, passages, 2000)
         assert sum(generate.tokens(m["content"]) for m in messages) <= 2000
@@ -121,9 +129,10 @@ def test_the_passages_are_cut_to_an_equal_share_so_that_the_request_stays_within
 def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_request_and_its_repair() -> None:
     prompt = CONFIG["prompt"]
     repair = prompt | {"user": prompt["user"] + "\n\n{repair}"}
-    fields = {  # the profile's caps: terms and names of 100 characters, 16 neighbour labels of 100 bytes
+    fields = {  # the profile's caps: terms and names of 100 characters, 6 part and 16 neighbour labels of 100 bytes
         "terms": ", ".join(["語" * 100] * 8),
         "entities": ", ".join(["語" * 100] * 5),
+        "parts": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 7)),
         "neighbours": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 17)),
     }
     for template, more in ((prompt, {}), (repair, {"repair": "It has no `Title:` line with a title."})):
@@ -132,6 +141,16 @@ def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_
         user = messages[1]["content"]
         assert fields["terms"] not in user and f"Terms: {'語' * 100}, 語" in user  # the longest is cut from its end
         assert all(user.count(text) == 1 for text in more.values())  # a field within the share stays whole
+
+
+V1 = CONFIG | {"context": {k: v for k, v in CONFIG["context"].items() if k not in ("children", "min_words")}}
+LONG = "UPDATE ingestion.chunks SET text = 'passage ' || chunk_id || ' ' || repeat('word ', 30)"  # above the floor
+
+
+def lengthened(url: str) -> None:
+    """Every chunk's text long enough for the profile's floor of words, and its own."""
+    with connect(url) as admin:
+        admin.execute(LONG)
 
 
 def generated(
@@ -146,6 +165,7 @@ def test_a_valid_answer_is_stored_fresh_with_its_links_as_the_node_references_of
     url: str, growth: str
 ) -> None:
     node, profile, token = prepared(url)
+    lengthened(url)
     id_ = key(node)
     pairs = rows(url, "SELECT concept_lo, concept_hi, weight FROM graph_api.concept_related_v1")
     by_weight = sorted((-w, hi if lo == id_ else lo) for lo, hi, w in pairs if id_ in (lo, hi))
@@ -160,7 +180,10 @@ def test_a_valid_answer_is_stored_fresh_with_its_links_as_the_node_references_of
     [body] = chat.bodies
     assert (body["model"], body["max_tokens"], "stream" in body) == ("summary", 600, False)
     system, user = (m["content"] for m in body["messages"])
-    assert system == CONFIG["prompt"]["system"] and f"\nNeighbouring nodes:\n1. {'T' * 100}\n2. " in user
+    assert (
+        system == CONFIG["prompt"]["system"]
+        and f"\nParts:\nnone\n\nNeighbouring subjects:\n1. {'T' * 100}\n2. " in user
+    )
     [(sketch, basis, medoids, terms)] = rows(
         url,
         "SELECT members_sketch, basis, medoid_chunks, top_terms FROM description.passports WHERE node_ref = %s",
@@ -355,14 +378,14 @@ def test_a_node_without_a_passport_is_failed_without_a_request(url: str, growth:
     assert not chat.bodies and row(url, node)["error"] == generate.NO_PASSPORT
 
 
-@needs_database
-def test_a_community_s_neighbours_are_its_heaviest_bridges_then_its_largest_children(url: str, growth: str) -> None:
-    grown(url, 4, analytics=dict(DEMO["config"]))
+def communities_of(url: str, **profiles: dict[str, Any]) -> list[tuple[str, list[str], list[str]]]:
+    """Corpus `c` grown to a run with its community passports: each community, its bridges by weight and its children
+    by size (a level-1 community's concepts by member count), as node references."""
+    grown(url, 4, analytics=dict(DEMO["config"]), **profiles)
     for step in (detected, described):
         assert step(url)
         schedule(url)
     assert described(url, communities.JOB)
-    count = CONFIG["context"]["neighbours"]
     [(run,)] = rows(url, "SELECT run_id FROM analytics_api.runs_v1 WHERE current")
     nodes = rows(
         url, "SELECT community_id, level, parent_id, size FROM analytics_api.communities_v1 WHERE run_id = %s", run
@@ -376,17 +399,175 @@ def test_a_community_s_neighbours_are_its_heaviest_bridges_then_its_largest_chil
         " JOIN graph_api.concepts_v1 c USING (concept_id) WHERE m.run_id = %s",
         run,
     )
-    checked = 0
+    found = []
     for community, _, _, _ in nodes:
         bridges = sorted((-w, hi if lo == community else lo) for lo, hi, w in edges if community in (lo, hi))
         children = sorted((-size, c, "community") for c, _, parent, size in nodes if parent == community)
         children += sorted((-n, c, "concept") for k, c, n in members if k == community)
-        expected = [f"community:{c}" for _, c in bridges[:count]] + [f"{kind}:{c}" for _, c, kind in children[:count]]
-        with connect(url, "description") as conn:
-            built = generate.context(conn, "c", f"community:{community}", CONFIG)
-        assert built is not None and built.neighbours == expected
-        checked += bool(bridges) and bool(children)
-    assert checked
+        parts = [f"{kind}:{c}" for _, c, kind in children]
+        found.append((f"community:{community}", [f"community:{c}" for _, c in bridges], parts))
+    return found
+
+
+def built(url: str, node: str, config: dict[str, Any]) -> generate.Context:
+    with connect(url, "description") as conn:
+        made = generate.context(conn, "c", node, config)
+    assert made is not None
+    return made
+
+
+def medoids_of(url: str) -> dict[str, list[int]]:
+    found = rows(url, "SELECT node_ref, medoid_chunks FROM description.passports")
+    return {node: [m["chunk_id"] for m in medoids] for node, medoids in found}
+
+
+@needs_database
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_community_lists_its_largest_children_as_its_parts_before_its_bridges_or_after_them_under_version_1(
+    url: str, growth: str, version: int
+) -> None:
+    found = communities_of(url)
+    count, many = CONFIG["context"]["neighbours"], CONFIG["context"]["children"]
+    terms = {
+        node: ", ".join(t["term"] for t in top[:3])
+        for node, top in rows(url, "SELECT node_ref, top_terms FROM description.passports")
+    }
+    titled = next(child for _, _, children in found for child in children)
+    summary(url, titled, [1])
+    with connect(url) as admin:
+        admin.execute("UPDATE description.summaries SET title = 'A titled node' WHERE node_ref = %s", (titled,))
+    checked = 0
+    for community, bridges, children in found:
+        made = built(url, community, V1 if version == 1 else CONFIG)
+        if version == 1:  # its children among its neighbours, after its bridges, each named by a title it has
+            assert made.neighbours == bridges[:count] + children[:count] and made.fields["parts"] == "none"
+        else:  # its parts first, named by their terms, then its bridges, in one numbering
+            parts = children[:many]
+            assert made.neighbours == parts + bridges[:count]
+            assert made.fields["parts"] == "\n".join(f"{n}. {terms[p]}" for n, p in enumerate(parts, 1))
+            assert not bridges or made.fields["neighbours"].startswith(f"{len(parts) + 1}. ")
+            assert "A titled node" not in made.fields["parts"]
+        checked += bool(bridges) and len(children) > (count if version == 1 else many)
+    assert checked  # a community with bridges and more children than are listed
+
+
+@needs_database
+def test_a_community_s_links_name_its_parts_and_then_its_bridges_in_one_numbering(url: str, growth: str) -> None:
+    found = communities_of(url, summary=dict(CONFIG))
+    lengthened(url)
+    community, bridges, children = next((c, b, k) for c, b, k in found if b and k)
+    parts, listed = children[: CONFIG["context"]["children"]], bridges[: CONFIG["context"]["neighbours"]]
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE kind = 'summary'")
+    with connect(url, "description") as conn:
+        token = summaries.claim(conn, "c", community, profile, LEASE, COOLDOWN)
+    assert token is not None
+    beyond = len(parts) + len(listed) + 1
+    chat = Chat(
+        (ANSWER.replace("Links: 1", f"Links: {beyond}"), "stop"),
+        (ANSWER.replace("Links: 1", f"Links: 1, {len(parts) + 1}"), "stop"),
+    )
+    assert generated(url, community, (profile, CONFIG), token, asked(chat)) == "fresh"
+    assert f"names [{beyond}]" in chat.bodies[1]["messages"][1]["content"]  # past the parts and the bridges: repaired
+    assert row(url, community)["links"] == [parts[0], listed[0]]  # 1 is the first part, the next the first bridge
+
+
+@needs_database
+def test_a_community_s_passages_are_its_parts_chunks_in_turn_each_once_then_its_own(url: str, growth: str) -> None:
+    found = communities_of(url)
+    lengthened(url)
+    community, _, children = next(f for f in found if f[2])
+    with connect(url) as admin:  # a chunk that represents both a community and its first part
+        [(own, first)] = admin.execute(
+            "SELECT c.medoid_chunks, p.medoid_chunks->0 FROM description.passports c, description.passports p"
+            " WHERE c.node_ref = %s AND p.node_ref = %s",
+            (community, children[0]),
+        ).fetchall()
+        admin.execute(
+            "UPDATE description.passports SET medoid_chunks = %s WHERE node_ref = %s", (Jsonb([*own, first]), community)
+        )
+    medoids = medoids_of(url)
+    texts = dict(rows(url, "SELECT chunk_id, text FROM ingestion_api.chunks_v1"))
+    chunks = CONFIG["context"]["chunks"]
+    drawn = shared = topped = 0
+    for many in (CONFIG["context"]["children"], 1):  # with one part, its own chunks top the passages up
+        config = CONFIG | {"context": CONFIG["context"] | {"children": many}}
+        for community, _, children in found:
+            parts = children[:many]
+            turns: list[int] = []
+            for k in range(max((len(medoids[p]) for p in parts), default=0)):  # the first chunk of each, the second...
+                turns += [medoids[p][k] for p in parts if k < len(medoids[p])]
+            order = list(dict.fromkeys(turns + medoids[community]))
+            assert built(url, community, config).passages == [texts[c] for c in order[:chunks]]
+            drawn += len(parts) > 1 and len(medoids[parts[0]]) > 1  # in turn, not one part after another
+            shared += len(order) < len(turns) + len(medoids[community])
+            topped += many == 1 and bool(parts) and len(order) > len(medoids[parts[0]])
+    assert drawn and shared and topped, (drawn, shared, topped)
+
+
+@needs_database
+def test_a_passage_below_the_floor_is_passed_over_and_the_longest_is_kept_when_every_one_is(
+    url: str, growth: str
+) -> None:
+    ready(url)
+    node, own = min((n, m) for n, m in medoids_of(url).items() if n.startswith("concept:") and len(m) > 1)
+    texts = dict(rows(url, "SELECT chunk_id, text FROM ingestion_api.chunks_v1 WHERE chunk_id = ANY(%s)", own))
+    floor = CONFIG["context"]["min_words"]
+    assert len(own) > 1 and all(len(texts[c].split()) < floor for c in own)  # the fixture's chunks are short
+    assert built(url, node, CONFIG).passages == [max((texts[c] for c in own), key=len)]  # of equals, the first
+    assert built(url, node, V1).passages == [texts[c] for c in own]  # version 1 has no floor
+    with connect(url) as admin:  # the last one made the longest, still below the floor
+        admin.execute("UPDATE ingestion.chunks SET text = text || ' one two three' WHERE chunk_id = %s", (own[-1],))
+    longest = texts[own[-1]] + " one two three"
+    assert len(longest.split()) < floor and built(url, node, CONFIG).passages == [longest]
+    with connect(url) as admin:
+        admin.execute(LONG + " WHERE chunk_id = %s", (own[1],))
+        [(long,)] = admin.execute("SELECT text FROM ingestion.chunks WHERE chunk_id = %s", (own[1],)).fetchall()
+    assert built(url, node, CONFIG).passages == [long]  # the one above the floor; the others passed over
+
+
+@pytest.mark.parametrize(
+    ("passages", "found"),
+    [
+        (["word " * 9, "слово " * 9, "word " * 9], "LATIN"),
+        (["a слово слово", "слово 12"], "CYRILLIC"),  # each passage by most of its letters, not its first
+        (["語語語 ab", "語語"], "CJK"),
+        (["word", "слово"], None),  # as many of each: a tie
+        (["123", "— …"], None),  # no letters
+    ],
+)
+def test_the_passages_language_is_the_script_most_of_them_are_written_in(
+    passages: list[str], found: str | None
+) -> None:
+    assert generate.most(generate.script(p) for p in passages) == found
+
+
+def test_an_answer_in_another_script_than_most_of_the_passages_is_invalid() -> None:
+    cyrillic = "Слово про одну річ, її частини та ціле. Їх багато, і кажуть вони більше про неї, ніж про інше.\n"
+    with pytest.raises(generate.Invalid, match="in Cyrillic script, not in the Latin script most of the passages"):
+        generate.valid(f"{cyrillic}Title: One subject\nLinks: 1", "stop", 2, [20, 600], "LATIN")
+    assert generate.valid(ANSWER, "stop", 2, [20, 600], "LATIN")[1] == BODY.strip()
+    assert generate.valid(f"{cyrillic}Title: T\nLinks:", "stop", 2, [20, 600], None)  # a tie, or a named language
+
+
+@needs_database
+@pytest.mark.parametrize(("language", "again"), [("passages", "same"), ("passages", "other"), ("the reader's", "")])
+def test_a_summary_in_another_script_than_most_of_its_passages_is_repaired_once_unless_the_profile_names_one(
+    url: str, growth: str, language: str, again: str
+) -> None:
+    node, profile, token = prepared(url, CONFIG | {"language": language})
+    lengthened(url)  # every passage in Latin script
+    assert built(url, node, profile[1]).script == ("LATIN" if language == "passages" else None)
+    other = "Слово про одну річ, її частини та ціле. Їх багато, і всі вони про неї. " * 2
+    cyrillic = ANSWER.replace(BODY.strip(), other)
+    chat = Chat((cyrillic, "stop"), (cyrillic if again == "other" else ANSWER, "stop"))
+    assert generated(url, node, profile, token, asked(chat)) == "fresh"
+    stored = row(url, node)
+    if language == "passages":  # the repair states the miss; its answer is stored in either script, never failed
+        assert "not in the Latin script most of the passages" in chat.bodies[1]["messages"][1]["content"]
+        assert stored["usage"]["requests"] == 2
+        assert stored["text"] == (other.strip() if again == "other" else BODY.strip())
+    else:  # a profile that names its language is not held to the passages' script
+        assert len(chat.bodies) == 1 and stored["usage"]["requests"] == 1
 
 
 def test_the_stub_s_summary_answer_is_a_valid_summary_whole_and_streamed() -> None:  # the stack's dev and ci model

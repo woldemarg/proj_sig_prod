@@ -5,7 +5,8 @@ concept pre-warms nothing; a summary turned stale, an expired claim and every su
 generated again; a node that fails, or that another caller holds, is skipped without failing the job, and one the
 model declined is not asked for again; a node is claimed only once a generation slot, shared with readers, is free; a
 job whose run is no longer current, or whose profile is no longer bound, claims nothing more; a corpus without a
-`summary` profile gets no job, and a profile without levels pre-warms nothing."""
+`summary` profile gets no job, and a profile without levels pre-warms nothing; a node smaller than the profile's
+`prewarm.min_size` is not pre-warmed (PL-102)."""
 
 import datetime as dt
 import threading
@@ -66,13 +67,15 @@ def passported(url: str) -> str:
     return str(run_id)
 
 
-def warm(url: str, run_id: str, levels: tuple[int, ...] = (2,)) -> list[str]:
+def warm(url: str, run_id: str, levels: tuple[int, ...] = (2,), floor: int = 0) -> list[str]:
     """What 06 §7.4 selects, computed apart from the handler: the run's nodes of `levels` and the `TOP` largest of the
-    levels below them, in the order they are asked for (level, size, reference)."""
+    levels below them, then those of at least `floor` by the same size, in the order they are asked for (level, size,
+    reference)."""
     with connect(url) as admin:
         found = admin.execute(NODES, {"run": run_id}).fetchall()
     below = sorted((n for n in found if n[1] < min(levels)), key=lambda n: (-n[2], n[0]))[:TOP]
-    return [n[0] for n in sorted([n for n in found if n[1] in levels] + below, key=lambda n: (-n[1], -n[2], n[0]))]
+    chosen = sorted([n for n in found if n[1] in levels] + below, key=lambda n: (-n[1], -n[2], n[0]))
+    return [n[0] for n in chosen if n[2] >= floor]
 
 
 def prewarmed(url: str, made: api.Generator) -> bool:
@@ -147,6 +150,27 @@ def test_a_run_s_top_level_and_largest_nodes_are_generated_once_and_a_run_that_c
     assert summaries_of(url) == {n: ("fresh", "prewarm") for n in selected}  # nothing stale
     assert len(chat.bodies) == len(selected) and generated(url) == [payload]  # nothing generated, no event
     assert [(s, r) for s, r, *_ in jobs(url)] == [("succeeded", payload), ("succeeded", None)]
+
+
+def test_a_node_smaller_than_the_floor_is_not_prewarmed_and_the_floor_reaches_no_further_down(
+    url: str, growth: str
+) -> None:
+    both = {"levels": [1, 2], "top_n": TOP}
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": both})
+    run_id = passported(url)
+    every = warm(url, run_id, (1, 2))
+    with connect(url) as admin:
+        sizes = {node: size for node, _, size in admin.execute(NODES, {"run": run_id})}
+    floor = sorted({sizes[n] for n in every})[1]  # the smallest size of those chosen is below it
+    with connect(url, "coordinator") as conn:  # a profile with the floor, bound to the corpus and to its queued job
+        given = ("summary", "floor", Jsonb(WARM | {"prewarm": both | {"min_size": floor}}))
+        [(profile,)] = conn.execute("SELECT pipeline.register_profile(%s, %s, %s)", given).fetchall()
+    with connect(url) as admin:
+        admin.execute(REBIND, (profile,))
+        admin.execute("UPDATE pipeline.jobs SET profile_id = %s WHERE job_type = %s", (profile, prewarm.JOB))
+    assert prewarmed(url, generator(url, always()))
+    kept = warm(url, run_id, (1, 2), floor)
+    assert set(summaries_of(url)) == set(kept) and 0 < len(kept) < len(every)  # only of those the `top_n` chose
 
 
 def test_a_summary_turned_stale_an_expired_claim_and_every_summary_after_a_rebind_are_generated_again(

@@ -195,7 +195,7 @@ are data in that file and are left out here. The default passport profile:
 | `context.min_words` | the floor of a passage | [Proposed, PL-102] A representative chunk of fewer words is passed over; when every one is below it, the longest is kept, so a request never goes out without a passage |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
 | `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2). [Proposed, PL-89] `[100, 1200]`, a starting value that the sample of WP8.8 reviews |
-| `language` | language of the summary | Open: the corpus language or the reader's. [Proposed, PL-63] The first: the prompt asks for the language of the passages in the context |
+| `language` | language of the summary | Open: the corpus language or the reader's. [Proposed, PL-63] The first: the prompt asks for the language of the passages in the context. [Proposed, PL-102] `passages`: the language most of the passages in the prompt are written in, which the validation checks by script (section 7.5, step 4) |
 | `stale_shift` | membership shift that makes a summary stale | Intended: 15–20% (proposal §5). [Proposed, PL-58] It stays in this profile: the passport jobs read it from the profile a summary row names, so they need no `summary` binding |
 | `prewarm.levels`, `prewarm.top_n` | what is generated in advance | Intended: all of L2 and the largest nodes below; the proposal's example is about 5% of the nodes |
 | `prewarm.min_size` | the smallest node pre-warmed | [Proposed, PL-102] A node below it is not pre-warmed, at any level, by the size the pre-warm ranks by: a community's memberships, a concept's member count (section 7.4). It is still generated on request |
@@ -205,32 +205,33 @@ the setting `IG_DESCRIPTION_PREWARM_CONCURRENCY` only (section 9).
 
 [Proposed, PL-73] The profile's `config` nests the names above at their dots. Stage 7 reads only `stale_shift`. The
 prompt and the body's bounds did not exist before Stage 8 wrote the prompt, so they were null. [Proposed, PL-89]
-WP8.4 registers the default with the prompt's version 1 and a starting value of the bounds, which the sample of
-WP8.8 reviews (D-2). The default summary profile:
+WP8.4 registered the default with the prompt's version 1 and a starting value of the bounds, which the sample of
+WP8.8 reviewed (D-2). [Proposed, PL-102] M-run replaced it with version 2. The default summary profile:
 
 ```json
 {
   "route": "summary",
   "prompt": {
-    "version": 1,
-    "system": "You write the summary of one node of a map of a document collection. A node groups related passages. You are given its most characteristic terms and names, a numbered list of its neighbouring nodes, and some of its passages. Write three or four sentences that say what the passages are about and what they have in common, using only what they show, in the language of the passages. Then write a line that starts with Title: and gives a title of at most eight words, and a last line that starts with Links: and gives the numbers of the neighbouring nodes your summary relates to, separated by commas, or no number. Write nothing else: no heading, no list, no markup.",
-    "user": "Terms: {terms}\nNames: {entities}\n\nNeighbouring nodes:\n{neighbours}\n\nPassages:\n{passages}",
+    "version": 2,
+    "system": "You describe one subject of a document collection, for a reader who explores the collection as a map. You are given the subject's most characteristic terms and names, a numbered list of its parts and of neighbouring subjects, and some passages about it. Write three or four sentences about the subject: what it is and, when it has parts, what they cover, using only what the material shows, in the language that most of the passages are written in. Begin the first sentence with the subject itself, as an encyclopedia entry does, and never mention the material you were given: no passages, terms, names, nodes, lists or map. Then write a line that starts with Title: and gives a title of at most eight words in sentence case, with a capital letter only at its start and on proper names, and a last line that starts with Links: and gives the numbers of the parts and neighbouring subjects your summary relates to, separated by commas, or no number. Write nothing else: no heading, no list, no markup.",
+    "user": "Terms: {terms}\nNames: {entities}\n\nParts:\n{parts}\n\nNeighbouring subjects:\n{neighbours}\n\nPassages:\n{passages}",
     "repair": "Your previous answer could not be used: {error}. Answer again in the same shape: three or four sentences, then a line that starts with Title: and a last line that starts with Links:."
   },
-  "context": {"chunks": 6, "neighbours": 8, "max_input_tokens": 2000},
+  "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000},
   "output": {"max_tokens": 600, "body_chars": [100, 1200]},
   "language": "passages",
   "stale_shift": 0.2,
-  "prewarm": {"levels": [2], "top_n": 20}
+  "prewarm": {"levels": [2], "top_n": 20, "min_size": 10}
 }
 ```
 
-[Proposed, PL-102] M-run replaces version 1 with version 2 in the default profile, adding `context.children`,
-`context.min_words` and `prewarm.min_size`; the values are starting values, which the A/B of the same nodes under
-both versions reports before the change is merged (`docs/reports/mrun-summaries.md`), and the JSON above is then
-rewritten. The profile's content changes, so its id does: a new deployment registers only version 2, and a corpus
-rebound to it reads its version 1 summaries as `stale` (section 7.1), as wanted. Version 1's text stays in the
-history.
+[Proposed, PL-102] M-run replaced version 1 with version 2 in the default profile, adding `context.children`,
+`context.min_words` and `prewarm.min_size`. An A/B on the same 46 nodes of the reference corpus under both versions
+chose version 2's wording out of two and kept the starting values
+([report](../../reports/mrun-summaries.md)). The node is called a subject in the text, so that the model writes
+about the subject and not about "this node". The profile's content changed, so its id did: a new deployment registers
+only version 2, and a corpus rebound to it reads its version 1 summaries as `stale` (section 7.1), as wanted.
+Version 1's text stays in the history.
 
 ---
 
@@ -293,7 +294,9 @@ Notes:
   and then deleted.
 
 **Provenance.** A passport names its basis and lists the chunks it shows. A summary names the profile (model route and
-prompt version), the basis, and through the passport of that basis the chunks that were in its context.
+prompt version), the basis, and through the passport of that basis the chunks that were in its context. [Proposed,
+PL-102] Under version 2 a community's passages are also drawn from its parts' representative chunks, as their
+passports hold them when the context is built (section 7.5), which neither its passport nor its summary's row records.
 
 ---
 
@@ -616,7 +619,11 @@ node so that this can be added without a new data flow; it is not used in the fi
    `output.body_chars`, and only link numbers from the list ([Proposed, PL-102] under version 2, the one numbering of
    the parts and then the neighbours, section 7.5). An empty `Links:` line is valid: a node without
    neighbours can give none. Sentences are not counted, since an abbreviation's full stop would fail a good answer. A
-   `length` finish is invalid like any other. The repair request states what failed and is not streamed. A refusal
+   `length` finish is invalid like any other. [Proposed, PL-102] Under `language` `passages`, the first answer's body
+   must be in the script most of the passages placed in the prompt are written in, a passage's script being that of
+   most of its letters; none is asked for when two scripts are tied. A miss takes the repair, which states it, and the
+   repair's answer is stored in either script: a node whose passages are in two languages keeps a summary in one of
+   them rather than none (section 12, D-2). The repair request states what failed and is not streamed. A refusal
    (`content_rejected` from the gateway) is `failed` without a repair.
 5. Store title, text, links, the passport's sketch and basis, the profile, usage; `state = fresh`. For a request,
    append `description.summaries.generated.v1` with `origin = on_demand`. [Proposed, PL-63] Links are stored as the
@@ -771,7 +778,7 @@ Quality of the generated text is evaluated outside these criteria: a reviewed sa
 | # | Topic | Status |
 |---|---|---|
 | D-1 | Is this service what the brief means by "Model Relationship and Reconciliation"? | **Decided 2026-12-07 by the owner: yes, reading C** ([ADR 0009](../adr/0009-model-relationship-and-reconciliation-scope.md); section 1.3; PL-50). Stage 7 is no longer blocked. |
-| D-2 | Model, prompt and language for summaries; acceptance of text quality. | Open; needs a model available behind the gateway and a reviewed sample. The language: the prompt asks for the language of the passages (PL-63). The model is the one the gateway's `summary` route names ([08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)); the prompt and the reviewed sample remain for Stage 8. WP8.8 wrote the reference corpus's summaries with that model and handed the owner a sample of every level and of both `thinking` settings, outside the repository since it holds the corpus's text ([report](../../reports/stage8-summaries.md)); the owner's reading of it is open. [Proposed, PL-102] M-run's plan reads both samples ([plan](../../plans/mrun-clone-to-map.md)): the prose holds; the frame (the passages, not their subject) and the largest nodes (too few passages) do not. Version 2 of the prompt and its context (sections 3.2, 7.5) answer that, judged by an A/B on the same nodes before it merges. The language rule stays; for a node whose passages are in more than one language it is read as the language of most of the passages placed in the prompt. A sample of another language and of a mixed node checks it: if the model answers in the passages' language, the rule is closed as it stands; if not, the validator compares scripts, the repair states the miss, and the result goes to the owner. Thinking stays `disabled` ([08 §9](08-llm-gateway-ssd.md#9-deployment-and-configuration)) |
+| D-2 | Model, prompt and language for summaries; acceptance of text quality. | Open; needs a model available behind the gateway and a reviewed sample. The language: the prompt asks for the language of the passages (PL-63). The model is the one the gateway's `summary` route names ([08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)); the prompt and the reviewed sample remain for Stage 8. WP8.8 wrote the reference corpus's summaries with that model and handed the owner a sample of every level and of both `thinking` settings, outside the repository since it holds the corpus's text ([report](../../reports/stage8-summaries.md)); the owner's reading of it is open. [Proposed, PL-102] M-run's plan reads both samples ([plan](../../plans/mrun-clone-to-map.md)): the prose holds; the frame (the passages, not their subject) and the largest nodes (too few passages) do not. Version 2 of the prompt and its context (sections 3.2, 7.5) answer that, judged by an A/B on the same nodes before it merges. The language rule stays; for a node whose passages are in more than one language it is read as the language of most of the passages placed in the prompt. M-run's A/B kept version 2 and chose its wording ([report](../../reports/mrun-summaries.md)). Its language sample answered every node of one language in that language, and only 5 of 11 nodes of two languages in the language of most of their passages; so the validator compares scripts and the repair states the miss. Asked again with the check, 7 of the 11 were; the repair's answer is stored in either script, since failing the other 4 would leave a node without a summary for a language its passages hold. Whether the check stays a repair, fails a second miss, or goes, is the owner's. Thinking stays `disabled` ([08 §9](08-llm-gateway-ssd.md#9-deployment-and-configuration)) |
 | D-3 | Pre-warming by visits. | Deferred; the counter exists |
 | D-4 | Deep analysis of a large node on request (the proposal's map-reduce over claims). | Open; not in the first version; it is question answering in all but name and is decided with O-6 |
 | D-5 | Values of `stale_shift`, `prewarm.top_n`, `terms.kept_per_node`, `sketch.size`. | Open; starting values from the proposal where it gives them. WP8.8 measured the pre-warm at the default values (`prewarm.levels` [2], `top_n` 20) on the reference corpus: 33 nodes, well inside the proposal's time target ([report](../../reports/stage8-summaries.md)); the values stay open for a corpus of Stage 5's size |
