@@ -15,9 +15,11 @@ corpus against the prototype's recorded results, on the MuSiQue questions.
                                         their paired bootstrap and the owner's rule; then, on every 16th question one
                                         at a time, the time of each mode and of the one- and two-hop subgraph of the
                                         bridge's seeds (layer (b))
-    harness.py vectors <served.jsonl> <out.json>
-                                        the live run's question vectors, as the host's server logged them
-                                        (`tools/retrieval/embedder.py`), against the recorded ones
+    harness.py vectors <server url> <out.json>
+                                        an embeddings server's vectors of every recorded question
+                                        (`ig_llm_gateway.embedder`, 08 §9), asked as the gateway asks, against the
+                                        recorded ones: a mean cosine of at least 0.999 agrees; where the server
+                                        is on an internal network, from a container on that network
 
 `IG_RETRIEVAL_DATA` is the saved MuSiQue set, checked against its `SHA256SUMS`; `IG_PROTOTYPE_DIR` the prototype.
 """
@@ -40,6 +42,7 @@ from spike import BASE, LAM, SEED, SEEDS, TOP, jsonl
 MODES = ("hybrid", "bridge")
 RESAMPLES, MARGIN, LIVE = 1000, 0.02, 0.999  # the prototype's bootstrap; its parity margin; the live vectors' cosine
 WORKERS, EVERY = 4, 16  # requests in flight; one question in EVERY timed alone
+BATCH = 64  # texts per request of `vectors`, the Qwen3 route's `max_batch`
 PROFILES = json.loads(Path(__file__).with_name("profiles.json").read_text(encoding="utf-8"))  # the gate corpus's
 EMBEDDING = next(p["config"] for p in PROFILES if p["kind"] == "embedding")
 
@@ -224,20 +227,24 @@ def run(split: str, corpus: str, out: Path) -> int:
     return 0 if report["passes"] else 1
 
 
-def vectors(served: Path, out: Path) -> int:
+def vectors(server: str, out: Path) -> int:
+    import httpx
+
     r = recorded()
-    row = {EMBEDDING["query_prefix"] + question["question"]: i for i, question in enumerate(r.questions)}
-    live = {line["text"]: line["vector"] for line in jsonl(served)}
-    unknown = sorted(
-        text for text in live if text not in row
-    )  # the start-up probe, and any text with other prefix bytes
-    cosines = [float(np.dot(r.q[row[text]], vector)) for text, vector in live.items() if text in row] or [0.0]
-    report = {  # no question at all among the texts: other prefix bytes, which cannot agree
-        "questions": len(live) - len(unknown),
-        "unknown_texts": unknown,
-        "mean_cosine": float(np.mean(cosines)),
-        "min_cosine": min(cosines),
-        "agree": bool(np.mean(cosines) >= LIVE),
+    texts = [EMBEDDING["query_prefix"] + question["question"] for question in r.questions]
+    live: list[list[float]] = []
+    with httpx.Client(base_url=server, timeout=120) as client:
+        for start in range(0, len(texts), BATCH):
+            body = {"model": EMBEDDING["expected_model"], "input": texts[start : start + BATCH]}
+            answer = client.post("/v1/embeddings", json=body)
+            answer.raise_for_status()
+            live += [item["embedding"] for item in answer.json()["data"]]
+    cosines = np.sum(r.q * np.array(live), axis=1)  # both of unit length
+    report = {
+        "questions": len(texts),
+        "mean_cosine": float(cosines.mean()),
+        "min_cosine": float(cosines.min()),
+        "agree": bool(cosines.mean() >= LIVE),
     }
     out.write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(json.dumps(report, indent=1))
@@ -255,7 +262,7 @@ def main() -> int:
     if command == "run":
         return run(args[0], args[1], Path(args[2]))
     if command == "vectors":
-        return vectors(Path(args[0]), Path(args[1]))
+        return vectors(args[0], Path(args[1]))
     sys.exit(f"unknown command {command!r}")
 
 

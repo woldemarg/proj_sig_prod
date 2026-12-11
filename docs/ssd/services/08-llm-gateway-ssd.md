@@ -350,8 +350,9 @@ Embeddings server. [Proposed, PL-96] For the single-node reference the gateway's
 of its own, as it ships the stub: `python -m ig_llm_gateway.embedder`, behind the package's `local` extra, serves the
 OpenAI embeddings shape for one model from a local folder. It is the server the `qwen3` growth profile was fitted on
 (PL-64), moved into the package unchanged in what decides a vector: the same library and call, float32, the same
-maximum length. It reads `IG_EMBEDDER_MODEL_DIR` and `IG_EMBEDDER_DEVICE`, answers `/health` only once its model is
-loaded, checks the device's free memory before it loads and refuses with the numbers below its share of the card
+maximum length. It reads `IG_EMBEDDER_MODEL_DIR`, `IG_EMBEDDER_DEVICE` and `IG_EMBEDDER_HTTP_HOST` (`0.0.0.0` in a
+container), never downloads a model, answers `/health` only once its model is loaded, checks the device's free
+memory before it loads and refuses with the numbers below its share of the card
 ([11 §8](../infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks)), serves one request at a time,
 and releases the allocator's cache after a request when no other waits. It runs in the Compose project's `embeddings`
 service, on the internal `models` network only, from the files `model-init` laid out

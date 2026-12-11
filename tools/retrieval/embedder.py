@@ -7,8 +7,9 @@ copy of the model, offline:
 It serves `POST /v1/embeddings` and `GET /health` on port 8090, the port of `deploy/compose/gateway.live.json`, at
 127.0.0.1, where Docker Desktop forwards `host.docker.internal`. A Linux engine resolves that name to its bridge's
 address, which is then the address to give. It appends every text it embeds, with its vector, to `served.jsonl`
-(`harness.py vectors` reads it), loads the model only if the GPU has `FREE` bytes free, and embeds one request at a
-time.
+(the M2 gate's record), loads the model only if the GPU has `FREE` bytes free, and embeds one request at a time.
+`ig_llm_gateway.embedder` is this server in the gateway's package, without the record; this one leaves with the
+host-run path (M-run R2.6).
 """
 
 import importlib
