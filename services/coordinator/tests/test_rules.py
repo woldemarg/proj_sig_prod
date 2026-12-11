@@ -209,6 +209,9 @@ def test_a_batch_epoch_behind_the_newest_sealed_batch_asks_for_no_run_and_other_
     for cause in ("consolidation", "rebuild"):  # another cause, a campaign's included, is judged as before
         other = event(EPOCH, epoch=9, cause=cause, through_batch_seq=3, changed_concepts=3)
         assert asked(other, load) == ran(9)
+    for through, wanted in ((7, []), (8, ran(10))):  # after a campaign an epoch's number is not its batch's
+        renumbered = event(EPOCH, epoch=10, cause="batch", through_batch_seq=through, changed_concepts=3)
+        assert asked(renumbered, load) == wanted
 
 
 def test_an_operator_s_run_asks_for_the_epoch_s_job_regardless_of_the_policy_through_the_coalescing() -> None:
