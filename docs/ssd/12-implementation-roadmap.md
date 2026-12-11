@@ -89,8 +89,9 @@ person can clone and run with real models. Its plan:
 | 10 Hardening and end-to-end validation | M6 | planned |
 
 Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
-2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; every work package of it but its gate
-(R5.3) is merged.
+2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; its gate passed on 2026-12-11: a
+fresh clone reached a served map with summaries by the README's commands alone
+([report](../reports/mrun-clone-to-map.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
