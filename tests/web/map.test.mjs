@@ -3,7 +3,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bounds, caption, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, panned, screen, stale, world, zoomed } from "../../web/map.mjs";
+import {
+  bounds, caption, draw, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, PALETTE, panned, screen, stale, world,
+  zoomed,
+} from "../../web/map.mjs";
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -122,4 +125,31 @@ test("a whole answer is asked again for a window it does not contain, a cut one 
   }
   assert.ok(!stale({ truncated: true, window }, { ...window }));
   assert.ok(stale({ truncated: true, window }, { ...window, x1: 0.9 }));
+});
+
+test("the drawing takes every colour and its labels' typeface from the palette, and reads every key of it", () => {
+  const set = [];
+  const ctx = new Proxy({}, {
+    get: (held, key) => (key in held ? held[key] : () => {}),
+    set: (held, key, value) => (set.push([key, value]), (held[key] = value), true),
+  });
+  const colours = Object.fromEntries(Object.keys(PALETTE).map((key) => [key, `<${key}>`]));
+  const circle = (node_ref, level, x, r) => ({ node_ref, level, x, y: 0, r, title: node_ref, top_terms: [] });
+  const tree = new Map([
+    ["top", { nodes: [circle("community:2", 2, 0, 0.5)], edges: [] }],
+    ["community:2", {
+      nodes: [circle("community:1", 1, -0.1, 0.3), circle("concept:1", 0, 0.32, 0.1)],
+      edges: [{ source: "community:1", target: "concept:1" }],
+    }],
+  ]);
+  const drawn = draw(ctx, fitted(800, 800), tree, "concept:1", colours);
+  assert.deepEqual(drawn.map((n) => n.node_ref), ["community:2", "community:1", "concept:1"]);
+  const styles = set.filter(([key]) => key === "fillStyle" || key === "strokeStyle").map(([, value]) => value);
+  assert.deepEqual(styles.filter((value) => !/^<\w+>$/.test(value)), []); // no colour of its own
+  const fills = set.filter(([key, value]) => key === "fillStyle" && value !== "<label>").map(([, value]) => value);
+  assert.deepEqual(fills, ["<top>", "<community>", "<concept>"]); // each level its own fill, in the drawing's order
+  const fonts = set.filter(([key]) => key === "font").map(([, value]) => value);
+  assert.ok(fonts.length && fonts.every((font) => font.endsWith("<font>")));
+  const read = new Set([...styles, ...fonts.map(() => "<font>")]);
+  assert.deepEqual(Object.values(colours).filter((value) => !read.has(value)), []);
 });

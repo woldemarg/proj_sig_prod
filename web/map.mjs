@@ -88,10 +88,28 @@ export function stale(entry, now) {
   return now.x0 < x0 || now.y0 < y0 || now.x1 > x1 || now.y1 > y1;
 }
 
-const FILL = ["#ffffff", "#d3e0f0", "#bcd0ea"]; // by level: a concept, then the two levels of communities
+// The drawing's colours and its labels' typeface: custom properties of the page's style sheet (07 §9, PL-101). A
+// community's fill is a tint, so a level-1 community lies lighter on its level-2 one; a concept is a dark disc.
+export const PALETTE = {
+  concept: "--surface-page",
+  community: "--surface-selected",
+  top: "--surface-input",
+  line: "--line-strong",
+  edge: "--line",
+  selected: "--accent",
+  label: "--text-primary",
+  font: "--font-sans",
+};
+const FILL = ["concept", "community", "top"]; // the palette's keys by level: a concept, then the two levels
 
-// Draws the top level and every opened community's children; returns the circles drawn, for `hit`.
-export function draw(ctx, view, tree, selected) {
+// The palette's values, each read once by `read` from its custom property.
+export function palette(read) {
+  return Object.fromEntries(Object.entries(PALETTE).map(([key, name]) => [key, read(name)]));
+}
+
+// Draws the top level and every opened community's children in `colours` (as `palette` gives them); returns the
+// circles drawn, for `hit`.
+export function draw(ctx, view, tree, selected, colours) {
   ctx.clearRect(0, 0, view.width, view.height);
   const drawn = [];
   const layer = (key) => {
@@ -99,7 +117,7 @@ export function draw(ctx, view, tree, selected) {
     if (!entry) return;
     const at = new Map(entry.nodes.map((n) => [n.node_ref, n]));
     ctx.lineWidth = 1;
-    ctx.strokeStyle = "rgba(60, 80, 120, 0.25)";
+    ctx.strokeStyle = colours.edge;
     for (const edge of entry.edges) {
       const [a, b] = [at.get(edge.source), at.get(edge.target)];
       if (!a || !b) continue;
@@ -115,17 +133,17 @@ export function draw(ctx, view, tree, selected) {
       const open = node.node_ref.startsWith("community:") && 2 * pr >= OPEN;
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, 2 * Math.PI);
-      ctx.fillStyle = FILL[node.level];
+      ctx.fillStyle = colours[FILL[node.level]];
       ctx.fill();
-      ctx.lineWidth = node.node_ref === selected ? 3 : 1;
-      ctx.strokeStyle = node.node_ref === selected ? "#c0392b" : "#6b7f99";
+      ctx.lineWidth = node.node_ref === selected ? 2 : 1;
+      ctx.strokeStyle = node.node_ref === selected ? colours.selected : colours.line;
       ctx.stroke();
       drawn.push(node);
       if (open) layer(node.node_ref);
       const text = open && lends(node, tree.get(node.node_ref)) ? "" : caption(node, pr);
       if (text) {
-        ctx.fillStyle = "#1d2733";
-        ctx.font = "12px system-ui, sans-serif";
+        ctx.fillStyle = colours.label;
+        ctx.font = `12px ${colours.font}`;
         ctx.textAlign = "center";
         ctx.fillText(text, px, open ? py - pr + 16 : py + 4);
       }
