@@ -419,25 +419,25 @@ model before the workers start.
 [Proposed, PL-64; replaced by PL-96] For M-demo's live corpus, extraction was a host run while the stack's entity
 process was stopped, in the corpus's own Compose project, so no recorded mention answered for a text the host did
 not extract ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). The model
-override replaced it; what follows is how it ran. While a part of the upload is
-uploaded and sealed, the process is stopped and the extraction jobs wait. A host tool reads the sealed chunks' texts
-from `ingestion_api.chunks_v1`, extracts them with the service's own code under the parity extractor profile, and
-imports the rows by text hash (`ig_entity.mentions.load`); it reports the texts extracted against the rows found. The
-entity process is then started again and completes every job from the stored rows: a job whose texts all have rows
-needs no model. The host tools import only the repository's code; they need an interpreter that has this service's
-`model` extra with GPU support, named by a variable. The embeddings server on the host is stopped while they run, so
-one model holds the GPU at a time. The GPU image and the extractor inside the stack stay Stage 5 ([Proposed, PL-96]
-amended: they arrive with M-run, below).
+override replaced it; what follows is how it ran. While a part of the upload was
+uploaded and sealed, the process was stopped and the extraction jobs waited. A host tool read the sealed chunks' texts
+from `ingestion_api.chunks_v1`, extracted them with the service's own code under the parity extractor profile, and
+imported the rows by text hash (`ig_entity.mentions.load`); it reported the texts extracted against the rows found.
+The entity process was then started again and completed every job from the stored rows: a job whose texts all have
+rows needs no model. The host tools imported only the repository's code; they needed an interpreter that had this
+service's `model` extra with GPU support, named by a variable. The embeddings server on the host was stopped while
+they ran, so one model held the GPU at a time. The GPU image and the extractor inside the stack were left to Stage 5
+([Proposed, PL-96] amended: they arrived with M-run, below).
 
-[Proposed, PL-96] M-run brings the extractor into the stack before Stage 5 (PL-28 amended) and replaces the host run
-above once its replacement is proven. The `entity` container runs from the project's model image, which installs
+[Proposed, PL-96] M-run brings the extractor into the stack before Stage 5 (PL-28 amended) and replaced the host run
+above once its replacement was proven. The `entity` container runs from the project's model image, which installs
 this package with its `model` extra beside the gateway's embeddings server
 ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), with `IG_ENTITY_MODEL=parity`
 and `IG_ENTITY_DEVICE=cuda`. It reads the model and its label encoder offline from the read-only `models` volume,
 laid out as the model hub's cache by `model-init` with the `main` reference the start-up checks (the variables are in
 11 §2.1). The process releases the allocator's cache after each job, and checks the device's free memory before it
 loads, refusing with the numbers when it is below its share of the card (11 §8). The locked library versions are not
-the host run's: the fresh-extraction comparison is repeated in the image before the host run is removed.
+the host run's: the fresh-extraction comparison was repeated in the image (R2.4) before the host run was removed.
 
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). [Proposed, PL-96] Superseded on the single node by the budget of

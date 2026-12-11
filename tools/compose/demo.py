@@ -608,6 +608,8 @@ def model() -> int:
         sys.exit("--model needs IG_REFERENCE_JOURNAL, whose texts the summaries read, and IG_REQUEST_LEDGER")
     COMPOSE.extend(["-f", str(ROOT / "deploy" / "compose" / "models.yaml")])  # its `run`s: the model image's entity
     held = subprocess.run([*COMPOSE, "exec", "-T", GATEWAY, "python", "-c", PROVIDER], capture_output=True, text=True)
+    if held.returncode:  # the gateway is not up, or not this project's: Docker's own words
+        sys.exit(held.stderr.strip())
     if held.stdout.strip() != "IG_ANTHROPIC_API_KEY":  # the base file's `summary` route is the stub's
         sys.exit("--model needs the provider's summary route: models.yaml with the provider's key in the --env-file")
     print(f"project {project}: summaries by the chat provider; the ledger holds {ledger()} of {BUDGET}", flush=True)
