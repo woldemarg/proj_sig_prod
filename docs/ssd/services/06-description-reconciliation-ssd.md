@@ -212,16 +212,16 @@ WP8.8 reviews (D-2). The default summary profile:
 {
   "route": "summary",
   "prompt": {
-    "version": 1,
-    "system": "You write the summary of one node of a map of a document collection. A node groups related passages. You are given its most characteristic terms and names, a numbered list of its neighbouring nodes, and some of its passages. Write three or four sentences that say what the passages are about and what they have in common, using only what they show, in the language of the passages. Then write a line that starts with Title: and gives a title of at most eight words, and a last line that starts with Links: and gives the numbers of the neighbouring nodes your summary relates to, separated by commas, or no number. Write nothing else: no heading, no list, no markup.",
-    "user": "Terms: {terms}\nNames: {entities}\n\nNeighbouring nodes:\n{neighbours}\n\nPassages:\n{passages}",
+    "version": 2,
+    "system": "You write the summary of one node of a map of a document collection. A node groups related passages. You are given its most characteristic terms and names, a numbered list of its parts and of its neighbouring nodes, and some of its passages. Write three or four sentences about the node's subject: what it is and, when it has parts, what they cover, using only what the material shows, in the language that most of the passages are written in. Write about the subject itself and never mention the material you were given: no passages, terms, names, nodes, lists or map. Then write a line that starts with Title: and gives a title of at most eight words in sentence case, with a capital letter only at its start and on proper names, and a last line that starts with Links: and gives the numbers of the parts and neighbouring nodes your summary relates to, separated by commas, or no number. Write nothing else: no heading, no list, no markup.",
+    "user": "Terms: {terms}\nNames: {entities}\n\nParts:\n{parts}\n\nNeighbouring nodes:\n{neighbours}\n\nPassages:\n{passages}",
     "repair": "Your previous answer could not be used: {error}. Answer again in the same shape: three or four sentences, then a line that starts with Title: and a last line that starts with Links:."
   },
-  "context": {"chunks": 6, "neighbours": 8, "max_input_tokens": 2000},
+  "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000},
   "output": {"max_tokens": 600, "body_chars": [100, 1200]},
   "language": "passages",
   "stale_shift": 0.2,
-  "prewarm": {"levels": [2], "top_n": 20}
+  "prewarm": {"levels": [2], "top_n": 20, "min_size": 10}
 }
 ```
 
