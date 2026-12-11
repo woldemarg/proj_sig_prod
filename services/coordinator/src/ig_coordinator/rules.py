@@ -149,6 +149,11 @@ def _per_epoch(p: Payload, q: Lookups) -> Want:
 
 
 def _run_if_due(p: Payload, q: Lookups) -> Want | None:
+    """09 §6.2: no run on a batch's epoch behind the corpus's newest sealed batch (PL-100), so that batches sealed
+    together are one run. ponytail: under uploads that never pause a run would wait for ever; nothing seals without
+    an operator or a load yet (IM-28), and the bound on the wait comes with automatic sealing (Stage 5)."""
+    if p["cause"] == "batch" and (newest := q.latest(SEALED)) and p["through_batch_seq"] < newest["batch_seq"]:
+        return None
     return _per_epoch(p, q) if run_due(p["epoch"], q.latest(RUN)) else None
 
 
