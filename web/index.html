@@ -11,29 +11,39 @@
 <body>
   <form id="sign-in" hidden>
     <h1>InsightGraph</h1>
-    <label>Corpus <input name="corpus" required autocomplete="off"></label>
-    <label>Role token <input name="token" type="password" required autocomplete="off"></label>
-    <button>Open the map</button>
+    <label><span class="label">Corpus</span><input class="input" name="corpus" required autocomplete="off"></label>
+    <label><span class="label">Role token</span><input class="input" name="token" type="password" required autocomplete="off"></label>
+    <button class="button primary">Open the map</button>
     <p id="refused" role="alert"></p>
   </form>
   <div id="app" hidden>
-    <header>
-      <form id="search" role="search">
-        <input name="query" type="search" placeholder="Search the corpus" aria-label="Search" required maxlength="2000">
-        <select name="mode" aria-label="Search mode">
-          <option>hybrid</option>
-          <option>lexical</option>
-          <option>bridge</option>
-        </select>
-        <button>Search</button>
-      </form>
-      <button id="top" type="button">Whole map</button>
+    <header class="topbar">
+      <span class="product">InsightGraph</span>
       <output id="status"></output>
-      <button id="sign-out" type="button">Sign out</button>
+      <button id="sign-out" class="button small" type="button">Sign out</button>
     </header>
     <main>
-      <canvas id="map" tabindex="0" aria-label="The map of the corpus: + and - zoom, the arrows pan, Enter opens the circle at the centre"></canvas>
-      <aside id="panel" aria-live="polite"><p>Click a circle, or search.</p></aside>
+      <section class="pane map">
+        <div class="pane-head">
+          <form id="search" role="search">
+            <input class="input" name="query" type="search" placeholder="Search the corpus" aria-label="Search" required maxlength="2000">
+            <fieldset class="segmented" aria-label="Search mode">
+              <label><input type="radio" name="mode" value="hybrid" checked>hybrid</label>
+              <label><input type="radio" name="mode" value="lexical">lexical</label>
+              <label><input type="radio" name="mode" value="bridge">bridge</label>
+            </fieldset>
+            <button class="button">Search</button>
+          </form>
+          <button id="top" class="button outline" type="button">Whole map</button>
+        </div>
+        <div class="stage">
+          <canvas id="map" tabindex="0" aria-label="The map of the corpus: + and - zoom, the arrows pan, Enter opens the circle at the centre"></canvas>
+        </div>
+      </section>
+      <aside class="pane side">
+        <div class="pane-head"><h2>Details</h2></div>
+        <div id="panel" aria-live="polite"><p>Click a circle, or search.</p></div>
+      </aside>
     </main>
   </div>
 </body>
