@@ -8,7 +8,8 @@
 - A request without a role token, or with a service's gateway token, is refused in the error body of 10 §7 with its
   correlation id, as a path without a route is.
 - The identity a request carries is replaced by its token's: a reader that claims `admin` stays a reader.
-- The `reader` token cannot register a document and the `curator` token cannot seal.
+- The `reader` token lists the corpora and reads a corpus's record (PL-98), and cannot register a document; the
+  `curator` token cannot seal.
 - Each process's diagnostics answer an operator, with no credential in them, and refuse a reader and a request
   without a token.
 - The root and every file of `web/` answer a GET without a token, and the root a HEAD, from the proxy itself, with
@@ -83,6 +84,9 @@ def main() -> int:
         claimed = bearer(TOKENS["reader"]) | forged
         refused(api.put(CORPUS, json={}, headers=claimed), 403, "forbidden")  # the role is checked before the body
         refused(api.get("/elsewhere", headers=bearer(TOKENS["reader"])), 404, "not_found", by_proxy=True)
+        listed = api.get("/v1/corpora", headers=bearer(TOKENS["reader"]))
+        assert (listed.status_code, listed.headers.get("X-Upstream")) == (200, UPSTREAMS["coordinator"]), listed.text
+        refused(api.get(CORPUS, headers=bearer(TOKENS["reader"])), 404, "not_found")  # past the role, to the corpus
         files = [f"/{path.relative_to(WEB).as_posix()}" for path in sorted(WEB.rglob("*")) if path.is_file()]
         for page in ("/", *files):
             answer = api.get(page)

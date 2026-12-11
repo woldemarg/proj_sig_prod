@@ -14,9 +14,9 @@ from contracts import validator
 from fastapi.testclient import TestClient
 from ig_coordinator import api, scheduler
 from ig_coordinator.rules import EPOCH, RUN
-from ingestiontest import OPERATOR
+from ingestiontest import OPERATOR, READER
 from pgtest import connect, held, needs_database, role_url
-from pipelinetest import GROW, PROFILE, claim_run, enqueue, envelope, job, publish, sealed_event
+from pipelinetest import GROW, PROFILE, bind, claim_run, enqueue, envelope, job, publish, sealed_event
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -131,6 +131,33 @@ def test_an_admin_creates_a_corpus_binds_and_unbinds_profiles_and_reads_it_back(
     assert error(refused) == (403, "forbidden")
 
 
+def test_a_corpus_created_without_profiles_binds_the_newest_registered_default_of_each_kind(url: str) -> None:
+    bind(url, growth=PROFILE)
+    with TestClient(api.create(role_url(url, "coordinator"), {"growth": "test", "analytics": "p"})) as client:
+
+        def put(corpus_id: str) -> Any:
+            return client.put(f"/v1/corpora/{corpus_id}", json={"title": "T"}, headers=ADMIN)
+
+        unregistered = put("d")
+        assert (error(unregistered), unregistered.json()["error"]["details"]) == (
+            (409, "conflict"),
+            {"kinds": ["analytics"]},
+        )
+        assert client.get("/v1/corpora/d", headers=OPERATOR).status_code == 404  # nothing was stored
+        analytics = register(url, "analytics")["analytics"]
+        [newer] = register(url, "growth", name="test", config='{"other": 1}').values()  # the same kind and name, later
+        assert put("d").json()["profiles"] == {"growth": newer, "analytics": analytics}
+        assert put("c").json()["profiles"] == {"growth": PROFILE}  # a corpus that exists keeps its bindings
+    assert audit(url) == [("admin-1", "put_corpus", "d"), ("admin-1", "put_corpus", "c")]
+
+
+def test_a_reader_lists_and_reads_the_corpora_and_may_not_create_one(client: TestClient, url: str) -> None:
+    bind(url, growth=PROFILE)
+    assert [c["corpus_id"] for c in client.get("/v1/corpora", headers=READER).json()["items"]] == ["c"]
+    assert client.get("/v1/corpora/c", headers=READER).json()["profiles"] == {"growth": PROFILE}
+    assert error(client.put("/v1/corpora/d", json={"title": "T"}, headers=READER)) == (403, "forbidden")
+
+
 def test_a_corpus_refuses_an_alias_name_an_unknown_or_mismatched_profile_and_a_bad_name(
     client: TestClient, url: str
 ) -> None:
@@ -200,10 +227,10 @@ def test_a_bound_chunking_or_embedding_profile_changes_only_with_a_new_corpus(cl
     assert corpus(client, "d", profiles, title="U").json()["profiles"] == profiles  # kept: the title changes
 
 
-def register(url: str, *kinds: str, name: str = "p") -> dict[str, str]:
+def register(url: str, *kinds: str, name: str = "p", config: str = "{}") -> dict[str, str]:
     with connect(url, "coordinator") as conn:
-        query = "SELECT pipeline.register_profile(%s, %s, '{}')"
-        return {k: conn.execute(query, (k, name)).fetchone()[0] for k in kinds}
+        query = "SELECT pipeline.register_profile(%s, %s, %s)"
+        return {k: conn.execute(query, (k, name, config)).fetchone()[0] for k in kinds}
 
 
 def completed(url: str, based_on: int) -> str:

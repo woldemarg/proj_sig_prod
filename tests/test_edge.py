@@ -3,6 +3,7 @@ the APIs, it serves the web application's files from a read-only mount (PL-82), 
 its diagnostics (11 §4). tools/compose/edge.py checks the running proxy: tokens, identities, routes, files and
 refusals."""
 
+import json
 import re
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import yaml
 from ig_analytics import __main__ as analytics
 from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
+from ig_coordinator import api
 from ig_description import __main__ as description
 from ig_entity import __main__ as entity
 from ig_entity import mentions
@@ -19,6 +21,7 @@ from ig_ingestion import journal
 from ig_llm_gateway import __main__ as gateway
 from ig_llm_gateway import stub
 from ig_navigation import __main__ as navigation
+from pydantic import TypeAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy" / "compose" / "compose.yaml"
@@ -78,6 +81,30 @@ def test_the_model_override_gives_the_gateway_every_variable_of_either_routes_fi
         name = mount.rsplit(":", 2)[0].removeprefix("./").replace("${IG_ANTHROPIC_API_KEY:+-chat}", suffix)
         read = set(re.findall(r"IG_\w+", COMPOSE.with_name(name).read_text(encoding="utf-8")))
         assert read and read <= set(environment), (name, read - set(environment))
+
+
+def test_each_stack_names_default_profiles_its_services_register_and_summary_only_with_a_key() -> None:
+    registered = {
+        (profile["kind"], profile["name"])
+        for path in ROOT.glob("services/*/src/ig_*/*.json")
+        if path.name in ("profiles.json", "live.json")
+        for profile in json.loads(path.read_text(encoding="utf-8"))
+    }
+    base, models = (
+        yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"]["coordinator"]["environment"]
+        for name in ("compose.yaml", "models.yaml")
+    )
+    variable, key = "IG_COORDINATOR_DEFAULT_PROFILES", "${IG_ANTHROPIC_API_KEY:+,summary=default}"
+    stacks = {  # the stub stack's; the model stack's with the key unset or empty, and set
+        "stub": base[variable],
+        "models": models[variable].replace(key, ""),
+        "models with a key": models[variable].replace(key, ",summary=default"),
+    }
+    defaults = {stack: TypeAdapter(api.DefaultProfiles).validate_python(value) for stack, value in stacks.items()}
+    for stack, named in defaults.items():
+        assert set(named.items()) <= registered, (stack, set(named.items()) - registered)
+    assert [stack for stack, named in defaults.items() if "summary" in named] == ["stub", "models with a key"]
+    assert (defaults["models"]["embedding"], defaults["models"]["extractor"]) == ("qwen3", "parity")
 
 
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:
