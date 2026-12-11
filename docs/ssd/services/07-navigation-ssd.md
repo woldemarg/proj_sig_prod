@@ -557,8 +557,9 @@ open licence, so the content security policy allows fonts from the page's own or
 page's custom properties, read once, and the canvas is drawn again once the page's fonts have loaded: a concept is
 a dark disc, a community a tint of the pane that deepens with each level, outlines and bridges are hairlines, the
 accent marks the selected circle, and labels are in the page's sans-serif face. The reference has no graph screen,
-so the drawing takes these from its tokens; it has no mark for a search hit or a state, since search results are
-listed in the details' pane and the map shows no state. Only what the page has is
+so the drawing takes these from its tokens. It marks no search hit, since a search answers with chunks and a chunk
+has no circle of its own, so the results are listed in the details' pane; and it marks no state of a node, whose
+summary's state its panel shows. Only what the page has is
 drawn: no screen, tab or dialog is built because the reference shows one. Every colour is a custom property of the
 style sheet, and its node tests hold every text colour to a contrast of 4.5 on every surface, the inverse text held on
 its own fills (the reference's third text step is nudged up to pass on the raised surface), every property read to

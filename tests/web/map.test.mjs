@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  bounds, caption, draw, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, palette, PALETTE, panned, screen, stale,
-  world, zoomed,
+  bounds, caption, draw, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, PALETTE, panned, screen, stale, world,
+  zoomed,
 } from "../../web/map.mjs";
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -127,14 +127,6 @@ test("a whole answer is asked again for a window it does not contain, a cut one 
   assert.ok(stale({ truncated: true, window }, { ...window, x1: 0.9 }));
 });
 
-test("the palette reads each key's custom property once", () => {
-  const asked = [];
-  const colours = palette((name) => (asked.push(name), `value of ${name}`));
-  assert.deepEqual(asked, Object.values(PALETTE));
-  assert.deepEqual(Object.keys(colours), Object.keys(PALETTE));
-  assert.equal(colours.selected, `value of ${PALETTE.selected}`);
-});
-
 test("the drawing takes every colour and its labels' typeface from the palette, and reads every key of it", () => {
   const set = [];
   const ctx = new Proxy({}, {
@@ -154,6 +146,8 @@ test("the drawing takes every colour and its labels' typeface from the palette, 
   assert.deepEqual(drawn.map((n) => n.node_ref), ["community:2", "community:1", "concept:1"]);
   const styles = set.filter(([key]) => key === "fillStyle" || key === "strokeStyle").map(([, value]) => value);
   assert.deepEqual(styles.filter((value) => !/^<\w+>$/.test(value)), []); // no colour of its own
+  const fills = set.filter(([key, value]) => key === "fillStyle" && value !== "<label>").map(([, value]) => value);
+  assert.deepEqual(fills, ["<top>", "<community>", "<concept>"]); // each level its own fill, in the drawing's order
   const fonts = set.filter(([key]) => key === "font").map(([, value]) => value);
   assert.ok(fonts.length && fonts.every((font) => font.endsWith("<font>")));
   const read = new Set([...styles, ...fonts.map(() => "<font>")]);
