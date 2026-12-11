@@ -59,6 +59,12 @@ services:
     depends_on:
       model-init: { condition: service_completed_successfully }
 
+  coordinator:  # a new corpus binds the stack's models, and the summaries only with a key
+    environment:
+      IG_COORDINATOR_DEFAULT_PROFILES: >-
+        chunking=parity,embedding=qwen3,extractor=parity,resolution=exact,structural=absolute,growth=qwen3,
+        analytics=demo,passport=default,layout=packed${IG_ANTHROPIC_API_KEY:+,summary=default}
+
   llm-gateway:
     environment:
       IG_EMBEDDINGS_KEY: local  # the server asks for none, and the gateway for a value of every backend's variable

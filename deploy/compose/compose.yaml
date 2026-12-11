@@ -65,6 +65,10 @@ services:
     environment:
       IG_DATABASE_URL: postgresql://coordinator:${IG_COORDINATOR_DB_PASSWORD:-coordinator}@postgres:5432/insightgraph
       IG_COORDINATOR_HTTP_HOST: 0.0.0.0
+      # what a corpus created without profiles binds, the newest registered of each kind and name (09 §3.2)
+      IG_COORDINATOR_DEFAULT_PROFILES: >-
+        chunking=parity,embedding=live,extractor=stub,resolution=exact,structural=absolute,growth=parity,
+        analytics=demo,passport=default,layout=packed,summary=default
     restart: unless-stopped
     healthcheck:
       <<: *probe

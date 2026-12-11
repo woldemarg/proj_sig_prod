@@ -3,6 +3,7 @@ the APIs, it serves the web application's files from a read-only mount (PL-82), 
 its diagnostics (11 §4). tools/compose/edge.py checks the running proxy: tokens, identities, routes, files and
 refusals."""
 
+import json
 import re
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import yaml
 from ig_analytics import __main__ as analytics
 from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
+from ig_coordinator import api
 from ig_description import __main__ as description
 from ig_entity import __main__ as entity
 from ig_entity import mentions
@@ -19,6 +21,7 @@ from ig_ingestion import journal
 from ig_llm_gateway import __main__ as gateway
 from ig_llm_gateway import stub
 from ig_navigation import __main__ as navigation
+from pydantic import TypeAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy" / "compose" / "compose.yaml"
@@ -78,6 +81,40 @@ def test_the_model_override_gives_the_gateway_every_variable_of_either_routes_fi
         name = mount.rsplit(":", 2)[0].removeprefix("./").replace("${IG_ANTHROPIC_API_KEY:+-chat}", suffix)
         read = set(re.findall(r"IG_\w+", COMPOSE.with_name(name).read_text(encoding="utf-8")))
         assert read and read <= set(environment), (name, read - set(environment))
+
+
+def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_key() -> None:
+    configs = {
+        (profile["kind"], profile["name"]): profile["config"]
+        for path in ROOT.glob("services/*/src/ig_*/*.json")
+        if path.name in ("profiles.json", "live.json")
+        for profile in json.loads(path.read_text(encoding="utf-8"))
+    }
+    base, models = (
+        yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"]
+        for name in ("compose.yaml", "models.yaml")
+    )
+    variable, key = "IG_COORDINATOR_DEFAULT_PROFILES", "${IG_ANTHROPIC_API_KEY:+,summary=default}"
+    listed, extractor = (
+        models["coordinator"]["environment"][variable],
+        models["entity"]["environment"]["IG_ENTITY_MODEL"],
+    )
+    stacks = {  # each stack's defaults, the extractor its entity process holds and its gateway's routes file
+        "stub": (base["coordinator"]["environment"][variable], "stub", "gateway.json"),
+        "models": (listed.replace(key, ""), extractor, "gateway.models.json"),
+        "models with a key": (listed.replace(key, ",summary=default"), extractor, "gateway.models-chat.json"),
+    }
+    assert "IG_ENTITY_MODEL" not in base["entity"].get("environment", {})  # the process's default: `stub`
+    defaults = {}
+    for stack, (value, held, routes) in stacks.items():
+        named = defaults[stack] = TypeAdapter(api.DefaultProfiles).validate_python(value)
+        assert set(named.items()) <= configs.keys(), (stack, set(named.items()) - configs.keys())
+        assert named["extractor"] == held, stack  # entity.extract refuses a job of another extractor profile
+        served = json.loads(COMPOSE.with_name(routes).read_text(encoding="utf-8"))["routes"]
+        wanted = {configs[pair]["route"] for pair in named.items() if "route" in configs[pair]}
+        assert wanted <= served.keys(), (stack, wanted - served.keys())  # else its jobs wait for a route for ever
+    assert [stack for stack, named in defaults.items() if "summary" in named] == ["stub", "models with a key"]
+    assert defaults["models"]["embedding"] == "qwen3"
 
 
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:
