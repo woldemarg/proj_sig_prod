@@ -128,10 +128,16 @@ class SubmissionProgress(BaseModel):
     documents: dict[str, int]
 
 
+class LoadResult(BaseModel):
+    documents: int
+    skipped: int
+    batches: list[int]
+
+
 class LoadJob(BaseModel):
     job_id: uuid.UUID
     status: Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
-    result: dict[str, Any] | None
+    result: LoadResult | None
 
 
 class ListedSubmission(SubmissionProgress):
@@ -254,6 +260,16 @@ def decide(
     return repeat and (original is not None or not duplicate), original
 
 
+def _registrable(conn: Conn, corpus: str) -> dict[str, Any]:
+    """The corpus's bound profiles by kind; `conflict` without the chunking and the embedding profile a registration
+    needs."""
+    query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s"
+    profiles = {row["kind"]: row["profile_id"] for row in conn.execute(query, (corpus,))}
+    if not {"chunking", "embedding"} <= profiles.keys():
+        raise http.ApiError("conflict", "the corpus binds no chunking or no embedding profile")
+    return profiles
+
+
 def _metadata(conn: Conn, raw: str | None) -> str:
     """The metadata as the JSON object text the database stores, within the size limit; PostgreSQL decides what JSON
     it accepts, and refuses one nested deeper than its parser's stack (16 KiB can be)."""
@@ -319,10 +335,7 @@ def register_document(
     def run() -> Registration:
         corpus = http.corpus(conn, corpus_id)
         conn.execute(LOCK, (corpus,))  # a repeat, a version and a duplicate each see the ones before them
-        query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s"
-        profiles = {row["kind"]: row["profile_id"] for row in conn.execute(query, (corpus,))}
-        if not {"chunking", "embedding"} <= profiles.keys():
-            raise http.ApiError("conflict", "the corpus binds no chunking or no embedding profile")
+        profiles = _registrable(conn, corpus)
         query = "SELECT FROM ingestion.submissions WHERE submission_id = %s AND corpus_id = %s"
         if submission_id and conn.execute(query, (submission_id, corpus)).fetchone() is None:
             raise http.ApiError("invalid_request", "no such submission in the corpus", {"fields": ["submission_id"]})
@@ -504,9 +517,7 @@ def load_submission(
     def run() -> Load:
         corpus = http.corpus(conn, corpus_id)
         conn.execute(LOCK, (corpus,))
-        query = "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s AND kind = 'chunking'"
-        if (chunking := conn.execute(query, (corpus,)).fetchone()) is None:
-            raise http.ApiError("conflict", "the corpus binds no chunking profile")
+        chunking = _registrable(conn, corpus)["chunking"]  # each title's registration would be refused otherwise
         query = (
             "SELECT job_id::text FROM pipeline_api.jobs_v1"
             " WHERE corpus_id = %s AND job_type = %s AND status IN ('queued', 'running')"
@@ -528,7 +539,7 @@ def load_submission(
             "job_type": loader.JOB,
             "corpus_id": corpus,
             "scope": {"kind": "corpus", "id": submission},  # 10 §5: the submission the request opened
-            "profile_id": chunking["profile_id"],
+            "profile_id": chunking,
             "input": {"submission_id": submission},  # the titles are the service's data, not the job's
             "correlation_id": cause,
             "causation_id": cause,

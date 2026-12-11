@@ -15,6 +15,7 @@ or why it has none, waits until no document job of the submission is queued or r
 """
 
 import argparse
+import contextlib
 import functools
 import json
 import math
@@ -78,9 +79,10 @@ def directory(path: Path) -> Iterator[Document]:
 
 
 def _asked(response: httpx.Response) -> float:
-    """The seconds a 429 asks to wait (`Retry-After`, in seconds); infinite when it names none."""
+    """The seconds a 429 asks to wait (`Retry-After`, in seconds), at least `DELAY`, so that the waits of a title stay
+    bounded in number too; infinite when it names none."""
     try:
-        return max(float(response.headers["Retry-After"]), 0.0)
+        return max(float(response.headers["Retry-After"]), DELAY)
     except (KeyError, ValueError):
         return math.inf
 
@@ -91,7 +93,7 @@ def fetch(
     """The article of `title` as plain text, under the title the source at `url` gives it (after redirects), or the
     last failure of its `RETRIES` tries (an error, no article under the title, a disambiguation page); `source` sends
     the user agent. Every try but a first request waits `DELAY` seconds, doubled at each retry. A 429 is waited as long
-    as the source asks, without spending a try, while the title's waits stay within `WAIT` seconds."""
+    as the source asks, at least `DELAY`, without spending a try, while the title's waits stay within `WAIT` seconds."""
     waited, failure = 0.0, Exception("no try")
     for attempt in range(RETRIES):
         if attempt or not first:
@@ -132,18 +134,20 @@ def _call(api: httpx.Client, method: str, path: str, **request: Any) -> Any:
     return response.json() if response.content else None
 
 
-def _register(api: httpx.Client, corpus_id: str, submission: str, document: Document) -> Any:
-    """The registration's answer for `document` under `submission`."""
+def _register(
+    api: httpx.Client, corpus_id: str, submission: str, document: Document, chain: dict[str, str] | None = None
+) -> Any:
+    """The registration's answer for `document` under `submission`; `chain`, the headers of a causal chain."""
     external_id, title, content, media_type = document
     fields = {"external_id": external_id, "title": title, "submission_id": submission}
     files = {"file": ("source", content, media_type)}
-    return _call(api, "POST", f"/v1/corpora/{corpus_id}/documents", data=fields, files=files)
+    return _call(api, "POST", f"/v1/corpora/{corpus_id}/documents", data=fields, files=files, headers=chain)
 
 
-def seal(api: httpx.Client, corpus_id: str) -> list[int]:
+def seal(api: httpx.Client, corpus_id: str, chain: dict[str, str] | None = None) -> list[int]:
     """The corpus sealed until nothing is pending: the numbers of the batches sealed."""
     sealed = []
-    while batch := _call(api, "POST", f"/v1/corpora/{corpus_id}/batches:seal"):
+    while batch := _call(api, "POST", f"/v1/corpora/{corpus_id}/batches:seal", headers=chain):
         sealed.append(batch["batch_seq"])
     return sealed
 
@@ -185,6 +189,21 @@ def loopback(port: int) -> httpx.Client:
     return httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=IDENTITY, timeout=60)
 
 
+def listening(api: httpx.Client) -> Callable[[], bool]:
+    """The load worker's readiness: the API `api` has answered `/health`, so that a load a restart gave back is not
+    claimed before the listener is up; once it has answered, it is not asked again."""
+    up = False
+
+    def ready() -> bool:
+        nonlocal up
+        if not up:
+            with contextlib.suppress(httpx.TransportError):
+                up = api.get("/health").is_success
+        return up
+
+    return ready
+
+
 def handler(
     api: httpx.Client, source: httpx.Client, url: str = SOURCE, wait: Callable[[Task, float], None] = pause
 ) -> Callable[[Task], None]:
@@ -194,19 +213,30 @@ def handler(
     def load_articles(task: Task) -> None:
         submission, corpus = task.job["input"]["submission_id"], task.job["corpus_id"]
         sleep = functools.partial(wait, task)
+        chain = {"X-Correlation-Id": task.job["correlation_id"]}  # its documents and batches are the load's (10 §2)
+        if task.job.get("traceparent"):
+            chain["traceparent"] = task.job["traceparent"]
         for number, (ordinal, title) in enumerate(task.conn.execute(UNFETCHED, (submission,)).fetchall()):
+            task.check()  # before the fetch: a registration is recorded whoever holds the job now
             fetched = fetch(source, title, sleep, url, first=number == 0)
-            document = None
+            document, reason = None, fetched if isinstance(fetched, Exception) else None
             if not isinstance(fetched, Exception):
-                document = _register(api, corpus, submission, fetched)["document_id"]
-            task.check()
-            task.conn.execute(RECORD, (document, None if document else str(fetched), submission, ordinal))
+                try:
+                    document = _register(api, corpus, submission, fetched, chain)["document_id"]
+                except httpx.HTTPStatusError as refused:  # a 4xx is the title's own (an empty article); a 5xx retries
+                    if not refused.response.is_client_error:
+                        raise
+                    reason = refused
+            task.conn.execute(RECORD, (document, None if reason is None else str(reason), submission, ordinal))
         [(documents, skipped)] = task.conn.execute(COUNTS, (submission,)).fetchall()
         if not documents:  # a machine without a route to the source: a dead job, which an operator retries
             raise JobFailed("not_found", f"no title of submission {submission} holds a document", retryable=False)
+        # ponytail: no deadline while a document job waits (its route away, say); an operator who wants the corpus
+        # free cancels the load (`jobs/{id}:cancel`); a deadline when loads run unattended for long
         while task.conn.execute(UNPROCESSED, (submission,)).fetchall() != [(0,)]:
             sleep(POLL)
-        with task.finish([], {"documents": documents, "skipped": skipped, "batches": seal(api, corpus)}):
+        result = {"documents": documents, "skipped": skipped, "batches": seal(api, corpus, chain)}
+        with task.finish([], result):
             pass
 
     return load_articles

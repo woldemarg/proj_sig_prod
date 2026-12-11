@@ -69,8 +69,9 @@ def test_the_profile_sets_are_registered_and_both_workers_started_before_the_ser
     process.main()
     # 02 §3.1, before the listener
     assert calls == ["connect", "connect", "register ig_ingestion", "start", "start", "serve", "release", "release"]
-    # documents only while the gateway serves the routes (02 §9); a load on a thread of its own, at once (02 §7.7)
-    assert started == [([worker.JOB], True), ([loader.JOB], False)]
+    # documents only while the gateway serves the routes (02 §9); a load on a thread of its own, once the service's
+    # listener answers (02 §7.7): `listening`, tested with the loader
+    assert started == [([worker.JOB], True), ([loader.JOB], True)]
     [(api, source, url)] = handed
     # the service's own API over the loopback, as an operator, whose identity the proxy would otherwise set
     assert (api.base_url, api.headers["X-User-Id"], api.headers["X-User-Roles"]) == (

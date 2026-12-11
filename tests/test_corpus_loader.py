@@ -144,7 +144,7 @@ def test_titles_are_fetched_with_the_prototypes_delays_and_one_that_fails_every_
 
 def test_a_429_is_waited_as_long_as_the_source_asks_within_a_bound_and_otherwise_spends_a_try() -> None:
     answers = {
-        "Alpha": [  # two waits the source names, within the bound: no try spent
+        "Alpha": [  # two waits the source names, within the bound: no try spent; none shorter than the pause
             httpx.Response(429, headers={"Retry-After": "7"}),
             httpx.Response(429, headers={"Retry-After": "0"}),
             page("Alpha", pageid=1, extract="Alpha text."),
@@ -167,7 +167,40 @@ def test_a_429_is_waited_as_long_as_the_source_asks_within_a_bound_and_otherwise
         fetched = list(loader.articles(client, list(answers), slept.append, STAND_IN))
     assert [title for title, *_ in fetched] == ["Alpha", "Beta"]
     assert asked == ["Alpha"] * 3 + ["Beta"] * 3
-    assert slept == [7.0, 0.0, 1.5, 3.0, 6.0]
+    assert slept == [7.0, 1.5, 1.5, 3.0, 6.0]
+
+
+def test_a_source_that_asks_for_no_wait_without_end_is_asked_a_bounded_number_of_times() -> None:
+    asked: list[str] = []
+
+    def source(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["titles"])
+        return httpx.Response(429, headers={"Retry-After": "0"})
+
+    slept: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(source)) as client:
+        failure = loader.fetch(client, "Alpha", slept.append, STAND_IN, first=True)
+    assert isinstance(failure, httpx.HTTPStatusError)
+    waits = int(loader.WAIT / loader.DELAY)  # each at least the pause, until the title's bound; then a try each
+    assert len(asked) == waits + loader.RETRIES
+    assert slept == [loader.DELAY] * waits + [loader.DELAY * 2, loader.DELAY * 4]
+
+
+def test_the_load_worker_is_ready_once_the_services_own_api_has_answered() -> None:
+    answers: list[Exception | httpx.Response] = [httpx.ConnectError("not listening yet"), httpx.Response(200)]
+    asked: list[str] = []
+
+    def api(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.path)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    with httpx.Client(transport=httpx.MockTransport(api), base_url="http://127.0.0.1:8181") as client:
+        ready = loader.listening(client)
+        assert [ready(), ready(), ready()] == [False, True, True]
+    assert asked == ["/health", "/health"]  # not asked again once it has answered
 
 
 def test_a_pause_of_the_load_job_ends_as_soon_as_its_lease_is_lost() -> None:

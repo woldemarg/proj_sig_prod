@@ -294,7 +294,7 @@ paths:
         (`operator`) A load of article titles (section 7.7; PL-99): in one transaction, under the corpus's registration
         lock, a submission declaring a document per title, its titles, and its job `ingestion.load_articles`, which
         fetches, registers, processes and seals them. `conflict`, naming the `job_id`, while a load of the corpus is
-        queued or running, and when the corpus binds no `chunking` profile.
+        queued or running, and when the corpus binds no `chunking` or no `embedding` profile.
       security:
         - userId: []
           userRoles: []
@@ -611,10 +611,22 @@ components:
           type: string
           enum: [queued, running, succeeded, failed, dead, cancelled]
         result:
-          type: [object, 'null']
-          description: >
-            Once the job succeeded, `{documents, skipped, batches}`: the titles that hold a document, those that do
-            not, and the batches the job sealed.
+          description: Once the job succeeded; null before.
+          anyOf:
+            - $ref: '#/components/schemas/LoadResult'
+            - type: 'null'
+    LoadResult:
+      type: object
+      description: >
+        A load's result (02 §7.7): the titles that hold a document, those that do not (no article, a disambiguation
+        page, no answer after the tries, or a registration the API refused), and the batches the job sealed.
+      required: [documents, skipped, batches]
+      properties:
+        documents: { type: integer }
+        skipped: { type: integer }
+        batches:
+          type: array
+          items: { type: integer }
     ListedSubmission:
       type: object
       required: [submission_id, corpus_id, label, declared_documents, created_at, documents, job]

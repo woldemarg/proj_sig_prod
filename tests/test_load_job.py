@@ -84,9 +84,10 @@ def working(url: str, blobs: Path, slept: list[float], stop: float | None = None
     return pause
 
 
-def load(url: str, client: TestClient, fetch: httpx.Client, pause: Pause, lease_seconds: int | None = None) -> bool:
-    """One run of the load job, if it is claimable, by a worker that validates its jobs and events."""
-    handler = loader.handler(client, fetch, STAND_IN, pause)
+def load(url: str, api: httpx.Client, fetch: httpx.Client, pause: Pause, lease_seconds: int | None = None) -> bool:
+    """One run of the load job on the ingestion API `api`, if it is claimable, by a worker that validates its jobs and
+    events."""
+    handler = loader.handler(api, fetch, STAND_IN, pause)
     jobs = {loader.JOB: handler}
     with Worker(role_url(url, "ingestion"), "ingestion", jobs, lease_seconds=lease_seconds, validate=validate) as one:
         return one.run_once()
@@ -167,11 +168,13 @@ def test_a_load_request_opens_a_submission_with_its_titles_and_its_job_and_anoth
     assert error(client.post(LOAD.replace("/c/", "/d/"), json=body, headers=OPERATOR)) == (404, "not_found")
 
 
-def test_a_load_of_a_corpus_without_a_chunking_profile_conflicts(url: str, blobs: Path) -> None:
+def test_a_load_of_a_corpus_without_a_chunking_or_an_embedding_profile_conflicts(url: str, blobs: Path) -> None:
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
     with TestClient(app) as client:
         refused = client.post(LOAD, json={"label": "l", "titles": ["t"]}, headers=OPERATOR)
-    assert error(refused) == (409, "conflict")
+        bind(url, chunking=SPLITTING)  # each registration needs the embedding profile too
+        again = client.post(LOAD, json={"label": "l", "titles": ["t"]}, headers=OPERATOR)
+    assert error(refused) == error(again) == (409, "conflict")
     with connect(url) as conn:
         assert conn.execute("SELECT count(*) FROM ingestion.submissions").fetchone() == (0,)
 
@@ -221,6 +224,8 @@ def test_a_load_fetches_and_registers_its_titles_waits_for_their_jobs_and_seals_
     assert documents(url) == [("Alpha", 1, "ready", submission), ("Beta", 1, "ready", submission)]
     with connect(url) as conn:
         assert conn.execute("SELECT batch_seq, documents FROM ingestion.batches").fetchall() == [(1, 2)]
+        chains = "SELECT correlation_id FROM pipeline.jobs UNION SELECT correlation_id FROM pipeline.events"
+        assert len(conn.execute(chains).fetchall()) == 1  # its documents' jobs and events and its seal: the load's
     [listed] = client.get(SUBMISSIONS, headers=READER).json()["items"]
     assert (listed["declared_documents"], listed["documents"], listed["job"]) == (
         3,
@@ -293,6 +298,29 @@ def test_a_title_whose_article_the_corpus_holds_already_counts_in_its_load(
         (submission, {"ready": 1}),  # held by its title
         (plain["submission_id"], {"ready": 1}),
     ]
+
+
+def test_a_title_whose_registration_the_api_refuses_is_skipped_and_the_load_goes_on(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    submission, _ = start(client, ["Alpha", "Empty", "Beta"])
+    answers = {"Alpha": [article("Alpha")], "Empty": [page("Empty", pageid=2, extract="")], "Beta": [article("Beta")]}
+    with source(answers, []) as fetch:
+        assert load(url, client, fetch, working(url, blobs, []))
+    assert job(url) == ("succeeded", 1, {"documents": 2, "skipped": 1, "batches": [1]}, None)
+    [(_, _, document, reason)] = [row for row in titles(url, submission) if row[1] == "Empty"]
+    assert document is None and reason.startswith("POST /v1/corpora/c/documents: 400")  # an empty file
+
+
+def test_a_registration_that_fails_on_the_services_side_fails_the_attempt_and_records_nothing(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    submission, _ = start(client, ["Alpha"])
+    down = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(503)), base_url="http://api.test")
+    with source({"Alpha": [article("Alpha")]}, []) as fetch, down:
+        assert load(url, down, fetch, working(url, blobs, []))
+    assert job(url)[:2] == ("queued", 1)  # retried after its back-off
+    assert titles(url, submission) == [(1, "Alpha", None, None)]  # fetched again then
 
 
 def test_a_load_in_which_no_title_holds_a_document_fails_for_good(client: TestClient, url: str, blobs: Path) -> None:

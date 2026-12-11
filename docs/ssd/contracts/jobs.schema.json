@@ -24,7 +24,7 @@
     "lease_owner": { "type": ["string", "null"] },
     "lease_expires_at": { "oneOf": [{ "$ref": "common.schema.json#/$defs/timestamp" }, { "type": "null" }] },
     "input": { "type": "object" },
-    "result": { "description": "The payload of the completion event of the job type; validated by events.schema.json.", "type": ["object", "null"] },
+    "result": { "description": "The payload of the completion event of the job type; validated by events.schema.json. A job type without a completion event keeps its own: ingestion.load_articles gives {documents, skipped, batches} (02 §7.7).", "type": ["object", "null"] },
     "error": { "oneOf": [{ "$ref": "common.schema.json#/$defs/error" }, { "type": "null" }] },
     "correlation_id": { "$ref": "common.schema.json#/$defs/uuid" },
     "causation_id": { "$ref": "common.schema.json#/$defs/uuid" },
