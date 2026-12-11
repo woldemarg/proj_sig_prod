@@ -133,19 +133,35 @@ uv run python tools/compose/m2.py   # профілі паритету, корп�
 `IG_REFERENCE_JOURNAL`, що вказує локальну копію журналу прототипу, імпорт бере справжні тексти, і остання епоха
 звіряє ще й 815 назв-мостів.
 
+**Перший запуск.** Прохід стартової сторінки через API (шлюз етапу R3) — на новому розгортанні стеку-заглушки з
+підставним джерелом статей і батчем в один чанк:
+
+```bash
+docker compose -f deploy/compose/compose.yaml -f deploy/compose/first_run.yaml up --wait --build
+uv run --no-project --with httpx python tools/compose/first_run.py
+```
+
+Список корпусів порожній; корпус `demo`, створений без профілів, бере типові профілі розгортання; завантаження чотирьох
+назв, яке прохід читає так, як читатиме сторінка, доходить до поданої карти з одним прогоном аналітики й одним
+прогрівом на всі його батчі; після перезапуску всіх контейнерів разом корпус у списку, а нових задач немає. Прохід
+потребує порожньої бази.
+
 **Статті Вікіпедії.** Список статей еталонного корпусу — [`fixtures/reference/titles.txt`](fixtures/reference/titles.txt):
 40 назв, по одній у рядку, у порядку журналу прототипу. Це і є формат завантажувача (UTF-8, один заголовок на рядок,
 порожні рядки ігноруються):
 
 ```bash
-uv run python tools/compose/corpus.py wiki --titles fixtures/reference/titles.txt --user-agent "insightgraph-dev (контакт)"
+curl -s -X PUT -H "Authorization: Bearer dev-admin" -H "Content-Type: application/json" -d '{"title": "wiki"}' \
+  http://127.0.0.1:8080/v1/corpora/wiki
+docker compose -f deploy/compose/compose.yaml run --rm --no-deps -e IG_API_TOKEN=dev-operator \
+  -v "$(pwd)/fixtures/reference:/source:ro" ingestion \
+  python -m ig_ingestion.loader http://proxy:8080 wiki --titles /source/titles.txt --user-agent "insightgraph-dev (контакт)"
 curl -s -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora/wiki/progress
 curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/wiki/status
 ```
 
-1. `corpus.py` реєструє типові набори профілів трьох сервісів і створює корпус `wiki`, прив'язаний до одного
-   профілю кожного виду: екстрактор `stub` (`--extractor parity` — для стеку зі справжньою моделлю) і профіль
-   ембедингів без центрування, бо живий worker не може центрувати на поточному середньому журналу.
+1. `PUT` без профілів створює корпус `wiki` і прив'язує типові профілі розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`):
+   у стеку-заглушці — екстрактор `stub` і профіль ембедингів `live` без центрування, з `models.yaml` — Qwen3 і GLiNER.
 2. Завантажувач (`python -m ig_ingestion.loader`, в образі `ingestion`) бере кожну назву з MediaWiki API — пауза
    1,5 с між запитами, три спроби, перенаправлення враховано, сторінки-неоднозначності пропущено, — реєструє
    статтю як завантаження в одному пакеті завантаження, чекає, поки worker розіб'є й ембедить усі, і запечатує батчі,
