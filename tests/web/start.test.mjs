@@ -43,9 +43,10 @@ test("the demonstration is offered with no corpus, and on a corpus demo with nei
   assert.equal(offered([corpus("other")], undefined), false);
 });
 
-test("a running load counts its documents whose processing has ended against the titles declared", () => {
+test("a running load counts its documents whose processing has ended against the titles declared, and its failed", () => {
   const now = progress(load("running", { registered: 1, processing: 2, ready: 3, failed: 1 }));
-  assert.deepEqual(now, { value: 4, max: 10, text: "load running · 4 of 10 documents", tone: "busy", retry: null });
+  const text = "load running · 4 of 10 documents, 1 failed";
+  assert.deepEqual(now, { value: 4, max: 10, text, tone: "busy", retry: null });
   assert.equal(progress(load("queued", {})).value, 0);
 });
 
@@ -54,10 +55,14 @@ test("a finished load reads as complete, the titles it skipped counted", () => {
   assert.deepEqual(done, {
     value: 10,
     max: 10,
-    text: "load succeeded · 8 documents, 2 titles skipped",
+    text: "load succeeded · 8 documents, 1 failed, 2 titles skipped",
     tone: "ok",
     retry: null,
   });
+  const one = progress(load("succeeded", { ready: 1 }, { documents: 1, skipped: 9, batches: [1] }));
+  assert.equal(one.text, "load succeeded · 1 document, 9 titles skipped");
+  const single = progress(load("succeeded", { ready: 1 }, { documents: 1, skipped: 1, batches: [1] }));
+  assert.match(single.text, /, 1 title skipped$/);
 });
 
 test("only a load whose job died offers its retry", () => {

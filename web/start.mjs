@@ -14,6 +14,8 @@ const MAP = {
 const JOB = { queued: "busy", running: "busy", succeeded: "ok", failed: "warn", dead: "bad", cancelled: "quiet" };
 const WAITING = new Set(["registered", "processing"]); // a document's states before its processing has ended
 
+const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 // The article titles of a titles file: one a line, blank lines left out.
 export const titles = (text) =>
   text
@@ -30,14 +32,15 @@ export const offered = (corpora, demo) =>
   corpora.length === 0 ||
   corpora.some((c) => c.corpus_id === DEMO && c.last_sealed_batch === null && !demo?.job);
 
-// A load's progress: its documents whose processing has ended, against the titles it declared. A load whose job
-// succeeded is whole: a title it skipped never holds a document, and the result counts it.
+// A load's progress: its documents whose processing has ended, against the titles it declared, and those that failed.
+// A load whose job succeeded is whole: a title it skipped never holds a document, and the result counts it.
 export function progress({ declared_documents: declared, documents, job }) {
   const ended = Object.entries(documents).reduce((sum, [state, n]) => sum + (WAITING.has(state) ? 0 : n), 0);
   const done = job.status === "succeeded";
+  const failed = documents.failed ? `, ${documents.failed} failed` : "";
   const counts = done
-    ? `${job.result.documents} documents, ${job.result.skipped} titles skipped`
-    : `${ended} of ${declared} documents`;
+    ? `${count(job.result.documents, "document")}${failed}, ${count(job.result.skipped, "title")} skipped`
+    : `${ended} of ${count(declared, "document")}${failed}`;
   return {
     value: done ? declared : ended,
     max: declared,
@@ -76,7 +79,10 @@ export function showCorpora(body, rows, open, retry) {
         // `max` before `value`: a progress element holds a value no greater than its maximum
         load.append(el("progress", null, { max: r.load.max, value: r.load.value }));
         load.append(el("span", r.load.text, { className: `state ${r.load.tone}` }));
-        if (r.load.retry) load.append(button("Retry", () => retry(r.load.retry)));
+        if (r.load.retry) {
+          const again = () => retry(r.load.retry);
+          load.append(el("button", "Retry", { type: "button", className: "button small", onclick: again }));
+        }
       }
       const map = el("span", r.map.text, { className: `state ${r.map.tone}` });
       tr.append(cell(button(r.title, () => open(r.id))), cell(r.batch), cell(r.epoch), cell(map), load);

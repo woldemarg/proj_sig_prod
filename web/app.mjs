@@ -146,9 +146,9 @@ async function poll(asking) {
     }
   } catch (error) {
     if (asking !== api) return;
-    if (error.status !== 404) failed(error);
+    if (![400, 404].includes(error.status)) failed(error);
     else {
-      // the corpus is gone, as after the volumes were removed: back to the list, saying why
+      // no such corpus, as after the volumes were removed, or no corpus's name: back to the list, saying why
       history.replaceState(null, "", location.pathname);
       return openList(sessionStorage.getItem("token"), refusal(error));
     }
@@ -170,7 +170,8 @@ async function refresh(mine) {
       }),
     );
     if (mine !== listing) return;
-    const open = (id) => (location.hash = encodeURIComponent(id));
+    $("status").textContent = mine.note; // an error of an earlier poll is over
+    const open = (id) => (location.hash = id); // a corpus's id needs no escaping
     showCorpora($("corpora").tBodies[0], answers.map((a) => row(...a)), open, (job) => retry(mine, job));
     $("corpora").hidden = !items.length;
     $("offer").hidden = !offered(items, answers.find(([corpus]) => corpus.corpus_id === DEMO)?.[1]);
@@ -195,9 +196,11 @@ function views(map) {
 }
 
 function openList(token, note = "") {
-  api = null; // the map's poll and its answers in flight stop
+  api = null; // the map's poll stops, and its answers and panel requests in flight are dropped
+  drop();
+  shown += 1;
   unread();
-  const mine = (listing = { token, list: client(token, "") });
+  const mine = (listing = { token, note, list: client(token, "") });
   $("status").textContent = note;
   views(false);
   refresh(mine);
@@ -234,7 +237,7 @@ function signIn(message) {
 function route() {
   const token = sessionStorage.getItem("token");
   if (!token) return signIn("");
-  const corpus = decodeURIComponent(location.hash.slice(1));
+  const corpus = location.hash.slice(1); // as typed: one that is not a corpus's id is refused, and leads to the list
   if (corpus) openMap(token, corpus);
   else openList(token);
 }

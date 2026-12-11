@@ -511,8 +511,9 @@ the code, keep the API read-only (PL-59). At its start the process registers its
 that its restart policy starts it again (PL-78).
 
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
-build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asks for the corpus with the
-token, since listing corpora is the operator's (until M-run, which lets a reader list them: PL-98). A community drawn at least 120 pixels across shows its children; every
+build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asked for the corpus with the
+token, since listing corpora was the operator's, until M-run let a reader list them (PL-98) and the page opened on
+the corpora (PL-101, below). A community drawn at least 120 pixels across shows its children; every
 map answer holds the circles that meet the window it was asked for, so it is asked again for a window it does not
 contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
 status names another served run, layout profile or map state, or an answer names another run than the map holds
@@ -541,7 +542,7 @@ with Stage 10.
 [Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
-`#<corpus>` still opens one directly, and an unknown one leads back to the list. With no corpus, and on a corpus
+`#<corpus>` still opens one directly, and an unknown one, or a name that is no corpus's id, leads back to the list. With no corpus, and on a corpus
 `demo` that has neither a load nor a sealed batch yet (a start that failed before its load), it offers the
 demonstration load as its empty state, with one button, which needs the administrator's token. The button creates corpus `demo` with the
 deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
