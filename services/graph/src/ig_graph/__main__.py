@@ -1,4 +1,5 @@
-"""The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile set (09 §3.1),
+"""The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile sets (09 §3.1:
+`profiles.json`, and `live.json` with the `qwen3` growth profile of the live corpora, 04 §3),
 serves `/health`, `/ready` and `/metrics` on the main thread and runs two workers on daemon threads, `graph-latent`
 and `graph-structural` (04 §9), so that a structural build never waits behind a growth. When the server stops, the
 jobs being run go back to the queue (11 §9); a batch stopped part-way rolls back.
@@ -51,20 +52,14 @@ class Settings(settings.Settings):
 def _metrics(pool: ConnectionPool[http.Conn]) -> str:
     """Every number of each corpus's latest batch statistics and counts, one gauge family per name, and its retired
     ratio (IM-38)."""
-    families: dict[str, list[str]] = {}
-    with pool.connection() as conn:
-        for row in conn.execute(LATEST):
-            for name, value in (row["statistics"] | row["statistics"]["counts"]).items():
-                if isinstance(value, int | float):  # not the numeric settings, nor a cold start's threshold
-                    sample = f'ig_graph_batch_{name}{{corpus_id="{row["corpus_id"]}"}} {value}'
-                    families.setdefault(name, []).append(sample)
-        retired = [
-            f'ig_graph_retired_ratio{{corpus_id="{r["corpus_id"]}"}} {r["ratio"]}'
-            for r in conn.execute(RETIRED)
-            if r["ratio"] is not None
+    with pool.connection() as conn:  # not the numeric settings, nor a cold start's threshold, nor a null ratio
+        batch = [
+            (f"ig_graph_batch_{name}", row["corpus_id"], value)
+            for row in conn.execute(LATEST)
+            for name, value in (row["statistics"] | row["statistics"]["counts"]).items()
         ]
-    gauges = "".join(f"# TYPE ig_graph_batch_{name} gauge\n" + "\n".join(s) + "\n" for name, s in families.items())
-    return gauges + ("# TYPE ig_graph_retired_ratio gauge\n" + "\n".join(retired) + "\n" if retired else "")
+        retired = [("ig_graph_retired_ratio", r["corpus_id"], r["ratio"]) for r in conn.execute(RETIRED)]
+    return http.gauges(batch + retired)
 
 
 def create(url: str) -> FastAPI:
@@ -80,7 +75,7 @@ def create(url: str) -> FastAPI:
 
 
 def main() -> None:
-    """The profile set registered, the workers started, then the server; a database out of reach at the start ends
+    """The profile sets registered, the workers started, then the server; a database out of reach at the start ends
     the process, so that it is restarted rather than serve without its workers. On SIGTERM the server returns and the
     jobs being run go back to the queue (11 §9)."""
     config = settings.load(Settings)

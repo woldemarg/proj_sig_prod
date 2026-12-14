@@ -16,6 +16,9 @@ from ingestiontest import OPERATOR
 from pgtest import needs_database, role_url
 from pipelinetest import PROFILE, bind, seal, until
 
+PROCESSED = "chunking=p,embedding=p,extractor=p,resolution=p,structural=p,growth=p,analytics=p,passport=p,layout=p"
+REQUIRED = {"IG_DATABASE_URL": "postgresql://unused", "IG_COORDINATOR_DEFAULT_PROFILES": PROCESSED}
+
 
 def test_the_process_refuses_to_start_without_its_database() -> None:
     env = {k: v for k, v in os.environ.items() if not k.startswith("IG_")}
@@ -25,7 +28,7 @@ def test_the_process_refuses_to_start_without_its_database() -> None:
 
 
 def test_the_process_listens_on_loopback_unless_its_container_says_otherwise() -> None:
-    config = settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused"})
+    config = settings.load(Settings, REQUIRED)
     assert config.coordinator_http_host == "127.0.0.1"  # plan decision 12: no open port before the proxy
 
 
@@ -35,11 +38,23 @@ def test_the_process_listens_on_loopback_unless_its_container_says_otherwise() -
         ("IG_COORDINATOR_POLL_SECONDS", "0"),  # it would spin the loop
         ("IG_COORDINATOR_POLL_SECONDS", "inf"),  # a wait too long for `Event.wait`
         ("IG_COORDINATOR_HTTP_PORT", "65536"),
+        ("IG_COORDINATOR_DEFAULT_PROFILES", PROCESSED.replace(",layout=p", "")),  # a kind a corpus is processed under
+        ("IG_COORDINATOR_DEFAULT_PROFILES", PROCESSED + ",growth=q"),  # a kind twice
+        ("IG_COORDINATOR_DEFAULT_PROFILES", PROCESSED + ",other=p"),  # no such kind
+        ("IG_COORDINATOR_DEFAULT_PROFILES", PROCESSED + ",summary"),  # a kind without its name
     ],
 )
 def test_the_process_refuses_a_value_outside_its_bounds(name: str, value: str) -> None:
     with pytest.raises(settings.SettingsError, match=f"{name} is invalid"):
-        settings.load(Settings, {"IG_DATABASE_URL": "postgresql://unused", name: value})
+        settings.load(Settings, REQUIRED | {name: value})
+
+
+def test_the_default_profiles_name_every_kind_a_corpus_is_processed_under_and_summary_may_be_left_out() -> None:
+    assert settings.load(Settings, REQUIRED).coordinator_default_profiles == {
+        pair.split("=")[0]: "p" for pair in PROCESSED.split(",")
+    }
+    with_summary = REQUIRED | {"IG_COORDINATOR_DEFAULT_PROFILES": PROCESSED + ",summary=q"}
+    assert settings.load(Settings, with_summary).coordinator_default_profiles["summary"] == "q"
 
 
 def ready(port: int) -> bool:
@@ -55,11 +70,15 @@ def test_the_process_serves_the_api_and_schedules_the_event_log(url: str) -> Non
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    env = os.environ | {
-        "IG_DATABASE_URL": role_url(url, "coordinator"),
-        "IG_COORDINATOR_HTTP_PORT": str(port),
-        "IG_COORDINATOR_POLL_SECONDS": "0.05",
-    }
+    env = (
+        os.environ
+        | REQUIRED
+        | {
+            "IG_DATABASE_URL": role_url(url, "coordinator"),
+            "IG_COORDINATOR_HTTP_PORT": str(port),
+            "IG_COORDINATOR_POLL_SECONDS": "0.05",
+        }
+    )
     command = [sys.executable, "-m", "ig_coordinator"]
     with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         try:

@@ -159,7 +159,7 @@ def navigation(fake: Gateway, timeout: float = 5.0) -> httpx.Client:
 
 def client(url: str, fake: Gateway | None = None, candidates: int = 200) -> TestClient:
     embedder = navigation(fake) if fake else None
-    return TestClient(api.create(role_url(url, "navigation"), 50, 50, 5.0, embedder, candidates))
+    return TestClient(api.create(role_url(url, "navigation_reader"), 50, 50, 5.0, embedder, candidates))
 
 
 def asked(c: TestClient, query: str, mode: str, k: int = 100, **body: Any) -> dict[str, Any]:
@@ -234,7 +234,7 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
     holder = by_form["nu"][0]
     q = g.x[g.chunks.index(holder)].tolist()
     named = {"corpus": "c", "profile": g.profile, "query": str(q), "seeds": [holder], "probes": [str(q)]}
-    with connect(url, "navigation") as conn:
+    with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row  # as the API reads
         found = {row["chunk_id"]: row for row in conn.execute(search.BRIDGE, named | {"grams": []})}
         held = {form for form, chunks in by_form.items() if holder in chunks}
@@ -434,7 +434,7 @@ def test_the_bridge_step_and_its_ranking_equal_the_reference_for_the_200_seed_se
     texts = dict(rows(url, "SELECT chunk_id, text FROM ingestion.chunks"))
     x = np.load(FIXTURE / "vectors.npy")
     [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.corpus_profiles WHERE kind = 'embedding'")
-    with connect(url, "navigation") as conn:
+    with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row  # as the API reads
         for case in cases:
             question = re.split(r"(?<=[.!?])\s", texts[chunk[case["question_chunk"]]])[0]

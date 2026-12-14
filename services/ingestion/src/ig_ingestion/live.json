@@ -1,0 +1,30 @@
+[
+  {
+    "kind": "embedding",
+    "name": "live",
+    "config": {
+      "route": "embedding_parity",
+      "expected_model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+      "dimensions": 384,
+      "normalise": true,
+      "query_prefix": "",
+      "passage_prefix": "",
+      "centring": "none",
+      "storage": "full"
+    }
+  },
+  {
+    "kind": "embedding",
+    "name": "qwen3",
+    "config": {
+      "route": "embedding_qwen3",
+      "expected_model": "Qwen/Qwen3-Embedding-0.6B",
+      "dimensions": 1024,
+      "normalise": true,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "passage_prefix": "",
+      "centring": "none",
+      "storage": "full"
+    }
+  }
+]

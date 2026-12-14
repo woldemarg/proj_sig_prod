@@ -88,7 +88,7 @@ flowchart LR
 | Availability | Map browsing depends on PostgreSQL only. With the gateway down, search falls back to lexical ranking and says so. With `description-api` down, node details still carry passports. |
 | Reliability | Read-only. The served run and layout switch together, so the map never shows positions of one run with communities of another. |
 | Performance | No target is set here. The proposal's Phase 3 gate for graph expansion (p95 under 10 ms) is quoted in the [roadmap](../12-implementation-roadmap.md). [Existing] The prototype measured two-hop expansion at 0.3 ms in process and 9 ms through the graph database at the median, and about 6 ms per question for the bridge query in process (lac: `docs/v4-entity-bridges/query.md`). To measure: latency per endpoint at p50 and p95 against corpus size; search latency by phase. |
-| Security | Every request is authenticated at the proxy; the API authorises by corpus and role. Queries use bound parameters and fixed statements; no client-supplied query language. Chunk text leaves the system only through this API. Search queries are not logged in full. |
+| Security | Every request to the API is authenticated at the proxy; the API authorises by corpus and role. [Proposed] The web application's static files are served without a token: they hold no secret (section 9; PL-61). Queries use bound parameters and fixed statements; no client-supplied query language. Chunk text leaves the system only through this API. Search queries are not logged in full. |
 | Observability | Metrics: requests by endpoint and status; latency histograms; truncated responses; search fallbacks; redirect resolutions; the age of the served basis. Traces cross to the gateway and to `description-api`. |
 | Maintainability | One module per endpoint group; every SQL statement is named and has a test against a fixture database. |
 
@@ -104,8 +104,12 @@ The service owns three tables. Everything else it serves is read through contrac
 | `layout_nodes` | (`corpus_id`, `run_id`, `layout_profile`, `node_ref`) | `level`, `parent_ref`, `x`, `y`, `r` |
 | `served` | `corpus_id` | `run_id`, `layout_profile` (the run and layout currently on the map; switched by `navigation-layout`, section 7.2) |
 
-[Proposed] The three tables arrive with the layouts (Stage 9). The release of Stage 4 creates none, so the `navigation`
-role owns no table before then (PL-34).
+[Proposed] The three tables arrive with Stage 9 (migration 0032; PL-34, PL-78): a `layout_nodes` row holds a concept
+or a community at level 0 to 2, a circle in the unit circle and a parent community or none, and goes with its
+layout. A layout build deletes the layouts of runs that analytics has pruned, but the served one (PL-78). `served`
+is the one switch of the map: every read of the served run goes through it (section 7.1; PL-60). [Proposed] Migration
+0034 indexes `layout_nodes` by (`corpus_id`, `run_id`, `layout_profile`, `level`, `parent_ref`) for the map's level,
+a parent's children and the top level (PL-81).
 
 Read models. The API composes its responses from the contracts with joins inside PostgreSQL; it keeps no copy of graph
 data. [Proposed] If measurement shows a composed response too slow, the remedy is a materialised view in this schema,
@@ -115,10 +119,21 @@ refreshed by a `navigation` job after a new epoch or run. None is defined now.
 
 | Parameter | Meaning | Value |
 |---|---|---|
-| `algorithm` | placement method per level | Intended: a force-directed method or hierarchical radial grouping (proposal §5). [Proposed] The first profile uses nested circle packing: each node's children are packed inside its circle, sized by member count; edges are drawn but do not place nodes. It is deterministic and has no parameter to tune; a force-directed profile is the later alternative, chosen on the readability review of Stage 9. |
+| `algorithm` | placement method per level | Intended: a force-directed method or hierarchical radial grouping (proposal §5). [Proposed] The first profile, `packed`, uses nested circle packing computed on the server: each node's children are packed inside its circle; edges are drawn but do not place nodes. It is deterministic and has no parameter to tune; a force-directed profile is the later alternative (N-2; PL-60). |
 | `nesting` | children are placed inside the area of their parent | Proposed, so that zooming in never moves the reader elsewhere |
-| `stability` | initial positions are taken from the previous run's layout for continuing communities | Proposed, so that the map does not rearrange after every run |
-| `seed` | random seed | fixed per profile |
+| `stability` | how a layout relates to the previous run's | [Proposed] Determinism in place of initial positions: two builds of one run and profile give equal rows, and no build starts from the previous layout, so a node may move between runs (PL-60). Two builds read equal sizes only on one graph state: a concept's size is its member count when the build reads it (PL-79) |
+| `seed` | random seed | none: the packing has no random step (PL-60) |
+
+[Proposed] The `packed` profile is `{"algorithm": "packed"}`: the rule below is the method's, so a profile names no
+other value (PL-60). Level-2 circles are packed in the unit circle, level-1 circles inside their parent, concepts
+inside theirs. A circle's area follows its `memberships` (a concept's: its member count, [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts)):
+siblings' areas are in proportion to it, and each packing is scaled to fit inside its parent. Siblings are placed by
+area descending, then by id. Every `x`, `y` and `r` is in the frame of the unit circle, so one viewport selects at
+every level. [Proposed] The method is the front chain of Wang et al. (2006) as d3-hierarchy's `packSiblings` has it,
+ported; a packing is scaled so that the circle centred on its bounding box that holds it is its parent's, which leaves
+a little slack beside the smallest enclosing circle. An area is at least 1, so a community whose `memberships` is 0 and
+a concept the active growth run no longer holds still have a circle. The method takes square roots and the four
+operations only, and nothing random, so a run and a profile give the same rows on every platform (PL-79).
 
 Concept positions inside a level-1 community are part of the layout. Chunks and entities have no stored position; the
 web application arranges the few it shows around their concept.
@@ -134,21 +149,46 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 
 | Method and path | Parameters | Response (main fields) |
 |---|---|---|
-| `GET /map` | `level` (default: the top level); `parent` (a `node_ref`; children of that node); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state}`, `edges[]` `{source, target, weight}`, `basis`, `truncated` |
-| `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, basis}` |
-| `GET /nodes/{node_ref}/children` | `limit`, `cursor`, `order` (`size` or `weight`) | community → child communities or concepts; concept → chunks by weight; entity → chunks |
+| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
+| `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, position, basis}` |
+| `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
-| `GET /status` | — | newest sealed batch, epoch, run, served layout, pipeline lag, bound profiles |
+| `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
-arrive with Stages 6 to 9. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
+arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
 `basis.run_id`. The relations `BRIDGES` and `PART_OF` read analytics' contracts and are refused with
-`invalid_request` until Stage 6 (PL-34).
+`invalid_request` until Stage 9 (PL-34). [Proposed] Every operation on communities (a community's details, its
+children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the health report) arrives in Stage 9 with
+`served`, since it reads the served run and no run is served before the first layout (section 7.1). The summary
+arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which WP9.4 serves; `/subgraph` walks
+every relation when the request names none (PL-80, PL-81).
+
+Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
+`parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
+`invalid_request`. With `bbox`, the nodes are those whose circles meet it. The nodes come largest
+first, at most `limit` of them, and `truncated` says when the window was cut. The edges are `BRIDGES` at every level,
+between the returned nodes only: between concepts from `analytics_api.supergraph_edges_v1`, between communities of a
+level from `analytics_api.community_edges_v1`, both of the served run. `size` is the node's `memberships` (a
+concept's: its member count). `top_terms` comes from the node's passport. `title` and `summary_state` come from
+`description_api.summaries_v1`; `title` is null without a summary, and the web application then shows the top terms.
+[Proposed] The parent is a community, since the map holds no level below a concept: another node is `invalid_request`,
+and a community that the served layout does not hold is `not_found`. `bbox` is four finite numbers `x0,y0,x1,y1` with
+`x0 <= x1` and `y0 <= y1`, in the frame of the unit circle; any other is `invalid_request`, refused before the basis,
+and each is brought within [-3, 3], which changes no answer, since a circle lies within [-2, 2]. A circle meets the
+window when its centre is no farther from the window than its radius; without `bbox` the window is the square around the
+unit circle, which meets every circle. Circles of equal radius come by reference. The edges come heaviest first, then by
+their ends, at most `max_edges`, and `truncated` is set when the nodes or the edges were cut. A concept that the active
+growth run no longer holds is not on the map, as it is no child (section 7.4). A level the served layout does not hold
+gives an empty map. Without a served run, or with one that analytics has pruned, the map is empty and a parent is
+`not_found`. `top_terms` are the passport's terms in its order, an empty list without one; `summary_state` is `absent`
+without a summary row (PL-81). ponytail: a level's circles are scanned for the window; a spatial index when a level
+holds too many.
 
 Bounds. `limit`, `max_nodes` and `max_edges` have server-side maxima set in configuration. An expansion that meets a
 node with more neighbours than the bound returns the heaviest ones and `truncated: true` (order in section 7.4).
@@ -158,8 +198,40 @@ answers the seeds and what they reach (PL-44).
 Node details. [Proposed] A node's `counts` are a chunk's concepts, mention links and name links; a concept's members
 and the batches that created and last changed it; an entity's mention and name degrees, their statuses and its
 specificity. `size` is a concept's member count and an entity's mention degree. A chunk becomes a node when it is
-sealed. A community is `not_found`, as is an id past the largest one, until Stage 6 (PL-44). `redirect` names a
-merged node's successor; release v0 records no successor of a split, so a split node's `redirect` is empty (PL-44).
+sealed. An id past the largest one is `not_found`, and so is a community while no run is served (PL-44, PL-80).
+`redirect` names a merged or split node's successors, by id: a concept's from `graph_api.concept_redirects_v1`, an
+entity's its `redirect_to` (a split entity records none, so its `redirect` is empty; PL-44), a community's below
+(PL-80).
+
+[Proposed] From Stage 9 (PL-59): a community's details carry its level, its parent, its counts (concepts and
+`memberships`), its passport, its status and, for a community that is not `active`, its successors; its `size` is its
+`memberships`, as on the map. A community of the served run is read from that run. `communities_v1` has a row per
+kept run, so a community outside the served run is read from its newest kept run, else from its identity row: one row
+either way. A concept's `parent` is its level-1
+community in the served run, and its passport is the newest. `position` is the node's place in the served layout,
+`{level, x, y, r}`, and null for a node the layout does not hold (a chunk, an entity, a concept newer than the served
+run, a community outside it). With it the web application moves its window to a node reached in another branch.
+[Proposed] A community of the served run is `active` there, whatever its identity row says: a later run whose layout
+is not served yet may have ended it, and the map still shows it. Outside the served run a community has its identity's
+status and no parent. Its `counts` are `{level, concepts, memberships, run_id}` of the row it is read from, null but
+the level from the identity row. `passport` and `summary` are the node's rows of `description_api.passports_v1` and
+`summaries_v1` without `node_ref` and `corpus_id`, null without one (PL-80).
+
+Children. [Proposed] A node's children come heaviest first, then by type and id: a level-2 community's level-1
+communities by `memberships` and a level-1 community's concepts by member count, both of the served run, so a
+community outside it has none; a concept's chunks by the weight of their membership; an entity's chunks by the score
+of their best link, nulls last. A chunk has none. A concept that the active growth run no longer holds (after a
+`regrow`, until a run of the new one is served) is no node: a community's children and `PART_OF` leave it out, while
+the served layout still draws its circle. A page holds at most `limit` children, within
+`IG_NAVIGATION_MAX_NODES`. `next_cursor` is where the next page starts, decimal digits; a cursor that is not one the
+API gives, a longer one included, is `invalid_request`, refused before the basis. The order is fixed, so the request has no `order`
+(PL-80). ponytail: a page is an offset into the sorted children; a key cursor when a node has too many to sort for
+each page.
+
+Health report. [Proposed] The markers of a run of the corpus, by layer and name, for role `operator`: the served
+run's by default. A marker's `value` is null where it cannot be computed. A run of another corpus, a run without
+markers (pruned, or never finished) and a corpus without a served run are `not_found`. The report carries no
+validator (PL-80).
 
 Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; `via` names a
 bridge's entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's
@@ -170,19 +242,32 @@ is `dense` plus the mode's lexical weight times `lexical` divided by the questio
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
-details with the status. An unknown reference is `404 not_found`.
+details with the status. An unknown reference is `404 not_found`. [Proposed] A community's successors come from
+`analytics_api.lineage_v1`, a concept's from `graph_api.concept_redirects_v1`; the web application follows a
+successor a bounded number of times (PL-59). [Proposed] A community's successors are the `to_ids` of the `merge` or
+`split` event whose `from_ids` hold it; a `retired` community names none (PL-80).
 
-Caching. `GET` responses carry an `ETag` derived from the basis (`epoch`, `run_id`, summary generation time) and
-`Cache-Control: private`. A request with a matching `If-None-Match` is answered `304`. The basis is read with the
-request, so a new epoch, run, passport or summary changes the `ETag` without a cache server and without the API
+Caching. `GET` responses carry an `ETag` derived from the basis (`epoch`, `run_id`, and the passports and summaries
+an answer carries) and `Cache-Control: private`. A request with a matching `If-None-Match` is answered `304`. The
+basis is read with the request, so a new epoch, run, passport or summary changes the `ETag` without a cache server and without the API
 consuming events. [Proposed] A corpus without an epoch answers with `basis.epoch = null` (section 7.1), and a response
 without an epoch carries no `ETag`: a validator made of a null basis would stay the same while the structural layer
-changes (PL-33). [Proposed] The `ETag` is `"<corpus_id>.<epoch>.<batch_seq>"`, the newest epoch and the newest
-sealed batch: a seal changes a chunk's details before the epoch that follows it (section 7.1). The graph's own changes
-between a seal and its epoch, by a growth, a resolution or a build, change the `ETag` with that epoch. An
-`If-None-Match` that names it, also as a weak validator, or that is `*`, is answered `304` before the read, once the
-request's parameters are valid. A request reads one snapshot: its statements run in one read-only transaction at
-repeatable read, so its basis and its data agree (PL-44).
+changes (PL-33). [Proposed] The `ETag` starts with the newest epoch and the newest sealed batch,
+`"<corpus_id>.<epoch>.<batch_seq>…"`: a seal changes a chunk's details before the epoch that follows it (section
+7.1). The graph's own changes between a seal and its epoch, by a growth, a resolution or a build, change the `ETag`
+with that epoch. An `If-None-Match` that names it, also as a weak validator, or that is `*`, is answered `304` before
+the read, once the request's parameters are valid. A request reads one snapshot: its statements run in one read-only
+transaction at repeatable read, so its basis and its data agree (PL-44). [Proposed] From Stage 9 the `ETag` also
+follows what the answers describe (PL-59), and every graph read carries the same one,
+`"<corpus_id>.<epoch>.<batch_seq>.<described>"`; `getMap` carries it and answers `304` as the other reads do.
+`described` is the first 16 hexadecimal digits of an MD5 digest of the served run and layout, the corpus's succeeded
+run, the bound `passport` and `summary` profiles (a rebound `summary` turns a summary stale without touching its row),
+and the sums of the change stamps of the corpus's passports and of its summaries. A stamp is positive and moves
+forward with every change of its row, so a sum moves with a refreshed, added or removed row and with every change of
+a summary's state, in whatever order the changes commit; the newest stamp alone misses a change that commits after a
+later one, and a count adds nothing to the sum. A run's write changes the succeeded run, and it moves a community
+outside the served run to its newest kept run (PL-80). ponytail: two index-only scans of a corpus's passports and
+summaries per read; a per-corpus change counter when a corpus holds too many nodes for that.
 
 Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGATION_STATEMENT_TIMEOUT`, set on the
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
@@ -216,9 +301,18 @@ stateDiagram-v2
 ```
 
 The layout of a run is built after the run's community passports, so a run reaches the map with its titles and top
-terms. Until then the map keeps the previous run. Community details, children and `PART_OF` read the served run
-(`served.run_id`), so the map and the details always agree; search, chunk and concept details use the newest data at
-once. Before the first run exists, the map is empty and the status endpoint says why; search already works.
+terms. Until then the map keeps the previous run. Community details, children, `PART_OF`, `BRIDGES`, a concept's
+parent, the map and the health report's default read the served run (`served.run_id`), so the map and the details
+always agree; search, chunk, entity and concept details use the newest data at once. Before the first run exists, the
+map is empty and the status endpoint says why; search already works.
+
+[Proposed] `served` is the one switch (PL-59). A corpus without a served run answers `not_found` for a community and
+for the health report without a `run_id`, and an empty map. So does a corpus whose served run analytics has pruned,
+which takes more failed layouts in a row than analytics keeps earlier runs
+([05 §5](05-analytics-ssd.md#5-data-model-and-persistence)). `GET /status` says which case it is: no run yet, no
+layout yet, or a served run that is pruned. [Proposed] Its `map_state` is `no_run` (no succeeded run), `no_layout` (a
+succeeded run, none served), `served` or `pruned`, beside `run_id` and `layout`, the served run and layout profile
+(PL-80).
 
 [Proposed] A corpus that binds no `growth` profile never has an epoch, as an epoch names a growth run (the evaluation
 corpus of section 10 is one). Its read and search responses carry `basis.epoch = null`, and `GET /status` gives a null
@@ -226,17 +320,31 @@ epoch and a null lag (PL-33).
 
 ### 7.2 Layout build (`navigation.build_layout`)
 
-1. In one `REPEATABLE READ` transaction read the run's communities, memberships and `community_edges`, and the
-   supergraph edges inside each level-1 community.
-2. Place the top level from its weighted edges; then each node's children inside the parent's area; initial
-   positions from the previous layout where a community continues (lineage).
+1. In one `REPEATABLE READ` transaction read the run's communities of both levels with their parents and
+   `memberships`, and the concepts of each level-1 community with their member counts. [Proposed] Edges place
+   nothing, so the build reads none (PL-60).
+2. [Proposed] Pack the circles by the rule of section 5: level-2 circles in the unit circle, level-1 circles inside
+   their parent, concepts inside theirs; areas by `memberships`, siblings by area descending, then by id. Nothing is
+   taken from the previous layout, so two builds of one run and profile give equal rows (PL-60).
 3. In one transaction: write `layout_nodes`, set the layout `ready`, switch `served` to this run and layout unless
-   the served run finished later than this one (layout jobs are not ordered), append `navigation.layout.built.v1`.
-   This mirrors the switch of `current_run` in [05 §7.2](05-analytics-ssd.md#72-steps-of-a-run).
+   a run of a newer epoch (`runs_v1.based_on_epoch`) is already served, since layout jobs are not ordered, and append
+   `navigation.layout.built.v1`. This mirrors the switch of `current_run` in
+   [05 §7.2](05-analytics-ssd.md#72-steps-of-a-run). [Proposed] A failed build sets the layout `failed` and leaves
+   `served` as it was (PL-60).
 
-Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and completes.
+Key: (`run_id`, `layout_profile`). A repeated job finds a `ready` layout and completes. [Proposed] The job takes the
+run and its epoch from its input. A run without communities (one that analytics has pruned, or never wrote) completes
+the job without work and without an event. The layout is `building` from before the packing, in a statement of its
+own, and `failed` after an error, a lost lease included. The read of step 1 also takes the corpus's newest epoch,
+which the build records (10 §8 rule 3): a concept's member count is the one it reads, at or beyond that epoch, as the
+export's values changed in place are (05 §6). The transaction of step 3 also deletes the layouts of runs that analytics
+has pruned, but the served one (PL-78) and the build's own: if analytics pruned its run meanwhile, the next build
+deletes it, so the event's count stays true. A layout's `metrics` are the seconds of its read and packing, its
+circles and the epoch it saw, `{"seconds", "nodes", "epoch"}`, and `/metrics` gives those of each corpus's served
+layout; the event's `levels` counts the layout's levels, concepts included (PL-79).
 
-`navigation-api` only reads `served` and the layouts; it writes nothing.
+`navigation-api` only reads `served` and the layouts; it writes nothing. [Proposed] It runs under a read-only role,
+and the build under the `navigation` role (section 9; PL-59).
 
 ### 7.3 Search
 
@@ -317,11 +425,12 @@ Relations and their contracts:
 | `RELATED_TO` | concept ↔ concept | `graph_api.concept_related_v1` |
 | `MENTIONS`, `NAMES` | chunk ↔ entity | `graph_api.chunk_entities_v1` (bridging entities unless asked otherwise) |
 | `CO_MENTIONED` | entity ↔ entity | `graph_api.entity_comention_v1` |
-| `BRIDGES` | concept ↔ concept | `analytics_api.supergraph_edges_v1` |
-| `PART_OF` | concept → community → community | `analytics_api.community_members_v1`, `communities_v1` |
+| `BRIDGES` | concept ↔ concept; community ↔ community of one level | `analytics_api.supergraph_edges_v1`; `analytics_api.community_edges_v1` (both of the served run; PL-60) |
+| `PART_OF` | concept → community → community | `analytics_api.community_members_v1`, `communities_v1` (of the served run) |
 
 [Proposed] Truncation of a hub follows a fixed order, so every call returns the same neighbours: weight descending,
-nulls last, then the neighbour's id. `BRIDGES` and `PART_OF` are refused until Stage 6 (section 6.1; PL-31, PL-34).
+nulls last, then the neighbour's id. `BRIDGES` and `PART_OF` are refused until Stage 9 (section 6.1; PL-31, PL-34,
+PL-59). [Proposed] From WP9.3 they read the served run, and reach nothing without one (PL-80).
 
 [Proposed] As built in release v0 (PL-44), one recursive statement serves both endpoints, for one hop or two:
 
@@ -338,6 +447,9 @@ nulls last, then the neighbour's id. `BRIDGES` and `PART_OF` are refused until S
 - An edge's direction is its relation's: chunk to concept (`ACTIVATES`), chunk to entity (`MENTIONS`, `NAMES`),
   the lower id to the higher (`RELATED_TO`, `CO_MENTIONED`).
 - `RELATED_TO` from the higher concept reads an index on `concept_hi` ([04 §5](04-graph-ssd.md#5-data-model-and-persistence)).
+- [Proposed] `PART_OF` runs from a concept to its level-1 community and from that to its level-2 one, without a
+  weight; `BRIDGES` runs from the lower id to the higher, with the edge's weight. From a community and from the higher
+  end they read the indexes of migration 0033 ([05 §5](05-analytics-ssd.md#5-data-model-and-persistence); PL-80).
 
 Path finding between two nodes is not offered in the first version (section 12, N-4).
 
@@ -350,8 +462,8 @@ Path finding between two nodes is not offered in the first version (section 12, 
 | all data services | read contracts | a contract view missing a column the API expects fails the start-up check, not a request |
 | `llm-gateway` | query embedding | unavailable or slow beyond the request deadline: lexical fallback, reported in the response |
 | `description-api` | summary on demand | unavailable: `503 dependency_unavailable` for the summary; the node details endpoint is unaffected |
-| `analytics` | a run triggers a layout | covered by section 7.1 |
-| `coordinator` | the layout job; `pipeline_api` for status | — |
+| `analytics` | a run triggers a layout | covered by section 7.1; [Proposed] a served run that analytics has pruned is answered as no served run (PL-59) |
+| `coordinator` | the layout job; `pipeline_api` for status | [Proposed] The web application polls `GET /status` for progress; the coordinator's `events:stream` is not used before Stage 10 (PL-59) |
 | web application | HTTP | the application is static files; it holds no secret and no data between sessions |
 
 A start-up check compares the corpus's `embedding` profile with what the gateway's `embedding` route reports
@@ -377,10 +489,10 @@ Sequence: the last steps of
 
 | Aspect | `navigation-api` | `navigation-layout` | Web application |
 |---|---|---|---|
-| Runtime | CPU container, stateless | CPU container | static files served by the reverse proxy |
+| Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
-| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL` | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT` | the API base path |
-| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] Before Stage 9 the `navigation` role owns no table, so `navigation-api` uses it and no separate read-only role is made (PL-34) | database credential (role `navigation`, the writer of its schema) | none |
+| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
+| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the two search functions (`EXECUTE` on `lexical_search_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 
@@ -390,6 +502,71 @@ Sequence: the last steps of
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.
+
+One container. [Proposed] In this version `navigation-api` and `navigation-layout` run in one container, as
+[11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging) has it: the API under
+`navigation_reader`, the layout worker as a thread under `navigation`, each with its own database address. The grants, not
+the code, keep the API read-only (PL-59). At its start the process registers its profile set (`profiles.json`: the
+`packed` layout profile) as `navigation`, and ends if the database is out of reach, as the other processes do, so
+that its restart policy starts it again (PL-78).
+
+Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
+build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asked for the corpus with the
+token, since listing corpora was the operator's, until M-run let a reader list them (PL-98) and the page opened on
+the corpora (PL-101, below). A community drawn at least 120 pixels across shows its children; every
+map answer holds the circles that meet the window it was asked for, so it is asked again for a window it does not
+contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
+status names another served run, layout profile or map state, or an answer names another run than the map holds
+(PL-84). An entity's panel lists at most 20 chunks that mention
+it and the concepts those chunks activate, and says when a list was cut. Its pure functions
+are tested by `node --test` in the gate's `contracts` stage (`tests/web`), the reading of a summary's event stream
+on streams cut anywhere, a broken one included. A node's panel asks for the summary of an active concept or community
+as a stream when it opens (06 §6.1): the body text shows as it comes, marked as being written, and the closing
+`summary` replaces it; an `error`, or a stream that breaks or ends without `done`, drops that text, shows again the
+summary the stream opened with, if any, and says why no new one came. A held summary shows with its state (`stale`
+among them), and once a stream has ended the panel offers to write the summary again (`refresh`). Opening another
+panel aborts the stream; the generation it started goes on and is stored (PL-91). The reverse proxy answers a request for an existing file of `web/`, and the root as
+its `index.html`, without a token, before its refusal of an anonymous request: the files hold no secret. Every other
+path behaves as before: `/v1/` and the diagnostics refuse an anonymous request, and an unknown path is the proxy's
+`not_found`. Only a `GET` or `HEAD` takes that route, and its answers carry the security headers of 11 §6 (PL-82). The
+page asks once for a token and keeps it for the browser session only; the tokens are the proxy's development identities
+until O-5. The page and the API share one origin, so no CORS is configured. Every string that comes from a corpus or a
+model is set as text, never as markup, under a content security policy that allows no inline script
+([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The page draws the served window of circles and
+labels, zooms into a circle by asking for its children, and has panels for a node (passport, summary), a chunk and an
+entity's other chunks and concepts, and a search box (N-3 for this version). It follows a successor a bounded number of
+times, and moves its window to the `position` of a node reached in another branch; a node without one opens its panel
+and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's `events:stream` arrives
+with Stage 10.
+
+[Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
+the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
+a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
+`#<corpus>` still opens one directly, and an unknown one, or a name that is no corpus's id, leads back to the list. With no corpus, and on a corpus
+`demo` that has neither a load nor a sealed batch yet (a start that failed before its load), it offers the
+demonstration load as its empty state, with one button, which needs the administrator's token. The button creates corpus `demo` with the
+deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
+([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
+repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
+polled as the status is; a load whose job died shows a retry. The page holds a
+token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
+The page takes the design of the owner's visual reference (its tokens, type scale, components and layout, as the
+plan lists them) and none of its identity: no icon, mark or name of the reference or its makers, and not its own
+typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their
+open licence, so the content security policy allows fonts from the page's own origin
+([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
+page's custom properties, read once, and the canvas is drawn again once the page's fonts have loaded: a concept is
+a dark disc, a community a tint of the pane that deepens with each level, outlines and bridges are hairlines, the
+accent marks the selected circle, and labels are in the page's sans-serif face. The reference has no graph screen,
+so the drawing takes these from its tokens. It marks no search hit, since a search answers with chunks and a chunk
+has no circle of its own, so the results are listed in the details' pane; and it marks no state of a node, whose
+summary's state its panel shows. Only what the page has is
+drawn: no screen, tab or dialog is built because the reference shows one. Every colour is a custom property of the
+style sheet, and its node tests hold every text colour to a contrast of 4.5 on every surface, the inverse text held on
+its own fills (the reference's third text step is nudged up to pass on the raised surface), every property read to
+its definition, and the markup and the modules to no image, icon element or inline style. The top bar holds the
+product's name, the open corpus as the way back to the list, the status line and sign-out; the map's pane holds search, its mode as a segmented control, and the canvas; the details
+are the right pane, 340 pixels wide.
 
 ---
 
@@ -442,10 +619,10 @@ Acceptance criteria:
 |---|---|
 | Reusable as is | `residual_queries`, `pinned_ranking`, `unit` (lac: `v4_entity_bridges/query.py`); `word_grams` and `words` for the asked names (lac: `v4_entity_bridges/mentions.py`); the Cypher queries in lac `docs/cypher/queries/` (`bridge_expansion_v4.cypher`, `rag_subgraph_v4.cypher`) as the specification of the SQL statements that replace them |
 | Replaced | the static sphere; the array form of `EntityGraph.bridges` by a SQL join over `chunk_entities_v1` |
-| Rendering | [Intended] a WebGL graph renderer in the browser (the proposal names two candidates). The choice is a front-end decision and does not affect the API. |
+| Rendering | [Intended] a WebGL graph renderer in the browser (the proposal names two candidates). The choice is a front-end decision and does not affect the API. [Proposed] This version draws on Canvas 2D in plain static files, with no build step and no dependency (N-2; PL-61). A map response is capped and only one module draws, so a WebGL renderer can replace it when a served window holds more circles than a canvas draws smoothly. |
 | Graph extension | [Intended, with the proposal's own caveats] an in-database graph engine for the backbone. Not used: the validated traversals are one and two hops, which indexed joins serve, and the extension keeps a private copy of the compiled graph per connection. A pilot in Stage 9 measures relational expansion; only a miss reopens the question ([ADR 0010](../adr/0010-graph-navigation-and-visualisation.md)). |
 | Risk | the candidate approximation in search (section 7.3) |
-| Risk | layout quality and stability are visual properties with no automatic test; the acceptance is a review on real data |
+| Risk | layout quality and stability are visual properties with no automatic test; the acceptance is a review on real data. [Proposed] The packing keeps no positions between runs, so a node may move after a run (section 5; PL-60) |
 | Risk | a composed map response for a level with thousands of nodes; `bbox` and `limit` bound it, and the layout's nesting keeps the top level small |
 
 ---
@@ -455,8 +632,8 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | N-1 | A read-only backend and a separate web application; relational traversal first. | Accepted (2026-12-04): [ADR 0010](../adr/0010-graph-navigation-and-visualisation.md) |
-| N-2 | Layout algorithm and renderer. | Open; decided by a prototype on real data in Stage 9 |
-| N-3 | Is the search endpoint a product feature of the map (a search box) or an API for other systems as well? It decides rate limits and whether results need access filtering per document (C-1 in [10 §12](../infrastructure/10-contracts-and-data-models.md#12-open-questions); corpus-level access only in this version, decided 2026-12-06). | Open; the product owner |
+| N-2 | Layout algorithm and renderer. | Decided for this version (owner, 2026-12-07; PL-61): nested circle packing computed on the server (section 5), drawn on Canvas 2D. On real data at the Stage 9 gate the owner found the map readable enough for now (2026-12-09, [report](../../reports/stage9-mind-map.md)); a force-directed layout and a WebGL renderer stay the later alternatives |
+| N-3 | Is the search endpoint a product feature of the map (a search box) or an API for other systems as well? It decides rate limits and whether results need access filtering per document (C-1 in [10 §12](../infrastructure/10-contracts-and-data-models.md#12-open-questions); corpus-level access only in this version, decided 2026-12-06). | Decided for this version (PL-61): a search box of the map. An API for other systems, with its rate limits and per-document filtering, stays open for the product owner |
 | N-4 | Path finding between two nodes. | Not in the first version; bounded bidirectional search can be added on the same contracts |
 | N-5 | Question answering: synthesis, a query router, a corpus-wide (community-based) path. | Open (O-6); the proposal's Phase 4 includes it, the brief does not |
 | N-6 | The embedding model at query time must be the corpus's; a hosted model that is later withdrawn forces a `rebuild_corpus`. | Risk, recorded; it is a reason to prefer a self-hosted embedding model |

@@ -191,7 +191,11 @@
           },
           "nodes_updated": { "$ref": "common.schema.json#/$defs/count" },
           "summaries_staled": { "$ref": "common.schema.json#/$defs/count" },
-          "passport_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+          "passport_profile": { "$ref": "common.schema.json#/$defs/profile_id" },
+          "members_without_parts": {
+            "description": "Community scope: member concepts left out of a level's sums for lack of stored parts, once per level (06 §7.3, PL-76).",
+            "$ref": "common.schema.json#/$defs/count"
+          }
         }
       },
       "description.summaries.generated.v1": {

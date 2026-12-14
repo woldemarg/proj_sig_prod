@@ -11,9 +11,10 @@ info:
     returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus alias, resolved at request entry;
     responses name the `corpus_id`. A read that depends on derived data carries `basis`; its `epoch` is null for a
     corpus that has no epoch, such as one without a `growth` profile, and such a response carries no `ETag` (PL-33).
-    Release v0 leaves the fields of later stages null (`parent`, `passport`, `summary`, `basis.run_id`) and refuses the
-    relations `BRIDGES` and `PART_OF` with `invalid_request` (PL-34). Operations marked `x-implemented-in` arrive with
-    that stage.
+    The map, communities, a node's parent and position, `PART_OF` and `BRIDGES` are those of the served run, which a
+    layout build switches (07 §7.1); without a served run, or with one that analytics has pruned, the map is empty, a
+    community is `not_found` and those relations reach nothing (PL-59, PL-80, PL-81). Operations marked
+    `x-implemented-in` arrive with that stage.
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -89,10 +90,14 @@ paths:
     get:
       tags: [map]
       operationId: getMap
-      x-implemented-in: Stage 9
       description: >
-        (`reader`) One level of the served run's map: its nodes with their positions and its edges; with `parent`, the
-        children of that node; with `bbox`, those inside the viewport.
+        (`reader`) One level of the served layout: its circles and the `BRIDGES` between them; with `parent`, the
+        children of that community, whose level follows from it (a `level` that contradicts it, and a parent that is
+        not a community, are `invalid_request`; one not on the map is `not_found`); with `bbox`, the circles that meet
+        the viewport. The nodes come largest first, at most `limit`, and the edges heaviest first, at most
+        `IG_NAVIGATION_MAX_EDGES`; `truncated` says either was cut. A concept the active growth run no longer holds is
+        not on the map. A level the served layout does not hold, and a corpus without a served run, give an empty
+        map (PL-81).
       security:
         - userId: []
           userRoles: []
@@ -103,20 +108,29 @@ paths:
           schema: { type: integer, minimum: 0 }
         - name: parent
           in: query
+          description: A community; the map is its children.
           schema:
             $ref: '#/components/schemas/NodeRef'
         - name: bbox
           in: query
-          description: The viewport as `x0,y0,x1,y1`.
+          description: >
+            The viewport as `x0,y0,x1,y1`, four finite numbers with `x0 <= x1` and `y0 <= y1`, in the frame of the unit
+            circle.
           schema: { type: string }
         - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: The map's nodes and edges.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Map'
+        '304':
+          description: Unchanged since the `ETag` the request named.
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -130,7 +144,9 @@ paths:
       operationId: getNode
       description: >
         (`reader`) A node's details. A `merged` or `split` node answers with its status and `redirect`; a `retired` or
-        `dormant` node with its last known details and its status; an unknown one is `not_found`.
+        `dormant` node with its last known details and its status; an unknown one is `not_found`. A community of the
+        served run is read from that run, where it is `active`; another from its newest kept run, else from its
+        identity row; none without a served run (PL-80).
       security:
         - userId: []
           userRoles: []
@@ -159,9 +175,11 @@ paths:
     get:
       tags: [graph]
       operationId: getChildren
-      x-implemented-in: Stage 6
       description: >
-        (`reader`) A community's child communities or concepts; a concept's chunks by weight; an entity's chunks.
+        (`reader`) A node's children, heaviest first, then by type and id: a level-2 community's level-1 communities
+        by `memberships` and a level-1 community's concepts by member count, in the served run; a concept's chunks by
+        the weight of their membership; an entity's chunks by their best link's score, nulls last. A chunk has none
+        (PL-80).
       security:
         - userId: []
           userRoles: []
@@ -171,16 +189,19 @@ paths:
           in: query
           description: Opaque; the `next_cursor` of the previous page.
           schema: { type: string }
-        - name: order
-          in: query
-          schema: { type: string, enum: [size, weight] }
+        - $ref: '#/components/parameters/IfNoneMatch'
       responses:
         '200':
           description: A page of children.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Children'
+        '304':
+          description: Unchanged since the `ETag` the request named.
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -250,7 +271,7 @@ paths:
           schema: { type: integer, minimum: 1, maximum: 2, default: 1 }
         - name: relations
           in: query
-          description: The relations to follow; every relation of v0 by default.
+          description: The relations to follow; every relation by default.
           schema:
             type: array
             items:
@@ -356,9 +377,10 @@ paths:
     post:
       tags: [map]
       operationId: getSummary
-      x-implemented-in: Stage 8
       description: >
-        (`reader`) The node's summary, forwarded to the description API (06 §6.1); a stream is passed through.
+        (`reader`) The node's summary, forwarded to the description API (06 §6.1); a stream is passed through. An
+        error of the description API comes back as it gave it, but a refusal of navigation's own token, which is
+        `dependency_unavailable`, as is a description API out of reach.
       security:
         - userId: []
           userRoles: []
@@ -383,10 +405,16 @@ paths:
             application/json:
               schema:
                 type: object
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '502': { $ref: '#/components/responses/Error' }
         '503': { $ref: '#/components/responses/Error' }
+        '504': { $ref: '#/components/responses/Error' }
   /v1/corpora/{corpus_id}/status:
     parameters:
       - $ref: '#/components/parameters/CorpusId'
@@ -416,14 +444,16 @@ paths:
     get:
       tags: [operations]
       operationId: getHealthReport
-      x-implemented-in: Stage 6
-      description: (`operator`) The health markers of a run, the served one by default.
+      description: >
+        (`operator`) The health markers of a run of the corpus, the served one by default; `not_found` for a run
+        without markers, one that analytics has pruned, and without a served run.
       security:
         - userId: []
           userRoles: []
       parameters:
         - name: run_id
           in: query
+          description: The served run by default.
           schema: { type: string, format: uuid }
       responses:
         '200':
@@ -476,11 +506,15 @@ components:
     IfNoneMatch:
       name: If-None-Match
       in: header
-      description: An `ETag` of an earlier response; the same basis and newest sealed batch answer `304`.
+      description: An `ETag` of an earlier response; a read whose `ETag` is still that one answers `304`.
       schema: { type: string }
   headers:
     ETag:
-      description: Derived from the response's basis and the corpus's newest sealed batch; absent when its epoch is null (PL-33, PL-44).
+      description: >
+        Derived from the response's basis and the corpus's newest sealed batch; absent when its epoch is null (PL-33,
+        PL-44). From Stage 9 it also derives from the served run and layout, the corpus's succeeded runs, the bound
+        `passport` and `summary` profiles, and the sums of the change stamps of the corpus's passports and of its
+        summaries (PL-59, PL-80).
       schema: { type: string }
     CacheControl:
       description: '`private`.'
@@ -557,10 +591,12 @@ components:
           $ref: '#/components/schemas/NodeStatus'
         label:
           type: [string, 'null']
-          description: An entity's canonical form, a chunk's document title; null for a concept.
+          description: An entity's canonical form, a chunk's document title; null for a concept and a community.
         size:
           type: [integer, 'null']
-          description: A concept's members, an entity's chunks; null for a chunk.
+          description: >
+            A concept's members, an entity's chunks, a community's `memberships` in the run it is read from; null for
+            a chunk.
     Edge:
       type: object
       required: [relation, source, target, weight]
@@ -574,7 +610,7 @@ components:
         weight: { type: [number, 'null'] }
     NodeDetail:
       type: object
-      required: [node_ref, type, status, redirect, parent, label, size, counts, passport, summary, basis]
+      required: [node_ref, type, status, redirect, parent, position, label, size, counts, passport, summary, basis]
       properties:
         node_ref:
           $ref: '#/components/schemas/NodeRef'
@@ -590,9 +626,17 @@ components:
                 $ref: '#/components/schemas/NodeRef'
             - type: 'null'
         parent:
-          description: The community above the node in the served run; null until Stage 6.
+          description: >
+            The community above the node in the served run: a concept's level-1 community, a level-1 community's
+            parent; null otherwise.
           anyOf:
             - $ref: '#/components/schemas/NodeRef'
+            - type: 'null'
+        position:
+          description: >
+            The node's circle in the served layout; null for a node the layout does not hold (PL-59).
+          anyOf:
+            - $ref: '#/components/schemas/Position'
             - type: 'null'
         label: { type: [string, 'null'] }
         size: { type: [integer, 'null'] }
@@ -600,9 +644,14 @@ components:
           type: object
           description: >
             The node's numbers and roles from its read contracts: an entity's mention and name degrees and their
-            statuses, a concept's members, a chunk's concepts and entities.
-        passport: { type: [object, 'null'] }
-        summary: { type: [object, 'null'] }
+            statuses, a concept's members, a chunk's concepts and entities, a community's level, concepts and
+            `memberships` and the run they are read from, null for its identity row.
+        passport:
+          type: [object, 'null']
+          description: The node's row of `description_api.passports_v1` but its key; null without one.
+        summary:
+          type: [object, 'null']
+          description: The node's row of `description_api.summaries_v1` but its key; null without one.
         basis:
           $ref: '#/components/schemas/Basis'
     Graph:
@@ -741,7 +790,7 @@ components:
           $ref: '#/components/schemas/Basis'
     CorpusStatus:
       type: object
-      required: [corpus_id, newest_batch_seq, epoch, lag, run_id, layout, profiles, profile_mismatch]
+      required: [corpus_id, newest_batch_seq, epoch, lag, run_id, layout, map_state, profiles, profile_mismatch]
       properties:
         corpus_id: { type: string }
         newest_batch_seq: { type: [integer, 'null'] }
@@ -751,6 +800,12 @@ components:
           description: The sealed batches newer than the epoch's; null without an epoch.
         run_id: { type: [string, 'null'], format: uuid }
         layout: { type: [string, 'null'] }
+        map_state:
+          type: string
+          description: >
+            No succeeded run yet, a run but no layout served yet, a served run, or a served run that analytics has
+            pruned (07 §7.1).
+          enum: [no_run, no_layout, served, pruned]
         profiles:
           type: object
           description: The bound profile of each kind.
@@ -791,6 +846,14 @@ components:
         summary_state:
           type: string
           enum: [absent, fresh, stale, generating, failed, closed]
+    Position:
+      type: object
+      required: [level, x, y, r]
+      properties:
+        level: { type: integer }
+        x: { type: number }
+        y: { type: number }
+        r: { type: number }
     SummaryRequest:
       type: object
       properties:
@@ -808,4 +871,4 @@ components:
             properties:
               layer: { type: string }
               marker: { type: string }
-              value: { type: number }
+              value: { type: [number, 'null'] }

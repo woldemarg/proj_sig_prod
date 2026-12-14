@@ -12,11 +12,11 @@ from typing import Any
 import pytest
 from contracts import validator
 from fastapi.testclient import TestClient
-from ig_coordinator import api
+from ig_coordinator import api, scheduler
 from ig_coordinator.rules import EPOCH, RUN
-from ingestiontest import OPERATOR
+from ingestiontest import OPERATOR, READER
 from pgtest import connect, held, needs_database, role_url
-from pipelinetest import GROW, PROFILE, enqueue, envelope, job, publish, sealed_event
+from pipelinetest import GROW, PROFILE, bind, claim_run, enqueue, envelope, job, publish, sealed_event
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -60,7 +60,7 @@ def test_every_operation_refuses_a_request_without_the_identity_headers(client: 
         if path.startswith("/v1/")
         for method in item
     ]
-    assert len(operations) == 13
+    assert len(operations) == 14
     for method, path in operations:
         assert error(client.request(method, path)) == (401, "unauthenticated"), (method, path)
     reader = {"X-User-Id": "reader-1", "X-User-Roles": "reader"}
@@ -129,6 +129,34 @@ def test_an_admin_creates_a_corpus_binds_and_unbinds_profiles_and_reads_it_back(
     assert audit(url) == [("admin-1", "put_corpus", "d")] * 3
     refused = client.put("/v1/corpora/e", json={"title": "T", "profiles": {}}, headers=OPERATOR)
     assert error(refused) == (403, "forbidden")
+
+
+def test_a_corpus_created_without_profiles_binds_the_newest_registered_default_of_each_kind(url: str) -> None:
+    bind(url, growth=PROFILE)
+    with TestClient(api.create(role_url(url, "coordinator"), {"growth": "test", "analytics": "p"})) as client:
+
+        def put(corpus_id: str) -> Any:
+            return client.put(f"/v1/corpora/{corpus_id}", json={"title": "T"}, headers=ADMIN)
+
+        unregistered = put("d")
+        assert (error(unregistered), unregistered.json()["error"]["details"]) == (
+            (409, "conflict"),
+            {"kinds": ["analytics"]},
+        )
+        assert client.get("/v1/corpora/d", headers=OPERATOR).status_code == 404  # nothing was stored
+        analytics = register(url, "analytics")["analytics"]
+        [newer] = register(url, "growth", name="test", config='{"other": 1}').values()  # the same kind and name, later
+        assert put("d").json()["profiles"] == {"growth": newer, "analytics": analytics}
+        sealed(url, 1)  # where a binding request that left a kind out would unbind it, and be refused (09 §6)
+        assert put("c").json()["profiles"] == {"growth": PROFILE}  # a corpus that exists keeps its bindings
+    assert audit(url) == [("admin-1", "put_corpus", "d"), ("admin-1", "put_corpus", "c")]
+
+
+def test_a_reader_lists_and_reads_the_corpora_and_may_not_create_one(client: TestClient, url: str) -> None:
+    bind(url, growth=PROFILE)
+    assert [c["corpus_id"] for c in client.get("/v1/corpora", headers=READER).json()["items"]] == ["c"]
+    assert client.get("/v1/corpora/c", headers=READER).json()["profiles"] == {"growth": PROFILE}
+    assert error(client.put("/v1/corpora/d", json={"title": "T"}, headers=READER)) == (403, "forbidden")
 
 
 def test_a_corpus_refuses_an_alias_name_an_unknown_or_mismatched_profile_and_a_bad_name(
@@ -200,16 +228,127 @@ def test_a_bound_chunking_or_embedding_profile_changes_only_with_a_new_corpus(cl
     assert corpus(client, "d", profiles, title="U").json()["profiles"] == profiles  # kept: the title changes
 
 
-def test_a_corpus_refuses_the_kinds_whose_jobs_the_scheduler_cannot_coalesce_yet(client: TestClient, url: str) -> None:
+def register(url: str, *kinds: str, name: str = "p", config: str = "{}") -> dict[str, str]:
     with connect(url, "coordinator") as conn:
-        kinds = ("analytics", "passport", "summary")
-        profiles = {
-            k: conn.execute("SELECT pipeline.register_profile(%s, 'p', '{}')", (k,)).fetchone()[0] for k in kinds
-        }
-    refused = corpus(client, "d", profiles)
-    assert error(refused) == (400, "invalid_request")
-    assert refused.json()["error"]["details"] == {"kinds": ["analytics", "passport"]}
-    assert corpus(client, "d", {"summary": profiles["summary"]}).status_code == 200
+        query = "SELECT pipeline.register_profile(%s, %s, %s)"
+        return {k: conn.execute(query, (k, name, config)).fetchone()[0] for k in kinds}
+
+
+def completed(url: str, based_on: int) -> str:
+    """Appends a run's completion on epoch `based_on`; the run's id."""
+    run = str(uuid.uuid4())
+    lineage = {"continuation": 0, "birth": 2, "expansion": 0, "contraction": 0, "split": 0, "merge": 0, "death": 0}
+    payload = {"run_id": run, "based_on_epoch": based_on, "levels": 1, "communities_by_level": {"0": 2}}
+    payload |= {"lineage": lineage, "analytics_profile": "analytics:p@000000000000"}
+    publish(url, envelope(RUN, f"run:{run}", payload))
+    return run
+
+
+def test_analytics_and_passport_are_fixed_each_from_its_own_first_job(client: TestClient, url: str) -> None:
+    profiles = register(url, "analytics", "passport", "summary")
+    others = register(url, "analytics", "passport", name="q")
+    bound = {"analytics": profiles["analytics"], "growth": PROFILE}
+    assert corpus(client, "c", bound).status_code == 200
+    sealed(url, 1)  # fixes the per-batch kinds, not these two
+    assert corpus(client, "c", bound | {"analytics": others["analytics"]}).status_code == 200  # before its job: free
+    assert corpus(client, "c", bound).status_code == 200
+
+    def asked(number: int) -> list[tuple[str, str, str, int]]:
+        epoch(url, number, 1)
+        with connect(url, "coordinator") as conn:
+            scheduler.schedule(conn, "c")
+        with connect(url) as admin:
+            query = "SELECT job_type, profile_id, status, sequence FROM pipeline.jobs WHERE job_type <> %s ORDER BY 1"
+            return admin.execute(query, (GROW,)).fetchall()
+
+    def refused(kind: str, kept: dict[str, str]) -> None:
+        unbound = {name: profile for name, profile in kept.items() if name != kind}
+        for change in (kept | {kind: others[kind]}, unbound):  # changed, or omitted and so unbound
+            answer = corpus(client, "c", change)
+            assert (error(answer), answer.json()["error"]["details"]) == ((409, "conflict"), {"kinds": [kind]})
+
+    assert asked(1) == [("analytics.detect_communities", profiles["analytics"], "queued", 1)]  # under the bound one
+    refused("analytics", bound)
+    for passport in (others["passport"], profiles["passport"]):  # a run's job does not fix the passport profile
+        assert corpus(client, "c", bound | {"passport": passport}).status_code == 200
+    bound |= {"passport": profiles["passport"]}
+    assert asked(2) == [  # the run raised to the newer epoch; the refresh asked under the bound passport profile
+        ("analytics.detect_communities", profiles["analytics"], "queued", 2),
+        ("description.refresh_concepts", profiles["passport"], "queued", 2),
+    ]
+    refused("analytics", bound)
+    refused("passport", bound)
+    kept = bound | {"summary": profiles["summary"]}  # other kinds stay free
+    assert corpus(client, "c", kept).json()["profiles"] == kept
+
+
+def run_analytics(client: TestClient, corpus_id: str = "c") -> Any:
+    return client.post(f"/v1/corpora/{corpus_id}/analytics:run", headers=OPERATOR)
+
+
+def test_an_operator_s_run_is_the_key_s_job_for_the_newest_epoch_enqueued_raised_or_found(
+    client: TestClient, url: str
+) -> None:
+    analytics = register(url, "analytics")["analytics"]
+    unbound = run_analytics(client)
+    assert error(unbound) == (409, "conflict") and "unbound" in unbound.json()["error"]["message"]
+    corpus(client, "c", {"analytics": analytics, "growth": PROFILE})
+    no_epoch = run_analytics(client)
+    assert error(no_epoch) == (409, "conflict") and "epoch" in no_epoch.json()["error"]["message"]
+    epoch(url, 1, 1)
+    first = run_analytics(client)
+    shown = (first.status_code, first.json()["scope"], first.json()["status"], first.json()["input"])
+    assert shown == (202, {"kind": "epoch", "id": "1"}, "queued", {"epoch": 1})
+    epoch(url, 2, 1)
+    raised = run_analytics(client).json()
+    assert (raised["job_id"], raised["scope"]["id"]) == (first.json()["job_id"], "2")
+    assert run_analytics(client).json()["job_id"] == raised["job_id"]  # already there: found
+    with connect(url, "coordinator") as conn:
+        conn.execute(
+            "INSERT INTO pipeline.campaigns (campaign_id, corpus_id, kind, from_profile, to_profile, status,"
+            " created_by) VALUES (gen_random_uuid(), 'c', 'regrow', %s, %s, 'running', 't')",
+            (PROFILE, PROFILE),
+        )
+        beside = run_analytics(client)
+        assert error(beside) == (409, "conflict") and "campaign" in beside.json()["error"]["message"]
+        conn.execute("UPDATE pipeline.campaigns SET status = 'cancelled'")
+    with connect(url) as admin:
+        admin.execute("UPDATE pipeline.jobs SET status = 'dead'")
+    dead = run_analytics(client)
+    assert (error(dead), dead.json()["error"]["details"]) == ((409, "conflict"), {"job_id": raised["job_id"]})
+    assert [a for a in audit(url) if a[1] == "run_analytics"] == [("operator-1", "run_analytics", "c")] * 3
+    assert error(run_analytics(client, "none")) == (404, "not_found")
+
+
+def test_an_operator_s_run_waits_for_a_run_being_failed_and_then_conflicts(client: TestClient, url: str) -> None:
+    corpus(client, "c", {"analytics": register(url, "analytics")["analytics"], "growth": PROFILE})
+    epoch(url, 1, 1)
+    run_analytics(client)
+    claimed = claim_run(url)
+    epoch(url, 2, 1)
+    failure = {"retryable": False, "code": "internal_error", "message": "failed"}
+    failing = ("SELECT pipeline.fail_job(%s, 'w', %s)", (claimed, Jsonb(failure)))
+    [answer] = held(url, [failing], lambda: run_analytics(client), role="analytics")
+    assert (error(answer), answer.json()["error"]["details"]) == ((409, "conflict"), {"job_id": claimed})
+
+
+def test_an_operator_s_run_waits_for_a_scheduler_pass_and_returns_the_job_it_enqueued(
+    client: TestClient, url: str
+) -> None:
+    analytics = register(url, "analytics")["analytics"]
+    corpus(client, "c", {"analytics": analytics, "growth": PROFILE})
+    epoch(url, 1, 1)
+    run_analytics(client)
+    epoch(url, 2, 1)
+    key = "analytics.detect_communities|c"
+    second = {"job_type": "analytics.detect_communities", "corpus_id": "c", "scope": {"kind": "epoch", "id": "2"}}
+    second |= {"profile_id": analytics, "ordering_key": key, "sequence": 2, "input": {"epoch": 2}}
+    second |= {"correlation_id": str(uuid.uuid4()), "causation_id": str(uuid.uuid4())}
+    a_pass = [(scheduler.HOLD, ("c",)), ("SELECT pipeline.enqueue_job(%s)", (Jsonb(second),))]
+    [answer] = held(url, a_pass, lambda: run_analytics(client), role="coordinator")
+    with connect(url) as admin:
+        [(enqueued,)] = admin.execute("SELECT job_id::text FROM pipeline.jobs WHERE sequence = 2").fetchall()
+    assert (answer.status_code, answer.json()["job_id"]) == (202, enqueued)
 
 
 def test_a_corpus_change_stopped_after_its_writes_stores_nothing(
@@ -241,11 +380,8 @@ def test_a_corpus_is_found_by_its_alias_and_summarises_the_newest_batch_epoch_an
     sealed(url, 2)
     epoch(url, 2, 1)
     epoch(url, 3, 1)
-    lineage = {"continuation": 0, "birth": 2, "expansion": 0, "contraction": 0, "split": 0, "merge": 0, "death": 0}
-    for run in (str(uuid.uuid4()), str(uuid.uuid4())):  # the second is the newest
-        payload = {"run_id": run, "based_on_epoch": 3, "levels": 1, "communities_by_level": {"0": 2}}
-        payload |= {"lineage": lineage, "analytics_profile": "analytics:p@000000000000"}
-        publish(url, envelope(RUN, f"run:{run}", payload))
+    completed(url, 3)
+    run = completed(url, 3)  # the newest
     found = client.get("/v1/corpora/a", headers=OPERATOR).json()
     assert (found["corpus_id"], found["aliases"]) == ("c", ["a"])
     assert (found["last_sealed_batch"], found["last_epoch"], found["last_run"]) == (2, 3, run)

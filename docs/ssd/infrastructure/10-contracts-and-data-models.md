@@ -93,7 +93,7 @@ The prototype numbers anchors and names separately, by first appearance (lac: `v
 | `MENTIONS` | (`chunk_id`, `entity_id`, `link_type = 'mention'`) | `graph` | `MENTIONS` |
 | `NAMES` | (`chunk_id`, `entity_id`, `link_type = 'name'`) | `graph` | `NAMES` |
 | `CO_MENTIONED` | (`entity_lo`, `entity_hi`), `entity_lo < entity_hi` | `graph` | `CO_MENTIONED` |
-| `BRIDGES` (supergraph edge) | (`concept_lo`, `concept_hi`) per analytics run | `analytics` | — (new) |
+| `BRIDGES` (supergraph edge; on the map also an edge between two communities of one level) | (`concept_lo`, `concept_hi`), or (`level`, `community_lo`, `community_hi`), per analytics run (PL-60) | `analytics` | — (new) |
 | `PART_OF` | (child `node_ref`, parent `community_id`) per analytics run | `analytics` | — (new; v1 had `SUPER_CONCEPT_OF`) |
 
 `edge_ref` = `<relationship>:<source id>:<target id>`, for example `RELATED_TO:120:455`.
@@ -209,7 +209,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `job_id` | UUID | yes | |
 | `job_type` | string | yes | `<service>.<verb>`; catalogue in section 5.1 |
 | `corpus_id` | string | yes | |
-| `scope` | object `{kind, id, seq?}` | yes | `kind` ∈ `document_version`, `batch`, `epoch`, `run`, `corpus`. `id`: `<document_id>:<version>`, the `batch_seq`, the epoch, the `run_id`; for `corpus`, the `campaign_id` of a job that a campaign creates at its start, else the `event_id` of the triggering event or the firing time of a timer. A recurring corpus job therefore gets a new key per trigger, and one trigger handled twice gets the same key. |
+| `scope` | object `{kind, id, seq?}` | yes | `kind` ∈ `document_version`, `batch`, `epoch`, `run`, `corpus`. `id`: `<document_id>:<version>`, the `batch_seq`, the epoch, the `run_id`; for `corpus`, the `campaign_id` of a job that a campaign creates at its start, else the `event_id` of the triggering event or the firing time of a timer; [Proposed, PL-99] for the load job, which a request starts, the `submission_id` the request opened. A recurring corpus job therefore gets a new key per trigger, and one trigger handled twice gets the same key. |
 | `profile_id` | string | yes | the bound profile of the kind given in section 5.1 |
 | `idempotency_key` | string | yes | `job_type\|corpus_id\|scope.kind:scope.id\|profile_id[\|campaign_id]`; unique |
 | `ordering_key` | string or null | yes | jobs sharing a key run one at a time, in `sequence` order, ties in enqueue order ([09 §3.1](09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)); the scheduler sets `<job_type>\|<corpus_id>`, naming the job type whose key the job shares (section 5.1); the replay jobs of a `regrow` and the job of a `reresolve` take `<job_type>\|<corpus_id>\|<campaign_id>` ([09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
@@ -219,7 +219,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `available_at` | timestamp | yes | earliest claim time (back-off) |
 | `lease_owner` / `lease_expires_at` | string / timestamp | when `running` | |
 | `input` | object | yes | per job type; references and watermarks only, never bulk data |
-| `result` | object or null | when `succeeded` | per job type; becomes the payload of the completion event |
+| `result` | object or null | when `succeeded` | per job type; becomes the payload of the completion event; [Proposed, PL-99] a job type without one (section 5.1) keeps it as the job's own, as the load's `{documents, skipped, batches}` |
 | `error` | error object (section 7) or null | when `failed` or `dead` | |
 | `correlation_id`, `causation_id` | UUID | yes | |
 | `traceparent` | string | no | W3C trace context, when tracing is on |
@@ -232,6 +232,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 |---|---|---|---|---|---|---|
 | `ingestion.process_document` | `ingestion` | `document_version` | `chunking` (the embedding profile is in `input`) | no | document registration (API); `ingestion.copy_documents` | `ingestion.document.ready.v1`; a final failure appends `ingestion.document.failed.v1` instead ([02 §7.2](../services/02-ingestion-ssd.md#72-ingestionprocess_document)) |
 | `ingestion.copy_documents` | `ingestion` | `corpus` | `chunking` | no | a `rebuild_corpus` campaign | none; the documents' own jobs report |
+| `ingestion.load_articles` | `ingestion` | `corpus` | `chunking` | no | `POST …/submissions:load` (API; [Proposed, PL-99]) | none; the documents' own jobs and the seals report; its result counts the titles that hold a document and those skipped ([02 §7.7](../services/02-ingestion-ssd.md#77-a-load-ingestionload_articles)) |
 | `entity.extract` | `entity` | `batch` | `extractor` | no | `ingestion.batch.sealed.v1`; a `reextract` campaign | `entity.batch.extracted.v1` |
 | `entity.resolve` | `entity` | `batch`, or `corpus` for the one job of a `reresolve` campaign (input `cause = reresolve`) | `resolution` | yes; a `reresolve` on a key of its campaign | `entity.batch.extracted.v1`; a `reresolve` campaign | `entity.batch.resolved.v1` |
 | `entity.consolidate` | `entity` | `corpus` | `resolution` | yes (shares the `entity.resolve` key) | timer | `entity.batch.resolved.v1` with `cause = consolidation` |
@@ -239,14 +240,17 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `graph.build_structural` | `graph` | `batch`, or `corpus` for `cause` `consolidation`, `threshold_sweep` or `reresolve` | `structural` | yes, by `through_change_seq` | `entity.batch.resolved.v1`; a `restructure` campaign | `graph.structural.built.v1` |
 | `graph.consolidate_concepts` | `graph` | `corpus` | `growth` | yes (shares the `graph.grow_latent` key) | timer | `graph.latent.grown.v1` with `cause = consolidation` |
 | `graph.publish_epoch` | `graph` | `batch` or `corpus` | `growth` | yes | both graph events for a batch (the latent event alone while no `structural` profile is bound); a graph event with a `cause` other than `batch` (the epoch that closes a campaign; [09 §8](09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) | `graph.epoch.published.v1` |
-| `analytics.detect_communities` | `analytics` | `epoch` | `analytics` | yes, coalesced | `graph.epoch.published.v1` (policy) | `analytics.run.completed.v1` |
+| `analytics.detect_communities` | `analytics` | `epoch` | `analytics` | yes, coalesced | `graph.epoch.published.v1` (policy); `POST /v1/corpora/{corpus_id}/analytics:run` (PL-51) | `analytics.run.completed.v1` |
 | `description.refresh_concepts` | `description` | `epoch` | `passport` | yes, coalesced | `graph.epoch.published.v1` | `description.passports.updated.v1` |
 | `description.refresh_communities` | `description` | `run` | `passport` | yes | `analytics.run.completed.v1` joined with `description.passports.updated.v1` (concepts) at or beyond the run's epoch | `description.passports.updated.v1` |
 | `description.prewarm` | `description` | `run` | `summary` | no | `description.passports.updated.v1` (community scope) | `description.summaries.generated.v1` |
 | `navigation.build_layout` | `navigation` | `run` | `layout` | no | `description.passports.updated.v1` (community scope) | `navigation.layout.built.v1` |
 
-"Coalesced" means that at most one job of the type is queued per corpus; a newer trigger raises the queued job's scope
-to its epoch instead of adding a job, and a trigger at or below the queued scope changes nothing.
+"Coalesced" means that a newer trigger raises the key's queued job of highest sequence to its epoch instead of adding
+a job: one `UPDATE` in the scheduler's transaction, and if the job was claimed meanwhile, the trigger is enqueued
+([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)). A trigger at or below the key's highest sequence over
+all its jobs changes nothing (PL-51). A key can still hold two queued jobs after a retryable failure; the claim rules
+order them.
 
 ---
 
@@ -284,7 +288,7 @@ rows through the producer's read contract (section 8). Schema: [`events.schema.j
 | `graph.structural.built.v1` | `graph` | `coordinator` (join for `graph.publish_epoch`) | `batch_seq` (null unless `cause = batch`), `cause` (`batch`, `consolidation`, `threshold_sweep`, `reresolve`), `through_change_seq`, `anchors_bridging`, `names_bridging`, `comention_edges`, `structural_profile` |
 | `graph.epoch.published.v1` | `graph` | `coordinator` (triggers `analytics.detect_communities`, `description.refresh_concepts`) | `epoch`, `cause`, `through_batch_seq`, `growth_run`, `counts`, `changed_concepts`, `changed_entities` |
 | `analytics.run.completed.v1` | `analytics` | `coordinator` (first input of the join for `description.refresh_communities`) | `run_id`, `based_on_epoch`, `levels`, `communities_by_level`, `lineage` (counts per lineage event type), `analytics_profile` |
-| `description.passports.updated.v1` | `description` | `coordinator` (community scope: triggers `navigation.build_layout` and `description.prewarm`; concept scope: second input of the join for `description.refresh_communities`) | `scope` (`concepts` or `communities`), `basis` `{epoch, run_id?}` (community scope: the run and its `based_on_epoch`), `nodes_updated`, `summaries_staled`, `passport_profile` |
+| `description.passports.updated.v1` | `description` | `coordinator` (community scope: triggers `navigation.build_layout` and `description.prewarm`; concept scope: second input of the join for `description.refresh_communities`) | `scope` (`concepts` or `communities`), `basis` `{epoch, run_id?}` (community scope: the run and its `based_on_epoch`), `nodes_updated`, `summaries_staled`, `passport_profile`; `members_without_parts` (community scope, PL-76) |
 | `description.summaries.generated.v1` | `description` | `coordinator` (progress, audit) | `origin` (`prewarm` or `on_demand`), `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | `navigation.layout.built.v1` | `navigation` | `coordinator` (progress, audit) | `run_id`, `levels`, `nodes`, `layout_profile` |
 | `pipeline.job.dead.v1` | `coordinator` | operators (alerting) | `job_id`, `job_type`, `scope`, `error` |
@@ -332,16 +336,22 @@ HTTP responses wrap it as `{"error": {...}}`.
 | `conflict` | 409 | false | idempotency key reused with a different body; state transition not allowed |
 | `payload_too_large` | 413 | false | `ingestion`, `llm-gateway` |
 | `unsupported_media_type` | 415 | false | `ingestion` |
-| `rate_limited` | 429 | true | `llm-gateway`, public APIs; carries `Retry-After` |
+| `rate_limited` | 429 | true (false when the chat provider reports a spend limit, PL-62) | `llm-gateway`, public APIs; carries `Retry-After` |
 | `dependency_unavailable` | 503 | true | a required dependency is down |
-| `upstream_error` | 502 | true (false when the provider refuses the gateway's credentials) | `llm-gateway`: the model provider failed |
+| `upstream_error` | 502 | true (false when the provider refuses the gateway's configuration: 401, 402, 403 or 404, PL-62) | `llm-gateway`: the model provider failed |
 | `upstream_timeout` | 504 | true | `llm-gateway`; the edge proxy, when a service does not answer in time |
-| `content_rejected` | 422 | false | `llm-gateway`: refusal or unfinished output; `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
+| `content_rejected` | 422 | false | `llm-gateway`: a refusal, or an empty completion with no fallback left (a cut-off answer is `finish_reason = length`, PL-62); `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
 | `profile_mismatch` | 409 | false | a stored row or a model endpoint does not match the bound profile |
 | `lease_lost` | — (jobs only) | true | the worker lost its lease |
 | `internal_error` | 500 | true | anything else |
 
 A job fails with `retryable = false` only when repeating the job with the same input cannot succeed.
+
+[Proposed, PL-62] The gateway maps a chat provider's failures to these codes by the client library's exception class
+and the provider's error type, not by the HTTP status alone, since an error inside a stream carries no useful status
+([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions)). An operation that declares
+one of these codes keeps it in its generated OpenAPI document, `422` included; the generator drops only the
+framework's own request-validation `422`.
 
 ---
 
@@ -367,21 +377,21 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `graph_api.concepts_v1` | `graph` | `concept_id`, `corpus_id`, `centroid`, `member_count`, `status`, `redirect_to`, `created_batch_seq`, `updated_batch_seq` (active growth run only) | `analytics`, `description`, `navigation` |
 | `graph_api.chunk_concepts_v1` | `graph` | `chunk_id`, `concept_id`, `corpus_id`, `weight`, `activation` (a cosine or a scaled dictionary coefficient, 04 §7.2: rank and threshold on `weight`), `assigned_batch_seq` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_related_v1` | `graph` | `concept_lo`, `concept_hi`, `corpus_id`, `weight` | `analytics`, `description`, `navigation` |
-| `graph_api.concept_redirects_v1` | `graph` | `from_concept_id`, `to_concept_id`, `corpus_id`, `kind` (`merge` or `split`), `epoch` | `description`, `navigation` |
+| `graph_api.concept_redirects_v1` | `graph` | `from_concept_id`, `to_concept_id`, `corpus_id`, `kind` (`merge` or `split`), `epoch` (created in Stage 6, empty until consolidation writes it; PL-52) | `analytics`, `description`, `navigation` |
 | `graph_api.entity_nodes_v1` | `graph` | `entity_id`, `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status`, `specificity` | `analytics`, `description`, `navigation` |
 | `graph_api.chunk_entities_v1` | `graph` | `chunk_id`, `entity_id`, `link_type`, `corpus_id`, `score` | `analytics`, `description`, `navigation` |
-| `graph_api.entity_comention_v1` | `graph` | `entity_lo`, `entity_hi`, `corpus_id` | `navigation` |
+| `graph_api.entity_comention_v1` | `graph` | `entity_lo`, `entity_hi`, `corpus_id` | `analytics` (health report; PL-52), `navigation` |
 | `graph_api.epochs_v1` | `graph` | `epoch`, `corpus_id`, `cause`, `through_batch_seq`, `growth_run`, `structural_profile`, `published_at`, `counts`, `thresholds` | all downstream |
-| `graph_api.epoch_changes_v1` | `graph` | `corpus_id`, `epoch`, `node_ref`, `change` (`created`, `members_changed`, `merged`, `split`, `status_changed`) | `description`, `analytics` |
+| `graph_api.epoch_changes_v1` | `graph` | `corpus_id`, `epoch`, `node_ref`, `change` (`created`, `members_changed`, `merged`, `split`, `status_changed`) | `description` |
 | `analytics_api.runs_v1` | `analytics` | `run_id`, `corpus_id`, `based_on_epoch`, `status`, `current` (boolean), `analytics_profile`, `metrics`, `finished_at` | `description`, `navigation` |
-| `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size`, `status`, `born_run`, `last_run` (`run_id`, `parent_id` and `size` are null for a community with no kept run) | `description`, `navigation` |
+| `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size` (concepts), `memberships` (the sum of its concepts' member counts: a chunk in several of them counts in each; PL-52), `status`, `born_run`, `last_run` (`run_id`, `parent_id`, `size` and `memberships` are null for a community with no kept run) | `description`, `navigation` |
 | `analytics_api.community_members_v1` | `analytics` | `run_id`, `concept_id`, `corpus_id`, `community_id` (level 1) | `description`, `navigation` |
 | `analytics_api.community_edges_v1` | `analytics` | `run_id`, `level`, `community_lo`, `community_hi`, `corpus_id`, `weight` | `description`, `navigation` |
 | `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `navigation` |
 | `analytics_api.lineage_v1` | `analytics` | `run_id`, `ordinal`, `corpus_id`, `level`, `event` (`continuation`, `birth`, `expansion`, `contraction`, `merge`, `split`, `death`), `from_ids`, `to_ids`, `jaccard` | `description`, `navigation` |
 | `analytics_api.health_reports_v1` | `analytics` | `run_id`, `layer`, `marker`, `corpus_id`, `value` | `navigation` (operators) |
 | `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at` | `navigation` |
-| `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at` | `navigation` |
+| `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58) | `navigation` |
 | `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all |
 | `pipeline_api.profiles_v1` | `coordinator` | `profile_id`, `kind`, `name`, `config`, `created_at` | all |
 | `pipeline_api.corpus_profiles_v1` | `coordinator` | `corpus_id`, `kind`, `profile_id`, `bound_at` | all |
@@ -407,7 +417,8 @@ Rules:
 6. The consumers column is complete: a service reads an `*_api` schema only if a contract in it names
    the service, and the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means
    every service; "all workers" every service but the coordinator; "all downstream" `analytics`, `description` and
-   `navigation`.
+   `navigation`. `navigation` covers both its roles: the API's read-only `navigation_reader` and the layout worker's
+   `navigation` (PL-59).
 
 ---
 
@@ -418,14 +429,14 @@ Rules:
 | Base path | `/v1/...`; a breaking change creates `/v2` next to it |
 | Media type | `application/json`; streaming responses use `text/event-stream` |
 | Corpus scope | `/v1/corpora/{corpus_id}/...` for every corpus-scoped resource; `{corpus_id}` may be a corpus alias, which the API resolves once at request entry through `pipeline_api.corpora_v1` and replaces by the `corpus_id` for the rest of the request; responses name the `corpus_id`. Exception: the coordinator's jobs are addressed by `job_id` (`/v1/jobs/...`, [09 §3](09-orchestration-messaging-ssd.md#3-interfaces)) |
-| Idempotency | every `POST` that creates a resource or starts work accepts `Idempotency-Key` (≤ 128 characters); the same key from the same user with the same body returns the first response (a request answered with an error stores nothing, so the same key runs it again); with a different body or from another user, `409 conflict`. Each API keeps these records in its own schema |
+| Idempotency | every `POST` that creates a resource or starts work accepts `Idempotency-Key` (≤ 128 characters); the same key from the same user with the same body returns the first response (a request answered with an error stores nothing, so the same key runs it again); with a different body or from another user, `409 conflict`. Each API keeps these records in its own schema. The summary request of [06 §6.1](../services/06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) is idempotent by its claim and takes no key (PL-88) |
 | Pagination | `limit` (bounded per endpoint) and an opaque `cursor`; responses carry `next_cursor` or null |
 | Bounded retrieval | every endpoint that returns graph structure enforces `max_nodes` and `max_edges` and reports `truncated: true` when it cut the result |
 | Correlation | requests carry `traceparent` and MAY carry `X-Correlation-Id`; a missing correlation id is created at the first hop and returned in the response header |
-| Caller identity between services | `Authorization: Bearer <service token>` and `X-Caller: <service id>` |
+| Caller identity between services | `Authorization: Bearer <service token>` and `X-Caller: <service id>`. `description`'s API is called by `navigation` only, with a service token both processes are given, and the reader's identity headers are forwarded for audit (PL-63) |
 | User identity | [Proposed, provisional until O-5] the proxy forwards the verified subject in `X-User-Id` and the user's role claims in `X-User-Roles`, after removing both headers from the incoming request; an API accepts them only on its proxy-facing listener. Without an identity provider (development only), the proxy sets a fixed identity per role from its configuration, chosen by the bearer token the caller sends ([11 §6](11-deployment-operations-ssd.md#6-security)). Before the proxy is deployed (Stage 4), APIs listen on the loopback interface only and the caller sends both headers. [Proposed, PL-36] In the single-node Compose project the trust boundary is the project: the APIs publish no port, the proxy is the only way in from outside, and an API has one listener, which the project's other services also reach; a second listener per API is due with the first shared environment. `X-User-Roles` lists role names, separated by commas; until O-5 a role holds for every corpus ([11 §6](11-deployment-operations-ssd.md#6-security)) |
 | Timestamps | RFC 3339, UTC |
-| Freshness | read responses that depend on derived data carry `basis`: `{epoch, run_id?}`; `epoch` is null for a corpus that has no epoch, such as one without a `growth` profile (PL-33), and such a response carries no `ETag`. An event that carries a basis keeps an integer epoch |
+| Freshness | read responses that depend on derived data carry `basis`: `{epoch, run_id?}`; `epoch` is null for a corpus that has no epoch, such as one without a `growth` profile (PL-33), and such a response carries no `ETag`. Navigation's graph reads carry one `ETag`, which also takes a digest of the served run and layout, the corpus's succeeded run, the bound passport and summary profiles, and the sums of the change stamps (`updated_at`) of the corpus's passports and of its summaries, so that it moves in whatever order the changes commit (PL-59, PL-80). An event that carries a basis keeps an integer epoch |
 | Errors | section 7; the proxy's own refusals (no token, no route, upstream down, timeout) use the same body and carry `X-Correlation-Id` |
 
 Endpoint tables are in the SSD of the service that exposes them: [02 §6](../services/02-ingestion-ssd.md#6-interfaces-and-contracts),
@@ -458,7 +469,7 @@ Consumers MUST ignore fields they do not know. Producers MUST NOT change the mea
 | Every event appended to the log validates against `events.schema.json` | `pipeline.publish_event` checks the envelope in every environment; the worker library validates the claimed job and the events it emits before it calls `complete_job`, when it is given a validator (tests and CI); contract tests in CI for every producer |
 | Every job input validates against `jobs.schema.json`; a job result validates as the payload of its completion event in `events.schema.json` | contract tests in CI for the owner of the job type |
 | Every `*_api` view exists with the listed columns | a schema contract test run against the migrated database in CI |
-| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml`, `coordinator.openapi.yaml`, `ingestion.openapi.yaml` and `navigation.openapi.yaml` are committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far, and the security schemes they name; an operation not yet implemented carries `x-implemented-in: <stage>` until it is |
+| HTTP APIs match their endpoint tables | OpenAPI documents generated from the service code and diffed against the committed contract (`llm-gateway.openapi.yaml`, `coordinator.openapi.yaml`, `ingestion.openapi.yaml`, `navigation.openapi.yaml` and `description.openapi.yaml` are committed here; the OpenAPI document of every other HTTP API is committed at the start of the stage that introduces it, before its code). The diff covers the operations implemented so far, and the security schemes they name; an operation not yet implemented carries `x-implemented-in: <stage>` until it is |
 | Names used in the SSDs exist in the catalogues of this document | `node tools/check-contract-names.mjs` (in this folder's parent: [`../tools/check-contract-names.mjs`](../tools/check-contract-names.mjs)) |
 
 ---

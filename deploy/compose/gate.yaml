@@ -3,9 +3,9 @@
 #     docker compose -f deploy/compose/compose.yaml -f deploy/compose/gate.yaml up --wait --build
 #
 # The gateway gains the gate corpus's route. The stub answers it with the recorded question vectors, from the file
-# IG_GATE_REPLAY names (`tools/retrieval/harness.py replay`). With IG_GATE_ROUTES=gateway.live.json, a Qwen3 server
-# on the host answers it instead (`tools/retrieval/embedder.py`, on port 8090). The base file keeps the stub as its
-# only model server.
+# IG_GATE_REPLAY names (`tools/retrieval/harness.py replay`). Its live check needs no override of its own:
+# `models.yaml`'s routes file sends the same route to the stack's Qwen3 server. Not laid over `models.yaml`: its
+# routes file would take that one's place, and the stub's replay would answer.
 services:
   embedding-stub:
     environment:
@@ -13,8 +13,5 @@ services:
     volumes:
       - ${IG_GATE_REPLAY:?the stub's file of recorded question vectors}:/replay/questions.json:ro
   llm-gateway:
-    environment:
-      IG_EMBEDDING_HOST_KEY: host
-    extra_hosts: ["host.docker.internal:host-gateway"]  # the host's server; Docker Desktop names it without the entry
     volumes:
-      - ./${IG_GATE_ROUTES:-gateway.gate.json}:/config/gateway.json:ro
+      - ./gateway.gate.json:/config/gateway.json:ro

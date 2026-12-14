@@ -1,10 +1,13 @@
 import json
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
 import harness
 import numpy as np
 import pytest
+from ig_llm_gateway import embedder
 
 PREFIX = harness.EMBEDDING["query_prefix"]
 
@@ -37,26 +40,40 @@ def test_the_replay_file_keys_each_recorded_vector_by_the_text_the_gateway_sends
     assert replayed["vectors"] == {PREFIX + "a b": [1.0, 0.0], PREFIX + "c": [0.0, 1.0]}
 
 
-@pytest.mark.parametrize(("live", "agree"), [([0.0, 1.0], True), ([0.14, 0.99], False)])
-def test_live_vectors_agree_with_the_recorded_ones_under_the_profile_s_prefix(
-    saved: SimpleNamespace, tmp_path: Path, live: list[float], agree: bool
+@pytest.fixture
+def server() -> Iterator[tuple[str, dict[str, list[float]], list[list[str]]]]:
+    """The embeddings server's HTTP side, its model a table of vectors by text; it keeps every request's texts."""
+    table: dict[str, list[float]] = {}
+    asked: list[list[str]] = []
+
+    def embed(texts: list[str]) -> list[list[float]]:
+        asked.append(texts)
+        return [table[text] for text in texts]
+
+    httpd = embedder.server(embed, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}", table, asked
+    httpd.shutdown()
+
+
+@pytest.mark.parametrize(("live", "agree"), [([0.0, 1.0], True), ([0.0, 0.9985], True), ([0.14, 0.99], False)])
+def test_a_servers_vectors_of_the_questions_agree_with_the_recorded_ones(
+    saved: SimpleNamespace,
+    server: tuple[str, dict[str, list[float]], list[list[str]]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    live: list[float],
+    agree: bool,
 ) -> None:
-    served = tmp_path / "served.jsonl"
-    lines = [
-        {"text": "probe", "vector": [1.0, 0.0]},  # the gateway's start-up probe: no question
-        {"text": PREFIX + "a b", "vector": [1.0, 0.0]},
-        {"text": PREFIX + "c", "vector": live},
-        {"text": "c", "vector": [0.0, 1.0]},  # a question without the prefix bytes is no question
-    ]
-    served.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
-    assert harness.vectors(served, tmp_path / "out.json") == (0 if agree else 1)
+    url, table, asked = server
+    table.update({PREFIX + "a b": [1.0, 0.0], PREFIX + "c": live})
+    monkeypatch.setattr(harness, "BATCH", 1)
+    assert harness.vectors(url, tmp_path / "out.json") == (0 if agree else 1)
+    assert asked == [[PREFIX + "a b"], [PREFIX + "c"]]  # as the gateway asks: the profile's prefix, then the question
     report = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
-    assert (report["questions"], report["unknown_texts"], report["agree"]) == (2, ["c", "probe"], agree)
-
-
-def test_a_log_without_any_question_does_not_agree(saved: SimpleNamespace, tmp_path: Path) -> None:
-    served = tmp_path / "served.jsonl"
-    served.write_text(json.dumps({"text": "a b", "vector": [1.0, 0.0]}) + "\n", encoding="utf-8")  # no prefix bytes
-    assert harness.vectors(served, tmp_path / "out.json") == 1
-    report = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))
-    assert (report["questions"], report["unknown_texts"], report["agree"]) == (0, ["a b"], False)
+    assert report == {
+        "questions": 2,
+        "mean_cosine": pytest.approx((1 + live[1]) / 2),
+        "min_cosine": pytest.approx(live[1]),
+        "agree": agree,
+    }

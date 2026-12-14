@@ -36,6 +36,10 @@ uv run python tools/retrieval/harness.py run test gate live.json
 uv run python tools/retrieval/harness.py vectors served.jsonl vectors.json
 ```
 
+The host server, `gateway.live.json` and `IG_GATE_ROUTES` left the repository with M-run's model override (PL-96,
+PL-103), and can be read in the history at M-demo's merge; the live check now runs on `models.yaml`
+([11 §2.1](../ssd/infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)).
+
 **The corpus.** The gate corpus of WP4.2 ([stage4-gate-corpus](stage4-gate-corpus.md)): the 31,869 MuSiQue passages, a
 chunk each, with the recorded passage vectors and mentions, its name layer equal to the prototype's. The Compose project
 of this branch migrated it forward; nothing in it was rebuilt.

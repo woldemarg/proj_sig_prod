@@ -1,0 +1,91 @@
+{
+ "layer": "structural",
+ "node_set": "the bridging anchors (forms in 2 to max_degree chunks), isolated ones included; an edge joins two of them that share a chunk, both in at most link_degree chunks (the co-mention graph)",
+ "corpus": {
+  "chunks": 3115,
+  "caps": {
+   "max_degree": 50,
+   "link_degree": 10,
+   "bridge_degree": 100
+  }
+ },
+ "markers": {
+  "bridging_anchors": {
+   "value": 522,
+   "unit": "count",
+   "definition": "nodes",
+   "tolerance": 0
+  },
+  "comention_edges": {
+   "value": 1198,
+   "unit": "count",
+   "definition": "edges",
+   "tolerance": 0
+  },
+  "isolated_anchors": {
+   "value": 59,
+   "unit": "count",
+   "definition": "nodes without an edge",
+   "tolerance": 0
+  },
+  "components": {
+   "value": 76,
+   "unit": "count",
+   "definition": "connected components, an isolated node one of its own",
+   "tolerance": 0
+  },
+  "giant_component": {
+   "value": 406,
+   "unit": "count",
+   "definition": "nodes of the largest component",
+   "tolerance": 0
+  },
+  "degree_max": {
+   "value": 30,
+   "unit": "count",
+   "definition": "the largest degree",
+   "tolerance": 0
+  },
+  "clustering": {
+   "value": 0.49296082106486444,
+   "unit": "coefficient",
+   "definition": "mean local clustering over every node, degree below 2 counting 0",
+   "tolerance": 0.01
+  },
+  "modularity": {
+   "value": 0.8099413045114144,
+   "unit": "score",
+   "definition": "modularity of networkx's Louvain partition, resolution 1, seed 42",
+   "tolerance": 0.01
+  }
+ },
+ "libraries": {
+  "networkx": "3.6.1"
+ },
+ "environment": {
+  "python": "3.12.13",
+  "system": "Windows AMD64",
+  "numpy": "2.4.6 (pip)",
+  "scipy": "1.18.0 (conda)",
+  "scikit-learn": "1.9.0 (conda)",
+  "threadpools": [
+   {
+    "internal_api": "openblas",
+    "version": "0.3.31.188.0",
+    "num_threads": 16,
+    "architecture": "Haswell"
+   },
+   {
+    "internal_api": "openmp",
+    "version": null,
+    "num_threads": 16,
+    "architecture": null
+   }
+  ],
+  "variables": {
+   "OPENBLAS_NUM_THREADS": null,
+   "OMP_NUM_THREADS": null,
+   "OPENBLAS_CORETYPE": null
+  }
+ }
+}

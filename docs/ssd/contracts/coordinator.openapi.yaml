@@ -6,8 +6,9 @@ info:
   description: >
     Proposed contract. Specified in infrastructure/09-orchestration-messaging-ssd.md, section 3.2. Every /v1 operation
     needs the identity headers of 10 §9: a request without `X-User-Id` is `unauthenticated`, and one whose
-    `X-User-Roles` (comma-separated role names) lacks the operation's role is `forbidden`. Reads and job actions need
-    `operator`; profile and corpus management need `admin`, which includes `operator`. A request may carry
+    `X-User-Roles` (comma-separated role names) lacks the operation's role is `forbidden`. The corpus list and a
+    corpus's record need `reader`; other reads and job actions need `operator`, which includes `reader`; profile and
+    corpus management need `admin`, which includes `operator` (PL-98). A request may carry
     `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus
     alias, resolved at request entry; responses name the `corpus_id`. Operations marked `x-implemented-in` arrive with
     that stage.
@@ -112,7 +113,7 @@ paths:
     get:
       tags: [registry]
       operationId: listCorpora
-      description: Every corpus with its bound profiles and progress summary.
+      description: (`reader`) Every corpus with its bound profiles and progress summary.
       security:
         - userId: []
           userRoles: []
@@ -131,6 +132,7 @@ paths:
     get:
       tags: [registry]
       operationId: getCorpus
+      description: (`reader`) The corpus with its bound profiles and progress summary.
       security:
         - userId: []
           userRoles: []
@@ -150,12 +152,16 @@ paths:
       operationId: putCorpus
       description: >
         (`admin`) Create a corpus or change its title and bound profiles; kinds absent from `profiles` are unbound.
-        `conflict` for a name that is a corpus alias; for changing or unbinding a bound `chunking` or `embedding`
-        profile, which only a new corpus does (09 §6, §8); and, once the corpus has a sealed batch, for binding one
-        of `extractor`, `resolution`, `structural` or `growth` that is unbound, unbinding one that is bound, or
-        changing the bound `growth` profile, which a `regrow` campaign does (09 §6, §8); another bound per-batch kind
-        may change its profile (09 §6). `invalid_request` for binding `analytics` or `passport` before the
-        stages that run their coalesced jobs (09 §6). Here `{corpus_id}` is never resolved as an alias.
+        Without `profiles`, a corpus this request creates binds the deployment's default profiles
+        (`IG_COORDINATOR_DEFAULT_PROFILES`, 09 §3.2), the newest registered profile of each kind and name, and one that
+        exists keeps its bindings; `conflict`, naming the `kinds` and storing nothing, while a default profile is not
+        registered yet. `conflict` for a name that is a corpus alias; for changing or unbinding a bound `chunking` or `embedding`
+        profile, which only a new corpus does (09 §6, §8); once the corpus has a sealed batch, for binding,
+        unbinding or changing one of `extractor`, `resolution`, `structural` or `growth`, which a rebuild or a
+        campaign does (09 §6, §8); once it has a job of `analytics.detect_communities`, for changing or
+        unbinding its `analytics` profile, which a `reanalyse` campaign does; and once it has a job of
+        `description.refresh_concepts`, for changing or unbinding its `passport` profile, which a `repassport` campaign
+        does (09 §6, §8). Here `{corpus_id}` is never resolved as an alias.
       security:
         - userId: []
           userRoles: []
@@ -229,7 +235,7 @@ paths:
     get:
       tags: [events]
       operationId: streamEvents
-      x-implemented-in: Stage 9
+      x-implemented-in: Stage 10
       description: Server-sent events from `after_seq` on, one `data:` line per Event.
       security:
         - userId: []
@@ -343,8 +349,12 @@ paths:
     post:
       tags: [jobs]
       operationId: runAnalytics
-      x-implemented-in: Stage 6
-      description: (`operator`) Request an analytics run on the latest epoch regardless of the run policy.
+      description: >
+        (`operator`) Request an analytics run on the newest epoch regardless of the run policy, under the corpus's
+        scheduler lock and through the same coalescing (09 §6.1, §6.2). The answer is the key's job for that
+        epoch: the job enqueued or raised, or the one already there. `conflict` when a job of the key is `dead`,
+        naming it in `details.job_id` (it blocks the key until retried); and when `analytics` is unbound, the
+        corpus has no epoch, or a campaign is open (09 §8).
       security:
         - userId: []
           userRoles: []
@@ -352,11 +362,12 @@ paths:
         - $ref: '#/components/parameters/IdempotencyKey'
       responses:
         '202':
-          description: The enqueued job.
+          description: The key's job for the newest epoch.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Job'
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -594,12 +605,12 @@ components:
         profile_id: { type: string }
     CorpusRequest:
       type: object
-      required: [title, profiles]
+      required: [title]
       properties:
         title: { type: string, minLength: 1 }
         profiles:
           type: object
-          description: The bound profile of each kind, by kind.
+          description: The bound profile of each kind, by kind; left out, the defaults of a new corpus (PL-98).
           additionalProperties: { type: string }
     Corpus:
       type: object

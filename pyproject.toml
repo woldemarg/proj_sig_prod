@@ -24,14 +24,18 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["libs/ig_common/src", "services/coordinator/src", "services/entity/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "services/navigation/src", "scripts", "tools"]
+files = ["libs/ig_common/src", "services/analytics/src", "services/coordinator/src", "services/description/src", "services/entity/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "services/navigation/src", "scripts", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["libs", "services", "tests", "tools"]
 addopts = "--import-mode=importlib -p no:cacheprovider -m 'not parity'"
-pythonpath = ["tools/parity", "tools/retrieval", "tests"]
+pythonpath = ["tools/parity", "tools/retrieval", "tools/compose", "tests"]
 markers = ["parity: grows the reference corpus through the service path; the parity workflow runs it (-m parity)"]
 
 [[tool.mypy.overrides]]
-module = ["sklearn.*", "threadpoolctl", "yaml"]  # ship no type information
+module = ["networkx.*", "scipy.*", "sklearn.*", "threadpoolctl", "yaml"]  # ship no type information
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["igraph", "leidenalg"]  # untyped; the analytics service's community detection
 ignore_missing_imports = true

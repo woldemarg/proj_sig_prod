@@ -1,5 +1,7 @@
 # Stage 0 parity spike (WP0.2)
 
+> M-run removed `fixtures/reference/prototype.json` (PL-103); the history at M-demo's merge (`f95cd48`) keeps it.
+
 Questions (plan WP0.2; [04 §10](../ssd/services/04-graph-ssd.md#10-testing-and-acceptance-criteria), criterion 1;
 roadmap §7, first risk): does the copy of the growth engine in `services/graph` reproduce the prototype's latent layer
 after every batch, in the prototype's environment and in the service image? Which numeric settings does the image pin?

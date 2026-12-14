@@ -16,6 +16,7 @@ import pytest
 import yaml
 from fastapi import FastAPI
 from ig_coordinator import api
+from ig_description import __main__ as description
 from ig_ingestion import api as ingestion
 from ig_llm_gateway import api as gateway
 from ig_navigation import api as navigation
@@ -23,21 +24,17 @@ from ig_navigation import api as navigation
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
     "coordinator": [
+        ("Stage 10", "get /v1/corpora/{corpus_id}/events:stream"),  # sorted as text
         ("Stage 5", "put /v1/aliases/{alias}"),
-        ("Stage 6", "post /v1/corpora/{corpus_id}/analytics:run"),
-        ("Stage 9", "get /v1/corpora/{corpus_id}/events:stream"),
     ],
+    "description": [],
     "ingestion": [],
-    "llm-gateway": [("Stage 8", "post /v1/chat/completions")],
-    "navigation": [
-        ("Stage 6", "get /v1/corpora/{corpus_id}/health-report"),
-        ("Stage 6", "get /v1/corpora/{corpus_id}/nodes/{node_ref}/children"),
-        ("Stage 8", "post /v1/corpora/{corpus_id}/nodes/{node_ref}/summary"),
-        ("Stage 9", "get /v1/corpora/{corpus_id}/map"),
-    ],
+    "llm-gateway": [],
+    "navigation": [],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),
+    "description": lambda: description.create("postgresql://unused"),
     "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
     "llm-gateway": lambda: gateway.create(gateway.Config(backends={}, callers={}, routes={}), {}, 4096),
     "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
@@ -72,6 +69,8 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind
+        if nullable and "enum" in constraints:  # JSON Schema checks an enum apart from the type, so it lists null too
+            constraints["enum"] = [value for value in constraints["enum"] if value is not None]
         if isinstance(kind, list):
             [kind] = [k for k in kind if k != "null"]
         reduced = {"type": kind, "nullable": nullable} | constraints

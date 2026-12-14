@@ -75,5 +75,10 @@ code keeps their route sets and releases independent.
 
 ## Status
 
-Accepted by the owner on 2026-12-04. Whether hosted providers may receive corpus text is a separate, open decision
+Accepted by the owner on 2026-12-04. Whether hosted providers may receive corpus text is a separate decision
 ([08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions), L-5).
+
+Condition (owner, 2026-12-07; PL-62): summaries come from Claude Haiku through the Anthropic API. Decision 7's one
+backend type is therefore joined by a second, `anthropic`, for chat, and L-5 is decided for chat: summary contexts,
+chunk text included, go to that hosted provider, and a corpus whose text may not leave binds no `summary` profile.
+Embeddings stay on the OpenAI-compatible type.

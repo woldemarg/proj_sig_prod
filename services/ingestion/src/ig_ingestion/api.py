@@ -1,9 +1,9 @@
 """The ingestion API (02 §6.1): documents and their versions, submissions and batches. The contract is
 `docs/ssd/contracts/ingestion.openapi.yaml`; a test compares it with the document generated here.
 
-Reads need `reader`, registrations and submissions `curator`, sealing `operator`. A `{corpus_id}` in a path may be an
-alias, resolved through `pipeline_api.corpora_v1`. The `POST` operations take an `Idempotency-Key`, recorded in
-`ingestion.idempotency_keys`. An upload is stored in the blob directory under its content hash, in the transaction
+Reads need `reader`, registrations and submissions `curator`, a load and sealing `operator`. A `{corpus_id}` in a path
+may be an alias, resolved through `pipeline_api.corpora_v1`. The `POST` operations take an `Idempotency-Key`, recorded
+in `ingestion.idempotency_keys`. An upload is stored in the blob directory under its content hash, in the transaction
 that registers it; a refused upload stores nothing.
 """
 
@@ -25,9 +25,9 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, RootModel
 
-from ig_ingestion import blobstore, sealing
+from ig_ingestion import blobstore, loader, sealing
 
-SCHEMA_VERSION = 27  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 36  # the last migration this release reads; `/ready` needs the database at it or beyond
 POOL_SIZE = 4
 POOL_WAIT = 5  # seconds a request waits for a connection before it is dependency_unavailable
 FORM_BYTES = 2**16  # the body beside the file: the other fields and the multipart framing
@@ -96,9 +96,23 @@ class DocumentList(BaseModel):
     next_cursor: str | None
 
 
+Label = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")]
+Title = Annotated[str, Field(min_length=1, max_length=1000, pattern=r"^[^\x00]*$")]  # a document's title
+
+
 class SubmissionRequest(BaseModel):
-    label: Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")]
+    label: Label
     declared_documents: Annotated[int, Field(ge=0, le=2**31 - 1)] | None = None
+
+
+class LoadRequest(BaseModel):
+    label: Label
+    titles: Annotated[list[Title], Field(min_length=1, max_length=1000)]
+
+
+class Load(BaseModel):
+    submission_id: uuid.UUID
+    job_id: uuid.UUID
 
 
 class Submission(BaseModel):
@@ -112,6 +126,27 @@ class SubmissionProgress(BaseModel):
     declared_documents: int | None
     created_at: datetime
     documents: dict[str, int]
+
+
+class LoadResult(BaseModel):
+    documents: int
+    skipped: int
+    batches: list[int]
+
+
+class LoadJob(BaseModel):
+    job_id: uuid.UUID
+    status: Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
+    result: LoadResult | None
+
+
+class ListedSubmission(SubmissionProgress):
+    job: LoadJob | None  # a load's job (02 §7.7)
+
+
+class SubmissionList(BaseModel):
+    items: list[ListedSubmission]
+    next_cursor: str | None
 
 
 class Sealed(BaseModel):
@@ -189,17 +224,25 @@ LEFT JOIN ingestion.chunks c ON (c.corpus_id, c.document_id, c.document_version,
 WHERE v.document_id = %s
 GROUP BY v.document_id, v.document_version
 ORDER BY v.document_version"""
-PROGRESS = """
+# The corpus's submissions, each with its documents by state, those registered under it and those a load's titles hold
+# (02 §7.7), and a load's job; the caller adds its conditions
+SUBMISSIONS = """
 SELECT s.submission_id, s.corpus_id, s.label, s.declared_documents, s.created_at,
        coalesce((SELECT jsonb_object_agg(state, n) FROM (
            SELECT v.state, count(*) AS n
            FROM ingestion.documents d
            JOIN ingestion.document_versions v
                ON (v.document_id, v.document_version) = (d.document_id, d.current_version)
-           WHERE d.submission_id = s.submission_id GROUP BY v.state
-       ) counts), '{}') AS documents
+           WHERE d.submission_id = s.submission_id OR d.document_id IN (
+               SELECT t.document_id FROM ingestion.submission_titles t WHERE t.submission_id = s.submission_id)
+           GROUP BY v.state
+       ) counts), '{}') AS documents,
+       (SELECT jsonb_build_object('job_id', j.job_id, 'status', j.status, 'result', j.result)
+        FROM pipeline_api.jobs_v1 j WHERE j.job_id = s.job_id) AS job
 FROM ingestion.submissions s
-WHERE s.corpus_id = %s AND s.submission_id = %s"""
+WHERE s.corpus_id = %(corpus)s"""
+# One registration of a corpus at a time, and one load request: each sees the ones before it
+LOCK = "SELECT pg_advisory_xact_lock(hashtext('ingestion.documents'), hashtext(%s))"
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}")
 
@@ -215,6 +258,16 @@ def decide(
     duplicate = repeat and current["state"] == "duplicate"
     original = find() if not current or duplicate else None
     return repeat and (original is not None or not duplicate), original
+
+
+def _registrable(conn: Conn, corpus: str) -> dict[str, Any]:
+    """The corpus's bound profiles by kind; `conflict` without the chunking and the embedding profile a registration
+    needs."""
+    query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s"
+    profiles = {row["kind"]: row["profile_id"] for row in conn.execute(query, (corpus,))}
+    if not {"chunking", "embedding"} <= profiles.keys():
+        raise http.ApiError("conflict", "the corpus binds no chunking or no embedding profile")
+    return profiles
 
 
 def _metadata(conn: Conn, raw: str | None) -> str:
@@ -281,12 +334,8 @@ def register_document(
 
     def run() -> Registration:
         corpus = http.corpus(conn, corpus_id)
-        # one registration of a corpus at a time: a repeat, a version and a duplicate each see the ones before them
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext('ingestion.documents'), hashtext(%s))", (corpus,))
-        query = "SELECT kind, profile_id FROM pipeline_api.corpus_profiles_v1 WHERE corpus_id = %s"
-        profiles = {row["kind"]: row["profile_id"] for row in conn.execute(query, (corpus,))}
-        if not {"chunking", "embedding"} <= profiles.keys():
-            raise http.ApiError("conflict", "the corpus binds no chunking or no embedding profile")
+        conn.execute(LOCK, (corpus,))  # a repeat, a version and a duplicate each see the ones before them
+        profiles = _registrable(conn, corpus)
         query = "SELECT FROM ingestion.submissions WHERE submission_id = %s AND corpus_id = %s"
         if submission_id and conn.execute(query, (submission_id, corpus)).fetchone() is None:
             raise http.ApiError("invalid_request", "no such submission in the corpus", {"fields": ["submission_id"]})
@@ -451,9 +500,82 @@ def create_submission(
     return http.idempotent(conn, IDEMPOTENCY, who, key, request, Submission, run)
 
 
+@router.post("/submissions:load", status_code=202, tags=["submissions"], responses=http.errors(400, 401, 403, 404, 409))
+def load_submission(
+    who: Operator,
+    corpus_id: CorpusId,
+    body: LoadRequest,
+    conn: Connection,
+    request: Request,
+    key: IdempotencyKey = None,
+) -> Load:
+    """02 §7.7 (PL-99): a submission declaring a document per title, its titles and its load job, in one transaction
+    under the corpus's registration lock, so that two requests at once start one load."""
+    cause = request.state.correlation_id
+    trace = request.headers.get("traceparent", "")
+
+    def run() -> Load:
+        corpus = http.corpus(conn, corpus_id)
+        conn.execute(LOCK, (corpus,))
+        chunking = _registrable(conn, corpus)["chunking"]  # each title's registration would be refused otherwise
+        query = (
+            "SELECT job_id::text FROM pipeline_api.jobs_v1"
+            " WHERE corpus_id = %s AND job_type = %s AND status IN ('queued', 'running')"
+        )
+        if (unfinished := conn.execute(query, (corpus, loader.JOB)).fetchone()) is not None:
+            raise http.ApiError("conflict", "a load of the corpus is queued or running", unfinished)
+        [row] = conn.execute(
+            "INSERT INTO ingestion.submissions (corpus_id, label, declared_documents) VALUES (%s, %s, %s)"
+            " RETURNING submission_id::text",
+            (corpus, body.label, len(body.titles)),
+        ).fetchall()
+        submission = row["submission_id"]
+        conn.execute(
+            "INSERT INTO ingestion.submission_titles (submission_id, ordinal, title)"
+            " SELECT %s, ordinal, title FROM unnest(%s::text[]) WITH ORDINALITY AS t (title, ordinal)",
+            (submission, body.titles),
+        )
+        job = {
+            "job_type": loader.JOB,
+            "corpus_id": corpus,
+            "scope": {"kind": "corpus", "id": submission},  # 10 §5: the submission the request opened
+            "profile_id": chunking,
+            "input": {"submission_id": submission},  # the titles are the service's data, not the job's
+            "correlation_id": cause,
+            "causation_id": cause,
+            "traceparent": trace if TRACEPARENT.match(trace) else None,
+        }
+        [enqueued] = conn.execute("SELECT pipeline.enqueue_load_job(%s) AS job_id", (Jsonb(job),)).fetchall()
+        update = "UPDATE ingestion.submissions SET job_id = %s WHERE submission_id = %s"
+        conn.execute(update, (enqueued["job_id"], submission))
+        return Load(submission_id=submission, job_id=enqueued["job_id"])
+
+    request_fields = {"load_submission": [corpus_id, body.model_dump()]}
+    return http.idempotent(conn, IDEMPOTENCY, who, key, request_fields, Load, run)
+
+
+@router.get("/submissions", tags=["submissions"], responses=http.errors(400, 401, 403, 404))
+def list_submissions(
+    who: Reader,
+    corpus_id: CorpusId,
+    conn: Connection,
+    cursor: Annotated[uuid.UUID | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
+    limit: Limit = 100,
+) -> SubmissionList:
+    query = SUBMISSIONS + (
+        " AND (%(after)s::uuid IS NULL OR (s.created_at, s.submission_id) < ("
+        "SELECT a.created_at, a.submission_id FROM ingestion.submissions a WHERE a.submission_id = %(after)s))"
+        " ORDER BY s.created_at DESC, s.submission_id DESC LIMIT %(limit)s"
+    )
+    params = {"corpus": http.corpus(conn, corpus_id), "after": cursor, "limit": limit}
+    items = [ListedSubmission(**row) for row in conn.execute(query, params)]
+    return SubmissionList(items=items, next_cursor=str(items[-1].submission_id) if len(items) == limit else None)
+
+
 @router.get("/submissions/{submission_id}", tags=["submissions"], responses=http.errors(400, 401, 403, 404))
 def get_submission(who: Reader, corpus_id: CorpusId, submission_id: uuid.UUID, conn: Connection) -> SubmissionProgress:
-    row = conn.execute(PROGRESS, (http.corpus(conn, corpus_id), submission_id)).fetchone()
+    query = SUBMISSIONS + " AND s.submission_id = %(submission)s"
+    row = conn.execute(query, {"corpus": http.corpus(conn, corpus_id), "submission": submission_id}).fetchone()
     if row is None:
         raise http.ApiError("not_found", f"no submission {submission_id} in the corpus")
     return SubmissionProgress(**row)

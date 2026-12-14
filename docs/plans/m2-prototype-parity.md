@@ -1,5 +1,7 @@
 # M2 "Prototype parity" — implementation plan (roadmap Stages 3–4)
 
+> M-run removed `tools/compose/m1.py`, `tools/compose/measure.py`, `tools/parity/scale.py` and the report `docs/reports/stage3-structural-parity.md` (PL-103); the history at M-demo's merge (`f95cd48`) keeps them.
+
 ## Context
 
 M1 is done: documents enter through the ingestion boundary and the prototype's latent layer grows in PostgreSQL,

@@ -7,7 +7,7 @@ import contextlib
 import os
 import time
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -55,7 +55,7 @@ def rows(url: str, query: str, *params: Any) -> list[tuple[Any, ...]]:
 
 def held(
     url: str,
-    statements: Sequence[str | tuple[str, tuple[Any, ...]]],
+    statements: Sequence[str | tuple[str, tuple[Any, ...] | Mapping[str, Any]]],
     *requests: Callable[[], Any],
     role: str | None = None,
 ) -> list[Any]:

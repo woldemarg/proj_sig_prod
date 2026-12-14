@@ -21,7 +21,8 @@ class Settings(settings.Settings):
 def main() -> None:
     config = settings.load(Settings)
     logs.configure("llm-gateway", config.gateway_log_level)
-    app = api.create(api.load(Path(config.gateway_config)), os.environ, max_body_bytes=config.gateway_max_body_bytes)
+    routes = api.load(Path(config.gateway_config), os.environ)
+    app = api.create(routes, os.environ, max_body_bytes=config.gateway_max_body_bytes)
     uvicorn.run(app, host=config.gateway_http_host, port=8080, log_config=None)
 
 

@@ -15,13 +15,13 @@ import importlib.metadata
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from typing import Annotated, Any
 
 import psycopg
 from fastapi import Depends, FastAPI, Header, Path, Query, Request, Security
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from fastapi.security import APIKeyHeader
 from psycopg import sql
 from psycopg.rows import dict_row, tuple_row
@@ -42,6 +42,7 @@ STATUS = {
     "conflict": 409,
     "payload_too_large": 413,
     "unsupported_media_type": 415,
+    "content_rejected": 422,
     "rate_limited": 429,
     "internal_error": 500,
     "upstream_error": 502,
@@ -101,16 +102,44 @@ def errors(*statuses: int) -> dict[int | str, dict[str, Any]]:
     return {status: {"model": ErrorResponse, "description": "An error (10 §7)."} for status in statuses}
 
 
-def _answer(request: Request, error: ApiError) -> JSONResponse:
+def gauges(samples: Iterable[tuple[str, str, Any]]) -> str:
+    """`/metrics` text of `(family, corpus_id, value)` samples, one gauge family each; a value that is not a number,
+    such as a JSON null, is no sample."""
+    families: dict[str, list[str]] = {}
+    for family, corpus_id, value in samples:
+        if isinstance(value, int | float):
+            families.setdefault(family, []).append(f'{family}{{corpus_id="{corpus_id}"}} {value}')
+    return "".join(f"# TYPE {name} gauge\n" + "\n".join(lines) + "\n" for name, lines in families.items())
+
+
+def error_body(error: ApiError, correlation_id: str) -> dict[str, Any]:
+    """The common error object of `error` (10 §7), as an answer carries it and an event stream's `error` event."""
     body = Error(
         code=error.code,
         message=error.message,
         retryable=error.code in RETRYABLE if error.retryable is None else error.retryable,
         details=error.details,
-        correlation_id=request.state.correlation_id,
+        correlation_id=uuid.UUID(correlation_id),
     )
-    content = ErrorResponse(error=body).model_dump(mode="json")
+    return ErrorResponse(error=body).model_dump(mode="json")
+
+
+def _answer(request: Request, error: ApiError) -> JSONResponse:
+    content = error_body(error, request.state.correlation_id)
     return JSONResponse(content, status_code=STATUS[error.code], headers=error.headers)
+
+
+def event(data: str, name: str | None = None) -> str:
+    """One server-sent event: `data`, a line without a line break (JSON as `json.dumps` writes it), under `name` when
+    given."""
+    return (f"event: {name}\n" if name else "") + f"data: {data}\n\n"
+
+
+def events(stream: AsyncIterator[str] | Iterator[str]) -> StreamingResponse:
+    """An event stream of `stream`'s events, sent as they come, and kept by no cache. The app's middleware passes it
+    through unbuffered, and a caller that leaves cancels `stream` where it waits; a plain iterator is read on a worker
+    thread, and stops at its next event."""
+    return StreamingResponse(stream, media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
 def _utc(conn: Conn) -> None:
@@ -200,12 +229,14 @@ def idempotent[M: BaseModel](
 
 class _App(FastAPI):
     def openapi(self) -> dict[str, Any]:
-        """FastAPI's document, conformed to 10 §7 and §9: no `422`, which the API answers as `400 invalid_request`,
-        and the two identity headers as one security requirement (both are needed), not as two alternatives."""
+        """FastAPI's document, conformed to 10 §7 and §9: no `422` of its request validation, which the API answers
+        as `400 invalid_request` (a `422` an operation declares, `content_rejected`, stays), and the two identity
+        headers as one security requirement (both are needed), not as two alternatives."""
         if self.openapi_schema is None:
             document = super().openapi()
             for operation in (op for item in document["paths"].values() for op in item.values()):
-                operation["responses"].pop("422", None)
+                if "HTTPValidationError" in str(operation["responses"].get("422")):
+                    del operation["responses"]["422"]
                 if "security" in operation:
                     operation["security"] = [{name: [] for need in operation["security"] for name in need}]
             for unused in ("HTTPValidationError", "ValidationError"):

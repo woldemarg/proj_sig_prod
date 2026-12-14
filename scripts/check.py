@@ -1,18 +1,23 @@
 """The gate, the same locally and in CI: `uv run python scripts/check.py [stage ...]`.
 
-Stages run in this order unless named: lint, types, tests, contracts. The first failing command stops the run; the
-last line is `rc=<code>`.
+Stages run in this order unless named: lint, types, tests, contracts (the contracts' names and the web application's
+node tests). The first failing command stops the run; the last line is `rc=<code>`.
 """
 
 import subprocess
 import sys
+from pathlib import Path
 
 PY = [sys.executable, "-m"]
 STAGES = {
     "lint": [[*PY, "ruff", "check", "."], [*PY, "ruff", "format", "--check", "."]],
     "types": [[*PY, "mypy"]],
     "tests": [[*PY, "pytest", "-q"]],
-    "contracts": [["node", "docs/ssd/tools/check-contract-names.mjs"]],
+    "contracts": [
+        ["node", "docs/ssd/tools/check-contract-names.mjs"],
+        # the web application's tests, named one by one: an older node takes no pattern
+        ["node", "--test", *sorted(str(test) for test in Path("tests/web").glob("*.test.mjs"))],
+    ],
 }
 
 

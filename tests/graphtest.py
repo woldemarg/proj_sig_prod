@@ -136,10 +136,10 @@ def tables(url: str) -> list[list[tuple[Any, ...]]]:
 
 
 def start_graph(url: str) -> str:
-    """What the graph service does at start-up (09 §3.1): register its default profile set, as `graph`."""
+    """What the graph service does at start-up (09 §3.1): register its default profile sets, as `graph`; the parity
+    growth profile's id, `profiles.json`'s first."""
     with connect(url, "graph") as conn:
-        growth, _ = register(conn, "ig_graph")
-    return growth
+        return register(conn, "ig_graph")[0]
 
 
 def stubs(*failing: tuple[str, int]) -> dict[str, Handler]:

@@ -1,26 +1,26 @@
 """A fresh extraction of the reference corpus (plan WP3.11; 12 Stage 3 risks; 03 §9): the service's own extraction
 code, run offline on the journal's texts, against the prototype's mention cache. It reports; it gates nothing.
 
-    fresh.py   prototype's interpreter (it holds the library version the `parity` extractor profile pins and the
-               model's local cache), IG_REFERENCE_JOURNAL and IG_PROTOTYPE_DIR; a GPU -> a JSON summary on stdout
+    fresh.py   the model image (or an interpreter with the entity service and its `model` extra), the model
+               files where `HF_HUB_CACHE` names them, IG_REFERENCE_JOURNAL and IG_PROTOTYPE_DIR; a GPU
+               -> a JSON summary on stdout
 
-No worker, no queue, no database: `ig_entity.extract`'s `load`, `_predict` and `best_spans` run batch by batch, as
-the reference corpus is sealed (`fixture.json`), on each batch's distinct texts not extracted before, in the
-handler's order (by length, then text hash) and portions, after one sentence has warmed the model up, as a worker's
-start-up does. The free GPU memory picks the portion: 16 texts from 6 GB, else 8; a fault of the device then stops
-the run (plan decision 12). The comparison is per chunk, on canonical forms; the five numbers of the Stage 3 gate are
-counted by the prototype's own entity code from each set of forms.
+No worker, no queue, no database: `ig_entity.extract`'s `load`, `_predict`, `best_spans` and `release` run batch by
+batch, as the reference corpus is sealed (`fixture.json`), on each batch's distinct texts not extracted before, in
+the handler's order (by length, then text hash) and portions, after one sentence has warmed the model up, as a
+worker's start-up does; the allocator's cache is given back after each batch, as a worker does after each job, and
+each batch's peak memory is reported. The free GPU memory picks the portion: 16 texts from 6 GB, else 8; a fault of
+the device then stops the run (plan decision 12). The comparison is per chunk, on canonical forms; the five numbers
+of the Stage 3 gate are counted by the prototype's own entity code from each set of forms.
 """
 
 from __future__ import annotations
 
 import hashlib
 import importlib
-import importlib.util
 import json
 import sys
 import time
-import types
 from collections import Counter
 from collections.abc import Callable
 from importlib import metadata
@@ -67,13 +67,7 @@ def numbers(texts: list[str], forms: list[list[str]]) -> dict[str, int]:
 
 
 def service_extract() -> Any:
-    """`ig_entity.extract`. Where the database driver is missing (the prototype's interpreter), the driver and the
-    worker module are stand-ins: the functions run here touch no database."""
-    if importlib.util.find_spec("psycopg") is None:
-        stand_in = types.ModuleType("stand_in")
-        vars(stand_in).update(dict.fromkeys(("Connection", "Jsonb", "JobFailed", "Task"), object))
-        names = ("psycopg", "psycopg.types", "psycopg.types.json", "ig_common.worker")
-        sys.modules.update(dict.fromkeys(names, stand_in))
+    """`ig_entity.extract`, from this checkout."""
     sys.path[:0] = [str(ROOT / "services" / "entity" / "src"), str(ROOT / "libs" / "ig_common" / "src")]
     return importlib.import_module("ig_entity.extract")
 
@@ -96,6 +90,7 @@ def run() -> int:
 
     spans: dict[str, list[dict[str, Any]]] = {}
     failed, start_row = 0, 0
+    peaks: list[tuple[int, int]] = []  # each batch's peak (allocated, reserved); the cache is given back after it
     started = time.perf_counter()
     for end_row in json.loads((FIXTURE / "fixture.json").read_text(encoding="utf-8"))["batch_ends"]:
         added = {text for text in texts[start_row:end_row] if text not in spans}
@@ -106,6 +101,9 @@ def run() -> int:
             for text, found in zip(portion, done, strict=True):
                 spans[text] = [] if found is None else extract.best_spans(found)
                 failed += found is None
+        peaks.append((torch.cuda.max_memory_allocated(), torch.cuda.max_memory_reserved()))
+        extract.release()  # as a worker does after each job (03 §9)
+        torch.cuda.reset_peak_memory_stats()
         start_row = end_row
     seconds = time.perf_counter() - started
 
@@ -119,10 +117,12 @@ def run() -> int:
         "import_and_load_seconds": round(loaded, 1),
         "extract_seconds": round(seconds, 1),
         "texts_per_second": round(len(spans) / seconds, 1),
-        "peak_allocated_gib": round(torch.cuda.max_memory_allocated() / 2**30, 2),
-        "peak_reserved_gib": round(torch.cuda.max_memory_reserved() / 2**30, 2),
+        "peak_allocated_gib": round(max(allocated for allocated, _ in peaks) / 2**30, 2),
+        "peak_reserved_gib": round(max(reserved for _, reserved in peaks) / 2**30, 2),
+        "reserved_gib_by_batch": [round(reserved / 2**30, 2) for _, reserved in peaks],
         "device": torch.cuda.get_device_name(),
-        "versions": {name: metadata.version(name) for name in ("gliner", "transformers", "torch")},
+        "versions": {name: metadata.version(name) for name in ("gliner", "transformers", "torch")}
+        | {"cuda": torch.version.cuda},
         "comparison": compare(cached, fresh, canon),
         "numbers_fresh": numbers(texts, [[canon(span["surface"]) for span in row] for row in fresh]),
     }

@@ -1,11 +1,15 @@
-"""The navigation API (07 §6.1), on the read contracts of 10 §8 only, connected as role `navigation`.
+"""The navigation API (07 §6.1), on the read contracts of 10 §8 and its own tables only, connected as role
+`navigation_reader`.
 
-Release v0 serves a node's details, its neighbours over one relation, the subgraph around seeds, a chunk, the corpus's
-status and search (`ig_navigation.search`); the rest arrives with Stages 6 to 9. Each graph read names its `basis`, the
-corpus's newest epoch, and carries `Cache-Control: private` and an `ETag` of that epoch and the newest sealed batch; a
-request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers with a null epoch
-and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction at repeatable
-read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
+It serves the map, a node's details, its children, its neighbours over one relation, the subgraph around seeds, a
+chunk, the corpus's status, search (`ig_navigation.search`) and a run's health report; the summary arrives with
+Stage 8. The map, communities, `PART_OF` and `BRIDGES` are those of the served run (`served`, 07 §7.1), which a layout
+build switches: without a served run, or with one that analytics has pruned, the map is empty and a community is
+`not_found`. Each graph read names its `basis`, the corpus's newest epoch and served run, and carries
+`Cache-Control: private` and an `ETag` of the basis, the newest sealed batch and what the answers describe
+(`expand.BASIS`); a request whose `If-None-Match` names that `ETag` is answered `304`. A corpus without an epoch answers
+with a null epoch and no `ETag` (PL-33). A request reads one snapshot: its statements run in one read-only transaction
+at repeatable read. Every statement runs under the statement timeout of the API's configuration; one that exceeds it is
 `dependency_unavailable`. A search embeds its question through the LLM gateway as caller `navigation`, within the
 gateway client's timeout, its deadline, and holds no database connection meanwhile; where it cannot, it answers
 lexically (07 §8).
@@ -31,13 +35,14 @@ from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from ig_navigation import expand, search
+from ig_navigation import expand, search, served
 from ig_navigation.expand import Relation
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
 BIGINT = 2**63 - 1  # the largest id
-# The views release v0 reads (07 §6.1: node, neighbours, subgraph, chunk, search and status) and their columns (10 §8).
+PAGES = 2**31  # the furthest a page of children starts
+# The views and tables this release reads (07 §6.1) and their columns (10 §8).
 READS = {
     "pipeline_api.corpora_v1": "corpus_id title status aliases created_at",
     "pipeline_api.profiles_v1": "profile_id kind name config created_at",
@@ -59,11 +64,32 @@ READS = {
     "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
     " thresholds",
+    "graph_api.concept_redirects_v1": "from_concept_id to_concept_id corpus_id",
+    "analytics_api.runs_v1": "run_id corpus_id status",
+    "analytics_api.communities_v1": "run_id community_id corpus_id level parent_id size memberships status last_run",
+    "analytics_api.community_members_v1": "run_id concept_id corpus_id community_id",
+    "analytics_api.community_edges_v1": "run_id level community_lo community_hi corpus_id weight",
+    "analytics_api.supergraph_edges_v1": "run_id concept_lo concept_hi corpus_id weight",
+    "analytics_api.lineage_v1": "corpus_id event from_ids to_ids",
+    "analytics_api.health_reports_v1": "run_id layer marker corpus_id value",
+    # every column: node details pass a passport and a summary through as the views give them (07 §6.1)
+    "description_api.passports_v1": "node_ref corpus_id top_terms top_entities medoid_chunks basis passport_profile"
+    " updated_at",
+    "description_api.summaries_v1": "node_ref corpus_id state title text links basis summary_profile generated_at"
+    " updated_at",
+    "navigation.served": "corpus_id run_id layout_profile",  # its own tables, from 0032 (PL-79)
+    "navigation.layouts": "corpus_id run_id layout_profile status built_at metrics",
+    "navigation.layout_nodes": "corpus_id run_id layout_profile node_ref level parent_ref x y r",
 }
 CALLS = [
     "ingestion_api.lexical_search_v1(text, text, integer)",
     "ingestion_api.dense_search_v1(text, public.vector, integer)",
 ]
+SERVED_METRICS = """
+SELECT s.corpus_id, l.metrics
+FROM navigation.served s JOIN navigation.layouts l USING (corpus_id, run_id, layout_profile)
+ORDER BY 1
+"""
 COLUMNS = """
 SELECT v AS view, a.attname AS name FROM unnest(%s::text[]) v JOIN pg_attribute a ON a.attrelid = to_regclass(v)
 WHERE a.attnum > 0 AND NOT a.attisdropped
@@ -92,9 +118,17 @@ class Node(BaseModel):
     size: int | None
 
 
+class Position(BaseModel):
+    level: int
+    x: float
+    y: float
+    r: float
+
+
 class NodeDetail(Node):
     redirect: list[NodeRef] | None
     parent: NodeRef | None
+    position: Position | None
     counts: dict[str, Any]
     passport: dict[str, Any] | None
     summary: dict[str, Any] | None
@@ -113,6 +147,42 @@ class Graph(BaseModel):
     edges: list[Edge]
     truncated: bool
     basis: Basis
+
+
+class Children(BaseModel):
+    items: list[Node]
+    next_cursor: str | None
+    basis: Basis
+
+
+class MapNode(BaseModel):
+    node_ref: NodeRef
+    level: int
+    x: float
+    y: float
+    r: float
+    size: int
+    title: str | None
+    top_terms: list[str]
+    summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
+
+
+class Map(BaseModel):
+    nodes: list[MapNode]
+    edges: list[Edge]
+    truncated: bool
+    basis: Basis
+
+
+class Marker(BaseModel):
+    layer: str
+    marker: str
+    value: float | None
+
+
+class HealthReport(BaseModel):
+    run_id: uuid.UUID
+    markers: list[Marker]
 
 
 class ChunkDocument(BaseModel):
@@ -158,6 +228,7 @@ class CorpusStatus(BaseModel):
     lag: int | None
     run_id: uuid.UUID | None
     layout: str | None
+    map_state: Literal["no_run", "no_layout", "served", "pruned"]
     profiles: dict[str, str]
     profile_mismatch: str | None
 
@@ -204,31 +275,52 @@ def missing(conn: http.Conn) -> list[str]:
     return gaps + [row["f"] for row in calls]
 
 
-def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str | None) -> Basis:
-    """The read's basis, the corpus's newest epoch, and its cache headers on `response`, the `ETag` of the newest epoch
-    and sealed batch; `NotModified` when `If-None-Match` names it. Without an epoch there is no `ETag` (PL-33)."""
+def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str | None) -> tuple[Basis, str | None]:
+    """The read's basis, the corpus's newest epoch and served run, and the layout served beside it; the cache headers on
+    `response`, the `ETag` of the basis, the newest sealed batch and what the answers describe (`expand.BASIS`);
+    `NotModified` when `If-None-Match` names it. Without an epoch there is no `ETag` (PL-33)."""
     [row] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
     headers = {"Cache-Control": "private"}
     if row["epoch"] is not None:  # a seal changes a chunk's details before the next epoch (07 §7.1)
-        headers["ETag"] = f'"{corpus}.{row["epoch"]}.{row["batch_seq"]}"'
+        headers["ETag"] = f'"{corpus}.{row["epoch"]}.{row["batch_seq"]}.{row["described"]}"'
         named = {tag.strip().removeprefix("W/") for tag in (if_none_match or "").split(",")}
         if named & {"*", headers["ETag"]}:
             raise NotModified(headers)
     response.headers.update(headers)
-    return Basis(epoch=row["epoch"], run_id=None)
+    return Basis(epoch=row["epoch"], run_id=row["run_id"]), row["layout_profile"]
+
+
+def framed(bbox: str | None) -> dict[str, float]:
+    """The map's window `x0,y0,x1,y1`: four finite numbers, `x0 <= x1` and `y0 <= y1`, each brought within [-3, 3]
+    (a circle lies within [-2, 2], so a bound past 3 meets what 3 meets, and no distance overflows); without one, the
+    square around the unit circle, which meets every circle."""
+    if bbox is None:
+        return {"x0": -1.0, "y0": -1.0, "x1": 1.0, "y1": 1.0}
+    try:
+        x0, y0, x1, y1 = (float(value) for value in bbox.split(","))
+    except ValueError:  # not four numbers
+        x0 = y0 = x1 = y1 = math.nan
+    if not (all(map(math.isfinite, (x0, y0, x1, y1))) and x0 <= x1 and y0 <= y1):
+        raise http.ApiError("invalid_request", "bbox is not x0,y0,x1,y1 with x0 <= x1 and y0 <= y1")
+    inside = [min(max(value, -3.0), 3.0) for value in (x0, y0, x1, y1)]
+    return dict(zip(("x0", "y0", "x1", "y1"), inside, strict=True))
 
 
 def parsed(ref: str) -> expand.Ref:
     kind, _, number = ref.partition(":")
-    if int(number) > BIGINT:  # no id is larger, and the statements' `bigint[]` would refuse it
+    if len(number) > 19 or int(number) > BIGINT:  # no id is larger (and `int` refuses 4,300 digits)
         raise http.ApiError("not_found", f"no node {ref} in the corpus")
     return kind, int(number)
 
 
-def shown(conn: http.Conn, corpus: str, refs: list[expand.Ref]) -> dict[expand.Ref, dict[str, Any]]:
-    """The corpus's nodes `refs`, as `NODES` gives them; `not_found` for the first that is none."""
-    ids = {kind: [number for t, number in refs if t == kind] for kind in ("chunk", "concept", "entity")}
-    named = {"corpus": corpus, "chunks": ids["chunk"], "concepts": ids["concept"], "entities": ids["entity"]}
+def shown(
+    conn: http.Conn, corpus: str, refs: list[expand.Ref], run: uuid.UUID | None
+) -> dict[expand.Ref, dict[str, Any]]:
+    """The corpus's nodes `refs`, as `NODES` gives them under the served run `run`; `not_found` for the first that is
+    none."""
+    ids = {kind: [number for t, number in refs if t == kind] for kind in ("chunk", "concept", "entity", "community")}
+    named: dict[str, Any] = {"corpus": corpus, "run": run, "chunks": ids["chunk"], "concepts": ids["concept"]}
+    named |= {"entities": ids["entity"], "communities": ids["community"]}
     found = {(row["type"], row["id"]): row for row in conn.execute(expand.NODES, named)}
     for ref in refs:
         if ref not in found:
@@ -246,16 +338,10 @@ def node(row: dict[str, Any]) -> Node:
     )
 
 
-def served(relations: list[Relation]) -> list[Relation]:
-    """The relations of v0, in the order of `expand.RELATIONS`; `BRIDGES` and `PART_OF` are refused (PL-34)."""
-    if later := sorted(set(relations) - set(expand.RELATIONS)):
-        raise http.ApiError("invalid_request", f"the relations {', '.join(later)} arrive with Stage 6")
-    return [relation for relation in expand.RELATIONS if relation in relations]
-
-
 def graph(
     conn: http.Conn,
     corpus: str,
+    run: uuid.UUID | None,
     seeds: list[expand.Ref],
     hops: int,
     relations: list[Relation],
@@ -263,12 +349,13 @@ def graph(
     max_nodes: int,
     max_edges: int,
 ) -> tuple[list[Node], list[Edge], bool]:
-    """The seeds' walk (`expand.WALK`), each node to its `max_nodes` heaviest neighbours, bounded by `expand.walk`."""
+    """The seeds' walk (`expand.WALK`) under the served run `run`, each node to its `max_nodes` heaviest neighbours,
+    bounded by `expand.walk`."""
     named = {"corpus": corpus, "types": [t for t, _ in seeds], "ids": [n for _, n in seeds], "hops": hops}
     named |= {"relations": relations, "links": [expand.LINKS[r] for r in relations if r in expand.LINKS]}
-    named |= {"all": names == "all", "fanout": max_nodes, "rows": expand.ROWS}
+    named |= {"all": names == "all", "fanout": max_nodes, "rows": expand.ROWS, "run": run}
     refs, edges, truncated = expand.walk(conn.execute(expand.WALK, named).fetchall(), max_nodes, max_edges)
-    rows = shown(conn, corpus, refs)
+    rows = shown(conn, corpus, refs, run)
     found = [
         Edge(relation=r, source=f"{s[0]}:{s[1]}", target=f"{t[0]}:{t[1]}", weight=weight) for (r, s, t), weight in edges
     ]
@@ -325,21 +412,46 @@ def get_node(
     if_none_match: IfNoneMatch = None,
 ) -> NodeDetail:
     corpus = http.corpus(conn, corpus_id)
-    basis = based(conn, corpus, response, if_none_match)
+    basis, layout = based(conn, corpus, response, if_none_match)
     ref = parsed(node_ref)
-    row = shown(conn, corpus, [ref])[ref]
-    moved = None  # a successor is named for a merged or split node only
-    if row["status"] in ("merged", "split"):
-        moved = [] if row["redirect_to"] is None else [f"{ref[0]}:{row['redirect_to']}"]
+    row = shown(conn, corpus, [ref], basis.run_id)[ref]
+    named = {"corpus": corpus, "run": basis.run_id, "layout": layout, "ref": node_ref}
+    [detail] = conn.execute(served.DETAIL, named).fetchall()
     return NodeDetail(
         **node(row).model_dump(),
-        redirect=moved,
-        parent=None,
+        redirect=row["redirect"],
+        parent=row["parent"],
         counts=row["counts"],
-        passport=None,
-        summary=None,
         basis=basis,
+        **detail,
     )
+
+
+@router.get("/nodes/{node_ref}/children", tags=["graph"], response_model=Children, responses=READ)
+def get_children(
+    who: Reader,
+    corpus_id: CorpusId,
+    node_ref: NodePath,
+    conn: Snapshot,
+    request: Request,
+    response: Response,
+    limit: Bound = None,
+    cursor: Annotated[str | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
+    if_none_match: IfNoneMatch = None,
+) -> Children:
+    if cursor is not None and not (
+        cursor.isascii() and cursor.isdecimal() and len(cursor) <= 10 and int(cursor) < PAGES
+    ):
+        raise http.ApiError("invalid_request", "the cursor is not one this API gave")  # before the basis
+    corpus = http.corpus(conn, corpus_id)
+    basis, _ = based(conn, corpus, response, if_none_match)
+    ref = parsed(node_ref)
+    shown(conn, corpus, [ref], basis.run_id)
+    most, offset = min(limit or request.app.state.bounds[0], request.app.state.bounds[0]), int(cursor or 0)
+    named = {"corpus": corpus, "run": basis.run_id, "type": ref[0], "id": ref[1], "limit": most + 1, "offset": offset}
+    rows = conn.execute(served.CHILDREN, named).fetchall()
+    more = f"{offset + most}" if len(rows) > most else None
+    return Children(items=[node(row) for row in rows[:most]], next_cursor=more, basis=basis)
 
 
 @router.get("/nodes/{node_ref}/neighbors", tags=["graph"], response_model=Graph, responses=READ)
@@ -355,12 +467,12 @@ def get_neighbors(
     limit: Bound = None,
     if_none_match: IfNoneMatch = None,
 ) -> Graph:
-    relations = served([relation])  # a request the API refuses is refused before its basis
     corpus = http.corpus(conn, corpus_id)
-    basis = based(conn, corpus, response, if_none_match)
+    basis, _ = based(conn, corpus, response, if_none_match)
     bounds = request.app.state.bounds
     most = min(limit or bounds[0], bounds[0])
-    nodes, edges, truncated = graph(conn, corpus, [parsed(node_ref)], 1, relations, names, most + 1, bounds[1])
+    run, seed = basis.run_id, parsed(node_ref)
+    nodes, edges, truncated = graph(conn, corpus, run, [seed], 1, [relation], names, most + 1, bounds[1])
     return Graph(nodes=nodes[1:], edges=edges, truncated=truncated, basis=basis)  # the node itself comes first
 
 
@@ -373,21 +485,65 @@ def get_subgraph(
     request: Request,
     response: Response,
     hops: Annotated[int, Query(ge=1, le=2)] = 1,
-    relations: Annotated[list[Relation] | None, Query(description="Every relation of v0 by default.")] = None,
+    relations: Annotated[list[Relation] | None, Query(description="Every relation by default.")] = None,
     names: Names = "bridging",
     max_nodes: Bound = None,
     max_edges: Bound = None,
     if_none_match: IfNoneMatch = None,
 ) -> Graph:
-    chosen = served(relations or list(expand.RELATIONS))
     corpus = http.corpus(conn, corpus_id)
-    basis = based(conn, corpus, response, if_none_match)
+    basis, _ = based(conn, corpus, response, if_none_match)
     refs = list(dict.fromkeys(parsed(seed) for seed in seeds))
-    shown(conn, corpus, refs)
+    shown(conn, corpus, refs, basis.run_id)
     most_nodes, most_edges = request.app.state.bounds
     bounded = min(max_nodes or most_nodes, most_nodes), min(max_edges or most_edges, most_edges)
-    nodes, edges, truncated = graph(conn, corpus, refs, hops, chosen, names, *bounded)
+    chosen = relations or list(expand.RELATIONS)
+    nodes, edges, truncated = graph(conn, corpus, basis.run_id, refs, hops, chosen, names, *bounded)
     return Graph(nodes=nodes, edges=edges, truncated=truncated, basis=basis)
+
+
+@router.get("/map", tags=["map"], response_model=Map, responses=READ)
+def get_map(
+    who: Reader,
+    corpus_id: CorpusId,
+    conn: Snapshot,
+    request: Request,
+    response: Response,
+    level: Annotated[int | None, Query(ge=0, description="The level; the top level by default.")] = None,
+    parent: Annotated[NodeRef | None, Query(description="A community; the map is its children.")] = None,
+    bbox: Annotated[str | None, Query(description="The viewport as `x0,y0,x1,y1`.")] = None,
+    limit: Bound = None,
+    if_none_match: IfNoneMatch = None,
+) -> Map:
+    window = framed(bbox)  # before the basis, as every check of the request alone
+    if parent is not None and not parent.startswith("community:"):
+        raise http.ApiError("invalid_request", "the map holds the children of a community only")
+    corpus = http.corpus(conn, corpus_id)
+    basis, layout = based(conn, corpus, response, if_none_match)
+    named: dict[str, Any] = {"corpus": corpus, "run": basis.run_id, "layout": layout, "parent": parent}
+    [row] = conn.execute(served.LEVEL, named).fetchall()
+    if parent is not None:  # the level follows from the parent
+        if row["parent"] is None:
+            raise http.ApiError("not_found", f"no node {parent} on the corpus's map")
+        if level is not None and level != row["parent"] - 1:
+            raise http.ApiError("invalid_request", f"the children of {parent} are of level {row['parent'] - 1}")
+        level = row["parent"] - 1
+    most_nodes, most_edges = request.app.state.bounds
+    most = min(limit or most_nodes, most_nodes)
+    named |= window | {"level": row["top"] if level is None else level, "limit": most + 1}
+    rows = conn.execute(served.MAP, named).fetchall()
+    kind = "concept" if named["level"] == 0 else "community"
+    ids = [int(found["node_ref"].partition(":")[2]) for found in rows[:most]]
+    edges = conn.execute(served.MAP_EDGES, named | {"ids": ids, "limit": most_edges + 1}).fetchall()
+    return Map(
+        nodes=[MapNode(**found) for found in rows[:most]],
+        edges=[
+            Edge(relation="BRIDGES", source=f"{kind}:{e['lo']}", target=f"{kind}:{e['hi']}", weight=e["weight"])
+            for e in edges[:most_edges]
+        ],
+        truncated=len(rows) > most or len(edges) > most_edges,
+        basis=basis,
+    )
 
 
 @router.get("/chunks/{chunk_id}", tags=["graph"], response_model=Chunk, responses=READ)
@@ -401,7 +557,7 @@ def get_chunk(
     if_none_match: IfNoneMatch = None,
 ) -> Chunk:
     corpus = http.corpus(conn, corpus_id)
-    basis = based(conn, corpus, response, if_none_match)
+    basis, _ = based(conn, corpus, response, if_none_match)
     named = {"corpus": corpus, "chunk": chunk_id, "section": context == "section"}
     row = conn.execute(expand.CHUNK, named).fetchone()
     if row is None:
@@ -427,11 +583,27 @@ def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus
         newest_batch_seq=row["newest_batch_seq"],
         epoch=row["epoch"],
         lag=lag,
-        run_id=None,
-        layout=None,
+        run_id=row["run_id"],
+        layout=row["layout"],
+        map_state=row["map_state"],
         profiles=row["profiles"],
         profile_mismatch=mismatch,
     )
+
+
+@router.get("/health-report", tags=["operations"], responses=http.errors(400, 401, 403, 404))
+def get_health_report(
+    who: Annotated[str, Depends(http.role("operator"))],
+    corpus_id: CorpusId,
+    conn: Snapshot,
+    run_id: Annotated[uuid.UUID | None, Query(description="The served run by default.")] = None,
+) -> HealthReport:
+    corpus = http.corpus(conn, corpus_id)
+    run = run_id or based(conn, corpus, Response(), None)[0].run_id  # a report carries no validator
+    markers = conn.execute(served.HEALTH, {"corpus": corpus, "run": run}).fetchall()
+    if run is None or not markers:  # no served run, a run of another corpus, or one analytics pruned or never finished
+        raise http.ApiError("not_found", "no health report of that run in the corpus")
+    return HealthReport(run_id=run, markers=[Marker(**row) for row in markers])
 
 
 @router.post(
@@ -472,7 +644,7 @@ def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: 
         if body.explain:
             result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
         results.append(result)
-    return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=None))
+    return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
 
 
 def create(
@@ -482,10 +654,14 @@ def create(
     statement_timeout: float,
     embedder: httpx.Client | None = None,
     candidates: int = 200,
+    description: httpx.AsyncClient | None = None,
 ) -> FastAPI:
-    """The navigation API on the database at `url`, connected as role `navigation`: at most `max_nodes` nodes and
-    `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its question with
-    `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list."""
+    """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
+    nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its
+    question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list. A
+    summary is relayed to the description API by its client `description` (`ig_navigation.summary`)."""
+    from ig_navigation import summary  # it reads this module's types
+
     milliseconds = max(1, round(statement_timeout * 1000))
     options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
@@ -499,13 +675,24 @@ def create(
         logged[:] = gaps
         return not gaps
 
-    app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=lambda: "", pool=pool)
+    def measured() -> str:
+        """Each corpus's served layout: its build time and its circles (`layouts.metrics`), one gauge family each, of
+        the values that are numbers (a layout of a corpus without an epoch has a null `epoch`)."""
+        with pool.connection() as conn:
+            rows = conn.execute(SERVED_METRICS)
+            return http.gauges(
+                (f"ig_navigation_layout_{n}", r["corpus_id"], v) for r in rows for n, v in r["metrics"].items()
+            )
+
+    app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=measured, pool=pool)
     app.state.bounds = (max_nodes, max_edges)
     app.state.search = (embedder, candidates)
+    app.state.description = description
 
     @app.exception_handler(NotModified)
     async def unchanged(request: Request, error: NotModified) -> Response:
         return Response(status_code=304, headers=error.headers)
 
     app.include_router(router)
+    app.include_router(summary.router)
     return app

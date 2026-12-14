@@ -7,7 +7,7 @@ info:
     Proposed contract. Specified in services/02-ingestion-ssd.md, section 6.1. Every /v1 operation needs the identity
     headers of 10 §9: a request without `X-User-Id` is `unauthenticated`, and one whose `X-User-Roles`
     (comma-separated role names) lacks the operation's role is `forbidden`. Reads need `reader`, registrations and
-    submissions `curator`, sealing `operator`; each role includes the ones before it. A request may carry
+    submissions `curator`, a load and sealing `operator`; each role includes the ones before it. A request may carry
     `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a corpus
     alias, resolved at request entry; responses name the `corpus_id`. Registration by `source_uri` (a JSON body with the
     caller's `content_hash`) arrives with Stage 5; operations marked `x-implemented-in` arrive with that stage.
@@ -253,6 +253,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Submission'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+    get:
+      tags: [submissions]
+      operationId: listSubmissions
+      description: >
+        (`reader`) The corpus's submissions, newest first, each with its documents by state against the number declared
+        and, for a load, its job's state and result (section 7.7; PL-99).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: cursor
+          in: query
+          description: Opaque; the `next_cursor` of the previous page.
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: A page of submissions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionList'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/submissions:load:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    post:
+      tags: [submissions]
+      operationId: loadSubmission
+      description: >
+        (`operator`) A load of article titles (section 7.7; PL-99): in one transaction, under the corpus's registration
+        lock, a submission declaring a document per title, its titles, and its job `ingestion.load_articles`, which
+        fetches, registers, processes and seals them. `conflict`, naming the `job_id`, while a load of the corpus is
+        queued or running, and when the corpus binds no `chunking` or no `embedding` profile.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoadRequest'
+      responses:
+        '202':
+          description: Accepted; the load runs as its job.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Load'
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -521,8 +581,78 @@ components:
         created_at: { type: string, format: date-time }
         documents:
           type: object
-          description: The submission's documents by the state of their current version; a state without one is left out.
+          description: >
+            The submission's documents by the state of their current version, those a load's titles hold included; a
+            state without one is left out.
           additionalProperties: { type: integer }
+    LoadRequest:
+      type: object
+      required: [label, titles]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 200, pattern: '^[^\x00]*$' }
+        titles:
+          type: array
+          description: Article titles, each fetched from the article source; a document's title as the source gives it.
+          minItems: 1
+          maxItems: 1000
+          items: { type: string, minLength: 1, maxLength: 1000, pattern: '^[^\x00]*$' }
+    Load:
+      type: object
+      required: [submission_id, job_id]
+      properties:
+        submission_id: { type: string, format: uuid }
+        job_id: { type: string, format: uuid }
+    LoadJob:
+      type: object
+      required: [job_id, status, result]
+      properties:
+        job_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, dead, cancelled]
+        result:
+          description: Once the job succeeded; null before.
+          anyOf:
+            - $ref: '#/components/schemas/LoadResult'
+            - type: 'null'
+    LoadResult:
+      type: object
+      description: >
+        A load's result (02 §7.7): the titles that hold a document, those that do not (no article, a disambiguation
+        page, no answer after the tries, or a registration the API refused), and the batches the job sealed.
+      required: [documents, skipped, batches]
+      properties:
+        documents: { type: integer }
+        skipped: { type: integer }
+        batches:
+          type: array
+          items: { type: integer }
+    ListedSubmission:
+      type: object
+      required: [submission_id, corpus_id, label, declared_documents, created_at, documents, job]
+      properties:
+        submission_id: { type: string, format: uuid }
+        corpus_id: { type: string }
+        label: { type: string }
+        declared_documents: { type: [integer, 'null'] }
+        created_at: { type: string, format: date-time }
+        documents:
+          type: object
+          additionalProperties: { type: integer }
+        job:
+          description: A load's job; null for a submission that `submissions:load` did not open.
+          anyOf:
+            - $ref: '#/components/schemas/LoadJob'
+            - type: 'null'
+    SubmissionList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListedSubmission'
+        next_cursor: { type: [string, 'null'] }
     Sealed:
       type: object
       required: [batch_id, batch_seq]

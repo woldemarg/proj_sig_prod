@@ -1,5 +1,7 @@
 # M1 gate: latent parity on the production core (WP2.4)
 
+> M-run removed `tools/compose/m1.py`, `tools/parity/scale.py` and `fixtures/reference/prototype.json` (PL-103); the history at M-demo's merge (`f95cd48`) keeps them.
+
 Question ([12 §6](../ssd/12-implementation-roadmap.md); plan WP2.4): do documents that enter through the ingestion
 boundary grow the prototype's latent layer in PostgreSQL, batch by batch, driven only by jobs and events, and does that
 layer match the prototype after each of the reference corpus's eight batches?

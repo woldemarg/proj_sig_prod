@@ -1,0 +1,28 @@
+{"models": [
+  {"repository": "Qwen/Qwen3-Embedding-0.6B", "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3", "layout": "plain", "files": {
+    "1_Pooling/config.json": [313, "37bf193fa101f19101bfad9c31d3eb0f786e247b7b1e5cb7f007d730eed1ddbd"],
+    "config.json": [727, "b5bf1f51fc45be473a54718cef92448d90a1be001bf9b9a44b8c7f10a19feaa9"],
+    "config_sentence_transformers.json": [215, "10667c72ddb772627bf1780cb7f86af8e2ae0032b8c243c731172064105c6961"],
+    "generation_config.json": [117, "28396d421a2108acce96383f6a7de78008f7f1b17f807958f3c14c51dbfb65fb"],
+    "merges.txt": [1671853, "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5"],
+    "model.safetensors": [1191586416, "0437e45c94563b09e13cb7a64478fc406947a93cb34a7e05870fc8dcd48e23fd"],
+    "modules.json": [349, "84e40c8e006c9b1d6c122e02cba9b02458120b5fb0c87b746c41e0207cf642cf"],
+    "tokenizer.json": [11423705, "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a"],
+    "tokenizer_config.json": [9706, "253153d0738ceb4c668d2eff957714dd2bea0b56de772a9fdccd96cbf517e6a0"],
+    "vocab.json": [2776833, "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"]
+  }},
+  {"repository": "knowledgator/gliner-bi-base-v2.0", "revision": "3fdae58db008a8b4e0a803a920ce9bf6566aceed", "layout": "hub", "files": {
+    "gliner_config.json": [6310, "d18adfd5bf80874a2a9fa9c9037b16b237a8f8f530cf4471d0e11186105c7216"],
+    "pytorch_model.bin": [776085063, "a5b2383eacebba61042935a5cff7000e5b6706a5295b9c865d0c62b67405f5a1"],
+    "special_tokens_map.json": [694, "ea97ecdbcc73713039d8d64dbb05e3689495c96657fbd9a18f5bed381be81049"],
+    "tokenizer.json": [3583227, "bc2788d5ddc9e2ced5d7a6aa695b30bb0c56751e60fd65ac595b16b9f0784812"],
+    "tokenizer_config.json": [20868, "9461a659e1103fb18ddc5fd0696137b0ff9891b15c8e9c79ef069d294846c278"]
+  }},
+  {"repository": "BAAI/bge-small-en-v1.5", "revision": "5c38ec7c405ec4b44b94cc5a9bb96e735b38267a", "layout": "hub", "files": {
+    "config.json": [743, "094f8e891b932f2000c92cfc663bac4c62069f5d8af5b5278c4306aef3084750"],
+    "special_tokens_map.json": [125, "b6d346be366a7d1d48332dbc9fdf3bf8960b5d879522b7799ddba59e76237ee3"],
+    "tokenizer.json": [711396, "d241a60d5e8f04cc1b2b3e9ef7a4921b27bf526d9f6050ab90f9267a1f9e5c66"],
+    "tokenizer_config.json": [366, "9261e7d79b44c8195c1cada2b453e55b00aeb81e907a6664974b4d7776172ab3"],
+    "vocab.txt": [231508, "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"]
+  }}
+]}

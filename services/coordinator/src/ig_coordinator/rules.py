@@ -33,9 +33,10 @@ JOB_TYPES: dict[str, tuple[str, str | None]] = {
     "description.prewarm": ("summary", None),
     "navigation.build_layout": ("layout", None),
 }
-COALESCED = {"analytics.detect_communities", "description.refresh_concepts"}
-# 09 §6.2 [Proposed]. ponytail: the changed-concepts share and the operator's request arrive with Stage 6, whose
-# benchmark sets both thresholds; while a run may follow every epoch, neither can change a decision.
+DETECT, REFRESH = "analytics.detect_communities", "description.refresh_concepts"
+COALESCED = {DETECT, REFRESH}
+# 09 §6.2 [Proposed]. ponytail: the changed-concepts share is not evaluated while a run may follow every epoch (PL-51);
+# Stage 5's measured run time sets both thresholds.
 MIN_EPOCHS_BETWEEN_RUNS = 1
 
 
@@ -52,7 +53,8 @@ class Event:
 
 @dataclasses.dataclass(frozen=True)
 class Key:
-    """An ordering key: the highest sequence of its jobs, the id of its queued job if any, whether one runs."""
+    """An ordering key: the highest sequence of its jobs, the id of its queued job of highest sequence if any,
+    whether one runs."""
 
     highest: int | None
     queued: str | None
@@ -147,6 +149,11 @@ def _per_epoch(p: Payload, q: Lookups) -> Want:
 
 
 def _run_if_due(p: Payload, q: Lookups) -> Want | None:
+    """09 §6.2: no run on a batch's epoch behind the corpus's newest sealed batch (PL-100), so that batches sealed
+    together are one run. ponytail: under uploads that never pause a run would wait for ever; nothing seals without
+    an operator or a load yet (IM-28), and the bound on the wait comes with automatic sealing (Stage 5)."""
+    if p["cause"] == "batch" and (newest := q.latest(SEALED)) and p["through_batch_seq"] < newest["batch_seq"]:
+        return None
     return _per_epoch(p, q) if run_due(p["epoch"], q.latest(RUN)) else None
 
 
@@ -236,6 +243,13 @@ def evaluate(event: Event, q: Lookups) -> list[Action]:
             job["traceparent"] = event.traceparent
         actions += _coalesce(job, q) if job_type in COALESCED else [Enqueue(job)]
     return actions
+
+
+def operator_run(corpus_id: str, epoch: int, profile: str, cause: str, q: Lookups) -> list[Action]:
+    """An operator's run (09 §6.2) under the bound profile: the epoch's job, regardless of the run policy, through the
+    same coalescing."""
+    job = _job(DETECT, corpus_id, profile, _per_epoch({"epoch": epoch}, q), cause, q)
+    return _coalesce(job | {"correlation_id": cause, "causation_id": cause}, q)
 
 
 def fire_timer(corpus_id: str, job_type: str, fired_at: str, q: Lookups) -> Action | None:

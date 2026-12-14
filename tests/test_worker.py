@@ -417,6 +417,55 @@ def test_run_reopens_a_connection_the_database_dropped(url: str, caplog: pytest.
     assert worker_log(caplog) == ["the database is out of reach"]
 
 
+def test_run_claims_only_while_ready_holds_and_asks_it_once_a_poll(url: str) -> None:  # 02 §9 (PL-96)
+    seen: list[str] = []
+    answers = iter([False, False, True])
+
+    class Stop(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            seen.append(f"wait {timeout}")
+            return super().wait(timeout)
+
+    stop = Stop()
+
+    def ready() -> bool:
+        seen.append("ready")
+        return next(answers)
+
+    def handler(task: Task) -> None:
+        with task.finish(grown(task)):
+            pass
+        seen.append("job")
+        stop.set()
+
+    with connect(url, "coordinator") as coordinator:
+        enqueue(coordinator, job(1))
+    guard = threading.Timer(30, stop.set)  # a broken loop ends the test instead of hanging it
+    guard.start()
+    with worker(url, handler) as only:
+        only.run(stop, poll_seconds=0.01, ready=ready)
+    guard.cancel()
+    assert seen == ["ready", "wait 0.01", "ready", "wait 0.01", "ready", "job"]  # a poll between two asks, no claim
+    with connect(url) as admin:
+        assert admin.execute("SELECT status, attempt FROM pipeline.jobs").fetchall() == [("succeeded", 1)]
+
+
+def test_a_job_whose_dependency_is_away_goes_back_to_the_queue_unspent(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:  # 02 §7.2
+    def handler(task: Task) -> None:
+        raise library.Released("away")
+
+    with connect(url, "coordinator") as coordinator:
+        enqueue(coordinator, job(1))
+    with worker(url, handler) as only:
+        assert only.run_once()
+    with connect(url) as admin:
+        state = admin.execute("SELECT status, attempt, lease_owner FROM pipeline.jobs").fetchall()
+    assert state == [("queued", 0, None)]
+    assert worker_log(caplog) == ["a dependency is away; the job goes back to the queue unspent"]
+
+
 def test_run_waits_for_jobs_until_stopped_and_each_worker_has_its_own_id(url: str) -> None:
     done: list[str] = []
     jobs: list[str] = []

@@ -75,3 +75,6 @@ Versioning by run with a single pointer makes the switch atomic and failure harm
 ## Status
 
 Accepted by the owner on 2026-12-04. The library check remains a prerequisite of Stage 6.
+
+The library check (WP6.1) passed one candidate, `leidenalg` on `igraph`, under GPL-3.0-or-later. The owner accepted
+that licence for the analytics service on 2026-12-08 (A-3, PL-72).

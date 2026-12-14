@@ -1,13 +1,20 @@
 """The HTTP base (10 §7, §9; 09 §10) on a toy app: errors, identity, correlation, health, readiness and metrics."""
 
+import asyncio
 import importlib.metadata
+import json
+import threading
 import uuid
+from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
+import httpx
 import pytest
 from fastapi import Depends, FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 from ig_common import http, settings
+from loopback import serving
 from pydantic import BaseModel
 
 ADMIN = {"X-User-Id": "u1", "X-User-Roles": "admin"}
@@ -180,3 +187,34 @@ def test_diagnostics_give_an_operator_the_build_and_the_settings_but_every_secre
     assert answer.json()["settings"] == {"toy_url": "http://gw", "toy_port": 1}
     assert answer.json()["build"]["ig-common"] == importlib.metadata.version("ig-common")
     assert "pw-1" not in answer.text + repr(loaded) and "tok-2" not in answer.text + repr(loaded)
+
+
+def test_an_event_stream_passes_the_middleware_as_it_comes_and_a_caller_that_leaves_cancels_it() -> None:
+    release, left = threading.Event(), threading.Event()
+    app = http.create_app("toy", "0", ready=lambda: True, metrics=lambda: "")
+
+    @app.get("/v1/events")
+    async def stream() -> StreamingResponse:
+        async def events() -> AsyncIterator[str]:
+            yield http.event(json.dumps({"n": 1}))
+            try:
+                await asyncio.to_thread(release.wait, 10)  # until the caller has read the first event
+                yield http.event(json.dumps({"code": "x"}), "error")
+                await asyncio.sleep(30)  # the caller leaves meanwhile
+            except asyncio.CancelledError:
+                left.set()
+                raise
+
+        return http.events(events())
+
+    with serving(app) as url, httpx.Client(base_url=url, timeout=5) as client:
+        with client.stream("GET", "/v1/events") as response:
+            lines = response.iter_lines()
+            first = next(lines)  # a buffering middleware would hold it until the stream ends
+            release.set()
+            rest = [next(lines) for _ in range(4)]
+        assert left.wait(5)
+    assert (first, rest) == ('data: {"n": 1}', ["", "event: error", 'data: {"code": "x"}', ""])
+    assert response.headers["Content-Type"].startswith("text/event-stream")
+    assert response.headers["Cache-Control"] == "no-cache"
+    assert uuid.UUID(response.headers["X-Correlation-Id"])

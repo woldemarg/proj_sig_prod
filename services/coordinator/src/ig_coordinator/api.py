@@ -1,26 +1,27 @@
 """The operations API (09 §3.2): profiles, corpora, progress, jobs, events and campaigns. The contract is
 `docs/ssd/contracts/coordinator.openapi.yaml`; a test compares it with the document generated here.
 
-Every `/v1` operation needs `operator`, or `admin` where marked. A `{corpus_id}` in a path may be an alias, except in
-`PUT /v1/corpora/{corpus_id}`. Each change writes an audit row in its transaction; the `POST` operations take an
-`Idempotency-Key`, recorded in `pipeline.idempotency_keys`.
+Every `/v1` operation needs `operator`, or `admin` where marked; the corpus list and a corpus's record need `reader`
+(PL-98). A `{corpus_id}` in a path may be an alias, except in `PUT /v1/corpora/{corpus_id}`. Each change writes an
+audit row in its transaction; the `POST` operations take an `Idempotency-Key`, recorded in `pipeline.idempotency_keys`.
 """
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from ig_common import http
 from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
 from psycopg import errors, sql
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
 
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, GROWN, RESOLVED, SEALED
-from ig_coordinator.scheduler import CONSUMER, UNSUPPORTED_KINDS
+from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, REFRESH, RESOLVED, SEALED, operator_run
+from ig_coordinator.scheduler import CONSUMER
 
 SCHEMA_VERSION = 24  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
 POOL_SIZE = 4  # bounded (11 §5.1); the operations API serves operators, not traffic
@@ -39,18 +40,65 @@ ProfileKind = Literal[
     "summary",
     "layout",
 ]
+ProfileName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
 REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes only with a new corpus (09 §8)
 # Batch-scoped ordered stages: which of them a corpus binds, and their profiles, are fixed by its first sealed batch
 PER_BATCH: set[ProfileKind] = {"extractor", "resolution", "structural", "growth"}
+# What fixes a corpus's kinds (09 §6): a query that finds a row once they are fixed, its argument, the kinds then
+# bound only with a campaign, and why
+FIXED: tuple[tuple[str, str, set[ProfileKind], str], ...] = (
+    (
+        "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1",
+        SEALED,
+        PER_BATCH,
+        "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
+        " and a bound one changes only with a campaign (09 §8)",
+    ),
+    (
+        "SELECT FROM pipeline.jobs WHERE corpus_id = %s AND job_type = %s LIMIT 1",
+        DETECT,
+        {"analytics"},
+        "the corpus has a run job: its analytics profile changes only with a reanalyse campaign (09 §6, §8)",
+    ),
+    (
+        "SELECT FROM pipeline.jobs WHERE corpus_id = %s AND job_type = %s LIMIT 1",
+        REFRESH,
+        {"passport"},
+        "the corpus has a concept refresh job: its passport profile changes only with a repassport campaign"
+        " (09 §6, §8)",
+    ),
+)
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
 CampaignKind = Literal["rebuild_corpus", "reextract", "reresolve", "restructure", "regrow", "reanalyse", "repassport"]
 # The campaigns of Stages 3 and 4 (09 §8): the event of each one's stage's batches (`scheduler.KINDS`: what it rebinds)
 CAMPAIGNS = {"regrow": GROWN, "reresolve": RESOLVED, "restructure": BUILT}
 
 
+def _pairs(value: Any) -> Any:
+    """`kind=name` pairs, comma-separated (a line break of the Compose file is a space), as a mapping; a kind named
+    twice is refused."""
+    if not isinstance(value, str):
+        return value
+    pairs = [pair.strip().partition("=")[::2] for pair in value.split(",")]
+    if len(dict(pairs)) < len(pairs):
+        raise ValueError("a kind is named twice")
+    return dict(pairs)
+
+
+def _every_kind(defaults: dict[str, str]) -> dict[str, str]:
+    """Every kind a corpus is processed under has its default; `summary` may be left out (09 §3.2)."""
+    if missing := sorted(set(get_args(ProfileKind)) - {"summary"} - defaults.keys()):
+        raise ValueError(f"no default profile of kind {', '.join(missing)}")
+    return defaults
+
+
+# A deployment's default profiles (`IG_COORDINATOR_DEFAULT_PROFILES`, 09 §3.2; PL-98): a new corpus's, by kind
+DefaultProfiles = Annotated[dict[ProfileKind, ProfileName], BeforeValidator(_pairs), AfterValidator(_every_kind)]
+
+
 class ProfileRequest(BaseModel):
     kind: ProfileKind
-    name: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
+    name: ProfileName
     config: dict[str, Any]
 
 
@@ -60,7 +108,7 @@ class Profile(BaseModel):
 
 class CorpusRequest(BaseModel):
     title: Annotated[str, Field(min_length=1)]
-    profiles: dict[ProfileKind, str]
+    profiles: dict[ProfileKind, str] | None = None
 
 
 class Corpus(BaseModel):
@@ -170,6 +218,7 @@ class EventList(BaseModel):
     next_after_seq: int | None
 
 
+Reader = Annotated[str, Depends(http.role("reader"))]
 Operator = Annotated[str, Depends(http.role("operator"))]
 Admin = Annotated[str, Depends(http.role("admin"))]
 JOB = sql.SQL(", ").join(map(sql.Identifier, Job.model_fields))
@@ -241,6 +290,11 @@ APPLIED = """
 SELECT (payload->>'batch_seq')::bigint AS batch_seq FROM pipeline.events
 WHERE corpus_id = %s AND event_type = %s AND payload @> '{"cause": "batch"}'  -- no campaign job has this cause
 ORDER BY event_seq DESC LIMIT 1"""
+# The newest registered profile of each kind and name given (09 §3.2)
+NEWEST_PROFILES = """
+SELECT DISTINCT ON (p.kind) p.kind, p.profile_id
+FROM pipeline.profiles p JOIN unnest(%s::text[], %s::text[]) AS d (kind, name) ON (p.kind, p.name) = (d.kind, d.name)
+ORDER BY p.kind, p.created_at DESC"""
 BATCHES = """
 SELECT payload->>'batch_id' AS batch_id, (payload->>'batch_seq')::bigint AS batch_seq FROM pipeline.events
 WHERE corpus_id = %s AND event_type = %s AND (payload->>'batch_seq')::bigint <= %s ORDER BY 2"""
@@ -279,18 +333,17 @@ def register_profile(
 
 
 @router.get("/corpora", tags=["registry"], responses=http.errors(401, 403))
-def list_corpora(who: Operator, conn: Connection) -> CorpusList:
+def list_corpora(who: Reader, conn: Connection) -> CorpusList:
     return CorpusList(items=_corpora(conn))
 
 
 @router.get("/corpora/{corpus_id}", tags=["registry"], responses=http.errors(400, 401, 403, 404))
-def get_corpus(who: Operator, corpus_id: CorpusId, conn: Connection) -> Corpus:
+def get_corpus(who: Reader, corpus_id: CorpusId, conn: Connection) -> Corpus:
     return _corpora(conn, http.corpus(conn, corpus_id))[0]
 
 
 @router.put("/corpora/{corpus_id}", tags=["registry"], responses=http.errors(400, 401, 403, 409))
 def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Connection, request: Request) -> Corpus:
-    kinds, profiles = list(body.profiles), list(body.profiles.values())
     with conn.transaction():
         # The scheduler's lock, so that a campaign's rebinding is not undone from a stale read (09 §8), then the
         # append lock of publish_event: no batch of this corpus is sealed until this commits (09 §5).
@@ -298,43 +351,59 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         conn.execute("SELECT pipeline.lock_events(%s)", (corpus_id,))
         if conn.execute("SELECT FROM pipeline.corpus_aliases WHERE alias = %s", (corpus_id,)).fetchone() is not None:
             raise http.ApiError("conflict", f"{corpus_id} is a corpus alias")
-        known = conn.execute("SELECT profile_id, kind FROM pipeline.profiles WHERE profile_id = ANY(%s)", (profiles,))
-        kind_of = {row["profile_id"]: row["kind"] for row in known}
-        wrong = sorted(kind for kind, profile in body.profiles.items() if kind_of.get(profile) != kind)
-        if wrong:
-            raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
-        if unsupported := sorted(UNSUPPORTED_KINDS.intersection(kinds)):
-            message = "the scheduler coalesces these kinds' jobs from Stage 6 (09 §6.1)"
-            raise http.ApiError("invalid_request", message, {"kinds": unsupported})
-        rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
-        bound = {row["kind"]: row["profile_id"] for row in rows}
-        if rebuilt := sorted(kind for kind in REBUILT if kind in bound and body.profiles.get(kind) != bound[kind]):
-            message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
-            raise http.ApiError("conflict", message, {"kinds": rebuilt})
-        changed = sorted(kind for kind in PER_BATCH if bound.get(kind) != body.profiles.get(kind))
-        query = "SELECT FROM pipeline.events WHERE corpus_id = %s AND event_type = %s LIMIT 1"
-        if changed and conn.execute(query, (corpus_id, SEALED)).fetchone() is not None:
-            message = (
-                "the corpus has a sealed batch: its per-batch kinds are bound or unbound only with a rebuild (09 §6),"
-                " and a bound one changes only with a campaign (09 §8)"
-            )
-            raise http.ApiError("conflict", message, {"kinds": changed})
+        profiles = body.profiles  # left out: a new corpus binds the defaults, one that exists keeps its own (PL-98)
+        if profiles is not None:
+            _bindable(conn, corpus_id, profiles)
+        elif conn.execute("SELECT FROM pipeline.corpora WHERE corpus_id = %s", (corpus_id,)).fetchone() is None:
+            profiles = _defaults(conn, request.app.state.defaults)  # registered profiles, of a corpus with no history
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
             " ON CONFLICT (corpus_id) DO UPDATE SET title = excluded.title",
             (corpus_id, body.title),
         )
-        unbind = "DELETE FROM pipeline.corpus_profiles WHERE corpus_id = %s AND kind <> ALL(%s)"
-        conn.execute(unbind, (corpus_id, kinds))
-        conn.execute(
-            "INSERT INTO pipeline.corpus_profiles AS p (corpus_id, kind, profile_id)"
-            " SELECT %s::text, * FROM unnest(%s::text[], %s::text[])"
-            " ON CONFLICT (corpus_id, kind) DO UPDATE SET profile_id = excluded.profile_id, bound_at = now()"
-            " WHERE p.profile_id <> excluded.profile_id",
-            (corpus_id, kinds, profiles),
-        )
+        if profiles is not None:
+            kinds = list(profiles)
+            conn.execute(
+                "DELETE FROM pipeline.corpus_profiles WHERE corpus_id = %s AND kind <> ALL(%s)", (corpus_id, kinds)
+            )
+            conn.execute(
+                "INSERT INTO pipeline.corpus_profiles AS p (corpus_id, kind, profile_id)"
+                " SELECT %s::text, * FROM unnest(%s::text[], %s::text[])"
+                " ON CONFLICT (corpus_id, kind) DO UPDATE SET profile_id = excluded.profile_id, bound_at = now()"
+                " WHERE p.profile_id <> excluded.profile_id",
+                (corpus_id, kinds, list(profiles.values())),
+            )
         _audit(conn, request, who, "put_corpus", corpus_id)
         return _corpora(conn, corpus_id)[0]
+
+
+def _defaults(conn: Conn, defaults: dict[ProfileKind, str]) -> dict[ProfileKind, str]:
+    """The deployment's default profiles, the newest registered of each kind and name (09 §3.2); `conflict`, naming the
+    kinds, while one is not registered yet (a service registers its sets at its start)."""
+    rows = conn.execute(NEWEST_PROFILES, (list(defaults), list(defaults.values())))
+    found = {row["kind"]: row["profile_id"] for row in rows}
+    if missing := sorted(defaults.keys() - found.keys()):
+        raise http.ApiError("conflict", "a default profile is not registered yet", {"kinds": missing})
+    return found
+
+
+def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> None:
+    """Refuses a binding of unknown profiles, or one that changes what the corpus's history has fixed (09 §6, §8)."""
+    known = conn.execute(
+        "SELECT profile_id, kind FROM pipeline.profiles WHERE profile_id = ANY(%s)", (list(profiles.values()),)
+    )
+    kind_of = {row["profile_id"]: row["kind"] for row in known}
+    if wrong := sorted(kind for kind, profile in profiles.items() if kind_of.get(profile) != kind):
+        raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
+    rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
+    bound = {row["kind"]: row["profile_id"] for row in rows}
+    if rebuilt := sorted(kind for kind in REBUILT if kind in bound and profiles.get(kind) != bound[kind]):
+        message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
+        raise http.ApiError("conflict", message, {"kinds": rebuilt})
+    for query, argument, fixed, message in FIXED:  # an omitted kind is unbound: a change too
+        changed = sorted(kind for kind in fixed if bound.get(kind) != profiles.get(kind))
+        if changed and conn.execute(query, (corpus_id, argument)).fetchone() is not None:
+            raise http.ApiError("conflict", message, {"kinds": changed})
 
 
 @router.get("/corpora/{corpus_id}/progress", tags=["registry"], responses=http.errors(400, 401, 403, 404))
@@ -414,6 +483,50 @@ def cancel_job(who: Operator, job_id: uuid.UUID, conn: Connection, request: Requ
         return Job(**row["job"])
 
     return http.idempotent(conn, IDEMPOTENCY, who, key, {"cancel_job": str(job_id)}, Job, run)
+
+
+@router.post(
+    "/corpora/{corpus_id}/analytics:run",
+    status_code=202,
+    tags=["jobs"],
+    responses=http.errors(400, 401, 403, 404, 409),
+)
+def run_analytics(
+    who: Operator, corpus_id: CorpusId, conn: Connection, request: Request, key: IdempotencyKey = None
+) -> Job:
+    """09 §6.2: under the corpus's scheduler hold, a run on the newest epoch through the same coalescing; the
+    key's job for that epoch."""
+
+    def run() -> Job:
+        corpus = http.corpus(conn, corpus_id)
+        conn.execute(scheduler.HOLD, (corpus,))
+        cur = conn.cursor(row_factory=tuple_row)
+        store = scheduler.Store(cur, corpus)
+        if (profile := store.bound("analytics")) is None:
+            raise http.ApiError("conflict", "the corpus's analytics profile is unbound")
+        if cur.execute(scheduler.OPEN, (corpus,)).fetchone() is not None:  # it holds the corpus's scheduling
+            raise http.ApiError("conflict", "the corpus has an open campaign: no job is created beside it (09 §8)")
+        query = "SELECT max((payload->>'epoch')::bigint) FROM pipeline.events WHERE corpus_id = %s AND event_type = %s"
+        [(epoch,)] = cur.execute(query, (corpus, EPOCH)).fetchall()
+        if epoch is None:
+            raise http.ApiError("conflict", "the corpus has no epoch")
+        ordering_key = f"{DETECT}|{corpus}"
+        # locked, so that a job failing meanwhile is seen dead (fail_job locks its row) and none dies until commit
+        query = (
+            "SELECT job_id::text, status FROM pipeline.jobs WHERE ordering_key = %s AND status IN ('running', 'dead')"
+        )
+        unfinished = cur.execute(query + " ORDER BY sequence FOR UPDATE", (ordering_key,)).fetchall()
+        if dead := [job for job, status in unfinished if status == "dead"]:
+            message = f"the dead job {dead[0]} blocks the runs: retry it (09 §6.1)"
+            raise http.ApiError("conflict", message, {"job_id": dead[0]})
+        for action in operator_run(corpus, epoch, profile, str(request.state.correlation_id), store):
+            scheduler.apply(cur, action)
+        query = "SELECT {} FROM pipeline.jobs WHERE ordering_key = %s AND sequence = %s ORDER BY enqueue_seq DESC"
+        [job] = conn.execute(sql.SQL(query + " LIMIT 1").format(JOB), (ordering_key, epoch)).fetchall()
+        _audit(conn, request, who, "run_analytics", corpus)
+        return Job(**job)
+
+    return http.idempotent(conn, IDEMPOTENCY, who, key, {"run_analytics": corpus_id}, Job, run)
 
 
 def _campaign(conn: Conn, corpus_id: str, campaign_id: uuid.UUID) -> Campaign:
@@ -559,8 +672,9 @@ def _metrics(pool: ConnectionPool[Conn]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def create(url: str) -> FastAPI:
-    """The operations API on the database at `url`, connected as role `coordinator`."""
+def create(url: str, defaults: dict[ProfileKind, str] | None = None) -> FastAPI:
+    """The operations API on the database at `url`, connected as role `coordinator`; `defaults`, the deployment's
+    default profiles by kind, are what a corpus created without profiles binds."""
     pool = http.pool(url, POOL_SIZE, POOL_WAIT)
     app = http.create_app(
         "InsightGraph Coordinator Operations API",
@@ -570,4 +684,5 @@ def create(url: str) -> FastAPI:
         pool=pool,
     )
     app.include_router(router)
+    app.state.defaults = defaults or {}
     return app
