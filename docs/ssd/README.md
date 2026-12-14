@@ -5,10 +5,11 @@ concepts and entity bridges over a corpus of text) into a system of services tha
 explore that graph at production scale.
 
 **Everything here is a specification: the contract the code in this repository is built against.** Milestones M1,
-M2 and M-demo (roadmap Stages 0 to 4, then 6, 7, 9 and 8) are implemented: the ingestion boundary, the dual graph
-grown batch by batch in PostgreSQL equal to the prototype, three in-place campaigns, the prototype's bridge query as
-a service behind the edge proxy, communities in two levels, a passport for every node and its summary when a chat
-model is bound, and the map in the browser. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built;
+M2, M-demo and M-run (roadmap Stages 0 to 4, then 6, 7, 9 and 8; M-run adds none) are implemented: the ingestion
+boundary, the dual graph grown batch by batch in PostgreSQL equal to the prototype, three in-place campaigns, the
+prototype's bridge query as a service behind the edge proxy, communities in two levels, a passport for every node and
+its summary when a chat model is bound, and the map in the browser, which a fresh clone reaches with the models inside
+the Compose project. Stage 5 (scale) and Stage 10 (hardening) are specified and not yet built;
 [12](12-implementation-roadmap.md) says what comes next.
 
 ---
@@ -119,7 +120,7 @@ docs/ssd/
 **All eleven decision records are accepted**: ten by the owner on 2026-12-04, ADR 0009 on 2026-12-07 (below). The
 first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
 second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md), the third, M-demo, to
-[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md); the fourth, M-run, follows
+[`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md), and the fourth, M-run, to
 [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
 
 One decision rested on an interpretation that the sources could not settle: what the brief's "Model Relationship and
@@ -152,10 +153,11 @@ acceptance criteria it must pass.
   tagged [Intended] with open parameters are implemented there, after calibration.
 - Stage 10 applies [11](infrastructure/11-deployment-operations-ssd.md) in full.
 
-Three milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4) and **M-demo,
+Four milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4), **M-demo,
 upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
-gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). The fourth, **M-run, clone to map**, is under
-way and adds no stage: it makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95):
+gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)), and **M-run, clone to map**, which adds no
+stage and makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95), whose
+gate passed on 2026-12-11 ([report](../reports/mrun-clone-to-map.md)):
 [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
 [12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 
