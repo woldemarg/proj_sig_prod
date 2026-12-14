@@ -13,14 +13,13 @@ from fastapi.testclient import TestClient
 from ig_common.worker import Task, Worker
 from ig_coordinator.api import UNFINISHED
 from ig_ingestion import api, loader
-from ingestiontest import OPERATOR, READER, ROUTED, SPLITTING, Gateway, run
+from ingestiontest import OPERATOR, READER, ROUTED, SPLITTING, STAND_IN, Gateway, page, run
 from pgtest import connect, held, needs_database, role_url
 from pipelinetest import bind
 
 pytestmark = needs_database
 LOAD = "/v1/corpora/c/submissions:load"
 SUBMISSIONS = "/v1/corpora/c/submissions"
-STAND_IN = "http://source.test/w/api.php"  # the source's address as a deployment names it
 Pause = Callable[[Task, float], None]
 
 
@@ -31,11 +30,6 @@ def client(url: str, blobs: Path) -> Iterator[TestClient]:
     app = api.create(role_url(url, "ingestion"), blobs, 2**16, {"text/plain"}, 400)
     with TestClient(app, headers=loader.IDENTITY) as client:
         yield client
-
-
-def page(title: str, **fields: Any) -> httpx.Response:
-    """The source's answer for one title, in its API's shape."""
-    return httpx.Response(200, json={"batchcomplete": True, "query": {"pages": [{"ns": 0, "title": title} | fields]}})
 
 
 def article(title: str) -> httpx.Response:
@@ -84,10 +78,17 @@ def working(url: str, blobs: Path, slept: list[float], stop: float | None = None
     return pause
 
 
-def load(url: str, api: httpx.Client, fetch: httpx.Client, pause: Pause, lease_seconds: int | None = None) -> bool:
+def load(
+    url: str,
+    api: httpx.Client,
+    fetch: httpx.Client,
+    pause: Pause,
+    lease_seconds: int | None = None,
+    ready: loader.Listening | None = None,
+) -> bool:
     """One run of the load job on the ingestion API `api`, if it is claimable, by a worker that validates its jobs and
     events."""
-    handler = loader.handler(api, fetch, STAND_IN, pause)
+    handler = loader.handler(api, fetch, STAND_IN, ready or loader.Listening(api), pause)
     jobs = {loader.JOB: handler}
     with Worker(role_url(url, "ingestion"), "ingestion", jobs, lease_seconds=lease_seconds, validate=validate) as one:
         return one.run_once()
@@ -321,6 +322,46 @@ def test_a_registration_that_fails_on_the_services_side_fails_the_attempt_and_re
         assert load(url, down, fetch, working(url, blobs, []))
     assert job(url)[:2] == ("queued", 1)  # retried after its back-off
     assert titles(url, submission) == [(1, "Alpha", None, None)]  # fetched again then
+
+
+def test_a_load_that_finds_the_services_own_api_gone_goes_back_unspent_and_waits_for_it(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    submission, _ = start(client, ["Alpha"])
+    asked: list[str] = []
+
+    def closed(request: httpx.Request) -> httpx.Response:  # the listener closed, as at shutdown, then back
+        asked.append(request.url.path)
+        if request.url.path != "/health":
+            raise httpx.ConnectError("connection refused")
+        return httpx.Response(200)
+
+    gone = httpx.Client(transport=httpx.MockTransport(closed), base_url="http://api.test")
+    ready = loader.Listening(gone)
+    ready.up = True  # it had answered before
+    with source({"Alpha": [article("Alpha")]}, []) as fetch, gone:
+        assert load(url, gone, fetch, working(url, blobs, []), ready=ready)
+        assert job(url)[:2] == ("queued", 0)  # back with its attempt unspent
+        assert titles(url, submission) == [(1, "Alpha", None, None)]
+        assert not ready.up and asked == ["/v1/corpora/c/documents"]
+        assert ready() and asked[-1] == "/health"  # claimed again once the API answers
+
+
+def test_a_seal_that_finds_the_services_own_api_gone_gives_the_load_back_unspent(
+    client: TestClient, url: str, blobs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    submission, _ = start(client, ["Alpha"])
+
+    def closed(*args: Any) -> list[int]:
+        raise httpx.RemoteProtocolError("server disconnected")
+
+    monkeypatch.setattr(loader, "seal", closed)
+    ready = loader.Listening(client)
+    ready.up = True  # it had answered before
+    with source({"Alpha": [article("Alpha")]}, []) as fetch:
+        assert load(url, client, fetch, working(url, blobs, []), ready=ready)
+    assert job(url)[:2] == ("queued", 0) and not ready.up
+    assert titles(url, submission) == [(1, "Alpha", "Alpha", None)]  # kept: the attempt again only seals
 
 
 def test_a_load_stopped_after_a_seal_reports_the_batches_an_earlier_attempt_sealed(

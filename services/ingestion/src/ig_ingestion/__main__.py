@@ -66,8 +66,9 @@ def main() -> None:
         blobs, client, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds, routes
     )
     source = httpx.Client(headers={"User-Agent": config.ingestion_source_user_agent or loader.USER_AGENT}, timeout=60)
-    own = loader.loopback(config.ingestion_http_port)
-    load = loader.handler(own, source, config.ingestion_source_url)
+    own = httpx.Client(base_url=f"http://127.0.0.1:{config.ingestion_http_port}", headers=loader.IDENTITY, timeout=60)
+    listening = loader.Listening(own)
+    load = loader.handler(own, source, config.ingestion_source_url, listening)
     try:  # a database out of reach at the start ends the process, so that it is restarted with its workers
         loop = Worker(config.database_url, "ingestion", {worker.JOB: process})
         loads = Worker(config.database_url, "ingestion", {loader.JOB: load})
@@ -78,7 +79,7 @@ def main() -> None:
     # one job at a time, claimed only while the gateway serves the routes (02 §9); the sweep after each round
     loop.start(1.0, after=worker.sweep, ready=routes)
     # a load needs no route, only the listener it registers through: its documents wait for their own worker
-    loads.start(1.0, ready=loader.listening(own))
+    loads.start(1.0, ready=listening)
     app = api.create(
         config.database_url,
         blobs,

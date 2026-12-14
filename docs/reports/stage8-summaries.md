@@ -1,5 +1,8 @@
 # Stage 8: summaries by the chat model (WP8.8)
 
+> M-run removed `demo.yaml`, the routes files `gateway.chat.json` and `gateway.live-chat.json`, and `demo.py --live`
+> (PL-103); the history at M-demo's merge (`f95cd48`) keeps them. `demo.py --model` now runs over `models.yaml`.
+
 Question ([12 Stage 8](../ssd/12-implementation-roadmap.md#stage-8-summaries)): with the chat provider bound, does a
 run's pre-warm write the top of the hierarchy, and does a summary asked for on demand stream to a reader through the
 proxy? How do they compare with the proposal's Phase 4 targets? What do they cost in requests and tokens, and which

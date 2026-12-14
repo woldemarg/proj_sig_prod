@@ -41,7 +41,7 @@ def test_the_profile_sets_are_registered_and_both_workers_started_before_the_ser
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[str] = []
-    started: list[tuple[list[str], bool]] = []
+    started: list[tuple[list[str], Any]] = []
     handed: list[tuple[Any, ...]] = []
 
     class Worker:
@@ -51,7 +51,7 @@ def test_the_profile_sets_are_registered_and_both_workers_started_before_the_ser
 
         def start(self, *args: object, **kwargs: object) -> None:
             calls.append("start")
-            started.append((self.handlers, "ready" in kwargs))
+            started.append((self.handlers, kwargs.get("ready")))
 
         def release(self) -> bool:
             calls.append("release")
@@ -70,9 +70,14 @@ def test_the_profile_sets_are_registered_and_both_workers_started_before_the_ser
     # 02 §3.1, before the listener
     assert calls == ["connect", "connect", "register ig_ingestion", "start", "start", "serve", "release", "release"]
     # documents only while the gateway serves the routes (02 §9); a load on a thread of its own, once the service's
-    # listener answers (02 §7.7): `listening`, tested with the loader
-    assert started == [([worker.JOB], True), ([loader.JOB], True)]
-    [(api, source, url)] = handed
+    # listener answers (02 §7.7): `loader.Listening`, tested with the loader
+    assert [(handlers, given is not None) for handlers, given in started] == [
+        ([worker.JOB], True),
+        ([loader.JOB], True),
+    ]
+    [(api, source, url, ready)] = handed
+    # the readiness the load's thread waits on is the one a load that finds the API gone clears
+    assert (type(ready), ready.api, started[1][1] is ready) == (loader.Listening, api, True)
     # the service's own API over the loopback, as an operator, whose identity the proxy would otherwise set
     assert (api.base_url, api.headers["X-User-Id"], api.headers["X-User-Roles"]) == (
         httpx.URL("http://127.0.0.1:8181"),

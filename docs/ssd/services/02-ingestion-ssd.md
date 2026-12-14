@@ -529,7 +529,10 @@ itself, so that a page can start one and a restart neither loses nor repeats it.
    still being fetched. Its handler is the loader (section 6.5), called on the service's own API over the loopback
    with the identity headers of an operator, which the proxy would otherwise set, and with the job's correlation id
    and trace, so that its documents and batches are the load's chain (10 §2); the thread claims only once that API
-   answers, so a load a restart gave back is not claimed before the listener is up. It fetches each of the submission's
+   answers, so a load a restart gave back is not claimed before the listener is up. A call of that API that finds the
+   listener gone, as at shutdown, which closes it before the job is given back, gives the job back with its attempt
+   unspent, and the thread claims again once the API answers; as in section 7.2, a cap on a job's releases is not
+   built yet. It fetches each of the submission's
    titles that has no document, register it under the submission and record the document on the title's row (the
    source may return the article under another title, after a redirect or a normalisation), or record why it was
    skipped, a registration the API refuses (`4xx`, such as an empty article) included; then wait until no document job of the submission is `queued` or `running`, and seal until nothing is

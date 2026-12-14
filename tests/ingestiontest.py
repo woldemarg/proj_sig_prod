@@ -30,6 +30,12 @@ VECTOR = "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_pr
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "reference"
 JOURNAL = os.environ.get("IG_REFERENCE_JOURNAL", "")
+STAND_IN = "http://source.test/w/api.php"  # the source's address as a deployment names it
+
+
+def page(title: str, **fields: Any) -> httpx.Response:
+    """The source's answer for one title, in its API's shape."""
+    return httpx.Response(200, json={"batchcomplete": True, "query": {"pages": [{"ns": 0, "title": title} | fields]}})
 
 
 def unit(axis: int, scale: float = 1.0) -> str:

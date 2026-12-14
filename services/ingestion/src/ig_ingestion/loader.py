@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from ig_common.worker import JobFailed, LeaseLost, Task
+from ig_common.worker import JobFailed, LeaseLost, Released, Task
 
 SOURCE = "https://en.wikipedia.org/w/api.php"  # the prototype's article source, a MediaWiki API
 QUERY = {
@@ -189,31 +189,42 @@ def pause(task: Task, seconds: float) -> None:
         raise LeaseLost(task.job["job_id"])
 
 
-def loopback(port: int) -> httpx.Client:
-    """The service's own API on this host, with the load job's identity."""
-    return httpx.Client(base_url=f"http://127.0.0.1:{port}", headers=IDENTITY, timeout=60)
-
-
-def listening(api: httpx.Client) -> Callable[[], bool]:
+class Listening:
     """The load worker's readiness: the API `api` has answered `/health`, so that a load a restart gave back is not
-    claimed before the listener is up; once it has answered, it is not asked again."""
-    up = False
+    claimed before the listener is up. Once it has answered it is not asked again, until a load finds it gone."""
 
-    def ready() -> bool:
-        nonlocal up
-        if not up:
+    def __init__(self, api: httpx.Client) -> None:
+        self.api, self.up = api, False
+
+    def __call__(self) -> bool:
+        if not self.up:
             with contextlib.suppress(httpx.TransportError):
-                up = api.get("/health").is_success
-        return up
+                self.up = self.api.get("/health").is_success
+        return self.up
 
-    return ready
+
+@contextlib.contextmanager
+def _own(ready: Listening) -> Iterator[None]:
+    """A call of the service's own API. One that finds its listener gone, as at shutdown, which closes it before the
+    job is given back, gives the job back unspent, and the load worker claims again once the API answers (02 §7.7)."""
+    try:
+        yield
+    except (httpx.ConnectError, httpx.RemoteProtocolError) as gone:
+        ready.up = False
+        # ponytail: unbounded, as a document job's give-back is (02 §7.2): an API whose health answers while its
+        # calls fail at the connection gives the load back each time; a cap on a job's releases once that is seen
+        raise Released(str(gone)) from gone
 
 
 def handler(
-    api: httpx.Client, source: httpx.Client, url: str = SOURCE, wait: Callable[[Task, float], None] = pause
+    api: httpx.Client,
+    source: httpx.Client,
+    url: str,
+    ready: Listening,
+    wait: Callable[[Task, float], None] = pause,
 ) -> Callable[[Task], None]:
-    """The `ingestion.load_articles` handler (02 §7.7) on the API `api` and the article source at `url`; `wait` is its
-    every wait, a 429's included."""
+    """The `ingestion.load_articles` handler (02 §7.7) on the API `api` and the article source at `url`; `ready` is the
+    load worker's readiness, which a load that finds the API gone clears; `wait` is its every wait, a 429's included."""
 
     def load_articles(task: Task) -> None:
         submission, corpus = task.job["input"]["submission_id"], task.job["corpus_id"]
@@ -227,7 +238,8 @@ def handler(
             document, reason = None, fetched if isinstance(fetched, Exception) else None
             if not isinstance(fetched, Exception):
                 try:
-                    document = _register(api, corpus, submission, fetched, chain)["document_id"]
+                    with _own(ready):
+                        document = _register(api, corpus, submission, fetched, chain)["document_id"]
                 except httpx.HTTPStatusError as refused:  # a 4xx is the title's own (an empty article); a 5xx retries
                     if not refused.response.is_client_error:
                         raise
@@ -240,7 +252,8 @@ def handler(
         # free cancels the load (`jobs/{id}:cancel`); a deadline when loads run unattended for long
         while task.conn.execute(UNPROCESSED, (submission,)).fetchall() != [(0,)]:
             sleep(POLL)
-        seal(api, corpus, chain)
+        with _own(ready):
+            seal(api, corpus, chain)
         sealed = task.conn.execute(SEALED, (corpus, task.job["correlation_id"])).fetchall()
         with task.finish([], {"documents": documents, "skipped": skipped, "batches": [seq for (seq,) in sealed]}):
             pass

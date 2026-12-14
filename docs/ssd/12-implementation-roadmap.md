@@ -70,7 +70,8 @@ and the part that calls a paid model comes last. Its plan:
 
 M-run follows M-demo, before M3 (owner, 2026-12-10; PL-95): it adds no stage, and makes the system one that another
 person can clone and run with real models. Its plan:
-[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
+[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). Its gate passed on 2026-12-11:
+[`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map.md).
 
 **Status on 2026-12-11.**
 
@@ -89,8 +90,9 @@ person can clone and run with real models. Its plan:
 | 10 Hardening and end-to-end validation | M6 | planned |
 
 Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
-2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; every work package of it but its gate
-(R5.3) is merged.
+2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; its gate passed on 2026-12-11: a
+fresh clone reached a served map with summaries by the README's commands alone
+([report](../reports/mrun-clone-to-map.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
@@ -350,7 +352,8 @@ choices (the chat model, ADR 0009, the corpora, the renderer, the demo profile):
 from Stage 5, the extractor's GPU image (PL-96): the models run inside the Compose project from files fetched beforehand, a person starts a load from the page, the page
 takes the design the owner chose, and the summaries' prompt answers M-demo's gate (PL-102). Its implementation plan,
 with its work packages, its gates and the owner's choices (the demo list, summaries only with a key, the documents
-that stay, the request budget, the design): [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
+that stay, the request budget, the design): [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). Its
+gate, passed: [`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map.md).
 
 ---
 

@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ig_common.worker import LeaseLost, Task
 from ig_ingestion import api, loader
-from ingestiontest import ROUTED, SPLITTING, Gateway, run, sweep
+from ingestiontest import ROUTED, SPLITTING, STAND_IN, Gateway, page, run, sweep
 from pgtest import connect, needs_database, role_url
 from pipelinetest import bind
 
@@ -27,12 +27,6 @@ QUERY = {
     "explaintext": "1",
     "redirects": "1",
 }
-STAND_IN = "http://source.test/w/api.php"  # the source's address as a deployment names it
-
-
-def page(title: str, **fields: Any) -> httpx.Response:
-    """The source's answer for one title, in its API's shape."""
-    return httpx.Response(200, json={"batchcomplete": True, "query": {"pages": [{"ns": 0, "title": title} | fields]}})
 
 
 def proxied(app: FastAPI) -> TestClient:
@@ -198,7 +192,7 @@ def test_the_load_worker_is_ready_once_the_services_own_api_has_answered() -> No
         return answer
 
     with httpx.Client(transport=httpx.MockTransport(api), base_url="http://127.0.0.1:8181") as client:
-        ready = loader.listening(client)
+        ready = loader.Listening(client)
         assert [ready(), ready(), ready()] == [False, True, True]
     assert asked == ["/health", "/health"]  # not asked again once it has answered
 
