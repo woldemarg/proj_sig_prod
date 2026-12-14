@@ -313,6 +313,19 @@ API, завантаження і демонстрація працюють та�
 (`down -v` з параметрами стеку, який лишаєте) або дайте іншому стекові власну назву проєкту: інший файл змінних з
 іншим `COMPOSE_PROJECT_NAME` (3.4).
 
+### 3.7 Без NVIDIA: моделі на процесорі
+
+На машині без картки NVIDIA, зокрема на Mac, ті самі моделі рахує процесор: третій файл,
+[`deploy/compose/cpu.yaml`](deploy/compose/cpu.yaml), знімає з них GPU. Файли моделей (3.3) і змінних (3.4) ті самі:
+
+```bash
+docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml \
+  -f deploy/compose/cpu.yaml up --wait --build
+```
+
+`ps`, `down` і `down -v` — з тими самими трьома файлами. Docker потрібно щонайменше 12 ГБ пам'яті (на Mac — у
+налаштуваннях Docker Desktop). Обробка повільніша, ніж на GPU, а числа паритету закріплено лише для x86-64.
+
 ---
 
 ## 4. Демонстрація

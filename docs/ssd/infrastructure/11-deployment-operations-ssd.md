@@ -189,6 +189,10 @@ one override file, `deploy/compose/models.yaml`:
   ([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions),
   [02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)).
 
+[Proposed, PL-104] **The models on the processor.** A host without an NVIDIA GPU adds a third file,
+`deploy/compose/cpu.yaml`, over `models.yaml`: both model services take no GPU and set their device to `cpu`. Nothing
+else changes; the parity numbers stay pinned to x86-64.
+
 `gate.yaml` stays the retrieval gate's, and replays recorded vectors; its live check runs on `models.yaml`, whose
 routes file sends the gate corpus's route to the embeddings server.
 
