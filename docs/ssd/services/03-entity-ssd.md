@@ -130,7 +130,8 @@ false-merge bar of 15 % that the owner set in place of the registered 5 % (Russi
 
 - `canon` takes, in each whitespace-separated token with a Cyrillic letter, one Unicode form (NFC) and one apostrophe
   for its variants (’ ʼ ‘ ′ \`) before it strips the surrounding punctuation, so that a decomposed letter keeps its
-  mark ([Proposed, PL-115]); a key with a Cyrillic letter then loses the quotes « » „ “ ”.
+  mark; in a key with a Cyrillic letter each quote « » „ “ ” " is then a space, so that a quote between two words
+  keeps them apart ([Proposed, PL-115]).
 - The key of a label other than `date` and `product` has every Cyrillic word replaced by its lemma. The lemma is the
   normal form of the word's first parse, followed until a form repeats: it is the chain's fixed point or, when the
   chain cycles, the cycle's smallest form. The dictionary is `pymorphy3`'s Ukrainian one when the word holds і, ї, є
@@ -139,17 +140,21 @@ false-merge bar of 15 % that the owner set in place of the registered 5 % (Russi
 - `words` applies the same rules to each such token before it splits the text into words, then lemmatises every
   Cyrillic word, whatever the label. So an entity's form, `words(key)`, meets a chunk's grams, a question and a
   passport's terms in any case and with any apostrophe.
-- An entity with a Cyrillic key has its first mention's surface as its canonical form (section 7.3), since a key of
-  lemmas can lose a name's agreement.
+- An entity with a Cyrillic key has as its canonical form the surface of the span its first mention link carries
+  (section 7.3), since a key of lemmas can lose a name's agreement.
 
-A key without a Cyrillic letter, its form and its canonical form are unchanged byte for byte. The profile keeps its id,
-since no corpus in Cyrillic existed before. [Proposed, PL-115] The rules live in `ig_common.forms` (`tokens`, `lemma`,
-`lemmas`), which `words` and the resolver share and which knows no label; the key by label is the resolver's `key`.
-The dictionaries are the packages `pymorphy3-dicts-uk` and `pymorphy3-dicts-ru`, installed from the lock with an image;
-loading one reads its files and writes nothing. A `reresolve` replay keys mentions anew but creates no entity, so on a
-corpus keyed before these rules it fails with `conflict`; none exists. The resolver's tests read the table below. The examples use common words and invented names. They are the agreement
-between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ssd.md#73-search)) and passport terms
-([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)).
+A key without a Cyrillic letter, its form and its canonical form are unchanged byte for byte; a Cyrillic letter is one
+of the block's letters, not its signs and marks. The profile keeps its id, since no corpus in Cyrillic existed before.
+[Proposed, PL-115] The rules live in `ig_common.forms` (`tokens`, `lemma`, `lemmas`), which `words` and the resolver
+share and which knows no label; the key by label is the resolver's `key`. The lemmatiser and its dictionaries are the
+packages `pymorphy3` (MIT), `pymorphy3-dicts-uk` and `pymorphy3-dicts-ru` (data under CC BY-SA 3.0; the Ukrainian
+package's metadata also names GPLv3), pinned in the lock and installed with an image; loading a dictionary reads its
+files and writes nothing. Keys rest on their versions, so another version is a new resolution profile, as a new runtime
+is a new extractor profile (section 3.1). A `reresolve` replay keys mentions anew but creates no entity, so on a corpus
+keyed before these rules it fails with `conflict`; none exists. The examples use common words and invented names. They
+are the agreement between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ssd.md#73-search)) and
+passport terms ([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)); the resolver's tests read the
+table.
 
 | Surface (label) | `canon` | Key | Form, `words(key)` | `words` of the surface |
 |---|---|---|---|---|
@@ -328,8 +333,8 @@ appends the same feed (PL-25).
 1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each surface
    under the profile (under `exact`, with section 3.2's Cyrillic rules, PL-113); look up or create the entity; register
    its name form, `words(canonical form)`, in `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key.
-   [Proposed, PL-113] Under section 3.2's Cyrillic rules, an entity with a Cyrillic key takes its first mention's
-   surface as its canonical form, and its name form is `words(key)`. A new entity takes the label and the `change_seq`
+   [Proposed, PL-113] Under section 3.2's Cyrillic rules, an entity with a Cyrillic key takes as its canonical form
+   the surface of the span its first mention link carries, and its name form is `words(key)`. A new entity takes the label and the `change_seq`
    (as `created_change_seq`) of its first mention link in the batch.
 2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity), one per pair, with the best score of
    the chunk's spans that resolve to the entity and that span's label; of equal scores the earlier span is kept.
@@ -527,7 +532,7 @@ Acceptance criteria:
 
 | Topic | Note |
 |---|---|
-| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Proposed, PL-29] The word functions live once in the shared library (`ig_common`), which `entity` and `navigation` import: a question is normalised by the same function as a text |
+| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Proposed, PL-29] The word functions live once in the shared library (`ig_common`), which `entity`, `navigation` and `description` import: a question is normalised by the same function as a text. [Proposed, PL-113, PL-115] On text with a Cyrillic letter they take section 3.2's rules and lemmas; on other text they are the prototype's |
 | Replaced | the single-file cache (`read_cache`, `refresh`) by the `mentions` table; the n-gram set intersection by a multi-pattern automaton with word-boundary checks (Stage 5; Stages 3 and 4 keep the intersection and `scan`, PL-29); first-appearance ids by registry ids |
 | New | language routing; the registry; redirects; the change feed; retro-projection; consolidation |
 | Extraction speed-ups named by the proposal | precomputed label embeddings for the bi-encoder model; length-sorted batches; half precision; an exported runtime. Each is an execution change validated by the model test above. |

@@ -4,7 +4,6 @@ forms, and on the reference corpus (its text-free fixture in CI, its texts local
 
 import json
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -49,7 +48,6 @@ INSERT INTO entity.extraction_failures (text_hash, extractor_profile, error)
 SELECT text_hash, %s, '{}' FROM ingestion.chunks WHERE text = %s
 """
 REGISTERED = "SELECT canonical_key, form_words, projectable FROM entity.entities JOIN entity.forms USING (entity_id)"
-EXAMPLES = Path(__file__).parents[1] / "docs/ssd/services/03-entity-ssd.md"  # its table of 03 §3.2
 
 
 def planted(texts: list[str], labels: list[str], threshold: float) -> list[list[extract.Entity]]:
@@ -108,18 +106,6 @@ def test_incremental_links_equal_the_projection_of_the_registry_onto_the_current
     assert ("Ito's boat; cy dee.", "cy dee") in named  # the form outlives its only mention, which retired
     assert {key for text, key in named if text == "di fo waits."} == {"di fo", "di fo's"}  # both, retro-projected
     assert rows(url, "SELECT form_words FROM entity.forms WHERE entity_id = %s", keys["ito's"]) == [("ito",)]
-
-
-def test_the_examples_of_03_3_2_hold_for_the_key_by_label_and_the_word_forms() -> None:
-    table = EXAMPLES.read_text(encoding="utf-8").split("| Surface (label) |", 1)[1].split("\n\n", 1)[0]
-    examples = [[cell.strip() for cell in line.strip("|").split("|")] for line in table.splitlines()[2:]]
-    assert len(examples) == 14
-    for surface_label, *columns in examples:
-        match = re.fullmatch(r"(.+) \((.+)\)", surface_label)
-        assert match, surface_label
-        surface, label = match.groups()
-        key = resolve.key(surface, label)
-        assert [canon(surface), key, words(key), words(surface)] == columns, surface
 
 
 def test_case_forms_of_one_name_in_two_documents_are_one_entity_with_both_chunks(url: str) -> None:

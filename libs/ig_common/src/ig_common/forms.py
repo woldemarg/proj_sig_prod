@@ -16,8 +16,8 @@ WORD = re.compile(r"\w+(?:[.'’-]\w+)*")
 POSSESSIVE = re.compile(r"['’]s\b")
 NUMBER = re.compile(r"[\d\s.,/:-]+")
 ARTICLE = re.compile(r"^(?:the|a|an)\s+")
-CYRILLIC = re.compile(r"[\u0400-\u04ff]")
-QUOTES = re.compile(r"[«»„“”]")
+CYRILLIC = re.compile(r"[\u0400-\u0481\u048a-\u04ff]")  # the Cyrillic block's letters, not its signs and marks
+QUOTES = re.compile(r'[«»„“”"]')
 APOSTROPHES = str.maketrans(dict.fromkeys("’ʼ‘′`", "'"))
 
 
@@ -31,10 +31,10 @@ def tokens(text: str) -> str:
 
 def canon(text: str) -> str:
     """The canonical key of a mention under `exact`: lower case, surrounding punctuation and quotes stripped, whitespace
-    collapsed (`tokens`, before the strip, so that a decomposed letter keeps its mark), a leading article dropped; a key
-    with a Cyrillic letter also loses its quotes."""
+    collapsed (`tokens`, before the strip, so that a decomposed letter keeps its mark), a leading article dropped; in a
+    key with a Cyrillic letter each quote is also a space, so that a quote between two words keeps them apart."""
     form = ARTICLE.sub("", EDGE_PUNCT.sub("", tokens(text).lower())).strip()
-    return " ".join(QUOTES.sub("", form).split()) if CYRILLIC.search(form) else form
+    return " ".join(QUOTES.sub(" ", form).split()) if CYRILLIC.search(form) else form
 
 
 @functools.cache

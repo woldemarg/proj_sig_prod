@@ -616,9 +616,9 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "psycopg-pool", specifier = ">=3.3.3" },
-    { name = "pymorphy3", specifier = ">=2.0.6" },
-    { name = "pymorphy3-dicts-ru", specifier = ">=2.4.417150.4580142" },
-    { name = "pymorphy3-dicts-uk", specifier = ">=2.4.1.1.1663094765" },
+    { name = "pymorphy3", specifier = "==2.0.6" },
+    { name = "pymorphy3-dicts-ru", specifier = "==2.4.417150.4580142" },
+    { name = "pymorphy3-dicts-uk", specifier = "==2.4.1.1.1663094765" },
 ]
 
 [[package]]

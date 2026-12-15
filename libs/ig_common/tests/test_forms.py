@@ -31,7 +31,8 @@ def test_numbers_are_recognised_as_such() -> None:
 
 
 def test_text_without_a_cyrillic_letter_keeps_the_prototype_s_forms() -> None:
-    text = "  «Quen» D’Arvelle`s “Velto” cafe\u0301 n′x\nThe Orrel's "  # the Cyrillic rules' characters, in Latin text
+    # the Cyrillic rules' characters, in Latin text
+    text = "  «Quen» D’Arvelle`s “Velto” cafe\u0301\u0482 n′x\nThe Orrel's "
     assert canon(text) == ARTICLE.sub("", EDGE_PUNCT.sub("", " ".join(text.lower().split()))).strip()
     assert words(text) == " ".join(WORD.findall(POSSESSIVE.sub("", text.lower()))) and lemmas(text) == text
 
@@ -41,6 +42,8 @@ def test_a_cyrillic_token_takes_one_unicode_form_and_one_apostrophe_and_a_key_lo
     variants = ("’", "ʼ", "‘", "′", "`", "'")
     assert {words(f"Об{a}єднання") for a in variants} == {"об'єднання"}  # one word, whichever apostrophe
     assert {canon(f"об{a}єднання") for a in variants} == {"об'єднання"}
+    assert canon("смартфона«Ліра»") == "смартфона ліра" and canon('ТОВ "Ліра"') == canon("ТОВ «Ліра»") == "тов ліра"
+    assert words(canon("«Ліра»-2")) in word_grams("Модель «Ліра»-2 вийшла.")  # a quote keeps two words apart
 
 
 def test_a_cyrillic_lemma_follows_its_chain_to_a_fixed_point_or_to_a_cycle_s_smallest_form() -> None:
