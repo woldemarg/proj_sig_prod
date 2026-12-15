@@ -658,7 +658,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | I-1 | **Parser** for PDF, DOCX and similar formats. The proposal requires one and names none. | Open; choose in Stage 5 by a comparison on sample documents |
-| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Decided for M-demo's live corpus (PL-64): Qwen3-Embedding-0.6B, 1,024 dimensions, no centring, with its own growth profile `qwen3` (section 3.2); [Proposed, PL-97] decided the same way for a new corpus of the single-node deployment, whose default profiles name them; open for production |
+| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Decided for M-demo's live corpus (PL-64): Qwen3-Embedding-0.6B, 1,024 dimensions, no centring, with its own growth profile `qwen3` (section 3.2); [Proposed, PL-97] decided the same way for a new corpus of the single-node deployment, whose default profiles name them; open for production. [Proposed, PL-110] A new embedding model also needs its growth profile calibrated ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)) |
 | I-3 | **BM25 scoring** (O-3) and whether it supports phrase queries. | Decided 2026-12-07: a BM25 score computed in SQL, no extension (PL-42); phrase matches are verified on the text (section 6.4) |
 | I-4 | **Vector index type and precision.** The proposal suggests a graph index in memory up to about 2 million chunks and a disk-based index above. | Open; decide from the Stage 5 benchmark |
 | I-5 | **Overlay mode**: the customer already holds chunks and vectors in a vector database [Intended, proposal §2]. `chunk_vectors_v1` and `dense_search_v1` would be backed by that store. | Deferred; not in the initial scope |
