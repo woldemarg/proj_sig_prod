@@ -134,7 +134,7 @@ def card(x: np.ndarray, ends: np.ndarray, before: np.ndarray | None = None) -> d
     if before is not None:
         old = neighbours(before)[0]
         found["neighbour_overlap"] = round(
-            float(np.mean([len(set(a) & set(b)) for a, b in zip(old, index, strict=True)])) / 10, 4
+            float(np.mean([len(set(a) & set(b)) for a, b in zip(old, index, strict=True)])) / NEIGHBOURS, 4
         )
     return found
 

@@ -227,8 +227,12 @@ The arms run later, on the owner's word.
    corpora, one under the `gemini` and one under the `qwen3` embedding and growth profiles, as the
    [report's method](../reports/gemini-growth-profile.md#method) did. Both are exported with their documents and text
    hashes, and the Gemini corpus with its texts. Vectors and texts stay outside the repository. The vectors exported
-   while preparing this plan hold no documents, so the agreement guard cannot be evaluated on them.
-2. **Controls.** Both again, for the full panel, the trace and the curve. `verdict.py` prints the bounds.
+   while preparing this plan hold no documents, so the agreement guard cannot be evaluated on them. The new stack's
+   health report on each corpus's last epoch gives the controls' `expect` numbers, and its batch count the curve's
+   last point; both are committed to `design.json` before step 2. `run` refuses a curve or a hold-out that does not
+   fit the vectors' batches.
+2. **Controls.** Both again, for the full panel, the trace and the curve. `verdict.py` prints the bounds, and gives no
+   verdict while a control differs from its stack's numbers.
 3. **Geometry cards** of both models, raw and centred. No growth is needed.
 4. **Fast wave:** the three transferred arms, 12 growths (a peers fit and three seeds each), about 15 minutes with
    one process an arm. This shows at once whether the transfer rules repair the first batch.

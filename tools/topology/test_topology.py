@@ -50,7 +50,12 @@ def toy(later: int | None = None) -> dict[str, Any]:
 
 
 def small(**changes: Any) -> dict[str, Any]:
-    return DESIGN | {"seeds": [42, 7], "curve": [1, 3], "target": {"concepts": 8, "related_pairs": 6}} | changes
+    toy_rule = DESIGN["rule"] | {"holdout_batches": 1}
+    return (
+        DESIGN
+        | {"seeds": [42, 7], "curve": [1, 3], "target": {"concepts": 8, "related_pairs": 6}, "rule": toy_rule}
+        | changes
+    )
 
 
 def quiet(line: dict[str, Any]) -> None:
@@ -156,7 +161,7 @@ def test_an_arm_runs_each_seed_on_its_chosen_values_and_reports_its_control() ->
 
 
 def test_a_hold_out_fits_on_its_first_batches_only() -> None:
-    design = small(rule=DESIGN["rule"] | {"holdout_batches": 1}, seeds=[42])
+    design = small(seeds=[42])
     targets = {"concepts": 1, "related_pairs": 6}  # the fit's first point already reaches it: one growth to compare
     for arm in (
         {"name": "fitted", "vectors": "toy"},
@@ -179,6 +184,15 @@ def test_shape_reads_the_saved_graph_under_its_grid(tmp_path: Path) -> None:
     assert [p["peers"] for p in points] == [2, 4]
     assert points[0]["related_pairs"] <= points[1]["related_pairs"]  # mutual neighbours at 2 are mutual at 4
     assert points[0]["concepts"] == len(first.centroids)
+
+
+def test_a_design_that_does_not_fit_the_vectors_batches_stops_before_any_growth() -> None:
+    logged: list[dict[str, Any]] = []
+    arm = {"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}
+    for design in (small(curve=[1, 2]), small(rule=DESIGN["rule"] | {"holdout_batches": 3})):
+        with pytest.raises(SystemExit, match="3 batches"):
+            run_arm(arm, design, toy(), toy(), logged.append)
+    assert logged == []
 
 
 def test_a_run_refuses_to_start_without_the_image_s_numeric_settings(monkeypatch: pytest.MonkeyPatch) -> None:

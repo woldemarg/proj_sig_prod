@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 from typing import Any
 
+import pytest
 from verdict import adopt, bounds, decide, judge, scores, table
 
 DESIGN = json.loads((Path(__file__).parent / "design.json").read_text(encoding="utf-8"))
@@ -125,3 +126,11 @@ def test_the_decision_shows_open_bounds_as_none_and_the_table_a_row_an_arm() -> 
     rows = table(design, results, decided).splitlines()
     assert len(rows) == 5 and rows[4].startswith("| x | V | 0.4328 | 0.33 | 21 | 0.03–0.05 |")
     assert rows[4].endswith("| yes | yes | yes |") and rows[2].startswith("| control-qwen3 | control |")
+
+
+def test_no_verdict_is_given_while_a_control_differs_from_the_stack() -> None:
+    design = DESIGN | {"arms": [{"name": "control-qwen3"}, {"name": "x", "family": "V"}]}
+    passed = result(CONTROL) | {"control_passed": True}
+    assert decide(design, {"control-qwen3": passed, "x": result(HEALTHY)})["arms"]["x"]["verdict"]
+    with pytest.raises(SystemExit, match="control-qwen3"):
+        decide(design, {"control-qwen3": passed | {"control_passed": False}, "x": result(HEALTHY)})

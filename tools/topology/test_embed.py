@@ -1,9 +1,10 @@
 from collections.abc import Callable
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
-from embed import embed
+from embed import TRIES, embed
 
 
 def fake(dimensions: int, sent: list[dict[str, Any]]) -> Callable[[dict[str, Any]], dict[str, Any]]:
@@ -47,3 +48,29 @@ def test_an_answer_of_another_dimension_or_count_stops_the_run() -> None:
 
     with pytest.raises(SystemExit, match="row 2"):
         embed(["a", "b", "c", "d"], "CLUSTERING", 4, 2, short)
+
+
+def refusing(status: int, times: int, sent: list[dict[str, Any]]) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """A transport that refuses its first `times` requests with `status`, then answers as `fake`."""
+    answer = fake(4, sent)
+
+    def post(request: dict[str, Any]) -> dict[str, Any]:
+        if len(sent) < times:
+            sent.append(request)
+            refusal = httpx.Response(status, request=httpx.Request("POST", "https://vertex.invalid"))
+            raise httpx.HTTPStatusError("refused", request=refusal.request, response=refusal)
+        return answer(request)
+
+    return post
+
+
+def test_a_request_refused_for_the_rate_is_sent_again_and_another_refusal_stops_the_run() -> None:
+    sent: list[dict[str, Any]] = []
+    waits: list[float] = []
+    x = embed([f"text {i}" for i in range(40)], "CLUSTERING", 4, 32, refusing(429, 1, sent), waits.append)
+    assert len(x) == 40 and len(sent) == 2 + 1 and waits == [1]  # two batches and one retry
+    with pytest.raises(httpx.HTTPStatusError):
+        embed(["a"], "CLUSTERING", 4, 32, refusing(400, 1, []), waits.append)
+    with pytest.raises(httpx.HTTPStatusError):  # a refusal that lasts stops after TRIES requests
+        embed(["a"], "CLUSTERING", 4, 32, refusing(503, TRIES, sent := []), waits.append)
+    assert len(sent) == TRIES

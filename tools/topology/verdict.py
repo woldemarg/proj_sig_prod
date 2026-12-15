@@ -142,6 +142,10 @@ def read(design: dict[str, Any], directory: Path) -> dict[str, dict[str, Any]]:
 
 
 def decide(design: dict[str, Any], results: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The bounds, each arm's judgement and the adopted arm; none while a control differs from the stack's numbers
+    (its `expect`), since then the environment differs."""
+    if failed := sorted(name for name, result in results.items() if result.get("control_passed") is False):
+        raise SystemExit(f"no verdict: {', '.join(failed)} did not reproduce the stack's numbers")
     control = results[design["reference"]["arm"]]
     raw = results.get(design["rule"]["raw_arm"])
     judged = {name: judge(result, control, raw, design) for name, result in results.items()}

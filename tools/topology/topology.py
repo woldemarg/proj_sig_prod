@@ -311,6 +311,11 @@ def run_arm(
     result and the first seed's final graph."""
     parity, analytics = profiles("ig_graph", "parity"), Profile(**profiles("ig_analytics", design["analytics_profile"]))
     ends, seeds = data["ends"], design["seeds"]
+    if design["curve"][-1] != len(ends) or not 0 < design["rule"]["holdout_batches"] < len(ends):
+        raise SystemExit(
+            f"{arm['name']}: the vectors hold {len(ends)} batches; design.json's curve must end at the last and its "
+            "hold-out end before it"
+        )
     batches = design["rule"]["holdout_batches"] if holdout else len(ends)
     upto, reference_upto = int(ends[batches - 1]), int(reference["ends"][batches - 1])
     x = geometry.transform(data["x"], ends, arm, upto)

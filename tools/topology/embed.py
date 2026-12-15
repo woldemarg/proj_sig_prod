@@ -18,6 +18,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,8 @@ from ig_llm_gateway import vertex
 
 ROUTES = Path(__file__).resolve().parents[2] / "deploy" / "compose" / "gateway.gemini.json"
 ROUTE = "embedding_gemini"
+TRIES = 5  # a request refused for the rate or by a server error is sent again, after 1, 2, 4 and 8 seconds
+RETRIED = {429, 500, 502, 503, 504}
 
 
 def body(texts: list[str], task: str, dimensions: int) -> dict[str, Any]:
@@ -39,13 +42,34 @@ def body(texts: list[str], task: str, dimensions: int) -> dict[str, Any]:
     }
 
 
+def sent(
+    post: Callable[[dict[str, Any]], dict[str, Any]], request: dict[str, Any], wait: Callable[[float], None]
+) -> dict[str, Any]:
+    """The answer to `request`, sent up to `TRIES` times while it is refused for the rate, by a server error or by
+    the network; any other refusal stops the run at once."""
+    for attempt in range(TRIES):
+        try:
+            return post(request)
+        except (httpx.HTTPStatusError, httpx.TransportError) as error:
+            final = attempt == TRIES - 1
+            if final or (isinstance(error, httpx.HTTPStatusError) and error.response.status_code not in RETRIED):
+                raise
+            wait(2**attempt)
+    raise AssertionError("unreachable")
+
+
 def embed(
-    texts: list[str], task: str, dimensions: int, batch: int, post: Callable[[dict[str, Any]], dict[str, Any]]
+    texts: list[str],
+    task: str,
+    dimensions: int,
+    batch: int,
+    post: Callable[[dict[str, Any]], dict[str, Any]],
+    wait: Callable[[float], None] = time.sleep,
 ) -> np.ndarray:
     """The texts' unit vectors in input order, `batch` per request; a vector of another dimension stops the run."""
     rows: list[list[float]] = []
     for start in range(0, len(texts), batch):
-        vectors, _ = vertex.parsed(post(body(texts[start : start + batch], task, dimensions)))
+        vectors, _ = vertex.parsed(sent(post, body(texts[start : start + batch], task, dimensions), wait))
         if len(vectors) != len(texts[start : start + batch]) or any(len(v) != dimensions for v in vectors):
             raise SystemExit(
                 f"the answer to the request at row {start} is not one {dimensions}-dimension vector a text"
