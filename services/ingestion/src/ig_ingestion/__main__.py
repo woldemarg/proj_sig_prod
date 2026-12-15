@@ -12,6 +12,7 @@ the API it serves over the loopback. ponytail: one document worker thread, one j
 comes when a deployment splits them.
 """
 
+import functools
 import logging
 import sys
 import urllib.parse
@@ -62,9 +63,9 @@ def main() -> None:
     logs.configure("ingestion")
     client = gateway.client(config.llm_gateway_url, config.service_token, "ingestion")
     routes = worker.RoutesReady(config.database_url, client)
-    process = worker.handler(
-        blobs, client, config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds, routes
-    )
+    texts, deadline = config.ingestion_embed_request_texts, config.ingestion_embed_deadline_seconds
+    max_chunks = config.ingestion_seal_max_chunks
+    process = worker.handler(blobs, client, texts, deadline, routes, max_chunks)
     source = httpx.Client(headers={"User-Agent": config.ingestion_source_user_agent or loader.USER_AGENT}, timeout=60)
     own = httpx.Client(base_url=f"http://127.0.0.1:{config.ingestion_http_port}", headers=loader.IDENTITY, timeout=60)
     listening = loader.Listening(own)
@@ -77,7 +78,7 @@ def main() -> None:
         log.exception("the worker stopped")
         sys.exit(1)
     # one job at a time, claimed only while the gateway serves the routes (02 §9); the sweep after each round
-    loop.start(1.0, after=worker.sweep, ready=routes)
+    loop.start(1.0, after=functools.partial(worker.sweep, max_chunks=max_chunks), ready=routes)
     # a load needs no route, only the listener it registers through: its documents wait for their own worker
     loads.start(1.0, ready=listening)
     app = api.create(
@@ -85,7 +86,7 @@ def main() -> None:
         blobs,
         config.ingestion_max_upload_bytes,
         media_types,
-        config.ingestion_seal_max_chunks,
+        max_chunks,
         routes,
     )
     with serving(loop, loads):  # on SIGTERM the server returns; the jobs being run go back to the queue (11 §9)

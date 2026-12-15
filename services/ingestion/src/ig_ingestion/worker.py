@@ -10,6 +10,11 @@ every version whose job is dead, with `ingestion.document.failed.v1` in the same
 operator cancelled cannot fail a version that a retry has queued again. A transaction that writes a document or a
 version locks the document's row first, as the API's retry does.
 
+[Proposed, PL-105] The transaction that makes a version ready or failed seals as 02 §7.3 says: it takes the corpus's
+seal lock before the document's row, and seals while the pending chunks reach `seal.max_chunks`, then the rest once
+the load that registered the document has ended (`sealing.settle`). A superseded version changes nothing a seal
+reads: it adds no chunk, and its document's current version is a newer one.
+
 A job whose embed step finds the gateway or the route's backend away (`dependency_unavailable`) once its deadline has
 passed goes back to the queue with its attempt unspent and clears the worker's readiness (`RoutesReady`), so no job is
 claimed until the gateway serves the route again (02 §7.2, §9).
@@ -29,7 +34,7 @@ from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
 
-from ig_ingestion import blobstore, splitter
+from ig_ingestion import blobstore, sealing, splitter
 
 JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
@@ -108,11 +113,16 @@ class _Unprocessed(Exception):
 
 
 def handler(
-    blobs: Path, client: httpx.Client, texts_per_request: int, deadline_seconds: float, routes: "RoutesReady"
+    blobs: Path,
+    client: httpx.Client,
+    texts_per_request: int,
+    deadline_seconds: float,
+    routes: "RoutesReady",
+    max_chunks: int,
 ) -> Callable[[Task], None]:
     """`ingestion.process_document` with sources in `blobs` and the gateway behind `client`: at most
     `texts_per_request` texts an embeddings request, a failed request sent again while `deadline_seconds` last. A job
-    that then finds the route away goes back unspent and clears `routes`."""
+    that then finds the route away goes back unspent and clears `routes`. Its finish seals by `max_chunks`."""
 
     def process(task: Task) -> None:
         cur = task.conn.cursor(row_factory=dict_row)
@@ -143,6 +153,7 @@ def handler(
             fields = ("document_id", "document_version", "chunking_profile", "embedding_profile")
             payload = {name: given[name] for name in fields} | {"chunk_count": chunks}
             with task.finish([(READY, f"document:{key[0]}", payload)]):
+                sealing.lock(task.conn, row["corpus_id"])  # before the document's row, as a seal (02 §7.3)
                 _lock(cur, key[0])
                 [now] = cur.execute(VERSION, key).fetchall()
                 if now["current_version"] != key[1]:  # a new version was registered while this one was embedded
@@ -150,8 +161,9 @@ def handler(
                 cur.execute(SUPERSEDE, key)
                 if not cur.execute(MAKE_READY, key).rowcount:  # deleted meanwhile (02 §7.4): nothing of it is kept
                     raise _Unprocessed
+                sealing.settle(task.conn, row["corpus_id"], key[0], max_chunks, task.job)
         except _Unprocessed:  # superseded if it is still waiting for processing; a version past it stays as it is
-            with task.finish([]):
+            with task.finish([]):  # a superseded version changes nothing a seal reads
                 _lock(cur, key[0])
                 cur.execute(UNPROCESSED, key)
 
@@ -245,15 +257,17 @@ def _embed(
         cur.execute(VECTORS, (scope[0], profile_id, [row["chunk_id"] for row in batch], literals))
 
 
-def sweep(conn: psycopg.Connection[Any]) -> int:
+def sweep(conn: psycopg.Connection[Any], max_chunks: int) -> int:
     """Fail every version still registered or processing whose job is dead (02 §7.2): the version `failed` with the
-    job's error, and `ingestion.document.failed.v1`, in one transaction a version. Returns how many it failed.
+    job's error, and `ingestion.document.failed.v1`, in one transaction a version, which seals by `max_chunks` as a
+    finish does. Returns how many it failed.
     ponytail: scans the dead jobs at every call; an index on their status if they pile up."""
     cur = conn.cursor(row_factory=dict_row)
     swept = 0
     for candidate in cur.execute(DEAD).fetchall():
         key = (candidate["document_id"], candidate["document_version"])
         with conn.transaction():
+            sealing.lock(conn, candidate["corpus_id"])
             _lock(cur, key[0])
             row = cur.execute(DEAD + " AND v.document_id = %s AND v.document_version = %s", key).fetchone()
             if row is None:  # retried, or failed by another worker, meanwhile
@@ -279,6 +293,7 @@ def sweep(conn: psycopg.Connection[Any]) -> int:
                 causation_id=str(row["job_id"]),
             )
             cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
+            sealing.settle(conn, row["corpus_id"], key[0], max_chunks, row)  # the dead job's row
         swept += 1
     return swept
 
