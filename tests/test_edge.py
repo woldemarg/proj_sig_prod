@@ -123,3 +123,16 @@ def test_the_sample_environment_file_names_every_variable_the_compose_files_read
     lines = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
     named = [line.split("=", 1)[0] for line in lines if line.strip() and not line.startswith("#")]
     assert sorted(named) == sorted(read)
+
+
+def test_the_processor_override_keeps_an_embedding_request_inside_the_read_time_out() -> None:
+    class Loader(yaml.SafeLoader):  # knows Compose's `!reset`
+        pass
+
+    Loader.add_constructor("!reset", lambda loader, node: "!reset")
+    services = yaml.load(COMPOSE.with_name("cpu.yaml").read_text(encoding="utf-8"), Loader)["services"]
+    for name, device in (("embeddings", "IG_EMBEDDER_DEVICE"), ("entity", "IG_ENTITY_DEVICE")):
+        environment = services[name]["environment"]
+        assert services[name]["gpus"] == "!reset" and environment[device] == "cpu", name
+        assert environment["OMP_NUM_THREADS"] > 1, name  # the image's one thread misses the read time-out
+    assert services["ingestion"]["environment"]["IG_INGESTION_EMBED_REQUEST_TEXTS"] == 8
