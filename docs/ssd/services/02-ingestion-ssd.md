@@ -106,7 +106,8 @@ settings. They go into the first `adaptive_parent_child` profile and are tuned i
 [Proposed, PL-97] The service registers its chunking profiles at start, with its embedding profiles (section 3.2).
 
 [Proposed, PL-112] When the bound extractor profile states `max_chunk_chars` (L3.6), a `recursive_char` chunk must
-fit it: 960 for the multilingual candidate (L3.1a, [03 §3.1](03-entity-ssd.md#31-extractor-profile)). On the probe's
+fit it: 960 for the multilingual candidate on the probe's texts (L3.1a, [03 §3.1](03-entity-ssd.md#31-extractor-profile));
+denser text can still pass the window and is counted as truncated. On the probe's
 mixed texts of three languages, 960 / 128 with `parity`'s separators kept the map's topics within 0.05 of 1,024 / 128
 by the report's rule, under the default profiles, and made 7 % more chunks. It becomes the demonstration's chunking
 profile if the candidate model is adopted ([report](../../reports/demo-l3-probes.md), «Grouping and chunk size»).

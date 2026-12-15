@@ -313,8 +313,9 @@ the bound; the control decides nothing. Beyond the rule, the control's level 2 l
 `AMI_t` 0.669 to 0.540), which would matter only if `qwen3` became the default.
 
 **The demonstration corpus.** The forty texts give 53.1 chunks a document at 1,024 and 57.0 at 960. At those lengths
-the roadmap's 300–500 documents make 15,900–26,500 chunks at 1,024 and 17,100–28,500 at 960. The roadmap's own
-estimate, 20,000–40,000 at 1,024, assumes longer documents than the probe's; 960 makes it 21,500–42,900. The time to
+the 300–500 documents of the roadmap to the demonstration (outside this repository) make 15,900–26,500 chunks at
+1,024 and 17,100–28,500 at 960. That roadmap's own estimate, 20,000–40,000 at 1,024, assumes longer documents than
+the probe's; 960 makes it 21,500–42,900. The time to
 the map at either size is L6's to measure.
 
 **Embedding.** No document failed at the embedding, and no chunk exceeds the Qwen3 server's bound at either size (the
