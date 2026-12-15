@@ -1,9 +1,9 @@
 # Gemini graph topology: pre-registered experiments (issue #206)
 
-**Status: prepared, not run.** This plan, the harness `tools/topology` and its `design.json` fix every rule before any
-arm runs. A change to a rule after a result is a new revision of this file, with the reason. The calibration these
-experiments test is specified in [04 §3.3](../ssd/services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)
-(PL-110).
+**Status: run on 2026-12-15 and 16; the results are in the [report](../reports/gemini-topology-experiments.md).** This
+plan, the harness `tools/topology` and its `design.json` fixed every rule before any arm ran. A change to a rule after a
+result is a new revision of this file, with the reason. The calibration these experiments test is specified in
+[04 §3.3](../ssd/services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model) (PL-110).
 
 ## Question
 
