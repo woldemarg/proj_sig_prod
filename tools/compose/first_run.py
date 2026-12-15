@@ -11,9 +11,10 @@ On an empty database it does what a person does on the start page:
 - an operator loads a few titles, which the override's stand-in source answers (`submissions:load`, PL-99);
 - a reader follows the load as the page does, through the corpus's record in the list, its newest submission and
   its status, until the load's job has succeeded, the map of its run is served, the pre-warm is done and the corpus
-  is quiet;
-- the load sealed several batches together (the override's batch holds one chunk) and brought one analytics run, on
-  the epoch of its last batch, and one pre-warm (PL-100), and the map has nodes.
+  is settled;
+- the load sealed several batches together (the override's batch holds one chunk), each epoch asked for a run and
+  the coalescing kept them to at most one a batch, the last on the epoch of its last batch (PL-106); one pre-warm
+  (PL-107); the map has nodes.
 
 Then every container is restarted at once, as after the host's restart: the stack comes back by itself, the corpus is
 listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
@@ -36,8 +37,8 @@ API = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1"  # the proxy
 ROLES = ("admin", "operator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
 CORPUS, TITLES = "demo", ["Alpha", "Beta", "Gamma", "Delta"]
-DEADLINE = 900  # seconds for a load to reach a quiet corpus; the stub stack takes about a minute
-ONCE = ("analytics.detect_communities", "description.prewarm")  # what a load brings once, however many its batches
+DEADLINE = 900  # seconds for a load to reach a settled corpus; the stub stack takes about a minute
+RUN, PREWARM = "analytics.detect_communities", "description.prewarm"
 
 
 def call(role: str, method: str, path: str, **kwargs: Any) -> Any:
@@ -77,7 +78,7 @@ def loaded() -> bool:
     assert not (dead := [j for j in every if j["status"] == "dead"]), dead  # a dead job blocks its key: nothing follows
     done = {j["job_type"] for j in every if j["status"] == "succeeded"}
     busy = any(j["status"] in ("queued", "running") for j in every)
-    return job["status"] == "succeeded" and status["map_state"] == "served" and set(ONCE) <= done and not busy
+    return job["status"] == "succeeded" and status["map_state"] == "served" and {RUN, PREWARM} <= done and not busy
 
 
 def restarted() -> None:
@@ -93,7 +94,7 @@ def main() -> int:
     call("operator", "POST", f"/corpora/{CORPUS}/submissions:load", json={"label": "first run", "titles": TITLES})
     started = time.monotonic()
     while not loaded():
-        assert time.monotonic() - started < DEADLINE, f"no quiet corpus with a served map within {DEADLINE} s"
+        assert time.monotonic() - started < DEADLINE, f"no settled corpus with a served map within {DEADLINE} s"
         time.sleep(3)
     print(f"loaded in {time.monotonic() - started:.0f} s")
     record, newest, status = shown()
@@ -105,12 +106,14 @@ def main() -> int:
     assert mapped["nodes"], "the served map has no node"
     before = jobs()
     counted = Counter(job["job_type"] for job in before)
-    assert all(counted[job_type] == 1 for job_type in ONCE), {job_type: counted[job_type] for job_type in ONCE}
-    [run] = [job for job in before if job["job_type"] == ONCE[0]]
-    assert (status["lag"], run["input"]["epoch"]) == (0, record["last_epoch"]), (status, run["input"], record)
+    runs = [job for job in before if job["job_type"] == RUN]  # in enqueue order: the newest asks last
+    assert counted[PREWARM] == 1 and 1 <= len(runs) <= len(result["batches"]), counted
+    events = call("operator", "GET", f"/jobs/{runs[-1]['job_id']}")["events"]  # a run works through the newest epoch
+    [ran] = [event["payload"] for event in events if event["event_type"] == "analytics.run.completed.v1"]
+    assert (status["lag"], ran["run_id"], ran["based_on_epoch"]) == (0, record["last_run"], record["last_epoch"]), ran
     print(
-        f"{len(before)} jobs; one run, on epoch {record['last_epoch']}, and one pre-warm; batches sealed:"
-        f" {len(result['batches'])}; nodes at the map's top level: {len(mapped['nodes'])}"
+        f"{len(before)} jobs; {len(runs)} runs, the last on epoch {record['last_epoch']}, and one pre-warm;"
+        f" batches sealed: {len(result['batches'])}; nodes at the map's top level: {len(mapped['nodes'])}"
     )
     restarted()
     time.sleep(10)  # a job a restart would wrongly start is enqueued within the scheduler's first rounds

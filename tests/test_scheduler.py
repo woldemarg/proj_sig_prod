@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from contracts import validator
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, GROWN, Key
+from ig_coordinator.rules import BUILT, CAMPAIGN, EPOCH, GROWN, LOADED, PASSPORTS, Key
 from pgtest import connect, needs_database
-from pipelinetest import LOOP, bind, claim_run, enqueue, envelope, publish, running, sealed_event, until
+from pipelinetest import LOOP, bind, claim_run, enqueue, envelope, job, publish, running, sealed_event, until
 from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
@@ -229,21 +229,74 @@ def test_a_newer_epoch_raises_the_queued_run_and_the_same_trigger_enqueued_again
     assert runs(url) == [("queued", "3", 3)]
 
 
-def test_a_run_waits_for_the_epoch_of_the_corpus_s_newest_sealed_batch(url: str) -> None:
+def test_every_epoch_asks_for_a_run_and_batches_sealed_together_leave_one_queued_on_the_newest(url: str) -> None:
     bind(url, analytics={})  # nothing else bound: the sealed events ask for no job
     for n in (1, 2, 3):  # sealed together
         sealed(url, n)
     epoch(url, 1)
-    epoch(url, 2)
     schedule(url)
-    assert runs(url) == []  # both behind batch 3
+    assert runs(url) == [("queued", "1", 1)]  # no wait for batch 3 (PL-106)
+    epoch(url, 2)
     epoch(url, 3)
     schedule(url)
-    assert runs(url) == [("queued", "3", 3)]
-    sealed(url, 4)  # sealed alone
-    epoch(url, 4)
+    assert runs(url) == [("queued", "3", 3)]  # raised, not added
+
+
+def community_passports(url: str, run_id: str, based_on: int) -> None:
+    payload = {"scope": "communities", "basis": {"epoch": based_on, "run_id": run_id}, "nodes_updated": 2}
+    payload |= {"summaries_staled": 0, "passport_profile": "passport:p@000000000000", "members_without_parts": 0}
+    publish(url, envelope(PASSPORTS, f"run:{run_id}", payload))
+
+
+def test_batches_sealed_together_bring_two_runs_and_one_prewarm_once_the_corpus_is_settled(url: str) -> None:
+    bind(url, analytics={}, layout={}, summary={})
+    for n in range(1, 9):  # eight batches sealed together
+        sealed(url, n)
+    epoch(url, 1)
     schedule(url)
-    assert runs(url) == [("queued", "4", 4)]
+    claim_run(url)
+    for n in range(2, 9):
+        epoch(url, n)
+    schedule(url)
+    assert runs(url) == [("running", "1", 1), ("queued", "8", 8)]  # one running, one raised to the newest (PL-106)
+    intermediate, last = str(uuid.uuid4()), str(uuid.uuid4())
+    community_passports(url, intermediate, 1)
+    schedule(url)
+    prewarms = "SELECT scope->>'id' FROM pipeline.jobs WHERE job_type = 'description.prewarm'"
+    with connect(url) as admin:
+        assert admin.execute(prewarms).fetchall() == []  # epoch 1 is behind batch 8 (PL-107)
+    community_passports(url, last, 8)
+    loaded = {"documents": 8, "skipped": 0, "batches": list(range(1, 9))}
+    publish(url, envelope(LOADED, f"job:{uuid.uuid4()}", loaded))  # a second request for the same run
+    schedule(url)
+    with connect(url) as admin:
+        assert admin.execute(prewarms).fetchall() == [(last,)]
+
+
+def test_the_store_reads_an_epoch_s_bound_a_campaign_s_included_and_the_corpus_s_open_document_and_load_jobs(
+    url: str,
+) -> None:
+    epoch(url, 1)
+    regrown = epoch(url, 2)
+    with connect(url) as admin:  # the second epoch closes a campaign
+        query = "UPDATE pipeline.events SET campaign_id = gen_random_uuid() WHERE event_id = %s::uuid"
+        admin.execute(query, (regrown["event_id"],))
+    document = job(1, key=None, kind="document_version", scope_id="d:1") | {"job_type": "ingestion.process_document"}
+    with connect(url, "coordinator") as conn:
+        store = scheduler.Store(conn.cursor(), "c")
+        assert (store.through(1), store.through(2), store.through(3)) == (1, 2, None)
+        assert store.latest(EPOCH, epoch=2) is None  # the rules' other lookups leave a campaign's events out
+        assert not store.processing()
+        [job_id] = enqueue(conn, document)
+        assert store.processing()  # queued
+        with connect(url, "ingestion") as worker:
+            worker.execute("SELECT pipeline.claim_job(%s, 'w', 60)", (["ingestion.process_document"],))
+        assert store.processing()  # running
+        with connect(url) as admin:
+            admin.execute("UPDATE pipeline.jobs SET status = 'succeeded' WHERE job_id = %s::uuid", (job_id,))
+        assert not store.processing()
+        enqueue(conn, job(1, key=None, kind="corpus", scope_id="c") | {"job_type": "ingestion.load_articles"})
+        assert store.processing()  # a load
 
 
 def test_a_run_claimed_between_the_pass_s_read_and_its_raise_keeps_its_epoch_and_the_trigger_is_enqueued(
