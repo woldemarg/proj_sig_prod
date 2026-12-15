@@ -255,8 +255,7 @@ stateDiagram-v2
 [Proposed, PL-106] A run begins when the coordinator's run policy asks for one
 ([09 §6.2](../infrastructure/09-orchestration-messaging-ssd.md#62-analytics-run-policy)): every epoch asks, and the
 coalescing keeps one run running and one queued on the newest epoch, so the map follows the first epoch and may skip
-epochs. The pre-warm waits for a quiet corpus
-([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)).
+epochs.
 
 ### 7.2 Steps of a run
 

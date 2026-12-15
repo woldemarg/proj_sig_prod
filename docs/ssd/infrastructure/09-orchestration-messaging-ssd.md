@@ -287,7 +287,7 @@ layout is built under the new one.
 | fan-out | one event, several jobs | `ingestion.batch.sealed.v1` → `entity.extract`, `graph.grow_latent` |
 | join | several events, one job; the rule fires when its last input is seen. The inputs match on a key (the same `batch_seq`) or on a bound (an epoch at or beyond another) | `graph.latent.grown.v1` and `graph.structural.built.v1` with the same `batch_seq` → `graph.publish_epoch`; `analytics.run.completed.v1` and a concept `description.passports.updated.v1` at or beyond the run's epoch → `description.refresh_communities` |
 | coalesced | a newer trigger raises the key's queued job to its epoch instead of adding a job (the raise, below); a trigger at or below the key's highest sequence over all its jobs, in any state, changes nothing (PL-51) | `graph.epoch.published.v1` → `analytics.detect_communities` |
-| conditional | the rule has a predicate over the corpus's configuration or state | `description.prewarm` only if a `summary` profile is bound and the corpus is quiet (below); analytics only if the run policy is met |
+| conditional | the rule has a predicate over the corpus's configuration or state | `description.prewarm` only if a `summary` profile is bound and the corpus is settled (below); analytics only if the run policy is met |
 | timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence. [Proposed] Timers fire from Stage 5 (PL-27) | `entity.consolidate`, `graph.consolidate_concepts` |
 
 [Proposed] A job that a rule derives from an event of a campaign carries the same campaign, up to the campaign's
@@ -307,19 +307,22 @@ epoch's job then works through the newest epoch, so one retry covers everything 
 refused for an ordered job (section 3.2; PL-49): a cancelled job keeps its key and its sequence, and its epoch could
 never be asked for again.
 
-[Proposed, PL-107] **The pre-warm waits for a quiet corpus.** With a run on every epoch (section 6.2), a pre-warm
-after every run's community passports would pay for every intermediate map. `description.prewarm` is asked for a run
-only when the corpus is quiet: the epoch the run is based on has a `through_batch_seq` at or beyond the corpus's
-newest sealed batch, read from the newest `ingestion.batch.sealed.v1` event as section 6.2 reads it, and no job of
-`ingestion.process_document` or `ingestion.load_articles` of the corpus is `queued` or `running`, read from
-`pipeline.jobs`. Both facts are in this schema; the rules gain that one read of the jobs. Two events ask:
+[Proposed, PL-107] **The pre-warm waits for a settled corpus.** With a run on every epoch (section 6.2), a
+pre-warm after every run's community passports would pay for every intermediate map. `description.prewarm` is asked
+for a run only when the corpus is settled: the epoch the run is based on has a `through_batch_seq` at or beyond the
+corpus's newest sealed batch, and no job of `ingestion.process_document` or `ingestion.load_articles` of the corpus
+is `queued` or `running`. The epoch's bound is read from its `graph.epoch.published.v1`, a campaign's closing epoch
+included, though the rules' other lookups leave a campaign's events out; an epoch whose event is not found is not
+settled. The newest sealed batch is read from the newest `ingestion.batch.sealed.v1` event and the jobs from
+`pipeline.jobs`: all are in this schema, and the rules gain that one read of the jobs. Two events ask:
 `description.passports.updated.v1` with `scope = communities`, for its run, and `ingestion.load.completed.v1`, for
 the newest run whose community passports are in the log. A load's end and its last run's passports may come in either
-order, and whichever comes second finds the corpus quiet; the job's idempotency key, which names the run (10 §5),
+order, and whichever comes second finds the corpus settled; the job's idempotency key, which names the run (10 §5),
 keeps a second request for the same run to one job. Documents registered without a load (the page's files) are
-pre-warmed by the passports of the run that follows their last seal. A corpus whose last change asks for neither,
-such as a submission whose last document failed after the last seal, is pre-warmed at its next run, and a reader's
-request generates a summary meanwhile ([06 §7.4](../services/06-description-reconciliation-ssd.md#74-pre-warming-descriptionprewarm)).
+pre-warmed by the passports of the run that follows their last seal; a selection whose uploads pause for longer than
+its documents' processing, an epoch and a run is pre-warmed at the pause as well. A corpus whose last change asks for
+neither, such as a submission whose last document failed after the last seal, is pre-warmed at its next run, and a
+reader's request generates a summary meanwhile ([06 §7.4](../services/06-description-reconciliation-ssd.md#74-pre-warming-descriptionprewarm)).
 The layout does not wait: it follows every run's community passports.
 
 ### 6.2 Analytics run policy
@@ -335,9 +338,8 @@ are configuration, set from measured run time. [Proposed] Until run time is meas
 sealing ([02 §7.3](../services/02-ingestion-ssd.md#73-sealing)) a load's batches are sealed while its documents are
 processed, and the wait would hold the map back until the load's last batch. Every epoch asks for a run, and the
 coalescing of section 6.1 keeps one run running and one queued, raised to the newest epoch: the first run follows
-the first epoch, and the map may skip epochs. The pre-warm, which the wait had kept to one a load, waits for a quiet
-corpus instead (section 6.1). A layer job that died stops the epochs, as before, and with them the runs, until an
-operator retries it.
+the first epoch, and the map may skip epochs. A layer job that died stops the epochs, as before, and with them the
+runs, until an operator retries it.
 
 [Proposed, PL-51] **An operator's run.** `POST /v1/corpora/{corpus_id}/analytics:run` takes the scheduler's hold on
 the corpus (the per-corpus lock of section 6), asks for a run on the newest epoch through the same coalescing, and
