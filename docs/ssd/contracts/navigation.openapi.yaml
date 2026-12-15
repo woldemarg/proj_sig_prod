@@ -314,8 +314,10 @@ paths:
       tags: [graph]
       operationId: getChunk
       description: >
-        (`reader`) A chunk's text, its document, its concepts and entities; with `context = section`, its section's
-        text too. A retired chunk is returned with `retired`.
+        (`reader`) A chunk's text, its place in its document (`ordinal`, and `char_start` and `char_end` in its
+        section's text), its document, its concepts and entities; with `context = section`, its section's text too,
+        the whole version's normalised text while a version has one section. A retired chunk is returned with
+        `retired`.
       security:
         - userId: []
           userRoles: []
@@ -474,7 +476,6 @@ paths:
     get:
       tags: [graph]
       operationId: getNodeDocuments
-      x-implemented-in: L4
       description: >
         (`reader`) The documents a concept or a community is made of, by share (07 §6.1, PL-108). A document's
         `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1.weight`) of its current chunks in
@@ -862,10 +863,21 @@ components:
         score: { type: [number, 'null'] }
     Chunk:
       type: object
-      required: [chunk_id, text, document, section, concepts, entities, retired, basis]
+      required: [chunk_id, text, ordinal, char_start, char_end, document, section, concepts, entities, retired, basis]
       properties:
         chunk_id: { type: integer }
         text: { type: string }
+        ordinal: { type: integer, minimum: 0 }
+        char_start:
+          type: integer
+          minimum: 0
+          description: >
+            Where the chunk begins in its section's text, in Unicode code points; a page that counts UTF-16 units
+            converts it.
+        char_end:
+          type: integer
+          minimum: 0
+          description: Where the chunk ends in its section's text, in Unicode code points, the end excluded.
         document:
           $ref: '#/components/schemas/ChunkDocument'
         section:

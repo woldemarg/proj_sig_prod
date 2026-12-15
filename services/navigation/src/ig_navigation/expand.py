@@ -191,7 +191,7 @@ SELECT type, id, depth, relation, weight, from_type, from_id, ahead, cut FROM wa
 
 # A chunk of a corpus once sealed, its document and section, its concepts and its entities (07 §6.1).
 CHUNK = """
-SELECT c.chunk_id, c.text, c.retired_batch_seq IS NOT NULL AS retired,
+SELECT c.chunk_id, c.text, c.ordinal, c.char_start, c.char_end, c.retired_batch_seq IS NOT NULL AS retired,
        jsonb_build_object('document_id', d.document_id, 'external_id', d.external_id, 'title', d.title,
                           'source_uri', d.source_uri) AS document,
        CASE WHEN s.section_id IS NOT NULL THEN jsonb_build_object(
