@@ -141,6 +141,6 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
 - The mixed corpus may group by language rather than by topic (L3.1b); the demonstration's sentence narrows then.
 - The candidate model's quality on three languages is unknown until L3.1a; another candidate needs the owner's
   approval.
-- A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap guessed about half (H, point 4).
+- A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half.
 - Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2 measures it).
 - A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma.

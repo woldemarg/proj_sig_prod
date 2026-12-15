@@ -191,6 +191,7 @@ library's word count equalled `TOKEN`'s on every chunk, and whether the lock's v
 | 5. 400 chunks within 120 s | about 19 s | yes |
 | English labels | C-native is lower than C on both Cyrillic languages | the English labels stay |
 | Window | `max_chunk_chars` 960 | 1,024 does not fit |
+| Tail test (#233, criterion 4) | fails at 1,024 and at 960, and misses 66 of 129 forms on control chunks that are not truncated, so it cannot test truncation | replaced by the word bound behind `max_chunk_chars`; the owner accepts the substitute with the model decision |
 
 **C is not adopted under the registered rules**, and the report stops for the owner: on Ukrainian C beats B by
 0.049 in strict F1, half the margin rule 1 asks. The owner's choices, as the numbers read (all against the agent's
