@@ -189,6 +189,12 @@ one override file, `deploy/compose/models.yaml`:
   ([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions),
   [02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)).
 
+[Proposed, PL-104] **The models on the processor.** A host without an NVIDIA GPU adds a third file,
+`deploy/compose/cpu.yaml`, over `models.yaml`: both model services take no GPU and set their device to `cpu`, and
+the processor's speed sets three values that keep an embedding request inside the route's 60 s read time-out: the
+model services' `OMP_NUM_THREADS` (8 for the embeddings server, 4 for the extractor, over the image's one) and
+ingestion's `IG_INGESTION_EMBED_REQUEST_TEXTS` (8, not 32). The parity numbers stay pinned to x86-64.
+
 `gate.yaml` stays the retrieval gate's, and replays recorded vectors; its live check runs on `models.yaml`, whose
 routes file sends the gate corpus's route to the embeddings server.
 
