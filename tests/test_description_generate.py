@@ -129,7 +129,7 @@ def test_the_passages_are_cut_to_an_equal_share_so_that_the_request_stays_within
 
 def test_a_cyrillic_and_a_latin_text_of_one_length_are_estimated_and_cut_alike() -> None:
     assert generate.tokens("ж" * 23) == generate.tokens("a" * 23) == 11  # 2.2 characters a token, rounded up
-    assert generate.cut("ж" * 500, 100) == "ж" * 100 and generate.cut("a" * 500, 100) == "a" * 100
+    assert generate.tokens("ж" * 10_285) >= 4_595  # not below the route's count of the Ukrainian passages (PL-114)
     fields = {"terms": "a, b", "entities": "c", "parts": "none", "neighbours": "1. d"}
     empty = sum(generate.tokens(m["content"]) for m in generate.composed(CONFIG["prompt"], fields, [""], 10**6))
     for length, count, bound in ((50_000, 6, 2000), (200, 1, empty + 50)):  # one bound: Cyrillic passages keep as
@@ -143,11 +143,11 @@ def test_a_cyrillic_and_a_latin_text_of_one_length_are_estimated_and_cut_alike()
 def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_request_and_its_repair() -> None:
     prompt = CONFIG["prompt"]
     repair = prompt | {"user": prompt["user"] + "\n\n{repair}"}
-    fields = {  # the profile's caps: terms and names of 100 characters, 6 part and 16 neighbour labels of 100 bytes
+    fields = {  # the profile's caps: terms, names and the 6 part and 16 neighbour labels of 100 characters each
         "terms": ", ".join(["語" * 100] * 8),
         "entities": ", ".join(["語" * 100] * 5),
-        "parts": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 7)),
-        "neighbours": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 17)),
+        "parts": "\n".join(f"{n}. {'語' * 100}" for n in range(1, 7)),
+        "neighbours": "\n".join(f"{n}. {'語' * 100}" for n in range(1, 17)),
     }
     for template, more in ((prompt, {}), (repair, {"repair": "It has no `Title:` line with a title."})):
         messages = generate.composed(template, fields | more, ["語" * 5000] * 3, 800)  # below what the caps hold

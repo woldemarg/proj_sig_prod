@@ -2,25 +2,24 @@
 
 The context is built from the node's current passport: its terms, its entities, the texts of its representative chunks,
 and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
-edges and its largest children), each named by its summary's title or its top terms, cut to 100 characters. Under a profile
-with `context.children` (the prompt's version 2, PL-102) a community's largest children are its parts instead, named by
-their top terms and numbered before its neighbours, and its passages are drawn from the parts' representative chunks in
-turn, each chunk once, then from its own; for every node a chunk of fewer than `context.min_words` words is passed over,
-and the longest is kept when every one is. The passages
-are cut to an equal share so that the request, and a repair's request, stays within the profile's
-`context.max_input_tokens`, and once they are spent the terms, the names and the list are cut from their ends. The
-answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
-answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
-answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from the
-list, and, under the profile's `language` `passages`, a body in the script most of the prompt's passages are written in
-(none is asked for when two scripts are tied; the repair's answer is stored in either); sentences are not counted. An
-invalid answer, a cut-off one included, takes one repair request that states what failed, not streamed; a second invalid
-one is `failed` (`content_rejected`), as is a refusal, without a repair; the stored error carries whether a retry can
-succeed (10 §7). The links are stored as the node references their numbers stand for, with the passport's sketch and
-basis, the profile, the origin and the usage of both requests. Under the corpus's term-count lock, shared, the store
-compares that passport with the node's current one and stores `stale` when the current one has a newer basis and the
-members shifted beyond the profile's `stale_shift` (PL-88). A failed generation's usage is counted by the gateway's
-metrics only: the row's `usage` is its text's."""
+edges and its largest children), each named by its summary's title or its top terms, cut to 100 characters. Under a
+profile with `context.children` (the prompt's version 2, PL-102) a community's largest children are its parts instead,
+named by their top terms and numbered before its neighbours, and its passages are drawn from the parts' representative
+chunks in turn, each chunk once, then from its own; for every node a chunk of fewer than `context.min_words` words is
+passed over, and the longest is kept when every one is. The passages are cut to an equal share of characters so that the
+request, and a repair's request, stays within the profile's `context.max_input_tokens`, and once they are spent the
+terms, the names and the list are cut from their ends. The answer is plain text: the body, then a line `Title:` and a
+line `Links:` with numbers from the list. Of a streamed answer the body goes to `delta` while it comes, and the closing
+lines are held back line by line (`Split`). The answer is parsed at its end and is valid with a title, a body within
+`output.body_chars` and only link numbers from the list, and, under the profile's `language` `passages`, a body in the
+script most of the prompt's passages are written in (none is asked for when two scripts are tied; the repair's answer is
+stored in either); sentences are not counted. An invalid answer, a cut-off one included, takes one repair request that
+states what failed, not streamed; a second invalid one is `failed` (`content_rejected`), as is a refusal, without a
+repair; the stored error carries whether a retry can succeed (10 §7). The links are stored as the node references their
+numbers stand for, with the passport's sketch and basis, the profile, the origin and the usage of both requests. Under
+the corpus's term-count lock, shared, the store compares that passport with the node's current one and stores `stale`
+when the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A failed
+generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
 
 import datetime as dt
 import itertools
@@ -84,7 +83,7 @@ SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('description.terms'), has
 CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a neighbour without a title; a label's length
-CHARS_PER_TOKEN = 2.2  # the fewest characters a token the summary route counted, of Ukrainian, Russian and English
+CHARS_PER_TOKEN = 2.2  # the fewest characters a token the summary route counted (Ukrainian, 2.24), rounded down
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
 GENERATED = "description.summaries.generated.v1"
 
@@ -132,22 +131,17 @@ def tokens(text: str) -> int:
     return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
-def cut(text: str, size: int) -> str:
-    """`text` cut to at most `size` characters."""
-    return text[:size]
-
-
 def composed(
     prompt: dict[str, str], fields: dict[str, str], passages: Sequence[str], bound: int
 ) -> list[dict[str, str]]:
-    """The request's messages, the passages cut to an equal share of characters until the estimate is within `bound`, and
-    once they are spent the fields too, each a list in rank order, so that its last items go first."""
+    """The request's messages, the passages cut to an equal share of characters until the estimate is within `bound`,
+    and once they are spent the fields too, each a list in rank order, so that its last items go first."""
     share = max(map(len, passages), default=0)
     keep = max(map(len, fields.values()), default=0)
 
     def user() -> str:
-        cuts = (f"[{n}] {cut(p, share)}" for n, p in enumerate(passages, 1))
-        kept = {name: cut(field, keep) for name, field in fields.items()}
+        cuts = (f"[{n}] {p[:share]}" for n, p in enumerate(passages, 1))
+        kept = {name: field[:keep] for name, field in fields.items()}
         return prompt["user"].format(**kept, passages="\n\n".join(cuts))
 
     text = user()
@@ -177,9 +171,9 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     children = [ref for (ref,) in conn.execute(CHILDREN, wanted)] if wanted else []
     passports = {r: (title, top, m) for r, title, top, m in conn.execute(LABELS, named | {"refs": refs + children})}
     by_terms = {
-        r: cut(", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_CHARS) for r, (_, top, _) in passports.items()
+        r: ", ".join(t["term"] for t in top[:LABEL_TERMS])[:LABEL_CHARS] for r, (_, top, _) in passports.items()
     }
-    labels = {r: cut(title, LABEL_CHARS) if title else by_terms[r] for r, (title, _, _) in passports.items()}
+    labels = {r: title[:LABEL_CHARS] if title else by_terms[r] for r, (title, _, _) in passports.items()}
     parts = [ref for ref in children if by_terms.get(ref)]  # a part is named by its terms, not its title
     neighbours = [ref for ref in refs if labels.get(ref)]
     fields = {

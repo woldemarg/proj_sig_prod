@@ -671,10 +671,11 @@ the `medoids.count` a passport keeps (3 under the default passport profile, so t
 3). When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of characters until
 it does not, a token estimated as 2.2 characters in any script (the provider's count is in the stored usage); the
 repair's request, the first one's with the repair text added, is fitted the same way. [Proposed, PL-114] 2.2 is the
-fewest characters a token the summary route counted on passages of Ukrainian, Russian and English, so passages of the
-three get one share of the bound; a script the model reads at fewer characters a token, such as an ideographic one, is
-underestimated. Once the passages are spent, the terms, the names, the numbered list and the repair text are cut to
-an equal share of characters the same way, each from its end, so that its lowest-ranked items go first: the profiles'
+fewest characters a token the summary route counted on passages of Ukrainian, Russian and English (2.24), rounded down,
+so the estimate is not below the route's count in any of the three and a request stays within its bound; one ratio for
+every script gives passages of the three one share of characters; a script the model reads at fewer characters a
+token, such as an ideographic one, is underestimated. Once the passages are spent, the terms, the names, the numbered
+list and the repair text are cut to an equal share of characters the same way, each from its end, so that its lowest-ranked items go first: the profiles'
 counts and the label's length alone do not keep a request within its bound (a profile may count more terms and
 names, or set a lower bound). The instructions are not cut. A node without a passport is `failed` (`not_found`), and no
 request is sent. The caller passes the call: whole for pre-warming, streamed for a request (WP8.5); the repair is whole
