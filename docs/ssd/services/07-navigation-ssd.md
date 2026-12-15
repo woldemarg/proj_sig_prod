@@ -175,28 +175,26 @@ every relation when the request names none (PL-80, PL-81).
 [Proposed, PL-108] The last three operations were contracted before they were built, so that the page of L2 and L4 is
 built against their examples; L4 serves a node's documents, and the two of L2 stay marked `x-implemented-in` until it
 serves them ([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
-made of: a
-document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks in the
-node over that sum for all the node's current chunks, a community's weights summed over its concepts in the served
-run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the document's
-weights in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads them
-(section 7.3). Each document names its chunk of highest weight in the node, its weights summed as the share sums
+made of: a document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks
+in the node over that sum for all the node's current chunks, a community's weights summed over its concepts in the
+served run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the
+document's weights in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads
+them (section 7.3). Each document names its chunk of highest weight in the node, its weights summed as the share sums
 them, which opens its text. The list stops once the shares reach `coverage` (0.8 by default) or at `limit`; `total`
 counts every document with a share. A node whose current chunks weigh nothing lists no document, nor does a community
-outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its
-children do. ponytail: a node's documents add its memberships up on each request, a cost that
-grows with a community, and a listed document's share of itself joins the corpus's memberships (about 5 ms at 25,000);
-a table of shares per run once either grows too large. A chunk's text in its document is
-`GET /chunks/{chunk_id}` with `context = section`: the section's text, the whole version's normalised text while a
-version has one section ([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document)). Its `Chunk` carries the
-chunk's `ordinal` and its offsets in that text, which count Unicode code points, the end excluded
-([02 §5](02-ingestion-ssd.md#5-data-model-and-persistence)): a page highlights the chunk without joining chunks, and
-converts the offsets where its strings count UTF-16 units. The epochs
-read `graph_api.epochs_v1`, `ingestion_api.batches_v1` and `analytics_api.runs_v1`, newest first, each with the run
-the map serves on it, else a running one, else the latest finished; the cursor names the last listed epoch, so an
-epoch published meanwhile does not shift the pages. The entity types are the `labels` of the bound `extractor`
-profile. Every path sits under a segment the proxy already sends to this service (`nodes`, `chunks`,
-`status`), so the proxy does not change.
+outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its children
+do. ponytail: a node's documents add its memberships up on each request, a cost that grows with a community, and a
+listed document's `document_share` joins the corpus's memberships (about 5 ms at 25,000); a table of shares per run once
+either grows too large. A chunk's text in its document is `GET /chunks/{chunk_id}` with `context = section`: the
+section's text, the whole version's normalised text while a version has one section ([02
+§7.2](02-ingestion-ssd.md#72-ingestionprocess_document)). Its `Chunk` carries the chunk's `ordinal` and its offsets in
+that text, which count Unicode code points, the end excluded ([02
+§5](02-ingestion-ssd.md#5-data-model-and-persistence)): a page highlights the chunk without joining chunks, and converts
+the offsets where its strings count UTF-16 units. The epochs read `graph_api.epochs_v1`, `ingestion_api.batches_v1` and
+`analytics_api.runs_v1`, newest first, each with the run the map serves on it, else a running one, else the latest
+finished; the cursor names the last listed epoch, so an epoch published meanwhile does not shift the pages. The entity
+types are the `labels` of the bound `extractor` profile. Every path sits under a segment the proxy already sends to this
+service (`nodes`, `chunks`, `status`), so the proxy does not change.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
