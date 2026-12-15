@@ -228,20 +228,25 @@ def client_of(fake: Gateway) -> httpx.Client:
 
 
 def run(
-    url: str, blobs: Path, gateway: Gateway, deadline: float = 0.0, routes: worker.RoutesReady | None = None
+    url: str,
+    blobs: Path,
+    gateway: Gateway,
+    deadline: float = 0.0,
+    routes: worker.RoutesReady | None = None,
+    max_chunks: int = 400,
 ) -> bool:
     """One job, if one is claimable, by a worker that validates its jobs and events; `routes` is the readiness a job
-    that finds the route away clears."""
+    that finds the route away clears; its finish seals by `max_chunks`."""
     client = client_of(gateway)
     routes = routes or worker.RoutesReady(role_url(url, "ingestion"), client)
-    process = worker.handler(blobs, client, PER_REQUEST, deadline, routes)
+    process = worker.handler(blobs, client, PER_REQUEST, deadline, routes, max_chunks)
     with Worker(role_url(url, "ingestion"), "ingestion", {worker.JOB: process}, validate=validate) as one:
         return one.run_once()
 
 
-def sweep(url: str) -> int:
+def sweep(url: str, max_chunks: int = 400) -> int:
     with connect(url, "ingestion") as conn:
-        return worker.sweep(conn)
+        return worker.sweep(conn, max_chunks)
 
 
 def bind_parity(url: str, corpus: str = "c") -> None:

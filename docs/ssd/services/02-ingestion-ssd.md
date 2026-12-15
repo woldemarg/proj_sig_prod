@@ -328,8 +328,9 @@ sources (IM-30).
 
 Every document is registered through `POST /v1/corpora/{corpus_id}/documents` under one new submission. The loader
 then reads the documents its registrations answered for, those an earlier run registered included, until none of
-them is `registered` or `processing`. It calls `batches:seal` until it answers `204`, so a corpus above
-`seal.max_chunks` is sealed in several batches, and reports those documents by state and the batches it sealed.
+them is `registered` or `processing`. It calls `batches:seal` until it answers `204`, and reports those documents by
+state and the batches it sealed itself; [Proposed, PL-105] the full batches were sealed as its documents finished
+(section 7.3).
 An error of the API ends it. It holds no state: run again on an unchanged source, it registers nothing new (ING-1)
 and finishes what a stopped run left. The exception is a duplicate whose original failed: the next run registers
 it as a version of its own (IM-27). It calls the API through the edge proxy with the proxy's token of a role that
@@ -416,7 +417,7 @@ superseded version gets a new version number; chunk texts and mentions are reuse
 
 ### 7.3 Sealing
 
-[Proposed, PL-105] Sealing is evaluated by the worker when a version leaves `registered` or `processing`, and by
+[Proposed, PL-105] Sealing is evaluated by the worker when a version becomes `ready` or `failed`, and by
 `batches:seal`. It runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
 of the corpus with a `ready` version not sealed yet, as every transaction that writes a version locks its document
 first (section 7.2), and it adds versions of those documents only: a finish that supersedes one of them commits
@@ -426,23 +427,23 @@ A batch is sealed when at least one change is pending and one of these holds: th
 `seal.max_chunks`; [Proposed, PL-105] the load that registered the finished document has ended; an operator or a
 client calls `batches:seal`. No timer runs, and a submission without titles is sealed by its client or an operator.
 
-[Proposed, PL-105] **Automatic sealing.** The worker evaluates the predicate in the transaction that finishes a
-document job, when the version leaves `registered` or `processing`: at finish, as `ready` or `superseded` (section
-7.2), and in the sweep that sets it `failed`. That transaction takes the corpus's seal lock before it locks the
-document's row, and reads the pending chunks and the submission only then: a concurrent seal cannot wait for the
-document while it holds the lock, and of two last documents finishing at once the second sees the first finished. It
-seals one batch after another while the pending added chunks reach `seal.max_chunks`; then, if the finished version
-belongs to a load that has ended, it seals the rest. A load has ended when none of its documents is `registered` or
-`processing` and every title (`submission_titles`, section 5) holds a document or the reason it has none. A
-submission without titles has no end the worker can see: an unchanged file answers `200` and stays in its earlier
-submission, a new version moves its document into the newer one, a refused registration adds no document, and a
+[Proposed, PL-105] **Automatic sealing.** The worker evaluates the predicate in the transaction that sets a version
+`ready` (section 7.2), and in the sweep that sets one `failed`. A version superseded unprocessed changes nothing the
+predicate reads: it adds no chunk and is not its document's current version. That transaction takes the corpus's seal
+lock before it locks the document's row, and reads the pending chunks and the submission only then: a concurrent seal
+cannot wait for the document while it holds the lock, and of two last documents finishing at once the second sees the
+first finished. It seals one batch after another while the pending added chunks reach `seal.max_chunks`; then, if the
+finished version belongs to a load that has ended, it seals the rest. A load has ended when none of its documents is
+`registered` or `processing` and every title (`submission_titles`, section 5) holds a document or the reason it has
+none. A submission without titles has no end the worker can see: an unchanged file answers `200` and stays in its
+earlier submission, a new version moves its document into the newer one, a refused registration adds no document, and a
 cancelled job leaves its version unfinished, so a declared count may never be reached. Its client seals the rest once
-the documents it registered are no longer `registered` or `processing`, as the loader does, and an operator may seal
-at any time. Each batch so sealed carries the correlation id of the document job whose finish sealed it, so the
-batches that a load's documents seal are the load's (section 7.7). A deletion
-seals nothing by itself; the next seal retires the chunks. The loader still seals what is left at its end (section
-6.5): the rest of a load whose last title was skipped after its last document finished, or whose last document
-finished before the loader recorded it under its title, which it does once the registration has committed.
+the documents it registered are no longer `registered` or `processing`, as the loader does, and an operator may seal at
+any time. Each batch so sealed carries the correlation id of the document job whose finish sealed it, so the batches
+that a load's documents seal are the load's (section 7.7). A deletion seals nothing by itself; the next seal retires the
+chunks. The loader still seals what is left at its end (section 6.5): the rest of a load whose last title was skipped
+after its last document finished, or whose last document finished before the loader recorded it under its title, which
+it does once the registration has committed.
 
 The sealing transaction:
 
