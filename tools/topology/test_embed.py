@@ -1,0 +1,49 @@
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pytest
+from embed import embed
+
+
+def fake(dimensions: int, sent: list[dict[str, Any]]) -> Callable[[dict[str, Any]], dict[str, Any]]:
+    """A `:predict` answer of one vector a text, the text's length in every place; `sent` keeps the requests."""
+
+    def post(request: dict[str, Any]) -> dict[str, Any]:
+        sent.append(request)
+        return {
+            "predictions": [
+                {
+                    "embeddings": {
+                        "values": [len(i["content"]) + d for d in range(dimensions)],
+                        "statistics": {"token_count": 1},
+                    }
+                }
+                for i in request["instances"]
+            ]
+        }
+
+    return post
+
+
+def test_the_texts_go_in_batches_under_the_task_type_and_come_back_unit_in_order() -> None:
+    texts = [f"text {i}" for i in range(70)]
+    sent: list[dict[str, Any]] = []
+    x = embed(texts, "CLUSTERING", 4, 32, fake(4, sent))
+    assert [len(r["instances"]) for r in sent] == [32, 32, 6]
+    assert sent[0]["instances"][0] == {"content": "text 0", "task_type": "CLUSTERING"}
+    assert sent[2]["parameters"] == {"outputDimensionality": 4, "autoTruncate": False}
+    np.testing.assert_allclose(np.linalg.norm(x, axis=1), 1)
+    expected = np.array([[len(t) + d for d in range(4)] for t in texts], dtype=np.float64)
+    np.testing.assert_allclose(x, expected / np.linalg.norm(expected, axis=1, keepdims=True))
+
+
+def test_an_answer_of_another_dimension_or_count_stops_the_run() -> None:
+    with pytest.raises(SystemExit, match="row 0"):
+        embed(["a", "b"], "CLUSTERING", 4, 32, fake(3, []))
+
+    def short(request: dict[str, Any]) -> dict[str, Any]:
+        return fake(4, [])(request | {"instances": [i for i in request["instances"] if i["content"] != "d"]})
+
+    with pytest.raises(SystemExit, match="row 2"):
+        embed(["a", "b", "c", "d"], "CLUSTERING", 4, 2, short)
