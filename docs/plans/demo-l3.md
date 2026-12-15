@@ -54,7 +54,7 @@ editions. A manual annotation of a chunk sample by the profile's seven labels. T
 English labels serve Cyrillic text; the candidate's files, revision, licence, memory and speed under the pinned
 library, offline. The window: the model's `max_len`, the tokens of a Cyrillic chunk of 1,024 characters, a direct
 test that an entity at the tail of the longest chunk is found, and `max_chunk_chars`. Rules and results:
-[report](../reports/demo-l3-probes.md), section «Model». Specifications: 03 §3.1 and §12, 11 §5.4 and §8, the matrix.
+[report](../reports/demo-l3-probes.md), section «Model». Specifications: 03 §3.1 and §12, the matrix; 11 §5.4 and §8 follow with L3.3, which measures the model in the stack.
 This plan, `AGENTS.md` pointing at it, and 12 §2 naming the milestone come with this PR.
 
 **L3.1b. Grouping and chunk size** (#242). The forty texts to a map on the stack with models under the default
@@ -141,6 +141,6 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
 - The mixed corpus may group by language rather than by topic (L3.1b); the demonstration's sentence narrows then.
 - The candidate model's quality on three languages is unknown until L3.1a; another candidate needs the owner's
   approval.
-- A smaller chunk needs the growth profiles rechecked and grows the corpus by about half (roadmap H, point 4).
+- A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap guessed about half (H, point 4).
 - Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2 measures it).
 - A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma.

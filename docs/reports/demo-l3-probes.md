@@ -21,16 +21,16 @@ is read, by these guidelines:
 
 - a span is a name as the text writes it (its case form kept), the longest that names one thing; nested names are
   not annotated separately;
-- `person`: a named individual; `organization`: a named organisation, institution, company, team, group of
-  performers or agency; `location`: a named place (a country, a city, a region, a river, a mountain, a named
-  building or venue); `event`: a named event (a competition, a festival, a named historical event, a mission's named
-  phase); `creative work`: a titled work (a book, a piece of music, an album, a film, a painting); `product`: a named
-  product or vehicle (a device, a spacecraft, software, a model of a machine); `date`: an explicit date, year,
-  decade or century;
+- `person`: a named individual; `organization`: a named organisation, institution, company, agency or group;
+  `location`: a named place (a country, a city, a region, a natural feature, a named building); `event`: a named
+  event, recurring or once; `creative work`: a titled work; `product`: a named product (a device, a vehicle,
+  software, a model of a machine); `date`: an explicit date, year, decade or century;
 - not annotated: adjectives of nationality or place, names of languages, common nouns, pronouns, numbers that are
   not dates, quantities and durations.
 
 The annotator is the agent that runs the milestone, not a person; the report says so wherever it uses the numbers.
+(After the review of the probe's PR the examples in the labels' definitions were made neutral, since some named the
+set's subject areas; the labels, their scope and every other rule are as committed before the first run.)
 
 **The arms.** B, the current model of the `parity` profile (`knowledgator/gliner-bi-base-v2.0` with the label
 encoder `BAAI/bge-small-en-v1.5`); C, the candidate 03 §3.1 names (`urchade/gliner_multi-v2.1`). Both with the
@@ -76,7 +76,7 @@ and SHA-256; its revision and licence; the library versions of the run beside th
 
 **The run.** The forty texts hold 1,347,171 characters (Ukrainian 479,962, Russian 314,123, English 553,086) and
 split into 2,123 chunks (734, 496 and 893). The annotation of the 24 chunks holds 314 spans (Ukrainian 99, Russian
-113, English 102); it was recorded before any model ran, and its SHA-256 begins `85b8a3a7b4fe964e`. Every number
+113, English 102); it was recorded before any model ran, and the SHA-256 of its text with LF line ends begins `85b8a3a7b4fe964e`. Every number
 below that rests on it rests on an annotation by the agent that runs the milestone, not by a person. Both arms ran
 on one card of 8 GB (a laptop's RTX 4060), outside the stack, every chunk of the set after a warm-up, in portions of
 16 sorted by length. The library versions of the run beside the lock's:
@@ -94,24 +94,26 @@ on one card of 8 GB (a laptop's RTX 4060), outside the stack, every chunk of the
 |---|---|---|---|---|---|---|
 | Ukrainian (99) | 0.814 / 0.354 / 0.493 | 0.750 / 0.424 / 0.542 | +0.049 | 0.563 | 0.542 | 0.490 |
 | Russian (113) | 0.508 / 0.265 / 0.349 | 0.776 / 0.460 / 0.578 | +0.229 | 0.616 | 0.589 | 0.553 |
-| English (102) | 0.871 / 0.529 / 0.659 | 0.835 / 0.647 / 0.729 | +0.070 | 0.683 | 0.773 | — |
+| English (102) | 0.871 / 0.529 / 0.659 | 0.835 / 0.647 / 0.729 | +0.071 | 0.683 | 0.773 | — |
 
-Per label, strict F1 pooled over the languages:
+Per label, strict, pooled over the languages:
 
-| Label (spans) | B | C |
+| Label (spans) | B P / R / F1 | C P / R / F1 |
 |---|---|---|
-| person (66) | 0.724 | 0.859 |
-| organization (47) | 0.575 | 0.753 |
-| location (43) | 0.373 | 0.478 |
-| event (31) | 0.612 | 0.667 |
-| creative work (35) | 0.607 | 0.618 |
-| date (76) | 0.120 | 0.385 |
-| product (16) | 0 | 0 |
+| person (66) | 0.754 / 0.697 / 0.724 | 0.887 / 0.833 / 0.859 |
+| organization (47) | 0.625 / 0.532 / 0.575 | 0.761 / 0.745 / 0.753 |
+| location (43) | 0.688 / 0.256 / 0.373 | 0.667 / 0.372 / 0.478 |
+| event (31) | 0.833 / 0.484 / 0.612 | 0.941 / 0.516 / 0.667 |
+| creative work (35) | 0.810 / 0.486 / 0.607 | 0.850 / 0.486 / 0.618 |
+| date (76) | 0.714 / 0.066 / 0.120 | 0.636 / 0.276 / 0.385 |
+| product (16) | 0 / 0 / 0 | 0 / 0 / 0 |
 
 B finds Cyrillic names but often under another label: its relaxed F1 is above its strict by 0.07 on Ukrainian and by
-0.27 on Russian, while C's two scores nearly coincide. Neither model found a product (B named one span a product,
-wrongly). Informative, not a rule: without the date label the Ukrainian margin stays where it is (+0.047), so it does
-not come from the annotation of dates.
+0.27 on Russian, while C's two scores nearly coincide. By form alone (relaxed), B is ahead on Ukrainian (0.563
+against 0.542) and on Russian (0.616 against 0.589). That matters because an entity's key is its form without its
+label (`entity/resolve.py`), so the forms decide which entities exist and the labels only what they are called.
+Neither model found a product (B named one span a product, wrongly). Informative, not a rule: without the date label,
+C's margin is +0.047 on Ukrainian and +0.265 on Russian, and on English B is ahead (0.742 against 0.725).
 
 **Cost.**
 
@@ -124,10 +126,11 @@ not come from the annotation of dates.
 | Peak memory allocated | 2,664 MiB | 3,282 MiB |
 | Peak memory reserved | 9,428 MiB | 9,994 MiB |
 
-The host's allocator has no expandable segments, so its reservation grows batch by batch, as 11 §8 records for B
-(9.5 GiB). With expandable segments in the stack, B peaked at 2.6 GiB, its allocated peak here. C's allocated peak,
-3.2 GiB, is within the extractor's share of 3.5 GiB; that it stays there in the stack is an estimate on B's
-evidence, and L3.3 measures it.
+C took 13 % longer than B over the whole set. Rule 4 names the extractor's share of 11 §8, the whole process's memory
+as the driver reports it, and this run did not measure that: it read the allocator's peaks. The host's allocator has
+no expandable segments, so its reservation grows batch by batch, as 11 §8 records for B (9.5 GiB). With expandable
+segments in the stack, B's share peaked at 2.6 GiB, about its allocated peak here; on that evidence C's share would be
+about 3.2 GiB, within 3.5 GiB. That is an estimate; L3.3 measures it in the stack.
 
 **Files.** C reads these files, from the hub's cache at the `main` reference of each repository:
 
@@ -148,9 +151,13 @@ library's word count equalled `TOKEN`'s on every chunk, and whether the lock's v
 **The window.**
 
 - C's `max_len` is 384 words; the library reads no word past it. B's is 2,048.
-- The encoder does not bound tokens: its positions are relative (`relative_attention`, no `position_biased_input`),
-  its tokenizer has no maximum length, and chunks of up to 659 tokens with the prompt ran whole. The token part of
-  the rule does not apply.
+- The encoder has no hard token bound: its positions are relative (`relative_attention`, no
+  `position_biased_input`) and its tokenizer has no maximum length. It was trained on 512 positions
+  (`max_position_embeddings`), and Cyrillic chunks pass that with the prompt: 13 at 1,024 characters (up to 659
+  tokens), 9 at 960 (up to 552). In 8 of those 9, C still finds a name in the last 300 characters of the whole chunk,
+  so the tokens past 512 are read; how well, the sample cannot say. The token part of the rule is taken not to apply.
+  This is an inference: were 512 a bound, the rule's 0.9 × 512 = 460.8 tokens would give 704 characters (23 chunks
+  pass 460.8 at 960, 4 at 768, none at 704).
 - Words per chunk at 1,024 characters, by C's window:
 
 | Language | p50 | p95 | max | over 384 | over 345.6 (0.9 × 384) | tokens with the prompt, p50 / p95 / max |
@@ -159,32 +166,43 @@ library's word count equalled `TOKEN`'s on every chunk, and whether the lock's v
 | Russian | 126 | 206 | 409 | 1 | 2 | 262 / 400 / 648 |
 | English | 135 | 200 | 257 | 0 | 0 | 216 / 319 / 469 |
 
-- The tail test fails. The longest Cyrillic chunk, 409 words in 1,010 characters (a list of dated entries, dense in
-  punctuation, which the word splitter counts), gives three forms in its last 300 characters, and none of them is
-  among the forms C finds in the whole chunk.
-- `max_chunk_chars` is **960**: every size from 512 to 960 keeps every Cyrillic chunk within 345.6 words (at most 337
-  from 832 to 960), and no size from 1,024 up does (409 words at 1,024). "1,024 fits" does not hold. At 960 the
-  forty texts give 2,278 chunks against 2,123, 7 % more.
+- The tail test fails, and it cannot tell truncation from context. On the Cyrillic chunk with the most words, 409
+  words in 1,010 characters (a list of dated entries, dense in punctuation, which the word splitter counts), none of
+  the three forms C finds in the last 300 characters alone is among the forms it finds in the whole chunk; the
+  library dropped the words past 384, so there the cause is certain. At 960 characters the chunk with the most words
+  (337) misses two of three. But on 30 control chunks well inside every bound (at most 400 tokens, at least 700
+  characters) 66 of 129 tail forms are missing too: a passage read alone gives other spans than read in its
+  context. The test is kept as registered and reported; the decision rests on the word bound, which is the
+  library's own cut.
+- `max_chunk_chars` is **960**: every size from 512 to 960 keeps every Cyrillic chunk of the forty texts within
+  345.6 words (at most 337 from 832 to 960), and no size from 1,024 up does (409 words at 1,024). "1,024 fits" does
+  not hold. 960 is a property of these texts, not a guarantee: at the density of the 409-word chunk, 960 characters
+  hold about 389 words, so a chunk can still pass the window, and the extractor still counts every `truncated`
+  text. At 960 the forty texts give 2,278 chunks against 2,123, 7 % more.
 
 ### Verdict
 
 | Rule | Result | Holds |
 |---|---|---|
 | 1. C ≥ B + 0.10, strict F1, on Ukrainian and on Russian | Ukrainian +0.049, Russian +0.229 | **no**, on Ukrainian |
-| 2. C ≥ B − 0.10 on English | +0.070 | yes |
+| 2. C ≥ B − 0.10 on English | +0.071 | yes |
 | 3. Loads offline under `gliner` 0.2.29 | yes | yes |
-| 4. Peak memory within 3.5 GiB | 3.2 GiB allocated; in the stack an estimate | yes, to be confirmed by L3.3 |
+| 4. Peak memory within 3.5 GiB, as 11 §8 counts it | not measured that way: 3.2 GiB allocated, 9.8 GiB reserved without expandable segments | open: an estimate of about 3.2 GiB; L3.3 measures it in the stack |
 | 5. 400 chunks within 120 s | about 19 s | yes |
 | English labels | C-native is lower than C on both Cyrillic languages | the English labels stay |
 | Window | `max_chunk_chars` 960 | 1,024 does not fit |
 
 **C is not adopted under the registered rules**, and the report stops for the owner: on Ukrainian C beats B by
-0.049, half the margin rule 1 asks. The owner's choices, as the numbers read:
+0.049 in strict F1, half the margin rule 1 asks. The owner's choices, as the numbers read (all against the agent's
+annotation, 99 Ukrainian spans in eight chunks):
 
-- **adopt C as an exception**: it is better than B on every language and on six labels of seven, as fast, and
-  within the memory share; the Ukrainian margin rests on 99 spans in eight chunks, annotated by the agent;
+- **adopt C as an exception**: it is ahead of B by strict F1 on every language and on six labels of seven; by form
+  alone B is ahead on both Cyrillic languages (by 0.021 and 0.027), and without dates on English; C took 13 %
+  longer, within rule 5; its memory in the stack is L3.3's to measure;
 - **name another candidate**, measured by the same rules on the same annotation;
-- **keep B**, the weakest on Cyrillic labels.
+- **keep B**: the weakest on Cyrillic labels, with a window of 2,048 words, so 1,024 characters stay.
 
-The probe recommends the first, with `max_chunk_chars` 960 in the profile. L3.3 waits for the owner's answer;
-L3.1b runs its grouping and the chunk sizes up to 960 meanwhile.
+The probe recommends the first, with `max_chunk_chars` 960 in the profile.
+
+**The owner's decision** is asked on this report's PR and written here before it merges, so the merge approves a
+named choice; L3.3 starts after it. Until then L3.1b measures 960 beside 1,024, which applies only if C is adopted.
