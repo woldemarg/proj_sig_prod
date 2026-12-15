@@ -92,8 +92,8 @@ changes none of them. Both update the README.
 - The sealing timer (`seal.max_open_age`), a batch size per corpus, the `open` batch state.
 - A threshold of changes between runs (`analytics.changed_fraction`) and a limit on pre-warms.
 - Sealing after a deletion (the next seal or an operator takes it).
-- An index on `documents.submission_id`: the end of a load is read on each of its documents' finishes by a scan of
-  the corpus's documents, cheap at the demonstration's size (Stage 5).
+- An index on `documents.submission_id`: not needed. The end of a load is read on each of its documents' finishes from
+  the load's titles, through their primary key, so a finish reads as many rows as the load has titles.
 - The probes of languages, extractor model and chunk size (L3); the page (L2); navigation to sources (L4).
 
 ## Working rules for every PR

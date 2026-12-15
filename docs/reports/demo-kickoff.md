@@ -15,10 +15,12 @@ one pre-warm a load? How long does a load take to its first epoch and to its fir
 - Exactly one pre-warm, on the run of the last epoch, once the load had ended: 29 summaries from 31 requests to the
   chat provider. No job failed.
 - The first epoch came at 2 min 51 s, held back by the growth engine's cold start: the first batch's every chunk goes
-  through the engine's dictionary sweep, 124 s on 369 chunks, where later batches took 1 to 5 s. After it, a sealed
+  through the engine's dictionary sweep, 124 s on 369 chunks, where later batches took under 5 s. After it, a sealed
   batch reached its epoch in 14 to 20 s and its map in 23 to 32 s.
 - The first-run walk on the stub stack passed: each of its four articles sealed as its own batch, three runs, the
   last on the newest epoch, one pre-warm, and a restart of every container added no job.
+- The milestone review found no must or should finding. Its four nits are applied, with one ponytail cut in the
+  sealing code; the live run was not repeated.
 
 ## Acceptance criteria
 
@@ -59,29 +61,29 @@ From the creation of the load's job:
 
 ## The load, batch by batch
 
-Times from the load job's creation; the map column is when the layout of the run on that epoch was built.
+Times from the load job's creation, to the second; the map column is when the layout of the run on that epoch was built.
 
 | Batch | Documents | Chunks | Sealed | Epoch | Growth | Extraction | Map |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 5 | 369 | 0:38 | 2:50 | 124.4 s | 12.4 s | — |
-| 2 | 6 | 359 | 1:07 | 2:51 | 3.5 s | 12.4 s | — |
-| 3 | 5 | 324 | 1:42 | 2:51 | 0.7 s | 14.4 s | — |
-| 4 | 4 | 377 | 2:13 | 2:51 | 3.1 s | 18.4 s | 3:03 |
-| 5 | 4 | 348 | 2:46 | 3:00 | 1.0 s | 8.9 s | 3:09 |
-| 6 | 4 | 360 | 3:07 | 3:25 | 2.3 s | 11.7 s | 3:35 |
-| 7 | 6 | 301 | 3:39 | 3:55 | 2.2 s | 9.9 s | 4:05 |
+| 1 | 5 | 369 | 0:38 | 2:51 | 124.4 s | 12.4 s | — |
+| 2 | 6 | 359 | 1:07 | 2:52 | 3.5 s | 12.4 s | — |
+| 3 | 5 | 324 | 1:42 | 2:52 | 0.7 s | 14.4 s | — |
+| 4 | 4 | 377 | 2:13 | 2:52 | 3.1 s | 18.4 s | 3:03 |
+| 5 | 4 | 348 | 2:46 | 3:01 | 1.0 s | 8.9 s | 3:09 |
+| 6 | 4 | 360 | 3:08 | 3:25 | 2.3 s | 11.7 s | 3:35 |
+| 7 | 6 | 301 | 3:40 | 3:56 | 2.2 s | 9.9 s | 4:05 |
 | 8 | 5 | 291 | 4:03 | 4:17 | 1.4 s | 8.7 s | 4:27 |
-| 9 | 7 | 371 | 4:31 | 4:50 | 4.9 s | 13.0 s | 5:00 |
-| 10 | 6 | 396 | 5:10 | 5:29 | 2.0 s | 13.2 s | 5:42 |
-| 11 | 6 | 366 | 5:49 | 6:08 | 2.1 s | 12.7 s | 6:19 |
-| 12 | 2 | 171 | 5:55 | 6:15 | 2.0 s | 8.5 s | 6:27 |
+| 9 | 7 | 371 | 4:32 | 4:50 | 4.9 s | 13.0 s | 5:01 |
+| 10 | 6 | 396 | 5:10 | 5:29 | 2.0 s | 13.2 s | 5:43 |
+| 11 | 6 | 366 | 5:50 | 6:08 | 2.1 s | 12.7 s | 6:20 |
+| 12 | 2 | 171 | 5:56 | 6:15 | 2.0 s | 8.5 s | 6:28 |
 
 - **Sealing (PL-105).** Every batch was sealed in the transaction that finished one of the load's documents: each
   seal event's cause is an `ingestion.process_document` job. Batches 1 to 11 were sealed when the ready chunks
   reached 400, each with the whole documents that fit; batch 12, the rest, when the load's last document was ready,
-  a second before the load's job finished. The loader's own seal at its end found nothing left.
+  as the load's job finished. The loader's own seal at its end found nothing left.
 - **Runs (PL-106).** The first batch's growth took 124 s, and growth applies a corpus's batches in order, so batches
-  2 to 4 waited behind it and epochs 1 to 4 came out within a second. The first run took epoch 4, and the coalescing
+  2 to 4 waited behind it and epochs 1 to 4 came out within two seconds. The first run took epoch 4, and the coalescing
   kept epochs 1 to 3 from runs of their own. From then on every epoch got its run: 9 runs on epochs 4 to 12, 7 of
   them before the load's job finished. The communities of the two levels grew from 47 and 41 to 80 and 74, the
   map's nodes from 339 to 529; the last epoch holds 375 topics.
@@ -90,8 +92,8 @@ Times from the load job's creation; the map column is when the layout of the run
   then.
 - **No job failed**: 60 `ingestion.process_document`, 12 of each batch job, 9 runs with their passports and layouts,
   one load and one pre-warm, all succeeded.
-- **After the cold start**, a batch took 14 to 20 s from its seal to its epoch, extraction most of it, and 9 to
-  13 s more to its map.
+- **After the cold start**, a batch took 14 to 20 s from its seal to its epoch, extraction most of it, and 8 to
+  14 s more to its map.
 
 ## The page
 
@@ -128,6 +130,32 @@ the pre-warm's. The 153 embedding requests went to the stack's own embeddings se
 
 Each passed the repository's gate (`check.py`: lint, types, tests, contracts) and an independent review before it was
 opened. CI and the parity workflow were green on each head and on `develop` after each merge.
+
+## The milestone review
+
+An independent, read-only review of the whole milestone found no must or should finding. It ran `pr-review` with
+the repository's profile on the milestone's commits, `ponytail-review` on its code and `ponytail-audit` on the modules
+the code touched. Its four nits are applied here:
+
+- **R-01.** A document job's finish publishes the seal's event, and so takes the append lock, before `complete_job`
+  locks the job's row: the reverse of `fail_job`. A lease that expires during the finish can deadlock with its
+  reclaim, and the job ends either way as it would have without the deadlock. `sealing.settle` says so.
+- **R-02.** This report's two tables were rounded differently; both now round to the second.
+- **R-03.** The plan deferred an index that the end of a load does not need. Its bullet now says why.
+- **R-04.** 02 §9 listed the sealing timer's variable without saying that the timer does not run. It says so now,
+  and the PL-105 row names 02 §9.
+
+The rest of the review:
+
+- **R-05, a question for the owner.** `AGENTS.md` names this milestone's plan as the current one. Whether the pointer
+  moves to the next plan is the owner's call.
+- **Ponytail, applied.** `settle`'s two seal loops are one, and three mutants of it are killed.
+- **Ponytail, not taken.** `rules.fire_timer` and the run rule's `min_epochs` predate this milestone; the first is for
+  the coordinator's timers (Stage 5), and 09 §6.2 keeps the second for a measured threshold. Both are the owner's
+  call.
+- **The risks it checked held.** It checked the lock order of every transaction that seals and the end of a load. It
+  found one pre-warm a load in either order of the two events that ask for it. The specification and the README
+  matched the code. 84 targeted tests passed.
 
 ## What is left
 
