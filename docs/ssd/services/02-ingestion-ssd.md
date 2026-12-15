@@ -416,15 +416,15 @@ superseded version gets a new version number; chunk texts and mentions are reuse
 
 ### 7.3 Sealing
 
-Sealing is evaluated by the worker after any version reaches `ready`, `superseded` or `deleted`, and on a timer. It
-runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
+[Proposed, PL-105] Sealing is evaluated by the worker when a version leaves `registered` or `processing`, and by
+`batches:seal`. It runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
 of the corpus with a `ready` version not sealed yet, as every transaction that writes a version locks its document
 first (section 7.2), and it adds versions of those documents only: a finish that supersedes one of them commits
 before the seal reads it, or waits for the seal (IM-29).
 
 A batch is sealed when at least one change is pending and one of these holds: the pending added chunks reach
-`seal.max_chunks`; the oldest pending change is older than `seal.max_open_age`; a submission has no document left in
-`registered` or `processing`; an operator calls `batches:seal`.
+`seal.max_chunks`; [Proposed, PL-105] the load that registered the finished document has ended; an operator or a
+client calls `batches:seal`. No timer runs, and a submission without titles is sealed by its client or an operator.
 
 [Proposed, PL-105] **Automatic sealing.** The worker evaluates the predicate in the transaction that finishes a
 document job, when the version leaves `registered` or `processing`: at finish, as `ready` or `superseded` (section
@@ -439,7 +439,7 @@ submission, a new version moves its document into the newer one, a refused regis
 cancelled job leaves its version unfinished, so a declared count may never be reached. Its client seals the rest once
 the documents it registered are no longer `registered` or `processing`, as the loader does, and an operator may seal
 at any time. Each batch so sealed carries the correlation id of the document job whose finish sealed it, so the
-batches that a load's documents seal are the load's (section 7.7). No timer runs (`seal.max_open_age`). A deletion
+batches that a load's documents seal are the load's (section 7.7). A deletion
 seals nothing by itself; the next seal retires the chunks. The loader still seals what is left at its end (section
 6.5): the rest of a load whose last title was skipped after its last document finished, or whose last document
 finished before the loader recorded it under its title, which it does once the registration has committed.
@@ -462,13 +462,13 @@ A version without chunks (a file of white space only, section 6.1) is added like
 `documents`. A batch may therefore add and retire no chunk; the latent growth applies it as it applies a batch of
 retirements only (IM-35).
 
-`seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
+`seal.max_chunks` is this service's deployment configuration. Batch size matters to the
 latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range
 of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
 regrow replays them as they were sealed; no other service's profile is read here. [Proposed] `dev` and `ci` start
 with `seal.max_chunks = 400`, the size of the prototype's batches (3,115 chunks in eight batches on the reference
-corpus; lac: `docs/v4-entity-bridges/health-markers.md`); `seal.max_open_age` has no default, and the end of a
-submission or an operator seals the rest.
+corpus; lac: `docs/v4-entity-bridges/health-markers.md`); [Proposed, PL-105] the end of a load, the client of a
+submission without titles or an operator seals the rest.
 
 ### 7.4 Deletion
 
