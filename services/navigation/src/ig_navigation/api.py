@@ -213,11 +213,30 @@ class ChunkEntity(BaseModel):
 class Chunk(BaseModel):
     chunk_id: int
     text: str
+    ordinal: Annotated[int, Field(ge=0)]
+    char_start: Annotated[int, Field(ge=0)]  # code points of the section's text
+    char_end: Annotated[int, Field(ge=0)]
     document: ChunkDocument
     section: ChunkSection | None
     concepts: list[ChunkConcept]
     entities: list[ChunkEntity]
     retired: bool
+    basis: Basis
+
+
+class NodeDocument(BaseModel):
+    document: ChunkDocument
+    share: Annotated[float, Field(ge=0, le=1)]
+    document_share: Annotated[float, Field(ge=0, le=1)]
+    chunks: Annotated[int, Field(ge=1)]
+    chunk_id: int
+
+
+class NodeDocuments(BaseModel):
+    node_ref: NodeRef
+    items: list[NodeDocument]
+    truncated: bool
+    total: Annotated[int, Field(ge=0)]
     basis: Basis
 
 
@@ -452,6 +471,32 @@ def get_children(
     rows = conn.execute(served.CHILDREN, named).fetchall()
     more = f"{offset + most}" if len(rows) > most else None
     return Children(items=[node(row) for row in rows[:most]], next_cursor=more, basis=basis)
+
+
+@router.get("/nodes/{node_ref}/documents", tags=["graph"], response_model=NodeDocuments, responses=READ)
+def get_node_documents(
+    who: Reader,
+    corpus_id: CorpusId,
+    node_ref: NodePath,
+    conn: Snapshot,
+    request: Request,
+    response: Response,
+    coverage: Annotated[float, Query(gt=0, le=1)] = 0.8,
+    limit: Bound = None,
+    if_none_match: IfNoneMatch = None,
+) -> NodeDocuments:
+    if node_ref.partition(":")[0] not in ("concept", "community"):  # before the basis, as a 304 comes after
+        raise http.ApiError("invalid_request", "only a concept or a community is made of documents")
+    corpus = http.corpus(conn, corpus_id)
+    basis, _ = based(conn, corpus, response, if_none_match)
+    ref = parsed(node_ref)
+    shown(conn, corpus, [ref], basis.run_id)
+    most = min(limit or request.app.state.bounds[0], request.app.state.bounds[0])
+    named = {"corpus": corpus, "run": basis.run_id, "type": ref[0], "id": ref[1], "cover": coverage, "limit": most + 1}
+    rows = conn.execute(served.DOCUMENTS, named).fetchall()
+    items = [NodeDocument(document=ChunkDocument(**row), **row) for row in rows[:most]]
+    total = rows[0]["total"] if rows else 0
+    return NodeDocuments(node_ref=node_ref, items=items, truncated=len(rows) > most, total=total, basis=basis)
 
 
 @router.get("/nodes/{node_ref}/neighbors", tags=["graph"], response_model=Graph, responses=READ)
