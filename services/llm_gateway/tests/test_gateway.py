@@ -587,3 +587,23 @@ def test_vertex_credentials_refused_by_the_token_server_fail_every_request_and_a
     Path(environ["IG_KEY"]).write_text(json.dumps({"type": "external_account"}), encoding="utf-8")
     with pytest.raises(SystemExit, match="neither authorized_user nor service_account"):  # it could run a program
         api.create(api.Config.model_validate(routes), environ, 4096)
+
+
+def test_a_vertex_token_server_out_of_reach_leaves_the_gateway_unready_and_every_request_retryable(
+    on_vertex: tuple[dict[str, Any], dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes, environ = on_vertex
+
+    def away(credentials: object, request: object) -> None:
+        raise google.auth.exceptions.TransportError("connection refused")
+
+    monkeypatch.setattr(google.oauth2.credentials.Credentials, "refresh", away)
+    calls: list[httpx.Request] = []
+    transport = httpx.MockTransport(lambda r: calls.append(r) or predictions(r))
+    app = api.create(api.Config.model_validate(routes), environ, 4096, transport)
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 503  # the probe found the token server away
+        assert (error(client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST)), calls) == (
+            (503, "dependency_unavailable", True),  # 08 §3.1: the caller waits and asks again
+            [],
+        )
