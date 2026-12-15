@@ -57,6 +57,7 @@ flowchart LR
 | **M-run Clone to map** (after M-demo; owner, 2026-12-10) | no roadmap stage: the repository and the Compose configuration cleaned of what finished stages needed; the embedding model and the extractor inside the Compose project from model files fetched beforehand (PL-96); a load started from the page (PL-99); the page in the design the owner chose (PL-101); the summary prompt's version 2 (PL-102) | a person clones the repository, runs the README's commands and reaches a map: the page lists the corpora, and with none offers a demonstration load of the project's list of article titles, processed whole by live models | — |
 | **Demo kick-off** (after M-run; owner, 2026-12-15) | no roadmap stage: the first milestone on the road to a live end-to-end demonstration; automatic sealing (PL-105), a run on every epoch (PL-106), the pre-warm on a settled corpus (PL-107), and the navigation contract the next milestones build against (PL-108) | a load on the stack with models reaches a map after its first epoch, and the map grows as its batches are sealed | — |
 | **Demo L4 + L2** (beside the kick-off; owner, 2026-12-15) | no roadmap stage: from a domain to a highlighted fragment of a source document on the page (L4: a node's documents by share, a chunk's place in its document, the node's panel, faint small communities on the top level); the corpus seen and filled from the page (L2) | the map leads to the documents behind it, and a corpus is created, filled and watched growing from the page | — |
+| **Demo L3 Multilingual entities** (after the kick-off; owner, 2026-12-15) | no roadmap stage: the extractor's model and window for three languages (L3.1a), how a mixed corpus groups and the chunk's size (L3.1b) and normalisation (L3.2) measured first; then one multilingual extractor profile, the case forms of a name as one entity, Russian stop words, and a chunking profile bound only within the extractor's window | forty texts in three languages reach a map on the stack with models with no truncated chunk, and the case forms of a name are one entity | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -84,6 +85,10 @@ Demo L4 + L2 runs beside the kick-off, on its navigation contract (owner, 2026-1
 L4 is done on 2026-12-15: on the stack with models a domain leads to a highlighted fragment of a source document in
 four clicks, and a hub's panel lists at most ten documents with how many are left. L2 is open. Its plan:
 [`docs/plans/demo-l4-l2.md`](../plans/demo-l4-l2.md).
+
+Demo L3 follows the kick-off (owner, 2026-12-15): it adds no stage and is open. Its first probe measured the
+multilingual extractor, whose adoption waits for the owner ([report](../reports/demo-l3-probes.md)). Its plan:
+[`docs/plans/demo-l3.md`](../plans/demo-l3.md).
 
 **Status on 2026-12-15.**
 
