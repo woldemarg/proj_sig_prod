@@ -209,6 +209,7 @@ The arms are grouped by where the change would live, which is also its cost.
 | | `step` | `max_centroid_step` × `√ρ` | a trust region looser than the cone |
 | | `soft-merge` | `soft_merge_low` from the nearest-neighbour quantiles, the other four by the factor | the merge bound on an axis of its own |
 | **V: a stored transform of the vectors.** Code, and the G-8 decision. | `centred-transfer` | centred, the values transferred and the `ρ` rules, no sweep | the whole procedure on centred vectors without a search |
+| | `centred-frozen-transfer` (revision 2) | `centred-transfer` with the mean of the first 3 batches only | the procedure with a mean a deployment can freeze |
 | | `centred` | minus the corpus mean, unit length | the shared component causes the hubs and the fringe |
 | | `centred-frozen` | minus the mean of the first 3 batches only | a frozen mean is enough (a running mean breaks ING-6) |
 | | `centred-abtt` | minus the mean and the top 8 directions | removing more than the mean helps |
@@ -317,3 +318,11 @@ the numeric variables and the library versions. A run without `--holdout` also w
 - **The recruiting share is scored** among the candidates, read from each seed's trace.
 - **The control misses three candidates, not two:** its single-member share, 0.21–0.25, is above 0.15 as well.
 - **The fast wave is 12 growths, not 9:** each transferred arm also grows once to fit its peers.
+
+## Revisions
+
+- **Revision 2 (2026-12-15, after the fast wave, before any other arm).** One arm added, `centred-frozen-transfer`;
+  no rule changed. `centred-transfer` held every bound at its three seeds with the mean of all rows, but a deployment
+  can only subtract a mean frozen before most of the corpus arrives: a running mean breaks ING-6, and the corpus's
+  later batches are not known when its first are stored (G-8). The added arm takes the mean of the first three
+  batches, as `centred-frozen` does for the fitted arms.

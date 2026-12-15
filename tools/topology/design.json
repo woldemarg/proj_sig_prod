@@ -46,6 +46,7 @@
     {"name": "transfer", "family": "P", "vectors": "gemini", "transfer": true},
     {"name": "transfer-full", "family": "P", "vectors": "gemini", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
     {"name": "centred-transfer", "family": "V", "vectors": "gemini", "centre": true, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "centred-frozen-transfer", "family": "V", "vectors": "gemini", "centre": true, "mean_batches": 3, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
     {"name": "raw", "family": "P", "vectors": "gemini"},
     {"name": "tolerance", "family": "P", "vectors": "gemini", "rules": ["tolerance"]},
     {"name": "mixture", "family": "P", "vectors": "gemini", "rules": ["mixture"]},
