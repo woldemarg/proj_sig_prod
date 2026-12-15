@@ -303,20 +303,19 @@ grows, a fragment is reached, and case forms merge within a language. The contro
 nothing.
 
 Beside the rule: the vectors alone differ less between the two embedders (`s_topic` 0.913 and 0.927, `X` 0.43 and
-0.52) than their maps do. Under `gemini` level 1 holds 67 communities, most of one language (`L` 0.76), and level 2
-barely coarsens it (64); under `qwen3` level 1 holds 26 (`L` 0.48). The default profile's map has the shape PL-110
-recorded for it ([04 §3.3](../ssd/services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)).
-A transform of its vectors or another default embedder is outside this milestone (plan, decision 5) and the owner's
-to weigh.
+0.52) than their maps do. Under `gemini` level 1 holds 67 communities, with 76 % of the chunks in their community's
+majority language, and level 2 barely coarsens it (64); under `qwen3` level 1 holds 26, with 48 %.
 
 **Chunk size: the topics hold at 960.** Under `gemini` at level 1, `T` falls by 0.031, `AMI_t` by 0.036 and `X` by
 0.002, each within 0.05. If the owner adopts C (L3.1a), the demonstration's chunking profile is 960 / 128 with
 `parity`'s separators, shipped with L3.6 (#238); if B stays, 1,024 stays. Under the control `AMI_t` fell by 0.050, at
-the bound; the control decides nothing.
+the bound; the control decides nothing. Beyond the rule, the control's level 2 lost more at 960 (`T` 0.881 to 0.740,
+`AMI_t` 0.669 to 0.540), which would matter only if `qwen3` became the default.
 
 **The demonstration corpus.** The forty texts give 53.1 chunks a document at 1,024 and 57.0 at 960. At those lengths
-300–500 documents make 15,900–26,500 chunks at 1,024 and 17,100–28,500 at 960; on the roadmap's estimate of
-20,000–40,000 at 1,024, 960 makes 21,500–42,900. The time to the map at either size is L6's to measure.
+the roadmap's 300–500 documents make 15,900–26,500 chunks at 1,024 and 17,100–28,500 at 960. The roadmap's own
+estimate, 20,000–40,000 at 1,024, assumes longer documents than the probe's; 960 makes it 21,500–42,900. The time to
+the map at either size is L6's to measure.
 
 **Embedding.** No document failed at the embedding, and no chunk exceeds the Qwen3 server's bound at either size (the
 longest, a Russian chunk of 1,024 characters, is 945 tokens).

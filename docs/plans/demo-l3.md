@@ -39,8 +39,8 @@ Issues: epic #232, milestone «L3 Demo multilingual entities».
    keys change: no corpus in Cyrillic exists yet, and PL-27 is amended to say so.
 4. **The extractor profile ships whole.** The new profile carries `max_chunk_chars`, the longest chunk in characters
    its model reads whole, from L3.1a; the binding check (L3.6) only reads it, so the profile's id changes once.
-5. **A corpus that groups by language narrows the demonstration's sentence:** shared topics across languages are
-   not promised. No task is added for it, and this milestone adds no transform of the vectors.
+5. **A corpus that groups by language, or mixed by L3.1b's registered rule, narrows the demonstration's sentence:**
+   shared topics across languages are not promised. No task is added for it, and this milestone adds no transform of the vectors.
 6. **The probe texts are public** and may go to cloud models. The texts, their titles and the manual annotation stay
    outside the repository; reports carry aggregates only.
 7. **The summary context in characters (L3.5b) slips first.** The gate does not wait for it.
@@ -142,6 +142,6 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
   sentence is narrowed, and topics shared across languages are not promised.
 - The candidate model's quality on three languages is unknown until L3.1a; another candidate needs the owner's
   approval.
-- A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half.
+- A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half. L3.1b: at 960 the topics hold within 0.05 under the default.
 - Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2 measures it).
 - A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma.
