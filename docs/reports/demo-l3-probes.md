@@ -460,8 +460,9 @@ filters none of the 13 either, so a lemmatised list loses nothing against it. Th
 agreement as a key does.
 
 **Keys, forms and grams.** Found while measuring: N1's rules change a key, but `words` keeps the text's apostrophe,
-so a key's form would miss its own gram in a chunk. The rules N1 applies to keys must apply in `words` too, word by
-word: a Latin word with an apostrophe beside Cyrillic ones keeps its own. With each lemma taken to a fixed point,
+so a key's form would miss its own gram in a chunk. The rules N1 applies to keys must apply in `words` too, to each
+whitespace-separated token with a Cyrillic letter before the text is split into words: three of the variants split a
+word in `words` otherwise. A Latin word with an apostrophe beside Cyrillic ones keeps its own. With each lemma taken to a fixed point,
 `words(key)` gives the key's words, and keys, forms and grams agree.
 
 ### Verdict

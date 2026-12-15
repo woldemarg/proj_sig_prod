@@ -127,15 +127,16 @@ merges.
 ([report](../../reports/demo-l3-probes.md), «Normalisation»), apply only if the owner adopts them on that report.
 Under them, `exact` normalises a key with a Cyrillic letter without a new profile type:
 
-- `canon` removes the quotes « » „ “ ”, and in each word with a Cyrillic letter takes one Unicode form (NFC) and one
-  apostrophe for its variants (’ ʼ ‘ ′ \`).
+- `canon` removes the quotes « » „ “ ”, and in each whitespace-separated token with a Cyrillic letter takes one
+  Unicode form (NFC) and one apostrophe for its variants (’ ʼ ‘ ′ \`).
 - The key of a label other than `date` and `product` has every Cyrillic word replaced by its lemma. The lemma is the
   normal form of the word's first parse, followed until a form repeats: it is the chain's fixed point or, when the
   chain cycles, the cycle's smallest form. The dictionary is `pymorphy3`'s Ukrainian one when the word holds і, ї, є
   or ґ, the Russian one when it holds ы, э, ъ or ё, else the one that alone knows the word, else the Ukrainian. A word
   of one letter is left as it is.
-- `words` applies the same rules word by word and lemmatises every Cyrillic word, whatever the label. So an entity's
-  form, `words(key)`, meets a chunk's grams, a question and a passport's terms in any case.
+- `words` applies the same rules to each such token before it splits the text into words, then lemmatises every
+  Cyrillic word, whatever the label. So an entity's form, `words(key)`, meets a chunk's grams, a question and a
+  passport's terms in any case and with any apostrophe.
 - An entity with a Cyrillic key has its first mention's surface as its canonical form (section 7.3), since a key of
   lemmas can lose a name's agreement.
 
@@ -152,6 +153,7 @@ between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ss
 | «Північної мануфактури» (organization) | північної мануфактури | північний мануфактура | північний мануфактура | північний мануфактура |
 | Северной мануфактурой (organization) | северной мануфактурой | северный мануфактура | северный мануфактура | северный мануфактура |
 | Об’єднання майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| Об‘єднання майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
 | Осіннього ярмарку (event) | осіннього ярмарку | осінній ярмарок | осінній ярмарок | осінній ярмарок |
 | березні 1990 року (date) | березні 1990 року | березні 1990 року | березна 1990 рок | березна 1990 рок |
 | березня 1990 року (date) | березня 1990 року | березня 1990 року | березень 1990 рок | березень 1990 рок |
