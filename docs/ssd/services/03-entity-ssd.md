@@ -123,6 +123,34 @@ characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro
 and `blocked`, `merge` changes, `entity.consolidate`, `redirects` and `cooccurrence` arrive with the first profile that
 merges.
 
+[Proposed, PL-113, amending PL-27] For the demonstration, `exact` normalises Cyrillic keys without a new profile type ([report](../../reports/demo-l3-probes.md), «Normalisation»).
+On a key with a Cyrillic letter, `canon` also takes one Unicode form (NFC), one apostrophe for its variants
+(’ ʼ ‘ ′ \`) and drops the quotes « » „ “ ”. Every Cyrillic word of the key is then replaced by its lemma: the normal
+form of its first parse, taken again until it no longer changes, in the Ukrainian dictionary of `pymorphy3` when the
+word holds і, ї, є or ґ, in the Russian one when it holds ы, э, ъ or ё, else in the one that alone knows it, else
+the Ukrainian. A word of one letter is left as it is. Every label is keyed alike. `words` applies the same rules, so
+a chunk's grams, a question and a passport's terms meet an entity's form in any case. A key without a Cyrillic
+letter is unchanged byte for byte, and the profile keeps its id: no corpus in Cyrillic existed before. An entity's
+display form is its first mention's surface, since a key of lemmas can lose a name's agreement. The examples (common
+words and invented names) are the agreement between the resolver and its readers, bridge search
+([07 §7.3](07-navigation-ssd.md#73-search)) and passport terms ([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)):
+
+| Surface (label) | `canon` today | Key | `words` of the surface |
+|---|---|---|---|
+| Остапа Вербицького (person) | остапа вербицького | остап вербицький | остап вербицький |
+| Остапом Вербицким (person) | остапом вербицким | остап вербицкий | остап вербицкий |
+| Зеленому Яру (location) | зеленому яру | зелений яр | зелений яр |
+| «Північної мануфактури» (organization) | північної мануфактури | північний мануфактура | північний мануфактура |
+| Северной мануфактурой (organization) | северной мануфактурой | северный мануфактура | северный мануфактура |
+| Об’єднання майстрів (organization) | об’єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| Об'єднання Майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| березні 1990 року (date) | березні 1990 року | березна 1990 рок | березна 1990 рок |
+| Зошита «Світанок» (creative work) | зошита «світанок | зошит світанок | зошит світанок |
+| the Example Society's (organization) | example society's | example society's | the example society |
+
+The table shows the limits too: one name in two languages stays two entities, and the dictionary can give a date
+word another word's lemma; the key still joins that word's forms.
+
 ---
 
 ## 4. Non-functional requirements
@@ -278,8 +306,8 @@ appends the same feed (PL-25).
    [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service) makes this
    rare; the check makes it safe.
 1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each
-   surface under the profile; look up or create the entity; register its name form, `words(canonical form)`, in
-   `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key. A new entity takes the label and the
+   surface under the profile (under `exact`, with section 3.2's Cyrillic rules, PL-113); look up or create the
+   entity; register its name form, `words(canonical form)`, in `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key. A new entity takes the label and the
    `change_seq` (as `created_change_seq`) of its first mention link in the batch.
 2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity), one per pair, with the best score of
    the chunk's spans that resolve to the entity and that span's label; of equal scores the earlier span is kept.
@@ -453,7 +481,7 @@ tolerance of section 10.
 
 | Level | Expectation |
 |---|---|
-| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
+| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported) on text without Cyrillic, and as section 3.2's examples on Cyrillic text (PL-113); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
 | Integration | repeated and concurrent extraction of one batch leaves one mention row per text; resolver crash rolls back the batch; `change_seq` is gapless; the importer of the prototype's cache format, on generated texts; a cache of another configuration is refused |
 | Contract | events, job results and the three read contracts |
 | Equivalence | incremental projection (steps 3 and 4 over a sequence of batches) equals the projection of the registry's projectable forms onto the current chunks (section 7.3), on the reference corpus (locally, with its texts) and on a generated corpus with planted forms, including a form whose only mention retires and returns (in CI) |
@@ -482,7 +510,7 @@ Acceptance criteria:
 | New | language routing; the registry; redirects; the change feed; retro-projection; consolidation |
 | Extraction speed-ups named by the proposal | precomputed label embeddings for the bi-encoder model; length-sorted batches; half precision; an exported runtime. Each is an execution change validated by the model test above. |
 | Risk | the candidate generator of retro-projection (`lexical` mode) must return a superset of the true matches; a BM25 tokeniser that splits words differently from `words` could miss a chunk. The equivalence test is the guard; `scan` mode is the fallback. |
-| Risk | lemmatisation quality for inflected languages decides whether the `normalised` profile helps or harms; measure on the evaluation corpus before adopting it |
+| Risk | lemmatisation quality for inflected languages decides whether the `normalised` profile helps or harms; measure on the evaluation corpus before adopting it. [Proposed, PL-113] Measured for the demonstration's Cyrillic rules on the probe's texts: 0 and 1 false merges of 30 sampled joins (Ukrainian, Russian); a word gets another lemma than its own language's dictionary gives in 0.4 % of Ukrainian and 10.6 % of Russian tokens |
 | Risk | merges are hard to undo. A wrong merge is corrected by splitting the redirect and regenerating links for the affected entities; the redirect's `evidence` is kept for that purpose. |
 
 ---
@@ -492,7 +520,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | E-1 | Extraction and resolution in one service, with graph persistence elsewhere. | Accepted (2026-12-04): [ADR 0004](../adr/0004-entity-service-boundary.md) |
-| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain |
+| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain. [Proposed, PL-113] For the demonstration, `exact` carries section 3.2's Cyrillic rules; `normalised` stays intended |
 | E-3 | Is the title read by the extractor? The confirmed retrieval result read title and text; the product reads text only (K6); the proposal restates text only. | Kept as text only; the residual difference (0.002–0.004 recall@5 on the development splits: lac `docs/v4-entity-bridges/query.md`) is accepted unless the owner decides otherwise |
 | E-4 | Storage of full incidence for forms above the hard cap. | Proposed: not stored; revisit if corpus-relative caps make former hubs bridging again |
 | E-5 | Extending the label set with domain types. The proposal notes the bi-encoder's speed is nearly independent of the number of labels. | Open; a new label set is a new extractor profile and a re-extraction campaign |

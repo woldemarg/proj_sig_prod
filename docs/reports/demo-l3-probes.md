@@ -391,3 +391,85 @@ cannot move; the rules are kept to Cyrillic strings rather than shown harmless o
   of the lemmatised list. "Passing the lists through `words`" suffices when none is missed.
 - The table of examples for 03 (inputs and outputs of `canon`, `words` and the resolver's key per label) uses common
   words and invented names only.
+
+### Results (2026-12-15)
+
+**The input.** C found 15,291 mentions in the 2,123 chunks: Ukrainian 5,161, Russian 3,368, English 6,762. The
+lemmatiser is `pymorphy3` 2.0.6 with `dawg2-python` 0.9.0, `pymorphy3-dicts-uk` 2.4.1.1.1663094765 and
+`pymorphy3-dicts-ru` 2.4.417150.4580142. The samples were judged by the agent that runs the milestone, from the chunks
+the keys come from.
+
+**Entities per arm**, with mentions per entity under N0 and N2:
+
+| Language | N0 | N1 | N2 | N3 | Mentions per entity, N0 → N2 |
+|---|---|---|---|---|---|
+| Ukrainian | 3,672 | 3,672 | 3,325 (−9.4 %) | 3,314 | 1.41 → 1.55 |
+| Russian | 2,270 | 2,270 | 2,034 (−10.4 %) | 2,024 | 1.48 → 1.66 |
+| English | 3,826 | 3,826 | 3,826 | 3,826 | 1.77 |
+
+N1 joined no two keys of these texts.
+
+**False merges.** N2 joins two or more N1 keys in 257 Ukrainian and 174 Russian entities. Of 30 drawn in each, none
+is a false merge in Ukrainian and one in Russian (3.3 %): two things of one name, which exact keys join as well once
+their forms coincide. Some joins gather the case forms of a common noun; none names two things. N3's extra joins of
+`date` and `product` number 19; all were judged, and none is a false merge.
+
+**Unmerged forms.** The candidate pairs number 2,149 in Ukrainian and 656 in Russian. Of 30 drawn in each, none is
+unmerged in Ukrainian and three in Russian: two from the dictionary rule (a Russian word sent to the Ukrainian
+dictionary, whose lemma differs from that of its other forms), one from the exception (two case forms of a year).
+
+**The dictionary rule**, on every Cyrillic word of the texts against the text's own language: it sends 1.5 % of the
+Ukrainian tokens (297 of 16,254 types) and 39 % of the Russian ones (3,473 of 11,645 types) to the other language's
+dictionary. Beyond the rules, what reaches a key is the lemma: under the registered default (Ukrainian) a word gets
+another lemma than its own language's dictionary gives in 0.4 % of the Ukrainian tokens and 10.6 % of the Russian
+ones; a Russian default gives 10.5 % and 0.5 %. Four of the 30 one-letter Cyrillic words of the texts change, so an
+initial can read as a word.
+
+**Lemma of a lemma.** 661 of the 26,946 Cyrillic word types (2.5 %) change again after one step; the fixed point
+holds them.
+
+**Time.** The resolver's `entity.resolve` jobs on L3.1b's stack took 0.35–1.50 s a batch of 335–387 chunks.
+Lemmatising every word of 400 consecutive chunks took 0.95 s with a cache per process and 3.05 s without (five
+batches): about 1 to 3 s added a batch.
+
+**The dependency.** Added to `ig-common` on a scratch branch, `uv lock` adds four packages: `pymorphy3`,
+`dawg2-python` and the two dictionary packages. The images grow by 58 MB each: `entity` from 223 to 281 MB,
+`navigation` and `description` from 316 to 374 MB; the model image, which runs the extractor in the stack, carries it
+too. The `entity` image, run with no network and a read-only file system, lemmatises a Ukrainian and a Russian word.
+Licences: `pymorphy3` and `dawg2-python` MIT; the dictionary packages' code MIT and their data CC BY-SA 3.0; the
+Ukrainian package's metadata names GPLv3 as well.
+
+**The display form.** Of the 450 entities of N2 with two or more surfaces, 20 were drawn. The key reads wrongly in
+8: names of several words lose their agreement, and unknown surnames get the dictionary's guessed lemma.
+
+**Passport terms.** 47 of the 134 Ukrainian stop words have a lemma other than themselves. A list passed through the
+lemmatiser newly filters 73 word types (501 tokens) of the Ukrainian texts: case forms of stop words, and one
+homonym of a content word. The registered check: 86 case forms of stop words (the forms of each stop word's first
+parse) occur in the texts, and 13 of them (756 tokens) lemmatise to no entry of the lemmatised list. They are
+homonyms whose first parse is another part of speech, and pronouns the dictionary lemmatises two ways. The commonest
+of them, a conjunction of 698 tokens, is missing from today's list as well.
+
+**Keys, forms and grams.** Found while measuring: N1's rules change a key, but `words` keeps the text's apostrophe,
+so a key's form would miss its own gram in a chunk. The rules N1 applies to keys must apply in `words` too; with the
+lemma taken to its fixed point, `words(key)` gives the key's words, and keys, forms and grams agree.
+
+### Verdict
+
+- **N2's lemmatisation is adopted.** False merges are 0 of 30 in Ukrainian and 1 of 30 (3.3 %) in Russian, within
+  5 %, and the dependency checks pass. Entities fall by 9.4 % in Ukrainian and 10.4 % in Russian; English keys do not
+  change. For the owner: the dictionaries' data is share-alike (CC BY-SA 3.0), and the Ukrainian package's metadata
+  also names GPLv3.
+- **The exception for `date` and `product` does not stay:** N3's 19 extra joins hold no false merge, and they number
+  at least five. So the resolver keys every label alike, and the plan's key by label (decision 3) is not needed.
+  Beyond the rule: the dictionary gives some date words another word's lemma, so dates join more than under N2 but
+  their keys read oddly; the display form covers the reading.
+- **The time** added is about 1 to 3 s a batch, below 30 s.
+- **The display form is the first mention's surface:** 8 of 20 keys read wrongly, more than two. It can be a case
+  form.
+- **Passing the stop-word lists through `words` does not suffice:** 13 case forms are missed. L3.5a (#237) builds
+  each list from the lemmas of its words and of their case forms, reviewed so that no content word enters, and adds
+  the missing conjunction.
+- Beyond the rules, for L3.4 (#236): a word of one letter is left as it is (an initial), and the dictionary default
+  stays Ukrainian (a Russian default moves the errors to Ukrainian text, 10.5 % against 10.6 %).
+
+The owner's merge of this report approves the verdict (plan, decision 1); Developer 2 reviews the examples of 03 §3.2.

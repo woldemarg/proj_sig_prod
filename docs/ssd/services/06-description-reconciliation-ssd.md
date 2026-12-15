@@ -134,7 +134,7 @@ fewer candidates than `medoids.count` shows them all.
 |---|---|---|
 | `terms.count` | terms kept in a passport | Intended: 5–8 |
 | `terms.ngrams` | n-gram range | Intended: 1–2 |
-| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries English and Ukrainian lists; another language is added as data when a corpus needs it |
+| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries English and Ukrainian lists; another language is added as data when a corpus needs it. [Proposed, PL-113] With the Cyrillic rules of [03 §3.2](03-entity-ssd.md#32-resolution-profiles) in `words`, terms are lemmas, so a Cyrillic list holds lemmas: the lemmas of its words and of their case forms, reviewed so that no content word enters; passing a list through `words` alone misses case forms whose first parse is another word |
 | `terms.no_language` | the languages whose lists apply to a chunk without a language | [Proposed, PL-57] the default profile applies the union of its lists, English and Ukrainian |
 | `terms.kept_per_node` | how many term counts are stored per node | Proposed; bounds storage, to calibrate |
 | `terms.min_letters` | the fewest letters a word of a term holds | [Proposed, PL-77] 2 in the default profile (the owner, at the Stage 7 gate): no single letter, no word of digits only |

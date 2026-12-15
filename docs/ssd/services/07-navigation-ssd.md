@@ -395,7 +395,9 @@ and the build under the `navigation` role (section 9; PL-59).
    the corpus's `resolution` profile; 6 in the parity profile), looked up in `entity_api.forms_v1` (the prototype's
    `named_in`). The question is normalised by the same word function that produced `forms_v1.form_words`
    ([03 §5](03-entity-ssd.md#5-data-model-and-persistence)). [Proposed] `navigation` and `entity` import that
-   function from the shared library, so neither holds a copy (PL-29).
+   function from the shared library, so neither holds a copy (PL-29). [Proposed, PL-113] With the Cyrillic rules of
+   [03 §3.2](03-entity-ssd.md#32-resolution-profiles) in that function, a question's case forms of a name meet its
+   form; the call does not change.
 4. **Bridges**: chunks that share with a seed a name-layer entity (`link_type = name`, `name_status = bridging`) that
    is not among the asked names (the prototype's `EntityGraph.bridges`). [Proposed] Current chunks only: a chunk that
    a seal retired keeps its links until its batch is resolved (PL-45).
