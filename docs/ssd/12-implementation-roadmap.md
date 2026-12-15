@@ -76,8 +76,9 @@ person can clone and run with real models. Its plan:
 [`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map.md).
 
 The demo kick-off follows M-run (owner, 2026-12-15): the first milestone on the road to a live end-to-end
-demonstration on a mixed corpus, it adds no stage and is open. Its plan:
-[`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md).
+demonstration on a mixed corpus, it adds no stage. Its plan:
+[`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md). Its gate passed on 2026-12-15:
+[`docs/reports/demo-kickoff.md`](../reports/demo-kickoff.md).
 
 Demo L4 + L2 runs beside the kick-off, on its navigation contract (owner, 2026-12-15): it adds no stage and is open.
 L4 is done on 2026-12-15: on the stack with models a domain leads to a highlighted fragment of a source document in
@@ -103,7 +104,9 @@ four clicks, and a hub's panel lists at most ten documents with how many are lef
 Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; its gate passed on 2026-12-11: a
 fresh clone reached a served map with summaries by the README's commands alone
-([report](../reports/mrun-clone-to-map.md)).
+([report](../reports/mrun-clone-to-map.md)). The demo kick-off adds no stage either; its gate passed on 2026-12-15:
+on the stack with models, a load of 60 titles had its first map after 3 minutes, while the load still ran, and the
+map grew with its batches ([report](../reports/demo-kickoff.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which

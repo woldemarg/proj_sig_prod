@@ -203,10 +203,12 @@ def settle(
     which took the corpus's seal lock (`lock`) before the document's row: a batch while the pending added chunks
     reach `max_chunks`, then the rest if the load that registered the document has ended. Its batches carry the
     correlation id of `job`, the document job that finished, so a load's documents seal the load's batches (02 §7.7),
-    and name the job as their cause."""
+    and name the job as their cause.
+
+    In a document job's finish, a seal publishes its event before `complete_job` locks the job's row, the reverse of
+    `fail_job`. A lease that expires during the finish can therefore deadlock with its reclaim; PostgreSQL aborts one
+    of the two, and the job ends as it would have without the deadlock: finished, or reclaimed."""
     cause, caused_by = str(job["correlation_id"]), str(job["job_id"])
-    while seal(conn, corpus_id, max_chunks, cause, full=True, caused_by=caused_by):
-        pass
     [(ended,)] = conn.cursor(row_factory=tuple_row).execute(ENDED, (document_id,)).fetchall()
-    while ended and seal(conn, corpus_id, max_chunks, cause, caused_by=caused_by):
+    while seal(conn, corpus_id, max_chunks, cause, full=not ended, caused_by=caused_by):  # ENDED reads no seal
         pass

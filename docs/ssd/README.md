@@ -121,8 +121,8 @@ docs/ssd/
 first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
 second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md), the third, M-demo, to
 [`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md), and the fourth, M-run, to
-[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). The demonstration's kick-off, L0 and L1, is open,
-to [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md).
+[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). The demonstration's kick-off, L0 and L1, is
+implemented to [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md).
 
 One decision rested on an interpretation that the sources could not settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node
@@ -154,11 +154,13 @@ acceptance criteria it must pass.
   tagged [Intended] with open parameters are implemented there, after calibration.
 - Stage 10 applies [11](infrastructure/11-deployment-operations-ssd.md) in full.
 
-Four milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4), **M-demo,
+Five milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4), **M-demo,
 upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
-gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)), and **M-run, clone to map**, which adds no
+gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)), **M-run, clone to map**, which adds no
 stage and makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95), whose
-gate passed on 2026-12-11 ([report](../reports/mrun-clone-to-map.md)):
+gate passed on 2026-12-11 ([report](../reports/mrun-clone-to-map.md)), and the **demo kick-off**, which adds no
+stage either and gives a load its map after the first epoch, growing as its batches are sealed (owner, 2026-12-15;
+PL-105 to PL-108), whose gate passed on 2026-12-15 ([report](../reports/demo-kickoff.md)):
 [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
 [12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 
