@@ -157,18 +157,23 @@ test("a share under half a percent shows as less than one", () => {
   assert.deepEqual([0, 0.004, 0.005, 0.171].map(percent), ["0%", "<1%", "1%", "17%"]);
 });
 
-test("a domain names its level without a path; a path names the parents and leaves out `Part of`", () => {
-  dom();
-  const go = { node: () => {}, document: () => {} };
-  const domain = { node_ref: "community:9", counts: { level: 2 }, parent: null };
+test("a node says its level beside its reference; a path names each parent and leaves out `Part of`", () => {
+  const element = dom();
+  const opened = [];
+  const go = { node: (ref) => opened.push(ref), document: () => {} };
+  const domain = { node_ref: "community:9", counts: { level: 2 }, parent: null, status: "active" };
   const alone = showAround({ path: [domain] }, domain, go);
-  assert.deepEqual(texts(alone.top[0]), ["Domain"]);
-  assert.equal(alone.path, false);
+  assert.deepEqual([alone.top, alone.path, alone.level], [[], false, "Domain"]);
+  const panel = element("aside");
+  showNode(panel, domain, go, alone);
+  assert.ok(texts(panel).includes("Domain · community:9 · active"));
   const topic = { node_ref: "concept:7", parent: "community:5", status: "active", counts: {} };
   const path = [domain, { node_ref: "community:5", counts: { level: 1 }, label: "c" }, topic];
   const place = showAround({ path }, topic, go);
-  assert.deepEqual(texts(place.top[0]), ["Domain: community:9", "Community: c", "Topic"]);
-  const panel = dom()("aside");
+  const steps = find(place.top[0], "button");
+  assert.deepEqual(steps.map(texts), [["Domain", "community:9"], ["Community", "c"]]);
+  steps[1].onclick();
+  assert.deepEqual(opened, ["community:5"]);
   showNode(panel, topic, go, place);
   assert.ok(!texts(panel).includes("Part of"));
   showNode(panel, topic, go, {});
@@ -190,6 +195,8 @@ test("a domain lists its first communities and how many more, and its sources wi
   assert.equal(find(communities, "button").length, SOURCES);
   assert.equal(texts(communities).at(-1), "and 2 more");
   assert.deepEqual(texts(sources).at(-1), "and 3 more");
+  assert.match(texts(sources)[1], /^How much of the domain each document makes up/);
+  assert.equal(texts(sources)[3], "40% of the domain · 100% of the document · 1 chunks");
   const bars = find(sources, "progress").map((bar) => [bar.max, bar.value]);
   assert.deepEqual(bars, [[0.4, 0.4], [0.4, 0.1]]); // against the largest share
   find(sources, "button")[1].onclick();
@@ -198,7 +205,7 @@ test("a domain lists its first communities and how many more, and its sources wi
   delete globalThis.document;
 });
 
-test("the document's view marks the chunk, keeps its step back, and links only an http source", () => {
+test("the document's view marks the chunk, scrolls to it, and links only an http source", () => {
   const element = dom();
   const panel = element("aside");
   const chunk = (uri, section) => ({
@@ -211,17 +218,16 @@ test("the document's view marks the chunk, keeps its step back, and links only a
     document: { title: "t", source_uri: uri },
   });
   const section = { text: "a\u{1F600} b\u{1F600}c d" };
-  showDocument(panel, chunk("https://example.org/a", section), () => {});
+  showDocument(panel, chunk("https://example.org/a", section));
   const [mark] = find(panel, "mark");
   assert.equal(mark.textContent, "b\u{1F600}c");
   assert.ok(mark.scrolled);
-  assert.ok(panel.children[0].focused);
   assert.equal(find(panel, "a")[0].href, "https://example.org/a");
   for (const uri of ["javascript:alert(1)", "data:text/html,x", " https://x", null]) {
-    showDocument(panel, chunk(uri, section), null);
+    showDocument(panel, chunk(uri, section));
     assert.equal(find(panel, "a").length, 0, String(uri));
   }
-  showDocument(panel, chunk(null, null), null); // no section: the chunk's own text, all of it marked
+  showDocument(panel, chunk(null, null)); // no section: the chunk's own text, all of it marked
   assert.equal(find(panel, "mark")[0].textContent, "b\u{1F600}c");
   delete globalThis.document;
 });

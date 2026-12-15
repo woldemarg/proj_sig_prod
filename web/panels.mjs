@@ -82,11 +82,12 @@ export function showSummary(part, { summary, text, error, ended }, refresh) {
   part.replaceChildren(...shown);
 }
 
-// A node's details with the parts of sources.mjs's `showAround` (`top` above its name, `body` after its summary, and
-// the parent left to its `path`); the summary's part, which a stream fills, is returned (empty without one).
+// A node's details with the parts of sources.mjs's `showAround` (its `level`, `top` above its name, `body` after its
+// summary, the parent left to its `path`); the summary's part, which a stream fills, is returned (empty without one).
 export function showNode(panel, detail, go, place = {}) {
   const parts = [...(place.top ?? []), el("h2", named(detail))];
-  parts.push(el("p", `${detail.node_ref} · ${detail.status}`, { className: "meta" }));
+  const said = [place.level, detail.node_ref, detail.status].filter(Boolean).join(" · ");
+  parts.push(el("p", said, { className: "meta" }));
   if (detail.redirect?.length) parts.push(section("Became", list(detail.redirect, (ref) => button(ref, () => go.node(ref)))));
   if (detail.parent && !place.path) {
     parts.push(section("Part of", button(detail.parent, () => go.node(detail.parent))));
@@ -118,7 +119,7 @@ export function showChunk(panel, chunk, go) {
     el("h2", chunk.document.title),
     el("p", `chunk ${chunk.chunk_id}${path ? ` · ${path}` : ""}${chunk.retired ? " · retired" : ""}`, { className: "meta" }),
     el("p", chunk.text, { className: "text" }),
-    button("Open in its document", () => go.document(chunk.chunk_id, () => go.chunk(chunk.chunk_id))),
+    button("Open in its document", () => go.document(chunk.chunk_id)),
   ];
   const concept = (c) => button(`${c.node_ref} (${c.weight.toFixed(2)})`, () => go.node(c.node_ref));
   if (chunk.concepts.length) parts.push(section("Concepts", list(chunk.concepts, concept)));

@@ -46,18 +46,23 @@ export async function around(detail, api) {
 }
 
 export const percent = (share) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
-const snippet = (text) => (Array.from(text).length > 240 ? `${cut(text, 0, 240)[1]}…` : text);
+const snippet = (text) => (Array.from(text).length > 160 ? `${cut(text, 0, 160)[1]}…` : text);
 const left = (count) => el("p", `and ${count} more`, { className: "meta" });
 
-// The parts `around` found, for showNode: `top` above the node's name (its level, and the path to it), `body` after
-// its summary; `path` says that the path names the parent, `chunks` that the representative chunks have their text.
+// The parts `around` found, for showNode: `level`, the node's; `top`, its parents above its name; `body`, after its
+// summary; `path`, that the parents are named; `chunks`, that the representative chunks have their text.
 export function showAround({ path, children, documents, fragments }, detail, go) {
-  const back = () => go.node(detail.node_ref, false);
-  const trail = el("nav", undefined, { className: "path", ariaLabel: "Path" });
-  for (const node of path?.slice(0, -1) ?? []) {
-    trail.append(button(`${kind(node)}: ${named(node)}`, () => go.node(node.node_ref)));
+  const top = [];
+  const parents = path?.slice(0, -1) ?? [];
+  if (parents.length) {
+    const trail = el("nav", undefined, { className: "path", ariaLabel: "Path" });
+    for (const node of parents) {
+      const step = button(undefined, () => go.node(node.node_ref));
+      step.append(el("span", kind(node)), el("span", named(node)));
+      trail.append(step);
+    }
+    top.push(trail);
   }
-  trail.append(el("span", kind(detail), { ariaCurrent: "page" }));
   const body = [];
   if (children?.length) {
     const name = (n) => n.title || n.top_terms.slice(0, 3).join(", ") || n.node_ref;
@@ -70,38 +75,41 @@ export function showAround({ path, children, documents, fragments }, detail, go)
   if (documents?.items.length) {
     const most = documents.items[0].share; // the bars are drawn against the largest share, the text says each one
     const source = (item) => {
-      const row = button(undefined, () => go.document(item.chunk_id, back));
+      const row = button(undefined, () => go.document(item.chunk_id));
       row.className = "source";
-      const of = `${percent(item.share)} of this ${kind(detail).toLowerCase()}`;
-      const line = `${of} · ${percent(item.document_share)} of the document · ${item.chunks} chunks`;
+      const level = kind(detail).toLowerCase();
+      const line = `${percent(item.share)} of the ${level} · ${percent(item.document_share)} of the document`;
       row.append(
         el("span", item.document.title),
         el("progress", undefined, { max: most, value: item.share }),
-        el("span", line, { className: "meta" }),
+        el("span", `${line} · ${item.chunks} chunks`, { className: "meta" }),
       );
       return row;
     };
     const parts = [list(documents.items, source)];
     if (more(documents) > 0) parts.push(left(more(documents)));
+    const level = kind(detail).toLowerCase();
+    const legend = `How much of the ${level} each document makes up, and how much of the document is about it.`;
+    parts.unshift(el("p", legend, { className: "meta" }));
     body.push(section("Sources", ...parts));
   }
   if (fragments?.length) {
-    const fragment = (chunk) => button(snippet(chunk.text), () => go.document(chunk.chunk_id, back));
+    const fragment = (chunk) => Object.assign(button(snippet(chunk.text), () => go.document(chunk.chunk_id)), {
+      className: "chunk",
+    });
     body.push(section("Representative chunks", list(fragments, fragment)));
   }
-  return { top: [trail], body, path: path?.length > 1, chunks: Boolean(fragments?.length) };
+  return { level: kind(detail), top, body, path: parents.length > 0, chunks: Boolean(fragments?.length) };
 }
 
-// A chunk in its document's text, marked and scrolled to; `back`, kept in view, returns to the panel it came from.
-export function showDocument(panel, chunk, back) {
+// A chunk in its document's text, marked and scrolled to.
+export function showDocument(panel, chunk) {
   const text = chunk.section?.text ?? chunk.text;
   const [before, inside, after] = chunk.section ? cut(text, chunk.char_start, chunk.char_end) : ["", text, ""];
   const mark = el("mark", inside);
   const page = el("p", undefined, { className: "text document" });
   page.append(before, mark, after);
   const parts = [];
-  const step = back && button("← Back", back);
-  if (step) parts.push(step);
   const where = `chunk ${chunk.chunk_id} · part ${chunk.ordinal + 1}`;
   parts.push(el("h2", chunk.document.title), el("p", where, { className: "meta" }));
   const uri = chunk.document.source_uri;
@@ -109,5 +117,4 @@ export function showDocument(panel, chunk, back) {
   parts.push(page);
   panel.replaceChildren(...parts);
   mark.scrollIntoView({ block: "center" });
-  step?.focus({ preventScroll: true });
 }

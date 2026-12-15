@@ -4,7 +4,17 @@
 
 import { client } from "./api.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
-import { entity, follow, showChunk, showEntity, showNode, showResults, showSummary, summarisable } from "./panels.mjs";
+import {
+  button,
+  entity,
+  follow,
+  showChunk,
+  showEntity,
+  showNode,
+  showResults,
+  showSummary,
+  summarisable,
+} from "./panels.mjs";
 import { held, read } from "./sse.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
 import { DEMO, offered, refusal, row, showCorpora, titles } from "./start.mjs";
@@ -14,6 +24,7 @@ const canvas = $("map");
 const ctx = canvas.getContext("2d");
 const panel = $("panel");
 const blank = panel.cloneNode(true); // the panel before a node is opened
+const HISTORY = 20; // the panels `Back` returns through at most
 const style = getComputedStyle(document.documentElement); // the style sheet has loaded before a module runs
 const colours = palette((name) => style.getPropertyValue(name).trim()); // read once (07 §9)
 const tree = new Map(); // "top" or a community's reference → its answer of `GET /map`, with the window it was for
@@ -25,6 +36,8 @@ let selected = null;
 let served; // the served run, layout profile and map state the last status named: another drops the map
 let generation = 0; // moves when the map is dropped or a session starts: an answer or failure asked before is dropped
 let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
+const visited = []; // the panels shown before this one, each a way to show it again, the latest last
+let current = null; // the way to show the panel again
 let reading = null; // the panel's summary stream: another panel, a refresh or a new session aborts it
 let listing = null; // the start view's session: a map, another list or a sign-in ends its poll
 let timer;
@@ -97,14 +110,28 @@ function summarise(part, ref, state, refresh) {
   read(api.summary(ref, refresh, mine.signal), state, show);
 }
 
-// Shows `request`'s answer in the panel, unless another request was made since.
-async function showing(request, show) {
+// No panel to go back to: a list or a map starts afresh.
+function forget() {
+  visited.length = 0;
+  current = null;
+}
+
+// Shows `request`'s answer in the panel, unless another request was made since; the panel it replaces is kept for
+// `Back`, unless it is `returning` to one.
+async function showing(request, show, returning = false) {
   const ticket = ++shown;
   try {
     const answer = await request();
     if (ticket !== shown) return;
     unread(); // the panel's stream ends only when another panel takes its place, not when the request for it fails
+    if (!returning && current && visited.push(current) > HISTORY) visited.shift();
+    current = () => showing(request, show, true);
     show(answer);
+    if (visited.length) {
+      const back = button("← Back", () => visited.pop()());
+      panel.prepend(back);
+      back.focus({ preventScroll: true }); // the button clicked is gone with the panel it was on
+    }
   } catch (error) {
     if (ticket === shown) failed(error);
   }
@@ -131,7 +158,7 @@ const openNode = (ref, move) =>
 
 const go = {
   node: (ref, move = true) => openNode(ref, move),
-  document: (id, back) => showing(() => api.chunk(id, "section"), (chunk) => showDocument(panel, chunk, back)),
+  document: (id) => showing(() => api.chunk(id, "section"), (chunk) => showDocument(panel, chunk)),
   entity: (ref) => showing(() => entity(ref, api), (found) => showEntity(panel, found, go)),
   chunk: (id) => showing(() => api.chunk(id), (chunk) => showChunk(panel, chunk, go)),
 };
@@ -205,6 +232,7 @@ function openList(token, note = "") {
   api = null; // the map's poll stops, and its answers and panel requests in flight are dropped
   drop();
   shown += 1;
+  forget();
   unread();
   const mine = (listing = { token, note, list: client(token, "") });
   $("status").textContent = note;
@@ -217,6 +245,7 @@ function openMap(token, corpus) {
   api = client(token, corpus);
   drop(); // and nothing of a map before: its panel, selection and view, and its answers still in flight
   shown += 1;
+  forget();
   unread();
   selected = null;
   view = null;
