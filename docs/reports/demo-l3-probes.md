@@ -207,3 +207,118 @@ The probe recommends the first, with `max_chunk_chars` 960 in the profile.
 
 **The owner's decision** is asked on this report's PR and written here before it merges, so the merge approves a
 named choice; L3.3 starts after it. Until then L3.1b measures 960 beside 1,024, which applies only if C is adopted.
+
+## Grouping and chunk size (L3.1b, #242)
+
+### Rules (registered 2026-12-15, before the first run)
+
+**The corpora.** L3.1a's forty texts, as text files named by language and topic letter only, loaded by the loader
+(`--directory`) into four corpora of one stack with models (`models.yaml` on the card of 8 GB, the gateway on Vertex
+AI's routes, `IG_EMBEDDER=gemini`, with the Qwen3 route beside it; no chat key, so no summaries):
+
+| Corpus | Embedding and growth profiles | Chunking |
+|---|---|---|
+| G-1024 | `gemini`, the stack's defaults | `parity`, 1,024 / 128 |
+| Q-1024 | `qwen3`, the control | `parity` |
+| G-960 | `gemini` | 960 / 128, `recursive_char` with `parity`'s separators, registered for the probe only |
+| Q-960 | `qwen3` | 960 / 128 |
+
+Every other kind binds the stack's default profile. Each corpus is read once its last batch has its epoch and the
+served run is based on that epoch. 960 is L3.1a's `max_chunk_chars` for the candidate model; the other sizes up to it
+are not run.
+
+**Measures**, per corpus, over its chunks:
+
+- *Neighbours* (the vectors alone): for each chunk, its 10 nearest chunks by cosine among the chunks of other
+  documents. `s_topic` is the share of them with the chunk's topic; `s_cross` the share with the chunk's topic in
+  another language. Under a grouping by topic alone, `s_cross` would equal `e_cross`, the share of other-language
+  chunks among the chunks of the same topic in other documents. The cross-language index `X` = mean `s_cross` / mean
+  `e_cross`: 1 when language does not matter within a topic, 0 when no neighbour crosses a language.
+- *The map*: each chunk is assigned to its concept of highest membership weight, and through it to the served run's
+  community at level 1 and at level 2. Per level: topic purity `T` and language purity `L` (the chunks of the
+  community's majority topic, or language, over all chunks, summed over communities), and the adjusted mutual
+  information of the assignment with the topic (`AMI_t`) and with the language (`AMI_l`), which corrects for chance
+  and the number of classes.
+- *Embedding bounds*: every document reaches `ready` (none fails at the embedding); the tokens per chunk of the
+  Qwen3 server's tokenizer (its bound is 1,024 tokens), p50 / p95 / max per language at both sizes.
+
+**Verdict on grouping**, per embedder, on the 1,024 corpora, at level 1:
+
+- *by language* when `AMI_l` ≥ 2 × `AMI_t`, or `X` < 0.2;
+- otherwise *by topic* when `AMI_t` ≥ 2 × `AMI_l` and `X` ≥ 0.5;
+- otherwise *mixed*.
+
+The demonstration promises topics shared across languages only when the default embedder (`gemini`) groups by
+topic; with *mixed* or *by language* it does not (plan, decision 5). The control's verdict is reported beside it and
+decides nothing.
+
+**Verdict on the chunk size.** 1,024 does not fit the candidate's window (L3.1a), so 960 is measured. The topics hold
+at 960 when, under the default embedder at level 1, `T` and `AMI_t` are each at most 0.05 below their values at 1,024
+and `X` at most 0.05 below. Then the demonstration's chunking profile is 960 / 128, shipped with L3.6 (#238); if not,
+the report names the loss and the owner decides between the smaller chunk and the extractor reading a long chunk in
+windows (a task of its own). If the owner keeps the current model (L3.1a), 1,024 stays and this verdict does not
+apply. The report gives the demonstration corpus's chunk count at each size, scaled from the forty texts.
+
+### Results (2026-12-15)
+
+**The run.** One stack with models on a card of 8 GB, the gateway on Vertex AI's routes with the Qwen3 server beside
+it, the four corpora loaded one after another by the loader's directory mode. All 160 documents reached `ready` and
+no job failed. Each corpus was read once its served run rested on its last epoch (6 at 1,024, 7 at 960) and no job
+was queued or running. The forty texts split into 2,123 chunks at 1,024 (Ukrainian 734, Russian 496, English 893)
+and 2,278 at 960 (792, 525, 961): 7.3 % more. Every chunk had a concept, so every chunk is in the map's measures.
+
+**Neighbours, and the map at level 1.** The verdict column applies the grouping rule to each corpus; the rule
+decides on the 1,024 corpora.
+
+| Corpus | `s_topic` | `s_cross` | `e_cross` | `X` | Communities | `T` | `L` | `AMI_t` | `AMI_l` | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| G-1024 | 0.913 | 0.314 | 0.730 | 0.430 | 67 | 0.877 | 0.762 | 0.540 | 0.343 | mixed |
+| Q-1024 | 0.927 | 0.378 | 0.730 | 0.518 | 26 | 0.882 | 0.478 | 0.664 | 0.040 | by topic |
+| G-960 | 0.913 | 0.312 | 0.729 | 0.428 | 64 | 0.846 | 0.814 | 0.504 | 0.342 | mixed |
+| Q-960 | 0.922 | 0.374 | 0.729 | 0.513 | 23 | 0.868 | 0.490 | 0.614 | 0.053 | by topic |
+
+**The map at level 2.** Communities count those that hold a chunk.
+
+| Corpus | Communities | `T` | `L` | `AMI_t` | `AMI_l` |
+|---|---|---|---|---|---|
+| G-1024 | 64 | 0.814 | 0.755 | 0.496 | 0.350 |
+| Q-1024 | 22 | 0.881 | 0.475 | 0.669 | 0.039 |
+| G-960 | 60 | 0.846 | 0.688 | 0.544 | 0.270 |
+| Q-960 | 19 | 0.740 | 0.460 | 0.540 | 0.025 |
+
+**The Qwen3 server's tokens per chunk**, p50 / p95 / max; no chunk exceeds its bound of 1,024 at either size.
+
+| Language | 1,024 characters | 960 characters |
+|---|---|---|
+| Ukrainian | 370 / 543 / 844 | 344 / 504 / 790 |
+| Russian | 279 / 456 / 945 | 264 / 443 / 784 |
+| English | 160 / 257 / 445 | 148 / 241 / 432 |
+
+### Verdict
+
+**Grouping: mixed under the default embedder.** At level 1 under `gemini`, `AMI_l` (0.343) is below twice `AMI_t`
+(1.080), so not by language; `AMI_t` (0.540) is below twice `AMI_l` (0.686) and `X` (0.430) below 0.5, so not by
+topic. The demonstration therefore does not promise topics shared across languages (plan, decision 5): the graph
+grows, a fragment is reached, and case forms merge within a language. The control groups by topic and decides
+nothing.
+
+Beside the rule: the vectors alone differ less between the two embedders (`s_topic` 0.913 and 0.927, `X` 0.43 and
+0.52) than their maps do. Under `gemini` level 1 holds 67 communities, with 76 % of the chunks in their community's
+majority language, and level 2 barely coarsens it (64); under `qwen3` level 1 holds 26, with 48 %.
+
+**Chunk size: the topics hold at 960.** Under `gemini` at level 1, `T` falls by 0.031, `AMI_t` by 0.036 and `X` by
+0.002, each within 0.05. If the owner adopts C (L3.1a), the demonstration's chunking profile is 960 / 128 with
+`parity`'s separators, shipped with L3.6 (#238); if B stays, 1,024 stays. Under the control `AMI_t` fell by 0.050, at
+the bound; the control decides nothing. Beyond the rule, the control's level 2 lost more at 960 (`T` 0.881 to 0.740,
+`AMI_t` 0.669 to 0.540), which would matter only if `qwen3` became the default.
+
+**The demonstration corpus.** The forty texts give 53.1 chunks a document at 1,024 and 57.0 at 960. At those lengths
+the 300–500 documents of the roadmap to the demonstration (outside this repository) make 15,900–26,500 chunks at
+1,024 and 17,100–28,500 at 960. That roadmap's own estimate, 20,000–40,000 at 1,024, assumes longer documents than
+the probe's; 960 makes it 21,500–42,900. The time to
+the map at either size is L6's to measure.
+
+**Embedding.** No document failed at the embedding, and no chunk exceeds the Qwen3 server's bound at either size (the
+longest, a Russian chunk of 1,024 characters, is 945 tokens).
+
+The owner's merge of this report approves both verdicts (plan, decision 1).
