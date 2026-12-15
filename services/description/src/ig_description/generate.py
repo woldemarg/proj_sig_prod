@@ -2,7 +2,7 @@
 
 The context is built from the node's current passport: its terms, its entities, the texts of its representative chunks,
 and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
-edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. Under a profile
+edges and its largest children), each named by its summary's title or its top terms, cut to 100 characters. Under a profile
 with `context.children` (the prompt's version 2, PL-102) a community's largest children are its parts instead, named by
 their top terms and numbered before its neighbours, and its passages are drawn from the parts' representative chunks in
 turn, each chunk once, then from its own; for every node a chunk of fewer than `context.min_words` words is passed over,
@@ -83,7 +83,8 @@ SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('description.terms'), has
 # summary row, so a store waits for a passport being written and never meets a writer in the other order
 CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
-LABEL_TERMS, LABEL_BYTES = 3, 100  # the top terms that name a neighbour without a title; a label's length
+LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a neighbour without a title; a label's length
+CHARS_PER_TOKEN = 2.2  # the fewest characters a token the summary route counted, of Ukrainian, Russian and English
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
 GENERATED = "description.summaries.generated.v1"
 
@@ -125,24 +126,24 @@ def most(scripts: Iterable[str | None]) -> str | None:
 
 
 def tokens(text: str) -> int:
-    """A text's tokens, estimated from its bytes: three to a token."""
-    # ponytail: an estimate by bytes, no tokeniser; on the reference corpus the provider counted at most the input that
-    # docs/reports/stage8-summaries.md gives for a first request, under the bound; a tokeniser if a corpus nears it
-    return math.ceil(len(text.encode()) / 3)
+    """A text's tokens, estimated from its characters: `CHARS_PER_TOKEN` to a token, in any script."""
+    # ponytail: one ratio, no tokeniser; a script the provider reads at about a character a token (kanji) is
+    # underestimated, so a tokeniser, or a ratio per script, when a corpus in one arrives
+    return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
 def cut(text: str, size: int) -> str:
-    """`text` cut to at most `size` bytes, on a character's boundary."""
-    return text.encode()[:size].decode(errors="ignore")
+    """`text` cut to at most `size` characters."""
+    return text[:size]
 
 
 def composed(
     prompt: dict[str, str], fields: dict[str, str], passages: Sequence[str], bound: int
 ) -> list[dict[str, str]]:
-    """The request's messages, the passages cut to an equal share of bytes until the estimate is within `bound`, and
+    """The request's messages, the passages cut to an equal share of characters until the estimate is within `bound`, and
     once they are spent the fields too, each a list in rank order, so that its last items go first."""
-    share = max((len(p.encode()) for p in passages), default=0)
-    keep = max((len(f.encode()) for f in fields.values()), default=0)
+    share = max(map(len, passages), default=0)
+    keep = max(map(len, fields.values()), default=0)
 
     def user() -> str:
         cuts = (f"[{n}] {cut(p, share)}" for n, p in enumerate(passages, 1))
@@ -152,9 +153,9 @@ def composed(
     text = user()
     while (over := tokens(prompt["system"]) + tokens(text) - bound) > 0 and (share or keep):
         if share:
-            share = max(0, share - max(1, 3 * over // len(passages)))
+            share = max(0, share - max(1, math.floor(CHARS_PER_TOKEN * over) // len(passages)))
         else:
-            keep = max(0, keep - max(1, 3 * over // len(fields)))
+            keep = max(0, keep - max(1, math.floor(CHARS_PER_TOKEN * over) // len(fields)))
         text = user()
     return [{"role": "system", "content": prompt["system"]}, {"role": "user", "content": text}]
 
@@ -176,9 +177,9 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     children = [ref for (ref,) in conn.execute(CHILDREN, wanted)] if wanted else []
     passports = {r: (title, top, m) for r, title, top, m in conn.execute(LABELS, named | {"refs": refs + children})}
     by_terms = {
-        r: cut(", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_BYTES) for r, (_, top, _) in passports.items()
+        r: cut(", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_CHARS) for r, (_, top, _) in passports.items()
     }
-    labels = {r: cut(title, LABEL_BYTES) if title else by_terms[r] for r, (title, _, _) in passports.items()}
+    labels = {r: cut(title, LABEL_CHARS) if title else by_terms[r] for r, (title, _, _) in passports.items()}
     parts = [ref for ref in children if by_terms.get(ref)]  # a part is named by its terms, not its title
     neighbours = [ref for ref in refs if labels.get(ref)]
     fields = {

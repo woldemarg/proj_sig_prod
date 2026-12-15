@@ -665,21 +665,23 @@ the deadline, and a start with a shorter one is refused.
 [Proposed, PL-89] A concept lists up to `context.neighbours` related concepts by weight. A community lists as many
 communities joined to it by the heaviest edges of the run its passport is based on, then as many of its children by
 size: a level-2 community's level-1 communities, a level-1 community's concepts by member count. Ties go to the lower
-id. A neighbour is named by its summary's title, else by its passport's three top terms, cut to 100 bytes, and one
-without a passport is left out. The passages are the texts of the first `context.chunks` representative chunks, of
+id. A neighbour is named by its summary's title, else by its passport's three top terms, cut to 100 characters, and
+one without a passport is left out. The passages are the texts of the first `context.chunks` representative chunks, of
 the `medoids.count` a passport keeps (3 under the default passport profile, so the default `context.chunks` of 6 gives
-3). When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of bytes until it
-does not, a token estimated as three bytes (the provider's count is in the stored usage); the repair's request, the
-first one's with the repair text added, is fitted the same way. Once the passages are spent, the terms, the names,
-the numbered list and the repair text are cut to an equal share of bytes the same way, each from its end, so that its
-lowest-ranked items go first: the profiles' counts and the label's length alone do not keep a request within the
-default bound (terms and names of 100 characters of a script of three bytes each pass it). The instructions are not
-cut. A node without a passport is `failed` (`not_found`), and no request is sent. The caller passes the call: whole
-for pre-warming, streamed for a request (WP8.5); the repair is whole either way. A failure stores the error object's
-`code`, `message` and `retryable` (10 §7), the last from the gateway's answer, or false for a refusal, an answer
-invalid twice and a node without a passport. A stored summary's `usage` sums its requests' usage and counts the
-requests; a failed generation stores none, since a row's usage is its text's, and the gateway's metrics count every
-request's tokens.
+3). When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of characters until
+it does not, a token estimated as 2.2 characters in any script (the provider's count is in the stored usage); the
+repair's request, the first one's with the repair text added, is fitted the same way. [Proposed, PL-114] 2.2 is the
+fewest characters a token the summary route counted on passages of Ukrainian, Russian and English, so passages of the
+three get one share of the bound; a script the model reads at fewer characters a token, such as an ideographic one, is
+underestimated. Once the passages are spent, the terms, the names, the numbered list and the repair text are cut to
+an equal share of characters the same way, each from its end, so that its lowest-ranked items go first: the profiles'
+counts and the label's length alone do not keep a request within its bound (a profile may count more terms and
+names, or set a lower bound). The instructions are not cut. A node without a passport is `failed` (`not_found`), and no
+request is sent. The caller passes the call: whole for pre-warming, streamed for a request (WP8.5); the repair is whole
+either way. A failure stores the error object's `code`, `message` and `retryable` (10 §7), the last from the gateway's
+answer, or false for a refusal, an answer invalid twice and a node without a passport. A stored summary's `usage` sums
+its requests' usage and counts the requests; a failed generation stores none, since a row's usage is its text's, and the
+gateway's metrics count every request's tokens.
 
 [Proposed, PL-102] Under version 2 of the prompt the context changes in three ways. First, a community's
 `context.children` largest children, of the run its passport is based on, ordered as above (a level-1 community by

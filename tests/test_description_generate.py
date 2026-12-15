@@ -12,6 +12,7 @@ profile names a language other than the passages' or the passages are tied (D-2)
 
 import datetime as dt
 import random
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -126,6 +127,19 @@ def test_the_passages_are_cut_to_an_equal_share_so_that_the_request_stays_within
     assert "[1] one passage\n\n[2] another" in user  # within the bound, nothing is cut
 
 
+def test_a_cyrillic_and_a_latin_text_of_one_length_are_estimated_and_cut_alike() -> None:
+    assert generate.tokens("ж" * 23) == generate.tokens("a" * 23) == 11  # 2.2 characters a token, rounded up
+    assert generate.cut("ж" * 500, 100) == "ж" * 100 and generate.cut("a" * 500, 100) == "a" * 100
+    fields = {"terms": "a, b", "entities": "c", "parts": "none", "neighbours": "1. d"}
+    empty = sum(generate.tokens(m["content"]) for m in generate.composed(CONFIG["prompt"], fields, [""], 10**6))
+    for length, count, bound in ((50_000, 6, 2000), (200, 1, empty + 50)):  # one bound: Cyrillic passages keep as
+        kept = {}  # many characters as Latin ones, long or short
+        for letter in ("a", "ж"):
+            user = generate.composed(CONFIG["prompt"], fields, [letter * length] * count, bound)[1]["content"]
+            kept[letter] = [len(run) for run in re.findall(rf"\[\d\] ({letter}+)", user)]
+        assert kept["a"] == kept["ж"] and len(kept["a"]) == count and 0 < min(kept["a"]) < length
+
+
 def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_request_and_its_repair() -> None:
     prompt = CONFIG["prompt"]
     repair = prompt | {"user": prompt["user"] + "\n\n{repair}"}
@@ -136,8 +150,8 @@ def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_
         "neighbours": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 17)),
     }
     for template, more in ((prompt, {}), (repair, {"repair": "It has no `Title:` line with a title."})):
-        messages = generate.composed(template, fields | more, ["語" * 5000] * 3, 2000)
-        assert sum(generate.tokens(m["content"]) for m in messages) <= 2000
+        messages = generate.composed(template, fields | more, ["語" * 5000] * 3, 800)  # below what the caps hold
+        assert sum(generate.tokens(m["content"]) for m in messages) <= 800
         user = messages[1]["content"]
         assert fields["terms"] not in user and f"Terms: {'語' * 100}, 語" in user  # the longest is cut from its end
         assert all(user.count(text) == 1 for text in more.values())  # a field within the share stays whole
