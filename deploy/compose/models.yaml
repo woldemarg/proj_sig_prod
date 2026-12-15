@@ -5,8 +5,11 @@
 # The model files are fetched beforehand into `models/` at the repository's root (the README's section on them).
 # `model-init` lays them out in the volume `models` and checks them against `models.json`, then exits; the Qwen3
 # embeddings server and the entity process's extractor read them there, read-only and offline. Nothing is downloaded
-# while an image is built or a container starts. With IG_ANTHROPIC_API_KEY set to a value, the gateway also gets the
-# chat provider's `summary` route (`gateway.models-chat.json`); unset or empty, it has none (`gateway.models.json`).
+# while an image is built or a container starts. IG_EMBEDDER names the embedder a new corpus binds: `gemini`, the
+# default, is gemini-embedding-001 on Vertex AI (`gateway.gemini.json`), with the Qwen3 route beside it for the corpora
+# bound to it; `qwen3` is the Qwen3 server alone (`gateway.qwen3.json`), with no credentials and no text leaving the
+# deployment. With IG_ANTHROPIC_API_KEY set to a value, the gateway also gets the chat provider's `summary` route (the
+# file's `-chat` twin); unset or empty, it has none.
 x-hardened: &hardened  # the base file's hardening (11 §2.1): an anchor does not reach across files
   read_only: true
   cap_drop: [ALL]
@@ -59,20 +62,25 @@ services:
     depends_on:
       model-init: { condition: service_completed_successfully }
 
-  coordinator:  # a new corpus binds the stack's models, and the summaries only with a key
+  coordinator:  # a new corpus binds the stack's models, the growth profile of its embedder, and summaries with a key
     environment:
       IG_COORDINATOR_DEFAULT_PROFILES: >-
-        chunking=parity,embedding=qwen3,extractor=parity,resolution=exact,structural=absolute,growth=qwen3,
-        analytics=demo,passport=default,layout=packed${IG_ANTHROPIC_API_KEY:+,summary=default}
+        chunking=parity,embedding=${IG_EMBEDDER:-gemini},extractor=parity,resolution=exact,structural=absolute,
+        growth=${IG_EMBEDDER:-gemini},analytics=demo,passport=default,
+        layout=packed${IG_ANTHROPIC_API_KEY:+,summary=default}
 
   llm-gateway:
     environment:
       IG_EMBEDDINGS_KEY: local  # the server asks for none, and the gateway for a value of every backend's variable
+      IG_VERTEX_PROJECT: ${IG_VERTEX_PROJECT:-}
+      IG_VERTEX_LOCATION: ${IG_VERTEX_LOCATION:-us-central1}
+      IG_VERTEX_CREDENTIALS: /config/vertex.json  # read only when the routes file has a `vertex` backend
       IG_ANTHROPIC_API_KEY: ${IG_ANTHROPIC_API_KEY:-}
       IG_ANTHROPIC_MODEL: ${IG_ANTHROPIC_MODEL:-claude-haiku-5-5}
       IG_ANTHROPIC_BASE_URL: ${IG_ANTHROPIC_BASE_URL:-https://api.anthropic.com}
     volumes:  # an empty key, as a copied env.sample leaves it, counts as none
-      - ./gateway.models${IG_ANTHROPIC_API_KEY:+-chat}.json:/config/gateway.json:ro
+      - ./gateway.${IG_EMBEDDER:-gemini}${IG_ANTHROPIC_API_KEY:+-chat}.json:/config/gateway.json:ro
+      - ${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro  # the host's credentials file; without one, nothing
     depends_on:  # its probe of the Qwen3 route passes at once (08 §7, rule 1)
       embeddings: { condition: service_healthy }
 

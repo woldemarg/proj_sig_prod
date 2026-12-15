@@ -146,6 +146,15 @@ corpus bound. A deployment names which of them a new corpus binds
 ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin));
 the retrieval gate's corpus keeps its own profiles with its tool.
 
+[Proposed, PL-109] `live.json` holds a third embedding profile, `gemini`: gemini-embedding-001 on Vertex AI through
+the gateway's `embedding_gemini` route, 768 dimensions (the model's 3,072 cut by the provider), unit length, since the
+cut vector is not, no prefixes, since the route sends the input type as the model's task type
+([08 §3.1](08-llm-gateway-ssd.md#31-route-configuration)), and no centring. The model stack binds it to a new corpus
+unless `IG_EMBEDDER` names `qwen3` ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging));
+`qwen3` stays registered and served for the corpora bound to it. A corpus bound to `gemini` sends its passages and
+its questions to Google Cloud. It binds its own growth profile, also `gemini`, fitted to these vectors
+([04 §3.1](04-graph-ssd.md#31-growth-profile)).
+
 ---
 
 ## 4. Non-functional requirements

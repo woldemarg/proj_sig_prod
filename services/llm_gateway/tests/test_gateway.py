@@ -4,7 +4,9 @@
 import asyncio
 import concurrent.futures
 import contextlib
+import datetime
 import inspect
+import itertools
 import json
 import logging
 import math
@@ -14,6 +16,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import google.auth.exceptions
+import google.oauth2.credentials
 import httpx
 import pydantic
 import pytest
@@ -495,3 +499,91 @@ def test_the_stub_model_server_gives_deterministic_unit_vectors_through_the_gate
     vectors = [item["embedding"] for item in first["data"]]
     assert vectors[0] != vectors[1] and all(math.isclose(math.hypot(*v), 1) for v in vectors)
     assert stub.vector("q: a", 3) == pytest.approx(vectors[0])  # the route's prefix reached the model
+
+
+def predictions(request: httpx.Request) -> httpx.Response:
+    """Vertex AI's answer to `:predict`: `answer`'s vectors in input order, two tokens per input."""
+    count = len(json.loads(request.content)["instances"])
+    stats = {"token_count": 2, "truncated": False}
+    vectors = [[1.0 if j == i else 2.0 for j in range(3)] for i in range(count)]
+    return httpx.Response(
+        200, json={"predictions": [{"embeddings": {"values": v, "statistics": stats}} for v in vectors]}
+    )
+
+
+@pytest.fixture
+def on_vertex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], dict[str, str]]:
+    """`config()` with its backend on Vertex AI, and an environment naming an authorized user's credentials file whose
+    token fetch gives `token-<n>` at its n-th call."""
+    routes = config()
+    routes["backends"]["upstream"] = {"type": "vertex", "base_url": "https://vertex/models", "key_variable": "IG_KEY"}
+    path = tmp_path / "credentials.json"
+    path.write_text(
+        json.dumps({"type": "authorized_user", "client_id": "c", "client_secret": "s", "refresh_token": "r"})
+    )
+    fetched = itertools.count(1)
+
+    def refresh(credentials: google.oauth2.credentials.Credentials, request: object) -> None:
+        credentials.token = f"token-{next(fetched)}"  # for an hour, as the token server gives it
+        credentials.expiry = datetime.datetime.now(datetime.UTC).replace(tzinfo=None) + datetime.timedelta(hours=1)
+
+    monkeypatch.setattr(google.oauth2.credentials.Credentials, "refresh", refresh)
+    return routes, ENVIRON | {"IG_KEY": str(path)}
+
+
+def test_a_vertex_route_sends_the_task_type_and_dimensions_under_one_fetched_token(
+    on_vertex: tuple[dict[str, Any], dict[str, str]],
+) -> None:
+    routes, environ = on_vertex
+    calls: list[httpx.Request] = []
+    app = api.create(
+        api.Config.model_validate(routes),
+        environ,
+        4096,
+        httpx.MockTransport(lambda r: calls.append(r) or predictions(r)),
+    )
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 200  # the probe passed
+        body = client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST).json()
+    probe, request = calls
+    assert str(request.url) == "https://vertex/models/m:predict"
+    assert [call.headers["Authorization"] for call in calls] == ["Bearer token-1"] * 2  # fetched once, then kept
+    assert json.loads(request.content) == {
+        "instances": [
+            {"content": "q: a", "task_type": "RETRIEVAL_QUERY"},
+            {"content": "q: b", "task_type": "RETRIEVAL_QUERY"},
+        ],
+        "parameters": {"outputDimensionality": 3, "autoTruncate": False},  # a text above the limit is refused, not cut
+    }
+    assert json.loads(probe.content)["instances"][0]["task_type"] == "RETRIEVAL_DOCUMENT"  # a probe is a passage
+    assert body["data"][0]["embedding"] == pytest.approx([1 / 3, 2 / 3, 2 / 3])  # the provider's is not of unit length
+    assert (body["model"], body["usage"]) == ("m", {"prompt_tokens": 4, "total_tokens": 4})
+
+
+def test_vertex_credentials_refused_by_the_token_server_fail_every_request_and_a_bad_file_refuses_the_start(
+    on_vertex: tuple[dict[str, Any], dict[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    routes, environ = on_vertex
+
+    def refused(credentials: object, request: object) -> None:
+        raise google.auth.exceptions.RefreshError("invalid_grant")
+
+    monkeypatch.setattr(google.oauth2.credentials.Credentials, "refresh", refused)
+    calls: list[httpx.Request] = []
+    app = api.create(
+        api.Config.model_validate(routes),
+        environ,
+        4096,
+        httpx.MockTransport(lambda r: calls.append(r) or predictions(r)),
+    )
+    with TestClient(app) as client:
+        assert client.get("/ready").status_code == 503
+        assert (error(client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST)), calls) == (
+            (502, "upstream_error", False),
+            [],
+        )
+    with pytest.raises(SystemExit, match="Vertex AI credentials file"):
+        api.create(api.Config.model_validate(routes), environ | {"IG_KEY": environ["IG_KEY"] + ".gone"}, 4096)
+    Path(environ["IG_KEY"]).write_text(json.dumps({"type": "external_account"}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="neither authorized_user nor service_account"):  # it could run a program
+        api.create(api.Config.model_validate(routes), environ, 4096)

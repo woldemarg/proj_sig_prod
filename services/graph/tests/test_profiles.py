@@ -1,6 +1,6 @@
 """The graph service's default profile sets (10 §3; 04 §3.1, §3.2): the growth parity profile is the reference run's
 engine; the structural `absolute` profile has the prototype's caps; the live set's `qwen3` growth profile is the parity
-profile at the factor its sweep chose."""
+profile at the factor its sweep chose, and so is the `gemini` one."""
 
 import dataclasses
 import json
@@ -40,8 +40,12 @@ def test_the_structural_absolute_profile_has_the_prototype_s_caps() -> None:
     assert absolute["config"] == {"mode": "absolute"} | caps
 
 
-def test_the_qwen3_growth_profile_is_the_parity_profile_at_the_sweep_s_factor() -> None:  # 04 §3; stage 9's report
-    [qwen3] = LIVE
+def test_each_live_growth_profile_is_the_parity_profile_at_its_sweep_s_factor() -> None:  # 04 §3.1; the reports
     parity = PROFILES[0]["config"]
-    assert (qwen3["kind"], qwen3["name"]) == ("growth", "qwen3")
-    assert qwen3["config"] == parity | {name: round(1 - 0.9 * (1 - parity[name]), 6) for name in COSINE}
+    factors = {"qwen3": 0.9, "gemini": 0.33}  # stage 9's report; docs/reports/gemini-growth-profile.md
+    peers = {"qwen3": {}, "gemini": {"related_to_peer_count": 21}}  # the related pairs' own fit, the same report
+    assert [(profile["kind"], profile["name"]) for profile in LIVE] == [("growth", name) for name in factors]
+    for profile in LIVE:
+        factor = factors[profile["name"]]
+        scaled = {name: round(1 - factor * (1 - parity[name]), 6) for name in COSINE}
+        assert profile["config"] == parity | scaled | peers[profile["name"]]
