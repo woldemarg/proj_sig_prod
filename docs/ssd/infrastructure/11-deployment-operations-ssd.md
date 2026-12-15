@@ -459,7 +459,7 @@ since that driver reports none per process: both models resident and idle hold 3
 by the drop when it restarted, and the extractor 0.8); the embeddings server reached its share, 3.0 GiB, while a
 load's documents were embedded in the route's batches of 64, and the extractor peaked at 2.6 GiB over a load's seven
 batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was 5.3 GiB of 8, the
-desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. The embeddings
+desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. [Proposed, PL-111] The multilingual candidate's allocator peaked at 3.2 GiB on the same card outside the stack, against the current model's 2.6 GiB ([probes report](../../reports/demo-l3-probes.md)); its figure in the stack is measured when a profile adopts it. The embeddings
 server has no room left in its share: the allocator's expandable segments, set for the extractor only, are its
 first remedy too, and a smaller batch of the route the next, both measured before they are relied on.
 Each process checks the free memory before it loads and refuses with the numbers, and both release the

@@ -87,11 +87,11 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 
 | Parameter | Prototype value |
 |---|---|
-| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches) |
+| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches). [Proposed, PL-111] Measured on the demonstration's three languages ([probes report](../../reports/demo-l3-probes.md)): `urchade/gliner_multi-v2.1` beats the current model on each, on Ukrainian by less than the registered margin; which model the demonstration's profile names is the owner's decision |
 | `routing` | language → model |
 | `labels` | person, organization, location, event, creative work, product, date |
 | `threshold` | 0.5 |
-| `max_tokens` | the model's window; longer texts are truncated and counted |
+| `max_tokens` | the model's window; longer texts are truncated and counted. [Proposed, PL-111] The window is the model's `max_len` in words by the library's word splitter (2,048 for the current model, 384 for the multilingual candidate), punctuation counted as words; the candidate's encoder does not bound tokens. Under the candidate a Cyrillic chunk is read whole up to 960 characters (`max_chunk_chars`), not 1,024 |
 | `failure_ratio` | — (new); applies to a batch of at least 20 texts; below that the job fails only when every text failed (section 7.2) |
 
 Execution parameters (deployment configuration, not part of the profile): batch size (prototype: 16), numeric
@@ -496,4 +496,4 @@ Acceptance criteria:
 | E-3 | Is the title read by the extractor? The confirmed retrieval result read title and text; the product reads text only (K6); the proposal restates text only. | Kept as text only; the residual difference (0.002–0.004 recall@5 on the development splits: lac `docs/v4-entity-bridges/query.md`) is accepted unless the owner decides otherwise |
 | E-4 | Storage of full incidence for forms above the hard cap. | Proposed: not stored; revisit if corpus-relative caps make former hubs bridging again |
 | E-5 | Extending the label set with domain types. The proposal notes the bi-encoder's speed is nearly independent of the number of labels. | Open; a new label set is a new extractor profile and a re-extraction campaign |
-| E-6 | Multilingual model choice and the token limit that goes with it. | Open; proposal names candidates |
+| E-6 | Multilingual model choice and the token limit that goes with it. | Measured (PL-111, [probes report](../../reports/demo-l3-probes.md)): the candidate is better on three languages but misses the registered margin on Ukrainian; its window is 384 words, 960 characters of Cyrillic text. The choice is the owner's |
