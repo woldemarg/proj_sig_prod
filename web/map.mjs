@@ -3,6 +3,7 @@
 
 export const OPEN = 120; // a community at least this many pixels across shows its children
 export const LABEL = 16; // the smallest radius, in pixels, that carries a label
+export const SMALL = 10; // a top-level community with fewer memberships is drawn faint and unlabelled
 const CHAR = 7; // the width of a label's character, in pixels, near enough
 const LEAST = 0.25; // the smallest scale, as a share of the one that fits the unit circle
 const MOST = 1e7; // the largest scale
@@ -48,6 +49,8 @@ export function meets(view, circle) {
 export function opened(view, nodes) {
   return nodes.filter((n) => n.node_ref.startsWith("community:") && 2 * n.r * view.scale >= OPEN && meets(view, n));
 }
+
+export const faint = (node) => node.size < SMALL;
 
 // The innermost circle under the frame's point (x, y), or null. A sole child lies on its parent's circle and is drawn
 // after it: of equal circles the later one is innermost.
@@ -112,6 +115,7 @@ export function palette(read) {
 export function draw(ctx, view, tree, selected, colours) {
   ctx.clearRect(0, 0, view.width, view.height);
   const drawn = [];
+  const mute = !tree.get("top")?.nodes.every(faint); // a top level of small ones only is drawn whole
   const layer = (key) => {
     const entry = tree.get(key);
     if (!entry) return;
@@ -131,16 +135,19 @@ export function draw(ctx, view, tree, selected, colours) {
       const [px, py] = screen(view, node.x, node.y);
       const pr = node.r * view.scale;
       const open = node.node_ref.startsWith("community:") && 2 * pr >= OPEN;
+      const quiet = key === "top" && mute && !open && faint(node);
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, 2 * Math.PI);
-      ctx.fillStyle = colours[FILL[node.level]];
-      ctx.fill();
+      if (!quiet) {
+        ctx.fillStyle = colours[FILL[node.level]];
+        ctx.fill();
+      }
       ctx.lineWidth = node.node_ref === selected ? 2 : 1;
-      ctx.strokeStyle = node.node_ref === selected ? colours.selected : colours.line;
+      ctx.strokeStyle = node.node_ref === selected ? colours.selected : quiet ? colours.edge : colours.line;
       ctx.stroke();
       drawn.push(node);
       if (open) layer(node.node_ref);
-      const text = open && lends(node, tree.get(node.node_ref)) ? "" : caption(node, pr);
+      const text = quiet || (open && lends(node, tree.get(node.node_ref))) ? "" : caption(node, pr);
       if (text) {
         ctx.fillStyle = colours.label;
         ctx.font = `12px ${colours.font}`;

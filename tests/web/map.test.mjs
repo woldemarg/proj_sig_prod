@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  bounds, caption, draw, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, PALETTE, panned, screen, stale, world,
-  zoomed,
+  bounds, caption, draw, faint, fitted, hit, LABEL, lends, meets, mixed, OPEN, opened, PALETTE, panned, screen, SMALL,
+  stale, world, zoomed,
 } from "../../web/map.mjs";
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
@@ -152,4 +152,74 @@ test("the drawing takes every colour and its labels' typeface from the palette, 
   assert.ok(fonts.length && fonts.every((font) => font.endsWith("<font>")));
   const read = new Set([...styles, ...fonts.map(() => "<font>")]);
   assert.deepEqual(Object.values(colours).filter((value) => !read.has(value)), []);
+});
+
+// A context that records each call with the state set before it; the palette's keys as colours; a sized circle.
+const recorder = () => {
+  const calls = [];
+  const ctx = new Proxy({}, {
+    get: (held, key) => (key in held ? held[key] : (...args) => calls.push([key, args, { ...held }])),
+    set: (held, key, value) => ((held[key] = value), true),
+  });
+  return { ctx, calls };
+};
+const colours = Object.fromEntries(Object.keys(PALETTE).map((key) => [key, `<${key}>`]));
+const circle = (node_ref, level, x, r, size) => ({
+  node_ref, level, x, y: 0, r, size, title: node_ref.slice(-1), top_terms: [],
+});
+
+test("a community with fewer memberships than the threshold is faint", () => {
+  assert.equal(faint({ size: SMALL - 1 }), true);
+  assert.equal(faint({ size: SMALL }), false);
+  assert.equal(faint({ size: 0 }), true);
+});
+
+test("a faint top-level community is drawn as a faint ring without a label, and can still be clicked", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", {
+      nodes: [circle("community:2", 2, -0.5, 0.05, SMALL), circle("community:3", 2, 0.5, 0.05, SMALL - 1)],
+      edges: [],
+    }],
+  ]);
+  const drawn = draw(ctx, fitted(800, 800), tree, null, colours);
+  assert.deepEqual(drawn.map((n) => n.node_ref), ["community:2", "community:3"]); // both answer a click
+  const fills = calls.filter(([key]) => key === "fill").map(([, , held]) => held.fillStyle);
+  assert.deepEqual(fills, ["<top>"]); // the faint one is not filled
+  const strokes = calls.filter(([key]) => key === "stroke").map(([, , held]) => held.strokeStyle);
+  assert.deepEqual(strokes, ["<line>", "<edge>"]);
+  const labels = calls.filter(([key]) => key === "fillText").map(([, [text]]) => text);
+  assert.deepEqual(labels, ["2"]); // both are wide enough to carry one
+  calls.length = 0;
+  const near = draw(ctx, { ...fitted(800, 800), x: 0.5, scale: 2000 }, tree, null, colours);
+  assert.deepEqual(near.map((n) => n.node_ref), ["community:3"]);
+  assert.deepEqual(calls.filter(([key]) => key === "fill").map(([, , held]) => held.fillStyle), ["<top>"]); // opened
+  const selected = draw(ctx, fitted(800, 800), tree, "community:3", colours);
+  assert.equal(selected.length, 2);
+  assert.equal(calls.filter(([key]) => key === "stroke").at(-1)[2].strokeStyle, "<selected>"); // a chosen one shows
+});
+
+test("a top level of small communities only is drawn as any other", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", {
+      nodes: [circle("community:2", 2, -0.5, 0.05, SMALL - 1), circle("community:3", 2, 0.5, 0.05, 1)],
+      edges: [],
+    }],
+  ]);
+  draw(ctx, fitted(800, 800), tree, null, colours);
+  assert.deepEqual(calls.filter(([key]) => key === "fill").map(([, , held]) => held.fillStyle), ["<top>", "<top>"]);
+  assert.deepEqual(calls.filter(([key]) => key === "fillText").map(([, [text]]) => text), ["2", "3"]);
+});
+
+test("a small community below the top level is drawn as any other", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", { nodes: [circle("community:2", 2, 0, 0.5, 100)], edges: [] }],
+    ["community:2", { nodes: [circle("community:1", 1, 0, 0.1, 1)], edges: [] }], // drawn, not opened
+  ]);
+  draw(ctx, fitted(800, 800), tree, null, colours);
+  const fills = calls.filter(([key]) => key === "fill").map(([, , held]) => held.fillStyle);
+  assert.deepEqual(fills, ["<top>", "<community>"]);
+  assert.ok(calls.some(([key, [text]]) => key === "fillText" && text === "1"));
 });

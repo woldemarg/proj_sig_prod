@@ -540,7 +540,11 @@ that its restart policy starts it again (PL-78).
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
 build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asked for the corpus with the
 token, since listing corpora was the operator's, until M-run let a reader list them (PL-98) and the page opened on
-the corpora (PL-101, below). A community drawn at least 120 pixels across shows its children; every
+the corpora (PL-101, below). A community drawn at least 120 pixels across shows its children. [Proposed] A top-level
+community with fewer than ten memberships (`SMALL` in `map.mjs`) is drawn as a faint ring without a label, until it is
+drawn wide enough to show its children, unless the whole top level is that small, and still opens its panel when
+clicked: on the uncalibrated profile most of the top level is such communities (73 of 83 on the
+150-article corpus). Every
 map answer holds the circles that meet the window it was asked for, so it is asked again for a window it does not
 contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
 status names another served run, layout profile or map state, or an answer names another run than the map holds
