@@ -216,7 +216,7 @@ The arms are grouped by where the change would live, which is also its cost.
 | | `qwen3-centred` | Qwen3 minus its mean | falsification: centring should help Gemini far more |
 | **M: a model request.** Paid re-embedding, a new embedding profile, `rebuild_corpus`. | `clustering` | vectors of task type `CLUSTERING` at 768 dimensions, fitted | the model's own clustering mode |
 | | `clustering-centred` | the same, centred | whether the two combine |
-| **T: after growth, no regrowth.** | `shape` on the adoptable arm and both controls | peers 7–40, the related floor, `lambda_ent` 0.25 / 0.5 / 1, level-1 resolution 0.5–1, level-2 resolution 0.25–0.75 | the map's shape: top-level circles, their coverage, the level-1 to level-2 ratio |
+| **T: after growth, no regrowth.** | `shape` on the adoptable arm and both controls | peers 5 / 7 / 10, `lambda_ent` 0.25 / 0.5 / 1, level-1 resolution 1–6, level-2 resolution 0.5–3 (revision 3) | the map's shape: top-level circles, their coverage, the level-1 to level-2 ratio |
 
 `qwen3-centred` is a check and is never adopted.
 
@@ -326,3 +326,11 @@ the numeric variables and the library versions. A run without `--holdout` also w
   can only subtract a mean frozen before most of the corpus arrives: a running mean breaks ING-6, and the corpus's
   later batches are not known when its first are stored (G-8). The added arm takes the mean of the first three
   batches, as `centred-frozen` does for the fitted arms.
+- **Revision 3 (2026-12-15, after `shape` on `centred-transfer`).** The `shape` grid moves upward; no rule changed,
+  and `shape` gates nothing. On `centred-transfer`'s graph, the first grid (level-1 resolution 0.5–1, level-2
+  0.25–0.75) gave 8–14 level-1 communities, five of them single concepts, and 1–4 level-2 communities holding 95 % of
+  the memberships: the supergraph is nearly one component (giant share 0.99, level-1 modularity at most 0.40). More
+  peers only merged communities, and the related floor changed nothing, since centred values put it near zero. Level
+  2 is detected on level 1's communities, so it can only be finer once level 1 is. The grid is now peers 5, 7 and
+  10, no floor shift, `lambda_ent` 0.25, 0.5 and 1, level-1 resolution 1 to 6 and level-2 resolution 0.5 to 3. Its
+  values are inputs for the analytics calibration (A-2), not a profile.
