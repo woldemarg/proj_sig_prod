@@ -88,8 +88,9 @@ forms and grams; the reference's pinned numbers and the parity workflow do not m
 
 ## Descriptions
 
-**L3.5a** (#237). A Russian stop-word list in the passport profile and in `no_language` (a new profile id); the lists
-pass through the same `words` as the text, so stop words match lemmas.
+**L3.5a** (#237). A Russian stop-word list in the passport profile and in `no_language` (a new profile id); each list
+holds the lemmas of its words and of their case forms, reviewed so that no content word enters (L3.2: passing a list
+through `words` misses case forms whose first parse is another word).
 
 **L3.5b** (#247). `tokens` and `cut` in `description/generate.py` count characters, with the characters per token
 measured on passages of three languages from the gateway's `prompt_tokens`. Slips first.
@@ -143,5 +144,6 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
 - The candidate model's quality on three languages is unknown until L3.1a; another candidate needs the owner's
   approval.
 - A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half. L3.1b: at 960 the topics hold within 0.05 under the default.
-- Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2 measures it).
-- A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma.
+- Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2: 1 to 3 s).
+- A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma. L3.2: on
+  Russian it passes the false-merge bar only if common nouns are not counted, so its adoption is the owner's.

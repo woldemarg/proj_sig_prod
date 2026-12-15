@@ -409,14 +409,21 @@ the keys come from.
 
 N1 joined no two keys of these texts.
 
-**False merges.** N2 joins two or more N1 keys in 257 Ukrainian and 174 Russian entities. Of 30 drawn in each, none
-is a false merge in Ukrainian and one in Russian (3.3 %): two things of one name, which exact keys join as well once
-their forms coincide. Some joins gather the case forms of a common noun; none names two things. N3's extra joins of
-`date` and `product` number 19; all were judged, and none is a false merge.
+**False merges.** N2 joins two or more N1 keys in 257 Ukrainian and 174 Russian entities. Of the 30 drawn in each,
+none is a false merge in Ukrainian. In Russian, three are (10 %):
+- one joins two things of one name, which exact keys also join once their forms coincide;
+- two join a common noun's case forms taken from chunks about different instances of it.
 
-**Unmerged forms.** The candidate pairs number 2,149 in Ukrainian and 656 in Russian. Of 30 drawn in each, none is
-unmerged in Ukrainian and three in Russian: two from the dictionary rule (a Russian word sent to the Ukrainian
-dictionary, whose lemma differs from that of its other forms), one from the exception (two case forms of a year).
+N3's extra joins of `date` and `product` number 19. All were judged, and one is a false merge: a common noun's forms
+naming two objects. The rule does not single out common nouns, so these counts read it literally. Counting only
+joins of names, beyond the rules, Russian has 1 of 30 (3.3 %) and the extra joins none.
+
+**Unmerged forms.** The candidate pairs number 2,149 in Ukrainian and 656 in Russian. Of the 30 drawn in each, none
+is unmerged in Ukrainian and three are in Russian:
+- one from the dictionary rule: a Russian word sent to the Ukrainian dictionary, whose lemma differs from its other
+  forms';
+- one from the dictionary's guessed lemma of an unknown word;
+- one from the exception: two case forms of a year.
 
 **The dictionary rule**, on every Cyrillic word of the texts against the text's own language: it sends 1.5 % of the
 Ukrainian tokens (297 of 16,254 types) and 39 % of the Russian ones (3,473 of 11,645 types) to the other language's
@@ -425,8 +432,9 @@ another lemma than its own language's dictionary gives in 0.4 % of the Ukrainian
 ones; a Russian default gives 10.5 % and 0.5 %. Four of the 30 one-letter Cyrillic words of the texts change, so an
 initial can read as a word.
 
-**Lemma of a lemma.** 661 of the 26,946 Cyrillic word types (2.5 %) change again after one step; the fixed point
-holds them.
+**Lemma of a lemma.** 654 of the 26,946 Cyrillic word types (2.4 %) change again after one step. Fifteen are not
+fixed after the registered three steps: seven reach a fixed point at the fourth, and eight cycle. For those fifteen,
+`words(key)` would differ from the key. The arms' counts used the registered three steps.
 
 **Time.** The resolver's `entity.resolve` jobs on L3.1b's stack took 0.35–1.50 s a batch of 335–387 chunks.
 Lemmatising every word of 400 consecutive chunks took 0.95 s with a cache per process and 3.05 s without (five
@@ -439,37 +447,51 @@ too. The `entity` image, run with no network and a read-only file system, lemmat
 Licences: `pymorphy3` and `dawg2-python` MIT; the dictionary packages' code MIT and their data CC BY-SA 3.0; the
 Ukrainian package's metadata names GPLv3 as well.
 
-**The display form.** Of the 450 entities of N2 with two or more surfaces, 20 were drawn. The key reads wrongly in
-8: names of several words lose their agreement, and unknown surnames get the dictionary's guessed lemma.
+**The display form.** 450 entities of N2 with a Cyrillic key have two or more surfaces; 20 were drawn. The key reads
+wrongly in 8: names of several words lose their agreement, and unknown surnames get the dictionary's guessed lemma.
 
 **Passport terms.** 47 of the 134 Ukrainian stop words have a lemma other than themselves. A list passed through the
 lemmatiser newly filters 73 word types (501 tokens) of the Ukrainian texts: case forms of stop words, and one
-homonym of a content word. The registered check: 86 case forms of stop words (the forms of each stop word's first
+homonym of a content word. The registered check: 85 case forms of stop words (the forms of each stop word's first
 parse) occur in the texts, and 13 of them (756 tokens) lemmatise to no entry of the lemmatised list. They are
-homonyms whose first parse is another part of speech, and pronouns the dictionary lemmatises two ways. The commonest
-of them, a conjunction of 698 tokens, is missing from today's list as well.
+homonyms whose first parse is another part of speech, and pronouns the dictionary lemmatises two ways. Today's list
+filters none of the 13 either, so a lemmatised list loses nothing against it. The commonest of them, a conjunction of
+698 tokens, is missing from today's list. How the terms read as lemmas was not measured: a term of two words loses its
+agreement as a key does.
 
 **Keys, forms and grams.** Found while measuring: N1's rules change a key, but `words` keeps the text's apostrophe,
-so a key's form would miss its own gram in a chunk. The rules N1 applies to keys must apply in `words` too; with the
-lemma taken to its fixed point, `words(key)` gives the key's words, and keys, forms and grams agree.
+so a key's form would miss its own gram in a chunk. The rules N1 applies to keys must apply in `words` too, word by
+word: a Latin word with an apostrophe beside Cyrillic ones keeps its own. With each lemma taken to a fixed point,
+`words(key)` gives the key's words, and keys, forms and grams agree.
 
 ### Verdict
 
-- **N2's lemmatisation is adopted.** False merges are 0 of 30 in Ukrainian and 1 of 30 (3.3 %) in Russian, within
-  5 %, and the dependency checks pass. Entities fall by 9.4 % in Ukrainian and 10.4 % in Russian; English keys do not
-  change. For the owner: the dictionaries' data is share-alike (CC BY-SA 3.0), and the Ukrainian package's metadata
-  also names GPLv3.
-- **The exception for `date` and `product` does not stay:** N3's 19 extra joins hold no false merge, and they number
-  at least five. So the resolver keys every label alike, and the plan's key by label (decision 3) is not needed.
-  Beyond the rule: the dictionary gives some date words another word's lemma, so dates join more than under N2 but
-  their keys read oddly; the display form covers the reading.
+- **N2 is not adopted under the registered rule.** False merges are 0 of 30 in Ukrainian and 3 of 30 (10 %) in
+  Russian, above the 5 % bar. The dependency checks pass. The report stops for the owner. The choices, as the
+  numbers read:
+  - **adopt N2 as an exception.** Two of the three Russian false merges join a common noun's case forms across its
+    instances, which is the join exact keys already make between two mentions of one form of that noun. Counting
+    names only, Russian has 1 of 30 (3.3 %). Entities fall by 9.4 % in Ukrainian and 10.4 % in Russian, and English
+    keys do not change.
+  - **keep today's keys**, with N1's deterministic rules only. A name's case forms then stay separate entities, and
+    the demonstration does not show them as one.
+- **The exception for `date` and `product` stays:** one of N3's 19 extra joins is a false merge under the rule. Dates
+  and products keep `canon`'s key, and the resolver keys by label (plan, decision 3). Beyond the rule: the dictionary
+  gives some date words another word's lemma, and it splits one year's forms between lemmas, so lemmatised dates would
+  not join reliably either.
 - **The time** added is about 1 to 3 s a batch, below 30 s.
-- **The display form is the first mention's surface:** 8 of 20 keys read wrongly, more than two. It can be a case
-  form.
+- **The display form is the first mention's surface,** for a key with a Cyrillic letter: 8 of 20 such keys read
+  wrongly, more than two. It can be a case form. A key without a Cyrillic letter keeps today's form.
 - **Passing the stop-word lists through `words` does not suffice:** 13 case forms are missed. L3.5a (#237) builds
   each list from the lemmas of its words and of their case forms, reviewed so that no content word enters, and adds
-  the missing conjunction.
-- Beyond the rules, for L3.4 (#236): a word of one letter is left as it is (an initial), and the dictionary default
-  stays Ukrainian (a Russian default moves the errors to Ukrainian text, 10.5 % against 10.6 %).
+  the missing conjunction. How terms read as lemmas is seen at the gate (L3.7, #239).
+- Beyond the rules, for L3.4 (#236), if N2 is adopted:
+  - a word of one letter is left as it is (an initial);
+  - the dictionary default stays Ukrainian (a Russian default moves the errors to Ukrainian text, 10.5 % against
+    10.6 %);
+  - a lemma chain is followed until a form repeats, ending at its fixed point or, when it cycles, at the cycle's
+    smallest form.
 
-The owner's merge of this report approves the verdict (plan, decision 1); Developer 2 reviews the examples of 03 §3.2.
+For the owner as well: the dictionaries' data is share-alike (CC BY-SA 3.0), and the Ukrainian package's metadata also
+names GPLv3. The owner's decision on N2 is asked on this report's PR and written here before it merges (plan,
+decision 1); L3.4 waits for it. Developer 2 reviews the examples of 03 §3.2.
