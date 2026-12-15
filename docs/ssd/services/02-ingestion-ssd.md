@@ -293,10 +293,11 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 |---|---|---|
 | consumes job | `ingestion.process_document` | input: `document_id`, `document_version`, `chunking_profile`, `embedding_profile`; the job's `profile_id` is the chunking profile (an embedding profile change is a new corpus, [09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) |
 | consumes job | `ingestion.copy_documents` | `rebuild_corpus` campaign; scope: the new corpus; input `{from_corpus_id}`; registers the current version of every document of the old corpus that is not `deleted`, from its stored source file, as at `POST documents`, and enqueues its `ingestion.process_document`; resumable by the natural key (`corpus_id`, `external_id`) |
-| consumes job | `ingestion.load_articles` | [Proposed, PL-99] `submissions:load`; scope: the corpus, id the `submission_id`; input `{submission_id}`; result `{documents, skipped, batches}`; no completion event: the documents' own jobs and the seals report (section 7.7) |
+| consumes job | `ingestion.load_articles` | [Proposed, PL-99] `submissions:load`; scope: the corpus, id the `submission_id`; input `{submission_id}`; result `{documents, skipped, batches}`; [Proposed, PL-107] completion event `ingestion.load.completed.v1` (section 7.7) |
 | emits | `ingestion.document.ready.v1` | on completion of `ingestion.process_document` |
 | emits | `ingestion.document.failed.v1` | on a final failure of `ingestion.process_document` (section 7.2) |
 | emits | `ingestion.batch.sealed.v1` | by the sealing step (section 7.3) |
+| emits | `ingestion.load.completed.v1` | [Proposed, PL-107] on completion of `ingestion.load_articles`, its result as payload (section 7.7) |
 
 ### 6.4 Read contracts
 
@@ -415,16 +416,33 @@ superseded version gets a new version number; chunk texts and mentions are reuse
 
 ### 7.3 Sealing
 
-Sealing is evaluated by the worker after any version reaches `ready`, `superseded` or `deleted`, and on a timer. It
-runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
+[Proposed, PL-105] Sealing is evaluated by the worker when a version leaves `registered` or `processing`, and by
+`batches:seal`. It runs under a per-corpus transaction lock. Before it reads the versions it locks, in document order, every document
 of the corpus with a `ready` version not sealed yet, as every transaction that writes a version locks its document
 first (section 7.2), and it adds versions of those documents only: a finish that supersedes one of them commits
-before the seal reads it, or waits for the seal (IM-29). [Proposed] Until the predicate below is settled, the worker does not evaluate
-it: an operator (`batches:seal`) or the corpus loader (section 6.5) seals (IM-28).
+before the seal reads it, or waits for the seal (IM-29).
 
 A batch is sealed when at least one change is pending and one of these holds: the pending added chunks reach
-`seal.max_chunks`; the oldest pending change is older than `seal.max_open_age`; a submission has no document left in
-`registered` or `processing`; an operator calls `batches:seal`.
+`seal.max_chunks`; [Proposed, PL-105] the load that registered the finished document has ended; an operator or a
+client calls `batches:seal`. No timer runs, and a submission without titles is sealed by its client or an operator.
+
+[Proposed, PL-105] **Automatic sealing.** The worker evaluates the predicate in the transaction that finishes a
+document job, when the version leaves `registered` or `processing`: at finish, as `ready` or `superseded` (section
+7.2), and in the sweep that sets it `failed`. That transaction takes the corpus's seal lock before it locks the
+document's row, and reads the pending chunks and the submission only then: a concurrent seal cannot wait for the
+document while it holds the lock, and of two last documents finishing at once the second sees the first finished. It
+seals one batch after another while the pending added chunks reach `seal.max_chunks`; then, if the finished version
+belongs to a load that has ended, it seals the rest. A load has ended when none of its documents is `registered` or
+`processing` and every title (`submission_titles`, section 5) holds a document or the reason it has none. A
+submission without titles has no end the worker can see: an unchanged file answers `200` and stays in its earlier
+submission, a new version moves its document into the newer one, a refused registration adds no document, and a
+cancelled job leaves its version unfinished, so a declared count may never be reached. Its client seals the rest once
+the documents it registered are no longer `registered` or `processing`, as the loader does, and an operator may seal
+at any time. Each batch so sealed carries the correlation id of the document job whose finish sealed it, so the
+batches that a load's documents seal are the load's (section 7.7). A deletion
+seals nothing by itself; the next seal retires the chunks. The loader still seals what is left at its end (section
+6.5): the rest of a load whose last title was skipped after its last document finished, or whose last document
+finished before the loader recorded it under its title, which it does once the registration has committed.
 
 The sealing transaction:
 
@@ -444,13 +462,13 @@ A version without chunks (a file of white space only, section 6.1) is added like
 `documents`. A batch may therefore add and retire no chunk; the latent growth applies it as it applies a batch of
 retirements only (IM-35).
 
-`seal.max_chunks` and `seal.max_open_age` are this service's deployment configuration. Batch size matters to the
+`seal.max_chunks` is this service's deployment configuration. Batch size matters to the
 latent growth: the engine mints concepts from the orphans of one batch, and its dictionary sweep is sized for a range
 of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
 regrow replays them as they were sealed; no other service's profile is read here. [Proposed] `dev` and `ci` start
 with `seal.max_chunks = 400`, the size of the prototype's batches (3,115 chunks in eight batches on the reference
-corpus; lac: `docs/v4-entity-bridges/health-markers.md`); `seal.max_open_age` has no default, and the end of a
-submission or an operator seals the rest.
+corpus; lac: `docs/v4-entity-bridges/health-markers.md`); [Proposed, PL-105] the end of a load, the client of a
+submission without titles or an operator seals the rest.
 
 ### 7.4 Deletion
 
@@ -549,12 +567,15 @@ itself, so that a page can start one and a restart neither loses nor repeats it.
    disambiguation page, no answer after the tries, or a registration the API refused), and the batches the job sealed
    on any of its attempts, read from their sealed events, which carry the load's correlation id. A job that ends with no title
    holding a document fails, so a machine without a route to the source ends in a dead job, which an operator retries
-   with `POST /v1/jobs/{job_id}:retry`. The job has no completion event; it is unfinished work of the corpus, so a
-   campaign is refused while it is queued, running or dead
-   ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)).
+   with `POST /v1/jobs/{job_id}:retry`. A job that is queued, running or dead is unfinished work of the corpus, so a
+   campaign is refused meanwhile
+   ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)). [Proposed, PL-107] A job
+   that succeeds completes with `ingestion.load.completed.v1`, its result as payload and `job:<job_id>` as subject,
+   in the transaction that completes it, with automatic sealing or without; the pre-warm's rule listens to it
+   ([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)).
 
 A load is finished when its job is, not when the count of documents reaches the number declared. It seals as the
-loader does, so automatic sealing stays open (IM-28).
+loader does, and [Proposed, PL-105] its documents as they finish (section 7.3).
 
 ---
 
@@ -578,7 +599,7 @@ Sequence: registration to sealed batch is steps 1–7 of the diagram in
 |---|---|
 | Runtime | stateless containers; `ingestion-api` behind the proxy; `ingestion-worker` scaled by CPU |
 | External dependencies | PostgreSQL with the vector extension (no BM25 extension: O-3); blob store; `llm-gateway` |
-| Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11). [Proposed, PL-99] A second thread runs the load job (section 7.7); `IG_INGESTION_SOURCE_URL` (the article source's API; the MediaWiki API by default) and `IG_INGESTION_SOURCE_USER_AGENT` (the user agent sent to it, which a deployment sets to name a contact; empty means the default) |
+| Configuration | `IG_DATABASE_URL` (role `ingestion`), `IG_INGESTION_HTTP_HOST`, `IG_INGESTION_HTTP_PORT`, `IG_INGESTION_MAX_UPLOAD_BYTES` (default 16 MiB), `IG_INGESTION_ALLOWED_MEDIA_TYPES` (default `text/plain,text/markdown`), `IG_INGESTION_EMBED_REQUEST_TEXTS` (texts per gateway request; default 32), `IG_INGESTION_EMBED_DEADLINE_SECONDS` (default 120), `IG_INGESTION_SEAL_MAX_CHUNKS` (default 400), `IG_INGESTION_SEAL_MAX_OPEN_AGE_SECONDS`, `IG_INGESTION_WORKER_CONCURRENCY`, `IG_BLOB_STORE_URL`, `IG_LLM_GATEWAY_URL`, `IG_SERVICE_TOKEN` (the gateway's token for caller `ingestion`). [Proposed] The first worker reads neither `SEAL_MAX_OPEN_AGE_SECONDS` nor `WORKER_CONCURRENCY`: it runs one job at a time, on a thread of the API's process (plan decision 11). [Proposed, PL-99] A second thread runs the load job (section 7.7); `IG_INGESTION_SOURCE_URL` (the article source's API; the MediaWiki API by default) and `IG_INGESTION_SOURCE_USER_AGENT` (the user agent sent to it, which a deployment sets to name a contact; empty means the default). |
 | Secrets | database credential (role `ingestion`); blob store credential; gateway service token |
 | Health | `/health`; `/ready` requires the database, the blob store and, for the worker, a successful route check against the gateway: every bound embedding profile that the worker embeds under is reported by a route. [Proposed, PL-96] IM-35's latch is amended: the check is the gateway's own `/ready` together with the route check, asked at the worker's poll pace while it fails, and on every poll while no such profile is bound; once it holds with one bound it is asked again only after a document job finds the route away (section 7.2), which clears it; the document worker claims no job while it fails, so a job queued while a model loads keeps its tries, and the load worker claims once the service's own API answers (section 7.7) |
 

@@ -55,6 +55,7 @@ flowchart LR
 | **M6 Production readiness** | 10 | the deployment criteria of [11 §10](infrastructure/11-deployment-operations-ssd.md#10-testing-and-acceptance-criteria) | — |
 | **M-demo Upload to map** (after M2; owner, 2026-12-07) | 6, 7, 9 and 8, in that order, on top of M1 and M2; Stage 5 skipped; communities from the uncalibrated demo profile of [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile), whose default the owner picked from the Stage 6 gate's grid (level-2 resolution 0.5, PL-77); summaries from a hosted chat model (L-2 and L-5 decided for chat, PL-62) | the whole path, upload to map, on the reference corpus from its recorded vectors and mentions; one live upload of the same articles, or of 100 to 200 articles through the loader of [02 §6.5](services/02-ingestion-ssd.md#65-corpus-loader-tool), embedded and extracted on the host, in two parts, reported and gating nothing | no scale gate is claimed; the proposal's Phase 3 and Phase 4 gates are measured and reported, and claimed with Stage 5 (PL-65) |
 | **M-run Clone to map** (after M-demo; owner, 2026-12-10) | no roadmap stage: the repository and the Compose configuration cleaned of what finished stages needed; the embedding model and the extractor inside the Compose project from model files fetched beforehand (PL-96); a load started from the page (PL-99); the page in the design the owner chose (PL-101); the summary prompt's version 2 (PL-102) | a person clones the repository, runs the README's commands and reaches a map: the page lists the corpora, and with none offers a demonstration load of the project's list of article titles, processed whole by live models | — |
+| **Demo kick-off** (after M-run; owner, 2026-12-15) | no roadmap stage: the first milestone on the road to a live end-to-end demonstration; automatic sealing (PL-105), a run on every epoch (PL-106), the pre-warm on a settled corpus (PL-107), and the navigation contract the next milestones build against (PL-108) | a load on the stack with models reaches a map after its first epoch, and the map grows as its batches are sealed | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -72,6 +73,10 @@ M-run follows M-demo, before M3 (owner, 2026-12-10; PL-95): it adds no stage, an
 person can clone and run with real models. Its plan:
 [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). Its gate passed on 2026-12-11:
 [`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map.md).
+
+The demo kick-off follows M-run (owner, 2026-12-15): the first milestone on the road to a live end-to-end
+demonstration on a mixed corpus, it adds no stage and is open. Its plan:
+[`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md).
 
 **Status on 2026-12-11.**
 

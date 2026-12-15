@@ -121,7 +121,8 @@ docs/ssd/
 first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`](../plans/m1-latent-parity.md), the
 second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md), the third, M-demo, to
 [`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md), and the fourth, M-run, to
-[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md).
+[`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). The demonstration's kick-off, L0 and L1, is open,
+to [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md).
 
 One decision rested on an interpretation that the sources could not settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node

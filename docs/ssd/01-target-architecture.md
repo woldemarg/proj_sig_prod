@@ -374,7 +374,8 @@ rule fires only for a corpus with a bound profile of its job's kind
 | `graph.latent.grown.v1` or `graph.structural.built.v1` with a `cause` other than `batch` (`consolidation`, `threshold_sweep`, `rebuild`, `reresolve`) | `graph.publish_epoch` (corpus, the same cause; the key's highest sequence) | ordered; a campaign's switch event leads here to the epoch that closes the campaign, a job of the campaign; events of campaign jobs take no part in the batch join, and `pipeline.campaign.completed.v1` starts no job ([09 §8](infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns); PL-22) |
 | `graph.epoch.published.v1` | `analytics.detect_communities` (epoch), if the run policy says so; `description.refresh_concepts` (epoch) | both coalesced |
 | `analytics.run.completed.v1`, and `description.passports.updated.v1` with `scope = concepts` whose `basis` is at or beyond the run's `based_on_epoch` | `description.refresh_communities` (run) | join: fires on whichever of the two arrives second; community passports are built from concept passports |
-| `description.passports.updated.v1` with `scope = communities` | `navigation.build_layout` (run); `description.prewarm` (run), if a `summary` profile is bound | the layout follows the passports, so a run reaches the map with its titles |
+| `description.passports.updated.v1` with `scope = communities` | `navigation.build_layout` (run); `description.prewarm` (run), if a `summary` profile is bound and the corpus is settled | the layout follows the passports, so a run reaches the map with its titles; [Proposed, PL-107] the pre-warm waits for a settled corpus ([09 §6.1](infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)) |
+| `ingestion.load.completed.v1` | `description.prewarm` (the newest run with community passports), if a `summary` profile is bound and the corpus is settled | [Proposed, PL-107] whichever of a load's end and its last run's passports comes second asks; the run's key keeps it to one |
 | timer (from Stage 5) | `entity.consolidate`, `graph.consolidate_concepts` | per-corpus schedule in `pipeline.timers`; skipped while the same ordering key has queued or running work; the job takes the key's highest sequence, so the next batch waits for it |
 
 ```mermaid
@@ -391,6 +392,7 @@ flowchart LR
     RC --> RCM
     RCM --> LAY["navigation.build_layout"]
     RCM --> PW["description.prewarm"]
+    LOAD(["load completed"]) --> PW
 ```
 
 What runs concurrently: the entity branch (`extract` → `resolve` → `build_structural`) and the latent branch
