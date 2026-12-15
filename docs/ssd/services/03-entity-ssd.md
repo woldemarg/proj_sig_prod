@@ -124,8 +124,9 @@ and `blocked`, `merge` changes, `entity.consolidate`, `redirects` and `cooccurre
 merges.
 
 [Proposed, PL-113, amending PL-27] The demonstration's Cyrillic rules, measured by L3.2
-([report](../../reports/demo-l3-probes.md), «Normalisation»), apply only if the owner adopts them on that report.
-Under them, `exact` normalises a key with a Cyrillic letter without a new profile type:
+([report](../../reports/demo-l3-probes.md), «Normalisation»), were adopted by the owner on that report's PR, under a
+false-merge bar of 15 % that the owner set in place of the registered 5 % (Russian: 3 of 30 sampled joins). Under them,
+`exact` normalises a key with a Cyrillic letter without a new profile type:
 
 - `canon` removes the quotes « » „ “ ”, and in each whitespace-separated token with a Cyrillic letter takes one
   Unicode form (NFC) and one apostrophe for its variants (’ ʼ ‘ ′ \`).
@@ -536,7 +537,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | E-1 | Extraction and resolution in one service, with graph persistence elsewhere. | Accepted (2026-12-04): [ADR 0004](../adr/0004-entity-service-boundary.md) |
-| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain. [Proposed, PL-113] For the demonstration, `exact` carries section 3.2's Cyrillic rules if the owner adopts them (L3.2); `normalised` stays intended |
+| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain. [Proposed, PL-113] For the demonstration, `exact` carries section 3.2's Cyrillic rules, as the owner adopted them (L3.2); `normalised` stays intended |
 | E-3 | Is the title read by the extractor? The confirmed retrieval result read title and text; the product reads text only (K6); the proposal restates text only. | Kept as text only; the residual difference (0.002–0.004 recall@5 on the development splits: lac `docs/v4-entity-bridges/query.md`) is accepted unless the owner decides otherwise |
 | E-4 | Storage of full incidence for forms above the hard cap. | Proposed: not stored; revisit if corpus-relative caps make former hubs bridging again |
 | E-5 | Extending the label set with domain types. The proposal notes the bi-encoder's speed is nearly independent of the number of labels. | Open; a new label set is a new extractor profile and a re-extraction campaign |

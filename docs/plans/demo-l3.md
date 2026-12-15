@@ -83,7 +83,7 @@ start the extractor with it. `parity` does not change; the parity workflow and `
 
 **L3.4** (#236). `canon`'s rules, `words`' lemmatisation (one function of `forms.py` that `words` and the resolver
 share; no label logic in the module), the resolver's key by label, the lemmatiser's dependency in `ig-common` and
-`uv.lock`, the display form if L3.2 chose one; L3.2's examples as tests. Text without Cyrillic gives the same keys,
+`uv.lock`, the display form L3.2 chose; L3.2's examples as tests. Text without Cyrillic gives the same keys,
 forms and grams; the reference's pinned numbers and the parity workflow do not move.
 
 ## Descriptions
@@ -146,4 +146,4 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
 - A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half. L3.1b: at 960 the topics hold within 0.05 under the default.
 - Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2: 1 to 3 s).
 - A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma. L3.2: on
-  Russian it passes the false-merge bar only if common nouns are not counted, so its adoption is the owner's.
+  Russian 3 of 30 sampled joins were false merges, above the registered 5 %; the owner adopted it under a bar of 15 %.

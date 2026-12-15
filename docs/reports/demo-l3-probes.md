@@ -467,15 +467,13 @@ word in `words` otherwise. A Latin word with an apostrophe beside Cyrillic ones 
 
 ### Verdict
 
-- **N2 is not adopted under the registered rule.** False merges are 0 of 30 in Ukrainian and 3 of 30 (10 %) in
-  Russian, above the 5 % bar. The dependency checks pass. The report stops for the owner. The choices, as the
-  numbers read:
-  - **adopt N2 as an exception.** Two of the three Russian false merges join a common noun's case forms across its
-    instances, which is the join exact keys already make between two mentions of one form of that noun. Counting
-    names only, Russian has 1 of 30 (3.3 %). Entities fall by 9.4 % in Ukrainian and 10.4 % in Russian, and English
-    keys do not change.
-  - **keep today's keys**, with N1's deterministic rules only. A name's case forms then stay separate entities, and
-    the demonstration does not show them as one.
+- **N2 is adopted by the owner's decision, not by the registered rule.** False merges are 0 of 30 in Ukrainian and
+  3 of 30 (10 %) in Russian, so the registered bar of 5 % does not adopt N2 on Russian. On this report's PR the owner
+  set the bar at 15 % after these numbers were known, which both languages meet, and adopted N2 for both
+  (2026-12-15); the rule above stays as it was registered. The dependency checks pass. Two of the three Russian
+  false merges join a common noun's case forms across its instances, which is the join exact keys already make
+  between two mentions of one form of that noun; counting names only, Russian has 1 of 30 (3.3 %). Entities fall by
+  9.4 % in Ukrainian and 10.4 % in Russian, and English keys do not change.
 - **The exception for `date` and `product` stays:** one of N3's 19 extra joins is a false merge under the rule. Dates
   and products keep `canon`'s key, and the resolver keys by label (plan, decision 3). Beyond the rule: the dictionary
   gives some date words another word's lemma, and it splits one year's forms between lemmas, so lemmatised dates would
@@ -486,13 +484,12 @@ word in `words` otherwise. A Latin word with an apostrophe beside Cyrillic ones 
 - **Passing the stop-word lists through `words` does not suffice:** 13 case forms are missed. L3.5a (#237) builds
   each list from the lemmas of its words and of their case forms, reviewed so that no content word enters, and adds
   the missing conjunction. How terms read as lemmas is seen at the gate (L3.7, #239).
-- Beyond the rules, for L3.4 (#236), if N2 is adopted:
+- Beyond the rules, for L3.4 (#236):
   - a word of one letter is left as it is (an initial);
   - the dictionary default stays Ukrainian (a Russian default moves the errors to Ukrainian text, 10.5 % against
     10.6 %);
   - a lemma chain is followed until a form repeats, ending at its fixed point or, when it cycles, at the cycle's
     smallest form.
 
-For the owner as well: the dictionaries' data is share-alike (CC BY-SA 3.0), and the Ukrainian package's metadata also
-names GPLv3. The owner's decision on N2 is asked on this report's PR and written here before it merges (plan,
-decision 1); L3.4 waits for it. Developer 2 reviews the examples of 03 §3.2.
+Still for the owner: the dictionaries' data is share-alike (CC BY-SA 3.0), and the Ukrainian package's metadata also
+names GPLv3; L3.4 (#236) names them again where it adds the dependency. Developer 2 reviews the examples of 03 §3.2.
