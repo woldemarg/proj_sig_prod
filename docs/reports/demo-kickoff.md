@@ -38,7 +38,8 @@ one pre-warm a load? How long does a load take to its first epoch and to its fir
   Windows 11 with WSL 2.
 - The stack with models, `compose.yaml` and `models.yaml`, with an environment file outside the repository that
   names a project and ports of its own and the chat provider's key, so that the gateway runs on
-  `gateway.models-chat.json`. `up --wait --build` took 14 minutes with Docker's build cache warm.
+  `gateway.models-chat.json` (since PL-109, `gateway.qwen3-chat.json`). `up --wait --build` took 14 minutes with
+  Docker's build cache warm.
 - The administrator created corpus `kickoff` without profiles, so that it bound the deployment's defaults: the
   `qwen3` embedding and growth profiles and the summary profile. An operator loaded the first 60 titles of
   `web/demo/titles.txt` (`submissions:load`). `seal.max_chunks` kept its default, 400.
