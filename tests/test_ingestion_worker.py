@@ -10,13 +10,14 @@ import math
 import threading
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from ig_ingestion import api, splitter, worker
+from ig_ingestion import api, sealing, splitter, worker
 from ig_ingestion.worker import RoutesReady
 from ingestiontest import (
     CURATOR,
@@ -474,3 +475,97 @@ def test_a_document_without_text_is_ready_with_no_chunks(client: TestClient, url
     assert run(url, blobs, Gateway())
     [version] = client.get(f"{DOCUMENTS}/{body['document_id']}", headers=READER).json()["versions"]
     assert (version["state"], version["chunk_count"]) == ("ready", 0)
+
+
+# Automatic sealing (02 §7.3, PL-105): the finish of a document's version seals.
+BATCHES = "SELECT batch_seq, chunks_added, documents FROM ingestion.batches ORDER BY batch_seq"
+WAITING = "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+
+
+def chunks_of(text: str) -> int:
+    sizes = SPLITTING["chunk_size"], SPLITTING["chunk_overlap"], SPLITTING["separators"]
+    return len(splitter.split(worker._parse(text.encode()), *sizes))
+
+
+def loaded(client: TestClient, url: str, titles: dict[str, bytes | None]) -> str:
+    """A load of `titles` as its job leaves it once every title is fetched: each title's document registered under the
+    load's submission and recorded on its row, or the title skipped (no content); its submission."""
+    answer = client.post(
+        "/v1/corpora/c/submissions:load", json={"label": "l", "titles": list(titles)}, headers=OPERATOR
+    )
+    submission = answer.json()["submission_id"]
+    for ordinal, (title, content) in enumerate(titles.items(), 1):
+        document = None if content is None else register(client, title, content, submission_id=submission).json()
+        with connect(url, "ingestion") as conn:
+            conn.execute(
+                "UPDATE ingestion.submission_titles SET document_id = %s, skipped = %s"
+                " WHERE submission_id = %s AND ordinal = %s",
+                (document and document["document_id"], None if document else "no article", submission, ordinal),
+            )
+    return submission
+
+
+def test_a_finish_seals_while_the_pending_chunks_reach_the_cap_and_a_version_above_it_alone(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    texts = [TEXT.replace("words", f"wor{n}s") for n in range(3)] + [TEXT + " word" * 80]
+    k = chunks_of(texts[0])
+    assert {chunks_of(text) for text in texts[:3]} == {k} and chunks_of(texts[3]) > 2 * k
+    for n, text in enumerate(texts):
+        register(client, f"d{n}", text.encode())
+    sealed = []
+    while run(url, blobs, Gateway(), max_chunks=2 * k):
+        sealed.append(rows(url, BATCHES))
+    first, second = (1, 2 * k, 2), (2, k, 1)  # the first two reach the cap exactly
+    assert sealed == [[], [first], [first], [first, second, (3, chunks_of(texts[3]), 1)]]
+    query = "SELECT correlation_id::text, job_id::text FROM pipeline.jobs ORDER BY enqueue_seq"
+    jobs = rows(url, query)
+    by = [(e["correlation_id"], e["causation_id"]) for e in logged_events(url) if e["event_type"] == sealing.SEALED]
+    assert by == [jobs[1], jobs[3], jobs[3]]  # each batch is the chain of the finish that sealed it, and its cause
+
+
+def test_the_last_document_of_a_load_seals_the_rest_when_it_fails_and_a_plain_submission_does_not(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    plain = client.post("/v1/corpora/c/submissions", json={"label": "p", "declared_documents": 1}, headers=OPERATOR)
+    register(client, "p", b"one two", submission_id=plain.json()["submission_id"])
+    assert run(url, blobs, Gateway()) and rows(url, BATCHES) == []  # a submission without titles has no end it sees
+    loaded(client, url, {"A": b"three four", "Gone": None, "B": b"five six"})  # a title skipped before the end
+    assert run(url, blobs, Gateway()) and rows(url, BATCHES) == []  # B is still to be processed
+    refused = Gateway()
+    refused.failures.append(error(403, "forbidden", False))
+    assert run(url, blobs, refused) and rows(url, BATCHES) == []  # B's job is dead, its version still processing
+    assert sweep(url) == 1
+    assert rows(url, BATCHES) == [(1, 2, 2)]  # the sweep that failed B sealed the rest: p and A
+
+
+def test_two_last_documents_finishing_at_once_seal_the_rest_once_each_waiting_for_the_seal_lock_without_its_row(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    submission = loaded(client, url, {"A": b"one two", "B": b"three four"})
+    [(ids,)] = rows(url, "SELECT array_agg(document_id) FROM ingestion.documents WHERE submission_id = %s", submission)
+    with ThreadPoolExecutor(2) as pool, connect(url) as holder, holder.transaction():
+        holder.execute(f"SELECT pg_advisory_xact_lock({sealing.LOCK})", ("c",))
+        finishes = [pool.submit(run, url, blobs, Gateway()) for _ in range(2)]
+        assert until(lambda: rows(url, WAITING) == [(2,)])
+        # neither holds its document's row while it waits, so a seal that holds the lock may take it (02 §7.3)
+        free = "SELECT document_id FROM ingestion.documents WHERE document_id = ANY(%s) FOR UPDATE NOWAIT"
+        assert len(rows(url, free, ids)) == 2
+    assert all(finish.result() for finish in finishes)
+    assert rows(url, BATCHES) == [(1, 2, 2)]  # the second sees the first finished and seals both, once
+
+
+def test_a_sweep_waits_for_the_seal_lock_without_the_failed_documents_row(
+    client: TestClient, url: str, blobs: Path
+) -> None:
+    document = register(client, "a", b"one two").json()["document_id"]
+    refused = Gateway()
+    refused.failures.append(error(403, "forbidden", False))
+    assert run(url, blobs, refused)  # its job dead, its version still processing
+    with ThreadPoolExecutor(1) as pool, connect(url) as holder, holder.transaction():
+        holder.execute(f"SELECT pg_advisory_xact_lock({sealing.LOCK})", ("c",))
+        swept = pool.submit(sweep, url)
+        assert until(lambda: rows(url, WAITING) == [(1,)])
+        free = "SELECT document_id FROM ingestion.documents WHERE document_id = %s FOR UPDATE NOWAIT"
+        assert len(rows(url, free, document)) == 1  # the lock order of a seal (02 §7.3)
+    assert swept.result() == 1

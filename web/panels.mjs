@@ -39,7 +39,7 @@ export function el(tag, text, props = {}) {
 
 export const button = (text, onclick) => el("button", text, { type: "button", onclick });
 
-function list(items, render) {
+export function list(items, render) {
   const ul = el("ul");
   for (const item of items) {
     const li = el("li");
@@ -49,7 +49,7 @@ function list(items, render) {
   return ul;
 }
 
-function section(title, ...children) {
+export function section(title, ...children) {
   const part = el("section");
   part.append(el("h3", title), ...children);
   return part;
@@ -82,23 +82,31 @@ export function showSummary(part, { summary, text, error, ended }, refresh) {
   part.replaceChildren(...shown);
 }
 
-// A node's details; the summary's part, which a stream fills, is returned (empty for a node without one).
-export function showNode(panel, detail, go) {
-  const parts = [el("h2", named(detail)), el("p", `${detail.node_ref} · ${detail.status}`, { className: "meta" })];
+// A node's details with the parts of sources.mjs's `showAround` (its `level`, `top` above its name, `body` after its
+// summary, the parent left to its `path`); the summary's part, which a stream fills, is returned (empty without one).
+export function showNode(panel, detail, go, place = {}) {
+  const parts = [...(place.top ?? []), el("h2", named(detail))];
+  const said = [place.level, detail.node_ref, detail.status].filter(Boolean).join(" · ");
+  parts.push(el("p", said, { className: "meta" }));
   if (detail.redirect?.length) parts.push(section("Became", list(detail.redirect, (ref) => button(ref, () => go.node(ref)))));
-  if (detail.parent) parts.push(section("Part of", button(detail.parent, () => go.node(detail.parent))));
+  if (detail.parent && !place.path) {
+    parts.push(section("Part of", button(detail.parent, () => go.node(detail.parent))));
+  }
   const summary = el("section");
   if (detail.summary?.text || summarisable(detail)) {
     showSummary(summary, held(detail.summary), null);
     parts.push(summary);
   }
+  parts.push(...(place.body ?? []));
   const passport = detail.passport;
   if (passport) {
     parts.push(section("Terms", el("p", passport.top_terms.map((t) => t.term).join(", "))));
     const entity = (e) => button(`${e.form} (${e.chunks})`, () => go.entity(`entity:${e.entity_id}`));
     if (passport.top_entities.length) parts.push(section("Entities", list(passport.top_entities, entity)));
     const chunk = (c) => button(`chunk ${c.chunk_id}`, () => go.chunk(c.chunk_id));
-    if (passport.medoid_chunks.length) parts.push(section("Representative chunks", list(passport.medoid_chunks, chunk)));
+    if (passport.medoid_chunks.length && !place.chunks) {
+      parts.push(section("Representative chunks", list(passport.medoid_chunks, chunk)));
+    }
   }
   parts.push(section("Counts", el("pre", JSON.stringify(detail.counts, null, 1))));
   panel.replaceChildren(...parts);
@@ -111,6 +119,7 @@ export function showChunk(panel, chunk, go) {
     el("h2", chunk.document.title),
     el("p", `chunk ${chunk.chunk_id}${path ? ` · ${path}` : ""}${chunk.retired ? " · retired" : ""}`, { className: "meta" }),
     el("p", chunk.text, { className: "text" }),
+    button("Open in its document", () => go.document(chunk.chunk_id)),
   ];
   const concept = (c) => button(`${c.node_ref} (${c.weight.toFixed(2)})`, () => go.node(c.node_ref));
   if (chunk.concepts.length) parts.push(section("Concepts", list(chunk.concepts, concept)));

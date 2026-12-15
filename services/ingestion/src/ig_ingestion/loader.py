@@ -11,7 +11,8 @@ run left. It calls the API through the edge proxy (11 §6) with the proxy's toke
 Its functions are the load job's too (`ingestion.load_articles`, 02 §7.7: `handler`), which the ingestion process runs
 on a worker thread of its own. The job fetches its submission's titles that hold no document yet, registers each
 through the service's own API over the loopback with an operator's identity, records on the title's row its document
-or why it has none, waits until no document job of the submission is queued or running, and seals.
+or why it has none, waits until no document job of the submission is queued or running, and seals what is left (its
+documents seal as they finish, 02 §7.3); it completes with `ingestion.load.completed.v1`.
 """
 
 import argparse
@@ -45,7 +46,7 @@ DELAY, RETRIES = 1.5, 3  # the prototype's fetch: the pause before a request, do
 WAIT = 300.0  # seconds a title may wait in all on the source's 429s; a 429 beyond them spends a try
 POLL, WAITING = 2.0, {"registered", "processing"}  # seconds between two reads of the documents still waiting
 MEDIA_TYPES = {".txt": "text/plain", ".md": "text/markdown"}
-JOB = "ingestion.load_articles"
+JOB, LOADED = "ingestion.load_articles", "ingestion.load.completed.v1"
 IDENTITY = {"X-User-Id": JOB, "X-User-Roles": "operator"}  # the load job's, which the proxy would otherwise set
 Document = tuple[str, str, bytes, str]  # external id, title, content, media type
 Sleep = Callable[[float], None]
@@ -255,7 +256,8 @@ def handler(
         with _own(ready):
             seal(api, corpus, chain)
         sealed = task.conn.execute(SEALED, (corpus, task.job["correlation_id"])).fetchall()
-        with task.finish([], {"documents": documents, "skipped": skipped, "batches": [seq for (seq,) in sealed]}):
+        result = {"documents": documents, "skipped": skipped, "batches": [seq for (seq,) in sealed]}
+        with task.finish([(LOADED, f"job:{task.job['job_id']}", result)]):  # [Proposed, PL-107] the load's end
             pass
 
     return load_articles

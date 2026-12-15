@@ -566,6 +566,20 @@ times, and moves its window to the `position` of a node reached in another branc
 and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's `events:stream` arrives
 with Stage 10.
 
+[Proposed, PL-108] **A node's place and sources (L4).** A topic's or a community's panel names its level beside its
+reference (a domain is a level-2 community, a community a level-1 one, a topic a concept) and lists its parents above
+its name, each with its level, asked for at most twice, each a step up. A community lists its first ten children with
+their names from `GET /map` with `parent`, as the map draws them, and how many more there are; a topic's children are
+chunks and are not listed. The panel lists the node's documents with `limit=10`: each with its share of the node as a
+bar drawn against the largest, the node's share of the document, and its chunks, under a line that says what the two
+shares are, and how many documents are left (`total` less those listed). Its representative chunks, three at most, show
+their text. A document or a chunk opens the document's view: the text of the chunk's section from `getChunk` with
+`context = section`, the chunk marked and scrolled to, cut at its offsets counted as code points (`sources.mjs`, two
+text nodes and a `mark` holding the chunk, nothing parsed as markup); a chunk's panel opens it too. From a topic to its
+marked chunk is two clicks; from a domain, four. The parts of a panel are asked for at once, and one that fails is left
+out. Every panel opened from another, a node's, an entity's, a chunk's, a document's or search results, has a step back,
+through the last twenty; a new map or the list starts afresh.
+
 [Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;

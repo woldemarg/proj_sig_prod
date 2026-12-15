@@ -12,9 +12,9 @@ On an empty database it does what a person does on the start page:
 - a reader follows the load as the page does, through the corpus's record in the list, its newest submission and
   its status, until the load's job has succeeded, the map of its run is served, the pre-warm is done and the corpus
   is settled;
-- the load sealed several batches together (the override's batch holds one chunk), each epoch asked for a run and
-  the coalescing kept them to at most one a batch, the last on the epoch of its last batch (PL-106); one pre-warm
-  (PL-107); the map has nodes.
+- each article was sealed as its own batch when it was ready (PL-105; the override's batch holds one chunk), each epoch
+  asked for a run and the coalescing kept them to at most one a batch, the last on the epoch of its last batch (PL-106);
+  one pre-warm (PL-107); the map has nodes.
 
 Then every container is restarted at once, as after the host's restart: the stack comes back by itself, the corpus is
 listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
@@ -101,7 +101,7 @@ def main() -> int:
     result = newest["job"]["result"]
     assert (result["documents"], result["skipped"], newest["documents"]) == (len(TITLES), 0, {"ready": len(TITLES)})
     assert (record["last_sealed_batch"], status["run_id"]) == (result["batches"][-1], record["last_run"]), record
-    assert len(result["batches"]) > 1, result  # sealed together, by the override's batch of one chunk
+    assert len(result["batches"]) == len(TITLES), result  # an article's one chunk fills the override's batch
     mapped = call("reader", "GET", f"/corpora/{CORPUS}/map")
     assert mapped["nodes"], "the served map has no node"
     before = jobs()
