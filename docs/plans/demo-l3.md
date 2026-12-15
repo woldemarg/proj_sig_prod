@@ -89,8 +89,9 @@ forms and grams; the reference's pinned numbers and the parity workflow do not m
 ## Descriptions
 
 **L3.5a** (#237). A Russian stop-word list in the passport profile and in `no_language` (a new profile id); each list
-holds the lemmas of its words and of their case forms, reviewed so that no content word enters (L3.2: passing a list
-through `words` misses case forms whose first parse is another word).
+holds its words and their case forms, reviewed so that no content word enters, and a chunk's word is compared by its
+form before its lemma (L3.2: passing a list through `words` misses case forms whose first parse is another word;
+PL-116: a list of lemmas filters content words that share a function word's lemma).
 
 **L3.5b** (#247). `tokens` and `cut` in `description/generate.py` count characters, with the characters per token
 measured on passages of three languages from the gateway's `prompt_tokens`. Slips first.
