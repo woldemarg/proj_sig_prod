@@ -37,7 +37,8 @@ export function client(token, corpus, fetching = fetch) {
     node: (ref) => call(node(ref)),
     neighbors: (ref, relation, limit) => call(`${node(ref)}/neighbors${query({ relation, limit })}`),
     subgraph: (seeds, hops, relations) => call(`${base}/subgraph${query({ seeds, hops, relations })}`),
-    chunk: (id) => call(`${base}/chunks/${encodeURIComponent(id)}`),
+    chunk: (id, context) => call(`${base}/chunks/${encodeURIComponent(id)}${query({ context })}`),
+    documents: (ref, limit) => call(`${node(ref)}/documents${query({ limit })}`),
     search: (text, mode) => call(`${base}/search`, { method: "POST", body: JSON.stringify({ query: text, mode }) }),
     status: () => call(`${base}/status`),
     // A node's summary as its event stream (06 §6.1): the text as it comes; a refusal before it is an ApiError.
