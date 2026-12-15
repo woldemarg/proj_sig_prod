@@ -1,0 +1,18 @@
+{
+  "target": {"concepts": 500, "related_pairs": 477},
+  "seeds": [42, 7, 1234],
+  "analytics_profile": "demo",
+  "arms": [
+    {"name": "control-qwen3", "vectors": "qwen3", "factor": 0.9, "peers": 7,
+     "expect": {"concepts": 500, "related_pairs": 477, "memberships": 25010, "isolated_concepts": 62, "components": 75, "edges_entity": 5281}},
+    {"name": "control-gemini", "vectors": "gemini", "factor": 0.33, "peers": 21,
+     "expect": {"concepts": 522, "related_pairs": 484, "memberships": 25609, "isolated_concepts": 144, "components": 153, "edges_entity": 2440}},
+    {"name": "raw", "vectors": "gemini"},
+    {"name": "mixture", "vectors": "gemini", "scale_mixture": true},
+    {"name": "centred", "vectors": "gemini", "centre": true},
+    {"name": "centred-mixture", "vectors": "gemini", "centre": true, "scale_mixture": true},
+    {"name": "centred-frozen", "vectors": "gemini", "centre": true, "mean_batches": 3},
+    {"name": "centred-abtt", "vectors": "gemini", "centre": true, "components": 8},
+    {"name": "qwen3-centred", "vectors": "qwen3", "centre": true}
+  ]
+}
