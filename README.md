@@ -8,6 +8,7 @@ InsightGraph будує граф знань із корпусу текстів �
 PostgreSQL, які будують граф інкрементально, батч за батчем.
 
 Стан розробки, віхи й етапи — у дорожній карті ([12 §2](docs/ssd/12-implementation-roadmap.md#2-stages-at-a-glance));
+поточна віха — старт демо: карта після першої епохи, що росте з кожною партією ([план](docs/plans/demo-kickoff.md));
 плани віх — у [`docs/plans/`](docs/plans), звіти — у [`docs/reports/`](docs/reports), специфікація — у
 [`docs/ssd/`](docs/ssd/README.md), правила розробки, gate і тести — в [`AGENTS.md`](AGENTS.md).
 

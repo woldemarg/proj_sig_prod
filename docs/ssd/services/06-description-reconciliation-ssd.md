@@ -386,7 +386,7 @@ answers in the summary's shape, so the stack shows summaries without a provider.
 |---|---|---|
 | consumes job | `description.refresh_concepts` | scope: epoch; ordered, coalesced |
 | consumes job | `description.refresh_communities` | scope: run; ordered; enqueued only when the concept passports have reached the run's `based_on_epoch` ([01 §8](../01-target-architecture.md#8-orchestration-strategy)) |
-| consumes job | `description.prewarm` | scope: run; only if a `summary` profile is bound to the corpus |
+| consumes job | `description.prewarm` | scope: run; only if a `summary` profile is bound to the corpus and, [Proposed, PL-107], the corpus is quiet ([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)) |
 | emits | `description.passports.updated.v1` | `scope`, `basis`, `nodes_updated`, `summaries_staled`, `passport_profile`; [Proposed, PL-76] `members_without_parts` in the community scope |
 | emits | `description.summaries.generated.v1` | `origin`, `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | calls | `llm-gateway` `POST /v1/chat/completions`, route `summary` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
@@ -591,6 +591,12 @@ jobs, which wait while it runs.
 `prewarm.levels` as below them, by the size the selection already ranks by: a community's memberships, a concept's
 member count. The `top_n` largest are chosen first, as above, so the floor only drops nodes from them and never reaches
 further down. A reader's request still generates such a node.
+
+[Proposed, PL-107] The coordinator asks for the pre-warm only on a quiet corpus
+([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)): the run's epoch covers the corpus's
+newest sealed batch, and no document or load job of the corpus is queued or running. A load therefore pre-warms once,
+at its last run, however many runs its batches bring; the check above, that the run is still current, stays for a
+run superseded while its job waits.
 
 [Intended] The proposal also pre-warms the most visited nodes. `summaries.requests` counts on-demand requests per
 node so that this can be added without a new data flow; it is not used in the first version (section 12, D-3).

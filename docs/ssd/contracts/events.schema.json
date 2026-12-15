@@ -11,6 +11,7 @@
       "ingestion.document.ready.v1",
       "ingestion.document.failed.v1",
       "ingestion.batch.sealed.v1",
+      "ingestion.load.completed.v1",
       "entity.batch.extracted.v1",
       "entity.batch.resolved.v1",
       "graph.latent.grown.v1",
@@ -37,6 +38,7 @@
     { "if": { "properties": { "event_type": { "const": "ingestion.document.ready.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.document.ready.v1" } } } },
     { "if": { "properties": { "event_type": { "const": "ingestion.document.failed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.document.failed.v1" } } } },
     { "if": { "properties": { "event_type": { "const": "ingestion.batch.sealed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.batch.sealed.v1" } } } },
+    { "if": { "properties": { "event_type": { "const": "ingestion.load.completed.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/ingestion.load.completed.v1" } } } },
     { "if": { "properties": { "event_type": { "const": "entity.batch.extracted.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/entity.batch.extracted.v1" } } } },
     { "if": { "properties": { "event_type": { "const": "entity.batch.resolved.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/entity.batch.resolved.v1" } } } },
     { "if": { "properties": { "event_type": { "const": "graph.latent.grown.v1" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/payloads/graph.latent.grown.v1" } } } },
@@ -84,6 +86,15 @@
           "documents": { "$ref": "common.schema.json#/$defs/count" },
           "chunking_profile": { "$ref": "common.schema.json#/$defs/profile_id" },
           "embedding_profile": { "$ref": "common.schema.json#/$defs/profile_id" }
+        }
+      },
+      "ingestion.load.completed.v1": {
+        "type": "object",
+        "required": ["documents", "skipped", "batches"],
+        "properties": {
+          "documents": { "$ref": "common.schema.json#/$defs/count" },
+          "skipped": { "$ref": "common.schema.json#/$defs/count" },
+          "batches": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/sequence" } }
         }
       },
       "entity.batch.extracted.v1": {

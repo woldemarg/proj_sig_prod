@@ -219,7 +219,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `available_at` | timestamp | yes | earliest claim time (back-off) |
 | `lease_owner` / `lease_expires_at` | string / timestamp | when `running` | |
 | `input` | object | yes | per job type; references and watermarks only, never bulk data |
-| `result` | object or null | when `succeeded` | per job type; becomes the payload of the completion event; [Proposed, PL-99] a job type without one (section 5.1) keeps it as the job's own, as the load's `{documents, skipped, batches}` |
+| `result` | object or null | when `succeeded` | per job type; becomes the payload of the completion event; [Proposed, PL-99] a job type without one (section 5.1) keeps it as the job's own |
 | `error` | error object (section 7) or null | when `failed` or `dead` | |
 | `correlation_id`, `causation_id` | UUID | yes | |
 | `traceparent` | string | no | W3C trace context, when tracing is on |
@@ -232,7 +232,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 |---|---|---|---|---|---|---|
 | `ingestion.process_document` | `ingestion` | `document_version` | `chunking` (the embedding profile is in `input`) | no | document registration (API); `ingestion.copy_documents` | `ingestion.document.ready.v1`; a final failure appends `ingestion.document.failed.v1` instead ([02 §7.2](../services/02-ingestion-ssd.md#72-ingestionprocess_document)) |
 | `ingestion.copy_documents` | `ingestion` | `corpus` | `chunking` | no | a `rebuild_corpus` campaign | none; the documents' own jobs report |
-| `ingestion.load_articles` | `ingestion` | `corpus` | `chunking` | no | `POST …/submissions:load` (API; [Proposed, PL-99]) | none; the documents' own jobs and the seals report; its result counts the titles that hold a document and those skipped ([02 §7.7](../services/02-ingestion-ssd.md#77-a-load-ingestionload_articles)) |
+| `ingestion.load_articles` | `ingestion` | `corpus` | `chunking` | no | `POST …/submissions:load` (API; [Proposed, PL-99]) | [Proposed, PL-107] `ingestion.load.completed.v1`: the titles that hold a document, those skipped, and the batches the load sealed ([02 §7.7](../services/02-ingestion-ssd.md#77-a-load-ingestionload_articles)) |
 | `entity.extract` | `entity` | `batch` | `extractor` | no | `ingestion.batch.sealed.v1`; a `reextract` campaign | `entity.batch.extracted.v1` |
 | `entity.resolve` | `entity` | `batch`, or `corpus` for the one job of a `reresolve` campaign (input `cause = reresolve`) | `resolution` | yes; a `reresolve` on a key of its campaign | `entity.batch.extracted.v1`; a `reresolve` campaign | `entity.batch.resolved.v1` |
 | `entity.consolidate` | `entity` | `corpus` | `resolution` | yes (shares the `entity.resolve` key) | timer | `entity.batch.resolved.v1` with `cause = consolidation` |
@@ -243,7 +243,7 @@ Jobs are the only mechanism for asynchronous work. Schema: [`jobs.schema.json`](
 | `analytics.detect_communities` | `analytics` | `epoch` | `analytics` | yes, coalesced | `graph.epoch.published.v1` (policy); `POST /v1/corpora/{corpus_id}/analytics:run` (PL-51) | `analytics.run.completed.v1` |
 | `description.refresh_concepts` | `description` | `epoch` | `passport` | yes, coalesced | `graph.epoch.published.v1` | `description.passports.updated.v1` |
 | `description.refresh_communities` | `description` | `run` | `passport` | yes | `analytics.run.completed.v1` joined with `description.passports.updated.v1` (concepts) at or beyond the run's epoch | `description.passports.updated.v1` |
-| `description.prewarm` | `description` | `run` | `summary` | no | `description.passports.updated.v1` (community scope) | `description.summaries.generated.v1` |
+| `description.prewarm` | `description` | `run` | `summary` | no | `description.passports.updated.v1` (community scope); [Proposed, PL-107] `ingestion.load.completed.v1`, for the newest run with community passports; either only on a quiet corpus ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)) | `description.summaries.generated.v1` |
 | `navigation.build_layout` | `navigation` | `run` | `layout` | no | `description.passports.updated.v1` (community scope) | `navigation.layout.built.v1` |
 
 "Coalesced" means that a newer trigger raises the key's queued job of highest sequence to its epoch instead of adding
@@ -282,13 +282,14 @@ rows through the producer's read contract (section 8). Schema: [`events.schema.j
 | `ingestion.document.ready.v1` | `ingestion` | `coordinator` (progress) | `document_id`, `document_version`, `chunk_count`, `chunking_profile`, `embedding_profile` |
 | `ingestion.document.failed.v1` | `ingestion` (the worker, on a job's final failure) | `coordinator` (progress, alerting) | `document_id`, `document_version`, `stage`, `error` |
 | `ingestion.batch.sealed.v1` | `ingestion` | `coordinator` (triggers `entity.extract`, `graph.grow_latent`) | `batch_id`, `batch_seq`, `chunks_added`, `chunks_retired`, `documents`, `chunking_profile`, `embedding_profile` |
+| `ingestion.load.completed.v1` | `ingestion` (the load job; [Proposed, PL-107]) | `coordinator` (triggers `description.prewarm` on a quiet corpus) | `documents`, `skipped` (counts of titles), `batches` (the `batch_seq` of each batch the load sealed); subject `job:<job_id>` |
 | `entity.batch.extracted.v1` | `entity` | `coordinator` (triggers `entity.resolve`) | `batch_id`, `batch_seq`, `texts_extracted`, `texts_cached`, `items_failed`, `extractor_profile` |
 | `entity.batch.resolved.v1` | `entity` | `coordinator` (triggers `graph.build_structural`) | `batch_seq` (null for consolidation and `reresolve`), `cause` (`batch`, `consolidation`, `reresolve`), `through_change_seq`, `entities_created`, `entities_merged`, `links_added`, `links_removed`, `resolution_profile` |
 | `graph.latent.grown.v1` | `graph` | `coordinator` (join for `graph.publish_epoch`) | `batch_seq` (null for consolidation), `cause` (`batch`, `consolidation`, `rebuild`), `growth_run`, `concepts_total`, `concepts_minted`, `concepts_merged`, `related_edges`, `growth_profile` |
 | `graph.structural.built.v1` | `graph` | `coordinator` (join for `graph.publish_epoch`) | `batch_seq` (null unless `cause = batch`), `cause` (`batch`, `consolidation`, `threshold_sweep`, `reresolve`), `through_change_seq`, `anchors_bridging`, `names_bridging`, `comention_edges`, `structural_profile` |
 | `graph.epoch.published.v1` | `graph` | `coordinator` (triggers `analytics.detect_communities`, `description.refresh_concepts`) | `epoch`, `cause`, `through_batch_seq`, `growth_run`, `counts`, `changed_concepts`, `changed_entities` |
 | `analytics.run.completed.v1` | `analytics` | `coordinator` (first input of the join for `description.refresh_communities`) | `run_id`, `based_on_epoch`, `levels`, `communities_by_level`, `lineage` (counts per lineage event type), `analytics_profile` |
-| `description.passports.updated.v1` | `description` | `coordinator` (community scope: triggers `navigation.build_layout` and `description.prewarm`; concept scope: second input of the join for `description.refresh_communities`) | `scope` (`concepts` or `communities`), `basis` `{epoch, run_id?}` (community scope: the run and its `based_on_epoch`), `nodes_updated`, `summaries_staled`, `passport_profile`; `members_without_parts` (community scope, PL-76) |
+| `description.passports.updated.v1` | `description` | `coordinator` (community scope: triggers `navigation.build_layout`, and `description.prewarm` on a quiet corpus; concept scope: second input of the join for `description.refresh_communities`) | `scope` (`concepts` or `communities`), `basis` `{epoch, run_id?}` (community scope: the run and its `based_on_epoch`), `nodes_updated`, `summaries_staled`, `passport_profile`; `members_without_parts` (community scope, PL-76) |
 | `description.summaries.generated.v1` | `description` | `coordinator` (progress, audit) | `origin` (`prewarm` or `on_demand`), `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | `navigation.layout.built.v1` | `navigation` | `coordinator` (progress, audit) | `run_id`, `levels`, `nodes`, `layout_profile` |
 | `pipeline.job.dead.v1` | `coordinator` | operators (alerting) | `job_id`, `job_type`, `scope`, `error` |
