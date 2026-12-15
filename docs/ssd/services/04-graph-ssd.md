@@ -146,6 +146,108 @@ not a calibration either.
 
 `N` is the number of current chunks of the corpus at the batch being applied.
 
+### 3.3 Calibrating a growth profile for an embedding model
+
+[Proposed, PL-110] A growth profile belongs to the geometry of the vectors it grows (section 3.1). The count-fitted
+factor of PL-64 and PL-109 keeps a map's size near a target, not its shape. On the same texts, Gemini's vectors under
+the fitted `gemini` profile grow a map with more than twice as many isolated concepts as Qwen3's, and ten concepts
+hold nine tenths of its memberships ([report](../../reports/gemini-growth-profile.md)). From Stage 5 on, a growth
+profile for a new embedding model is calibrated by the pipeline below. The harness is `tools/topology`, and the
+experiments that test the pipeline on Gemini's vectors are pre-registered in the
+[topology experiments' plan](../../plans/gemini-topology-experiments.md).
+
+1. **Reference baseline.** It has two roles, and neither keeps texts or vectors.
+   - **The calibration distributions:** the reference space's quantiles of random-pair cosines and of
+     nearest-neighbour cosines, and its mean cosine. They need no row alignment, so they still serve after a change of
+     chunker or chunk size, although chunk size moves them too.
+   - **The control's panel:** the network markers of the reference corpus grown under its own profile, on three
+     seeds, with its growth curve. It is a fair gate only while the calibration corpus and its chunking are the
+     baseline's.
+2. **Geometry card.** The card of the new space, computed in seconds without growth: the mean pairwise cosine, the two
+   quantile sets, the variance share of the leading directions and the hubness. It also gives the cone ratio
+   `ρ = (1 − mean cosine of the new vectors) / (1 − mean cosine of the reference's)`.
+3. **The cheapest intervention first.**
+   - **3a. Growth values only.**
+     - The cosine-scale values of section 3.1 go through the quantile map from the reference's random-pair cosines
+       to the new space's; `soft_merge_low` goes through the nearest-neighbour quantiles.
+     - `reconstruction_error_tolerance` and `dead_concept_penalty` are multiplied by `ρ`, and `max_centroid_step` by
+       `√ρ`.
+     - `mixture_ratio` becomes `1 − ρ · (1 − mixture_ratio)`.
+     - The peers are fitted to the reference's related-pair count.
+
+     The embedding profile and search do not change, and a corpus moves by `regrow` (section 7.7).
+   - **3b. A frozen transform of the vectors**, only when 3a is not adoptable: the vectors minus a frozen mean, never a
+     running one (ING-6), and optionally minus the leading directions. Where the transform lives is G-8 (below).
+4. **Gate and hold-out.** An arm is adoptable only when it is *no worse than the control* and passes the hold-out.
+   Among adoptable arms the cheapest family wins (growth values, then a stored transform, then a model request), a tie
+   going to the higher agreement with the documents. If no arm is adoptable, no growth profile is calibrated and the
+   count-fitted factor stays the fallback, still not a calibration.
+   - **No worse than the control.** Every bound is one-sided, so a graph healthier than the control always holds. At
+     each of three seeds:
+     - the latent and the supergraph isolated shares, the single-member share and the ten largest concepts' share
+       are at most the control's worst seed plus its seed range;
+     - the supergraph's giant-component share is at least the control's worst seed minus its seed range;
+     - the level-2 community count lies between a readable floor and the control's highest seed plus its range;
+     - a range is never narrower than a fixed `ε`;
+     - the concept count is within 40 % of the target;
+     - the agreement of the level-1 communities with the documents (adjusted mutual information) is not below the
+       control's lowest seed by more than a margin.
+   - **Hold-out.** Every quantity taken from the data comes from the first half of the batches: the mean, the leading
+     directions, `ρ`, the quantile maps, and a fitted factor and peers, the latter fitted against the control's counts
+     after the same batches. The graph then grows on all batches at three seeds and is judged by the same bounds.
+
+**Roll-out.**
+
+- **Compatibility.** A growth profile names the vector space it was calibrated for by the fields that decide a stored
+  passage vector: model, dimensions, unit length, passage prefix, centring and the transform's hash. The coordinator
+  refuses a binding that differs in any of them. A change of route, batch size or timeouts changes the embedding
+  profile's id, but not this key.
+- **Moving a corpus.** `regrow` for a new growth profile; `rebuild_corpus` for a new embedding profile
+  ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); then `reanalyse` and
+  `repassport`.
+- **Order.** The growth calibration comes before the analytics calibration
+  ([05 §12](05-analytics-ssd.md#12-open-questions-and-decisions), A-2), since the level sizes depend on the topology.
+- **Scale modes.** Growth profiles in the `ann` and `sampled` modes are calibrated by the same pipeline.
+
+**Where a frozen transform lives (G-8).** The source of the mean decides which placements are possible:
+
+| Source of the mean | Placement it allows | Why |
+|---|---|---|
+| a constant of the model, kept in the profile | A or B | known before any document is embedded |
+| the corpus's own first batches | B only | ingestion stores a document's vectors before those batches are sealed, so the mean is not yet known; it would live with the growth run |
+
+The two placements compare as follows:
+
+| Placement | Vectors | Code touched | Moving a corpus | Search and the map |
+|---|---|---|---|---|
+| A: a new embedding profile that stores transformed vectors | one space everywhere | the ingestion worker, which refuses such a profile today ([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document)); the query path of navigation, which falls back to lexical search under it ([07 §8](07-navigation-ssd.md#8-integration-requirements)) | `rebuild_corpus` (Stage 5, not built) | one space; search changes and needs the retrieval gate |
+| B: the growth profile transforms on read | stored raw; the graph lives in the transformed space | the latent growth's reads of the vectors; description, which must apply the same transform when it picks medoids | `regrow` (section 7.7) | two spaces: the map groups by the transformed cosine, search ranks by the raw one |
+
+B is possible only if description applies the transform and one of these holds:
+
+1. the query path re-ranks its candidates in the transformed space, which changes search and needs the retrieval
+   gate;
+2. dense search is off for the corpus;
+3. the card's neighbour overlap (the share of each row's ten nearest neighbours a transform keeps) shows that the two
+   spaces rank alike, and the owner accepts the two-space design on that number.
+
+**Absolute health bounds (G-9).** The control's panel needs an old model on the same corpus, so it cannot gate a
+corpus with other chunking or a model with no predecessor. Absolute bounds of a healthy grown graph would. The
+markers and their healthy directions are fixed here; their values are not. The experiments score these candidates
+for every arm and both controls:
+
+- a giant component of at least 0.70 of the supergraph;
+- a supergraph isolated share of at most 0.18;
+- a ten-largest share of at most 0.30;
+- a single-member share of at most 0.15;
+- a recruiting share of at least 0.45: the concepts that gain members after the batch that minted them;
+- 10 to 100 level-2 communities;
+- a level-1 to level-2 ratio of at least 1.5;
+- agreement with the documents above that of a random grouping.
+
+The report proposes values from these scores. Once validated, they replace the control's panel as the gate wherever
+the chunking differs from the baseline's.
+
 ---
 
 ## 4. Non-functional requirements
@@ -565,3 +667,5 @@ Acceptance criteria:
 | G-5 | An epoch is a lower bound, not a snapshot. Exact snapshots would need versioned rows in the largest tables. No consumer needs exactness: every derived structure is replaced by the next run and names its basis. | Proposed; revisit if a consumer must reproduce a past state |
 | G-6 | Does the latent layer keep the prototype's vector space (centred, 384 dimensions) or move to the uncentred space of the validated retrieval result? Decided with O-2 in [01 §16](../01-target-architecture.md#16-open-questions); either way it is one `embedding` profile per growth run. | Open |
 | G-7 | Whether `RELATED_TO` in `ann` mode must be exactly mutual k-nearest or may be approximate. | Open; decided by the scale-mode test |
+| G-8 | [Proposed, PL-110] Where a frozen transform of the vectors lives, when growth values alone calibrate no profile (section 3.3, step 3b): a new embedding profile that stores transformed vectors, or a growth profile that transforms them on read. The source of the mean limits the choice, and the second placement leaves search and the map in two spaces. | Open; the experiments' family V shows whether a transform is needed at all; decided at Stage 5 |
+| G-9 | [Proposed, PL-110] Absolute health bounds of a grown graph, which would gate a corpus that no control covers (section 3.3). The markers and their directions are fixed; the values are not, and the Qwen3 control itself misses three of the candidates. | Open; the experiments' report proposes values; validated at Stage 5 |

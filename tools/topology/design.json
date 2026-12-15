@@ -1,0 +1,63 @@
+{
+  "target": {"concepts": 500, "related_pairs": 477},
+  "seeds": [42, 7, 1234],
+  "analytics_profile": "demo",
+  "reference": {"arm": "control-qwen3", "vectors": "qwen3", "profile": "qwen3"},
+  "curve": [7, 14, 20, 27],
+  "rule": {
+    "primary": {
+      "latent_isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "single_member_share": {"healthy": "lower", "epsilon": 0.03},
+      "top10_share": {"healthy": "lower", "epsilon": 0.03},
+      "giant_share": {"healthy": "higher", "epsilon": 0.03},
+      "communities_l2": {"healthy": "range", "epsilon": 10, "floor": 10}
+    },
+    "concepts_band": 0.4,
+    "ami_margin": 0.05,
+    "raw_arm": "raw",
+    "label_markers": ["latent_isolated_share", "isolated_share", "giant_share", "single_member_share"],
+    "label_share": 0.5,
+    "holdout_batches": 14,
+    "families": ["P", "V", "M"]
+  },
+  "candidates": {
+    "giant_share": ["min", 0.7],
+    "isolated_share": ["max", 0.18],
+    "top10_share": ["max", 0.3],
+    "single_member_share": ["max", 0.15],
+    "recruiting_share": ["min", 0.45],
+    "communities_l2": ["range", [10, 100]],
+    "l1_l2_ratio": ["min", 1.5],
+    "ami_documents": ["min", 0.0]
+  },
+  "shape": {
+    "peers": [7, 14, 21, 30, 40],
+    "floor_shift": [0.0, -0.05],
+    "lambda_ent": [0.25, 0.5, 1.0],
+    "resolution_l1": [0.5, 0.75, 1.0],
+    "resolution_l2": [0.25, 0.5, 0.75]
+  },
+  "arms": [
+    {"name": "control-qwen3", "vectors": "qwen3", "factor": 0.9, "peers": 7,
+     "expect": {"concepts": 500, "related_pairs": 477, "memberships": 25010, "isolated_concepts": 62, "components": 75, "edges_entity": 5281}},
+    {"name": "control-gemini", "vectors": "gemini", "factor": 0.33, "peers": 21,
+     "expect": {"concepts": 522, "related_pairs": 484, "memberships": 25609, "isolated_concepts": 144, "components": 153, "edges_entity": 2440}},
+    {"name": "transfer", "family": "P", "vectors": "gemini", "transfer": true},
+    {"name": "transfer-full", "family": "P", "vectors": "gemini", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "centred-transfer", "family": "V", "vectors": "gemini", "centre": true, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "centred-frozen-transfer", "family": "V", "vectors": "gemini", "centre": true, "mean_batches": 3, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "raw", "family": "P", "vectors": "gemini"},
+    {"name": "tolerance", "family": "P", "vectors": "gemini", "rules": ["tolerance"]},
+    {"name": "mixture", "family": "P", "vectors": "gemini", "rules": ["mixture"]},
+    {"name": "tolerance-mixture", "family": "P", "vectors": "gemini", "rules": ["tolerance", "mixture"]},
+    {"name": "step", "family": "P", "vectors": "gemini", "rules": ["step"]},
+    {"name": "soft-merge", "family": "P", "vectors": "gemini", "rules": ["soft_merge"]},
+    {"name": "centred", "family": "V", "vectors": "gemini", "centre": true},
+    {"name": "centred-frozen", "family": "V", "vectors": "gemini", "centre": true, "mean_batches": 3},
+    {"name": "centred-abtt", "family": "V", "vectors": "gemini", "centre": true, "components": 8},
+    {"name": "qwen3-centred", "family": "check", "vectors": "qwen3", "centre": true},
+    {"name": "clustering", "family": "M", "vectors": "gemini-clustering"},
+    {"name": "clustering-centred", "family": "M", "vectors": "gemini-clustering", "centre": true}
+  ]
+}
