@@ -159,8 +159,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
-| `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, basis}` (L4) |
-| `GET /chunks/{chunk_id}/document` | — | `{document, document_version, text, chunk {chunk_id, ordinal, char_start, char_end}, retired, basis}` (L4) |
+| `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` (L4) |
 | `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` (L2) |
 | `GET /status/entity-types` | — | `{extractor_profile, labels[]}` (L2) |
 
@@ -173,22 +172,25 @@ children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the he
 arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which WP9.4 serves; `/subgraph` walks
 every relation when the request names none (PL-80, PL-81).
 
-[Proposed, PL-108] The last four operations are contracted before they are built, so that the page of L2 and L4 is
+[Proposed, PL-108] The last three operations are contracted before they are built, so that the page of L2 and L4 is
 built against their examples; each is marked `x-implemented-in` with its milestone
 ([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is made of: a
 document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks in the
 node over that sum for all the node's current chunks, a community's weights summed over its concepts in the served
 run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the document's
 weights in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads them
-(section 7.3). Each document names its chunk of highest weight in the node, which opens its text. The list stops once
-the shares reach `coverage` (0.8 by default) or at `limit`. A node whose current chunks weigh nothing lists no
-document, and neither do a concept no longer `active` and a community outside the served run, as their children list
-none (NAV-10 gives the redirect). ponytail: a node's documents add its memberships up on each request, a cost that
-grows with a community; a table of shares per run once a community holds too many. A chunk's document is the text of
-the chunk's section, the whole version's normalised text while a version has one section
-([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document)), with the chunk's `ordinal` and its offsets, which count
-Unicode code points of that text, the end excluded ([02 §5](02-ingestion-ssd.md#5-data-model-and-persistence)): a page
-highlights the chunk without joining chunks, and converts the offsets where its strings count UTF-16 units. The epochs
+(section 7.3). Each document names its chunk of highest weight in the node, its weights summed as the share sums
+them, which opens its text. The list stops once the shares reach `coverage` (0.8 by default) or at `limit`; `total`
+counts every document with a share. A node whose current chunks weigh nothing lists no document, nor does a community
+outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its
+children do. ponytail: a node's documents add its memberships up on each request, a cost that
+grows with a community; a table of shares per run once a community holds too many. A chunk's text in its document is
+`GET /chunks/{chunk_id}` with `context = section`: the section's text, the whole version's normalised text while a
+version has one section ([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document)). L4 adds to its `Chunk` the
+chunk's `ordinal` and its offsets, which count Unicode code points of that text, the end excluded
+([02 §5](02-ingestion-ssd.md#5-data-model-and-persistence)), together with their code, since the operation is
+compared with the generated document already: a page highlights the chunk without joining chunks, and converts the
+offsets where its strings count UTF-16 units. The epochs
 read `graph_api.epochs_v1`, `ingestion_api.batches_v1` and `analytics_api.runs_v1`, newest first, each with the run
 the map serves on it, else a running one, else the latest finished; the cursor names the last listed epoch, so an
 epoch published meanwhile does not shift the pages. The entity types are the `labels` of the bound `extractor`

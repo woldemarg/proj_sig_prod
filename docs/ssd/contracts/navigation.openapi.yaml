@@ -482,12 +482,15 @@ paths:
         of the served run, summed, a level-2 community's concepts being those of its level-1 communities.
         `document_share` is the document's sum in the node over its current chunks' weights in every concept: how much
         of the document the node takes, 0 when that sum is 0. A current chunk is sealed and not retired, as search
-        reads it (07 §7.3). Each document names its current chunk of highest weight in the node, ties by `chunk_id`,
-        which opens its text (`getChunkDocument`). Documents come by `share`, highest first, ties by `document_id`,
-        until their shares reach `coverage` or `limit` documents are listed; `truncated` says that `limit` stopped the
-        list first. A node whose current chunks' weights sum to 0 lists no document. A chunk or an entity is
-        `invalid_request`. A concept that is no longer `active`, and a community outside the served run, list no
-        document, as their children list none; the node's details carry its redirect (NAV-10).
+        reads it (07 §7.3). Each document names its current chunk of highest weight in the node, its weights in the
+        node's concepts summed as `share` sums them, ties by `chunk_id`; `getChunk` with `context = section` opens the
+        document's text there. Documents come by `share`, highest first, ties by `document_id`, until their shares
+        reach `coverage` or `limit` documents are listed; `truncated` says that `limit` stopped the list first, and
+        `total` counts the node's documents with a share above 0, however many are listed. A panel asks for about ten
+        (`limit=10`); without `limit` the shared default applies. A node whose current chunks' weights sum to 0 lists
+        no document. A chunk or an entity is `invalid_request`. A concept lists the documents of its chunks whatever
+        its status, as its children do; a community outside the served run lists none, and the node's details carry
+        its redirect (NAV-10).
       security:
         - userId: []
           userRoles: []
@@ -522,52 +525,7 @@ paths:
                     chunks: 2
                     chunk_id: 311
                 truncated: false
-                basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
-        '304':
-          description: Unchanged since the `ETag` the request named.
-        '400': { $ref: '#/components/responses/Error' }
-        '401': { $ref: '#/components/responses/Error' }
-        '403': { $ref: '#/components/responses/Error' }
-        '404': { $ref: '#/components/responses/Error' }
-  /v1/corpora/{corpus_id}/chunks/{chunk_id}/document:
-    parameters:
-      - $ref: '#/components/parameters/CorpusId'
-      - name: chunk_id
-        in: path
-        required: true
-        schema: { type: integer, minimum: 1 }
-    get:
-      tags: [graph]
-      operationId: getChunkDocument
-      x-implemented-in: L4
-      description: >
-        (`reader`) The text of the chunk's document version and the chunk's place in it (07 §6.1, PL-108): the text of
-        the chunk's section, which is the version's whole normalised text while a version has one section (02 §7.2),
-        the chunk's `ordinal` from 0, and its `char_start` (included) and `char_end` (excluded). The offsets count
-        Unicode code points of the version's normalised text (02 §5), which `text` is while a version has one section;
-        a client whose strings count UTF-16 units converts them, for example through `Array.from(text)`. A retired
-        chunk answers with its own version's text and `retired`; an unknown chunk is `not_found`.
-      security:
-        - userId: []
-          userRoles: []
-      parameters:
-        - $ref: '#/components/parameters/IfNoneMatch'
-      responses:
-        '200':
-          description: The document's text and the chunk's place in it.
-          headers:
-            ETag: { $ref: '#/components/headers/ETag' }
-            Cache-Control: { $ref: '#/components/headers/CacheControl' }
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DocumentText'
-              example:
-                document: { document_id: 00000000-0000-4000-8000-000000000001, external_id: doc-a.txt, title: Document A, source_uri: null }
-                document_version: 1
-                text: "First paragraph of the document.\n\nSecond paragraph of the document."
-                chunk: { chunk_id: 307, ordinal: 1, char_start: 34, char_end: 67 }
-                retired: false
+                total: 7
                 basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
         '304':
           description: Unchanged since the `ETag` the request named.
@@ -1081,10 +1039,12 @@ components:
           description: The document's current chunks with a membership in the node.
         chunk_id:
           type: integer
-          description: The document's current chunk of highest weight in the node, which opens its text.
+          description: >
+            The document's current chunk of highest weight in the node, its weights in the node's concepts summed;
+            `getChunk` with `context = section` opens the document's text there.
     NodeDocuments:
       type: object
-      required: [node_ref, items, truncated, basis]
+      required: [node_ref, items, truncated, total, basis]
       properties:
         node_ref:
           $ref: '#/components/schemas/NodeRef'
@@ -1093,33 +1053,10 @@ components:
           items:
             $ref: '#/components/schemas/NodeDocument'
         truncated: { type: boolean }
-        basis:
-          $ref: '#/components/schemas/Basis'
-    ChunkPlace:
-      type: object
-      required: [chunk_id, ordinal, char_start, char_end]
-      properties:
-        chunk_id: { type: integer }
-        ordinal: { type: integer, minimum: 0 }
-        char_start:
+        total:
           type: integer
           minimum: 0
-          description: The chunk's first Unicode code point in the version's normalised text, included.
-        char_end:
-          type: integer
-          minimum: 0
-          description: The code point after the chunk's last, excluded.
-    DocumentText:
-      type: object
-      required: [document, document_version, text, chunk, retired, basis]
-      properties:
-        document:
-          $ref: '#/components/schemas/ChunkDocument'
-        document_version: { type: integer, minimum: 1 }
-        text: { type: string }
-        chunk:
-          $ref: '#/components/schemas/ChunkPlace'
-        retired: { type: boolean }
+          description: The node's documents with a share above 0, listed or not.
         basis:
           $ref: '#/components/schemas/Basis'
     EpochBatch:

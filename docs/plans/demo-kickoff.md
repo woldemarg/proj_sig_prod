@@ -61,19 +61,20 @@ Then: this plan in `docs/plans/`, `AGENTS.md` pointing at it, 12 §2 naming the 
 
 ## L0. The navigation contract (KO-B)
 
-Four operations in `docs/ssd/contracts/navigation.openapi.yaml`, each with synthetic example answers and
+Three operations in `docs/ssd/contracts/navigation.openapi.yaml`, each with synthetic example answers and
 `x-implemented-in` naming its milestone, listed in `LATER["navigation"]` of `tests/test_openapi.py`:
 
 | Operation | Milestone | Answers |
 |---|---|---|
 | `GET /v1/corpora/{corpus_id}/nodes/{node_ref}/documents` | L4 | a node's documents by share: the membership weights of a document's current chunks in the node over those of all the node's current chunks (a community or a domain sums its topics); beside it, the share of the document the node takes; the documents that together cover 80 % of the node, a parameter with that default |
-| `GET /v1/corpora/{corpus_id}/chunks/{chunk_id}/document` | L4 | the document's full text from its section, the chunk's ordinal and its offsets in that text |
 | `GET /v1/corpora/{corpus_id}/status/epochs` | L2 | the corpus's epochs, runs and batches, by page |
 | `GET /v1/corpora/{corpus_id}/status/entity-types` | L2 | the labels of the bound extractor profile |
 
-Current chunks are sealed and not retired, as in search. Every path sits under a segment the proxy already sends to
-navigation (`nodes`, `chunks`, `status`), so the `Caddyfile` does not change. The owner approves the ranking formula
-and the 80 % default. 07 §6, PL-108, and in chapter 10 the names it lacks.
+A chunk's text in its document is `GET …/chunks/{chunk_id}?context=section`, the version's whole text; L4 adds the
+chunk's ordinal and its offsets to that answer, with their code. Current chunks are sealed and not retired, as in
+search. Every path sits under a segment the proxy already sends to navigation (`nodes`, `chunks`, `status`), so the
+`Caddyfile` does not change. The owner approves the ranking formula and the 80 % default. 07 §6, PL-108, and in chapter
+10 the names it lacks.
 
 ## L1. Live epochs
 
