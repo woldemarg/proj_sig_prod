@@ -40,3 +40,7 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["igraph", "leidenalg"]  # untyped; the analytics service's community detection
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pymorphy3"]  # untyped; the Cyrillic lemmas of the shared word forms
+ignore_missing_imports = true

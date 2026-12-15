@@ -128,8 +128,9 @@ merges.
 false-merge bar of 15 % that the owner set in place of the registered 5 % (Russian: 3 of 30 sampled joins). Under them,
 `exact` normalises a key with a Cyrillic letter without a new profile type:
 
-- In a key with a Cyrillic letter, `canon` removes the quotes « » „ “ ”; in each whitespace-separated token with a
-  Cyrillic letter it takes one Unicode form (NFC) and one apostrophe for its variants (’ ʼ ‘ ′ \`).
+- `canon` takes, in each whitespace-separated token with a Cyrillic letter, one Unicode form (NFC) and one apostrophe
+  for its variants (’ ʼ ‘ ′ \`) before it strips the surrounding punctuation, so that a decomposed letter keeps its
+  mark ([Proposed, PL-115]); a key with a Cyrillic letter then loses the quotes « » „ “ ”.
 - The key of a label other than `date` and `product` has every Cyrillic word replaced by its lemma. The lemma is the
   normal form of the word's first parse, followed until a form repeats: it is the chain's fixed point or, when the
   chain cycles, the cycle's smallest form. The dictionary is `pymorphy3`'s Ukrainian one when the word holds і, ї, є
@@ -142,7 +143,11 @@ false-merge bar of 15 % that the owner set in place of the registered 5 % (Russi
   lemmas can lose a name's agreement.
 
 A key without a Cyrillic letter, its form and its canonical form are unchanged byte for byte. The profile keeps its id,
-since no corpus in Cyrillic existed before. The examples use common words and invented names. They are the agreement
+since no corpus in Cyrillic existed before. [Proposed, PL-115] The rules live in `ig_common.forms` (`tokens`, `lemma`,
+`lemmas`), which `words` and the resolver share and which knows no label; the key by label is the resolver's `key`.
+The dictionaries are the packages `pymorphy3-dicts-uk` and `pymorphy3-dicts-ru`, installed from the lock with an image;
+loading one reads its files and writes nothing. A `reresolve` replay keys mentions anew but creates no entity, so on a
+corpus keyed before these rules it fails with `conflict`; none exists. The resolver's tests read the table below. The examples use common words and invented names. They are the agreement
 between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ssd.md#73-search)) and passport terms
 ([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)).
 
