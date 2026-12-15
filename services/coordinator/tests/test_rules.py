@@ -9,7 +9,7 @@ from ig_coordinator.rules import Enqueue, Event, Key, Raise, evaluate, fire_time
 SEALED, EXTRACTED, RESOLVED = "ingestion.batch.sealed.v1", "entity.batch.extracted.v1", "entity.batch.resolved.v1"
 GROWN, BUILT, EPOCH = "graph.latent.grown.v1", "graph.structural.built.v1", "graph.epoch.published.v1"
 RUN, PASSPORTS = "analytics.run.completed.v1", "description.passports.updated.v1"
-CAMPAIGN = "pipeline.campaign.completed.v1"
+CAMPAIGN, LOADED = "pipeline.campaign.completed.v1", "ingestion.load.completed.v1"
 ALL_KINDS = ("extractor", "resolution", "growth", "structural", "analytics", "passport", "summary", "layout")
 BATCH_ID = str(uuid.uuid4())
 RUN_ID = str(uuid.uuid4())
@@ -17,11 +17,13 @@ RUN_ID = str(uuid.uuid4())
 
 @dataclasses.dataclass
 class Fake:
-    """The lookups of one corpus: bound profiles, its event log (oldest first) and the state of ordering keys."""
+    """The lookups of one corpus: bound profiles, its event log (oldest first, a campaign's events among them), the
+    state of ordering keys, and whether a document or load job is open."""
 
     kinds: tuple[str, ...] = ALL_KINDS
     log: list[tuple[str, dict[str, Any]]] = dataclasses.field(default_factory=list)
     keys: dict[str, Key] = dataclasses.field(default_factory=dict)
+    open_jobs: bool = False
 
     def bound(self, kind: str) -> str | None:
         return f"{kind}:p@000000000000" if kind in self.kinds else None
@@ -32,6 +34,13 @@ class Fake:
 
     def key(self, ordering_key: str) -> Key:
         return self.keys.get(ordering_key, Key(None, None, False))
+
+    def through(self, epoch: int) -> int | None:
+        found = self.latest(EPOCH, epoch=epoch)
+        return found and found["through_batch_seq"]
+
+    def processing(self) -> bool:
+        return self.open_jobs
 
 
 def event(event_type: str, **payload: Any) -> Event:
@@ -194,24 +203,21 @@ def test_the_run_policy_asks_for_a_run_with_no_run_yet_or_enough_epochs_since_th
     ]
 
 
-def test_a_batch_epoch_behind_the_newest_sealed_batch_asks_for_no_run_and_other_epochs_are_judged_as_before() -> None:
-    def asked(trigger: Event, fake: Fake) -> list[tuple[str, str, str, int | None]]:
-        return jobs([a for a in evaluate(trigger, fake) if a.job["job_type"] == "analytics.detect_communities"])
+def test_every_epoch_asks_for_a_run_even_behind_the_newest_sealed_batch_and_the_coalescing_raises_the_queued() -> None:
+    def asked(trigger: Event, fake: Fake) -> list[Enqueue | Raise]:
+        return [a for a in evaluate(trigger, fake) if a.job["job_type"] == "analytics.detect_communities"]
 
     def ran(n: int) -> list[tuple[str, str, str, int | None]]:
         return [("analytics.detect_communities", f"epoch:{n}", "analytics.detect_communities|c", n)]
 
-    load = Fake(log=[(SEALED, sealed(n).payload) for n in range(1, 9)])  # eight batches sealed together
-    assert [asked(epoch(n), load) for n in range(1, 8)] == [[]] * 7
-    assert asked(epoch(8), load) == ran(8)  # the epoch of the newest sealed batch
-    assert asked(epoch(1), Fake(log=[(SEALED, sealed(1).payload)])) == ran(1)  # a batch sealed alone
-    assert asked(epoch(1), Fake()) == ran(1)  # an open batch has no sealed event: it holds nothing back
-    for cause in ("consolidation", "rebuild"):  # another cause, a campaign's included, is judged as before
+    load = Fake(log=[(SEALED, sealed(n).payload) for n in range(1, 9)])  # eight batches sealed together (PL-106)
+    assert [jobs(asked(epoch(n), load)) for n in range(1, 9)] == [ran(n) for n in range(1, 9)]
+    for cause in ("consolidation", "rebuild"):  # another cause, a campaign's included, asks as before
         other = event(EPOCH, epoch=9, cause=cause, through_batch_seq=3, changed_concepts=3)
-        assert asked(other, load) == ran(9)
-    for through, wanted in ((7, []), (8, ran(10))):  # after a campaign an epoch's number is not its batch's
-        renumbered = event(EPOCH, epoch=10, cause="batch", through_batch_seq=through, changed_concepts=3)
-        assert asked(renumbered, load) == wanted
+        assert jobs(asked(other, load)) == ran(9)
+    running = Fake(log=load.log, keys={"analytics.detect_communities|c": Key(3, "q", True)})
+    [raised] = asked(epoch(5), running)  # one run running, one queued: the newer epoch raises the queued one
+    assert isinstance(raised, Raise) and (raised.job_id, raised.job["sequence"]) == ("q", 5)
 
 
 def test_an_operator_s_run_asks_for_the_epoch_s_job_regardless_of_the_policy_through_the_coalescing() -> None:
@@ -254,14 +260,50 @@ def test_the_bound_join_fires_when_concept_passports_reach_the_run_s_epoch_in_ei
     assert jobs(evaluate(event(RUN, **run_done(4)), reverse)) == communities_of_run
 
 
-def test_community_passports_ask_for_the_layout_and_prewarm_only_with_a_summary_profile() -> None:
-    passports = event(PASSPORTS, scope="communities", basis={"epoch": 4, "run_id": RUN_ID}, nodes_updated=2)
-    assert jobs(evaluate(passports, Fake(log=[(RUN, run_done(4))]))) == [  # they never join a run
-        ("navigation.build_layout", f"run:{RUN_ID}", None, None),
-        ("description.prewarm", f"run:{RUN_ID}", None, None),
-    ]
-    no_summary = Fake(kinds=tuple(k for k in ALL_KINDS if k != "summary"))
+def communities(based_on: int) -> dict[str, Any]:
+    return {"scope": "communities", "basis": {"epoch": based_on, "run_id": RUN_ID}, "nodes_updated": 2}
+
+
+def published(n: int) -> list[tuple[str, dict[str, Any]]]:
+    """Batches 1 to `n` sealed and their epochs published."""
+    return [(SEALED, sealed(k).payload) for k in range(1, n + 1)] + [(EPOCH, epoch(k).payload) for k in range(1, n + 1)]
+
+
+PREWARM = [("description.prewarm", f"run:{RUN_ID}", None, None)]
+
+
+def prewarms(trigger: Event, fake: Fake) -> list[tuple[str, str, str, int | None]]:
+    return [j for j in jobs(evaluate(trigger, fake)) if j[0] == "description.prewarm"]
+
+
+def test_community_passports_ask_for_the_layout_and_on_a_settled_corpus_for_the_prewarm() -> None:
+    passports = event(PASSPORTS, **communities(4))
+    settled = Fake(log=published(4) + [(RUN, run_done(4))])
+    assert jobs(evaluate(passports, settled)) == [("navigation.build_layout", f"run:{RUN_ID}", None, None)] + PREWARM
+    no_summary = Fake(kinds=tuple(k for k in ALL_KINDS if k != "summary"), log=settled.log)
     assert [a.job["job_type"] for a in evaluate(passports, no_summary)] == ["navigation.build_layout"]
+    behind = Fake(log=settled.log + [(SEALED, sealed(5).payload)])  # a newer batch sealed: an intermediate map
+    busy = Fake(log=settled.log, open_jobs=True)  # a document or a load job queued or running
+    unlogged = Fake(log=[(SEALED, sealed(4).payload)])  # the run's epoch is not in the log
+    for unsettled in (behind, busy, unlogged):
+        assert [j[0] for j in jobs(evaluate(passports, unsettled))] == ["navigation.build_layout"]  # no wait
+    regrown = Fake(log=settled.log + [(EPOCH, {"epoch": 9, "cause": "batch", "through_batch_seq": 4})])
+    assert prewarms(event(PASSPORTS, **communities(9)), regrown) == PREWARM  # a campaign's epoch: renumbered, covering
+
+
+def test_a_load_s_end_and_its_last_run_s_passports_ask_for_the_prewarm_in_either_order_both_for_the_same_run() -> None:
+    loaded = event(LOADED, documents=4, skipped=0, batches=[1, 2, 3, 4])
+    ran = published(4) + [(RUN, run_done(4))]
+    passports_first = Fake(log=ran + [(PASSPORTS, communities(4))], open_jobs=True)  # the load job still runs
+    assert prewarms(event(PASSPORTS, **communities(4)), passports_first) == []
+    passports_first.open_jobs = False  # it completed with its event
+    assert prewarms(loaded, passports_first) == PREWARM
+    load_first = Fake(log=ran + [(PASSPORTS, communities(3)), (LOADED, loaded.payload)])  # newest passports behind
+    assert prewarms(loaded, load_first) == []
+    load_first.log.append((PASSPORTS, communities(4)))
+    assert prewarms(event(PASSPORTS, **communities(4)), load_first) == PREWARM
+    assert prewarms(loaded, Fake(log=ran)) == []  # no run has community passports yet
+    assert prewarms(loaded, Fake(kinds=("passport",), log=passports_first.log)) == []  # no summary profile
 
 
 def test_a_timer_waits_while_its_key_has_work_and_otherwise_takes_the_key_s_highest_sequence() -> None:
