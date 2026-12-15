@@ -199,6 +199,19 @@ test("a faint top-level community is drawn as a faint ring without a label, and 
   assert.equal(calls.filter(([key]) => key === "stroke").at(-1)[2].strokeStyle, "<selected>"); // a chosen one shows
 });
 
+test("a top level of small communities only is drawn as any other", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", {
+      nodes: [circle("community:2", 2, -0.5, 0.05, SMALL - 1), circle("community:3", 2, 0.5, 0.05, 1)],
+      edges: [],
+    }],
+  ]);
+  draw(ctx, fitted(800, 800), tree, null, colours);
+  assert.deepEqual(calls.filter(([key]) => key === "fill").map(([, , held]) => held.fillStyle), ["<top>", "<top>"]);
+  assert.deepEqual(calls.filter(([key]) => key === "fillText").map(([, [text]]) => text), ["2", "3"]);
+});
+
 test("a small community below the top level is drawn as any other", () => {
   const { ctx, calls } = recorder();
   const tree = new Map([

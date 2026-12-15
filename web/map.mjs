@@ -115,6 +115,7 @@ export function palette(read) {
 export function draw(ctx, view, tree, selected, colours) {
   ctx.clearRect(0, 0, view.width, view.height);
   const drawn = [];
+  const mute = !tree.get("top")?.nodes.every(faint); // a top level of small ones only is drawn whole
   const layer = (key) => {
     const entry = tree.get(key);
     if (!entry) return;
@@ -134,7 +135,7 @@ export function draw(ctx, view, tree, selected, colours) {
       const [px, py] = screen(view, node.x, node.y);
       const pr = node.r * view.scale;
       const open = node.node_ref.startsWith("community:") && 2 * pr >= OPEN;
-      const quiet = key === "top" && !open && faint(node);
+      const quiet = key === "top" && mute && !open && faint(node);
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, 2 * Math.PI);
       if (!quiet) {
