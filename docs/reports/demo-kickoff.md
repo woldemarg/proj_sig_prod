@@ -167,5 +167,6 @@ The rest of the review:
 - **Time on a larger corpus.** A run's time on 20 to 40 thousand chunks is not measured yet: L0's timing probe, then
   L6.
 - **A selection of files** ends where the worker cannot see it, so the page seals its rest (decision 4, L2).
-- **Small top-level communities** stay as M-run found them; L4's display threshold handles them.
+- **Small top-level communities** are faint rings without a label since L4.4 (#229); the analytics profile's
+  calibration is still to come.
 - **For the owner:** a look by eye at the map while a load runs.
