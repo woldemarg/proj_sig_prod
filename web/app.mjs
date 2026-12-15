@@ -124,13 +124,14 @@ async function showing(request, show, returning = false) {
     const answer = await request();
     if (ticket !== shown) return;
     unread(); // the panel's stream ends only when another panel takes its place, not when the request for it fails
+    const inside = panel.contains(document.activeElement); // asked from the panel, not from the map
     if (!returning && current && visited.push(current) > HISTORY) visited.shift();
     current = () => showing(request, show, true);
     show(answer);
     if (visited.length) {
-      const back = button("← Back", () => visited.pop()());
+      const back = Object.assign(button("← Back", () => visited.pop()()), { className: "back" });
       panel.prepend(back);
-      back.focus({ preventScroll: true }); // the button clicked is gone with the panel it was on
+      if (inside) back.focus({ preventScroll: true }); // the button clicked is gone with the panel it was on
     }
   } catch (error) {
     if (ticket === shown) failed(error);
@@ -157,7 +158,7 @@ const openNode = (ref, move) =>
   );
 
 const go = {
-  node: (ref, move = true) => openNode(ref, move),
+  node: (ref) => openNode(ref, true),
   document: (id) => showing(() => api.chunk(id, "section"), (chunk) => showDocument(panel, chunk)),
   entity: (ref) => showing(() => entity(ref, api), (found) => showEntity(panel, found, go)),
   chunk: (id) => showing(() => api.chunk(id), (chunk) => showChunk(panel, chunk, go)),

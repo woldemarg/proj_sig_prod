@@ -40,7 +40,7 @@ export async function around(detail, api) {
     maybe(lineage(detail, api.node)),
     community ? maybe(api.map({ parent: detail.node_ref }).then((answer) => answer.nodes)) : null,
     maybe(api.documents(detail.node_ref, SOURCES)),
-    medoids.length ? maybe(Promise.all(medoids.map((m) => api.chunk(m.chunk_id)))) : null,
+    medoids.length ? Promise.all(medoids.map((m) => maybe(api.chunk(m.chunk_id)))) : null,
   ]);
   return { path, children, documents, fragments: fragments?.filter(Boolean) ?? null };
 }

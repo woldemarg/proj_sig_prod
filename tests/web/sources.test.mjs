@@ -232,7 +232,7 @@ test("the document's view marks the chunk, scrolls to it, and links only an http
   delete globalThis.document;
 });
 
-test("a representative chunk that came back empty is left out", async () => {
+test("a representative chunk that came back empty or failed is left out, and the others keep their text", async () => {
   const passport = { medoid_chunks: [{ chunk_id: 4 }, { chunk_id: 5 }] };
   const detail = { node_ref: "concept:1", parent: null, counts: {}, passport };
   const api = {
@@ -240,6 +240,11 @@ test("a representative chunk that came back empty is left out", async () => {
     map: async () => ({ nodes: [] }),
     documents: async () => ({ items: [], total: 0 }),
     chunk: async (id) => (id === 4 ? null : { chunk_id: id, text: "x" }),
+  };
+  assert.deepEqual((await around(detail, api)).fragments, [{ chunk_id: 5, text: "x" }]);
+  api.chunk = async (id) => {
+    if (id === 4) throw new Error("refused");
+    return { chunk_id: id, text: "x" };
   };
   assert.deepEqual((await around(detail, api)).fragments, [{ chunk_id: 5, text: "x" }]);
 });
