@@ -1,5 +1,9 @@
 # M-run "Clone to map" — implementation plan (cleanup, local models, first run)
 
+The plan as approved and run. Since PL-109 (#206), the routes files it names `gateway.models.json` and
+`gateway.models-chat.json` are `gateway.qwen3.json` and `gateway.qwen3-chat.json`, beside Vertex AI's
+`gateway.gemini.json` and `gateway.gemini-chat.json`, which `IG_EMBEDDER` chooses between.
+
 ## Context
 
 M1, M2 and M-demo are done: a person can upload documents and open a map of them, with communities, passports,

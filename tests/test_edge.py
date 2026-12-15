@@ -3,6 +3,7 @@ the APIs, it serves the web application's files from a read-only mount (PL-82), 
 its diagnostics (11 §4). tools/compose/edge.py checks the running proxy: tokens, identities, routes, files and
 refusals."""
 
+import itertools
 import json
 import re
 from pathlib import Path
@@ -70,15 +71,23 @@ def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> 
     assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set()
 
 
-def test_the_model_override_gives_the_gateway_every_variable_of_either_routes_file() -> None:
+def routes_file(template: str, embedder: str, keyed: bool) -> str:
+    """The routes file a mount's `template` names for IG_EMBEDDER `embedder`, with the chat provider's key or not."""
+    named = template.replace("${IG_EMBEDDER:-gemini}", embedder)  # unset: the cloud embedder
+    return named.replace("${IG_ANTHROPIC_API_KEY:+-chat}", "-chat" if keyed else "")  # unset or empty: no key
+
+
+def test_the_model_override_gives_the_gateway_every_variable_of_each_routes_file() -> None:
     base, models = (
         yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"]["llm-gateway"]
         for name in ("compose.yaml", "models.yaml")
     )
     environment = base["environment"] | models["environment"]
-    [mount] = models["volumes"]
-    for suffix in ("", "-chat"):  # the key unset or empty, and set: `${IG_ANTHROPIC_API_KEY:+-chat}`
-        name = mount.rsplit(":", 2)[0].removeprefix("./").replace("${IG_ANTHROPIC_API_KEY:+-chat}", suffix)
+    [mount, credentials] = models["volumes"]
+    assert credentials == "${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro"  # a file to bind without one
+    assert environment["IG_VERTEX_CREDENTIALS"] == "/config/vertex.json"
+    for embedder, keyed in itertools.product(("gemini", "qwen3"), (False, True)):
+        name = routes_file(mount.rsplit(":", 2)[0].removeprefix("./"), embedder, keyed)
         read = set(re.findall(r"IG_\w+", COMPOSE.with_name(name).read_text(encoding="utf-8")))
         assert read and read <= set(environment), (name, read - set(environment))
 
@@ -99,10 +108,16 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         models["coordinator"]["environment"][variable],
         models["entity"]["environment"]["IG_ENTITY_MODEL"],
     )
+    mount = models["llm-gateway"]["volumes"][0].rsplit(":", 2)[0].removeprefix("./")
     stacks = {  # each stack's defaults, the extractor its entity process holds and its gateway's routes file
         "stub": (base["coordinator"]["environment"][variable], "stub", "gateway.json"),
-        "models": (listed.replace(key, ""), extractor, "gateway.models.json"),
-        "models with a key": (listed.replace(key, ",summary=default"), extractor, "gateway.models-chat.json"),
+    } | {
+        embedder + " with a key" * keyed: (
+            listed.replace("${IG_EMBEDDER:-gemini}", embedder).replace(key, ",summary=default" if keyed else ""),
+            extractor,
+            routes_file(mount, embedder, keyed),
+        )
+        for embedder, keyed in itertools.product(("gemini", "qwen3"), (False, True))
     }
     assert "IG_ENTITY_MODEL" not in base["entity"].get("environment", {})  # the process's default: `stub`
     defaults = {}
@@ -113,8 +128,17 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         served = json.loads(COMPOSE.with_name(routes).read_text(encoding="utf-8"))["routes"]
         wanted = {configs[pair]["route"] for pair in named.items() if "route" in configs[pair]}
         assert wanted <= served.keys(), (stack, wanted - served.keys())  # else its jobs wait for a route for ever
-    assert [stack for stack, named in defaults.items() if "summary" in named] == ["stub", "models with a key"]
-    assert defaults["models"]["embedding"] == "qwen3"
+    assert [stack for stack, named in defaults.items() if "summary" in named] == [
+        "stub",
+        "gemini with a key",
+        "qwen3 with a key",
+    ]
+    assert [(defaults[stack]["embedding"], defaults[stack]["growth"]) for stack in ("gemini", "qwen3")] == [
+        ("gemini", "gemini"),  # each embedder with the growth profile fitted to its vectors
+        ("qwen3", "qwen3"),
+    ]
+    beside = json.loads(COMPOSE.with_name("gateway.gemini.json").read_text(encoding="utf-8"))["routes"]
+    assert "embedding_qwen3" in beside  # a corpus bound to the local embedder keeps its route under the cloud one
 
 
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:

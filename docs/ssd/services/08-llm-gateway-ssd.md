@@ -79,7 +79,7 @@ any other service.
 | No streaming | **added** (for on-demand summaries) |
 | HTTP metrics only | **added**: token usage per route and caller |
 | Route names of an agent pipeline; per-request model override from an allow-list; cost field | **not carried over**: specific to ADS |
-| Several backend types (two hosted providers, a proxy library, a local server) | **reduced** to two types: an OpenAI-compatible HTTP endpoint, which model servers and proxies commonly expose, and the Anthropic Messages API for chat (PL-62) |
+| Several backend types (two hosted providers, a proxy library, a local server) | **reduced** to three types: an OpenAI-compatible HTTP endpoint, which model servers and proxies commonly expose, the Anthropic Messages API for chat (PL-62), and Vertex AI's publisher models for embeddings (PL-109) |
 | A provider configured by a block of environment variables, documented in a committed sample file | **kept** (section 9; PL-62) |
 
 The gateway is written for this system following those patterns. It does not import or deploy ADS code: the two
@@ -133,16 +133,34 @@ refuses the start. The replacement acts on values after parsing, so a variable c
 (PL-62). The values that name a variable, `key_variable` and the callers' variables, are not replaced: a key written
 where its variable's name belongs would otherwise reach the start-up error that names an unset variable (PL-86).
 
-[Proposed, PL-96] The Compose project's routes files are `gateway.json` (the stub's embeddings and chat; the base
-file), `gateway.models.json` (the stub's parity route and the stack's Qwen3 route), `gateway.models-chat.json` (the
-same and the provider's `summary` route) and `gateway.gate.json` (the retrieval gate's corpus). The model override
-mounts the one with the chat route only when the provider's key is set, so a deployment without a key never names an
-unset variable ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)).
+[Proposed, PL-96, PL-109] The Compose project's routes files are `gateway.json` (the stub's embeddings and chat; the
+base file), `gateway.qwen3.json` (the stub's parity route and the stack's Qwen3 route), `gateway.gemini.json` (the
+same and the `embedding_gemini` route on Vertex AI), their `-chat` twins (the same and the provider's `summary` route)
+and `gateway.gate.json` (the retrieval gate's corpus). The model override mounts the file of the embedder
+`IG_EMBEDDER` names, `gemini` unless it is set, and its twin with the chat route only when the provider's key is set,
+so a deployment never names an unset variable it does not use
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). Under `gemini` the Qwen3 route
+stays, so a corpus bound to it keeps embedding.
 
-Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, or `anthropic`, the Anthropic
-Messages API. A backend type is one adapter (section 4). The `anthropic` adapter serves chat only, since the provider
-serves no embeddings; a chat adapter for `openai` arrives with the first self-hosted chat server, so until then a chat
-route names an `anthropic` backend and an embeddings route an `openai` one (PL-62).
+Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, `anthropic`, the Anthropic
+Messages API, or `vertex`, Vertex AI's publisher models. A backend type is one adapter (section 4). The `anthropic`
+adapter serves chat only, since the provider serves no embeddings; a chat adapter for `openai` arrives with the first
+self-hosted chat server, so until then a chat route names an `anthropic` backend and an embeddings route an `openai`
+or a `vertex` one (PL-62).
+
+[Proposed, PL-109] The `vertex` adapter serves embeddings only. Its `base_url` is the region's publisher-models
+address with the project in it (`https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/publishers/google/models`,
+from `${NAME}` values), and a request is one `POST {base_url}/{model}:predict` for the whole batch. Its `key_variable`
+names the path of a Google credentials file, read at start-up: an authorized user's, as
+`gcloud auth application-default login` writes it, or a service account's key; any other type, such as an external
+account's, which names a program or an address to fetch from, refuses the start. The adapter fetches an OAuth access
+token with it at the first request and again when the token expires, one fetch at a time; a token server that refuses
+the credentials is `upstream_error`, not retryable, and one that cannot be reached is `dependency_unavailable`. The
+request's input type is sent as the model's task type (`query` as `RETRIEVAL_QUERY`, `passage` as
+`RETRIEVAL_DOCUMENT`; a probe is a passage), the route's `dimensions` as the output dimensionality, and
+`autoTruncate: false`, so a text above the model's input limit is refused rather than cut. The provider's vector cut
+to fewer dimensions is not of unit length, so such a route sets `normalize`. The answer names no model; its usage is
+the sum of the token counts of its predictions.
 
 ---
 
@@ -156,7 +174,7 @@ route names an `anthropic` backend and an embeddings route an `openai` one (PL-6
 | Performance | No target is set here. The proposal's Phase 4 gate for interactive summaries (time to first token under 0.5 seconds) includes this hop; it is quoted in the [roadmap](../12-implementation-roadmap.md). To measure: added latency of the hop; time to first token; embedding throughput at the batch sizes ingestion uses. |
 | Security | Service tokens per caller; provider keys only in the gateway's environment; outbound access restricted to configured endpoints; request and response bodies are never logged; limits on body size, batch size and `max_tokens`. |
 | Observability | Metrics by route, caller and outcome: requests, latency, time to first token, tokens in and out, upstream errors by backend, in-flight requests, rejected requests. Logs: one line per request with route, caller, provider, model, status, duration, usage, correlation id. |
-| Maintainability | A backend type is one adapter with the operations its type supports (chat, chat stream, embed; the `anthropic` type has no embed). A route is configuration. |
+| Maintainability | A backend type is one adapter with the operations its type supports (chat, chat stream, embed; the `anthropic` type has no embed, the `vertex` type only embed). A route is configuration. |
 
 ---
 
@@ -335,8 +353,8 @@ Several corpora with different embedding models need several embedding routes; t
 |---|---|
 | Runtime | CPU container, read-only file system, no capabilities, non-root |
 | Replicas | one or more, stateless |
-| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL`. [Proposed] The chat provider's block: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`, supplied by the deployment, since an unset name refuses the start), `IG_ANTHROPIC_BASE_URL` (PL-62) |
-| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names. [Proposed] The chat provider's key is `IG_ANTHROPIC_API_KEY` (PL-62) |
+| Configuration | `IG_GATEWAY_CONFIG` (path of the routes file), `IG_GATEWAY_MAX_BODY_BYTES` (a body above it, or one without a length, is refused before it is read), `IG_GATEWAY_LOG_LEVEL`. [Proposed] The chat provider's block: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`, supplied by the deployment, since an unset name refuses the start), `IG_ANTHROPIC_BASE_URL` (PL-62). Vertex AI's: `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` (default `us-central1`), `IG_VERTEX_CREDENTIALS` (PL-109) |
+| Secrets | the provider keys and the callers' service tokens, in the environment variables the routes file names. [Proposed] The chat provider's key is `IG_ANTHROPIC_API_KEY` (PL-62); Vertex AI's credentials are a file, mounted read-only, whose path is in `IG_VERTEX_CREDENTIALS` (PL-109) |
 | Network | inbound from the four callers only; outbound to the configured model endpoints only |
 | External dependencies | the model endpoints |
 | Health | `/health` (liveness), `/ready` (start-up validation passed, and every embedding route's probe passing: rule 1 of section 7) |

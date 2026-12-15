@@ -176,11 +176,17 @@ one override file, `deploy/compose/models.yaml`:
   and `TRANSFORMERS_OFFLINE`, keep `HOME` and `HF_HOME` on the container's temporary file system, and take the
   host's GPU. The embeddings server is on the
   internal `models` network only, which has no route out; the entity process stays on its database's network.
-- **The gateway** mounts `gateway.models.json`, or `gateway.models-chat.json` when the chat provider's key is set
-  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution in the
-  form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves the key's
-  line empty. The same substitution adds `summary=default` to the deployment's default profiles
+- **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.gemini.json` (Vertex AI, the
+  default) or `gateway.qwen3.json`, or the file's `-chat` twin when the chat provider's key is set
+  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution, the
+  key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves
+  the key's line empty. The same substitutions name the embedder's embedding and growth profiles and add
+  `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+  [Proposed, PL-109] It also mounts the host's Google credentials file that `IG_VERTEX_CREDENTIALS` names, read-only,
+  at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
+  read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
+  does, and the embeddings server keeps running under either, for the corpora bound to Qwen3.
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
   process after `model-init`. Both model services have a start period long enough for a cold volume. Every service
   but the one-shots has the restart policy `unless-stopped`; after a host restart containers come back in any order,
@@ -225,7 +231,8 @@ profile pins the model's revision, and its files are read offline from a local c
 [Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with the hosted chat
 provider uses the model override with the provider's key set (section 2.1). The provider's block is environment variables, as in
 the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) and
-`IG_ANTHROPIC_BASE_URL`. They are kept in a `.env` file that is never committed, reach Compose through `--env-file`,
+`IG_ANTHROPIC_BASE_URL`; Vertex AI's are `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` and `IG_VERTEX_CREDENTIALS`
+(PL-109). They are kept in a `.env` file that is never committed, reach Compose through `--env-file`,
 and are named in the gateway's `environment` by the override file, since an environment file alone only feeds
 Compose's substitution. They reach the gateway and no other container; the gateway's diagnostics leave the key out,
 as every secret (section 4), and no tool prints it. `env.sample`, at the repository's root, documents every variable

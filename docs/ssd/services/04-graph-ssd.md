@@ -121,6 +121,16 @@ registered at start-up with it, so a deployment can name it for a new corpus wit
 sweep's result at the fitted factor 0.9 ([report](../../reports/stage9-live-profile.md)); the id does not change. Every
 `profiles.json` stays as it is, as the tests and tools that read it expect.
 
+[Proposed, PL-109] `live.json` holds a second growth profile, `gemini`, for corpora embedded by the `gemini` embedding
+profile ([02 §3.2](02-ingestion-ssd.md#32-embedding-profile)), fitted by the same sweep: the same public texts
+embedded by both models, the Qwen3 corpus grown under `qwen3` as the target, the Gemini corpus at a grid of factors.
+Gemini's vectors share a larger component (mean pairwise cosine 0.66 against Qwen3's 0.20), so the factor is lower:
+0.33 ([report](../../reports/gemini-growth-profile.md)). Its related pairs are fitted apart: Gemini's concepts share
+their nearest neighbours among a few, so at seven peers the corpus keeps a quarter of Qwen3's pairs whatever the floor,
+and `related_to_peer_count` 21 gives the count nearest Qwen3's. Peers and floor are read only where the related pairs
+are drawn, after growth, so this fit moves no concept. A corpus keeps the growth profile it was bound with; the fit is
+not a calibration either.
+
 ### 3.2 Structural profile
 
 | Parameter | `absolute` mode | `corpus_relative` mode |

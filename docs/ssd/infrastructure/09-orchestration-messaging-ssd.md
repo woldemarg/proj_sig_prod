@@ -153,7 +153,8 @@ creates a corpus binds, for each pair, the profile of that kind and name registe
 yet (a service registers its sets at its start, the entity process only once its model has loaded) it answers
 `conflict`, naming the kind, and binds nothing. On a corpus that exists the request leaves the bindings as they are,
 so a repeated request is harmless. The Compose project's base file names the stub stack's set, the model override
-the live one, and `summary=default` only when the chat provider's key is set
+the live one with the embedding and growth profiles of the embedder `IG_EMBEDDER` names (`gemini` unless set; PL-109),
+and `summary=default` only when the chat provider's key is set
 ([11 §2.1](11-deployment-operations-ssd.md#21-reference-packaging)). A request with `profiles` behaves as before.
 
 ### 3.3 Read contracts
