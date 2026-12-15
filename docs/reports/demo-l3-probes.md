@@ -258,3 +258,67 @@ and `X` at most 0.05 below. Then the demonstration's chunking profile is 960 / 1
 the report names the loss and the owner decides between the smaller chunk and the extractor reading a long chunk in
 windows (a task of its own). If the owner keeps the current model (L3.1a), 1,024 stays and this verdict does not
 apply. The report gives the demonstration corpus's chunk count at each size, scaled from the forty texts.
+
+### Results (2026-12-15)
+
+**The run.** One stack with models on a card of 8 GB, the gateway on Vertex AI's routes with the Qwen3 server beside
+it, the four corpora loaded one after another by the loader's directory mode. All 160 documents reached `ready` and
+no job failed. Each corpus was read once its served run rested on its last epoch (6 at 1,024, 7 at 960) and no job
+was queued or running. The forty texts split into 2,123 chunks at 1,024 (Ukrainian 734, Russian 496, English 893)
+and 2,278 at 960 (792, 525, 961): 7.3 % more. Every chunk had a concept, so every chunk is in the map's measures.
+
+**Neighbours, and the map at level 1.** The verdict column applies the grouping rule to each corpus; the rule
+decides on the 1,024 corpora.
+
+| Corpus | `s_topic` | `s_cross` | `e_cross` | `X` | Communities | `T` | `L` | `AMI_t` | `AMI_l` | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| G-1024 | 0.913 | 0.314 | 0.730 | 0.430 | 67 | 0.877 | 0.762 | 0.540 | 0.343 | mixed |
+| Q-1024 | 0.927 | 0.378 | 0.730 | 0.518 | 26 | 0.882 | 0.478 | 0.664 | 0.040 | by topic |
+| G-960 | 0.913 | 0.312 | 0.729 | 0.428 | 64 | 0.846 | 0.814 | 0.504 | 0.342 | mixed |
+| Q-960 | 0.922 | 0.374 | 0.729 | 0.513 | 23 | 0.868 | 0.490 | 0.614 | 0.053 | by topic |
+
+**The map at level 2.** Communities count those that hold a chunk.
+
+| Corpus | Communities | `T` | `L` | `AMI_t` | `AMI_l` |
+|---|---|---|---|---|---|
+| G-1024 | 64 | 0.814 | 0.755 | 0.496 | 0.350 |
+| Q-1024 | 22 | 0.881 | 0.475 | 0.669 | 0.039 |
+| G-960 | 60 | 0.846 | 0.688 | 0.544 | 0.270 |
+| Q-960 | 19 | 0.740 | 0.460 | 0.540 | 0.025 |
+
+**The Qwen3 server's tokens per chunk**, p50 / p95 / max; no chunk exceeds its bound of 1,024 at either size.
+
+| Language | 1,024 characters | 960 characters |
+|---|---|---|
+| Ukrainian | 370 / 543 / 844 | 344 / 504 / 790 |
+| Russian | 279 / 456 / 945 | 264 / 443 / 784 |
+| English | 160 / 257 / 445 | 148 / 241 / 432 |
+
+### Verdict
+
+**Grouping: mixed under the default embedder.** At level 1 under `gemini`, `AMI_l` (0.343) is below twice `AMI_t`
+(1.080), so not by language; `AMI_t` (0.540) is below twice `AMI_l` (0.686) and `X` (0.430) below 0.5, so not by
+topic. The demonstration therefore does not promise topics shared across languages (plan, decision 5): the graph
+grows, a fragment is reached, and case forms merge within a language. The control groups by topic and decides
+nothing.
+
+Beside the rule: the vectors alone differ less between the two embedders (`s_topic` 0.913 and 0.927, `X` 0.43 and
+0.52) than their maps do. Under `gemini` level 1 holds 67 communities, most of one language (`L` 0.76), and level 2
+barely coarsens it (64); under `qwen3` level 1 holds 26 (`L` 0.48). The default profile's map has the shape PL-110
+recorded for it ([04 §3.3](../ssd/services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)).
+A transform of its vectors or another default embedder is outside this milestone (plan, decision 5) and the owner's
+to weigh.
+
+**Chunk size: the topics hold at 960.** Under `gemini` at level 1, `T` falls by 0.031, `AMI_t` by 0.036 and `X` by
+0.002, each within 0.05. If the owner adopts C (L3.1a), the demonstration's chunking profile is 960 / 128 with
+`parity`'s separators, shipped with L3.6 (#238); if B stays, 1,024 stays. Under the control `AMI_t` fell by 0.050, at
+the bound; the control decides nothing.
+
+**The demonstration corpus.** The forty texts give 53.1 chunks a document at 1,024 and 57.0 at 960. At those lengths
+300–500 documents make 15,900–26,500 chunks at 1,024 and 17,100–28,500 at 960; on the roadmap's estimate of
+20,000–40,000 at 1,024, 960 makes 21,500–42,900. The time to the map at either size is L6's to measure.
+
+**Embedding.** No document failed at the embedding, and no chunk exceeds the Qwen3 server's bound at either size (the
+longest, a Russian chunk of 1,024 characters, is 945 tokens).
+
+The owner's merge of this report approves both verdicts (plan, decision 1).

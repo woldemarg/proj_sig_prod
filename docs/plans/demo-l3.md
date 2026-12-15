@@ -138,7 +138,8 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
 
 ## Risks
 
-- The mixed corpus may group by language rather than by topic (L3.1b); the demonstration's sentence narrows then.
+- The mixed corpus groups partly by language under the default embedder (L3.1b: mixed); the demonstration's
+  sentence is narrowed, and topics shared across languages are not promised.
 - The candidate model's quality on three languages is unknown until L3.1a; another candidate needs the owner's
   approval.
 - A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half.
