@@ -566,6 +566,18 @@ times, and moves its window to the `position` of a node reached in another branc
 and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's `events:stream` arrives
 with Stage 10.
 
+[Proposed, PL-108] **A node's place and sources (L4).** A topic's or a community's panel names its level (a domain is a
+level-2 community, a community a level-1 one, a topic a concept) and shows the path down to it, its parents asked for at
+most twice, each a step back up. A community lists its first ten children with their names from `GET /map` with
+`parent`, as the map draws them, and how many more there are; a topic's children are chunks and are not listed. The
+panel lists the node's documents with `limit=10`: each with its share as a bar drawn against the largest, the node's
+part of the document and its chunks, and how many documents are left (`total` less those listed). Its representative
+chunks, three at most, show their text. A document or a chunk opens the document's view: the text of the chunk's section
+from `getChunk` with `context = section`, the chunk marked and scrolled to, cut at its offsets counted as code points
+(`sources.mjs`, two text nodes and a `mark` holding the chunk, nothing parsed as markup), with a step back to the panel
+it came from; a chunk's panel opens it too. From a topic to its marked chunk is two clicks; from a domain, four. The
+parts of a panel are asked for at once, and one that fails is left out.
+
 [Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;

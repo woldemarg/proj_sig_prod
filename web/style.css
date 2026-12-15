@@ -191,6 +191,22 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 }
 #panel section > button:hover { background: var(--control-pressed); }
 #panel pre { white-space: pre-wrap; font: 400 11px/16px var(--font-mono); color: var(--text-secondary); }
+/* a node's path, its sources by share and a document's text with its chunk marked, as sources.mjs builds them */
+#panel .path { display: flex; flex-direction: column; align-items: flex-start; font-size: 11px; line-height: 16px; }
+#panel .path button { color: var(--text-secondary); overflow-wrap: anywhere; text-align: left; }
+#panel .path button:hover { color: var(--text-primary); text-decoration: underline; }
+#panel .path span { color: var(--text-tertiary); }
+#panel li button.source {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: left;
+}
+#panel > button {
+  position: sticky; top: -16px; z-index: 1; margin: -16px -16px 0; min-height: 40px; padding: 0 16px;
+  text-align: left; color: var(--text-secondary); background: var(--surface-pane); border-bottom: 1px solid var(--line);
+}
+#panel > button:hover { color: var(--text-primary); }
+#panel > a { color: var(--accent); overflow-wrap: anywhere; }
+.document { line-height: 1.6; color: var(--text-secondary); }
+.document mark { background: var(--surface-selected); color: var(--text-primary); border-radius: 2px; }
 /* the start view: the corpora's table, a state as coloured text, a load's progress, the demonstration's offer */
 #corpora { width: 100%; border-collapse: collapse; }
 #corpora th {

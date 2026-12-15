@@ -6,6 +6,7 @@ import { client } from "./api.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import { entity, follow, showChunk, showEntity, showNode, showResults, showSummary, summarisable } from "./panels.mjs";
 import { held, read } from "./sse.mjs";
+import { around, kind, showAround, showDocument } from "./sources.mjs";
 import { DEMO, offered, refusal, row, showCorpora, titles } from "./start.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -109,14 +110,18 @@ async function showing(request, show) {
   }
 }
 
-// A node's details in the panel; with `move`, the view goes to its circle, in whatever branch it lies.
+// A node's details, its path and sources in the panel; with `move`, the view goes to its circle, in whatever branch
+// it lies.
 const openNode = (ref, move) =>
   showing(
-    () => follow(ref, api.node),
-    (detail) => {
+    async () => {
+      const detail = await follow(ref, api.node);
+      return { detail, found: kind(detail) ? await around(detail, api) : {} };
+    },
+    ({ detail, found }) => {
       if (mixed(tree, detail)) drop(); // its position is in another run's layout
       selected = detail.node_ref;
-      const summary = showNode(panel, detail, go);
+      const summary = showNode(panel, detail, go, showAround(found, detail, go));
       if (summarisable(detail)) summarise(summary, detail.node_ref, held(detail.summary));
       const circle = detail.position;
       if (move && circle) view = fitted(view.width, view.height, { ...circle, r: circle.level ? circle.r : 4 * circle.r });
@@ -125,7 +130,8 @@ const openNode = (ref, move) =>
   );
 
 const go = {
-  node: (ref) => openNode(ref, true),
+  node: (ref, move = true) => openNode(ref, move),
+  document: (id, back) => showing(() => api.chunk(id, "section"), (chunk) => showDocument(panel, chunk, back)),
   entity: (ref) => showing(() => entity(ref, api), (found) => showEntity(panel, found, go)),
   chunk: (id) => showing(() => api.chunk(id), (chunk) => showChunk(panel, chunk, go)),
 };
