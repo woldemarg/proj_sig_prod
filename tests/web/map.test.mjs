@@ -154,6 +154,20 @@ test("the drawing takes every colour and its labels' typeface from the palette, 
   assert.deepEqual(Object.values(colours).filter((value) => !read.has(value)), []);
 });
 
+// A context that records each call with the state set before it; the palette's keys as colours; a sized circle.
+const recorder = () => {
+  const calls = [];
+  const ctx = new Proxy({}, {
+    get: (held, key) => (key in held ? held[key] : (...args) => calls.push([key, args, { ...held }])),
+    set: (held, key, value) => ((held[key] = value), true),
+  });
+  return { ctx, calls };
+};
+const colours = Object.fromEntries(Object.keys(PALETTE).map((key) => [key, `<${key}>`]));
+const circle = (node_ref, level, x, r, size) => ({
+  node_ref, level, x, y: 0, r, size, title: node_ref.slice(-1), top_terms: [],
+});
+
 test("a community with fewer memberships than the threshold is faint", () => {
   assert.equal(faint({ size: SMALL - 1 }), true);
   assert.equal(faint({ size: SMALL }), false);
@@ -161,15 +175,7 @@ test("a community with fewer memberships than the threshold is faint", () => {
 });
 
 test("a faint top-level community is drawn as a faint ring without a label, and can still be clicked", () => {
-  const calls = [];
-  const ctx = new Proxy({}, {
-    get: (held, key) => (key in held ? held[key] : (...args) => calls.push([key, args, { ...held }])),
-    set: (held, key, value) => ((held[key] = value), true),
-  });
-  const colours = Object.fromEntries(Object.keys(PALETTE).map((key) => [key, `<${key}>`]));
-  const circle = (node_ref, level, x, r, size) => ({
-    node_ref, level, x, y: 0, r, size, title: node_ref.slice(-1), top_terms: [],
-  });
+  const { ctx, calls } = recorder();
   const tree = new Map([
     ["top", {
       nodes: [circle("community:2", 2, -0.5, 0.05, SMALL), circle("community:3", 2, 0.5, 0.05, SMALL - 1)],
@@ -194,15 +200,7 @@ test("a faint top-level community is drawn as a faint ring without a label, and 
 });
 
 test("a small community below the top level is drawn as any other", () => {
-  const calls = [];
-  const ctx = new Proxy({}, {
-    get: (held, key) => (key in held ? held[key] : (...args) => calls.push([key, args, { ...held }])),
-    set: (held, key, value) => ((held[key] = value), true),
-  });
-  const colours = Object.fromEntries(Object.keys(PALETTE).map((key) => [key, `<${key}>`]));
-  const circle = (node_ref, level, x, r, size) => ({
-    node_ref, level, x, y: 0, r, size, title: node_ref.slice(-1), top_terms: [],
-  });
+  const { ctx, calls } = recorder();
   const tree = new Map([
     ["top", { nodes: [circle("community:2", 2, 0, 0.5, 100)], edges: [] }],
     ["community:2", { nodes: [circle("community:1", 1, 0, 0.1, 1)], edges: [] }], // drawn, not opened
