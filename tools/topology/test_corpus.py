@@ -27,6 +27,8 @@ def source(requests: list[dict[str, str]]) -> httpx.Client:
         params = dict(request.url.params)
         requests.append(params)
         if params.get("list") == "categorymembers":
+            if len(requests) == 1:  # the source's first answer asks to wait
+                return httpx.Response(429, headers={"Retry-After": "7"})
             pages, subcategories = CATEGORIES[edition, params["cmtitle"]]
             members = [{"ns": 0, "title": t} for t in pages] + [{"ns": 14, "title": t} for t in subcategories]
             if "cmcontinue" in params:
@@ -61,7 +63,9 @@ def spec(**counts: int) -> dict[str, Any]:
 
 def test_build_writes_linked_then_independent_articles(tmp_path: Path) -> None:
     requests: list[dict[str, str]] = []
-    manifest = build(spec(), tmp_path, source(requests), sleep=lambda _: None)
+    waits: list[float] = []
+    manifest = build(spec(), tmp_path, source(requests), sleep=waits.append)
+    assert waits[:2] == [1.5, 7.0] and requests[0] == requests[1]  # the 429 waited, then the same request again
     names = sorted(p.name for p in tmp_path.glob("*.txt"))
     assert names == [f"0{n}-t01-{e}.txt" for n in (1, 2, 3) for e in ("en", "uk")]
     assert json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8")) == manifest

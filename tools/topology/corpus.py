@@ -30,18 +30,24 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from ig_ingestion.loader import DELAY, USER_AGENT, Sleep, fetch
+from ig_ingestion.loader import DELAY, USER_AGENT, WAIT, Sleep, _asked, fetch
 
 BASE = {"action": "query", "format": "json", "formatversion": "2"}
 BATCH = 50  # titles a MediaWiki query takes at once
 
 
 def query(source: httpx.Client, url: str, params: dict[str, str], sleep: Sleep) -> Iterator[dict[str, Any]]:
-    """Every part of a query's answer, its continuation followed, each request after a pause of `DELAY` seconds."""
+    """Every part of a query's answer, its continuation followed, each request after a pause of `DELAY` seconds; a 429
+    is waited as the loader waits it (`Retry-After`, within `WAIT` seconds a request)."""
     more: dict[str, str] = {}
     while True:
         sleep(DELAY)
-        answer = source.get(url, params=BASE | params | more).raise_for_status().json()
+        waited, response = 0.0, source.get(url, params=BASE | params | more)
+        while response.status_code == 429 and waited + (asked := _asked(response)) <= WAIT:
+            sleep(asked)
+            waited += asked
+            response = source.get(url, params=BASE | params | more)
+        answer = response.raise_for_status().json()
         yield answer.get("query", {})
         if "continue" not in answer:
             return
