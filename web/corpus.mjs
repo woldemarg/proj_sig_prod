@@ -3,7 +3,7 @@
 // the service or a file is set as text.
 
 import { el } from "./panels.mjs";
-import { count, refusal, WAITING } from "./start.mjs";
+import { count, refusal, size, WAITING } from "./start.mjs";
 
 const MEDIA = { txt: "text/plain", md: "text/markdown", markdown: "text/markdown" }; // the service's defaults
 const NAP = 3000; // milliseconds between two counts of a selection in processing
@@ -67,18 +67,31 @@ export async function settle(api, submission, sleep, told, most = COUNTS) {
   }
 }
 
-// A file's size as a person reads it.
-export function size(bytes) {
-  if (bytes === null || bytes === undefined) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+// `run` while no run of `key` is under way, `key` held in `running` until it ends, however it ends; else nothing.
+export async function once(running, key, run) {
+  if (running.has(key)) return undefined;
+  running.add(key);
+  try {
+    return await run();
+  } finally {
+    running.delete(key);
+  }
 }
 
-// The corpus's documents, a title, a state and a size a row; the newest registered first.
+// The corpus opened, and created with `title` first only when it does not exist: an existing one is never renamed.
+export async function open(api, title) {
+  try {
+    await api.corpus();
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    await api.create(title);
+  }
+}
+
+// The corpus's documents, as the service lists them, the newest first: a title, a state and a size a row.
 export function showDocuments(body, items) {
-  const rows = [...items].sort((a, b) => b.registered_at.localeCompare(a.registered_at));
   body.replaceChildren(
-    ...rows.map((d) => {
+    ...items.map((d) => {
       const tr = el("tr");
       for (const [text, className] of [
         [d.title, ""],

@@ -475,7 +475,7 @@ def test_documents_are_listed_by_state_and_submission_and_paged(client: TestClie
     ready(url, ids["a"], 2)
     first = client.get(DOCUMENTS, params={"limit": 2}, headers=READER).json()
     rest = client.get(DOCUMENTS, params={"limit": 2, "cursor": first["next_cursor"]}, headers=READER).json()
-    assert [d["document_id"] for d in first["items"] + rest["items"]] == sorted(ids.values())
+    assert [d["external_id"] for d in first["items"] + rest["items"]] == ["c", "b", "a"]  # the newest first
     assert (first["next_cursor"], rest["next_cursor"]) == (first["items"][-1]["document_id"], None)
 
     def listed(**params: str) -> set[str]:
@@ -494,6 +494,12 @@ def test_documents_are_listed_by_state_and_submission_and_paged(client: TestClie
         "b": 1,
         "c": 5,
     }
+    page = client.get(DOCUMENTS, params={"limit": 1}, headers=READER).json()
+    assert (len(page["items"]), page["total"], page["total_bytes"]) == (1, 3, 7)  # the totals ignore the page
+    filtered = client.get(DOCUMENTS, params={"submission_id": submission, "limit": 1}, headers=READER).json()
+    assert (filtered["total"], filtered["total_bytes"]) == (2, 2)
+    none = client.get(DOCUMENTS, params={"state": "deleted"}, headers=READER).json()
+    assert (none["items"], none["total"], none["total_bytes"]) == ([], 0, 0)
 
 
 def test_an_operator_seals_the_pending_chunks_at_most_max_chunks_a_batch_and_reads_the_batches(

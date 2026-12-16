@@ -4,7 +4,7 @@
 // corpus's status.
 
 import { client } from "./api.mjs";
-import { settle, showDocuments, showFiles, upload } from "./corpus.mjs";
+import { once, open, settle, showDocuments, showFiles, upload } from "./corpus.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import {
   button,
@@ -19,7 +19,7 @@ import {
 } from "./panels.mjs";
 import { held, read } from "./sse.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
-import { count, DEMO, offered, refusal, row, showCorpora, titles } from "./start.mjs";
+import { count, DEMO, offered, refusal, row, showCorpora, size, titles } from "./start.mjs";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("map");
@@ -41,8 +41,8 @@ let shown = 0; // the panel's latest request: an earlier one's answer or failure
 const visited = []; // the panels shown before this one, each a way to show it again, the latest last
 let current = null; // the way to show the panel again
 let reading = null; // the panel's summary stream: another panel, a refresh or a new session aborts it
-let listing = null; // the start view's session: a map, another list or a sign-in ends its poll
-let filing = null; // the documents view's session, ended as `listing` is
+let listing = null; // the start view's session
+let filing = null; // the documents view's session; `end` ends every view's at once
 let timer;
 
 // Drops the map; the requests in flight no longer count, so the next `load` asks again, and the next status names
@@ -55,7 +55,7 @@ function drop() {
 }
 
 function failed(error) {
-  if (!api && !listing && !filing) return; // the session was refused already
+  if (!api && !listing && !filing) return; // the session was ended already
   if (error.status === 401) return signIn("The token was refused.");
   $("status").textContent = refusal(error);
 }
@@ -202,12 +202,15 @@ async function refresh(mine) {
     const answers = await Promise.all(
       items.map(async (corpus) => {
         const one = client(mine.token, corpus.corpus_id);
-        const [newest, status] = await Promise.all([one.submissions(1), one.status().catch(() => null)]);
-        return [corpus, newest.items[0], status];
+        const [newest, status, files] = await Promise.all([
+          one.submissions(1),
+          one.status().catch(() => null),
+          one.files({ limit: 1 }).catch(() => null), // its totals
+        ]);
+        return [corpus, newest.items[0], status, files];
       }),
     );
     if (mine !== listing) return;
-    mine.ids = new Set(items.map((c) => c.corpus_id));
     $("status").textContent = mine.note; // an error of an earlier poll is over
     const open = (id) => (location.hash = id); // a corpus's id needs no escaping
     const documents = (id) => (location.hash = `${id}/documents`);
@@ -247,13 +250,17 @@ function header(token, corpus, shown) {
   client(token, corpus).corpus().then(named, () => {}); // a refusal is the view's to show
 }
 
-function openList(token, note = "") {
-  api = null; // the map's poll stops, and its answers and panel requests in flight are dropped
+// Ends the view's session, whichever it is: its poll stops, and its answers and requests in flight are dropped.
+function end() {
+  api = listing = filing = null;
   drop();
   shown += 1;
   forget();
   unread();
-  filing = null;
+}
+
+function openList(token, note = "") {
+  end();
   const mine = (listing = { token, note, list: client(token, "") });
   $("status").textContent = note;
   views("start");
@@ -261,13 +268,8 @@ function openList(token, note = "") {
 }
 
 function openMap(token, corpus) {
-  listing = null;
-  filing = null;
+  end(); // and nothing of a map before: its panel, selection and view, and its answers still in flight
   api = client(token, corpus);
-  drop(); // and nothing of a map before: its panel, selection and view, and its answers still in flight
-  shown += 1;
-  forget();
-  unread();
   selected = null;
   view = null;
   panel.replaceChildren(...blank.cloneNode(true).childNodes);
@@ -281,10 +283,7 @@ function openMap(token, corpus) {
 
 function signIn(message) {
   sessionStorage.removeItem("token");
-  api = null;
-  listing = null;
-  filing = null;
-  unread();
+  end();
   $("app").hidden = true;
   $("sign-in").hidden = false;
   $("refused").textContent = message;
@@ -395,12 +394,7 @@ document.fonts.addEventListener("loadingdone", () => api && view && render());
 
 // The documents view (07 §9, plan demo-l4-l2 L2.2): the corpus's documents, newest first, polled.
 function openFiles(token, corpus) {
-  api = null;
-  listing = null;
-  drop();
-  shown += 1;
-  forget();
-  unread();
+  end();
   const mine = (filing = { list: client(token, corpus), corpus, key: null, settling: new Set() });
   header(token, corpus, "tab-files");
   $("status").textContent = "";
@@ -415,10 +409,11 @@ function openFiles(token, corpus) {
 async function documents(mine) {
   if (mine !== filing) return;
   try {
-    const { items, next_cursor: more } = await mine.list.files({ limit: 500 }); // the service's largest page
+    const { items, total, total_bytes: bytes } = await mine.list.files({ limit: 500 }); // the service's largest page
     if (mine !== filing) return;
     showDocuments($("documents").tBodies[0], items);
-    $("status").textContent = `${more ? "the first " : ""}${count(items.length, "document")}`;
+    const shown = total > items.length ? `, the newest ${items.length} shown` : "";
+    $("status").textContent = `${count(total, "document")} · ${size(bytes)}${shown}`;
   } catch (error) {
     if (mine !== filing) return;
     if ([400, 404].includes(error.status)) {
@@ -432,52 +427,51 @@ async function documents(mine) {
 }
 
 // A choice of files: registered under one submission, each answer beside its file; then sealed once none is in
-// processing, while the page goes on. A choice with a refusal keeps its keys, so sending it again repeats them.
-async function add(mine, form) {
+// processing, while the page goes on. A choice with a refusal keeps its keys, so sending it again repeats them, and
+// a submission's wait runs once at a time.
+$("add").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const mine = filing;
+  if (!mine) return;
+  const form = event.target;
+  const button = event.submitter;
   const files = [...form.files.files];
   const answers = [];
   const names = files.map((f) => f.name);
   const say = (text) => mine === filing && ($("selection-state").textContent = text);
   const draw = () => mine === filing && showFiles($("selected"), names, answers);
+  const told = (n) => say(n ? `${n} in processing` : "sealing");
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   $("selection").hidden = false;
   draw();
   say("registering");
-  const key = mine.key ?? (mine.key = crypto.randomUUID());
-  const { submission, whole } = await upload(mine.list, files, key, (at, answer) => ((answers[at] = answer), draw()));
-  if (whole) mine.key = null; // answered whole: the next choice is another
-  if (mine === filing) {
-    documents(mine);
-    if (whole) form.reset();
-  }
-  if (mine.settling.has(submission)) return async () => {}; // the choice sent again: its first send waits for it
-  mine.settling.add(submission);
-  return async () => {
-    const wait = (ms) => new Promise((done) => setTimeout(done, ms));
-    const sealed = await settle(mine.list, submission, wait, (n) => say(n ? `${n} in processing` : "sealing"));
+  button.disabled = true; // while the choice is sent; its seal waits on its own
+  try {
+    const key = mine.key ?? (mine.key = crypto.randomUUID());
+    const { submission, whole } = await upload(mine.list, files, key, (at, answer) => ((answers[at] = answer), draw()));
+    button.disabled = false;
+    if (whole) mine.key = null; // answered whole: the next choice is another
+    if (mine === filing) {
+      documents(mine);
+      if (whole) form.reset();
+    }
+    const sealed = await once(mine.settling, submission, () => settle(mine.list, submission, wait, told));
     if (sealed === null) say("still in processing: the next seal takes them");
-    else say(sealed ? `sealed ${count(sealed, "batch", "batches")}: the map grows with its epochs` : "nothing to seal");
-  };
-}
-
-$("add").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const mine = filing;
-  if (!mine) return;
-  const button = event.submitter;
-  const refused = (error) => {
+    else if (sealed !== undefined) {
+      say(sealed ? `sealed ${count(sealed, "batch", "batches")}: the map grows with its epochs` : "nothing to seal");
+    }
+  } catch (error) {
     if (mine !== filing) return;
     if (error.status === 401) failed(error);
-    else $("selection-state").textContent = refusal(error);
-  };
-  button.disabled = true; // while the choice is sent; its seal waits on its own
-  add(mine, event.target)
-    .finally(() => (button.disabled = false))
-    .then((rest) => rest().catch(refused), refused);
+    else say(refusal(error));
+  } finally {
+    button.disabled = false;
+  }
 });
 $("add").files.addEventListener("change", () => filing && (filing.key = null)); // another choice
 
-// A corpus created with the deployment's defaults (the administrator), then its documents view; an id the list
-// holds already opens that corpus's documents, rather than renaming it.
+// A corpus created with the deployment's defaults (the administrator), then its documents view; an id that exists
+// opens that corpus's documents, rather than renaming it.
 $("create").addEventListener("submit", async (event) => {
   event.preventDefault();
   const mine = listing;
@@ -485,7 +479,7 @@ $("create").addEventListener("submit", async (event) => {
   const { id, title } = event.target;
   $("created").textContent = "";
   try {
-    if (!mine.ids?.has(id.value)) await client(mine.token, id.value).create(title.value.trim() || id.value);
+    await open(client(mine.token, id.value), title.value.trim() || id.value);
     location.hash = `${id.value}/documents`;
   } catch (error) {
     if (mine !== listing) return;

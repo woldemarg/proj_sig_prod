@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { entry, outcome, pending, seal, settle, size, upload } from "../../web/corpus.mjs";
+import { entry, once, open, outcome, pending, seal, settle, upload } from "../../web/corpus.mjs";
+import { size } from "../../web/start.mjs";
 
 const file = (name, type = "") => ({ name, type });
 
@@ -128,4 +129,32 @@ test("a selection still in processing after the last count is left unsealed", as
   };
   assert.equal(await settle(api, "s-1", async () => {}, () => {}, 4), null);
   assert.equal(asked, 4);
+});
+
+test("a wait runs once at a time for its key, and again after it ended, however it ended", async () => {
+  const running = new Set();
+  const runs = [];
+  let finish;
+  const first = once(running, "s-1", () => new Promise((done) => (finish = done)));
+  assert.equal(await once(running, "s-1", async () => runs.push("again")), undefined); // the first still runs
+  finish("sealed");
+  assert.equal(await first, "sealed");
+  await assert.rejects(once(running, "s-1", async () => Promise.reject(new Error("refused"))));
+  assert.equal(await once(running, "s-1", async () => "after"), "after"); // a failure ends the wait too
+  assert.deepEqual(runs, []);
+});
+
+test("a corpus is created only when it does not exist, so an ID that exists never renames it", async () => {
+  const asked = [];
+  const missing = Object.assign(new Error("no corpus"), { status: 404 });
+  const api = (found) => ({
+    corpus: async () => (asked.push("read"), found ? { corpus_id: "c" } : Promise.reject(missing)),
+    create: async (title) => asked.push(`create ${title}`),
+  });
+  await open(api(true), "A title");
+  assert.deepEqual(asked.splice(0), ["read"]);
+  await open(api(false), "A title");
+  assert.deepEqual(asked.splice(0), ["read", "create A title"]);
+  const refused = { corpus: async () => Promise.reject(Object.assign(new Error("no"), { status: 401 })) };
+  await assert.rejects(open(refused, "A title"), (error) => error.status === 401);
 });

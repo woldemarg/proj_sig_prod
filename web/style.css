@@ -146,6 +146,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
   background: var(--surface-pane); border-bottom: 1px solid var(--line);
 }
 .product { font-weight: 600; color: var(--text-primary); }
+#sign-out { margin-left: auto; }
 #status {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 400 11px/16px var(--font-mono); color: var(--text-tertiary);
@@ -224,11 +225,10 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 #corpora td { padding: 8px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 #corpora td > button:not(.button) { font-weight: 500; color: var(--text-primary); overflow-wrap: anywhere; }
 #corpora td > button:not(.button):hover { text-decoration: underline; }
-#corpora td:nth-child(6) { width: 32%; } /* a load's progress */
-#corpora td:nth-child(6) > * + * { margin-top: 4px; }
-#corpora td:last-child { white-space: nowrap; }
-#corpora td > button:not(.button) { color: var(--accent); }
-#corpora td:last-child > .button + .button { margin-left: 4px; }
+#corpora td:last-child { width: 28%; } /* a load's progress */
+#corpora td:last-child > * + * { margin-top: 4px; }
+#corpora td:first-child { white-space: nowrap; }
+#corpora td:first-child > .button { margin-left: 12px; }
 #corpora code, .where code { font: 400 12px var(--font-mono); color: var(--text-secondary); }
 /* a corpus's view in the top bar: its title and ID, and the map and the documents as two tabs */
 .where { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-weight: 500; color: var(--text-primary); }
@@ -245,8 +245,13 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .create label { display: flex; flex-direction: column; gap: 4px; }
 .create .input { width: 16rem; }
 #created { flex-basis: 100%; color: var(--text-red); }
-#id-rules { flex-basis: 100%; max-width: 72ch; }
-.topbar .tabs { height: 28px; }
+/* under the top bar: a corpus's title, ID and views, and the status; with neither, nothing */
+.subbar {
+  height: 36px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px;
+  background: var(--surface-pane); border-bottom: 1px solid var(--line);
+}
+.subbar:has(#where[hidden]):has(#status:empty) { display: none; }
+.subbar .tabs { height: 28px; }
 .add { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .add .input { flex: 1; min-width: 12rem; padding-top: 4px; color: var(--text-secondary); }
 .add .input::file-selector-button {

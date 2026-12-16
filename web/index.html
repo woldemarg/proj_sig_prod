@@ -19,30 +19,30 @@
     <header class="topbar">
       <span class="product">InsightGraph</span>
       <button id="corpus" class="button small outline" type="button" hidden>← Corpora</button>
+      <button id="sign-out" class="button small" type="button">Sign out</button>
+    </header>
+    <div class="subbar">
       <span id="where" class="where" hidden><span id="corpus-title"></span><code id="corpus-id"></code></span>
       <nav id="tabs" class="segmented tabs" aria-label="Views of the corpus" hidden>
         <a id="tab-map">Map</a><a id="tab-files">Documents</a>
       </nav>
       <output id="status"></output>
-      <button id="sign-out" class="button small" type="button">Sign out</button>
-    </header>
+    </div>
     <main id="start" hidden>
       <section class="pane wide">
         <form id="create" class="create">
           <label><span class="label">New corpus</span>
             <input class="input" name="id" required pattern="[a-z][a-z0-9\-]{0,39}" maxlength="40"
-              placeholder="ID, e.g. field-notes" aria-label="Corpus ID" aria-describedby="id-rules"></label>
+              placeholder="ID, e.g. field-notes" aria-label="Corpus ID"></label>
           <label><span class="label">Title</span>
             <input class="input" name="title" maxlength="200" placeholder="Any text; can change later" aria-label="Corpus title"></label>
           <button class="button primary">Create</button>
-          <p id="id-rules" class="meta">The ID is the corpus's address and never changes: up to 40 lowercase Latin
-            letters, digits and hyphens, starting with a letter. An ID that exists opens that corpus.</p>
           <p id="created" role="alert"></p>
         </form>
         <div class="pane-head"><h2>Corpora</h2></div>
         <div class="scroll">
           <table id="corpora" hidden>
-            <thead><tr><th>Corpus</th><th>ID</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th><th>Open</th></tr></thead>
+            <thead><tr><th>Corpus</th><th>ID</th><th>Documents</th><th>Size</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
             <tbody></tbody>
           </table>
           <div id="offer" class="offer" hidden>
