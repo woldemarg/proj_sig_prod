@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 import topology
+import verdict
 from geometry import unit
 from ig_analytics.profile import Profile
 from topology import (
@@ -381,6 +382,8 @@ def test_shape_varies_the_supergraph_first_then_the_resolutions_on_its_best_poin
     assert {tuple(p["caps"]) for p in one} == {(50, 100), (10, 20)}  # √120 is 10
     best = ranked(one, grid["best"])
     assert {(p["peers"], p["lambda_ent"]) for p in two} <= {(p["peers"], p["lambda_ent"]) for p in best}
+    rule = design["rule"] | {"grouping": design["rule"]["grouping"] | {"l2_range": {"all": [1, 100]}}}
+    verdict.pick_shape(points, result, design | {"rule": rule}, arm)  # a point holds every marker the rule reads
 
 
 def test_the_best_points_of_a_shape_step_drop_a_grouping_by_language() -> None:
