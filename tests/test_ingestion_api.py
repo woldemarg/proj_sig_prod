@@ -153,6 +153,7 @@ def test_an_upload_is_registered_with_its_job_and_its_bytes_are_stored_by_their_
         "duplicate_of": None,
         "submission_id": None,
         "registered_at": None,
+        "byte_size": len(content),
         "versions": [
             {
                 "document_version": 1,
@@ -487,6 +488,12 @@ def test_documents_are_listed_by_state_and_submission_and_paged(client: TestClie
     for params in ({"state": "other"}, {"cursor": "x"}, {"limit": "0"}, {"limit": "501"}):
         assert error(client.get(DOCUMENTS, params=params, headers=READER)) == (400, "invalid_request"), params
     assert error(client.get(f"{DOCUMENTS}/{uuid.uuid4()}", headers=READER)) == (404, "not_found")
+    register(client, "c", b"three")  # the next version: the list gives the current version's size
+    assert {d["external_id"]: d["byte_size"] for d in client.get(DOCUMENTS, headers=READER).json()["items"]} == {
+        "a": 1,
+        "b": 1,
+        "c": 5,
+    }
 
 
 def test_an_operator_seals_the_pending_chunks_at_most_max_chunks_a_batch_and_reads_the_batches(

@@ -526,7 +526,7 @@ components:
     Document:
       type: object
       required: [document_id, corpus_id, external_id, title, media_type, metadata, current_version, state,
-                 duplicate_of, submission_id, registered_at]
+                 duplicate_of, submission_id, registered_at, byte_size]
       properties:
         document_id: { type: string, format: uuid }
         corpus_id: { type: string }
@@ -540,6 +540,9 @@ components:
         duplicate_of: { type: [string, 'null'], format: uuid }
         submission_id: { type: [string, 'null'], format: uuid }
         registered_at: { type: string, format: date-time }
+        byte_size:
+          type: [integer, 'null']
+          description: The current version's bytes.
     DocumentDetail:
       allOf:
         - $ref: '#/components/schemas/Document'

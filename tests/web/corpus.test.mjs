@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { entry, outcome, pending, seal, settle, upload } from "../../web/corpus.mjs";
+import { entry, outcome, pending, seal, settle, size, upload } from "../../web/corpus.mjs";
 
 const file = (name, type = "") => ({ name, type });
 
@@ -30,6 +30,19 @@ test("an answer shows a registered file, an unchanged one, a duplicate and a ref
   const refused = Object.assign(new Error("not one of the accepted media types"), { code: "unsupported_media_type" });
   const text = "unsupported_media_type: not one of the accepted media types";
   assert.deepEqual(outcome(refused), { text, tone: "bad" });
+});
+
+test("a size is in bytes below a kibibyte, then in KB or MB with one decimal, and unknown as a dash", () => {
+  assert.deepEqual([0, 1023, 1024, 1536, 1048575, 1048576, 5 * 1048576].map(size), [
+    "0 B",
+    "1023 B",
+    "1.0 KB",
+    "1.5 KB",
+    "1024.0 KB",
+    "1.0 MB",
+    "5.0 MB",
+  ]);
+  assert.equal(size(null), "—");
 });
 
 test("a submission's documents wait while registered or processing", () => {

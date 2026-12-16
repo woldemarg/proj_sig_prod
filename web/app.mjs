@@ -231,7 +231,20 @@ function views(shown) {
   $("sign-in").hidden = true;
   $("app").hidden = false;
   for (const id of ["start", "files", "mapped"]) $(id).hidden = id !== shown;
-  $("corpus").hidden = shown === "start";
+  for (const id of ["corpus", "where", "tabs"]) $(id).hidden = shown === "start";
+}
+
+// The top bar of a corpus's view: its title and ID, and the view shown among the map and the documents.
+function header(token, corpus, shown) {
+  $("corpus-id").textContent = corpus;
+  $("corpus-title").textContent = "";
+  for (const [id, hash] of [["tab-map", corpus], ["tab-files", `${corpus}/documents`]]) {
+    $(id).href = `#${hash}`;
+    if (id === shown) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+  const named = ({ title }) => location.hash.slice(1).split("/")[0] === corpus && ($("corpus-title").textContent = title);
+  client(token, corpus).corpus().then(named, () => {}); // a refusal is the view's to show
 }
 
 function openList(token, note = "") {
@@ -258,7 +271,7 @@ function openMap(token, corpus) {
   selected = null;
   view = null;
   panel.replaceChildren(...blank.cloneNode(true).childNodes);
-  $("corpus").textContent = corpus;
+  header(token, corpus, "tab-map");
   $("status").textContent = "";
   views("mapped");
   resize();
@@ -389,8 +402,7 @@ function openFiles(token, corpus) {
   forget();
   unread();
   const mine = (filing = { list: client(token, corpus), corpus, key: null, settling: new Set() });
-  $("corpus").textContent = corpus;
-  $("files-title").textContent = `Documents of ${corpus}`;
+  header(token, corpus, "tab-files");
   $("status").textContent = "";
   $("selection").hidden = true;
   $("documents").tBodies[0].replaceChildren(); // nothing of another corpus
@@ -406,7 +418,7 @@ async function documents(mine) {
     const { items, next_cursor: more } = await mine.list.files({ limit: 500 }); // the service's largest page
     if (mine !== filing) return;
     showDocuments($("documents").tBodies[0], items);
-    $("status").textContent = `${mine.corpus} · ${more ? "the first " : ""}${count(items.length, "document")}`;
+    $("status").textContent = `${more ? "the first " : ""}${count(items.length, "document")}`;
   } catch (error) {
     if (mine !== filing) return;
     if ([400, 404].includes(error.status)) {
@@ -463,7 +475,6 @@ $("add").addEventListener("submit", async (event) => {
     .then((rest) => rest().catch(refused), refused);
 });
 $("add").files.addEventListener("change", () => filing && (filing.key = null)); // another choice
-$("to-map").addEventListener("click", () => filing && (location.hash = filing.corpus));
 
 // A corpus created with the deployment's defaults (the administrator), then its documents view; an id the list
 // holds already opens that corpus's documents, rather than renaming it.

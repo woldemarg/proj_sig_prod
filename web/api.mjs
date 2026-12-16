@@ -51,6 +51,7 @@ export function client(token, corpus, fetching = fetch) {
     // the start view (PL-101): the corpora (a reader), a corpus created with the deployment's defaults (the
     // administrator), its newest submissions, a load of article titles and a dead job's retry (an operator)
     corpora: () => call("/v1/corpora"),
+    corpus: () => call(base),
     create: (title) => call(base, { method: "PUT", body: JSON.stringify({ title }) }),
     submissions: (limit) => call(`${base}/submissions${query({ limit })}`),
     load: (label, titles) =>

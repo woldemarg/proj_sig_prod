@@ -85,6 +85,7 @@ class Document(BaseModel):
     duplicate_of: uuid.UUID | None
     submission_id: uuid.UUID | None
     registered_at: datetime
+    byte_size: int | None  # the current version's
 
 
 class DocumentDetail(Document):

@@ -69,8 +69,8 @@ const cell = (...children) => {
   return td;
 };
 
-// The table's rows: a title opens its corpus's map, `Documents` its documents, and a dead load's retry calls `retry`
-// with its job.
+// The table's rows: a title or `Map` opens its corpus's map, `Documents` its documents, and a dead load's retry
+// calls `retry` with its job.
 export function showCorpora(body, rows, open, retry, documents) {
   body.replaceChildren(
     ...rows.map((r) => {
@@ -86,12 +86,11 @@ export function showCorpora(body, rows, open, retry, documents) {
         }
       }
       const map = el("span", r.map.text, { className: `state ${r.map.tone}` });
-      const files = el("button", "Documents", {
-        type: "button",
-        className: "button small outline",
-        onclick: () => documents(r.id),
-      });
-      tr.append(cell(button(r.title, () => open(r.id)), files), cell(r.batch), cell(r.epoch), cell(map), load);
+      const small = (text, onclick) => el("button", text, { type: "button", className: "button small outline", onclick });
+      const title = Object.assign(button(r.title, () => open(r.id)), { title: "Open the map" });
+      const id = el("code", r.id);
+      const opens = cell(small("Map", () => open(r.id)), small("Documents", () => documents(r.id)));
+      tr.append(cell(title), cell(id), cell(r.batch), cell(r.epoch), cell(map), load, opens);
       return tr;
     }),
   );

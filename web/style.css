@@ -224,9 +224,20 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 #corpora td { padding: 8px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 #corpora td > button:not(.button) { font-weight: 500; color: var(--text-primary); overflow-wrap: anywhere; }
 #corpora td > button:not(.button):hover { text-decoration: underline; }
-#corpora td:last-child { width: 40%; }
-#corpora td:last-child > * + * { margin-top: 4px; }
-#corpora td:first-child > .button { margin-left: 8px; }
+#corpora td:nth-child(6) { width: 32%; } /* a load's progress */
+#corpora td:nth-child(6) > * + * { margin-top: 4px; }
+#corpora td:last-child { white-space: nowrap; }
+#corpora td > button:not(.button) { color: var(--accent); }
+#corpora td:last-child > .button + .button { margin-left: 4px; }
+#corpora code, .where code { font: 400 12px var(--font-mono); color: var(--text-secondary); }
+/* a corpus's view in the top bar: its title and ID, and the map and the documents as two tabs */
+.where { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-weight: 500; color: var(--text-primary); }
+.tabs a {
+  height: 24px; padding: 0 8px; display: flex; align-items: center; border-radius: var(--radius-s);
+  color: var(--text-secondary); text-decoration: none;
+}
+.tabs a:hover { color: var(--text-primary); }
+.tabs a[aria-current="page"] { background: var(--surface-selected); color: var(--text-primary); }
 /* the documents view: a new corpus, a selection of files and its answers, the corpus's documents */
 .create {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line);
@@ -234,6 +245,8 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .create label { display: flex; flex-direction: column; gap: 4px; }
 .create .input { width: 16rem; }
 #created { flex-basis: 100%; color: var(--text-red); }
+#id-rules { flex-basis: 100%; max-width: 72ch; }
+.topbar .tabs { height: 28px; }
 .add { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .add .input { flex: 1; min-width: 12rem; padding-top: 4px; color: var(--text-secondary); }
 .add .input::file-selector-button {

@@ -67,7 +67,14 @@ export async function settle(api, submission, sleep, told, most = COUNTS) {
   }
 }
 
-// The corpus's documents, a title and a state a row; the newest registered first.
+// A file's size as a person reads it.
+export function size(bytes) {
+  if (bytes === null || bytes === undefined) return "—";
+  if (bytes < 1024) return `${bytes} B`;
+  return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// The corpus's documents, a title, a state and a size a row; the newest registered first.
 export function showDocuments(body, items) {
   const rows = [...items].sort((a, b) => b.registered_at.localeCompare(a.registered_at));
   body.replaceChildren(
@@ -76,6 +83,7 @@ export function showDocuments(body, items) {
       for (const [text, className] of [
         [d.title, ""],
         [d.state, `state ${d.state === "ready" ? "ok" : d.state === "failed" ? "bad" : "busy"}`],
+        [size(d.byte_size), "meta"],
         [d.registered_at.slice(0, 16).replace("T", " "), "meta"],
       ]) {
         const td = el("td");
