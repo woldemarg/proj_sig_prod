@@ -409,7 +409,10 @@ def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
         if "factor" in arm:  # the live profiles, rebuilt as #206's controls are
             live = LIVE[arm["embedder"]]
             built = dataclasses.asdict(config(PARITY, arm, arm["factor"], arm["peers"], live["random_seed"], NONE))
-            assert built == {key: live[key] for key in built}, arm["name"]
+            ruled = {"max_concept_count", "dictionary_k_step"} if arm.get("cap") else set()  # the cap rule's own
+            assert {k: v for k, v in built.items() if k not in ruled} == {
+                k: live[k] for k in built if k not in ruled
+            }, arm["name"]
     names = {arm["name"] for arm in MULTI["arms"]}
     assert set(MULTI["reference"]["arms"].values()) <= names
     assert set(MULTI["rule"]["grouping"]["l2_range"]) == set(MULTI["reference"]["arms"])
