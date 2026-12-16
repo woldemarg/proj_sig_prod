@@ -22,7 +22,7 @@ export function query(params) {
 export function client(token, corpus, fetching = fetch) {
   const base = `/v1/corpora/${encodeURIComponent(corpus)}`;
   const send = async (path, init = {}) => {
-    const json = init.body ? { "Content-Type": "application/json" } : {};
+    const json = typeof init.body === "string" ? { "Content-Type": "application/json" } : {}; // a form sets its own
     const headers = { Authorization: `Bearer ${token}`, ...json, ...init.headers };
     const answer = await fetching(path, { ...init, headers });
     if (answer.ok) return answer;
@@ -56,5 +56,23 @@ export function client(token, corpus, fetching = fetch) {
     load: (label, titles) =>
       call(`${base}/submissions:load`, { method: "POST", body: JSON.stringify({ label, titles }) }),
     retry: (job) => call(`/v1/jobs/${encodeURIComponent(job)}:retry`, { method: "POST" }),
+    // a corpus's documents and a submission's counts (a reader), files added under a submission (a curator), and
+    // their seal (an operator)
+    files: (params) => call(`${base}/documents${query(params)}`),
+    submission: (id) => call(`${base}/submissions/${encodeURIComponent(id)}`),
+    submit: (label, declared, key) =>
+      call(`${base}/submissions`, {
+        method: "POST",
+        body: JSON.stringify({ label, declared_documents: declared }),
+        headers: { "Idempotency-Key": key },
+      }),
+    register: (entry, file, submission, key) => {
+      const form = new FormData();
+      for (const name of ["external_id", "title", "media_type"]) if (entry[name]) form.append(name, entry[name]);
+      form.append("submission_id", submission);
+      form.append("file", file, entry.name);
+      return call(`${base}/documents`, { method: "POST", body: form, headers: { "Idempotency-Key": key } });
+    },
+    seal: () => call(`${base}/batches:seal`, { method: "POST" }), // null once nothing is pending (`204`)
   };
 }

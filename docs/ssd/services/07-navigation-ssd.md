@@ -597,6 +597,18 @@ deployment's default profiles and starts a load of the titles in `web/demo/title
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
 polled as the status is; a load whose job died shows a retry. The page holds a
 token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
+**A corpus from the page (L2).** The start view also creates a corpus with the deployment's default profiles (the
+administrator; an id the list holds already opens that corpus rather than renaming it), and each corpus's row opens
+its documents, `#<corpus>/documents`: the first 500 documents the ingestion API lists, newest first, each with its
+state, polled as the status is. A choice of text files there opens one submission declaring their number, then
+registers each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name as the `external_id`,
+so a changed file added again is the document's next version, and each answer, or the refusal, beside its file. Each
+request carries an idempotency key of the choice and the file's place in it; a choice with a refusal keeps its keys
+until another is chosen, so sending it again repeats the same requests, and the same content is never registered
+twice in any case (ING-1). While the submission's counts name documents `registered` or `processing`, the page asks
+again every three seconds, for at most twenty minutes; then it seals until nothing is pending (`204`). The worker
+seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
+operator; a lesser token's refusal is shown in the choice's state.
 The page takes the design of the owner's visual reference (its tokens, type scale, components and layout, as the
 plan lists them) and none of its identity: no icon, mark or name of the reference or its makers, and not its own
 typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their

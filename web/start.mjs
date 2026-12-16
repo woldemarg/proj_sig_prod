@@ -12,9 +12,9 @@ const MAP = {
   pruned: ["map pruned", "warn"],
 };
 const JOB = { queued: "busy", running: "busy", succeeded: "ok", failed: "warn", dead: "bad", cancelled: "quiet" };
-const WAITING = new Set(["registered", "processing"]); // a document's states before its processing has ended
+export const WAITING = new Set(["registered", "processing"]); // a document's states before its processing has ended
 
-const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const count = (n, word, plural = `${word}s`) => `${n} ${n === 1 ? word : plural}`;
 
 // The article titles of a titles file: one a line, blank lines left out.
 export const titles = (text) =>
@@ -69,8 +69,9 @@ const cell = (...children) => {
   return td;
 };
 
-// The table's rows: a title opens its corpus, and a dead load's retry calls `retry` with its job.
-export function showCorpora(body, rows, open, retry) {
+// The table's rows: a title opens its corpus's map, `Documents` its documents, and a dead load's retry calls `retry`
+// with its job.
+export function showCorpora(body, rows, open, retry, documents) {
   body.replaceChildren(
     ...rows.map((r) => {
       const tr = el("tr");
@@ -85,7 +86,12 @@ export function showCorpora(body, rows, open, retry) {
         }
       }
       const map = el("span", r.map.text, { className: `state ${r.map.tone}` });
-      tr.append(cell(button(r.title, () => open(r.id))), cell(r.batch), cell(r.epoch), cell(map), load);
+      const files = el("button", "Documents", {
+        type: "button",
+        className: "button small outline",
+        onclick: () => documents(r.id),
+      });
+      tr.append(cell(button(r.title, () => open(r.id)), files), cell(r.batch), cell(r.epoch), cell(map), load);
       return tr;
     }),
   );

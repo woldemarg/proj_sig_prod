@@ -30,6 +30,14 @@
             <thead><tr><th>Corpus</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
             <tbody></tbody>
           </table>
+          <form id="create" class="create">
+            <label><span class="label">New corpus</span>
+              <input class="input" name="id" required pattern="[a-z][a-z0-9\-]{0,39}" maxlength="40"
+                placeholder="id: lowercase letters, digits, hyphens" aria-label="Corpus id"></label>
+            <input class="input" name="title" maxlength="200" placeholder="Title" aria-label="Corpus title">
+            <button class="button">Create</button>
+            <p id="created" role="alert"></p>
+          </form>
           <div id="offer" class="offer" hidden>
             <span class="label">Demonstration</span>
             <p>Loads the 150 article titles of the page's demonstration list from the article source into the corpus
@@ -39,6 +47,29 @@
             <button id="demo" class="button primary" type="button">Load the demonstration</button>
             <p id="offered" role="alert"></p>
           </div>
+        </div>
+      </section>
+    </main>
+    <main id="files" hidden>
+      <section class="pane wide">
+        <div class="pane-head">
+          <h2 id="files-title">Documents</h2>
+          <form id="add" class="add">
+            <input class="input" name="files" type="file" multiple required
+              accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="Files to add">
+            <button class="button primary">Add files</button>
+          </form>
+          <button id="to-map" class="button outline" type="button">Open the map</button>
+        </div>
+        <div class="scroll">
+          <div id="selection" hidden>
+            <p id="selection-state" class="meta" aria-live="polite"></p>
+            <ul id="selected"></ul>
+          </div>
+          <table id="documents">
+            <thead><tr><th>Document</th><th>State</th><th>Registered</th></tr></thead>
+            <tbody></tbody>
+          </table>
         </div>
       </section>
     </main>
