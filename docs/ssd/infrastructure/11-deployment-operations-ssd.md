@@ -158,13 +158,14 @@ one override file, `deploy/compose/models.yaml`:
 
 - **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
   repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
-  model, the extractor's model, its label encoder), each at the revision the manifest pins. The README gives the
+  model, and each extractor's model with the encoder its library reads: [Proposed, PL-117] the multilingual one, the
+  default, and `parity`'s), each at the revision the manifest pins. The README gives the
   model hub client's commands; a copy from another machine is as good, since the manifest decides. Nothing in the
   repository downloads a model, and nothing does while an image is built, the project is deployed or a container
   starts.
 - **`model-init`** (`python -m ig_common.model_store`, a one-shot service) copies the files into the named volume
-  `models`, each where its loader reads it: the embedding model as a plain folder; the extractor's model and label
-  encoder as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
+  `models`, each where its loader reads it: the embedding model as a plain folder; the extractors' models and encoders
+  as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
   checks every file against the committed manifest `deploy/compose/models.json` (the repository, the place in the
   volume, the size and the SHA-256), copies only when the volume does not already verify, and writes a marker holding
   the manifest's hash last, so an interrupted copy is done again. A missing or different file ends it with the file's

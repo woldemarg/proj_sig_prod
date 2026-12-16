@@ -63,7 +63,7 @@ def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
         ]
     )
     for m in manifest["models"]:
-        if m["layout"] == "hub":  # the extractor reads its label encoder at `main`, never at a revision
+        if m["layout"] == "hub":  # the extractor's library reads an encoder at `main`, never at a revision
             (ref := _folder(m, store) / "refs" / "main").parent.mkdir(exist_ok=True)
             _write(ref, m["revision"])
     _sync_names(*(folder for folder, _, _ in os.walk(store, topdown=False)))  # every file's name before the marker's

@@ -119,6 +119,17 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         )
         for embedder, keyed in itertools.product(("gemini", "qwen3"), (False, True))
     }
+    chosen = "${IG_EXTRACTOR:-multilingual}"  # the extractor the coordinator binds and the entity process holds
+    assert chosen in listed and extractor == chosen
+    stacks |= {  # IG_EXTRACTOR=parity, the extractor of corpora built before the multilingual one
+        f"{stack} with parity": (value.replace(chosen, "parity"), "parity", routes)
+        for stack, (value, _, routes) in stacks.items()
+        if stack != "stub"
+    }
+    stacks = {
+        stack: (value.replace(chosen, "multilingual"), held.replace(chosen, "multilingual"), routes)
+        for stack, (value, held, routes) in stacks.items()
+    }
     assert "IG_ENTITY_MODEL" not in base["entity"].get("environment", {})  # the process's default: `stub`
     defaults = {}
     for stack, (value, held, routes) in stacks.items():
@@ -132,7 +143,10 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         "stub",
         "gemini with a key",
         "qwen3 with a key",
+        "gemini with a key with parity",
+        "qwen3 with a key with parity",
     ]
+    assert {named["extractor"] for named in defaults.values()} == {"stub", "multilingual", "parity"}
     assert [(defaults[stack]["embedding"], defaults[stack]["growth"]) for stack in ("gemini", "qwen3")] == [
         ("gemini", "gemini"),  # each embedder with the growth profile fitted to its vectors
         ("qwen3", "qwen3"),

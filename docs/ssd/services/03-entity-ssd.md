@@ -87,11 +87,12 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 
 | Parameter | Prototype value |
 |---|---|
-| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches). [Proposed, PL-111] Measured on the demonstration's three languages against an agent's annotation ([probes report](../../reports/demo-l3-probes.md)): `urchade/gliner_multi-v2.1` is ahead of the current model by strict F1 on each, on Ukrainian by less than the registered margin, and behind it on Cyrillic by form alone; which model the demonstration's profile names is the owner's decision |
+| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches). [Proposed, PL-111] Measured on the demonstration's three languages against an agent's annotation ([probes report](../../reports/demo-l3-probes.md)): `urchade/gliner_multi-v2.1` is ahead of the current model by strict F1 on each, on Ukrainian by less than the registered margin, and behind it on Cyrillic by form alone; the owner adopted it as an exception (2026-12-16). [Proposed, PL-117] It is the extractor profile `multilingual`, the model stack's default: `urchade/gliner_multi-v2.1` (Apache-2.0) at its revision, and `microsoft/mdeberta-v3-base` (MIT), the encoder its library reads beside it, pinned as `encoder`, as the current model's label encoder is pinned as `labels_encoder`; `parity` stays for the parity run and for the corpora bound to it |
 | `routing` | language → model |
 | `labels` | person, organization, location, event, creative work, product, date |
 | `threshold` | 0.5 |
-| `max_tokens` | the model's window; longer texts are truncated and counted. [Proposed, PL-111] The window is the model's `max_len` in words by the library's word splitter (2,048 for the current model, 384 for the multilingual candidate), punctuation counted as words; the candidate's encoder has no hard token bound (relative positions, trained on 512). On the probe's forty texts every Cyrillic chunk of at most 960 characters stays within 0.9 of the candidate's window (`max_chunk_chars`), and one of 1,024 does not; denser text can still pass it, and truncated texts are still counted |
+| `max_tokens` | the model's window; longer texts are truncated and counted. [Proposed, PL-111] The window is the model's `max_len` in words by the library's word splitter (2,048 for the current model, 384 for `multilingual`), punctuation counted as words; the candidate's encoder has no hard token bound (relative positions, trained on 512). On the probe's forty texts every Cyrillic chunk of at most 960 characters stays within 0.9 of the candidate's window (`max_chunk_chars`), and one of 1,024 does not; denser text can still pass it, and truncated texts are still counted |
+| `max_chunk_chars` | — (new). [Proposed, PL-117] The longest chunk in characters the model reads whole on the probe's texts, 960 under `multilingual` (above); `parity` has none. The binding of profiles to a corpus reads it (L3.6) |
 | `failure_ratio` | — (new); applies to a batch of at least 20 texts; below that the job fails only when every text failed (section 7.2) |
 
 Execution parameters (deployment configuration, not part of the profile): batch size (prototype: 16), numeric
@@ -467,8 +468,9 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 the model files from a local cache, offline. Its configuration is `IG_ENTITY_MODEL` (an extractor profile of the set,
 by its name or its model's name; `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16)
 and `IG_ENTITY_POLL_SECONDS`; precision and runtime are the library's defaults, and the cache is the model hub
-library's own. The extractor library reads a bi-encoder's label encoder at the cache's `main`, without a revision: the
-start-up checks that `main` is the pinned revision. `/ready` follows the start-up, which runs one sentence through the
+library's own. The extractor library reads a bi-encoder's label encoder, or a model's own encoder, at the cache's
+`main`, without a revision: the start-up checks that `main` is the revision the profile pins (`labels_encoder`,
+`encoder`). `/ready` follows the start-up, which runs one sentence through the
 model before the workers start.
 
 [Proposed, PL-64; replaced by PL-96] For M-demo's live corpus, extraction was a host run while the stack's entity
@@ -488,7 +490,10 @@ they ran, so one model held the GPU at a time. The GPU image and the extractor i
 above once its replacement was proven. The `entity` container runs from the project's model image, which installs
 this package with its `model` extra beside the gateway's embeddings server
 ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), with `IG_ENTITY_MODEL=parity`
-and `IG_ENTITY_DEVICE=cuda`. It reads the model and its label encoder offline from the read-only `models` volume,
+and `IG_ENTITY_DEVICE=cuda` ([Proposed, PL-117] `IG_ENTITY_MODEL` is the profile `IG_EXTRACTOR` names, `multilingual`
+by default, the same the coordinator binds to a new corpus; `parity` for the corpora bound to it; the multilingual
+encoder's SentencePiece tokenizer is converted with `protobuf` (BSD-3-Clause), in the `model` extra). It reads the
+model and its encoder offline from the read-only `models` volume,
 laid out as the model hub's cache by `model-init` with the `main` reference the start-up checks (the variables are in
 11 §2.1). The process releases the allocator's cache after each job, and checks the device's free memory before it
 loads, refusing with the numbers when it is below its share of the card (11 §8). The locked library versions are not

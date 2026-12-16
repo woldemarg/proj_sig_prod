@@ -88,8 +88,9 @@ def key(config: dict[str, Any]) -> str:
 
 def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
     """The model an extractor profile's `models.default` names, from the local cache only: `stub`, or a model of the
-    library the profile pins, at the pinned revisions of the model and its label encoder, with the profile's window,
-    read only when a card has the extractor's share free."""
+    library the profile pins, at the pinned revisions of the model and of the encoder the library reads beside it (a
+    label encoder, `labels_encoder`, or the model's own, `encoder`), with the profile's window, read only when a card
+    has the extractor's share free."""
     model, library = config["models"]["default"], config.get("library")
     if model["name"] == "stub":
         return stub
@@ -97,10 +98,11 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
     if library is None or library["version"] not in versions:
         raise RuntimeError(f"the profile pins {library}; the model extra installs {versions or 'none'}")
     os.environ["HF_HUB_OFFLINE"] = "1"  # never a download (03 §7.2)
-    if encoder := model.get("labels_encoder"):  # the library reads it at the cache's `main`, never at a revision
-        cached = importlib.import_module("huggingface_hub").snapshot_download(encoder["name"], local_files_only=True)
-        if Path(cached).name != encoder["revision"]:
-            raise RuntimeError(f"the cache's `main` of the label encoder {encoder['name']} is not the pinned revision")
+    for part in ("labels_encoder", "encoder"):  # the library reads it at the cache's `main`, never at a revision
+        if encoder := model.get(part):
+            hub = importlib.import_module("huggingface_hub")
+            if Path(hub.snapshot_download(encoder["name"], local_files_only=True)).name != encoder["revision"]:
+                raise RuntimeError(f"the cache's `main` of {encoder['name']}, the {part}, is not the pinned revision")
     if device.startswith("cuda") and (free := importlib.import_module("torch").cuda.mem_get_info(device)[0]) < FREE:
         raise RuntimeError(f"{free // 2**20} MiB of {device}'s memory free, {FREE // 2**20} MiB needed (11 §8)")
     gliner = importlib.import_module(library["name"]).GLiNER.from_pretrained(

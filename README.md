@@ -209,7 +209,7 @@ flowchart TB
 | GPU | NVIDIA з 8 ГБ пам'яті, з них щонайменше 7,2 ГіБ вільних на старті; драйвер для CUDA 13 (версія 580 або новіша; перевірено з 610); з файлом процесора (3.7) не потрібен | не потрібен |
 | Процесор | x86-64 з AVX2: на іншій архітектурі стек працює, але числа паритету можуть відрізнятися | те саме |
 | Пам'ять | 16 ГБ | 8 ГБ |
-| Диск | ≈ 35 ГБ вільних для Docker: образ моделей ≈ 10 ГБ, і збірка тримає в кеші ще стільки ж; інші образи ≈ 4 ГБ; файли моделей ≈ 2 ГБ у каталозі `models/` і стільки ж у томі | ≈ 5 ГБ |
+| Диск | ≈ 35 ГБ вільних для Docker: образ моделей ≈ 10 ГБ, і збірка тримає в кеші ще стільки ж; інші образи ≈ 4 ГБ; файли моделей ≈ 3 ГБ у каталозі `models/` і стільки ж у томі | ≈ 5 ГБ |
 | На хості | Git; `uv` або лише Docker — для файлів моделей (3.3) | Git |
 
 На шлюзі віхи ([звіт](docs/reports/mrun-clone-to-map.md)) стек зі справжніми моделями зайняв до 5,6 ГіБ відеопам'яті
@@ -238,9 +238,11 @@ docker run --rm --gpus all python:3.12.16-slim-trixie nvidia-smi
 
 ### 3.3 Файли моделей
 
-Сервер ембедингів Qwen3-Embedding-0.6B і екстрактор GLiNER із кодувальником міток читають файли з каталогу `models/`
-у корені клону. Git і збірка образів його ігнорують. Три теки, кожна на ревізії, яку закріплює маніфест
-[`deploy/compose/models.json`](deploy/compose/models.json), разом ≈ 2 ГБ:
+Сервер ембедингів Qwen3-Embedding-0.6B і екстрактор GLiNER читають файли з каталогу `models/` у корені клону. Git і
+збірка образів його ігнорують. Екстракторів два: багатомовний gliner_multi-v2.1 із кодувальником mdeberta-v3-base
+(типовий, для української, російської й англійської) і попередній англомовний gliner-bi-base-v2.0 із кодувальником
+міток bge-small-en-v1.5 (для корпусів, збудованих із ним, і для паритету). П'ять тек, кожна на ревізії, яку закріплює
+маніфест [`deploy/compose/models.json`](deploy/compose/models.json), разом ≈ 3 ГБ:
 
 ```bash
 uvx --from huggingface_hub==1.33.0 hf download Qwen/Qwen3-Embedding-0.6B \
@@ -250,6 +252,10 @@ uvx --from huggingface_hub==1.33.0 hf download knowledgator/gliner-bi-base-v2.0 
 uvx --from huggingface_hub==1.33.0 hf download BAAI/bge-small-en-v1.5 \
   config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
   --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir models/bge-small-en-v1.5
+uvx --from huggingface_hub==1.33.0 hf download urchade/gliner_multi-v2.1 gliner_config.json model.safetensors \
+  --revision 443d26d654e0324125a96bebd8e796c14ff2efe6 --local-dir models/gliner_multi-v2.1
+uvx --from huggingface_hub==1.33.0 hf download microsoft/mdeberta-v3-base config.json spm.model tokenizer_config.json \
+  --revision a0484667b22365f84929a935b5e50a51f71f159d --local-dir models/mdeberta-v3-base
 ```
 
 Без `uv` те саме робить одноразовий контейнер:
@@ -262,7 +268,11 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/models:/models" python:3.12.16-slim-
   hf download knowledgator/gliner-bi-base-v2.0 --revision 3fdae58db008a8b4e0a803a920ce9bf6566aceed \
     --local-dir /models/gliner-bi-base-v2.0 &&
   hf download BAAI/bge-small-en-v1.5 config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
-    --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir /models/bge-small-en-v1.5'
+    --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir /models/bge-small-en-v1.5 &&
+  hf download urchade/gliner_multi-v2.1 gliner_config.json model.safetensors \
+    --revision 443d26d654e0324125a96bebd8e796c14ff2efe6 --local-dir /models/gliner_multi-v2.1 &&
+  hf download microsoft/mdeberta-v3-base config.json spm.model tokenizer_config.json \
+    --revision a0484667b22365f84929a935b5e50a51f71f159d --local-dir /models/mdeberta-v3-base'
 ```
 
 `MSYS_NO_PATHCONV=1` потрібен Git Bash на Windows, щоб він не переписував шляхи контейнера; на Linux він нічого не
@@ -284,6 +294,10 @@ cp env.sample ../insightgraph.env
 - `IG_EMBEDDER` — ембедер нового корпусу: `gemini` (типово) — gemini-embedding-001 на Vertex AI, 768 вимірів;
   `qwen3` — сервер Qwen3 у стеку, без хмари. Прапорець обирає маршрути шлюзу і профілі `embedding` та `growth`, які
   новий корпус прив'язує; наявний корпус лишається на своєму ембедері, а при `gemini` шлюз обслуговує й маршрут Qwen3.
+- `IG_EXTRACTOR` — екстрактор нового корпусу: `multilingual` (типово) — багатомовна модель для української,
+  російської й англійської; `parity` — попередня англомовна. Корпус витягує лише той екстрактор, до якого його
+  прив'язано, а стек тримає один: корпус, збудований раніше з `parity`, новий екстрактор не обробляє. Щоб додати в
+  нього документи, задайте `IG_EXTRACTOR=parity` і перезапустіть стек; нові корпуси тоді теж отримають `parity`.
 - `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` (типово `us-central1`) і `IG_VERTEX_CREDENTIALS` — проєкт Google Cloud
   з увімкненим Vertex AI API, його регіон і шлях на хості до файлу облікових даних, який шлюз монтує лише для
   читання. Файл облікових даних користувача створює [gcloud CLI](https://cloud.google.com/sdk/docs/install):
@@ -425,7 +439,7 @@ curl -s -X PUT -H "Authorization: Bearer dev-admin" -H "Content-Type: applicatio
 ```
 
 Ідентифікатор корпусу — до 40 малих латинських літер, цифр і дефісів, з літери на початку. `PUT` без `profiles`
-створює корпус із типовими профілями розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`): з `deploy/compose/models.yaml` — ембедер `IG_EMBEDDER` (Gemini чи Qwen3) і GLiNER,
+створює корпус із типовими профілями розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`): з `deploy/compose/models.yaml` — ембедер `IG_EMBEDDER` (Gemini чи Qwen3) і екстрактор `IG_EXTRACTOR` (багатомовний чи попередній),
 а з ключем і `summary`; у стеку-заглушці — заглушки. Повтор запиту лишає профілі як є; інша назва змінює лише
 заголовок.
 
