@@ -87,7 +87,9 @@ four clicks, and a hub's panel lists at most ten documents with how many are lef
 [`docs/plans/demo-l4-l2.md`](../plans/demo-l4-l2.md).
 
 Demo L3 follows the kick-off (owner, 2026-12-15): it adds no stage and is open. Its first probe measured the
-multilingual extractor, whose adoption waits for the owner ([report](../reports/demo-l3-probes.md)). Its plan:
+multilingual extractor, whose adoption waits for the owner; the second found the mixed corpus grouped partly by
+language under the default embedder, with topics holding at 960 characters a chunk; under the third the owner adopted
+lemmas for Ukrainian and Russian keys ([report](../reports/demo-l3-probes.md)). Its plan:
 [`docs/plans/demo-l3.md`](../plans/demo-l3.md).
 
 **Status on 2026-12-15.**

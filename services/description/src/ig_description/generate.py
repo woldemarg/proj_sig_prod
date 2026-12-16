@@ -2,25 +2,25 @@
 
 The context is built from the node's current passport: its terms, its entities, the texts of its representative chunks,
 and a numbered list of neighbouring nodes (related concepts, or the communities joined to a community by its heaviest
-edges and its largest children), each named by its summary's title or its top terms, cut to 100 bytes. Under a profile
-with `context.children` (the prompt's version 2, PL-102) a community's largest children are its parts instead, named by
-their top terms and numbered before its neighbours, and its passages are drawn from the parts' representative chunks in
-turn, each chunk once, then from its own; for every node a chunk of fewer than `context.min_words` words is passed over,
-and the longest is kept when every one is. The passages
-are cut to an equal share so that the request, and a repair's request, stays within the profile's
-`context.max_input_tokens`, and once they are spent the terms, the names and the list are cut from their ends. The
-answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
-answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The
-answer is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from the
-list, and, under the profile's `language` `passages`, a body in the script most of the prompt's passages are written in
-(none is asked for when two scripts are tied; the repair's answer is stored in either); sentences are not counted. An
-invalid answer, a cut-off one included, takes one repair request that states what failed, not streamed; a second invalid
-one is `failed` (`content_rejected`), as is a refusal, without a repair; the stored error carries whether a retry can
-succeed (10 §7). The links are stored as the node references their numbers stand for, with the passport's sketch and
-basis, the profile, the origin and the usage of both requests. Under the corpus's term-count lock, shared, the store
-compares that passport with the node's current one and stores `stale` when the current one has a newer basis and the
-members shifted beyond the profile's `stale_shift` (PL-88). A failed generation's usage is counted by the gateway's
-metrics only: the row's `usage` is its text's."""
+edges and its largest children), each named by its summary's title or its top terms, cut to 100 characters. Under a
+profile with `context.children` (the prompt's version 2, PL-102) a community's largest children are its parts instead,
+named by their top terms and numbered before its neighbours, and its passages are drawn from the parts' representative
+chunks in turn, each chunk once, then from its own; for every node a chunk of fewer than `context.min_words` words is
+passed over, and the longest is kept when every one is. The passages are cut to an equal share of characters so that the
+request, and a repair's request, stays within the profile's `context.max_input_tokens`, a token estimated as
+`context.chars_per_token` characters, and once they are spent the terms, the names and the list are cut from their ends.
+The answer is plain text: the body, then a line `Title:` and a line `Links:` with numbers from the list. Of a streamed
+answer the body goes to `delta` while it comes, and the closing lines are held back line by line (`Split`). The answer
+is parsed at its end and is valid with a title, a body within `output.body_chars` and only link numbers from the list,
+and, under the profile's `language` `passages`, a body in the script most of the prompt's passages are written in (none
+is asked for when two scripts are tied; the repair's answer is stored in either); sentences are not counted. An invalid
+answer, a cut-off one included, takes one repair request that states what failed, not streamed; a second invalid one is
+`failed` (`content_rejected`), as is a refusal, without a repair; the stored error carries whether a retry can succeed
+(10 §7). The links are stored as the node references their numbers stand for, with the passport's sketch and basis, the
+profile, the origin and the usage of both requests. Under the corpus's term-count lock, shared, the store compares that
+passport with the node's current one and stores `stale` when the current one has a newer basis and the members shifted
+beyond the profile's `stale_shift` (PL-88). A failed generation's usage is counted by the gateway's metrics only: the
+row's `usage` is its text's."""
 
 import datetime as dt
 import itertools
@@ -83,7 +83,7 @@ SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('description.terms'), has
 # summary row, so a store waits for a passport being written and never meets a writer in the other order
 CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
-LABEL_TERMS, LABEL_BYTES = 3, 100  # the top terms that name a neighbour without a title; a label's length
+LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a neighbour without a title; a label's length
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
 GENERATED = "description.summaries.generated.v1"
 
@@ -124,37 +124,35 @@ def most(scripts: Iterable[str | None]) -> str | None:
     return ranked[0][0] if ranked and (len(ranked) == 1 or ranked[0][1] > ranked[1][1]) else None
 
 
-def tokens(text: str) -> int:
-    """A text's tokens, estimated from its bytes: three to a token."""
-    # ponytail: an estimate by bytes, no tokeniser; on the reference corpus the provider counted at most the input that
-    # docs/reports/stage8-summaries.md gives for a first request, under the bound; a tokeniser if a corpus nears it
-    return math.ceil(len(text.encode()) / 3)
-
-
-def cut(text: str, size: int) -> str:
-    """`text` cut to at most `size` bytes, on a character's boundary."""
-    return text.encode()[:size].decode(errors="ignore")
+def tokens(text: str, ratio: float) -> int:
+    """A text's tokens, estimated from its characters: `ratio` characters, the profile's `context.chars_per_token`, to
+    a token, in any script."""
+    # ponytail: one ratio, no tokeniser; a script the provider reads at about a character a token (kanji) is
+    # underestimated, so a tokeniser, or a ratio per script, when a corpus in one arrives
+    return math.ceil(len(text) / ratio)
 
 
 def composed(
-    prompt: dict[str, str], fields: dict[str, str], passages: Sequence[str], bound: int
+    prompt: dict[str, str], fields: dict[str, str], passages: Sequence[str], bound: int, ratio: float
 ) -> list[dict[str, str]]:
-    """The request's messages, the passages cut to an equal share of bytes until the estimate is within `bound`, and
-    once they are spent the fields too, each a list in rank order, so that its last items go first."""
-    share = max((len(p.encode()) for p in passages), default=0)
-    keep = max((len(f.encode()) for f in fields.values()), default=0)
+    """The request's messages, the passages cut to an equal share of characters until the estimate at `ratio`
+    characters a token is within `bound`, and once they are spent the fields too, each a list in rank order, so that its
+    last items go first."""
+    share = max(map(len, passages), default=0)
+    keep = max(map(len, fields.values()), default=0)
 
     def user() -> str:
-        cuts = (f"[{n}] {cut(p, share)}" for n, p in enumerate(passages, 1))
-        kept = {name: cut(field, keep) for name, field in fields.items()}
+        cuts = (f"[{n}] {p[:share]}" for n, p in enumerate(passages, 1))
+        kept = {name: field[:keep] for name, field in fields.items()}
         return prompt["user"].format(**kept, passages="\n\n".join(cuts))
 
     text = user()
-    while (over := tokens(prompt["system"]) + tokens(text) - bound) > 0 and (share or keep):
+    while (over := tokens(prompt["system"], ratio) + tokens(text, ratio) - bound) > 0 and (share or keep):
+        step = int(ratio * over)
         if share:
-            share = max(0, share - max(1, 3 * over // len(passages)))
+            share = max(0, share - max(1, step // len(passages)))
         else:
-            keep = max(0, keep - max(1, 3 * over // len(fields)))
+            keep = max(0, keep - max(1, step // len(fields)))
         text = user()
     return [{"role": "system", "content": prompt["system"]}, {"role": "user", "content": text}]
 
@@ -176,9 +174,9 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     children = [ref for (ref,) in conn.execute(CHILDREN, wanted)] if wanted else []
     passports = {r: (title, top, m) for r, title, top, m in conn.execute(LABELS, named | {"refs": refs + children})}
     by_terms = {
-        r: cut(", ".join(t["term"] for t in top[:LABEL_TERMS]), LABEL_BYTES) for r, (_, top, _) in passports.items()
+        r: ", ".join(t["term"] for t in top[:LABEL_TERMS])[:LABEL_CHARS] for r, (_, top, _) in passports.items()
     }
-    labels = {r: cut(title, LABEL_BYTES) if title else by_terms[r] for r, (title, _, _) in passports.items()}
+    labels = {r: title[:LABEL_CHARS] if title else by_terms[r] for r, (title, _, _) in passports.items()}
     parts = [ref for ref in children if by_terms.get(ref)]  # a part is named by its terms, not its title
     neighbours = [ref for ref in refs if labels.get(ref)]
     fields = {
@@ -197,7 +195,7 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     # a tokeniser per script when a corpus in one arrives
     kept = [t for t in stored if len(forms.WORD.findall(t)) >= floor]
     passages = (kept or sorted(stored, key=len, reverse=True)[:1])[: given["chunks"]]  # all below: the longest, first
-    messages = composed(config["prompt"], fields, passages, given["max_input_tokens"])
+    messages = composed(config["prompt"], fields, passages, given["max_input_tokens"], given["chars_per_token"])
     written = most(script(p) for p in passages) if config["language"] == "passages" else None
     return Context(messages, fields, passages, parts + neighbours, sketch, basis, written)
 
@@ -304,7 +302,7 @@ def generate(
     if built is None:
         return "failed" if summaries.fail(conn, corpus, node, token, NO_PASSPORT) else None
     body = {"model": config["route"], "messages": built.messages, "max_tokens": config["output"]["max_tokens"]}
-    bound = config["context"]["max_input_tokens"]
+    bound, ratio = config["context"]["max_input_tokens"], config["context"]["chars_per_token"]
     used: list[dict[str, int]] = []
     split = Split()
 
@@ -325,7 +323,7 @@ def generate(
         except Invalid as first:  # the repair's request is fitted to the bound as the first one is
             prompt = config["prompt"] | {"user": config["prompt"]["user"] + "\n\n{repair}"}
             note = config["prompt"]["repair"].format(error=first)
-            repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound)
+            repair = composed(prompt, built.fields | {"repair": note}, built.passages, bound, ratio)
             # the script is held once: a node of two languages may keep the other one rather than no summary (D-2)
             title, text, numbers = answered(repair, None, None)
     except Invalid as second:

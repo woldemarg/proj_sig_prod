@@ -123,6 +123,49 @@ characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro
 and `blocked`, `merge` changes, `entity.consolidate`, `redirects` and `cooccurrence` arrive with the first profile that
 merges.
 
+[Proposed, PL-113, amending PL-27] The demonstration's Cyrillic rules, measured by L3.2
+([report](../../reports/demo-l3-probes.md), «Normalisation»), were adopted by the owner on that report's PR, under a
+false-merge bar of 15 % that the owner set in place of the registered 5 % (Russian: 3 of 30 sampled joins). Under them,
+`exact` normalises a key with a Cyrillic letter without a new profile type:
+
+- In a key with a Cyrillic letter, `canon` removes the quotes « » „ “ ”; in each whitespace-separated token with a
+  Cyrillic letter it takes one Unicode form (NFC) and one apostrophe for its variants (’ ʼ ‘ ′ \`).
+- The key of a label other than `date` and `product` has every Cyrillic word replaced by its lemma. The lemma is the
+  normal form of the word's first parse, followed until a form repeats: it is the chain's fixed point or, when the
+  chain cycles, the cycle's smallest form. The dictionary is `pymorphy3`'s Ukrainian one when the word holds і, ї, є
+  or ґ, the Russian one when it holds ы, э, ъ or ё, else the one that alone knows the word, else the Ukrainian. A word
+  of one letter is left as it is.
+- `words` applies the same rules to each such token before it splits the text into words, then lemmatises every
+  Cyrillic word, whatever the label. So an entity's form, `words(key)`, meets a chunk's grams, a question and a
+  passport's terms in any case and with any apostrophe.
+- An entity with a Cyrillic key has its first mention's surface as its canonical form (section 7.3), since a key of
+  lemmas can lose a name's agreement.
+
+A key without a Cyrillic letter, its form and its canonical form are unchanged byte for byte. The profile keeps its id,
+since no corpus in Cyrillic existed before. The examples use common words and invented names. They are the agreement
+between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ssd.md#73-search)) and passport terms
+([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)).
+
+| Surface (label) | `canon` | Key | Form, `words(key)` | `words` of the surface |
+|---|---|---|---|---|
+| Остапа Вербицького (person) | остапа вербицького | остап вербицький | остап вербицький | остап вербицький |
+| Остапом Вербицким (person) | остапом вербицким | остап вербицкий | остап вербицкий | остап вербицкий |
+| Зеленому Яру (location) | зеленому яру | зелений яр | зелений яр | зелений яр |
+| «Північної мануфактури» (organization) | північної мануфактури | північний мануфактура | північний мануфактура | північний мануфактура |
+| Северной мануфактурой (organization) | северной мануфактурой | северный мануфактура | северный мануфактура | северный мануфактура |
+| Об’єднання майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| Об‘єднання майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| Осіннього ярмарку (event) | осіннього ярмарку | осінній ярмарок | осінній ярмарок | осінній ярмарок |
+| березні 1990 року (date) | березні 1990 року | березні 1990 року | березна 1990 рок | березна 1990 рок |
+| березня 1990 року (date) | березня 1990 року | березня 1990 року | березень 1990 рок | березень 1990 рок |
+| смартфона «Ліра 5» (product) | смартфона ліра 5 | смартфона ліра 5 | смартфон лір 5 | смартфон лір 5 |
+| Зошита «Світанок» (creative work) | зошита світанок | зошит світанок | зошит світанок | зошит світанок |
+| компанії D’Arvelle (organization) | компанії d’arvelle | компанія d’arvelle | компанія d’arvelle | компанія d’arvelle |
+| the Example Society's (organization) | example society's | example society's | example society | the example society |
+
+The table shows the limits as well: one name in two languages stays two entities, and a date keeps one key per case.
+The dictionary can give a word of a date or a product another word's lemma, so only forms that share a lemma meet.
+
 ---
 
 ## 4. Non-functional requirements
@@ -167,11 +210,11 @@ Notes:
   model only (section 7.2); `stub` is bound by the corpora that import none. The text-free fixture of the reference
   corpus holds, per chunk, form ordinals with label and score, imported under the chunk's placeholder text with
   placeholder surfaces.
-- `forms.form_words` is the word normal form shared by forms, texts and questions: lower-case words, possessives and
-  the punctuation between words dropped ([Existing] `mentions.py`, `words`). An entity has one name form,
-  `words(canonical form)`. Under the `exact` profile several entities may share one `form_words` (the prototype's
-  `by_words` maps a form to several anchor columns): a name match then links the chunk to every entity that has the
-  form (PL-25). Under the other profiles a form belongs to one entity.
+- `forms.form_words` is the word normal form shared by forms, texts and questions: lower-case words, possessives and the
+  punctuation between words dropped ([Existing] `mentions.py`, `words`). An entity has one name form, `words(canonical
+  form)` (`words(key)` for a Cyrillic key under PL-113, section 3.2). Under the `exact` profile several entities may
+  share one `form_words` (the prototype's `by_words` maps a form to several anchor columns): a name match then links the
+  chunk to every entity that has the form (PL-25). Under the other profiles a form belongs to one entity.
 - A form stays projectable after the last chunk that mentioned it retires: the registry outlives chunks (PL-25).
 - A chunk has at most one link per entity and link type (the key of `links`): two spans of one chunk that resolve to
   one entity give one `mention` link, with the higher score (PL-23).
@@ -277,10 +320,12 @@ appends the same feed (PL-25).
    `conflict` (retryable). The claim rule of
    [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service) makes this
    rare; the check makes it safe.
-1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each
-   surface under the profile; look up or create the entity; register its name form, `words(canonical form)`, in
-   `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key. A new entity takes the label and the
-   `change_seq` (as `created_change_seq`) of its first mention link in the batch.
+1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each surface
+   under the profile (under `exact`, with section 3.2's Cyrillic rules, PL-113); look up or create the entity; register
+   its name form, `words(canonical form)`, in `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key.
+   [Proposed, PL-113] Under section 3.2's Cyrillic rules, an entity with a Cyrillic key takes its first mention's
+   surface as its canonical form, and its name form is `words(key)`. A new entity takes the label and the `change_seq`
+   (as `created_change_seq`) of its first mention link in the batch.
 2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity), one per pair, with the best score of
    the chunk's spans that resolve to the entity and that span's label; of equal scores the earlier span is kept.
 3. **Name links for new chunks.** Find the projectable forms among the word-normalised lines of each added chunk. A
@@ -453,7 +498,7 @@ tolerance of section 10.
 
 | Level | Expectation |
 |---|---|
-| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
+| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported) on text without Cyrillic, and as section 3.2's examples on Cyrillic text (PL-113); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
 | Integration | repeated and concurrent extraction of one batch leaves one mention row per text; resolver crash rolls back the batch; `change_seq` is gapless; the importer of the prototype's cache format, on generated texts; a cache of another configuration is refused |
 | Contract | events, job results and the three read contracts |
 | Equivalence | incremental projection (steps 3 and 4 over a sequence of batches) equals the projection of the registry's projectable forms onto the current chunks (section 7.3), on the reference corpus (locally, with its texts) and on a generated corpus with planted forms, including a form whose only mention retires and returns (in CI) |
@@ -482,7 +527,7 @@ Acceptance criteria:
 | New | language routing; the registry; redirects; the change feed; retro-projection; consolidation |
 | Extraction speed-ups named by the proposal | precomputed label embeddings for the bi-encoder model; length-sorted batches; half precision; an exported runtime. Each is an execution change validated by the model test above. |
 | Risk | the candidate generator of retro-projection (`lexical` mode) must return a superset of the true matches; a BM25 tokeniser that splits words differently from `words` could miss a chunk. The equivalence test is the guard; `scan` mode is the fallback. |
-| Risk | lemmatisation quality for inflected languages decides whether the `normalised` profile helps or harms; measure on the evaluation corpus before adopting it |
+| Risk | lemmatisation quality for inflected languages decides whether the `normalised` profile helps or harms; measure on the evaluation corpus before adopting it. [Proposed, PL-113] Measured for the demonstration's Cyrillic rules by L3.2 ([report](../../reports/demo-l3-probes.md), «Normalisation») |
 | Risk | merges are hard to undo. A wrong merge is corrected by splitting the redirect and regenerating links for the affected entities; the redirect's `evidence` is kept for that purpose. |
 
 ---
@@ -492,7 +537,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | E-1 | Extraction and resolution in one service, with graph persistence elsewhere. | Accepted (2026-12-04): [ADR 0004](../adr/0004-entity-service-boundary.md) |
-| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain |
+| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain. [Proposed, PL-113] For the demonstration, `exact` carries section 3.2's Cyrillic rules, as the owner adopted them (L3.2); `normalised` stays intended |
 | E-3 | Is the title read by the extractor? The confirmed retrieval result read title and text; the product reads text only (K6); the proposal restates text only. | Kept as text only; the residual difference (0.002–0.004 recall@5 on the development splits: lac `docs/v4-entity-bridges/query.md`) is accepted unless the owner decides otherwise |
 | E-4 | Storage of full incidence for forms above the hard cap. | Proposed: not stored; revisit if corpus-relative caps make former hubs bridging again |
 | E-5 | Extending the label set with domain types. The proposal notes the bi-encoder's speed is nearly independent of the number of labels. | Open; a new label set is a new extractor profile and a re-extraction campaign |
