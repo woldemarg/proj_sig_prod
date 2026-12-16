@@ -192,7 +192,11 @@ def test_a_chunking_profile_longer_than_the_bound_extractor_reads_whole_is_not_b
         assert all(str(part) in said["message"] for part in said["details"].values())  # both profiles, both numbers
         assert corpus(client, "d", {"chunking": chunks[960], "extractor": bounded}).status_code == 200
         assert corpus(client, "e", {"chunking": chunks[961], "extractor": unbounded}).status_code == 200
+        assert error(corpus(client, "e", {"chunking": chunks[961], "extractor": bounded})) == (400, "invalid_request")
         assert corpus(client, "f", {"chunking": chunks[961]}).status_code == 200  # no extractor to read the chunks
+        assert corpus(client, "h", {}).status_code == 200
+        earlier = bind(url, "h", chunking=chunks[961], extractor=bounded)  # as a release before the check bound it
+        assert corpus(client, "h", earlier | {"growth": PROFILE}).status_code == 200  # its other kinds still change
         defaults = client.put("/v1/corpora/g", json={"title": "T"}, headers=ADMIN)
         assert error(defaults) == (400, "invalid_request")  # the deployment's defaults are held to it too
         assert client.get("/v1/corpora/g", headers=OPERATOR).status_code == 404  # nothing was stored

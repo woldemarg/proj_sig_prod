@@ -121,7 +121,9 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
     }
     chosen = "${IG_EXTRACTOR:-multilingual}"  # one value for the extractor the coordinator binds and the process holds
     assert chosen in listed and extractor == chosen
-    assert {("extractor", "multilingual"), ("extractor", "parity")} <= configs.keys()  # IG_EXTRACTOR's two values
+    assert {
+        (k, v) for k in ("chunking", "extractor") for v in ("multilingual", "parity")
+    } <= configs.keys()  # its values
     stacks = {
         stack: (value.replace(chosen, "multilingual"), held.replace(chosen, "multilingual"), routes)
         for stack, (value, held, routes) in stacks.items()
