@@ -205,8 +205,9 @@ annotation, 99 Ukrainian spans in eight chunks):
 
 The probe recommends the first, with `max_chunk_chars` 960 in the profile.
 
-**The owner's decision** is asked on this report's PR and written here before it merges, so the merge approves a
-named choice; L3.3 starts after it. Until then L3.1b measures 960 beside 1,024, which applies only if C is adopted.
+**The owner's decision (2026-12-16): C is adopted as an exception to rule 1, with `max_chunk_chars` 960 in its
+profile.** It was given after this report's PR had merged, and L3.3 (#235) writes it here. With it the owner accepts
+the word bound behind `max_chunk_chars` in place of the tail test, and L3.1b's verdict on 960 applies.
 
 ## Grouping and chunk size (L3.1b, #242)
 
