@@ -45,12 +45,12 @@ PROCESSES = (
 
 
 def test_only_the_proxy_and_the_database_publish_a_port() -> None:
-    services = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]
+    services = load("compose.yaml")["services"]
     assert {name for name, service in services.items() if "ports" in service} == {"proxy", "postgres"}
 
 
 def test_the_proxy_serves_the_web_application_read_only() -> None:
-    volumes = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["proxy"]["volumes"]
+    volumes = load("compose.yaml")["services"]["proxy"]["volumes"]
     assert "../../web:/srv/web:ro" in volumes
     assert (COMPOSE.parents[2] / "web" / "index.html").is_file()
 
@@ -87,10 +87,7 @@ def routes_file(template: str, embedder: str, keyed: bool) -> str:
 
 
 def test_the_model_override_gives_the_gateway_every_variable_of_each_routes_file() -> None:
-    base, models = (
-        yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"]["llm-gateway"]
-        for name in ("compose.yaml", "models.yaml")
-    )
+    base, models = (load(name)["services"]["llm-gateway"] for name in ("compose.yaml", "models.yaml"))
     environment = base["environment"] | models["environment"]
     [mount, credentials] = models["volumes"]
     assert credentials == "${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro"  # a file to bind without one
@@ -108,13 +105,9 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         if path.name in ("profiles.json", "live.json")
         for profile in json.loads(path.read_text(encoding="utf-8"))
     }
-    base, models = (
-        yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"]
-        for name in ("compose.yaml", "models.yaml")
-    )
+    base, models = (load(name)["services"] for name in ("compose.yaml", "models.yaml"))
     variable, key = "IG_COORDINATOR_DEFAULT_PROFILES", "${IG_ANTHROPIC_API_KEY:+,summary=default}"
-    held_by = {mode: load(f"extractor.{mode}.yaml")["services"]["entity"]["environment"] for mode in MODES}
-    held_by = {mode: environment["IG_ENTITY_MODEL"] for mode, environment in held_by.items()}
+    held_by = {m: load(f"extractor.{m}.yaml")["services"]["entity"]["environment"]["IG_ENTITY_MODEL"] for m in MODES}
     listed, extractor = models["coordinator"]["environment"][variable], held_by["local"]
     assert held_by["remote"] == extractor  # a remote server serves the profile the stack binds, as the GPU does
     mount = models["llm-gateway"]["volumes"][0].rsplit(":", 2)[0].removeprefix("./")

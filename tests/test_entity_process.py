@@ -2,6 +2,7 @@
 serves `/health`, `/ready` and `/metrics` and runs the extractor and the resolver, configured by `IG_*` variables
 (11 §4)."""
 
+import contextlib
 import json
 import os
 import subprocess
@@ -71,15 +72,11 @@ def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the
     configs = {p["name"]: p["config"] for p in mentions.PROFILES if p["kind"] == "extractor"}
     served: list[Any] = []
 
-    def remote(config: dict[str, Any], url: str, in_flight: int) -> Any:
-        served.append((config, url, in_flight))
-        return lambda texts, labels, threshold: [[] for _ in texts]
-
     def load(config: dict[str, Any], device: str, batch_size: int) -> Any:
         assert config == configs["stub"], "a real model loaded beside its server"
         return entity.extract.stub
 
-    monkeypatch.setattr(entity.extract, "remote", remote)
+    monkeypatch.setattr(entity.extract, "Remote", served_by(served))
     monkeypatch.setattr(entity.extract, "load", load)
     route = "http://extractor.test/gliner"
     environment = {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_EXTRACTOR_URL": route}
@@ -90,6 +87,47 @@ def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the
     assert route not in repr(config) and "entity_extractor_url" not in config.model_dump()  # a key to the server
     assert list(entity.held(settings.load(entity.Settings, environment))) == [entity.extract.key(configs["stub"])]
     assert len(served) == 1  # the stub runs here whatever the route
+
+
+def served_by(served: list[Any]) -> type:
+    """A remote server's stand-in for `extract.Remote`, which records what it was made with."""
+
+    class Remote:
+        def __init__(self, config: dict[str, Any], url: str, in_flight: int) -> None:
+            served.append((config, url, in_flight))
+
+        def __call__(self, texts: list[str], labels: list[str], threshold: float) -> list[Any]:
+            return [[] for _ in texts]
+
+        def ready(self) -> bool:
+            return True
+
+    return Remote
+
+
+def test_the_extract_worker_claims_only_while_the_remote_server_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[Any] = []
+
+    class Worker:
+        def __init__(self, url: str, service: str, handlers: dict[str, Any]) -> None:
+            self.conn, self.jobs = None, list(handlers)
+
+        def start(self, poll_seconds: float, ready: Any = None) -> None:
+            started.append((self.jobs, ready))
+
+    monkeypatch.setenv("IG_DATABASE_URL", "postgresql://unused")
+    monkeypatch.setenv("IG_ENTITY_MODEL", "multilingual")
+    monkeypatch.setenv("IG_ENTITY_EXTRACTOR_URL", "http://extractor.test/gliner")
+    monkeypatch.setattr(entity.extract, "Remote", served_by([]))
+    monkeypatch.setattr(entity, "Worker", Worker)
+    monkeypatch.setattr(entity, "register", lambda conn, package: None)
+    monkeypatch.setattr(entity, "serving", lambda *workers: contextlib.nullcontext())
+    monkeypatch.setattr(entity.uvicorn, "run", lambda app, **options: None)
+    monkeypatch.setattr(entity.logs, "configure", lambda service: None)
+    entity.main()
+    [(extracts, ready), (resolves, none)] = started
+    assert extracts == [entity.extract.JOB] and isinstance(ready.__self__, entity.extract.Remote)  # its `ready`
+    assert resolves == [entity.resolve.JOB] and none is None  # the resolver needs no server
 
 
 def test_the_process_refuses_a_batch_size_below_one() -> None:

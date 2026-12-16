@@ -47,7 +47,7 @@ def held(config: Settings) -> extract.Models:
     if (profile := next(names, None)) is None:
         raise ValueError(f"no extractor profile of this release is or uses {config.entity_model}")
     if (url := config.entity_extractor_url) and profile["models"]["default"]["name"] != "stub":
-        predict = extract.remote(profile, url, config.entity_batch_size)
+        predict: extract.Predict = extract.Remote(profile, url, config.entity_batch_size)
     else:
         predict = extract.load(profile, config.entity_device, config.entity_batch_size)
     predict([CHECK], profile["labels"], profile["threshold"])
@@ -69,14 +69,16 @@ def main() -> None:
     config = settings.load(Settings)
     logs.configure("entity")
     try:
-        handlers = {extract.JOB: extract.handler(held(config), config.entity_batch_size)}
+        [predict] = (models := held(config)).values()
+        handlers = {extract.JOB: extract.handler(models, config.entity_batch_size)}
         extractor = Worker(config.database_url, "entity", handlers)
         resolver = Worker(config.database_url, "entity", {resolve.JOB: resolve.resolve})
         register(extractor.conn, "ig_entity")
     except Exception:
         log.exception("the worker did not start")
         sys.exit(1)
-    extractor.start(config.entity_poll_seconds)
+    # a remote server is the extract worker's readiness: no claim while it is away (03 §9)
+    extractor.start(config.entity_poll_seconds, ready=predict.ready if isinstance(predict, extract.Remote) else None)
     resolver.start(config.entity_poll_seconds)
     app = create(config.database_url)
     with serving(extractor, resolver):

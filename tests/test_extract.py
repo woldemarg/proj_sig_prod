@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 import threading
+import traceback
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +19,7 @@ import pytest
 from contracts import validate
 from entitytest import CONFIGS, STUB, bound, corpus, holding
 from graphtest import REQUEUE
-from ig_common.worker import Worker
+from ig_common.worker import Released, Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions
 from ingestiontest import add, seal, supersede
@@ -242,13 +243,18 @@ ROUTE = "http://extractor.test/gliner"  # a remote GLiNER server's route (gliner
 
 
 def server(
-    model: str, refuse: Callable[[str], int | None] = lambda text: None, seen: list[Any] | None = None
+    model: str,
+    refuse: Callable[[str], int | None] = lambda text: None,
+    seen: list[Any] | None = None,
+    down: Callable[[], bool] = lambda: False,
 ) -> httpx.MockTransport:
     """A GLiNER server's stand-in: its readiness names `model`; a text gets the stub's spans, or the status `refuse`
-    gives it."""
+    gives it; while `down`, its proxy answers 503 to everything."""
     seen = [] if seen is None else seen
 
     def answer(request: httpx.Request) -> httpx.Response:
+        if down():
+            return httpx.Response(503, text="no healthy upstream")
         if request.method == "GET":
             assert request.url.path == "/gliner/v1/ready"
             return httpx.Response(200, json={"status": "ok", "model": model})
@@ -264,7 +270,7 @@ def server(
 
 def test_a_remote_extractor_sends_each_text_with_the_profile_s_labels_and_threshold_and_keeps_their_order() -> None:
     seen: list[Any] = []
-    predict = extract.remote(MULTILINGUAL, ROUTE, 4, server(MULTILINGUAL["models"]["default"]["name"], seen=seen))
+    predict = extract.Remote(MULTILINGUAL, ROUTE, 4, server(MULTILINGUAL["models"]["default"]["name"], seen=seen))
     texts = [f"Ab Cd and Ef {n}." for n in range(9)] + ["no names here."]
     assert predict(texts, ["person"], 0.7) == extract.stub(texts, ["person"], 0.7)
     assert sorted(body["text"] for body in seen) == sorted(texts)  # one request a text
@@ -273,36 +279,40 @@ def test_a_remote_extractor_sends_each_text_with_the_profile_s_labels_and_thresh
 
 def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
     with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
-        extract.remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
+        extract.Remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
 
 
 def test_a_remote_extractor_s_route_reaches_no_log_and_no_error(caplog: pytest.LogCaptureFixture) -> None:
+    def mismatch(request: httpx.Request) -> httpx.Response:  # the TLS check's words name the host it asked for
+        raise httpx.ConnectError("certificate is not valid for 'extractor.test'", request=request)
+
     with caplog.at_level(logging.INFO):  # the route is the server's key: it checks no caller
-        predict = extract.remote(CONFIGS["stub"], ROUTE, 4, server("stub", lambda text: 404))
+        predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, server("stub", lambda text: 404))
         with pytest.raises(httpx.HTTPStatusError) as refused:
             predict(["Ab Cd."], ["person"], 0.5)
-    assert "extractor.test" not in str(refused.value) + caplog.text
+        with pytest.raises(Released) as away:  # at start-up, logged with its traceback
+            extract.Remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(mismatch))
+    traces = "".join(line for error in (refused.value, away.value) for line in traceback.format_exception(error))
+    assert "extractor.test" not in traces + caplog.text
 
 
-def test_a_remote_server_out_of_reach_is_retried_and_a_text_it_refuses_fails_alone(url: str) -> None:
+def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_text_it_refuses_fails_alone(
+    url: str,
+) -> None:
     corpus(url, [["Ab Cd.", "Ef Gh."]])
-    down = [True]
-
-    def refuse(text: str) -> int | None:
-        return 503 if down[0] else 500 if "Ef" in text else None  # its proxy while it is down, then the server
-
-    predict = extract.remote(CONFIGS["stub"], ROUTE, 4, server("stub", refuse))
-    assert run(url, holding(predict)) == 1
-    assert rows(url, STATES) == [("queued", "internal_error", "true")]  # like the device's fault: no text charged
+    down = [False]
+    refuse = server("stub", lambda text: 500 if "Ef" in text else None, down=lambda: down[0])
+    predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, refuse)
+    down[0] = True  # its proxy answers for it while it restarts
+    for _ in range(4):  # more than the job's attempts
+        with worker(url, holding(predict), 16) as w:
+            assert w.run_once()
+        assert not predict.ready()  # the worker claims nothing meanwhile (02 §7.2)
+    attempts = "SELECT status, attempt FROM pipeline.jobs WHERE job_type = 'entity.extract'"
+    assert rows(url, attempts) == [("queued", 0)]  # given back unspent each time
     assert rows(url, "SELECT text_hash FROM entity.extraction_failures") == []
-
-    def unreachable(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("no route", request=request)
-
-    with pytest.raises(extract.ServerUnavailable):
-        extract.remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(unreachable))
     down[0] = False
-    requeue(url)
+    assert predict.ready()
     assert run(url, holding(predict)) == 1
     assert [status for status, _, _ in rows(url, STATES)] == ["succeeded"]  # one of two texts failed: under the floor
     assert rows(url, "SELECT error->>'message' FROM entity.extraction_failures") == [("HTTPStatusError",)]
