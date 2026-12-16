@@ -122,7 +122,8 @@ first milestone is implemented to the plan in [`docs/plans/m1-latent-parity.md`]
 second to [`docs/plans/m2-prototype-parity.md`](../plans/m2-prototype-parity.md), the third, M-demo, to
 [`docs/plans/mdemo-upload-to-map.md`](../plans/mdemo-upload-to-map.md), and the fourth, M-run, to
 [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). The demonstration's kick-off, L0 and L1, is
-implemented to [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md).
+implemented to [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md), and Demo L3, multilingual entities, to
+[`docs/plans/demo-l3.md`](../plans/demo-l3.md).
 
 One decision rested on an interpretation that the sources could not settle: what the brief's "Model Relationship and
 Reconciliation" component is. The specifications assign every plausible reading an owner and take the node
@@ -154,13 +155,16 @@ acceptance criteria it must pass.
   tagged [Intended] with open parameters are implemented there, after calibration.
 - Stage 10 applies [11](infrastructure/11-deployment-operations-ssd.md) in full.
 
-Five milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4), **M-demo,
+Six milestones are done: **latent parity** (Stages 0 to 2), **prototype parity** (Stages 3 and 4), **M-demo,
 upload to map** (Stages 6, 7, 9 and 8, before Stage 5's scale mechanics), the owner's choice of 2026-12-07, whose
 gate passed on 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)), **M-run, clone to map**, which adds no
 stage and makes the system one another person can clone and run with real models (owner, 2026-12-10; PL-95), whose
-gate passed on 2026-12-11 ([report](../reports/mrun-clone-to-map.md)), and the **demo kick-off**, which adds no
-stage either and gives a load its map after the first epoch, growing as its batches are sealed (owner, 2026-12-15;
-PL-105 to PL-108), whose gate passed on 2026-12-15 ([report](../reports/demo-kickoff.md)):
+gate passed on 2026-12-11 ([report](../reports/mrun-clone-to-map.md)), the **demo kick-off**, which adds no stage
+either and gives a load its map after the first epoch, growing as its batches are sealed (owner, 2026-12-15; PL-105 to
+PL-108), whose gate passed on 2026-12-15 ([report](../reports/demo-kickoff.md)), and **Demo L3, multilingual
+entities**, which adds no stage and reads Ukrainian, Russian and English with a name's case forms as one entity
+(owner, 2026-12-15; PL-111 to PL-118), whose gate the owner accepted on 2026-12-16 with topic purity below its margin
+([report](../reports/demo-l3.md)):
 [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) and
 [12 §6](12-implementation-roadmap.md#6-recommended-first-milestone).
 

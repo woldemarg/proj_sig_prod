@@ -7,7 +7,7 @@ still run with the new extractor, and the first run on the stub stack?
 
 ## Verdict
 
-**The gate fails one margin: topic purity. The decision is the owner's.**
+**The gate fails one margin, topic purity. The owner accepted the gate as it stands on 2026-12-16.**
 
 - The forty texts reached a served map with no failed job and no truncated chunk. The first map came 1 min 30 s after
   the load started, and the corpus settled at 5 min 16 s.
@@ -44,7 +44,7 @@ still run with the new extractor, and the first run on the stub stack?
 | Building the images and starting the stack fetch neither models nor dictionaries | holds | [Offline](#offline) |
 | No texts, topic words or machine paths in the report | holds: aggregates only; the texts, the annotation and the per-name outputs stay outside the repository | — |
 | Gate and parity green; chat requests in the ledger outside the repository | the full gate at this PR's head, which fixes the review's findings, and at #259's; CI on this PR; 69 requests recorded | [Requests](#requests) |
-| The milestone's review done; a stop for the owner | see [The milestone review](#the-milestone-review) | — |
+| The milestone's review done; a stop for the owner | done; the owner accepted the gate as it stands | [The milestone review](#the-milestone-review), [Grouping](#grouping) |
 
 #247 (the summary context in characters, L3.5b) did not wait for the gate: it merged as PR #253.
 
@@ -169,11 +169,11 @@ its neighbour measures agree with both to the third decimal (`s_topic` 0.913, `X
   three runs. `AMI_t`, which corrects for the number of communities, holds at level 1. At level 2 the gate's map
   groups more by language than by topic (`AMI_l` 0.417 against `AMI_t` 0.375); the control's level 2 does not (0.265
   against 0.544).
-- **What the owner decides.** One choice is to accept the gate, since the margin was set for the chunk size and the
-  verdict holds. The other is to hold it for a change to the entity layer's weight, such as dates in the name layer,
-  or to the analytics profile's resolution for a denser layer. Both changes belong to calibration (05 §3.1), which
-  this milestone leaves out. A third is a change of code, not calibration: keep the forms of `date` entities out of
-  the lemmas, as their keys are.
+- **The owner's decision (2026-12-16): the gate is accepted as it stands.** The margin was set for the chunk size,
+  and the registered verdict and level 1's `AMI_t` hold. The choices not taken stay open for later: a change to the
+  entity layer's weight, such as dates in the name layer, or to the analytics profile's resolution for a denser
+  layer, both calibration (05 §3.1); and a change of code, keeping the forms of `date` entities out of the lemmas, as
+  their keys are.
 
 ## Passports in three languages
 
@@ -281,7 +281,8 @@ Not changed:
 
 ## What is left
 
-- The owner's decision on topic purity ([Grouping](#grouping)).
+- Topic purity below its margin, accepted: the calibration of the entity layer and the dates' forms stay open
+  ([Grouping](#grouping)).
 - L6 builds the demonstration corpus. The language of summaries on a mixed corpus is the owner's question.
 - For each batch the resolver projects names onto every earlier chunk again (Stage 5 holds its upgrade), so its time
   per batch grows with the corpus: 0.3 s for the demonstration's first batch and 8.0 s for its 28th, over 9,919
