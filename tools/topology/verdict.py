@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 Bounds = dict[str, tuple[float, float]]
+ANSWER = {True: "yes", False: "no", None: "unknown"}
 
 
 def finals(result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -88,13 +89,11 @@ def judge(
         for marker, (low, high) in bounds(control, rule).items()
     }
     guard = guards(result, control, rule, design["target"]["concepts"])
-    verdict: bool | None = False
-    if all(holds.values()) and False not in guard.values():
-        verdict = None if None in guard.values() else True
+    ok = all(holds.values()) and False not in guard.values()
     return {
         "holds": holds,
         "guards": guard,
-        "verdict": verdict,
+        "verdict": (None if None in guard.values() else True) if ok else False,
         "reduces": None if raw is None else reduces(result, control, raw, rule),
     }
 
@@ -177,9 +176,9 @@ def table(design: dict[str, Any], results: dict[str, dict[str, Any]], decided: d
             str(result["factor"] if result["factor"] is not None else "transfer"),
             str(result["peers"]),
             *ranges,
-            {True: "yes", False: "no", None: "unknown"}[judged["verdict"]],
+            ANSWER[judged["verdict"]],
             {True: "yes", False: "no", None: "—"}[judged["reduces"]],
-            "—" if holdout is None else {True: "yes", False: "no", None: "unknown"}[holdout["verdict"]],
+            "—" if holdout is None else ANSWER[holdout["verdict"]],
         ]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)
