@@ -228,7 +228,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 #corpora td:last-child { width: 28%; } /* a load's progress */
 #corpora td:last-child > * + * { margin-top: 4px; }
 #corpora td:first-child { white-space: nowrap; }
-#corpora td:first-child > .button { margin-left: 12px; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* for a reader only */
 #corpora code, .where code { font: 400 12px var(--font-mono); color: var(--text-secondary); }
 /* a corpus's view in the top bar: its title and ID, and the map and the documents as two tabs */
 .where { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-weight: 500; color: var(--text-primary); }

@@ -103,7 +103,7 @@ export function showCorpora(body, rows, open, retry, documents) {
         onclick: () => documents(r.id),
       });
       const id = el("code", r.id);
-      tr.append(cell(title, files), cell(id), cell(r.documents), cell(r.size), cell(r.batch), cell(r.epoch), cell(map));
+      tr.append(cell(title), cell(files), cell(id), cell(r.documents), cell(r.size), cell(r.batch), cell(r.epoch), cell(map));
       tr.append(load);
       return tr;
     }),

@@ -480,7 +480,9 @@ $("create").addEventListener("submit", async (event) => {
   $("created").textContent = "";
   try {
     await open(client(mine.token, id.value), title.value.trim() || id.value);
-    location.hash = `${id.value}/documents`;
+    const opened = `${id.value}/documents`;
+    event.target.reset();
+    location.hash = opened;
   } catch (error) {
     if (mine !== listing) return;
     if (error.status === 401) failed(error);
