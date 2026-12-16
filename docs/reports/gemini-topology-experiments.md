@@ -16,10 +16,18 @@ it tests is PL-110.
   falls below the agreement guard (section "The arms").
 - **The rule's verdict.** The first vectors held no documents, so the agreement guard was unknown; the 150 titles were
   loaded again and exported with their documents (plan revision 4). Every arm of family V is no worse than the
-  control; no arm of family P is. ADOPTION-PENDING
+  control; no arm of family P is. Four of the five V arms pass their hold-outs too; `centred-abtt` does not (4–6
+  level-2 communities against the floor of 10). The adoption rule (the cheapest family, a tie to the higher median
+  agreement with the documents) adopts `centred`: median 0.294, against 0.284 for `centred-transfer`, 0.270 for
+  `centred-frozen` and 0.263 for `centred-frozen-transfer`. Its mean is the whole corpus's, which a corpus that grows
+  a batch at a time has only at its end, so it cannot be deployed as it was measured (section "What adoption
+  needs").
 - **The proposed calibration is `centred-frozen-transfer`:** subtract the mean of the corpus's first three batches
-  (1,052 of 9,536 chunks), scale each vector to unit length, and grow under the values below. Its graph is healthier
-  than the Qwen3 control on every primary marker and agrees with the documents more closely:
+  (1,052 of 9,536 chunks), scale each vector to unit length, and grow under the values below. Of the adoptable arms
+  with a frozen mean, `centred-frozen` agrees with the documents a little more (median 0.270 against 0.263, inside
+  both arms' seed ranges), but its factor and peers come from a search of growths against the control's concept
+  count; the transferred values need none. Its graph is healthier than the Qwen3 control on every primary marker and
+  agrees with the documents more closely:
 
 | Marker (3 seeds) | Gemini, live profile | `centred-frozen-transfer` | its hold-out | Qwen3 control | Bound |
 |---|---:|---:|---:|---:|---:|
@@ -99,9 +107,9 @@ ranges are over the three seeds.
 | soft-merge | P | 0.433 | 0.33 | 31 | 0.27–0.28 | 0.69–0.71 | 0.56–0.64 | 0.93–0.94 | 150–157 | 0.06–0.12 | no | no | |
 | centred-transfer | V | 1.256 | none | 5 | 0.020–0.046 | 0.95–0.98 | 0.03–0.04 | 0.18–0.19 | 10–19 | 0.27–0.29 | yes | yes | yes |
 | centred-frozen-transfer | V | 1.222 | none | 5 | 0.030–0.065 | 0.93–0.96 | 0.05–0.06 | 0.22–0.23 | 16–29 | 0.25–0.27 | yes | yes | yes |
-| centred | V | | 1.12 | 4 | 0.046–0.059 | 0.93–0.95 | 0.05–0.07 | 0.17–0.19 | 28–33 | 0.26–0.30 | yes | yes | HOLDOUT-CENTRED |
-| centred-frozen | V | | 1.09 | 4 | 0.053–0.070 | 0.91–0.94 | 0.08–0.09 | 0.20–0.22 | 32–44 | 0.24–0.29 | yes | yes | HOLDOUT-FROZEN |
-| centred-abtt | V | | 1.21 | 4 | 0.011–0.022 | 0.97–0.99 | 0.03–0.04 | 0.12–0.13 | 10–16 | 0.18–0.20 | yes | yes | HOLDOUT-ABTT |
+| centred | V | | 1.12 | 4 | 0.046–0.059 | 0.93–0.95 | 0.05–0.07 | 0.17–0.19 | 28–33 | 0.26–0.30 | yes | yes | yes |
+| centred-frozen | V | | 1.09 | 4 | 0.053–0.070 | 0.91–0.94 | 0.08–0.09 | 0.20–0.22 | 32–44 | 0.24–0.29 | yes | yes | yes |
+| centred-abtt | V | | 1.21 | 4 | 0.011–0.022 | 0.97–0.99 | 0.03–0.04 | 0.12–0.13 | 10–16 | 0.18–0.20 | yes | yes | no |
 | qwen3-centred (check) | | | 1.12 | 4 | 0.054–0.063 | 0.93–0.94 | 0.04–0.06 | 0.15–0.16 | 33–39 | 0.25–0.29 | yes | | |
 
 The latent isolated share, the sixth primary marker, follows the supergraph's: 0.09–0.23 for the centred arms,
@@ -162,7 +170,11 @@ barely move with the sample the mean comes from:
 **The hold-outs.** Each transferred centred arm took its mean, ρ and quantile maps from batches 1–14 (4,964 of
 9,536 chunks), grew on to batch 27 at three seeds with nothing refitted, and was no worse than the control:
 `centred-transfer` with 356–372 concepts, a supergraph isolated share of 0.022–0.035 and 11–19 level-2 communities;
-`centred-frozen-transfer` as in the answer's table. HOLDOUT-FITTED
+`centred-frozen-transfer` as in the answer's table. The fitted centred arms refitted their factor and peers on the
+same batches against the control's counts after them: `centred` (factor 1.12, 4 peers) grew 457–497 concepts with a
+supergraph isolated share of 0.050–0.068 and 30–35 level-2 communities, and `centred-frozen` (1.10, 4 peers) 434–458,
+0.051–0.077 and 29–38, both no worse than the control. `centred-abtt` (1.22, 4 peers) fails with 4–6 level-2
+communities, below the floor of 10: the over-merging its full run already showed (10–16).
 
 ## The map's shape
 
@@ -257,4 +269,4 @@ worse than the control, so the choice falls to family V, which needs code and de
   `python tools/topology/topology.py shape tools/topology/design.json <dir> <arm>`,
   `python tools/topology/verdict.py tools/topology/design.json <dir> --table`.
 - Cost: two loads of the 150 titles, one of them embedded through Vertex AI (about one million tokens); on the
-  processor, 16 arms, HOLDOUT-COUNT hold-outs and four `shape` grids of 225 points; no GPU for the arms.
+  processor, 16 arms, five hold-outs and four `shape` grids of 225 points; no GPU for the arms.
