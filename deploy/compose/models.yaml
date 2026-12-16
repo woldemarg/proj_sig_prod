@@ -71,6 +71,10 @@ services:
     depends_on:
       model-init: { condition: service_completed_successfully }
 
+  ingestion:  # batches of 1,000 chunks, the size the multilingual growth profiles are fitted at (04 §3.3, step 3c)
+    environment:
+      IG_INGESTION_SEAL_MAX_CHUNKS: 1000
+
   coordinator:  # a new corpus binds the stack's models, its embedder's multilingual growth profile (centred by
     # script) and the multilingual analytics profile (#260), and summaries with a key
     environment:

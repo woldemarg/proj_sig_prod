@@ -88,6 +88,8 @@ SELECT c.run_ordinal, m.multiplicity FROM graph.chunk_concepts m JOIN graph.conc
 WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id = ANY(%(retired)s::bigint[])
 """
 # Every membership of each chunk that has one in a touched concept: a weight's denominator is its chunk's activations.
+# ponytail: a centred profile re-reads each member's text for its script; a script stored with the chunk if this read
+# grows heavy at Stage 5's scale.
 TOUCHED = """
 SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[],
        CASE WHEN %(centred)s THEN ch.text END

@@ -132,13 +132,15 @@ are drawn, after growth, so this fit moves no concept. A corpus keeps the growth
 not a calibration either.
 
 [Proposed, PL-121] `live.json` holds a calibrated growth profile per embedder for corpora of several languages,
-`qwen3-multilingual` and `gemini-multilingual`, the model stack's default ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
-Each is section 3.3's steps 3a and 3c on a labelled set of three languages ([report](../../reports/multilingual-topology-experiments.md)): its vectors
-centred by script (`script_means`, step 3c), its cosine-scale values transferred from the reference space to the
-centred one (step 3a), `related_to_peer_count` 25, and `max_concept_count` and `dictionary_k_step` by the cap rule
-(step 3c) at the batch the model stack seals. Centred, the two models' transferred values nearly coincide (the
-assignment bounds 0.21–0.37 against 0.23–0.40, the soft-merge bound 0.50 against 0.53), so the transfer, not a sweep,
-is what remains per model.
+`qwen3-multilingual` and `gemini-multilingual`, the model stack's default
+([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+Each is section 3.3's steps 3a and 3c on a labelled set of three languages
+([report](../../reports/multilingual-topology-experiments.md)): its vectors centred by script (`script_means`,
+step 3c), its cosine-scale values transferred from the reference space to the centred one (step 3a),
+`related_to_peer_count` 25, and `max_concept_count` and `dictionary_k_step` by the cap rule (step 3c) at the batch
+the model stack seals. Centred, the two models' transferred values nearly coincide (the mixture, tolerance and
+activation values to the third digit; the assignment bounds 0.21–0.37 against 0.23–0.40), so the transfer, not a
+sweep, is what remains per model.
 
 ### 3.2 Structural profile
 
@@ -190,17 +192,28 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
    - **3c. Multilingual corpora.** [Proposed, PL-119, PL-121] A multilingual model places each script's texts around
      a mean of their own, so a corpus of several languages grows a map that groups by script and language before
      topic. Its calibration also reads, on a labelled set, each level's agreement with the topics and with the
-     languages ([plan](../../plans/multilingual-topology-experiments.md), [report](../../reports/multilingual-topology-experiments.md)).
+     languages ([plan](../../plans/multilingual-topology-experiments.md),
+     [report](../../reports/multilingual-topology-experiments.md)).
      - **Centring by script.** A growth profile's `script_means` maps a script to its mean. The growth reads each
        stored vector less the mean of its chunk's script, at unit length: the script most of the chunk's letters are
        written in, by their Unicode names (`ig_common.centring`); a script without a mean, or a text without letters,
        takes the average of the means. The means are constants of the model, fitted once on a sample of its vectors
        grouped by script, with no label; they live in the growth profile (G-8, placement B). On the labelled set the
-       stored vectors of neither model gave a ready map, and both did once centred: level 1's agreement with the
-       topics 0.73–0.79 against 0.01 with the languages, at three seeds.
+       stored vectors of neither model gave a ready map, nor did a frozen or a global mean; centred by script both
+       did, at three seeds (Gemini's script arm post-hoc, its pre-registered choice being the per-language means):
+       level 1's agreement with the topics 0.73–0.79 against 0.01 with the languages. On four topics held out,
+       Qwen3's profile held at three seeds; Gemini's kept the grouping and missed the ten largest concepts' floor
+       (0.35) at two, by 0.001 and 0.013.
      - **The cap rule.** The first batch's dictionary sweep ends at the cap, so the cap is the first batch's concept
        count: `max_concept_count` = min(500, round(200·√(B/400))) for a batch of `B` rows, and `dictionary_k_step` =
        round(`max_concept_count`/10); at 400 rows it is the parity profile's 200.
+     - **The batch.** The model stack seals 1,000 chunks a batch
+       ([02 §7.3](02-ingestion-ssd.md#73-sealing)), and the multilingual profiles take the cap rule's 316 there. On
+       the labelled set both models were ready at 400 and at 1,000 rows and neither at 2,000 or 4,000, where level 2
+       merged. Only 400 rows kept the first batch within the experiments' 90 seconds (64–73 s alone, against 94–148 s
+       at 1,000 rows), but its choices concentrated the held-out topics' map at every seed (the ten largest concepts
+       held 0.44–0.51 of the memberships) and merged level 2 on one language. At 1,000 rows the profiles held there,
+       and the first batch's time, once per corpus, is the owner's to accept.
      - **The supergraph.** The entity term and a name-layer term merged level 2 across topics and moved no grouping
        by language once the vectors were centred, so the multilingual analytics profile weighs neither
        ([05 §3.1](05-analytics-ssd.md#31-analytics-profile)); the hub caps then move no community (G-3).
