@@ -1,9 +1,8 @@
-"""A growth profile's per-script centring (04 §3.3, step 3c): a text's script, from its letters, and the mean it
-loses."""
+"""A growth profile's per-script centring (04 §3.3, step 3c): a text's script, from its letters, and the mean its
+vector loses."""
 
-from ig_common.centring import means, script
-
-HELD = {"LATIN": [1.0, 0.0], "CYRILLIC": [0.0, 3.0]}
+import numpy as np
+from ig_common.centring import centred, script
 
 
 def test_a_text_s_script_is_the_one_most_of_its_letters_are_written_in() -> None:
@@ -13,6 +12,8 @@ def test_a_text_s_script_is_the_one_most_of_its_letters_are_written_in() -> None
     assert script("12, 3.4 — %") == "" and script("") == ""  # no letters
 
 
-def test_a_text_loses_its_script_s_mean_and_one_of_another_script_or_without_letters_the_means_average() -> None:
-    assert means(["abc", "абв", "αβγ", "12"], HELD) == [[1.0, 0.0], [0.0, 3.0], [0.5, 1.5], [0.5, 1.5]]
-    assert means([], HELD) == []
+def test_a_vector_loses_its_script_s_mean_or_else_the_means_average_and_comes_back_to_unit_length() -> None:
+    held = {"LATIN": [1.0, 0.0], "CYRILLIC": [0.0, 3.0]}
+    vectors = np.array([[2.0, 0.0], [0.0, 5.0], [0.5, 2.5], [1.5, 1.5], [1.0, 0.0]])
+    texts = ["abc", "абв", "αβγ", "12", "xyz"]  # another script and no letters lose the average [0.5, 1.5]
+    assert centred(vectors, texts, held).tolist() == [[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [0.0, 0.0]]

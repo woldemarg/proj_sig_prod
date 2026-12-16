@@ -27,6 +27,10 @@ def test_a_centred_profile_s_rows_are_the_stored_ones_less_their_scripts_means_a
     assert len(latent._rows([], [], script_means)) == 0
     with pytest.raises(JobFailed, match="do not fit"):  # means of another model's width
         latent._rows([[1, 1, 1]], ["abc"], script_means)
+    with pytest.raises(JobFailed, match="do not fit"):  # means of unequal widths
+        latent._rows([[1, 1]], ["abc"], {"LATIN": [1.0, 0.0], "CYRILLIC": [1.0, 0.0, 0.0]})
+    with pytest.raises(JobFailed, match="do not fit"):  # no mean
+        latent._rows([[1, 1]], ["abc"], {})
 
 
 def test_a_touched_concept_left_without_members_or_given_some_again_changes_status() -> None:

@@ -26,7 +26,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.centring import means
+from ig_common.centring import centred
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
@@ -94,7 +94,7 @@ SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[]
 FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
 JOIN ingestion_api.chunk_vectors_v1 v
   ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (m.corpus_id, m.chunk_id, %(embedding)s)
-JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (m.corpus_id, m.chunk_id)
+LEFT JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (m.corpus_id, m.chunk_id)
 WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id <> ALL(%(retired)s::bigint[])
   AND m.chunk_id IN (SELECT t.chunk_id FROM graph.chunk_concepts t JOIN graph.concepts k USING (concept_id)
                      WHERE t.corpus_id = %(corpus)s AND k.growth_run = %(run)s
@@ -249,11 +249,8 @@ def _config(conn: psycopg.Connection[Any], profile: str) -> tuple[engine.EngineC
     [(config,)] = conn.execute(CONFIG, (profile,)).fetchall()
     if {mode: config.get(mode) for mode in EXACT} != EXACT:
         raise JobFailed("profile_mismatch", "the growth profile asks for a scale mode this worker lacks", False)
-    script_means = config.get("script_means")
-    if script_means is not None and len({len(mean) for mean in script_means.values()}) != 1:
-        raise JobFailed("profile_mismatch", "the growth profile's script means are none or of unequal lengths", False)
     fields = {f.name: config[f.name] for f in dataclasses.fields(engine.EngineConfig)}
-    return engine.EngineConfig(**fields), script_means
+    return engine.EngineConfig(**fields), config.get("script_means")
 
 
 def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMeans) -> np.ndarray:
@@ -262,13 +259,9 @@ def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMean
     x = np.array(vectors, dtype=np.float32)
     if script_means is None or not len(x):
         return x
-    held = np.array(means(texts, script_means), dtype=np.float64)
-    if held.shape != x.shape:
+    if {len(mean) for mean in script_means.values()} != {x.shape[1]}:
         raise JobFailed("profile_mismatch", "the growth profile's script means do not fit the vectors", False)
-    y = x.astype(np.float64) - held
-    norms = np.linalg.norm(y, axis=1, keepdims=True)
-    centred: np.ndarray = (y / np.where(norms == 0, 1, norms)).astype(np.float32)
-    return centred
+    return centred(x, texts, script_means).astype(np.float32)
 
 
 def _compute(
@@ -304,7 +297,7 @@ def _compute(
     ]
     old = conn.execute(TOUCHED, params | {"touched": touched.tolist()}, binary=True).fetchall()
     held = _rows([row[4] for row in old], [row[5] for row in old], script_means)
-    members = [*((*row[:4], vector) for row, vector in zip(old, held, strict=True)), *new]
+    members = [(*row[:4], vector) for row, vector in zip(old, held, strict=True)] + new
     result = {
         "batch_seq": seq,
         "cause": "rebuild" if params["campaign"] else "batch",

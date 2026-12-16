@@ -24,7 +24,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.centring import means
+from ig_common.centring import centred
 from ig_common.worker import JobFailed, Task
 from psycopg.types.json import Jsonb
 
@@ -157,10 +157,7 @@ def grown(conn: psycopg.Connection, corpus: str, vectors: np.ndarray, texts: Seq
     found = conn.execute(SCRIPT_MEANS, (corpus,)).fetchone()
     if found is None or found[0] is None or not len(vectors):
         return vectors
-    y = vectors - np.array(means(texts, found[0]))
-    norms = np.linalg.norm(y, axis=1, keepdims=True)
-    centred: np.ndarray = y / np.where(norms == 0, 1, norms)
-    return centred
+    return centred(vectors, texts, found[0])
 
 
 def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
