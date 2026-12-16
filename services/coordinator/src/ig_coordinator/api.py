@@ -389,8 +389,8 @@ def _defaults(conn: Conn, defaults: dict[ProfileKind, str]) -> dict[ProfileKind,
 
 
 def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> None:
-    """Refuses a binding of unknown profiles, a new pair of chunks longer than the extractor reads whole, or one that
-    changes what the corpus's history has fixed (09 §6, §8)."""
+    """Refuses a binding of unknown profiles, one that changes what the corpus's history has fixed (09 §6, §8), or,
+    once the history allows it, a new pair of chunks longer than the extractor reads whole."""
     known = conn.execute(
         "SELECT profile_id, kind, config FROM pipeline.profiles WHERE profile_id = ANY(%s)", (list(profiles.values()),)
     )
@@ -399,6 +399,13 @@ def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> N
         raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
     rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
     bound = {row["kind"]: row["profile_id"] for row in rows}
+    if rebuilt := sorted(kind for kind in REBUILT if kind in bound and profiles.get(kind) != bound[kind]):
+        message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
+        raise http.ApiError("conflict", message, {"kinds": rebuilt})
+    for query, argument, fixed, message in FIXED:  # an omitted kind is unbound: a change too
+        changed = sorted(kind for kind in fixed if bound.get(kind) != profiles.get(kind))
+        if changed and conn.execute(query, (corpus_id, argument)).fetchone() is not None:
+            raise http.ApiError("conflict", message, {"kinds": changed})
     pair: tuple[ProfileKind, ...] = ("chunking", "extractor")  # one already bound passes, so other kinds can change
     chunking, extractor = (found[profiles[k]]["config"] if k in profiles else {} for k in pair)
     new = any(profiles.get(k) != bound.get(k) for k in pair)
@@ -410,13 +417,6 @@ def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> N
             f" {profiles['extractor']} reads {limit} whole (its max_chunk_chars, 03 §3.1)"
         )
         raise http.ApiError("invalid_request", message, details)
-    if rebuilt := sorted(kind for kind in REBUILT if kind in bound and profiles.get(kind) != bound[kind]):
-        message = "a bound chunking or embedding profile changes only with a new corpus (09 §8)"
-        raise http.ApiError("conflict", message, {"kinds": rebuilt})
-    for query, argument, fixed, message in FIXED:  # an omitted kind is unbound: a change too
-        changed = sorted(kind for kind in fixed if bound.get(kind) != profiles.get(kind))
-        if changed and conn.execute(query, (corpus_id, argument)).fetchone() is not None:
-            raise http.ApiError("conflict", message, {"kinds": changed})
 
 
 @router.get("/corpora/{corpus_id}/progress", tags=["registry"], responses=http.errors(400, 401, 403, 404))

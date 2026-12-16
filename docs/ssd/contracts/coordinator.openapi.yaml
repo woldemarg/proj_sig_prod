@@ -157,13 +157,13 @@ paths:
         exists keeps its bindings; `conflict`, naming the `kinds` and storing nothing, while a default profile is not
         registered yet. `invalid_request`, storing nothing, for a `chunking` profile whose `chunk_size` exceeds the
         `max_chunk_chars` of the `extractor` profile bound with it, the defaults included and a pair the corpus already
-        binds excepted, with both profiles and both numbers in `details` (03 §3.1). `conflict` for a name that is a corpus alias; for changing or unbinding a bound `chunking` or `embedding`
-        profile, which only a new corpus does (09 §6, §8); once the corpus has a sealed batch, for binding,
-        unbinding or changing one of `extractor`, `resolution`, `structural` or `growth`, which a rebuild or a
-        campaign does (09 §6, §8); once it has a job of `analytics.detect_communities`, for changing or
-        unbinding its `analytics` profile, which a `reanalyse` campaign does; and once it has a job of
-        `description.refresh_concepts`, for changing or unbinding its `passport` profile, which a `repassport` campaign
-        does (09 §6, §8). Here `{corpus_id}` is never resolved as an alias.
+        binds excepted, with both profiles and both numbers in `details` (03 §3.1). `conflict` for a name that is a
+        corpus alias; for changing or unbinding a bound `chunking` or `embedding` profile, which only a new corpus does
+        (09 §6, §8); once the corpus has a sealed batch, for binding, unbinding or changing one of `extractor`,
+        `resolution`, `structural` or `growth`, which a rebuild or a campaign does (09 §6, §8); once it has a job of
+        `analytics.detect_communities`, for changing or unbinding its `analytics` profile, which a `reanalyse` campaign
+        does; and once it has a job of `description.refresh_concepts`, for changing or unbinding its `passport` profile,
+        which a `repassport` campaign does (09 §6, §8). Here `{corpus_id}` is never resolved as an alias.
       security:
         - userId: []
           userRoles: []

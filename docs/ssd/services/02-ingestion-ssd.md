@@ -149,12 +149,12 @@ centred 384-dimension vectors. O-2 stays open for production.
 
 [Proposed, PL-97] **The service's profile sets.** Ingestion registers its profile sets at start, before its listener
 answers, as every other service does: `profiles.json` (the parity chunking and embedding profiles) and `live.json`
-beside it, which holds two embedding profiles ([Proposed, PL-118] and the `multilingual` chunking profile, section
-3.1). `live` is the stub's route without centring, the profile a corpus of
-the stub stack binds; `qwen3` is the Qwen3 profile above, the model the stack serves under its model override. O-2 is
-thereby decided for a new corpus of this deployment: Qwen3-Embedding-0.6B, 1,024 dimensions, no centring. A profile's
-id is its kind, its name and a hash of its content, none of which changes, so the ids are those the M-demo live
-corpus bound. A deployment names which of them a new corpus binds
+beside it, which holds two embedding profiles ([Proposed, PL-118] and the `multilingual` chunking profile, section 3.1).
+`live` is the stub's route without centring, the profile a corpus of the stub stack binds; `qwen3` is the Qwen3 profile
+above, the model the stack serves under its model override. O-2 is thereby decided for a new corpus of this deployment:
+Qwen3-Embedding-0.6B, 1,024 dimensions, no centring. A profile's id is its kind, its name and a hash of its content,
+none of which changes, so the ids are those the M-demo live corpus bound. A deployment names which of them a new
+corpus binds
 ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin));
 the retrieval gate's corpus keeps its own profiles with its tool.
 
