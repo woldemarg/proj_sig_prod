@@ -332,11 +332,12 @@ def test_the_store_waits_for_a_passport_writer_and_reads_what_it_wrote(url: str,
 
 
 @needs_database
-@pytest.mark.parametrize("ratio", [RATIO, 1.0])  # the profile's ratio, whatever it is
+@pytest.mark.parametrize("ratio", [RATIO, 1.0, None])  # the profile's ratio, whatever it is; None: one before PL-114
 def test_a_repair_s_request_is_fitted_to_the_input_bound_as_the_first_one_is(
     url: str, growth: str, ratio: float
 ) -> None:
-    node, profile, token = prepared(url, CONFIG | {"context": CONFIG["context"] | {"chars_per_token": ratio}})
+    given = CONFIG["context"] | {"chars_per_token": ratio}
+    node, profile, token = prepared(url, CONFIG | {"context": {k: v for k, v in given.items() if v is not None}})
     [(medoids,)] = rows(url, "SELECT medoid_chunks FROM description.passports WHERE node_ref = %s", node)
     with connect(url) as admin:  # passages long enough to be cut
         admin.execute(
@@ -346,7 +347,8 @@ def test_a_repair_s_request_is_fitted_to_the_input_bound_as_the_first_one_is(
     chat = Chat(("Short.\nTitle: T\nLinks:", "stop"), (ANSWER, "stop"))
     assert generated(url, node, profile, token, asked(chat)) == "fresh"
     bound = CONFIG["context"]["max_input_tokens"]
-    first, repair = (sum(len(m["content"]) for m in body["messages"]) / ratio for body in chat.bodies)  # by hand
+    by_hand = ratio or 3  # an older profile's context: its bytes over three, as Latin text's characters
+    first, repair = (sum(len(m["content"]) for m in body["messages"]) / by_hand for body in chat.bodies)
     assert 0.9 * bound < first <= bound and 0.9 * bound < repair <= bound  # cut, not emptied
     assert "6 characters" in chat.bodies[1]["messages"][1]["content"]
 

@@ -86,13 +86,17 @@ L4 is done on 2026-12-15: on the stack with models a domain leads to a highlight
 four clicks, and a hub's panel lists at most ten documents with how many are left. L2 is open. Its plan:
 [`docs/plans/demo-l4-l2.md`](../plans/demo-l4-l2.md).
 
-Demo L3 follows the kick-off (owner, 2026-12-15): it adds no stage and is open. Its first probe measured the
+Demo L3 follows the kick-off (owner, 2026-12-15): it adds no stage. Its first probe measured the
 multilingual extractor, which the owner adopted below the registered margin; the second found the mixed corpus grouped partly by
 language under the default embedder, with topics holding at 960 characters a chunk; under the third the owner adopted
-lemmas for Ukrainian and Russian keys ([report](../reports/demo-l3-probes.md)). Its plan:
-[`docs/plans/demo-l3.md`](../plans/demo-l3.md).
+lemmas for Ukrainian and Russian keys ([report](../reports/demo-l3-probes.md)). Its gate ran on 2026-12-16
+([report](../reports/demo-l3.md)). The forty texts reached a map on the stack with models with no truncated chunk.
+Extraction and the entity counts stand within the plan's margins, and the case forms of a name are one entity. Topic
+purity of the map's communities fell by more than its margin, because the entity layer joins topics: mainly the
+multilingual extractor's denser layer, with a share from L3.4's lemma forms. The owner accepted the gate as it stands
+on 2026-12-16. Its plan: [`docs/plans/demo-l3.md`](../plans/demo-l3.md).
 
-**Status on 2026-12-15.**
+**Status on 2026-12-16.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -113,7 +117,9 @@ Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not 
 fresh clone reached a served map with summaries by the README's commands alone
 ([report](../reports/mrun-clone-to-map.md)). The demo kick-off adds no stage either; its gate passed on 2026-12-15:
 on the stack with models, a load of 60 titles had its first map after 3 minutes, while the load still ran, and the
-map grew with its batches ([report](../reports/demo-kickoff.md)).
+map grew with its batches ([report](../reports/demo-kickoff.md)). Demo L3 adds no stage; the owner accepted its gate
+on 2026-12-16 with topic purity below its margin: on the stack with models, forty texts in three languages reached a
+map, and the case forms of a name are one entity ([report](../reports/demo-l3.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which

@@ -152,7 +152,9 @@ packages `pymorphy3` (MIT), `pymorphy3-dicts-uk` and `pymorphy3-dicts-ru` (data 
 package's metadata also names GPLv3), pinned in the lock and installed with an image; loading a dictionary reads its
 files and writes nothing. Keys rest on their versions, so another version is a new resolution profile, as a new runtime
 is a new extractor profile (section 3.1). A `reresolve` replay keys mentions anew but creates no entity, so on a corpus
-keyed before these rules it fails with `conflict`; none exists. The examples use common words and invented names. They
+keyed before these rules it fails with `conflict`; none exists. A corpus built before these rules that does hold
+Cyrillic text is loaded again into a new corpus (`rebuild_corpus` comes with Stage 5): a new batch would key its
+names anew beside its earlier keys. The examples use common words and invented names. They
 are the agreement between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ssd.md#73-search)) and
 passport terms ([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)); the resolver's tests read the
 table.
