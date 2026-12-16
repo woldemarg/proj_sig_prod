@@ -119,6 +119,13 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         )
         for embedder, keyed in itertools.product(("gemini", "qwen3"), (False, True))
     }
+    chosen = "${IG_EXTRACTOR:-multilingual}"  # one value for the extractor the coordinator binds and the process holds
+    assert chosen in listed and extractor == chosen
+    assert {("extractor", "multilingual"), ("extractor", "parity")} <= configs.keys()  # IG_EXTRACTOR's two values
+    stacks = {
+        stack: (value.replace(chosen, "multilingual"), held.replace(chosen, "multilingual"), routes)
+        for stack, (value, held, routes) in stacks.items()
+    }
     assert "IG_ENTITY_MODEL" not in base["entity"].get("environment", {})  # the process's default: `stub`
     defaults = {}
     for stack, (value, held, routes) in stacks.items():

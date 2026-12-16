@@ -23,7 +23,7 @@ from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
-PARITY = CONFIGS["parity"]
+PARITY, MULTILINGUAL = CONFIGS["parity"], CONFIGS["multilingual"]
 STATES = "SELECT status, error->>'code', error->>'retryable' FROM pipeline.jobs WHERE job_type = 'entity.extract'"
 JOBS = """
 SELECT (input->>'batch_seq')::int, status, result, error->>'code', error->>'retryable' FROM pipeline.jobs
@@ -158,12 +158,21 @@ def test_a_worker_s_model_serves_a_profile_with_the_same_models_routing_and_libr
         {**PARITY, "library": {**PARITY["library"], "version": "0.0.1"}},
         {**PARITY, "models": {"default": {**PARITY["models"]["default"], "labels_encoder": encoder}}},
     ]
-    assert all(extract.key(other) != extract.key(PARITY) for other in others)
+    backbone = {**MULTILINGUAL["models"]["default"]["encoder"], "revision": "other"}
+    others += [
+        MULTILINGUAL,
+        {**MULTILINGUAL, "models": {"default": {**MULTILINGUAL["models"]["default"], "encoder": backbone}}},
+    ]
+    assert all(extract.key(other) != extract.key(PARITY) for other in others[:-1])
+    assert extract.key(others[-1]) != extract.key(MULTILINGUAL)
     assert extract.key({**PARITY, "threshold": 0.9, "labels": ["x"]}) == extract.key(PARITY)  # read per call
 
 
-def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    model, encoder = PARITY["models"]["default"], PARITY["models"]["default"]["labels_encoder"]
+@pytest.mark.parametrize(("config", "part"), [(PARITY, "labels_encoder"), (MULTILINGUAL, "encoder")])
+def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], part: str
+) -> None:
+    model, encoder = config["models"]["default"], config["models"]["default"][part]  # the label encoder or the backbone
     state: dict[str, Any] = {"versions": [], "revision": "other", "max_len": 512, "free": 4 * 2**30}
     calls: dict[str, Any] = {}
 
@@ -186,7 +195,9 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
     modules = {
         "torch": SimpleNamespace(cuda=SimpleNamespace(mem_get_info=mem_get_info)),
         "gliner": SimpleNamespace(GLiNER=SimpleNamespace(from_pretrained=pretrained)),
-        "huggingface_hub": SimpleNamespace(snapshot_download=lambda name, local_files_only: f"s/{state['revision']}"),
+        "huggingface_hub": SimpleNamespace(  # the pinned revision only under the encoder's own name
+            snapshot_download=lambda name, local_files_only: f"s/{state['revision'] if name == encoder['name'] else 0}"
+        ),
     }
     distributions = SimpleNamespace(distributions=lambda name: [SimpleNamespace(version=v) for v in state["versions"]])
     monkeypatch.setattr(
@@ -201,19 +212,19 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
     ]:
         state.update(versions=versions, revision=revision, max_len=max_len)
         with pytest.raises(RuntimeError, match=refusal):
-            extract.load(PARITY, "cuda", 8)
-    state["max_len"] = PARITY["max_tokens"]
+            extract.load(config, "cuda", 8)
+    state["max_len"] = config["max_tokens"]
     for free, said in [(3 * 2**30, 3072), (extract.FREE - 1, 3583)]:  # a byte short still reads as short
         state["free"] = free
         calls.clear()
         with pytest.raises(RuntimeError, match=f"{said} MiB of cuda's memory free, 3584 MiB needed"):
-            extract.load(PARITY, "cuda", 8)
+            extract.load(config, "cuda", 8)
         assert calls == {"mem_get_info": "cuda"}  # refused before the model is read (11 §8)
     calls.clear()
-    extract.load(PARITY, "cpu", 8)
+    extract.load(config, "cpu", 8)
     assert "mem_get_info" not in calls  # the processor's memory is not the card's
     state["free"] = 4 * 2**30
-    predict = extract.load(PARITY, "cuda", 8)
+    predict = extract.load(config, "cuda", 8)
     assert os.environ["HF_HUB_OFFLINE"] == "1"
     assert calls["from_pretrained"] == (
         model["name"],

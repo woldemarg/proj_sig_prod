@@ -142,8 +142,8 @@ beside the probes'; `docs/reports/demo-l3.md`, 12 §2, the README; the milestone
 
 - The mixed corpus groups partly by language under the default embedder (L3.1b: mixed); the demonstration's
   sentence is narrowed, and topics shared across languages are not promised.
-- The candidate model's quality on three languages is unknown until L3.1a; another candidate needs the owner's
-  approval.
+- The candidate model is ahead of the current one on three languages but below L3.1a's registered margin on
+  Ukrainian; the owner adopted it as an exception (2026-12-16). Another candidate needs the owner's approval.
 - A smaller chunk needs the growth profiles rechecked and grows the corpus: by 7 % at 960 characters on the probe's texts (L3.1a), where the roadmap to the demonstration (outside this repository, section H, point 4) guessed about half. L3.1b: at 960 the topics hold within 0.05 under the default.
 - Lemmatising every Cyrillic word of every chunk costs resolution time per batch (L3.2: 1 to 3 s).
 - A dictionary lemmatiser may merge distinct names or split one; the display form may read as a lemma. L3.2: on

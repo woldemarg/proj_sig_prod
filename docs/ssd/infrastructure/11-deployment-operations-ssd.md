@@ -158,13 +158,14 @@ one override file, `deploy/compose/models.yaml`:
 
 - **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
   repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
-  model, the extractor's model, its label encoder), each at the revision the manifest pins. The README gives the
+  model, and each extractor's model with the encoder its library reads: [Proposed, PL-117] the multilingual one, the
+  default, and `parity`'s), each at the revision the manifest pins. The README gives the
   model hub client's commands; a copy from another machine is as good, since the manifest decides. Nothing in the
   repository downloads a model, and nothing does while an image is built, the project is deployed or a container
   starts.
 - **`model-init`** (`python -m ig_common.model_store`, a one-shot service) copies the files into the named volume
-  `models`, each where its loader reads it: the embedding model as a plain folder; the extractor's model and label
-  encoder as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
+  `models`, each where its loader reads it: the embedding model as a plain folder; the extractors' models and encoders
+  as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
   checks every file against the committed manifest `deploy/compose/models.json` (the repository, the place in the
   volume, the size and the SHA-256), copies only when the volume does not already verify, and writes a marker holding
   the manifest's hash last, so an interrupted copy is done again. A missing or different file ends it with the file's
@@ -183,6 +184,12 @@ one override file, `deploy/compose/models.yaml`:
   the key's line empty. The same substitutions name the embedder's embedding and growth profiles and add
   `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+  [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
+  `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
+  to the other one is served after the variable is changed and the project brought up again. A batch it received
+  while the other extractor ran keeps a `dead` `entity.extract` job (`profile_mismatch` is not retryable, 09 §4), and
+  the corpus's epoch stops at it; after the switch each such job is retried (`POST /v1/jobs/{job_id}:retry`, 09
+  §3.2), so a deployment whose corpora are bound to `parity` sets the variable before it upgrades.
   [Proposed, PL-109] It also mounts the host's Google credentials file that `IG_VERTEX_CREDENTIALS` names, read-only,
   at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
@@ -459,7 +466,11 @@ since that driver reports none per process: both models resident and idle hold 3
 by the drop when it restarted, and the extractor 0.8); the embeddings server reached its share, 3.0 GiB, while a
 load's documents were embedded in the route's batches of 64, and the extractor peaked at 2.6 GiB over a load's seven
 batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was 5.3 GiB of 8, the
-desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. The embeddings
+desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. [Proposed, PL-117]
+The multilingual extractor, measured the same way on the same card beside the resident embeddings server (L3.3), holds
+1.26 GiB idle and peaked at 3.0 GiB over a load of 2,278 chunks of at most 960 characters in seven batches of up to
+387 texts, then went back to its idle figure; the card's peak was 5.7 GiB of 8, the desktop's 0.4 GiB included. Its
+share, and so the free memory its start-up asks for, stay as they are. The embeddings
 server has no room left in its share: the allocator's expandable segments, set for the extractor only, are its
 first remedy too, and a smaller batch of the route the next, both measured before they are relied on.
 Each process checks the free memory before it loads and refuses with the numbers, and both release the

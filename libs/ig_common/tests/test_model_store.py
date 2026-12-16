@@ -156,14 +156,17 @@ def test_the_module_imports_no_network_client() -> None:
 def test_the_committed_manifest_holds_the_extractor_profiles_revisions() -> None:
     root = Path(__file__).parents[3]
     manifest = json.loads((root / "deploy/compose/models.json").read_text(encoding="utf-8"))
-    pinned = next(
+    pinned = [
         p["config"]["models"]["default"]
         for p in json.loads((root / "services/entity/src/ig_entity/profiles.json").read_text(encoding="utf-8"))
-        if p["kind"] == "extractor" and p["name"] == "parity"
-    )
+        if p["kind"] == "extractor" and p["name"] != "stub"
+    ]
     revisions = {m["repository"]: (m["layout"], m["revision"]) for m in manifest["models"]}
-    assert revisions.pop(pinned["name"]) == ("hub", pinned["revision"])
-    assert revisions.pop(pinned["labels_encoder"]["name"]) == ("hub", pinned["labels_encoder"]["revision"])
+    assert len(pinned) == 2  # parity's and the multilingual one, each with the encoder its library reads at `main`
+    for model in pinned:
+        assert revisions.pop(model["name"]) == ("hub", model["revision"])
+        encoder = model.get("labels_encoder") or model["encoder"]
+        assert revisions.pop(encoder["name"]) == ("hub", encoder["revision"])
     assert [(name, layout, len(revision)) for name, (layout, revision) in revisions.items()] == [
         ("Qwen/Qwen3-Embedding-0.6B", "plain", 40)
     ]
