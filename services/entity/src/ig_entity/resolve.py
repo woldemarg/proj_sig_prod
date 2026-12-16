@@ -147,6 +147,12 @@ def key(surface: str, label: str) -> str:
     return form if label in UNLEMMATISED else lemmas(form)
 
 
+def display(surface: str, k: str) -> str:
+    """What an entity of key `k` shows (03 §3.2): the surface of its first mention when the key has a Cyrillic letter,
+    else the key, as the prototype showed it."""
+    return surface if CYRILLIC.search(k) else k
+
+
 def projectable(form: str, config: dict[str, Any]) -> bool:
     """Whether a name form is matched in texts: long enough, short enough in words, and not a number unless allowed."""
     return (
@@ -235,22 +241,27 @@ def _entities(
 ) -> tuple[list[Change], int, list[tuple[str, int]]]:
     """Steps 1 and 2: the batch's `mention` changes, numbered from `high`; how many entities it created, and the
     projectable forms it registered."""
-    best: dict[tuple[int, str], tuple[float, str, str]] = {}  # (chunk, key) -> the first best span's score, label and
-    # surface
+    # (chunk, key) -> the first best span's score, label and surface
+    best: dict[tuple[int, str], tuple[float, str, str]] = {}
     for chunk, _, spans in added:
         for span in spans:
             k = key(span["surface"], span["label"])
             if k and ((chunk, k) not in best or span["score"] > best[chunk, k][0]):
                 best[chunk, k] = (span["score"], span["label"], span["surface"])
-    first: dict[str, tuple[int, str, str]] = {}  # a key's first `mention` change in the batch and that span's label
+    first: dict[str, tuple[int, str, str]] = {}  # a key's first `mention` change in the batch: seq, label, surface
     for seq, ((_, k), (_, label, surface)) in enumerate(best.items(), start=high + 1):
-        first.setdefault(k, (seq, label, surface if CYRILLIC.search(k) else k))  # and what the entity shows
+        first.setdefault(k, (seq, label, surface))
     known = conn.execute(KNOWN.format(**tables), params | {"keys": list(first)}).fetchall()
     ids = {key: entity for key, entity, _ in known}
     registered = {key for key, _, form in known if form}
     new = [key for key in first if key not in ids]  # in a replay, none
-    shown, labels, seqs = [first[k][2] for k in new], [first[k][1] for k in new], [first[k][0] for k in new]
-    rows = {"keys": new, "shown": shown, "labels": labels, "seqs": seqs}
+    made = [(k, *first[k]) for k in new]
+    rows = {
+        "keys": new,
+        "shown": [display(surface, k) for k, _, _, surface in made],
+        "labels": [label for _, _, label, _ in made],
+        "seqs": [seq for _, seq, _, _ in made],
+    }
     ids |= dict(conn.execute(CREATE, params | rows).fetchall())
     keys = [key for key in first if key not in registered]
     forms = [words(key) for key in keys]
@@ -286,8 +297,9 @@ def _retro(
     `retro_max` chunks a form; a new entity whose form was known already reaches that form's chunks too."""
     if not created:
         return []
-    # ponytail: every earlier chunk is tokenised again for a batch's new forms, linear in the corpus; the automaton
-    # and the `lexical` mode arrive with Stage 5's scale gate (PL-29)
+    # ponytail: every earlier chunk is tokenised again for a batch's new forms, and its Cyrillic words lemmatised past
+    # what `forms.lemma`'s cache of 65,536 words holds, linear in the corpus; the automaton and the `lexical` mode
+    # arrive with Stage 5's scale gate (PL-29)
     forms = {form for form, _ in created}
     found: dict[str, list[int]] = {}
     for chunk, text in conn.execute(EARLIER, params):

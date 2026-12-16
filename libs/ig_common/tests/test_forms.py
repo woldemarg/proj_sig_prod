@@ -1,6 +1,6 @@
 """The prototype's own cases for its word functions, on invented names (03 §10 unit;
 `v4_entity_bridges/tests/test_entities.py`), and the Cyrillic rules of 03 §3.2 (PL-113) on common words; the table of
-examples is `tests/test_resolve.py`'s."""
+examples is `services/entity/tests/test_keys.py`'s."""
 
 import unicodedata
 
