@@ -19,7 +19,8 @@ import pytest
 def test_model_mode_knows_the_providers_summary_route_from_the_stubs(
     routes: str, key: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    exec(demo.PROVIDER.replace("/config/gateway.json", str(demo.ROOT / "deploy" / "compose" / routes)))
+    path = (demo.ROOT / "deploy" / "compose" / routes).as_posix()  # into a string literal: no backslash escapes
+    exec(demo.PROVIDER.replace("/config/gateway.json", path))
     assert capsys.readouterr().out.strip() == key
 
 
