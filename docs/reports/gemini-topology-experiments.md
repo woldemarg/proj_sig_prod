@@ -20,14 +20,16 @@ it tests is PL-110.
   level-2 communities against the floor of 10). The adoption rule (the cheapest family, a tie to the higher median
   agreement with the documents) adopts `centred`: median 0.294, against 0.284 for `centred-transfer`, 0.270 for
   `centred-frozen` and 0.263 for `centred-frozen-transfer`. Its mean is the whole corpus's, which a corpus that grows
-  a batch at a time has only at its end, so it cannot be deployed as it was measured (section "What adoption
-  needs").
-- **The proposed calibration is `centred-frozen-transfer`:** subtract the mean of the corpus's first three batches
-  (1,052 of 9,536 chunks), scale each vector to unit length, and grow under the values below. Of the adoptable arms
-  with a frozen mean, `centred-frozen` agrees with the documents a little more (median 0.270 against 0.263, inside
-  both arms' seed ranges), but its factor and peers come from a search of growths against the control's concept
-  count; the transferred values need none. Its graph is healthier than the Qwen3 control on every primary marker and
-  agrees with the documents more closely:
+  a batch at a time has only at its end, a source 04 §3.3 step 3b does not allow (a frozen mean, from a constant of
+  the model or the corpus's first batches: G-8). Among the arms whose mean step 3b allows, the rule adopts
+  `centred-frozen` (0.270).
+- **Proposed for the owner's decision: `centred-frozen-transfer`.** Subtract the mean of the corpus's first three
+  batches (1,052 of 9,536 chunks), scale each vector to unit length, and grow under the values below. Of the adoptable
+  arms with a frozen mean, `centred-frozen` agrees with the documents a little more (median 0.270 against 0.263, inside
+  both arms' seed ranges), but its factor and peers come from a search of growths against the control's concept count;
+  the transferred values need none. Preferring no search over that margin is the author's criterion, stated after the
+  results, not the rule's. Its graph is healthier than the Qwen3 control on every primary marker and agrees with the
+  documents more closely:
 
 | Marker (3 seeds) | Gemini, live profile | `centred-frozen-transfer` | its hold-out | Qwen3 control | Bound |
 |---|---:|---:|---:|---:|---:|
@@ -51,7 +53,8 @@ it tests is PL-110.
   reaches a readable top level at any resolution, since each of its isolated concepts stays a top-level circle of its
   own (section "The map's shape").
 - **The proposed health bounds of G-9 hold as candidates, but one separates nothing.** Every graph centred on its
-  mean holds each candidate but the level ratio, which holds under the map's own resolutions; every uncentred graph,
+  mean but `centred-abtt`'s hold-out holds each candidate but the level ratio, which holds under the map's own
+  resolutions; that hold-out over-merges and fails the level-2 candidate (4–6 communities). Every uncentred graph,
   the Qwen3 control included, misses at least three. The agreement candidate, above a random grouping, holds for
   every graph, the live Gemini one included (section "Candidate health bounds").
 
@@ -184,7 +187,7 @@ communities, below the floor of 10: the over-merging its full run already showed
 communities, the level-2 communities that hold 95 % of the memberships, the level-2 communities of one concept, and
 the level-1 to level-2 ratio:
 
-| Resolutions (level 1, level 2) | `centred-frozen-transfer` (5 peers) | `centred-transfer` (5 peers) | Qwen3 control (7 peers) | Gemini control (10 peers) |
+| Resolutions (level 1, level 2) | `centred-frozen-transfer` (5 peers) | `centred-transfer` (5 peers) | Qwen3 control (7 peers) | Gemini control (10 peers, the grid's largest; its own 21 is outside the grid) |
 |---|---|---|---|---|
 | 1, 0.5 (`demo`) | 21 / 16 / 2 / 12 / 1.31 | 14 / 10 / 2 / 7 / 1.4 | 79 / 73 / 3 / 56 / 1.08 | 190 / 183 / 1 / 151 / 1.04 |
 | 2, 1 | 32 / 21 / 6 / 12 / 1.52 | 26 / 14 / 5 / 7 / 1.86 | 92 / 78 / 6 / 56 / 1.18 | 200 / 191 / 3 / 151 / 1.05 |
@@ -217,26 +220,30 @@ Scored at each arm's worst seed under the `demo` analytics profile:
 | ten largest concepts' share | at most 0.30 | fails | fails | fail | holds |
 | single-member share | at most 0.15 | fails | fails | fail | holds |
 | recruiting share | at least 0.45 | holds | fails | fail | holds |
-| level-2 communities | 10 to 100 | holds | fails | `transfer` and `transfer-full` hold, the fitted arms fail | holds |
+| level-2 communities | 10 to 100 | holds | fails | `transfer` and `transfer-full` hold, the fitted arms fail | holds, but `centred-abtt`'s hold-out fails (4–6) |
 | level-1 to level-2 ratio | at least 1.5 | fails | fails | fail | fails under `demo`; 1.7–1.9 at resolutions 4 and 2 on the two graphs `shape` read |
 | agreement with the documents | above a random grouping's (AMI above 0) | holds | holds | hold | holds |
 
 "Centred on the mean" is `centred`, `centred-frozen`, `centred-transfer`, `centred-frozen-transfer` and both their
-hold-outs, `centred-abtt`, and the check `qwen3-centred`.
+hold-outs, `centred-abtt` and its hold-out, and the check `qwen3-centred`. `centred-abtt`'s hold-out holds every
+candidate but the level-2 count, the level ratio included (1.8–2.5 under `demo`).
 
-**Proposed for G-9: the first seven candidates' values as they stand,** with the level-1 to level-2 ratio read under
-the corpus's own analytics values. On this corpus every one of them but the ratio holds for each graph centred on its
-mean, and every uncentred graph, the Qwen3 control included, misses at least three. No value needs moving to draw
-that line. **The agreement candidate separates nothing:** the adjusted agreement of any grouping that follows the
-texts is above a random one's, and the live Gemini graph's is too. Nor does another absolute value separate the
-graphs: the uncentred arms reach 0.21 at their best seed and `centred-abtt` starts at 0.18. Agreement stays the
-relative guard of the rule, against a control on the same corpus. The values are validated on one corpus and one pair
-of models; Stage 5 validates them on the scale corpus's sample before they gate anything.
+**Proposed for G-9: the first seven candidates' values as they stand,** with the level-1 to level-2 ratio read under the
+corpus's own analytics values. On this corpus every one of them but the ratio holds for each graph centred on its mean
+but `centred-abtt`'s hold-out, which fails the level-2 count by over-merging, the failure of its hold-out verdict; every
+uncentred graph, the Qwen3 control included, misses at least three. No value needs moving to draw that line, and the
+level-2 candidate marks an over-merged graph too. **The agreement candidate separates nothing:** the adjusted agreement
+of any grouping that follows the texts is above a random one's, and the live Gemini graph's is too. Nor does another
+absolute value separate the graphs: the uncentred arms reach 0.21 at their best seed and `centred-abtt` starts at 0.18.
+Agreement stays the relative guard of the rule, against a control on the same corpus. The values are validated on one
+corpus and one pair of models; Stage 5 validates them on the scale corpus's sample before they gate anything.
 
 ## What adoption needs
 
 The adoption rule picks the cheapest family that is no worse than the control and passes its hold-out. No P arm is no
-worse than the control, so the choice falls to family V, which needs code and decisions:
+worse than the control, so the choice falls to family V, which needs code and decisions. Family M (`clustering` and
+`clustering-centred`, a paid re-embedding) was not run: family V already holds and the rule stops at the cheapest
+family that does.
 
 1. **G-8: where the mean lives.** A mean from the corpus's first batches allows only placement B: the growth profile
    centres the vectors it reads, with the mean kept in the growth run, and description applies the same transform when
