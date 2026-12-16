@@ -75,6 +75,12 @@
     {"name": "b-qwen3-reference", "stage": "B1", "family": "control", "embedder": "qwen3", "set": "cal", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
     {"name": "b-qwen3-live", "stage": "B1", "family": "supergraph", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "factor": 0.9, "peers": 7},
     {"name": "b-gemini-live", "stage": "B1", "family": "supergraph", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "factor": 0.33, "peers": 21},
+    {"name": "b-qwen3-frozen", "stage": "B1", "family": "frozen", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": true, "mean_rows": 1200, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "b-qwen3-static-global", "stage": "B1", "family": "static-global", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "global", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "b-qwen3-static-script", "stage": "B1", "family": "static-script", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "b-qwen3-static-language", "stage": "B1", "family": "static-language", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "language", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "b-gemini-static-script", "stage": "B1", "family": "static-script", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "b-gemini-static-language", "stage": "B1", "family": "static-language", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "language", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
     {"name": "c-qwen3-reference", "stage": "C", "family": "control", "embedder": "qwen3", "set": "val", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
     {"name": "c-gemini-live", "stage": "C", "family": "control", "embedder": "gemini", "set": "val", "batch_size": 400, "order": "interleaved", "factor": 0.33, "peers": 21}
   ]
