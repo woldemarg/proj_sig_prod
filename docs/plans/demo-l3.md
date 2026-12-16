@@ -89,7 +89,7 @@ forms and grams; the reference's pinned numbers and the parity workflow do not m
 ## Descriptions
 
 **L3.5a** (#237). A Russian stop-word list in the passport profile and in `no_language` (a new profile id); each list
-holds its words and their case forms, reviewed so that no content word enters, and a chunk's word is compared by its
+holds its words and their case forms, reviewed by their uses in the forty texts, and a chunk's word is compared by its
 form before its lemma (L3.2: passing a list through `words` misses case forms whose first parse is another word;
 PL-116: a list of lemmas filters content words that share a function word's lemma).
 

@@ -51,11 +51,16 @@ def test_a_stop_word_in_any_case_form_is_not_counted_and_a_content_word_with_its
     stop = stop_words(passport["config"]["terms"], None)  # the default profile's union of its three lists
     for text, content in (
         ("The quens of their velto, and its quen", "quens velto quen"),
-        ("Його квени та їхніми вельтами з нього, а не з цих квенів", "квени вельтами квенів"),
-        ("С ним, о нем и для неё еще раз: вельты его квенов", "вельты квенов"),
+        (
+            "Його квени та їхніми вельтами з нього, а не з цих квенів, дуже часто для будь-якого",
+            "квени вельтами квенів часто",
+        ),
+        ("С ним, о нем и для неё еще раз: вельты его квенов из-за того", "вельты квенов"),
     ):
         assert set(" ".join(term_counts(text, stop)).split()) == set(words(content).split()), text
-    assert term_counts("тому томів", stop) == {"том": 1}  # the stop word's form is listed, its lemma is not
+    assert term_counts("тому томів", stop) == {"том": 1}  # a listed form is not counted; one that is not listed is,
+    assert term_counts("кілька разів", stop) == {"кілька": 1}  # though it shares a listed form's lemma; a counting word
+    assert term_counts("ради", stop) == {words("ради"): 1}  # a content word of one language is no stop word of another
 
 
 def test_a_gram_that_holds_a_word_of_too_few_letters_or_a_markup_command_is_not_counted() -> None:
