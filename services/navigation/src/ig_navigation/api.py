@@ -20,6 +20,7 @@ rather than a request, and is logged with the names it lacks when it changes (PL
 """
 
 import contextlib
+import datetime
 import logging
 import math
 import uuid
@@ -65,7 +66,7 @@ READS = {
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
     " thresholds",
     "graph_api.concept_redirects_v1": "from_concept_id to_concept_id corpus_id",
-    "analytics_api.runs_v1": "run_id corpus_id status",
+    "analytics_api.runs_v1": "run_id corpus_id status based_on_epoch finished_at",
     "analytics_api.communities_v1": "run_id community_id corpus_id level parent_id size memberships status last_run",
     "analytics_api.community_members_v1": "run_id concept_id corpus_id community_id",
     "analytics_api.community_edges_v1": "run_id level community_lo community_hi corpus_id weight",
@@ -250,6 +251,39 @@ class CorpusStatus(BaseModel):
     map_state: Literal["no_run", "no_layout", "served", "pruned"]
     profiles: dict[str, str]
     profile_mismatch: str | None
+
+
+class EpochBatch(BaseModel):
+    batch_seq: Annotated[int, Field(ge=1)]
+    sealed_at: datetime.datetime
+    chunks_added: Annotated[int, Field(ge=0)]
+    chunks_retired: Annotated[int, Field(ge=0)]
+
+
+class EpochRun(BaseModel):
+    run_id: uuid.UUID
+    status: str
+    finished_at: datetime.datetime | None
+    served: bool
+
+
+class Epoch(BaseModel):
+    epoch: Annotated[int, Field(ge=0)]
+    cause: str
+    published_at: datetime.datetime
+    through_batch_seq: Annotated[int, Field(ge=0)]
+    batch: EpochBatch | None
+    run: EpochRun | None
+
+
+class EpochHistory(BaseModel):
+    items: list[Epoch]
+    next_cursor: str | None
+
+
+class EntityTypes(BaseModel):
+    extractor_profile: str | None
+    labels: list[str]
 
 
 class SearchRequest(BaseModel):
@@ -634,6 +668,44 @@ def get_status(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> CorpusStatus
         profiles=row["profiles"],
         profile_mismatch=mismatch,
     )
+
+
+@router.get("/status/epochs", tags=["operations"], responses=http.errors(400, 401, 403, 404))
+def get_epochs(
+    who: Reader,
+    corpus_id: CorpusId,
+    conn: Snapshot,
+    request: Request,
+    limit: Bound = None,
+    cursor: Annotated[str | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
+) -> EpochHistory:
+    if cursor is not None and not (
+        cursor.isascii() and cursor.isdecimal() and len(cursor) <= 19 and int(cursor) <= BIGINT
+    ):
+        raise http.ApiError("invalid_request", "the cursor is not one this API gave")
+    corpus = http.corpus(conn, corpus_id)
+    most = min(limit or request.app.state.bounds[0], request.app.state.bounds[0])
+    rows = conn.execute(
+        served.EPOCHS, {"corpus": corpus, "below": cursor and int(cursor), "limit": most + 1}
+    ).fetchall()
+    items = [
+        Epoch(
+            **row,
+            batch=None if row["batch_seq"] is None else EpochBatch(**row),
+            run=None if row["run_id"] is None else EpochRun(**row),
+        )
+        for row in rows[:most]
+    ]
+    return EpochHistory(items=items, next_cursor=str(items[-1].epoch) if len(rows) > most else None)
+
+
+@router.get("/status/entity-types", tags=["operations"], responses=http.errors(400, 401, 403, 404))
+def get_entity_types(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> EntityTypes:
+    corpus = http.corpus(conn, corpus_id)
+    row = conn.execute(served.ENTITY_TYPES, {"corpus": corpus}).fetchone()
+    if row is None:
+        return EntityTypes(extractor_profile=None, labels=[])
+    return EntityTypes(extractor_profile=row["profile_id"], labels=row["labels"])
 
 
 @router.get("/health-report", tags=["operations"], responses=http.errors(400, 401, 403, 404))

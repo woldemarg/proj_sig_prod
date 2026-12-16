@@ -540,7 +540,6 @@ paths:
     get:
       tags: [operations]
       operationId: getEpochs
-      x-implemented-in: L2
       description: >
         (`reader`) The corpus's epochs, newest first, each with the batch it added and its run (07 §6.1, PL-108): from
         `graph_api.epochs_v1`, `ingestion_api.batches_v1` and `analytics_api.runs_v1`. An epoch's run is, of the runs
@@ -590,7 +589,6 @@ paths:
     get:
       tags: [operations]
       operationId: getEntityTypes
-      x-implemented-in: L2
       description: >
         (`reader`) The entity types the corpus's extractor looks for: the `labels` of its bound `extractor` profile,
         in the profile's order (07 §6.1, PL-108). A corpus without an `extractor` profile answers a null profile and no
