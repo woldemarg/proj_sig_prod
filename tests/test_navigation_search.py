@@ -245,6 +245,10 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
         assert found[holder]["cosine"] == pytest.approx(1.0) and found[holder]["bonus"] == pytest.approx(1.0)
         without = {row["chunk_id"] for row in conn.execute(search.BRIDGE, named | {"grams": ["nu", "omega"]})}
         assert without == {holder}.union(*(by_form[form] for form in held - {"nu"}))  # an asked name bridges nothing
+        with connect(url) as admin:  # `nu` as the form of a Cyrillic name, as the resolver registers it
+            admin.execute("UPDATE entity.forms SET form_words = 'остап вербицький' WHERE form_words = 'nu'")
+        asked = sorted(word_grams("Що відомо про розмову з Остапом Вербицьким?"))  # in another case
+        assert {row["chunk_id"] for row in conn.execute(search.BRIDGE, named | {"grams": asked})} == without
         pi = [form for _, form in g.entities].index("pi")
         hub = g.chunks[int(np.flatnonzero(g.held[:, pi])[0])]
         reached = conn.execute(search.BRIDGE, named | {"grams": [], "seeds": [hub]}).fetchall()

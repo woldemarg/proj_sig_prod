@@ -108,6 +108,29 @@ def test_incremental_links_equal_the_projection_of_the_registry_onto_the_current
     assert rows(url, "SELECT form_words FROM entity.forms WHERE entity_id = %s", keys["ito's"]) == [("ito",)]
 
 
+def test_case_forms_of_one_name_in_two_documents_are_one_entity_with_both_chunks(url: str) -> None:
+    bound(url)
+
+    def named(texts: list[str], labels: list[str], threshold: float) -> list[list[extract.Entity]]:
+        return [
+            [
+                {"text": m.group(), "label": labels[0], "score": 0.9, "start": m.start(), "end": m.end()}
+                for m in re.finditer(r"Остап\w+ Вербицьк\w+", text)
+            ]
+            for text in texts
+        ]
+
+    document(url, "a", ["Лист Остапа Вербицького."])
+    document(url, "b", ["Розмова з Остапом Вербицьким."])
+    sealed(url)
+    settle(url, holding(named))
+    [(entity, key, shown)] = rows(url, "SELECT entity_id, canonical_key, canonical_form FROM entity.entities")
+    assert (key, shown) == ("остап вербицький", "Остапа Вербицького")  # the key's lemmas; the first mention's surface
+    assert rows(url, "SELECT form_words FROM entity.forms") == [("остап вербицький",)]
+    chunks = [chunk for (chunk,) in rows(url, "SELECT chunk_id FROM ingestion.chunks")]
+    assert links(url) == {(chunk, entity, kind) for chunk in chunks for kind in ("mention", "name")} == projection(url)
+
+
 def test_spans_that_resolve_to_one_entity_give_a_chunk_one_link_with_the_first_best_span(url: str) -> None:
     bound(url, "parity")
     parity = CONFIGS["parity"]
