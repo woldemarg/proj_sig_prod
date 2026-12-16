@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import pytest
 from descriptiontest import CONFIG, DEMO, described, detected, grown, key, planted, states, summary
-from graphtest import schedule
+from graphtest import SCRIPT_MEANS, latin, rebind, schedule
 from ig_coordinator.rules import RUN
 from ig_description import communities, passport
 from pgtest import connect, needs_database, rows
@@ -107,10 +107,13 @@ def concepts_with_passports(url: str) -> list[int]:
     return sorted(key(node) for (node,) in rows(url, query))
 
 
-def expected(url: str, run_id: str, config: dict[str, Any] = CONFIG) -> dict[str, dict[str, Any]]:
+def expected(
+    url: str, run_id: str, config: dict[str, Any] = CONFIG, centred: bool = False
+) -> dict[str, dict[str, Any]]:
     """Each passport of the run's active communities by 06 §3 and §7.3 under the passport profile `config`, from whole
     tables read as the administrator: sums of the member concepts' stored parts, top terms under each level's totals
-    over these communities."""
+    over these communities; `centred`, the representative chunks among the rows a growth under `SCRIPT_MEANS` read
+    (the texts are Latin)."""
     terms_of, size = config["terms"], config["sketch"]["size"]
     medoids_of = config["medoids"]
     chosen_by = (medoids_of["candidates"], medoids_of["count"], medoids_of["diversity"])
@@ -136,6 +139,7 @@ def expected(url: str, run_id: str, config: dict[str, Any] = CONFIG) -> dict[str
         terms[key(node)][term] = tf
     centroids = dict(rows(url, "SELECT concept_id, centroid::real[] FROM graph_api.concepts_v1"))
     vectors = dict(rows(url, "SELECT chunk_id, vector::real[] FROM ingestion.chunk_vectors"))
+    vectors = {chunk: latin(vector) for chunk, vector in vectors.items()} if centred else vectors
     forms = {
         e: (form, s)
         for e, form, s in rows(
@@ -239,10 +243,16 @@ def counted(url: str, run_id: str) -> None:
     assert held <= set(refs[1] + refs[2])
 
 
-@pytest.mark.parametrize("run_first", [True, False], ids=["run-first", "passports-first"])
+@pytest.mark.parametrize(
+    ("run_first", "centred"),
+    [(True, False), (False, False), (True, True)],
+    ids=["run-first", "passports-first", "centred"],
+)
 def test_the_join_waits_for_the_concept_passports_and_every_community_gets_its_passport(
-    url: str, growth: str, run_first: bool
+    url: str, growth: str, run_first: bool, centred: bool
 ) -> None:
+    if centred:  # the representative chunks are then the nearest the centroids among the rows the growth read
+        rebind(url, growth, "centred", script_means=SCRIPT_MEANS)
     ids = grown(url, 4, analytics=dict(DEMO["config"]))
     for step in (detected, described) if run_first else (described, detected):
         assert not jobs(url)  # never before both: the run, and the concept passports at its epoch
@@ -252,7 +262,9 @@ def test_the_join_waits_for_the_concept_passports_and_every_community_gets_its_p
     [(_, status, _, scope)] = jobs(url)
     assert (status, scope) == ("queued", run_id)
     assert described(url, communities.JOB)
-    parts = expected(url, run_id)
+    parts = expected(url, run_id, centred=centred)
+    other = expected(url, run_id, centred=not centred)
+    assert [p["medoids"] for p in parts.values()] != [p["medoids"] for p in other.values()], "premise: spaces differ"
     assert found(url) == parts and len(parts) > 2
     counted(url, run_id)
     [(_, status, result, _)] = jobs(url)

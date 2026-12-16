@@ -13,14 +13,18 @@ its term counts, entities, representative chunks and sketch, and `term_totals` a
 of its old and new counts; its `fresh` summary turns `stale` when its members shifted beyond the summary profile's
 `stale_shift`, and a summary closed while it was dormant turns `stale`. A concept that is not active loses its passport
 and term counts, and its summary is closed. The job completes with `applied` at E and
-`description.passports.updated.v1`."""
+`description.passports.updated.v1`.
+
+The representative chunks are nearest a centroid the growth made, so they are picked among the members' vectors as the
+growth read them: less their scripts' means where the corpus's growth profile has them (04 §3.3, step 3c; `grown`)."""
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 import psycopg
+from ig_common.centring import means
 from ig_common.worker import JobFailed, Task
 from psycopg.types.json import Jsonb
 
@@ -52,6 +56,11 @@ WHERE corpus_id = %(corpus)s AND node_ref LIKE 'concept:%%'
   AND node_ref NOT IN (SELECT 'concept:' || concept_id FROM ({ACTIVE}) a)
 ORDER BY 1
 """  # the changed concepts, then the repair's: active without a passport, a passport without an active concept
+SCRIPT_MEANS = """
+SELECT p.config->'script_means' FROM pipeline_api.corpus_profiles_v1 b
+JOIN pipeline_api.profiles_v1 p USING (profile_id)
+WHERE (b.corpus_id, b.kind) = (%s, 'growth')
+"""
 CENTROID = (
     f"SELECT centroid::real[] FROM graph_api.concepts_v1 WHERE concept_id = %(concept)s AND concept_id IN ({ACTIVE})"
 )
@@ -142,6 +151,18 @@ def refresh_concepts(task: Task) -> None:
         tx.execute(APPLY, (corpus, newest[0]))
 
 
+def grown(conn: psycopg.Connection, corpus: str, vectors: np.ndarray, texts: Sequence[str]) -> np.ndarray:
+    """Stored `vectors` as the corpus's growth read them: each less the mean of its text's script, at unit length, where
+    its growth profile has script means (04 §3.3, step 3c); as stored otherwise."""
+    found = conn.execute(SCRIPT_MEANS, (corpus,)).fetchone()
+    if found is None or found[0] is None or not len(vectors):
+        return vectors
+    y = vectors - np.array(means(texts, found[0]))
+    norms = np.linalg.norm(y, axis=1, keepdims=True)
+    centred: np.ndarray = y / np.where(norms == 0, 1, norms)
+    return centred
+
+
 def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
     """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned stale."""
     corpus, node = named["corpus"], f"concept:{named['concept']}"
@@ -160,6 +181,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     rows = conn.execute(ENTITIES, (corpus, ids)).fetchall()
     medoids = config["medoids"]
     vectors = np.array([vector for *_, vector in members], dtype=np.float64).reshape(len(members), len(centroid[0]))
+    vectors = grown(conn, corpus, vectors, [text for _, text, *_ in members])
     chosen = passport.medoids(
         ids, vectors, np.array(centroid[0]), medoids["candidates"], medoids["count"], medoids["diversity"]
     )

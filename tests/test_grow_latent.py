@@ -1,5 +1,6 @@
 """`graph.grow_latent` on a migrated database (04 §7.2, §7.4, §7.8). Sealed batches of synthetic vectors grow the
-latent layer through the tables as the engine grows it in memory; a batch is applied once and atomically, by the worker
+latent layer through the tables as the engine grows it in memory, under a centred profile from the vectors less their
+texts' means (04 §3.3, step 3c); a batch is applied once and atomically, by the worker
 that holds its lease; a retired chunk leaves its concepts. The scheduler queues the jobs, and a graph worker that
 validates its jobs and events runs them."""
 
@@ -9,7 +10,22 @@ from typing import Any
 
 import numpy as np
 import pytest
-from graphtest import CENTRES, CONFIG, REQUEUE, ROWS, around, arrays, jobs, loaded, run, sealed, tables, write
+from graphtest import (
+    CENTRES,
+    CONFIG,
+    REQUEUE,
+    ROWS,
+    SCRIPT_MEANS,
+    around,
+    arrays,
+    jobs,
+    loaded,
+    rebind,
+    run,
+    sealed,
+    tables,
+    write,
+)
 from ig_coordinator.rules import GROWN
 from ig_graph import engine, latent, store
 from ig_graph.snapshot import GraphSnapshot, concept_weights
@@ -17,7 +33,6 @@ from ingestiontest import OTHER
 from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, cancel, enqueue, job, logged_events, once, reclaim
 from psycopg import pq
-from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 ACTIVE = "JOIN graph.growth_runs r ON r.growth_run = c.growth_run AND r.state = 'active'"
@@ -53,13 +68,21 @@ def weights(snapshot: GraphSnapshot, vectors: dict[int, np.ndarray]) -> list[flo
     return matrix[snapshot.act_chunk, snapshot.act_concept].tolist()
 
 
-def test_sealed_batches_grow_through_the_tables_as_the_engine_grows_them_in_memory(url: str, growth: str) -> None:
+@pytest.mark.parametrize("centred", [False, True])
+def test_sealed_batches_grow_through_the_tables_as_the_engine_grows_them_in_memory(
+    url: str, growth: str, centred: bool
+) -> None:
     memory, activations, vectors, expected, logged, split = engine.ConceptStore(), [], {}, [], [], set()
     batch_of: dict[int, int] = {}
-    for seq, x in enumerate(ROWS, start=1):
-        chunks = write(url, (f"d{seq}", x))
+    if centred:  # the engine then reads each stored row less the mean of its text's script, at unit length
+        growth = rebind(url, growth, "centred", script_means=SCRIPT_MEANS)
+    for seq, stored in enumerate(ROWS, start=1):
+        texts = [("abc def", "абв где")[i % 2] for i in range(len(stored))]
+        chunks = write(url, (f"d{seq}", stored, texts))
         assert sealed(url) == seq
         assert run(url)
+        x = latent._rows(stored.tolist(), texts, SCRIPT_MEANS if centred else None)
+        assert centred != np.array_equal(x, stored)
         before = len(memory.chunk_counts)
         acts, stats = engine.run_batch(memory, x, chunks, CONFIG, seq)
         activations += acts
@@ -250,15 +273,6 @@ FIRST_BATCH = 93.7  # seconds: the reference corpus's first batch as a job in th
 def test_the_growth_lease_is_twice_the_measured_first_batch_rounded_up_to_the_minute(url: str) -> None:
     query = "SELECT extract(epoch FROM lease)::int FROM pipeline.job_type_config WHERE job_type = %s"
     assert rows(url, query, latent.JOB) == [(math.ceil(2 * FIRST_BATCH / 60) * 60,)]  # plan decision 4
-
-
-def rebind(url: str, growth: str, name: str, **changes: Any) -> None:
-    """The corpus binds instead another growth profile, `name`: the settings of `growth` with `changes`."""
-    with connect(url, "coordinator") as conn:
-        [(config,)] = conn.execute("SELECT config FROM pipeline.profiles WHERE profile_id = %s", (growth,)).fetchall()
-        register = "SELECT pipeline.register_profile('growth', %s, %s)"
-        [(other,)] = conn.execute(register, (name, Jsonb(config | changes))).fetchall()
-        conn.execute("UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE kind = 'growth'", (other,))
 
 
 def test_a_batch_under_another_growth_profile_than_its_run_was_grown_under_fails_for_good_and_grows_nothing(

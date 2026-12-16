@@ -71,12 +71,13 @@ services:
     depends_on:
       model-init: { condition: service_completed_successfully }
 
-  coordinator:  # a new corpus binds the stack's models, the growth profile of its embedder, and summaries with a key
+  coordinator:  # a new corpus binds the stack's models, its embedder's multilingual growth profile (centred by
+    # script) and the multilingual analytics profile (#260), and summaries with a key
     environment:
       IG_COORDINATOR_DEFAULT_PROFILES: >-
         chunking=${IG_EXTRACTOR:-multilingual},embedding=${IG_EMBEDDER:-gemini},extractor=${IG_EXTRACTOR:-multilingual},
-        resolution=exact,structural=absolute,growth=${IG_EMBEDDER:-gemini},analytics=demo,passport=default,
-        layout=packed${IG_ANTHROPIC_API_KEY:+,summary=default}
+        resolution=exact,structural=absolute,growth=${IG_EMBEDDER:-gemini}-multilingual,analytics=multilingual,
+        passport=default,layout=packed${IG_ANTHROPIC_API_KEY:+,summary=default}
 
   llm-gateway:
     environment:

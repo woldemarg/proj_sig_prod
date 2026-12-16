@@ -52,7 +52,8 @@ LEFT JOIN graph_api.entity_nodes_v1 n ON n.entity_id = e.entity_id
 WHERE e.entity_id = ANY(%s)
 """
 VECTORS = """
-SELECT v.chunk_id, v.vector::real[] FROM ingestion_api.chunk_vectors_v1 v
+SELECT v.chunk_id, v.vector::real[], c.text FROM ingestion_api.chunk_vectors_v1 v
+JOIN ingestion_api.chunks_v1 c ON (c.corpus_id, c.chunk_id) = (v.corpus_id, v.chunk_id)
 JOIN pipeline_api.corpus_profiles_v1 b
   ON (b.corpus_id, b.kind, b.profile_id) = (v.corpus_id, 'embedding', v.embedding_profile)
 WHERE v.corpus_id = %s AND v.chunk_id = ANY(%s)
@@ -172,7 +173,9 @@ def levelled(
     shown = sorted({e["entity_id"] for _, entities, _ in stored.values() for e in entities})
     forms = {e: (form, s) for e, form, s in conn.execute(ENTITIES, (shown,)).fetchall()}
     chunks = sorted({m["chunk_id"] for *_, medoids in stored.values() for m in medoids})
-    vectors: dict[int, list[float]] = dict(conn.execute(VECTORS, (corpus, chunks)).fetchall())
+    found = conn.execute(VECTORS, (corpus, chunks)).fetchall()
+    read = concepts.grown(conn, corpus, np.array([v for _, v, _ in found], dtype=np.float64), [t for *_, t in found])
+    vectors: dict[int, np.ndarray] = dict(zip((chunk for chunk, *_ in found), read, strict=True))
     parts, missing = {}, 0
     for community, members in sorted(groups.items()):
         own = [c for c in members if c in stored]
@@ -217,11 +220,11 @@ def chosen(
     own: list[int],
     stored: dict[int, tuple[Any, ...]],
     centroids: dict[int, list[float]],
-    vectors: dict[int, list[float]],
+    vectors: dict[int, np.ndarray],
     medoids: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """The representative chunks among the members' own, nearest the member-count-weighted mean of the members'
-    centroids (06 §7.3)."""
+    centroids (06 §7.3); `vectors`: the chunks' as the growth read them (`concepts.grown`)."""
     weighted = [(stored[c][0], centroids[c]) for c in own if c in centroids]
     ids = [m["chunk_id"] for c in own for m in stored[c][2] if m["chunk_id"] in vectors]
     if not weighted or not ids:

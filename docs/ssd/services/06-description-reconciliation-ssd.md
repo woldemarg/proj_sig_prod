@@ -126,7 +126,9 @@ by maximal marginal relevance: the next chunk is the candidate with the highest
 `(1 − diversity) · cos(chunk, centroid) − diversity · max cos(chunk, chosen)`, where `diversity` is
 `medoids.diversity`, until `medoids.count` are chosen; ties go to the lower `chunk_id`. [Proposed, PL-74] Before the
 first choice the maximum over the chosen is 0, so for a diversity below 1 the first chunk is the nearest; a node with
-fewer candidates than `medoids.count` shows them all.
+fewer candidates than `medoids.count` shows them all. [Proposed, PL-121] The cosines are taken in the space the growth
+made the centroids in: under a growth profile with `script_means`, each chunk's vector less the mean of its script, at
+unit length ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model), step 3c).
 
 ### 3.1 Passport profile
 
