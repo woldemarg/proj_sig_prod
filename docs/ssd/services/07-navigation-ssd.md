@@ -173,8 +173,8 @@ arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which 
 every relation when the request names none (PL-80, PL-81).
 
 [Proposed, PL-108] The last three operations were contracted before they were built, so that the page of L2 and L4 is
-built against their examples; L4 serves a node's documents, and the two of L2 stay marked `x-implemented-in` until it
-serves them ([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
+built against their examples; L4 serves a node's documents and L2 the other two
+([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
 made of: a document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks
 in the node over that sum for all the node's current chunks, a community's weights summed over its concepts in the
 served run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the

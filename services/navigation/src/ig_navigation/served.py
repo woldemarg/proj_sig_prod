@@ -150,9 +150,8 @@ WHERE %(level)s > 0 AND corpus_id = %(corpus)s AND run_id = %(run)s AND level = 
 ORDER BY weight DESC, lo, hi LIMIT %(limit)s
 """
 
-# The corpus's epochs below `below` (all when null), newest first, `limit` rows (07 §6.1, PL-108): each with the batch
-# it added, for cause `batch`, and its run: of the runs exported on it, the served one, else a running one, else the
-# latest finished, ties by `run_id`.
+# The corpus's epochs below `below` (all when null), newest first (07 §6.1, PL-108): each with the batch it added and
+# its run, of the runs on it the served one, else a running one, else the latest finished, ties by `run_id`.
 EPOCHS = """
 SELECT e.epoch, e.cause, e.published_at, e.through_batch_seq,
        b.batch_seq, b.sealed_at, b.chunks_added, b.chunks_retired, r.run_id, r.status, r.finished_at, r.served
