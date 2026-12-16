@@ -76,7 +76,7 @@ repository with L4.1's PR.
 | L4.3 | The panel: the path "Domain → Community → Topic" and level names; children (existing `/children`); sources with shares; fragments with text; the document view with the fragment highlighted and scrolled to, set as text, offsets as code points | L4.2 (built on the contract's examples meanwhile) |
 | L4.4 | The top level: communities below a size threshold drawn faded and unlabelled, a constant in `map.mjs`. L4's gate: step 6 of the scenario by hand with screenshots, README, 12 §2 | L4.3 |
 | L2.1 | The reads: `GET /status/epochs` (epochs with their batch, runs with their epoch, layouts, by page) and `GET /status/entity-types` | #209 |
-| L2.2 | The corpus view: create a corpus (existing `PUT /v1/corpora/{id}`); its documents with state (existing `GET /documents`); a file picker: one submission declaring the count, each file registered by the existing `POST /documents` with an idempotency key, progress polled, then `batches:seal` until `204` once none is processing | — (existing API); decision 4 with L1.1 |
+| L2.2 | The corpus view: create a corpus (existing `PUT /v1/corpora/{id}`); its documents with state (existing `GET /documents`); a file picker: one submission declaring the count, each file registered by the existing `POST /documents` with an idempotency key, progress polled, then `batches:seal` until `204` once none is processing | — (existing API, with the document list's order, sizes and totals: PL-119); decision 4 with L1.1 |
 | L2.3 | The epoch strip and "map at epoch N of M"; entity-type labels. L2's gate: steps 1, 2 and 7 by hand with screenshots, README, 12 §2 | L2.1, L2.2 |
 
 Every page string from a corpus or a model is set as text (11 §6, PL-61). New page code goes to new modules

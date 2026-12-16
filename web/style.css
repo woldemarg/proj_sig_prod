@@ -146,6 +146,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
   background: var(--surface-pane); border-bottom: 1px solid var(--line);
 }
 .product { font-weight: 600; color: var(--text-primary); }
+#sign-out { margin-left: auto; }
 #status {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 400 11px/16px var(--font-mono); color: var(--text-tertiary);
@@ -217,15 +218,55 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .document mark { background: var(--surface-selected); color: var(--text-primary); border-radius: 2px; }
 /* the start view: the corpora's table, a state as coloured text, a load's progress, the demonstration's offer */
 #corpora { width: 100%; border-collapse: collapse; }
-#corpora th {
+#corpora th, #documents th {
   height: 32px; padding: 0 16px; text-align: left; background: var(--surface-raised); color: var(--text-secondary);
   font: 400 11px/16px var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase;
 }
 #corpora td { padding: 8px 16px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 #corpora td > button:not(.button) { font-weight: 500; color: var(--text-primary); overflow-wrap: anywhere; }
 #corpora td > button:not(.button):hover { text-decoration: underline; }
-#corpora td:last-child { width: 40%; }
+#corpora td:last-child { width: 28%; } /* a load's progress */
 #corpora td:last-child > * + * { margin-top: 4px; }
+#corpora td:first-child { white-space: nowrap; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* for a reader only */
+#corpora code, .where code { font: 400 12px var(--font-mono); color: var(--text-secondary); }
+/* a corpus's view in the top bar: its title and ID, and the map and the documents as two tabs */
+.where { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-weight: 500; color: var(--text-primary); }
+.tabs a {
+  height: 24px; padding: 0 8px; display: flex; align-items: center; border-radius: var(--radius-s);
+  color: var(--text-secondary); text-decoration: none;
+}
+.tabs a:hover { color: var(--text-primary); }
+.tabs a[aria-current="page"] { background: var(--surface-selected); color: var(--text-primary); }
+/* the documents view: a new corpus, a selection of files and its answers, the corpus's documents */
+.create {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line);
+}
+.create label { display: flex; flex-direction: column; gap: 4px; }
+.create .input { width: 16rem; }
+#created { flex-basis: 100%; color: var(--text-red); }
+/* under the top bar: a corpus's title, ID and views, and the status; with neither, nothing */
+.subbar {
+  height: 36px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px;
+  background: var(--surface-pane); border-bottom: 1px solid var(--line);
+}
+.subbar:has(#where[hidden]):has(#status:empty) { display: none; }
+.subbar .tabs { height: 28px; }
+.add { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.add .input { flex: 1; min-width: 12rem; padding-top: 4px; color: var(--text-secondary); }
+.add .input::file-selector-button {
+  height: 24px; margin-right: 8px; padding: 0 8px; border: none; border-radius: var(--radius-s);
+  font: inherit; font-weight: 500; color: var(--text-primary); background: var(--control); cursor: pointer;
+}
+.add .input::file-selector-button:hover { background: var(--control-pressed); }
+#selection { padding: 16px; border-bottom: 1px solid var(--line); }
+#selected { list-style: none; margin: 8px 0 0; padding: 0; }
+#selected li {
+  display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; border-bottom: 1px solid var(--line);
+}
+#selected li > span:first-child { color: var(--text-primary); overflow-wrap: anywhere; }
+#documents { width: 100%; border-collapse: collapse; }
+#documents td { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--text-primary); }
 .state { display: block; font: 400 11px/16px var(--font-mono); }
 .state.ok { color: var(--text-green); }
 .state.busy { color: var(--text-purple); }

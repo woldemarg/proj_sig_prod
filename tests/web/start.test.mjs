@@ -75,12 +75,15 @@ test("only a load whose job died offers its retry", () => {
 });
 
 test("a corpus's row holds its record, its map's state as coloured text and its newest load", () => {
-  const served = row(corpus("c", 7, 6), load("running", { ready: 1 }), { map_state: "served" });
+  const files = { total: 12, total_bytes: 3 * 1024 * 1024 };
+  const served = row(corpus("c", 7, 6), load("running", { ready: 1 }), { map_state: "served" }, files);
   assert.deepEqual(
     { ...served, load: served.load.text },
     {
       id: "c",
       title: "Title c",
+      documents: 12,
+      size: "3.0 MB",
       batch: 7,
       epoch: 6,
       map: { text: "map served", tone: "ok" },
@@ -95,6 +98,8 @@ test("a corpus's row holds its record, its map's state as coloured text and its 
   assert.deepEqual(row(corpus("c"), undefined, { map_state: "pruned" }).map, { text: "map pruned", tone: "warn" });
   assert.deepEqual(row(corpus("c"), undefined, null).map, { text: "map unknown", tone: "quiet" });
   assert.equal(row({ ...corpus("c"), title: "" }, undefined, null).title, "c");
+  const unread = row(corpus("c"), undefined, null, null); // the documents could not be read
+  assert.deepEqual([unread.documents, unread.size], ["—", "—"]);
 });
 
 test("a refusal shows the service's code and reason", () => {

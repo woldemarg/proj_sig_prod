@@ -126,3 +126,37 @@ test("a summary refused before its stream is an ApiError", async () => {
   const refused = (error) => error instanceof ApiError && error.status === 409 && error.code === "conflict";
   await assert.rejects(summary.next(), refused);
 });
+
+test("a node's documents and a corpus's documents are two reads", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "c", fetching);
+  await api.documents("concept:3", 10);
+  await api.files({ limit: 500 });
+  await api.submission("s 1");
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "/v1/corpora/c/nodes/concept%3A3/documents?limit=10",
+      "/v1/corpora/c/documents?limit=500",
+      "/v1/corpora/c/submissions/s%201",
+    ],
+  );
+});
+
+test("files are added as forms under a submission with their keys, and a seal of nothing is null", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "c", fetching);
+  await api.submit("a label", 2, "k");
+  const entry = { name: "a.txt", external_id: "a.txt", title: "a", media_type: null };
+  await api.register(entry, new Blob(["text"]), "s-1", "k:0");
+  assert.deepEqual(JSON.parse(calls[0].init.body), { label: "a label", declared_documents: 2 });
+  assert.equal(calls[0].init.headers["Idempotency-Key"], "k");
+  const { url, init } = calls[1];
+  assert.equal(url, "/v1/corpora/c/documents");
+  assert.equal(init.headers["Idempotency-Key"], "k:0");
+  assert.equal(init.headers["Content-Type"], undefined); // the form sets its own, with its boundary
+  assert.deepEqual([...init.body.keys()], ["external_id", "title", "submission_id", "file"]);
+  assert.equal(init.body.get("file").name, "a.txt");
+  const nothing = async () => ({ ok: true, status: 204, json: async () => JSON.parse("") });
+  assert.equal(await client("t", "c", nothing).seal(), null);
+});
