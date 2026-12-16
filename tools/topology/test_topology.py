@@ -400,8 +400,10 @@ def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
     keys = {"name", "stage", "family", "embedder", "set", "factor", "peers", "batch_size", "order", "centre", "by"}
     keys |= {"means", "mean_rows", "transfer", "rules", "profile", "expect", "caps", "name_weight", "analytics"}
     keys |= {"cap", "like"}
-    for arm in MULTI["arms"]:
-        assert set(arm) <= keys and arm["set"] in MULTI["sets"], arm["name"]
+    named = {arm["name"]: arm for arm in MULTI["arms"]}
+    for given in MULTI["arms"]:
+        arm = {k: v for k, v in named.get(given.get("like", ""), {}).items() if k != "name"} | given  # as resolved
+        assert set(given) <= keys and arm["set"] in MULTI["sets"], arm["name"]
         assert arm.get("order", "stack") in ("stack", "interleaved", "blocked"), arm["name"]
         assert arm.get("family") in [*MULTI["rule"]["b1_order"], "control"], arm["name"]
         if arm.get("centre") == "static":
