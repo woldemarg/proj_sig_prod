@@ -303,7 +303,8 @@ cp env.sample ../insightgraph.env
   (`profile_mismatch` не повторюється сам), і епоха корпусу на ній зупиняється: після перемикання знайдіть такі
   завдання запитом `GET /v1/jobs?corpus_id=<корпус>&job_type=entity.extract&status=dead` і поверніть кожне в чергу
   `:retry` (розділ 5.6). Тому розгортанню, корпуси якого прив'язані до `parity`, задайте `IG_EXTRACTOR=parity` ще
-  до оновлення.
+  до оновлення. Разом з екстрактором змінна обирає розбиття на чанки, які він читає цілими: 960 символів для
+  `multilingual`, 1 024 для `parity`.
 - `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` (типово `us-central1`) і `IG_VERTEX_CREDENTIALS` — проєкт Google Cloud
   з увімкненим Vertex AI API, його регіон і шлях на хості до файлу облікових даних, який шлюз монтує лише для
   читання. Файл облікових даних користувача створює [gcloud CLI](https://cloud.google.com/sdk/docs/install):
@@ -445,9 +446,11 @@ curl -s -X PUT -H "Authorization: Bearer dev-admin" -H "Content-Type: applicatio
 ```
 
 Ідентифікатор корпусу — до 40 малих латинських літер, цифр і дефісів, з літери на початку. `PUT` без `profiles`
-створює корпус із типовими профілями розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`): з `deploy/compose/models.yaml` — ембедер `IG_EMBEDDER` (Gemini чи Qwen3) і екстрактор `IG_EXTRACTOR` (багатомовний чи попередній),
-а з ключем і `summary`; у стеку-заглушці — заглушки. Повтор запиту лишає профілі як є; інша назва змінює лише
-заголовок.
+створює корпус із типовими профілями розгортання (`IG_COORDINATOR_DEFAULT_PROFILES`): з `deploy/compose/models.yaml` —
+ембедер `IG_EMBEDDER` (Gemini чи Qwen3) і екстрактор `IG_EXTRACTOR` (багатомовний чи попередній) з розбиттям на чанки по
+960 чи 1 024 символи, а з ключем і `summary`; у стеку-заглушці — заглушки. Повтор запиту лишає профілі як є; інша назва
+змінює лише заголовок. Профілі, задані явно, запит відхиляє (`invalid_request`, з обома профілями й обома числами), якщо
+чанки профілю розбиття довші за `max_chunk_chars` профілю екстрактора.
 
 ### 5.3 Завантаження
 
