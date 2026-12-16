@@ -16,18 +16,20 @@ still run with the new extractor, and the first run on the stub stack?
   4 % of L3.2's, against a margin of 10 %.
 - Case forms of one name are one entity: 435 Ukrainian and Russian entities hold 1,044 case forms, and a question in
   any of these forms names its entity. Through the API, a question in another case form does not bridge through the
-  name it holds, in 44 of 44 questions.
+  name it holds, in 44 of 44 questions. These show that the resolver and the search agree; that the joins are right
+  rests on L3.2's judged sample, whose 60 joins the stack's keys make as the probe did.
 - No shown passport term holds a stop word, in any of the three languages.
 - The images build and the stack starts without fetching a model or a dictionary.
 - The README's demonstration ran with the new extractor: 150 titles, none skipped, the first map after 1 min 24 s, the
   whole load and its pre-warm in 15 min 11 s. `tools/compose/first_run.py` passed on the stub stack at its second
   try; the first failed at the restart, on a race older than this milestone ([The stub stack](#the-stub-stack)).
-- **Topic purity fails its margin.** The vectors group exactly as in the probe, but the map's communities are fewer
+- **Topic purity fails its margin.** The vectors' neighbours are as in the probe, but the map's communities are fewer
   and less pure. Level 1 has 18 communities with purity 0.738, against the probe's 64 with 0.846. Level 2 has 15
   with 0.575, against 60 with 0.846. The margin is 0.05. The grouping verdict is unchanged («mixed»), and the
   chance-corrected measure holds at level 1 (`AMI_t` 0.516 against 0.504) but not at level 2 (0.375 against 0.544).
   A control on the same code with the previous extractor keeps the probe's map (58 and 56 communities, purity
-  0.819), so the cause is the multilingual extractor's denser entity layer ([Grouping](#grouping)).
+  0.819), so the cause is the entity layer: mainly the multilingual extractor's denser layer, with a smaller share
+  from L3.4's lemma forms ([Grouping](#grouping)).
 - 69 Claude Haiku requests: 41 for the gate corpus, 28 for the demonstration.
 
 ## Acceptance criteria
@@ -41,7 +43,7 @@ still run with the new extractor, and the first run on the stub stack?
 | Passport terms in three languages hold no stop word | holds | [Passports](#passports-in-three-languages) |
 | Building the images and starting the stack fetch neither models nor dictionaries | holds | [Offline](#offline) |
 | No texts, topic words or machine paths in the report | holds: aggregates only; the texts, the annotation and the per-name outputs stay outside the repository | — |
-| Gate and parity green; chat requests in the ledger outside the repository | the gate of L3.6 at its code (#259); CI on this PR; 69 requests recorded | [Requests](#requests) |
+| Gate and parity green; chat requests in the ledger outside the repository | the full gate at this PR's head, which fixes the review's findings, and at #259's; CI on this PR; 69 requests recorded | [Requests](#requests) |
 | The milestone's review done; a stop for the owner | see [The milestone review](#the-milestone-review) | — |
 
 #247 (the summary context in characters, L3.5b) did not wait for the gate: it merged as PR #253.
@@ -58,6 +60,8 @@ still run with the new extractor, and the first run on the stub stack?
 - The forty probe texts (four topics of ten, each with four Ukrainian, three Russian and three English texts) were
   loaded from a folder by the loader's directory mode (`python -m ig_ingestion.loader … --directory`), which the
   automatic sealing turned into batches as they were ready.
+- A topic, here as in L3.1b, is one of the four subjects of the probe's texts; the map's nodes are concepts and
+  communities.
 - The measures read the database after the corpus settled: the map served on the last epoch, and no job queued or
   running. The probes' rules are applied unchanged: strict and relaxed F1 by `forms.canon` against the 24 annotated
   chunks of L3.1a; entity keys counted per language as in L3.2; the grouping measures of L3.1b.
@@ -73,7 +77,7 @@ still run with the new extractor, and the first run on the stub stack?
 | Jobs that did not succeed | 0 |
 | Chunks extracted; truncated | 2,278; 0 |
 | Mentions | Ukrainian 5,444, Russian 3,472, English 6,975 |
-| Topics and communities | 574 topics; 18 communities at level 1, 15 at level 2 |
+| Concepts and communities | 574 concepts; 18 communities at level 1, 15 at level 2 |
 
 | Step, from the load's start | Time |
 |---|---:|
@@ -91,7 +95,9 @@ Extraction took 84 s over the seven batches (4.8 to 18.2 s each) and growth 244 
 The annotation's 24 chunks were cut at 1,024 characters in the probe; the stack cuts at 960. Each annotated chunk is
 therefore matched by its place in its document: the mentions of every stack chunk whose span falls inside the
 annotated chunk's range count for it. Where two overlapping stack chunks both cover a name, it counts once. The
-probe's arm C is rescored with the same `forms.canon`, which L3.4 changed.
+probe's arm C is rescored with the same `forms.canon`, which L3.4 changed. A second window can only add to recall,
+so the same scores were taken from one window alone, each mention counted only from the chunk whose own span, up to
+the next chunk's start, holds its start: the numbers are the same.
 
 | Language | Strict F1 (P / R), gate | Strict F1 (P / R), probe C | Relaxed F1, gate / probe | Margin −0.05 |
 |---|---|---|---|---|
@@ -122,6 +128,10 @@ Russian, as in the probe (9.4 % and 10.4 %).
 - 435 Ukrainian and Russian entities were mentioned in two surfaces or more, 1,044 surfaces in all. Each is one entity.
 - A question in any of these surfaces names its entity: for each of the 1,044 surfaces, the question's word grams,
   as the bridge search computes them (`forms.word_grams`), hold one of the entity's forms.
+- These two counts check that the resolver and the search agree, not that a join is right: the surfaces are grouped
+  by the resolver's own key and matched with the search's own grams. Whether a join is right is L3.2's judged
+  sample. The stack's resolver keys its 60 drawn joins as the probe did, so its verdicts stand: none false in
+  Ukrainian, 3 of 30 in Russian.
 - Through the API, on a sample of 26 such entities with a bridging name, a window of a chunk that names the entity was
   asked as a question twice: without the name, and with the name in each of its case forms. Without the name, 15 of
   the 26 questions bridged through the entity. In the 44 questions with a case form of those 15, none did. The
@@ -129,8 +139,9 @@ Russian, as in the probe (9.4 % and 10.4 %).
 
 ## Grouping
 
-Under the same embedder (`gemini`) and the same 960-character chunks, the probe's G-960 and the gate have identical
-vectors. The neighbour measures agree to the third decimal (`s_topic` 0.913, `X` 0.428). Their maps differ.
+The gate and the control below hold the same 2,278 chunks of 960 characters under the same embedder (`gemini`), and
+each chunk's vector equals its twin's. The probe's G-960, on the same chunks and embedder, is no longer on the stack;
+its neighbour measures agree with both to the third decimal (`s_topic` 0.913, `X` 0.428). The maps differ.
 
 | Corpus | Extractor | Level 1: communities, `T`, `L`, `AMI_t`, `AMI_l` | Level 2: communities, `T`, `L`, `AMI_t`, `AMI_l` | Verdict |
 |---|---|---|---|---|
@@ -143,10 +154,17 @@ vectors. The neighbour measures agree to the third decimal (`s_topic` 0.913, `X`
 - **The cause is the entity layer.** The control is the same forty texts on the same stack and code, with only the
   extractor profile changed back to `parity`. It stays within 0.03 of the probe at both levels. The multilingual
   extractor finds entities in the Cyrillic texts that the previous model missed: 9,205 entities against 6,844. A
-  run's edges between topics add a term for the bridging anchors the topics' chunks share (05 §3). The gate's run
+  run's edges between concepts add a term for the bridging anchors the concepts' chunks share (05 §3). The gate's run
   has 1,931 bridging anchors against 1,359, and 12,773 edges against 8,159. Of those edges, 12,205 have only the
   entity term, against 7,589. Anchors whose chunks span more than one topic number 282 against 133, and dates
-  account for most of the growth: 164 against 35. The denser layer joins topics into fewer, larger communities.
+  account for most of the growth: 164 against 35. The denser layer joins concepts into fewer, larger communities.
+  A script outside the repository reads these counts from the database.
+- **The extractor's share and L3.4's.** The control and the gate share L3.4's rules, so they cannot separate the two.
+  Offline, on the probe's mentions of L3.1a (1,024-character chunks), the entities whose chunks span more than one
+  topic number 353 with the previous model's mentions and 610 with the multilingual model's, under the rules before
+  L3.4. Under L3.4's rules they number 383 and 676. The extractor is the larger cause; L3.4 adds about a tenth, most
+  of it Cyrillic dates (109 to 143 with the multilingual model's mentions). A date's key keeps its case form, but
+  its registered form is lemmatised, so it links the chunks of every case form.
 - **What holds, and what does not.** The verdict by the registered rule, which reads level 1, is «mixed» in all
   three runs. `AMI_t`, which corrects for the number of communities, holds at level 1. At level 2 the gate's map
   groups more by language than by topic (`AMI_l` 0.417 against `AMI_t` 0.375); the control's level 2 does not (0.265
@@ -154,32 +172,36 @@ vectors. The neighbour measures agree to the third decimal (`s_topic` 0.913, `X`
 - **What the owner decides.** One choice is to accept the gate, since the margin was set for the chunk size and the
   verdict holds. The other is to hold it for a change to the entity layer's weight, such as dates in the name layer,
   or to the analytics profile's resolution for a denser layer. Both changes belong to calibration (05 §3.1), which
-  this milestone leaves out.
+  this milestone leaves out. A third is a change of code, not calibration: keep the forms of `date` entities out of
+  the lemmas, as their keys are.
 
 ## Passports in three languages
 
 - Of the 4,855 terms the passports show, none holds a word of the bound passport profile's stop lists (English,
   Ukrainian, Russian). Of the 97,810 terms stored per node, 15 do. Each is a content word whose lemma is spelt like a
   stop word, which PL-116 counts on purpose.
-- Topics whose chunks are two thirds or more in one language:
+- Concepts whose chunks are two thirds or more in one language:
 
-  | Language | Topics | Terms shown | With a stop word | Names shown | Two names of one key |
+  | Language | Concepts | Terms shown | With a stop word | Names shown | Two names of one key |
   |---|---:|---:|---:|---:|---:|
   | Ukrainian | 222 | 1,776 | 0 | 921 | 2 |
   | Russian | 134 | 1,072 | 0 | 550 | 0 |
   | English | 209 | 1,671 | 0 | 868 | 0 |
 
-  The two Ukrainian cases are one pair of names labelled `product`, shown on two topics. A product's key keeps its
+  The two Ukrainian cases are one pair of names labelled `product`, shown on two concepts. A product's key keeps its
   case forms by L3.2's rule.
 
 ## Summaries' language
 
 An observation for the owner's question on the language of summaries (plan, «Left out»), not a change. The rule in
-force writes a summary in the language of its excerpts, judged by script.
+force writes a summary in the language of its excerpts, judged by script. Counted, by a script outside the
+repository, over the 27 fresh summaries the corpus held after the gate (the pre-warm's and those the page asked
+for): a concept's chunks are its memberships, a community's its concepts'; a summary's language is its script and,
+in Cyrillic, the letters only one of the two languages uses.
 
-- Topics and communities in one language (two thirds of their chunks or more): 18 of 18 summaries are in that language
-  (11 English, 4 Ukrainian, 3 Russian).
-- Mixed nodes: 4 of 9 are in the majority language, 2 Ukrainian-majority topics are in English, 2
+- Concepts and communities in one language (two thirds of their chunks or more): 18 of 18 summaries are in that
+  language (11 English, 4 Ukrainian, 3 Russian).
+- Mixed nodes: 4 of 9 are in the majority language, 2 Ukrainian-majority concepts are in English, 2
   Ukrainian-majority communities are in Russian, and 1 mixes the two Cyrillic alphabets. The rule cannot tell
   Ukrainian from Russian (06 §5).
 
@@ -237,9 +259,33 @@ The control corpus ran without the chat provider.
 
 ## The milestone review
 
-<<REVIEW>>
+A read-only review of the milestone's code and documents found no must, two shoulds, two questions and eight nits.
+Fixed in this PR:
+
+- A summary profile registered before L3.5b has no `chars_per_token`, so every summary of a corpus still bound to it
+  failed. Such a profile is now read at 3, its earlier estimate on Latin text (06 §3.2, PL-114).
+- The grouping's cause: its counts are read by a recorded script, and L3.4's share is measured beside the
+  extractor's ([Grouping](#grouping)).
+- A corpus built before L3.4 that holds Cyrillic text is loaded again into a new corpus (README 3.4, 03 §3.2).
+- The resolver's time per batch grows with the corpus; L6 measures it ([What is left](#what-is-left)).
+- The scoring of extraction, the case forms, the vectors and the summaries' counts are stated as measured.
+- The default summary profile's ratio is named as measured for one chat model (README 3.4, `env.sample`).
+- The stub stack's restart race is listed below.
+
+Not changed:
+
+- The lemmatiser's packages are pinned in `ig-common`'s requirements beside the rule that another version is a new
+  resolution profile, and the lock follows the pins, so no check at start-up is added.
+- A profile registered with a value of the wrong type makes the binding's check fail with a 500, as #259's review
+  found; profile registration checks no service's types, which this milestone leaves out.
 
 ## What is left
 
 - The owner's decision on topic purity ([Grouping](#grouping)).
 - L6 builds the demonstration corpus. The language of summaries on a mixed corpus is the owner's question.
+- For each batch the resolver projects names onto every earlier chunk again (Stage 5 holds its upgrade), so its time
+  per batch grows with the corpus: 0.3 s for the demonstration's first batch and 8.0 s for its 28th, over 9,919
+  earlier chunks; 3.3 s over 1,842 in the gate corpus, where lemmas cost more. L6 measures it on its corpus before the
+  demonstration; if it holds the map back, each chunk's word grams are stored once.
+- The stub stack's restart race ([The stub stack](#the-stub-stack)) is older than L3, and the parity workflow's
+  first-run step can meet it too. The owner decides whether it gets an issue.

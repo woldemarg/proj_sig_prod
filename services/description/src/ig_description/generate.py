@@ -85,6 +85,7 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a neighbour without a title; a label's length
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
+UNRATED = 3  # a profile before PL-114 has no `chars_per_token`: its bytes over three, Latin text's characters
 GENERATED = "description.summaries.generated.v1"
 
 Ask = Callable[[dict[str, Any], Callable[[str], None] | None], tuple[str, str, dict[str, int]]]
@@ -195,7 +196,9 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     # a tokeniser per script when a corpus in one arrives
     kept = [t for t in stored if len(forms.WORD.findall(t)) >= floor]
     passages = (kept or sorted(stored, key=len, reverse=True)[:1])[: given["chunks"]]  # all below: the longest, first
-    messages = composed(config["prompt"], fields, passages, given["max_input_tokens"], given["chars_per_token"])
+    messages = composed(
+        config["prompt"], fields, passages, given["max_input_tokens"], given.get("chars_per_token", UNRATED)
+    )
     written = most(script(p) for p in passages) if config["language"] == "passages" else None
     return Context(messages, fields, passages, parts + neighbours, sketch, basis, written)
 
@@ -302,7 +305,7 @@ def generate(
     if built is None:
         return "failed" if summaries.fail(conn, corpus, node, token, NO_PASSPORT) else None
     body = {"model": config["route"], "messages": built.messages, "max_tokens": config["output"]["max_tokens"]}
-    bound, ratio = config["context"]["max_input_tokens"], config["context"]["chars_per_token"]
+    bound, ratio = config["context"]["max_input_tokens"], config["context"].get("chars_per_token", UNRATED)
     used: list[dict[str, int]] = []
     split = Split()
 

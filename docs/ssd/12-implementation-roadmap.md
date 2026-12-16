@@ -92,9 +92,9 @@ language under the default embedder, with topics holding at 960 characters a chu
 lemmas for Ukrainian and Russian keys ([report](../reports/demo-l3-probes.md)). Its gate ran on 2026-12-16
 ([report](../reports/demo-l3.md)). The forty texts reached a map on the stack with models with no truncated chunk.
 Extraction and the entity counts stand within the plan's margins, and the case forms of a name are one entity. Topic
-purity of the map's communities fell by more than its margin, because the multilingual extractor's denser entity
-layer joins topics. The owner decides on that margin, so the milestone stays open. Its plan:
-[`docs/plans/demo-l3.md`](../plans/demo-l3.md).
+purity of the map's communities fell by more than its margin, because the entity layer joins topics: mainly the
+multilingual extractor's denser layer, with a share from L3.4's lemma forms. The owner decides on that margin, so the
+milestone stays open. Its plan: [`docs/plans/demo-l3.md`](../plans/demo-l3.md).
 
 **Status on 2026-12-16.**
 
