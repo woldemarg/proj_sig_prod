@@ -128,8 +128,8 @@ merges.
 false-merge bar of 15 % that the owner set in place of the registered 5 % (Russian: 3 of 30 sampled joins). Under them,
 `exact` normalises a key with a Cyrillic letter without a new profile type:
 
-- `canon` removes the quotes « » „ “ ”, and in each whitespace-separated token with a Cyrillic letter takes one
-  Unicode form (NFC) and one apostrophe for its variants (’ ʼ ‘ ′ \`).
+- In a key with a Cyrillic letter, `canon` removes the quotes « » „ “ ”; in each whitespace-separated token with a
+  Cyrillic letter it takes one Unicode form (NFC) and one apostrophe for its variants (’ ʼ ‘ ′ \`).
 - The key of a label other than `date` and `product` has every Cyrillic word replaced by its lemma. The lemma is the
   normal form of the word's first parse, followed until a form repeats: it is the chain's fixed point or, when the
   chain cycles, the cycle's smallest form. The dictionary is `pymorphy3`'s Ukrainian one when the word holds і, ї, є
