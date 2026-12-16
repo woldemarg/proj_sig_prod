@@ -126,6 +126,11 @@
     {"name": "p-qwen3-uk-reference", "stage": "post", "family": "control", "embedder": "qwen3", "set": "cal-uk", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
     {"name": "p-qwen3-uk-multilingual", "stage": "post", "like": "b-qwen3-static-script-cap-shaped", "set": "cal-uk"},
     {"name": "p-gemini-uk-default", "stage": "post", "family": "control", "embedder": "gemini", "set": "cal-uk", "batch_size": 400, "order": "interleaved", "factor": 0.33, "peers": 21},
-    {"name": "p-gemini-uk-multilingual", "stage": "post", "like": "p-gemini-static-script-cap-common", "set": "cal-uk"}
+    {"name": "p-gemini-uk-multilingual", "stage": "post", "like": "p-gemini-static-script-cap-common", "set": "cal-uk"},
+    {"name": "p-gemini-static-script-400", "stage": "post", "family": "static-script", "embedder": "gemini", "set": "cal", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25}},
+    {"name": "c-qwen3-400", "stage": "C", "like": "b2-qwen3-400", "set": "val"},
+    {"name": "c-gemini-400", "stage": "C", "like": "b2-gemini-400", "set": "val"},
+    {"name": "p-qwen3-400-en", "stage": "post", "like": "b2-qwen3-400", "set": "cal-en"},
+    {"name": "p-qwen3-400-uk", "stage": "post", "like": "b2-qwen3-400", "set": "cal-uk"}
   ]
 }

@@ -1,8 +1,10 @@
 # Multilingual graph topology: pre-registered experiments (issue #260)
 
-**Status: prepared, not run.** This plan, the harness `tools/topology` and its `design-multilingual.json` fix every rule
-before any arm runs. The load, the paid embeddings and the arms run later, on the owner's word; their results go into a
-report and a second PR. A change to a rule after a result is a new revision of this file, with the reason. The
+**Status: run** (2026-12-16, on the owner's word); the results are in the
+[report](../reports/multilingual-topology-experiments.md). This plan, the harness `tools/topology` and its
+`design-multilingual.json` fixed every rule before any arm ran; no rule changed after a result. Arms added after the
+results (`"stage": "post"`) are labelled post-hoc in the report and decide nothing. A change to a rule after a result
+is a new revision of this file, with the reason. The
 calibration these experiments extend is
 [04 §3.3](../ssd/services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model); the harness is
 #206's ([plan](gemini-topology-experiments.md), [report](../reports/gemini-topology-experiments.md)).
