@@ -106,6 +106,23 @@ def test_a_copy_that_fails_takes_the_previous_manifests_marker_with_it(
     assert model_store.lay_out(manifest, source, store) == 6
 
 
+def test_a_remote_extractor_s_files_are_neither_asked_for_nor_laid_out(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    for m, process in zip(manifest["models"], ("embeddings", "entity"), strict=True):
+        m["process"] = process
+    assert model_store.served(manifest, "local") == manifest
+    remote = model_store.served(manifest, "remote")
+    assert [m["repository"] for m in remote["models"]] == ["org-a/plain-model"]
+    for name in FILES:  # the extractor's folder is not there at all
+        (source / "hub-model" / name).unlink()
+    store = tmp_path / "store"
+    assert model_store.lay_out(remote, source, store) == 3
+    assert sorted(p.name for p in store.iterdir()) == [".complete", "plain-model"]
+    with pytest.raises(SystemExit, match="hub-model/config.json is missing"):  # back to local, the files are asked for
+        model_store.lay_out(model_store.served(manifest, "local"), source, store)
+
+
 def test_a_new_manifests_copy_leaves_no_file_of_the_earlier_one(
     manifest: dict[str, Any], source: Path, tmp_path: Path
 ) -> None:

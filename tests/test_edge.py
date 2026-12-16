@@ -7,6 +7,7 @@ import itertools
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import yaml
 from ig_analytics import __main__ as analytics
@@ -26,6 +27,7 @@ from pydantic import TypeAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "deploy" / "compose" / "compose.yaml"
+MODES = ("local", "remote")  # where the extractor runs: IG_EXTRACTOR_MODE, the file models.yaml includes (PL-120)
 PROCESSES = (
     coordinator,
     entity,
@@ -61,14 +63,21 @@ def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out(
         assert {name for name in named if not fields[name].exclude} == set(), process.__name__
 
 
+def load(name: str) -> dict[str, Any]:
+    """A Compose file of `deploy/compose`, as written."""
+    loaded: dict[str, Any] = yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))
+    return loaded
+
+
 def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> None:
-    merged: dict[str, dict[str, object]] = {}  # the base file, then the model override over it
-    for name in ("compose.yaml", "models.yaml"):
-        for service, keys in yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))["services"].items():
-            merged[service] = merged.get(service, {}) | keys
-    probed = {name for name, keys in merged.items() if "healthcheck" in keys}  # all but the one-shots
-    assert "postgres" in probed and "embeddings" in probed
-    assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set()
+    for mode in MODES:
+        merged: dict[str, dict[str, object]] = {}  # the base file, then the model override and its extractor's file
+        for name in ("compose.yaml", "models.yaml", f"extractor.{mode}.yaml"):
+            for service, keys in load(name)["services"].items():
+                merged[service] = merged.get(service, {}) | keys
+        probed = {name for name, keys in merged.items() if "healthcheck" in keys}  # all but the one-shots
+        assert "postgres" in probed and "embeddings" in probed and "entity" in probed
+        assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set(), mode
 
 
 def routes_file(template: str, embedder: str, keyed: bool) -> str:
@@ -104,10 +113,10 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         for name in ("compose.yaml", "models.yaml")
     )
     variable, key = "IG_COORDINATOR_DEFAULT_PROFILES", "${IG_ANTHROPIC_API_KEY:+,summary=default}"
-    listed, extractor = (
-        models["coordinator"]["environment"][variable],
-        models["entity"]["environment"]["IG_ENTITY_MODEL"],
-    )
+    held_by = {mode: load(f"extractor.{mode}.yaml")["services"]["entity"]["environment"] for mode in MODES}
+    held_by = {mode: environment["IG_ENTITY_MODEL"] for mode, environment in held_by.items()}
+    listed, extractor = models["coordinator"]["environment"][variable], held_by["local"]
+    assert held_by["remote"] == extractor  # a remote server serves the profile the stack binds, as the GPU does
     mount = models["llm-gateway"]["volumes"][0].rsplit(":", 2)[0].removeprefix("./")
     stacks = {  # each stack's defaults, the extractor its entity process holds and its gateway's routes file
         "stub": (base["coordinator"]["environment"][variable], "stub", "gateway.json"),
@@ -150,6 +159,30 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
     ]
     beside = json.loads(COMPOSE.with_name("gateway.gemini.json").read_text(encoding="utf-8"))["routes"]
     assert "embedding_qwen3" in beside  # a corpus bound to the local embedder keeps its route under the cloud one
+
+
+def test_where_the_extractor_runs_is_one_included_file_and_remote_holds_no_model() -> None:
+    base, models = load("compose.yaml")["services"], load("models.yaml")
+    assert models["include"] == ["extractor.${IG_EXTRACTOR_MODE:-local}.yaml"]  # a value without a file stops Compose
+    assert "entity" not in models["services"]  # each mode's file holds the whole of it
+    assert models["services"]["model-init"]["environment"]["IG_MODEL_EXTRACTOR"] == "${IG_EXTRACTOR_MODE:-local}"
+    local, remote = (load(f"extractor.{mode}.yaml")["services"]["entity"] for mode in MODES)
+    embeddings = models["services"]["embeddings"]
+    assert (local["image"], local["build"]) == (embeddings["image"], embeddings["build"])  # one model image, built once
+    offline = {k: v for k, v in embeddings["environment"].items() if not k.startswith("IG_")}
+    assert offline and offline.items() <= local["environment"].items()  # its files read offline, as the server's
+    assert local["gpus"] == "all" and local["volumes"] == ["models:/var/lib/insightgraph/models:ro"]
+    assert base["entity"]["build"]["args"] == {"PACKAGE": "ig-entity"}  # no model extra: no library, no `torch`
+    assert set(remote) == {"environment"}  # that image, without a GPU, the model volume or `model-init`
+    assert remote["environment"]["IG_ENTITY_EXTRACTOR_URL"].startswith("${IG_EXTRACTOR_URL:?")  # refused without it
+    sample = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
+    assert [line for line in sample if line.startswith("IG_EXTRACTOR_URL=")] == ["IG_EXTRACTOR_URL="]  # nobody's server
+    extractors = [p["config"] for p in mentions.PROFILES if p["kind"] == "extractor" and p["name"] != "stub"]
+    models_of = [config["models"]["default"] for config in extractors]
+    read = {part["name"] for m in models_of for part in (m, m.get("labels_encoder"), m.get("encoder")) if part}
+    manifest = json.loads(COMPOSE.with_name("models.json").read_text(encoding="utf-8"))["models"]
+    assert {m["repository"] for m in manifest if m["process"] == "entity"} == read  # with `remote`, none laid out
+    assert {m["process"] for m in manifest if m["repository"] not in read} == {"embeddings"}
 
 
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:

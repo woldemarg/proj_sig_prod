@@ -1,14 +1,18 @@
 """`entity.extract` (03 §7.2, §10; PL-28; plan WP3.4) on generated corpora: the `stub` model, imported mentions, the
-failure guard and its floor, portions, repeats and concurrent jobs of one batch; the real model's loading, faked."""
+failure guard and its floor, portions, repeats and concurrent jobs of one batch; the real model's loading, faked;
+a remote server's client against a stand-in (PL-120)."""
 
+import json
 import os
 import sys
 import threading
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from contracts import validate
 from entitytest import CONFIGS, STUB, bound, corpus, holding
@@ -231,6 +235,68 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(
         {"revision": model["revision"], "local_files_only": True, "map_location": "cuda"},
     )
     assert predict(["a text"], ["person"], 0.5) == [[]] and calls["inference"] == (["a text"], ["person"], 0.5, 8)
+
+
+ROUTE = "http://extractor.test/gliner"  # a remote GLiNER server's route (gliner.serve)
+
+
+def server(
+    model: str, refuse: Callable[[str], int | None] = lambda text: None, seen: list[Any] | None = None
+) -> httpx.MockTransport:
+    """A GLiNER server's stand-in: its readiness names `model`; a text gets the stub's spans, or the status `refuse`
+    gives it."""
+    seen = [] if seen is None else seen
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.path == "/gliner/v1/ready"
+            return httpx.Response(200, json={"status": "ok", "model": model})
+        body = json.loads(request.content)
+        seen.append(body)
+        if status := refuse(body["text"]):
+            return httpx.Response(status, text="refused")
+        [spans] = extract.stub([body["text"]], body["labels"], body["threshold"])
+        return httpx.Response(200, json={"entities": spans})
+
+    return httpx.MockTransport(answer)
+
+
+def test_a_remote_extractor_sends_each_text_with_the_profile_s_labels_and_threshold_and_keeps_their_order() -> None:
+    seen: list[Any] = []
+    predict = extract.remote(MULTILINGUAL, ROUTE, 4, server(MULTILINGUAL["models"]["default"]["name"], seen=seen))
+    texts = [f"Ab Cd and Ef {n}." for n in range(9)] + ["no names here."]
+    assert predict(texts, ["person"], 0.7) == extract.stub(texts, ["person"], 0.7)
+    assert sorted(body["text"] for body in seen) == sorted(texts)  # one request a text
+    assert {(tuple(body["labels"]), body["threshold"]) for body in seen} == {(("person",), 0.7)}
+
+
+def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
+    with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
+        extract.remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
+
+
+def test_a_remote_server_out_of_reach_is_retried_and_a_text_it_refuses_fails_alone(url: str) -> None:
+    corpus(url, [["Ab Cd.", "Ef Gh."]])
+    down = [True]
+
+    def refuse(text: str) -> int | None:
+        return 503 if down[0] else 500 if "Ef" in text else None  # its proxy while it is down, then the server
+
+    predict = extract.remote(CONFIGS["stub"], ROUTE, 4, server("stub", refuse))
+    assert run(url, holding(predict)) == 1
+    assert rows(url, STATES) == [("queued", "internal_error", "true")]  # like the device's fault: no text charged
+    assert rows(url, "SELECT text_hash FROM entity.extraction_failures") == []
+
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route", request=request)
+
+    with pytest.raises(extract.ServerUnavailable):
+        extract.remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(unreachable))
+    down[0] = False
+    requeue(url)
+    assert run(url, holding(predict)) == 1
+    assert [status for status, _, _ in rows(url, STATES)] == ["succeeded"]  # one of two texts failed: under the floor
+    assert rows(url, "SELECT error->>'message' FROM entity.extraction_failures") == [("HTTPStatusError",)]
 
 
 def test_the_best_span_of_each_canonical_form_is_kept_in_order_of_first_appearance() -> None:

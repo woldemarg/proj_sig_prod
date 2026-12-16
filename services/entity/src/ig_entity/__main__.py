@@ -33,18 +33,23 @@ class Settings(settings.Settings):
     entity_poll_seconds: settings.Seconds = 1.0
     entity_model: str = "stub"  # an extractor profile of the set, by its name or its `models.default` name
     entity_device: str = "cpu"  # or `cuda`: deployment configuration, never part of a profile (03 §3.1)
-    entity_batch_size: Annotated[int, pydantic.Field(gt=0)] = 16  # texts a portion
+    entity_batch_size: Annotated[int, pydantic.Field(gt=0)] = 16  # texts a portion, and a remote server's in flight
+    entity_extractor_url: settings.Secret = ""  # a GLiNER server's route: its model, not one loaded here (PL-120)
 
 
 def held(config: Settings) -> extract.Models:
-    """The model `entity_model` names, at the revisions the profile set pins, once a sentence ran through it."""
+    """The model `entity_model` names, at the revisions the profile set pins, loaded here or served by the remote
+    server `entity_extractor_url` names, once a sentence ran through it."""
     extractors = [p for p in profile_set("ig_entity") if p["kind"] == "extractor"]
     names = (
         p["config"] for p in extractors if config.entity_model in (p["name"], p["config"]["models"]["default"]["name"])
     )
     if (profile := next(names, None)) is None:
         raise ValueError(f"no extractor profile of this release is or uses {config.entity_model}")
-    predict = extract.load(profile, config.entity_device, config.entity_batch_size)
+    if (url := config.entity_extractor_url) and profile["models"]["default"]["name"] != "stub":
+        predict = extract.remote(profile, url, config.entity_batch_size)
+    else:
+        predict = extract.load(profile, config.entity_device, config.entity_batch_size)
     predict([CHECK], profile["labels"], profile["threshold"])
     return {extract.key(profile): predict}
 

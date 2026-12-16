@@ -18,7 +18,8 @@ it loads no other, and gives the allocator's cache back after every job (03 §9)
 rows completes on any worker; one with a text to extract fails with `profile_mismatch` on a worker whose model does
 not match the profile's models, routing and library. A batch that is missing or not sealed fails with `not_found`
 (03 §8). The `stub` model marks every run of capitalised words, with the profile's first label and a fixed score. A
-real model is read from the local cache, offline, with the `model` extra installed.
+real model is read from the local cache, offline, with the `model` extra installed, or served by a remote GLiNER
+server (`remote`, PL-120), which needs neither the extra nor the files.
 """
 
 import importlib
@@ -28,9 +29,11 @@ import os
 import re
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 from ig_common.forms import canon
 from ig_common.worker import JobFailed, Task
@@ -39,8 +42,9 @@ from psycopg.types.json import Jsonb
 JOB, EXTRACTED = "entity.extract", "entity.batch.extracted.v1"
 FLOOR = 20  # the guard's floor: a smaller batch fails only when every text failed
 FREE = 7 * 2**29  # 3.5 GiB: the extractor's share of one 8 GB card beside the embeddings server (11 §8)
-DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError"}  # faults of the device, not of a text: a retry
+DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError", "ServerUnavailable"}  # not a text's fault: a retry
 # ponytail: device faults known by class name; any other fault fails the texts it met for good
+UNAVAILABLE = {502, 503, 504}  # a remote server's proxy while the server is down or starting: no answer about a text
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
 Predict = Callable[[list[str], list[str], float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
 Models = dict[str, Predict]  # by the `key` of the profile configuration they serve
@@ -118,6 +122,45 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
         return found
 
     return predict
+
+
+class ServerUnavailable(Exception):
+    """The remote extractor out of reach: no connection, a time-out, or its proxy's 502, 503 or 504."""
+
+
+def remote(config: dict[str, Any], url: str, in_flight: int, transport: httpx.BaseTransport | None = None) -> Predict:
+    """The model an extractor profile's `models.default` names, served by the GLiNER server (`gliner.serve`) whose route
+    is `url`: the server's readiness must name that model, at the revision the profile pins, which no answer of the
+    server shows. A text is a request, `{text, labels, threshold}` to `{entities}`, `in_flight` at a time, which the
+    server batches with the library's defaults, as `load`'s model reads them. A server out of reach is a fault like the
+    device's (`DEVICE`); any other refusal is the text's."""
+    client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), transport=transport)
+    name = config["models"]["default"]["name"]
+    if (served := _send(client, "GET", f"{url}/v1/ready").json().get("model")) != name:
+        raise RuntimeError(f"the remote extractor serves {served}; the profile names {name}")
+
+    def one(text: str, labels: list[str], threshold: float) -> list[Entity]:
+        answer = _send(client, "POST", url, json={"text": text, "labels": labels, "threshold": threshold})
+        found: list[Entity] = answer.json()["entities"]
+        return found
+
+    def predict(texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+        with ThreadPoolExecutor(in_flight) as pool:
+            return list(pool.map(lambda text: one(text, labels, threshold), texts))
+
+    return predict
+
+
+def _send(client: httpx.Client, method: str, url: str, **request: Any) -> httpx.Response:
+    """The server's answer; `ServerUnavailable` when there is none, and httpx's error for any other refusal."""
+    try:
+        answer = client.request(method, url, **request)
+    except httpx.TransportError as error:
+        raise ServerUnavailable(type(error).__name__) from error
+    if answer.status_code in UNAVAILABLE:
+        raise ServerUnavailable(f"HTTP {answer.status_code}")
+    answer.raise_for_status()
+    return answer
 
 
 def release() -> None:

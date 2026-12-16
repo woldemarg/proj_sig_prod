@@ -1,0 +1,29 @@
+# The extractor in the stack (IG_EXTRACTOR_MODE=local, the default), which models.yaml includes: the entity process
+# runs from the model image, on the GPU, and reads the model IG_EXTRACTOR names, and its encoder, offline from the
+# volume `models` that `model-init` lays out (03 §9; 11 §2.1).
+x-offline: &offline  # models.yaml's: an anchor does not reach across files
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_HUB_CACHE: /var/lib/insightgraph/models
+  HF_HOME: /tmp/hf
+  HOME: /tmp
+
+services:
+  entity:  # the extractor IG_EXTRACTOR names, on the GPU (03 §9)
+    image: ${COMPOSE_PROJECT_NAME}-models  # models.yaml's model image: the same build under the same name
+    build: { context: ../.., args: { PACKAGE: ig-llm-gateway ig-entity, EXTRAS: local model } }
+    environment:
+      <<: *offline
+      IG_ENTITY_MODEL: ${IG_EXTRACTOR:-multilingual}
+      IG_ENTITY_DEVICE: cuda
+      # the first remedy of the memory budget (plan decision 8): docs/reports/stage3-fresh-extraction.md measured
+      # 3.9 to 6.3 GiB reserved per batch without it, beyond the extractor's 3.5 GiB, and 1.8 to 2.6 GiB with it
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    tmpfs: [/tmp]
+    volumes:
+      - models:/var/lib/insightgraph/models:ro
+    gpus: all
+    healthcheck:
+      start_period: 300s  # a cold volume
+    depends_on:
+      model-init: { condition: service_completed_successfully }

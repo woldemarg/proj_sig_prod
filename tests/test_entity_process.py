@@ -65,6 +65,32 @@ def test_the_process_holds_the_model_of_the_extractor_profile_named_by_itself_or
         entity.held(config)
 
 
+def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the_stub_here(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    configs = {p["name"]: p["config"] for p in mentions.PROFILES if p["kind"] == "extractor"}
+    served: list[Any] = []
+
+    def remote(config: dict[str, Any], url: str, in_flight: int) -> Any:
+        served.append((config, url, in_flight))
+        return lambda texts, labels, threshold: [[] for _ in texts]
+
+    def load(config: dict[str, Any], device: str, batch_size: int) -> Any:
+        assert config == configs["stub"], "a real model loaded beside its server"
+        return entity.extract.stub
+
+    monkeypatch.setattr(entity.extract, "remote", remote)
+    monkeypatch.setattr(entity.extract, "load", load)
+    route = "http://extractor.test/gliner"
+    environment = {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_EXTRACTOR_URL": route}
+    config = settings.load(entity.Settings, environment | {"IG_ENTITY_MODEL": "multilingual", "IG_ENTITY_BATCH_SIZE": "8"})
+    assert list(entity.held(config)) == [entity.extract.key(configs["multilingual"])]
+    assert served == [(configs["multilingual"], route, 8)]  # the batch size is the requests in flight
+    assert route not in repr(config) and "entity_extractor_url" not in config.model_dump()  # a key to the server
+    assert list(entity.held(settings.load(entity.Settings, environment))) == [entity.extract.key(configs["stub"])]
+    assert len(served) == 1  # the stub runs here whatever the route
+
+
 def test_the_process_refuses_a_batch_size_below_one() -> None:
     with pytest.raises(settings.SettingsError, match="IG_ENTITY_BATCH_SIZE is invalid"):
         settings.load(entity.Settings, {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_BATCH_SIZE": "0"})

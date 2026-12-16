@@ -170,6 +170,17 @@ one override file, `deploy/compose/models.yaml`:
   volume, the size and the SHA-256), copies only when the volume does not already verify, and writes a marker holding
   the manifest's hash last, so an interrupted copy is done again. A missing or different file ends it with the file's
   name, and no model service starts. A new revision is a new manifest, and for the extractor a new profile.
+  [Proposed, PL-120] The manifest names the process that reads each model (`embeddings` or `entity`); where the
+  extractor runs on a remote server, `model-init` is told so (`IG_MODEL_EXTRACTOR=remote`) and neither asks for nor
+  lays out the extractor's models, whose folders the user then need not fetch.
+- [Proposed, PL-120] **Where the extractor runs** is `IG_EXTRACTOR_MODE`, by the file `models.yaml` includes:
+  `extractor.local.yaml` (`local`, unless set) holds the entity process described below, on the GPU from the model
+  image; `extractor.remote.yaml` (`remote`) runs it from the base file's image, without the `model` extra, `torch` or a
+  model file, with the route of a GLiNER server that `IG_EXTRACTOR_URL` names
+  ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)). Compose stops at a value without a file, and
+  at `remote` without the route; the sample leaves the route empty, because the server checks no caller and its address
+  is the key to it. The chunks' texts then leave the deployment for that server. The embeddings server and the model
+  image are the same in both modes, for the Qwen3 route the gateway probes.
 - **One model image** runs both model processes: the gateway's and the entity service's packages with their model
   extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every other image
   stays without `torch`. The build downloads wheels from the lock, never a model.
@@ -197,8 +208,9 @@ one override file, `deploy/compose/models.yaml`:
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
   does, and the embeddings server keeps running under either, for the corpora bound to Qwen3.
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
-  process after `model-init`. Both model services have a start period long enough for a cold volume. Every service
-  but the one-shots has the restart policy `unless-stopped`; after a host restart containers come back in any order,
+  process after `model-init` ([Proposed, PL-120] with a remote extractor, after the database's credentials only).
+  Both model services have a start period long enough for a cold volume. Every service but the one-shots has the
+  restart policy `unless-stopped`; after a host restart containers come back in any order,
   and the stack recovers by itself: the gateway probes a failed route
   again and ingestion claims nothing while it is not ready
   ([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions),
