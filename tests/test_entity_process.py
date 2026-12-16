@@ -83,7 +83,8 @@ def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the
     monkeypatch.setattr(entity.extract, "load", load)
     route = "http://extractor.test/gliner"
     environment = {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_EXTRACTOR_URL": route}
-    config = settings.load(entity.Settings, environment | {"IG_ENTITY_MODEL": "multilingual", "IG_ENTITY_BATCH_SIZE": "8"})
+    held_here = {"IG_ENTITY_MODEL": "multilingual", "IG_ENTITY_BATCH_SIZE": "8"}
+    config = settings.load(entity.Settings, environment | held_here)
     assert list(entity.held(config)) == [entity.extract.key(configs["multilingual"])]
     assert served == [(configs["multilingual"], route, 8)]  # the batch size is the requests in flight
     assert route not in repr(config) and "entity_extractor_url" not in config.model_dump()  # a key to the server
