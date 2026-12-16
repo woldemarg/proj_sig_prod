@@ -614,7 +614,9 @@ seals a full batch on its own, and both take the corpus's seal lock. Registering
 operator; a lesser token's refusal is shown in the choice's state. Beside the documents, the epoch strip lists the
 corpus's newest 50 epochs (`GET /status/epochs`), each with the batch it added, or its cause, its time and its run,
 the run the map shows marked. Its head, and the map's status line, say which epoch the map is on, of the newest ("map
-at epoch N of M"), and how many sealed batches no epoch holds yet; both are polled with the status.
+at epoch N of M", or "map pruned" when analytics pruned the served run, whose map draws nothing), and how many
+sealed batches no epoch holds yet; both are polled with the status, and a failed read of the epochs keeps the last
+strip without stopping the status's poll.
 The page takes the design of the owner's visual reference (its tokens, type scale, components and layout, as the
 plan lists them) and none of its identity: no icon, mark or name of the reference or its makers, and not its own
 typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their

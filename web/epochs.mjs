@@ -5,23 +5,23 @@ import { el } from "./panels.mjs";
 import { count } from "./start.mjs";
 
 export const STRIP = 50; // the newest epochs the strip lists
-const RUN = { queued: "busy", running: "busy", failed: "warn", dead: "warn" };
+const RUN = { running: "busy", failed: "warn" }; // a run's other states, `succeeded` and `superseded`, are quiet
 
-// The epoch the map is on, of the newest; `mapped` when the status names a served run.
-export function onEpoch(items, mapped) {
+// The epoch the map is on, of the newest, by the status's `map_state`; a pruned map draws nothing (07 §7.1).
+export function onEpoch(items, state) {
   if (!items.length) return "no epoch yet";
   const newest = items[0].epoch;
+  if (state === "pruned") return `map pruned · epoch ${newest}`;
   const on = items.find((e) => e.run?.served);
   if (on) return `map at epoch ${on.epoch} of ${newest}`;
-  return mapped ? `map at an epoch before ${items.at(-1).epoch}, of ${newest}` : `no map yet · epoch ${newest}`;
+  return state === "served" ? `map at an epoch before ${items.at(-1).epoch}, of ${newest}` : `no map yet · epoch ${newest}`;
 }
 
 // The sealed batches the newest epoch does not hold yet, said only when there are some.
 export const lagging = (lag) => (lag ? ` · ${count(lag, "sealed batch", "sealed batches")} not yet in an epoch` : "");
 
 // The corpus's line from its epochs and its status.
-export const epochLine = (items, status) =>
-  onEpoch(items, ["served", "pruned"].includes(status.map_state)) + lagging(status.lag);
+export const epochLine = (items, status) => onEpoch(items, status.map_state) + lagging(status.lag);
 
 // An epoch as the strip shows it: the batch it added, or its cause, its time and its run.
 export function stripped(e) {

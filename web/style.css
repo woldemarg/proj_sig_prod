@@ -148,7 +148,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
 .product { font-weight: 600; color: var(--text-primary); }
 #sign-out { margin-left: auto; }
 #status {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1 0 12rem; min-width: 0; /* the entity types give way first */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 400 11px/16px var(--font-mono); color: var(--text-tertiary);
 }
 main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }

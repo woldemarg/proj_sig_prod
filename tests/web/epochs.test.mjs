@@ -20,16 +20,17 @@ const epoch = (n, more = {}) => ({
 
 test("the map is on the epoch of its served run, of the newest", () => {
   const items = [epoch(9), epoch(8, { run: run("running") }), epoch(7, { run: run("succeeded", true) })];
-  assert.equal(onEpoch(items, true), "map at epoch 7 of 9");
-  assert.equal(onEpoch([epoch(3, { run: run("succeeded", true) })], true), "map at epoch 3 of 3");
-  assert.equal(onEpoch([epoch(0, { run: run("succeeded", true) })], true), "map at epoch 0 of 0"); // epoch 0 counts
+  assert.equal(onEpoch(items, "served"), "map at epoch 7 of 9");
+  assert.equal(onEpoch([epoch(3, { run: run("succeeded", true) })], "served"), "map at epoch 3 of 3");
+  assert.equal(onEpoch([epoch(0, { run: run("succeeded", true) })], "served"), "map at epoch 0 of 0"); // epoch 0 counts
 });
 
 test("a map whose epoch is past the strip, no map, and no epoch say so", () => {
-  assert.equal(onEpoch([epoch(9), epoch(8)], true), "map at an epoch before 8, of 9");
-  assert.equal(onEpoch([epoch(9), epoch(8, { run: run("running") })], false), "no map yet · epoch 9");
-  assert.equal(onEpoch([], false), "no epoch yet");
-  assert.equal(onEpoch([], true), "no epoch yet");
+  assert.equal(onEpoch([epoch(9), epoch(8)], "served"), "map at an epoch before 8, of 9");
+  assert.equal(onEpoch([epoch(9), epoch(8, { run: run("running") })], "no_run"), "no map yet · epoch 9");
+  assert.equal(onEpoch([epoch(9)], "no_layout"), "no map yet · epoch 9");
+  assert.equal(onEpoch([], "no_run"), "no epoch yet");
+  assert.equal(onEpoch([], "served"), "no epoch yet");
 });
 
 test("the sealed batches not yet in an epoch are said only when there are some", () => {
@@ -39,10 +40,14 @@ test("the sealed batches not yet in an epoch are said only when there are some",
   assert.equal(lagging(3), " · 3 sealed batches not yet in an epoch");
 });
 
-test("the corpus's line: a served or pruned map counts as a map, and the lag follows", () => {
+test("a pruned map draws nothing, so it is said, even on its own epoch", () => {
+  const items = [epoch(9), epoch(8, { run: run("succeeded", true) })];
+  assert.equal(onEpoch(items, "pruned"), "map pruned · epoch 9");
+});
+
+test("the corpus's line is the map's epoch and the lag", () => {
   const items = [epoch(9), epoch(8)];
   assert.equal(epochLine(items, { map_state: "served", lag: 2 }), "map at an epoch before 8, of 9 · 2 sealed batches not yet in an epoch");
-  assert.equal(epochLine(items, { map_state: "pruned", lag: 0 }), "map at an epoch before 8, of 9");
   assert.equal(epochLine(items, { map_state: "no_layout", lag: null }), "no map yet · epoch 9");
 });
 
@@ -60,7 +65,7 @@ test("an epoch's run: on the map, running, failed, or none", () => {
   assert.deepEqual(stripped(epoch(1, { run: run("succeeded", true) })).run, { text: "run on the map", tone: "ok" });
   assert.deepEqual(stripped(epoch(1, { run: run("succeeded") })).run, { text: "run succeeded", tone: "quiet" });
   assert.deepEqual(stripped(epoch(1, { run: run("running") })).run, { text: "run running", tone: "busy" });
-  assert.deepEqual(stripped(epoch(1, { run: run("queued") })).run, { text: "run queued", tone: "busy" });
+  assert.deepEqual(stripped(epoch(1, { run: run("superseded") })).run, { text: "run superseded", tone: "quiet" });
   assert.deepEqual(stripped(epoch(1, { run: run("failed") })).run, { text: "run failed", tone: "warn" });
   assert.deepEqual(stripped(epoch(1)).run, { text: "no run", tone: "quiet" });
 });

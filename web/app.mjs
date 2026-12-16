@@ -172,9 +172,9 @@ const go = {
 async function poll(asking) {
   if (asking !== api) return;
   try {
-    const [status, { items }] = await Promise.all([asking.status(), asking.epochs({ limit: STRIP })]);
+    const [status, epochs] = await Promise.all([asking.status(), asking.epochs({ limit: STRIP }).catch(() => null)]);
     if (asking !== api) return;
-    $("status").textContent = epochLine(items, status);
+    if (epochs) $("status").textContent = epochLine(epochs.items, status); // a failed strip read keeps the last line
     const now = [status.run_id, status.layout, status.map_state].join(" ");
     if (now !== served) {
       if (served !== undefined) drop();
@@ -418,12 +418,14 @@ async function documents(mine) {
     const [{ items, total, total_bytes: bytes }, status, epochs] = await Promise.all([
       mine.list.files({ limit: 500 }), // the service's largest page
       mine.list.status(),
-      mine.list.epochs({ limit: STRIP }),
+      mine.list.epochs({ limit: STRIP }).catch(() => null), // its failure keeps the last strip, not the documents'
     ]);
     if (mine !== filing) return;
     showDocuments($("documents").tBodies[0], items);
-    showEpochs($("epochs"), epochs.items);
-    $("on-epoch").textContent = epochLine(epochs.items, status);
+    if (epochs) {
+      showEpochs($("epochs"), epochs.items);
+      $("on-epoch").textContent = epochLine(epochs.items, status);
+    }
     const shown = total > items.length ? `, the newest ${items.length} shown` : "";
     $("status").textContent = `${count(total, "document")} · ${size(bytes)}${shown}`;
   } catch (error) {
