@@ -54,8 +54,10 @@
     "step2": {"resolution_l1": [0.25, 0.5, 1, 2], "resolution_l2": [0.1, 0.25, 0.5, 1]}
   },
   "arms": [
-    {"name": "a-qwen3-check", "stage": "A", "family": "control", "embedder": "qwen3", "set": "s40", "factor": 0.9, "peers": 7},
-    {"name": "a-gemini-check", "stage": "A", "family": "control", "embedder": "gemini", "set": "s40", "factor": 0.33, "peers": 21},
+    {"name": "a-qwen3-check", "stage": "A", "family": "control", "embedder": "qwen3", "set": "s40", "factor": 0.9, "peers": 7,
+     "expect": {"concepts": 381, "related_pairs": 474, "memberships": 5542, "isolated_concepts": 15, "components": 16, "edges_entity": 11418}},
+    {"name": "a-gemini-check", "stage": "A", "family": "control", "embedder": "gemini", "set": "s40", "factor": 0.33, "peers": 21,
+     "expect": {"concepts": 574, "related_pairs": 568, "memberships": 4308, "isolated_concepts": 10, "components": 11, "edges_entity": 12732}},
     {"name": "a-qwen3-live", "stage": "A", "family": "control", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
     {"name": "a-gemini-live", "stage": "A", "family": "control", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "interleaved", "factor": 0.33, "peers": 21},
     {"name": "a-qwen3-frozen", "stage": "A", "family": "frozen", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": true, "mean_rows": 1200, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
