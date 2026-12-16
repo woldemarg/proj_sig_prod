@@ -1,6 +1,7 @@
 # never committed: environment files, virtual environments, caches
 .env
 .env.*
+!.env.sample
 .venv/
 __pycache__/
 *.py[cod]
