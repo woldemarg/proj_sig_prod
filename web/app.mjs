@@ -234,7 +234,7 @@ function views(shown) {
   $("sign-in").hidden = true;
   $("app").hidden = false;
   for (const id of ["start", "files", "mapped"]) $(id).hidden = id !== shown;
-  for (const id of ["corpus", "where", "types", "tabs"]) $(id).hidden = shown === "start";
+  for (const id of ["corpus", "where", "typebar", "tabs"]) $(id).hidden = shown === "start";
 }
 
 // The top bar of a corpus's view: its title, ID and entity types, and the view shown among the map and the documents.
@@ -417,13 +417,13 @@ async function documents(mine) {
   try {
     const [{ items, total, total_bytes: bytes }, status, epochs] = await Promise.all([
       mine.list.files({ limit: 500 }), // the service's largest page
-      mine.list.status(),
-      mine.list.epochs({ limit: STRIP }).catch(() => null), // its failure keeps the last strip, not the documents'
+      mine.list.status().catch(() => null), // the strip's reads: their failure keeps the last strip, not the documents
+      mine.list.epochs({ limit: STRIP }).catch(() => null),
     ]);
     if (mine !== filing) return;
     showDocuments($("documents").tBodies[0], items);
-    if (epochs) {
-      showEpochs($("epochs"), epochs.items);
+    if (epochs && status) {
+      showEpochs($("epochs"), epochs.items, status.map_state);
       $("on-epoch").textContent = epochLine(epochs.items, status);
     }
     const shown = total > items.length ? `, the newest ${items.length} shown` : "";

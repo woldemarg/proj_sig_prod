@@ -23,11 +23,13 @@
     </header>
     <div class="subbar">
       <span id="where" class="where" hidden><span id="corpus-title"></span><code id="corpus-id"></code></span>
-      <span id="types" class="types" title="The entity types the corpus's extractor looks for" hidden></span>
       <nav id="tabs" class="segmented tabs" aria-label="Views of the corpus" hidden>
         <a id="tab-map">Map</a><a id="tab-files">Documents</a>
       </nav>
       <output id="status"></output>
+    </div>
+    <div id="typebar" class="typebar" hidden>
+      <span class="label">Entity types</span><span id="types" class="types"></span>
     </div>
     <main id="start" hidden>
       <section class="pane wide">

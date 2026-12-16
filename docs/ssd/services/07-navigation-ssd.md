@@ -601,8 +601,9 @@ token, not a role: a token of a lesser role gets the service's refusal, which th
 profiles (the administrator; an id the list holds already opens that corpus rather than renaming it). The table
 shows each corpus's id, its documents and their size (the totals of the ingestion API's document list), and its
 title opens its map, `Documents` beside it its documents. The top bar holds the way back to the list; under it, a
-corpus's view names its title and id and the entity types its extractor looks for (`GET /status/entity-types`, as
-labels), with the map and the documents as two tabs, `#<corpus>` and `#<corpus>/documents`, and the status. The documents are the newest 500 the ingestion API lists, each with its state
+corpus's view names its title and id, with the map and the documents as two tabs, `#<corpus>` and
+`#<corpus>/documents`, and the status; a row below lists, as labels, the entity types its extractor looks for
+(`GET /status/entity-types`). The documents are the newest 500 the ingestion API lists, each with its state
 and its current version's size, polled as the status is (PL-119). A choice of text files there opens one submission declaring their number, then
 registers each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name as the `external_id`,
 so a changed file added again is the document's next version, and each answer, or the refusal, beside its file. Each
@@ -613,10 +614,10 @@ again every three seconds, for at most twenty minutes; then it seals until nothi
 seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
 operator; a lesser token's refusal is shown in the choice's state. Beside the documents, the epoch strip lists the
 corpus's newest 50 epochs (`GET /status/epochs`), each with the batch it added, or its cause, its time and its run,
-the run the map shows marked. Its head, and the map's status line, say which epoch the map is on, of the newest ("map
+the run the map shows marked (as pruned when analytics pruned it). Its head, and the map's status line, say which epoch the map is on, of the newest ("map
 at epoch N of M", or "map pruned" when analytics pruned the served run, whose map draws nothing), and how many
-sealed batches no epoch holds yet; both are polled with the status, and a failed read of the epochs keeps the last
-strip without stopping the status's poll.
+sealed batches no epoch holds yet; both are polled with the status, and a failed read of the epochs, or of the status
+beside the documents, keeps the last strip without stopping the map's or the documents' poll.
 The page takes the design of the owner's visual reference (its tokens, type scale, components and layout, as the
 plan lists them) and none of its identity: no icon, mark or name of the reference or its makers, and not its own
 typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their

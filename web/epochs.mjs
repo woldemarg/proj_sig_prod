@@ -23,14 +23,16 @@ export const lagging = (lag) => (lag ? ` · ${count(lag, "sealed batch", "sealed
 // The corpus's line from its epochs and its status.
 export const epochLine = (items, status) => onEpoch(items, status.map_state) + lagging(status.lag);
 
-// An epoch as the strip shows it: the batch it added, or its cause, its time and its run.
-export function stripped(e) {
+// An epoch as the strip shows it: the batch it added, or its cause, its time and its run, pruned as the status says.
+export function stripped(e, state) {
   const b = e.batch;
   const retired = b?.chunks_retired ? `, −${b.chunks_retired}` : "";
   const run = !e.run
     ? { text: "no run", tone: "quiet" }
     : e.run.served
-      ? { text: "run on the map", tone: "ok" }
+      ? state === "pruned"
+        ? { text: "run pruned", tone: "warn" }
+        : { text: "run on the map", tone: "ok" }
       : { text: `run ${e.run.status}`, tone: RUN[e.run.status] ?? "quiet" };
   return {
     epoch: `epoch ${e.epoch}`,
@@ -40,10 +42,10 @@ export function stripped(e) {
   };
 }
 
-export function showEpochs(list, items) {
+export function showEpochs(list, items, state) {
   list.replaceChildren(
     ...items.map((e) => {
-      const s = stripped(e);
+      const s = stripped(e, state);
       const li = el("li");
       const head = el("div");
       head.append(el("span", s.epoch), el("span", s.when, { className: "meta" }));

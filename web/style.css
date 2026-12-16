@@ -148,7 +148,7 @@ h2 { font-size: 16px; line-height: 24px; font-weight: 500; color: var(--text-pri
 .product { font-weight: 600; color: var(--text-primary); }
 #sign-out { margin-left: auto; }
 #status {
-  flex: 1 0 12rem; min-width: 0; /* the entity types give way first */ overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 400 11px/16px var(--font-mono); color: var(--text-tertiary);
 }
 main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
@@ -252,7 +252,13 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 }
 .subbar:has(#where[hidden]):has(#status:empty) { display: none; }
 .subbar .tabs { height: 28px; }
-.types { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+/* under it, the entity types the corpus's extractor looks for; with none, nothing */
+.typebar {
+  min-height: 32px; flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 12px;
+  background: var(--surface-pane); border-bottom: 1px solid var(--line);
+}
+.typebar:has(#types:empty) { display: none; }
+.types { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .type {
   flex: none; padding: 0 6px; border-radius: var(--radius-s); background: var(--control);
   font: 400 11px/20px var(--font-mono); color: var(--text-secondary);
