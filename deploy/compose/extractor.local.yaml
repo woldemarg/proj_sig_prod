@@ -1,4 +1,4 @@
-# The extractor in the stack (IG_EXTRACTOR_MODE=local, the default), which models.yaml includes: the entity process
+# The extractor in the stack (IG_EXTRACTOR_MODE=local), which models.yaml includes: the entity process
 # runs from the model image, on the GPU, and reads the model IG_EXTRACTOR names, and its encoder, offline from the
 # volume `models` that `model-init` lays out (03 §9; 11 §2.1).
 x-offline: &offline  # models.yaml's: an anchor does not reach across files

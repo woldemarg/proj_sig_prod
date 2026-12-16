@@ -163,9 +163,9 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
 
 def test_where_the_extractor_runs_is_one_included_file_and_remote_holds_no_model() -> None:
     base, models = load("compose.yaml")["services"], load("models.yaml")
-    assert models["include"] == ["extractor.${IG_EXTRACTOR_MODE:-local}.yaml"]  # a value without a file stops Compose
+    assert models["include"] == ["extractor.${IG_EXTRACTOR_MODE:-remote}.yaml"]  # a value without a file stops Compose
     assert "entity" not in models["services"]  # each mode's file holds the whole of it
-    assert models["services"]["model-init"]["environment"]["IG_MODEL_EXTRACTOR"] == "${IG_EXTRACTOR_MODE:-local}"
+    assert models["services"]["model-init"]["environment"]["IG_MODEL_EXTRACTOR"] == "${IG_EXTRACTOR_MODE:-remote}"
     local, remote = (load(f"extractor.{mode}.yaml")["services"]["entity"] for mode in MODES)
     embeddings = models["services"]["embeddings"]
     assert (local["image"], local["build"]) == (embeddings["image"], embeddings["build"])  # one model image, built once
@@ -177,6 +177,7 @@ def test_where_the_extractor_runs_is_one_included_file_and_remote_holds_no_model
     assert remote["environment"]["IG_ENTITY_EXTRACTOR_URL"].startswith("${IG_EXTRACTOR_URL:?")  # refused without it
     sample = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
     assert [line for line in sample if line.startswith("IG_EXTRACTOR_URL=")] == ["IG_EXTRACTOR_URL="]  # nobody's server
+    assert "IG_EXTRACTOR_MODE=remote" in sample  # the value the files take unset
     extractors = [p["config"] for p in mentions.PROFILES if p["kind"] == "extractor" and p["name"] != "stub"]
     models_of = [config["models"]["default"] for config in extractors]
     read = {part["name"] for m in models_of for part in (m, m.get("labels_encoder"), m.get("encoder")) if part}

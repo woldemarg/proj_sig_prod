@@ -174,9 +174,9 @@ one override file, `deploy/compose/models.yaml`:
   extractor runs on a remote server, `model-init` is told so (`IG_MODEL_EXTRACTOR=remote`) and neither asks for nor
   lays out the extractor's models, whose folders the user then need not fetch.
 - [Proposed, PL-120] **Where the extractor runs** is `IG_EXTRACTOR_MODE`, by the file `models.yaml` includes:
-  `extractor.local.yaml` (`local`, unless set) holds the entity process described below, on the GPU from the model
-  image; `extractor.remote.yaml` (`remote`) runs it from the base file's image, without the `model` extra, `torch` or a
-  model file, with the route of a GLiNER server that `IG_EXTRACTOR_URL` names
+  `extractor.local.yaml` (`local`) holds the entity process described below, on the GPU from the model image;
+  `extractor.remote.yaml` (`remote`, unless set) runs it from the base file's image, without the `model` extra,
+  `torch` or a model file, with the route of a GLiNER server that `IG_EXTRACTOR_URL` names
   ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)). Compose stops at a value without a file, and
   at `remote` without the route; the sample leaves the route empty, because the server checks no caller and its address
   is the key to it. The chunks' texts then leave the deployment for that server. The embeddings server and the model

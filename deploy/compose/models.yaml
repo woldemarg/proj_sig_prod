@@ -12,12 +12,12 @@
 # file's `-chat` twin); unset or empty, it has none. IG_EXTRACTOR names the extractor: `multilingual`, the default, or
 # `parity`, the earlier English model, for corpora bound to it; the coordinator binds it, with the chunking profile of
 # the same name, whose chunks it reads whole (960 or 1,024 characters), and the entity process holds it.
-# IG_EXTRACTOR_MODE names where that extractor runs, by the file this one includes: `local`, the default, in the stack
-# on the GPU (`extractor.local.yaml`); `remote`, on the GLiNER server IG_EXTRACTOR_URL names (`extractor.remote.yaml`),
-# with no model library, `torch` or model file in the entity process's image, and no extractor file laid out here. The
-# Qwen3 embeddings server runs in either mode.
+# IG_EXTRACTOR_MODE names where that extractor runs, by the file this one includes: `remote`, the default, on the
+# GLiNER server IG_EXTRACTOR_URL names (`extractor.remote.yaml`), with no model library, `torch` or model file in the
+# entity process's image, and no extractor file laid out here; `local`, in the stack on the GPU
+# (`extractor.local.yaml`). The Qwen3 embeddings server runs in either mode.
 include:
-  - extractor.${IG_EXTRACTOR_MODE:-local}.yaml
+  - extractor.${IG_EXTRACTOR_MODE:-remote}.yaml
 x-hardened: &hardened  # the base file's hardening (11 §2.1): an anchor does not reach across files
   read_only: true
   cap_drop: [ALL]
@@ -42,7 +42,7 @@ services:
       IG_MODEL_SOURCE: /source
       IG_MODEL_STORE: /var/lib/insightgraph/models
       IG_MODEL_MANIFEST: /etc/insightgraph/models.json
-      IG_MODEL_EXTRACTOR: ${IG_EXTRACTOR_MODE:-local}  # `remote`: the extractor's files are neither asked for nor laid out
+      IG_MODEL_EXTRACTOR: ${IG_EXTRACTOR_MODE:-remote}  # `remote`: the extractor's files are not asked for or laid out
     volumes:
       - models:/var/lib/insightgraph/models  # the image makes the directory the service user's, and so the new volume
       - ../../models:/source:ro
