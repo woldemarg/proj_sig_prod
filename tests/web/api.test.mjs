@@ -160,3 +160,19 @@ test("files are added as forms under a submission with their keys, and a seal of
   const nothing = async () => ({ ok: true, status: 204, json: async () => JSON.parse("") });
   assert.equal(await client("t", "c", nothing).seal(), null);
 });
+
+test("a corpus's epochs, by page, and its entity types are status reads", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "c", fetching);
+  await api.epochs({ limit: 50 });
+  await api.epochs({ limit: 50, cursor: "25" });
+  await api.types();
+  assert.deepEqual(
+    calls.map((c) => c.url),
+    [
+      "/v1/corpora/c/status/epochs?limit=50",
+      "/v1/corpora/c/status/epochs?limit=50&cursor=25",
+      "/v1/corpora/c/status/entity-types",
+    ],
+  );
+});

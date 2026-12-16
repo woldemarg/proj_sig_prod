@@ -41,6 +41,8 @@ export function client(token, corpus, fetching = fetch) {
     documents: (ref, limit) => call(`${node(ref)}/documents${query({ limit })}`),
     search: (text, mode) => call(`${base}/search`, { method: "POST", body: JSON.stringify({ query: text, mode }) }),
     status: () => call(`${base}/status`),
+    epochs: (params) => call(`${base}/status/epochs${query(params)}`),
+    types: () => call(`${base}/status/entity-types`),
     // A node's summary as its event stream (06 §6.1): the text as it comes; a refusal before it is an ApiError.
     summary: async function* (ref, refresh, signal) {
       const asked = { method: "POST", body: JSON.stringify({ refresh }), headers: { Accept: "text/event-stream" } };

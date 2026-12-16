@@ -23,6 +23,7 @@
     </header>
     <div class="subbar">
       <span id="where" class="where" hidden><span id="corpus-title"></span><code id="corpus-id"></code></span>
+      <span id="types" class="types" title="The entity types the corpus's extractor looks for" hidden></span>
       <nav id="tabs" class="segmented tabs" aria-label="Views of the corpus" hidden>
         <a id="tab-map">Map</a><a id="tab-files">Documents</a>
       </nav>
@@ -78,6 +79,10 @@
           </table>
         </div>
       </section>
+      <aside class="pane side">
+        <div class="pane-head"><h2>Epochs</h2><p id="on-epoch" class="meta"></p></div>
+        <div class="scroll"><ol id="epochs" class="strip"></ol></div>
+      </aside>
     </main>
     <main id="mapped" hidden>
       <section class="pane map">
