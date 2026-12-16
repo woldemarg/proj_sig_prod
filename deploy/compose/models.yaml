@@ -12,6 +12,12 @@
 # file's `-chat` twin); unset or empty, it has none. IG_EXTRACTOR names the extractor: `multilingual`, the default, or
 # `parity`, the earlier English model, for corpora bound to it; the coordinator binds it, with the chunking profile of
 # the same name, whose chunks it reads whole (960 or 1,024 characters), and the entity process holds it.
+# IG_EXTRACTOR_MODE names where that extractor runs, by the file this one includes: `remote`, the default, on the
+# GLiNER server IG_EXTRACTOR_URL names (`extractor.remote.yaml`), with no model library, `torch` or model file in the
+# entity process's image, and no extractor file laid out here; `local`, in the stack on the GPU
+# (`extractor.local.yaml`). The Qwen3 embeddings server runs in either mode.
+include:
+  - extractor.${IG_EXTRACTOR_MODE:-remote}.yaml
 x-hardened: &hardened  # the base file's hardening (11 §2.1): an anchor does not reach across files
   read_only: true
   cap_drop: [ALL]
@@ -36,6 +42,7 @@ services:
       IG_MODEL_SOURCE: /source
       IG_MODEL_STORE: /var/lib/insightgraph/models
       IG_MODEL_MANIFEST: /etc/insightgraph/models.json
+      IG_MODEL_EXTRACTOR: ${IG_EXTRACTOR_MODE:-remote}  # `remote`: the extractor's files are not asked for or laid out
     volumes:
       - models:/var/lib/insightgraph/models  # the image makes the directory the service user's, and so the new volume
       - ../../models:/source:ro
@@ -85,24 +92,6 @@ services:
       - ${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro  # the host's credentials file; without one, nothing
     depends_on:  # its probe of the Qwen3 route passes at once (08 §7, rule 1)
       embeddings: { condition: service_healthy }
-
-  entity:  # the extractor IG_EXTRACTOR names, on the GPU (03 §9)
-    <<: *model-image
-    environment:
-      <<: *offline
-      IG_ENTITY_MODEL: ${IG_EXTRACTOR:-multilingual}
-      IG_ENTITY_DEVICE: cuda
-      # the first remedy of the memory budget (plan decision 8): docs/reports/stage3-fresh-extraction.md measured
-      # 3.9 to 6.3 GiB reserved per batch without it, beyond the extractor's 3.5 GiB, and 1.8 to 2.6 GiB with it
-      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
-    tmpfs: [/tmp]
-    volumes:
-      - models:/var/lib/insightgraph/models:ro
-    gpus: all
-    healthcheck:
-      start_period: 300s  # a cold volume
-    depends_on:
-      model-init: { condition: service_completed_successfully }
 
 volumes:
   models:
