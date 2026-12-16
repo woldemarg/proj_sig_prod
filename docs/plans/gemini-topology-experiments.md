@@ -334,3 +334,10 @@ the numeric variables and the library versions. A run without `--holdout` also w
   2 is detected on level 1's communities, so it can only be finer once level 1 is. The grid is now peers 5, 7 and
   10, no floor shift, `lambda_ent` 0.25, 0.5 and 1, level-1 resolution 1 to 6 and level-2 resolution 0.5 to 3. Its
   values are inputs for the analytics calibration (A-2), not a profile.
+- **Revision 4 (2026-12-16, after the first report, on the owner's word).** The first vectors held no documents, so
+  the agreement guard was unknown and the rule gave no verdict. The 150 titles were loaded again on a scratch stack,
+  one corpus per embedding profile, and exported with their documents. Both fresh corpora hold the same 9,536 chunks,
+  150 documents and 27 batch bounds as the first load; 4 vectors differ, from one revised article. The extractor ran
+  on the processor. No rule changed: the controls' `expect` numbers become the fresh stack's own, and every arm of
+  families P and V, the check arm and the hold-outs run again on the fresh vectors. The fitting targets stay 500
+  concepts and 477 related pairs, parameters of the rule.

@@ -40,9 +40,9 @@
   },
   "arms": [
     {"name": "control-qwen3", "vectors": "qwen3", "factor": 0.9, "peers": 7,
-     "expect": {"concepts": 500, "related_pairs": 477, "memberships": 25010, "isolated_concepts": 62, "components": 75, "edges_entity": 5281}},
+     "expect": {"concepts": 487, "related_pairs": 507, "memberships": 24876, "isolated_concepts": 56, "components": 66, "edges_entity": 5532}},
     {"name": "control-gemini", "vectors": "gemini", "factor": 0.33, "peers": 21,
-     "expect": {"concepts": 522, "related_pairs": 484, "memberships": 25609, "isolated_concepts": 144, "components": 153, "edges_entity": 2440}},
+     "expect": {"concepts": 491, "related_pairs": 454, "memberships": 25803, "isolated_concepts": 135, "components": 144, "edges_entity": 1969}},
     {"name": "transfer", "family": "P", "vectors": "gemini", "transfer": true},
     {"name": "transfer-full", "family": "P", "vectors": "gemini", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
     {"name": "centred-transfer", "family": "V", "vectors": "gemini", "centre": true, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
