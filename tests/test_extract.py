@@ -3,6 +3,7 @@ failure guard and its floor, portions, repeats and concurrent jobs of one batch;
 a remote server's client against a stand-in (PL-120)."""
 
 import json
+import logging
 import os
 import sys
 import threading
@@ -273,6 +274,14 @@ def test_a_remote_extractor_sends_each_text_with_the_profile_s_labels_and_thresh
 def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
     with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
         extract.remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
+
+
+def test_a_remote_extractor_s_route_reaches_no_log_and_no_error(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO):  # the route is the server's key: it checks no caller
+        predict = extract.remote(CONFIGS["stub"], ROUTE, 4, server("stub", lambda text: 404))
+        with pytest.raises(httpx.HTTPStatusError) as refused:
+            predict(["Ab Cd."], ["person"], 0.5)
+    assert "extractor.test" not in str(refused.value) + caplog.text
 
 
 def test_a_remote_server_out_of_reach_is_retried_and_a_text_it_refuses_fails_alone(url: str) -> None:

@@ -25,6 +25,7 @@ server (`remote`, PL-120), which needs neither the extra nor the files.
 import importlib
 import importlib.metadata
 import json
+import logging
 import os
 import re
 import sys
@@ -133,7 +134,9 @@ def remote(config: dict[str, Any], url: str, in_flight: int, transport: httpx.Ba
     is `url`: the server's readiness must name that model, at the revision the profile pins, which no answer of the
     server shows. A text is a request, `{text, labels, threshold}` to `{entities}`, `in_flight` at a time, which the
     server batches with the library's defaults, as `load`'s model reads them. A server out of reach is a fault like the
-    device's (`DEVICE`); any other refusal is the text's."""
+    device's (`DEVICE`); any other refusal is the text's. The route is the server's key, since it checks no caller: it
+    reaches no log and no error."""
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # its request log names the route
     client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), transport=transport)
     name = config["models"]["default"]["name"]
     if (served := _send(client, "GET", f"{url}/v1/ready").json().get("model")) != name:
@@ -159,7 +162,8 @@ def _send(client: httpx.Client, method: str, url: str, **request: Any) -> httpx.
         raise ServerUnavailable(type(error).__name__) from error
     if answer.status_code in UNAVAILABLE:
         raise ServerUnavailable(f"HTTP {answer.status_code}")
-    answer.raise_for_status()
+    if answer.is_error:  # not `raise_for_status`, whose message names the route
+        raise httpx.HTTPStatusError(f"HTTP {answer.status_code}", request=answer.request, response=answer)
     return answer
 
 
