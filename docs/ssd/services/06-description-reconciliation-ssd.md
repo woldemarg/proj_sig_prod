@@ -134,8 +134,8 @@ fewer candidates than `medoids.count` shows them all.
 |---|---|---|
 | `terms.count` | terms kept in a passport | Intended: 5–8 |
 | `terms.ngrams` | n-gram range | Intended: 1–2 |
-| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries English and Ukrainian lists; another language is added as data when a corpus needs it. [Proposed, PL-113] With the Cyrillic rules of [03 §3.2](03-entity-ssd.md#32-resolution-profiles) in `words`, terms are lemmas, so a Cyrillic list holds lemmas: the lemmas of its words and of their case forms, reviewed so that no content word enters; passing a list through `words` alone misses case forms whose first parse is another word. [Proposed, PL-115] The default profile's Ukrainian list is the lemmas of its words (L3.4); its case forms, its review and a Russian list come with L3.5a |
-| `terms.no_language` | the languages whose lists apply to a chunk without a language | [Proposed, PL-57] the default profile applies the union of its lists, English and Ukrainian |
+| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries a list per language it serves; another language is added as data when a corpus needs it. [Proposed, PL-113] With the Cyrillic rules of [03 §3.2](03-entity-ssd.md#32-resolution-profiles) in `words`, terms are lemmas. [Proposed, PL-116] A Cyrillic list holds its function words in every form, and a chunk's word is compared by its form before its lemma (`plain`): the dictionary gives some function words the lemma of a content word, which a list of lemmas would filter. The default profile carries English, Russian and Ukrainian lists, each Cyrillic one its function words and their case forms, reviewed by their uses in the probe's forty texts: a form a dictionary also reads as a content word is kept where the function reading is the common one, and dropped, with its source word when all its forms are, where a content reading of any of the three languages is |
+| `terms.no_language` | the languages whose lists apply to a chunk without a language | [Proposed, PL-57] the default profile applies the union of its lists: English, Russian and Ukrainian (PL-116) |
 | `terms.kept_per_node` | how many term counts are stored per node | Proposed; bounds storage, to calibrate |
 | `terms.min_letters` | the fewest letters a word of a term holds | [Proposed, PL-77] 2 in the default profile (the owner, at the Stage 7 gate): no single letter, no word of digits only |
 | `entities.count` | entities kept | Intended: 5 |
@@ -154,30 +154,31 @@ fewer candidates than `medoids.count` shows them all.
 }
 ```
 
-A language is named by the code `ingestion_api.chunks_v1.lang` carries, and a stop word is written in the shared word
-function's normal form. Terms are the unigrams and bigrams of the shared word function's word list (`words` in
-`ig_common.forms`, which `entity` and `navigation` use), taken line by line as `word_grams` takes them and counted from
-the list, since `word_grams` gives a set. There is no tokeniser parameter. A unigram that is a stop word of the chunk's
-language, and a bigram that holds one, is not counted. No chunk has a language yet (ingestion writes none), so a chunk
-without one takes the lists `terms.no_language` names. A language without a list is not filtered: tokenisation and stop
-words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)). [Proposed, PL-74] A node
-stores its `terms.kept_per_node` highest counts, ties going to the term first in code-point order (`COLLATE "C"`),
-and `f(x)` and `A` are sums of stored counts. [Proposed, PL-75] A gram longer than 100 characters is not counted: it is
-no word, and the bound keeps a term well within the key size of `node_terms`. [Proposed, PL-77] Nor is a gram that
-holds a word of fewer than `terms.min_letters` letters, as one that holds a stop word: a single letter, a word of
-digits only, which has none, or a letter with an underscore, as a subscript leaves it; a word that joins two single
-letters (a subscripted name, an abbreviation with points) holds two and is counted. A markup command, a backslash
-followed by ASCII letters, is no word: it ends the words before it as a line break does, so no gram spans it. A path
-or an escape written with backslashes loses its words the same way. The key is required: a corpus bound to a passport
-profile registered without it, which it cannot rebind (09 §6), is rebuilt.
+A language is named by the code `ingestion_api.chunks_v1.lang` carries, and a stop word is written as the shared word
+function finds a word before its lemma (`plain` in `ig_common.forms`). Terms are the unigrams and bigrams of the shared
+word function's word list (`words` in `ig_common.forms`, which `entity` and `navigation` use), taken line by line as
+`word_grams` takes them and counted from the list, since `word_grams` gives a set. There is no tokeniser parameter. A
+unigram whose word is a stop word of the chunk's language by its form before its lemma, and a bigram that holds one, is
+not counted. No chunk has a language yet (ingestion writes none), so a chunk without one takes the lists
+`terms.no_language` names. A language without a list is not filtered: tokenisation and stop words for it stay open (G-11
+in the [traceability matrix](../traceability-matrix.md#4-gaps)). [Proposed, PL-74] A node stores its
+`terms.kept_per_node` highest counts, ties going to the term first in code-point order (`COLLATE "C"`), and `f(x)` and
+`A` are sums of stored counts. [Proposed, PL-75] A gram longer than 100 characters is not counted: it is no word, and
+the bound keeps a term well within the key size of `node_terms`. [Proposed, PL-77] Nor is a gram that holds a word of
+fewer than `terms.min_letters` letters, as one that holds a stop word: a single letter, a word of digits only, which has
+none, or a letter with an underscore, as a subscript leaves it; a word that joins two single letters (a subscripted
+name, an abbreviation with points) holds two and is counted. A markup command, a backslash followed by ASCII letters, is
+no word: it ends the words before it as a line break does, so no gram spans it. A path or an escape written with
+backslashes loses its words the same way. The key is required: a corpus bound to a passport profile registered without
+it, which it cannot rebind (09 §6), is rebuilt.
 
 [Proposed, PL-73] The service registers a default profile of each kind (its `profiles.json`). Their values are
-starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`) and Ukrainian (`uk`),
-are data in that file and are left out here. The default passport profile:
+starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`), Russian (`ru`) and
+Ukrainian (`uk`), are data in that file and are left out here. The default passport profile:
 
 ```json
 {
-  "terms": {"count": 8, "ngrams": [1, 2], "kept_per_node": 200, "min_letters": 2, "no_language": ["en", "uk"]},
+  "terms": {"count": 8, "ngrams": [1, 2], "kept_per_node": 200, "min_letters": 2, "no_language": ["en", "ru", "uk"]},
   "entities": {"count": 5},
   "medoids": {"count": 3, "candidates": 20, "diversity": 0.3},
   "sketch": {"size": 128}

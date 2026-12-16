@@ -4,7 +4,19 @@ examples is `services/entity/tests/test_keys.py`'s."""
 
 import unicodedata
 
-from ig_common.forms import ARTICLE, EDGE_PUNCT, NUMBER, POSSESSIVE, WORD, canon, lemma, lemmas, word_grams, words
+from ig_common.forms import (
+    ARTICLE,
+    EDGE_PUNCT,
+    NUMBER,
+    POSSESSIVE,
+    WORD,
+    canon,
+    lemma,
+    lemmas,
+    plain,
+    word_grams,
+    words,
+)
 
 
 def test_canon_normalises_surface_forms() -> None:
@@ -56,4 +68,5 @@ def test_a_cyrillic_lemma_follows_its_chain_to_a_fixed_point_or_to_a_cycle_s_sma
 
 def test_case_forms_of_a_cyrillic_name_meet_in_words_and_in_a_question_s_grams() -> None:
     assert words("Остапа Вербицького") == words("Остапом Вербицьким") == "остап вербицький"
+    assert plain("Остапом Вербицьким!") == "остапом вербицьким"  # the words before their lemmas
     assert words("Остапа Вербицького") in word_grams("Що відомо про розмову з Остапом Вербицьким?")

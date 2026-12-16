@@ -71,10 +71,15 @@ def lemmas(text: str) -> str:
     return WORD.sub(lambda word: lemma(word[0]) if CYRILLIC.search(word[0]) else word[0], text)
 
 
+def plain(text: str) -> str:
+    """The words of `text` before their lemmas: lower case, possessives and the punctuation between words dropped,
+    single-spaced ("Bransk, Q.V." and "bransk, q.v" both give "bransk q.v"), after `tokens`."""
+    return " ".join(WORD.findall(POSSESSIVE.sub("", tokens(text).lower())))
+
+
 def words(text: str) -> str:
-    """The word normal form: lower-case words, possessives and the punctuation between words dropped, single-spaced
-    ("Bransk, Q.V." and "bransk, q.v" both give "bransk q.v"); after `tokens`, and Cyrillic words as their lemmas."""
-    return lemmas(" ".join(WORD.findall(POSSESSIVE.sub("", tokens(text).lower()))))
+    """The word normal form: `plain`, with Cyrillic words as their lemmas."""
+    return lemmas(plain(text))
 
 
 def word_grams(text: str, longest: int = 6) -> set[str]:
