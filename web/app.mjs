@@ -18,6 +18,7 @@ import {
   summarisable,
 } from "./panels.mjs";
 import { held, read } from "./sse.mjs";
+import { epochLine, showEpochs, showTypes, STRIP } from "./epochs.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
 import { count, DEMO, offered, refusal, row, showCorpora, size, titles } from "./start.mjs";
 
@@ -171,10 +172,9 @@ const go = {
 async function poll(asking) {
   if (asking !== api) return;
   try {
-    const status = await asking.status();
+    const [status, epochs] = await Promise.all([asking.status(), asking.epochs({ limit: STRIP }).catch(() => null)]);
     if (asking !== api) return;
-    const epoch = status.epoch ?? "none";
-    $("status").textContent = `${status.corpus_id} · epoch ${epoch} · lag ${status.lag ?? "none"} · map ${status.map_state}`;
+    if (epochs) $("status").textContent = epochLine(epochs.items, status); // a failed strip read keeps the last line
     const now = [status.run_id, status.layout, status.map_state].join(" ");
     if (now !== served) {
       if (served !== undefined) drop();
@@ -234,20 +234,23 @@ function views(shown) {
   $("sign-in").hidden = true;
   $("app").hidden = false;
   for (const id of ["start", "files", "mapped"]) $(id).hidden = id !== shown;
-  for (const id of ["corpus", "where", "tabs"]) $(id).hidden = shown === "start";
+  for (const id of ["corpus", "where", "typebar", "tabs"]) $(id).hidden = shown === "start";
 }
 
-// The top bar of a corpus's view: its title and ID, and the view shown among the map and the documents.
+// The top bar of a corpus's view: its title, ID and entity types, and the view shown among the map and the documents.
 function header(token, corpus, shown) {
   $("corpus-id").textContent = corpus;
   $("corpus-title").textContent = "";
+  $("types").replaceChildren();
   for (const [id, hash] of [["tab-map", corpus], ["tab-files", `${corpus}/documents`]]) {
     $(id).href = `#${hash}`;
     if (id === shown) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
-  const named = ({ title }) => location.hash.slice(1).split("/")[0] === corpus && ($("corpus-title").textContent = title);
-  client(token, corpus).corpus().then(named, () => {}); // a refusal is the view's to show
+  const here = () => location.hash.slice(1).split("/")[0] === corpus;
+  const one = client(token, corpus);
+  one.corpus().then(({ title }) => here() && ($("corpus-title").textContent = title), () => {}); // the view's to show
+  one.types().then(({ labels }) => here() && showTypes($("types"), labels), () => {});
 }
 
 // Ends the view's session, whichever it is: its poll stops, and its answers and requests in flight are dropped.
@@ -392,7 +395,8 @@ window.addEventListener("resize", () => {
 // Labels drawn before the page's typefaces arrived are in a fallback face until the canvas is drawn again.
 document.fonts.addEventListener("loadingdone", () => api && view && render());
 
-// The documents view (07 §9, plan demo-l4-l2 L2.2): the corpus's documents, newest first, polled.
+// The documents view (07 §9, plan demo-l4-l2 L2.2, L2.3): the corpus's documents, newest first, and its epoch strip,
+// polled.
 function openFiles(token, corpus) {
   end();
   const mine = (filing = { list: client(token, corpus), corpus, key: null, settling: new Set() });
@@ -400,6 +404,8 @@ function openFiles(token, corpus) {
   $("status").textContent = "";
   $("selection").hidden = true;
   $("documents").tBodies[0].replaceChildren(); // nothing of another corpus
+  $("epochs").replaceChildren();
+  $("on-epoch").textContent = "";
   $("add").reset();
   $("add").querySelector("button").disabled = false;
   views("files");
@@ -409,9 +415,17 @@ function openFiles(token, corpus) {
 async function documents(mine) {
   if (mine !== filing) return;
   try {
-    const { items, total, total_bytes: bytes } = await mine.list.files({ limit: 500 }); // the service's largest page
+    const [{ items, total, total_bytes: bytes }, status, epochs] = await Promise.all([
+      mine.list.files({ limit: 500 }), // the service's largest page
+      mine.list.status().catch(() => null), // the strip's reads: their failure keeps the last strip, not the documents
+      mine.list.epochs({ limit: STRIP }).catch(() => null),
+    ]);
     if (mine !== filing) return;
     showDocuments($("documents").tBodies[0], items);
+    if (epochs && status) {
+      showEpochs($("epochs"), epochs.items, status.map_state);
+      $("on-epoch").textContent = epochLine(epochs.items, status);
+    }
     const shown = total > items.length ? `, the newest ${items.length} shown` : "";
     $("status").textContent = `${count(total, "document")} · ${size(bytes)}${shown}`;
   } catch (error) {

@@ -81,9 +81,12 @@ demonstration on a mixed corpus, it adds no stage. Its plan:
 [`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md). Its gate passed on 2026-12-15:
 [`docs/reports/demo-kickoff.md`](../reports/demo-kickoff.md).
 
-Demo L4 + L2 runs beside the kick-off, on its navigation contract (owner, 2026-12-15): it adds no stage and is open.
+Demo L4 + L2 runs beside the kick-off, on its navigation contract (owner, 2026-12-15): it adds no stage and is done.
 L4 is done on 2026-12-15: on the stack with models a domain leads to a highlighted fragment of a source document in
-four clicks, and a hub's panel lists at most ten documents with how many are left. L2 is open. Its plan:
+four clicks, and a hub's panel lists at most ten documents with how many are left. L2 is done on 2026-12-16: on the
+stack with models a corpus was created from the page, showed its extractor's entity types, took six files and then
+four more of another theme, and its epoch strip showed two epochs, each with its batch and its run, the map following
+to "map at epoch 2 of 2" while its one domain grew from 36 chunks to 60. Its plan:
 [`docs/plans/demo-l4-l2.md`](../plans/demo-l4-l2.md).
 
 Demo L3 follows the kick-off (owner, 2026-12-15): it adds no stage. Its first probe measured the
@@ -119,7 +122,9 @@ fresh clone reached a served map with summaries by the README's commands alone
 on the stack with models, a load of 60 titles had its first map after 3 minutes, while the load still ran, and the
 map grew with its batches ([report](../reports/demo-kickoff.md)). Demo L3 adds no stage; the owner accepted its gate
 on 2026-12-16 with topic purity below its margin: on the stack with models, forty texts in three languages reached a
-map, and the case forms of a name are one entity ([report](../reports/demo-l3.md)).
+map, and the case forms of a name are one entity ([report](../reports/demo-l3.md)). Demo L4 + L2 adds no stage; its
+gates passed on 2026-12-15 (L4) and 2026-12-16 (L2): the map leads to the documents behind it, and a corpus is
+created, filled and watched growing from the page.
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which

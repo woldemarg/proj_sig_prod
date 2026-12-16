@@ -28,6 +28,9 @@
       </nav>
       <output id="status"></output>
     </div>
+    <div id="typebar" class="typebar" hidden>
+      <span class="label">Entity types</span><span id="types" class="types"></span>
+    </div>
     <main id="start" hidden>
       <section class="pane wide">
         <form id="create" class="create">
@@ -78,6 +81,10 @@
           </table>
         </div>
       </section>
+      <aside class="pane side">
+        <div class="pane-head"><h2>Epochs</h2><p id="on-epoch" class="meta"></p></div>
+        <div class="scroll"><ol id="epochs" class="strip"></ol></div>
+      </aside>
     </main>
     <main id="mapped" hidden>
       <section class="pane map">

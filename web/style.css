@@ -252,6 +252,21 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 }
 .subbar:has(#where[hidden]):has(#status:empty) { display: none; }
 .subbar .tabs { height: 28px; }
+/* under it, the entity types the corpus's extractor looks for; with none, nothing */
+.typebar {
+  min-height: 32px; flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 12px;
+  background: var(--surface-pane); border-bottom: 1px solid var(--line);
+}
+.typebar:has(#types:empty) { display: none; }
+.types { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.type {
+  flex: none; padding: 0 6px; border-radius: var(--radius-s); background: var(--control);
+  font: 400 11px/20px var(--font-mono); color: var(--text-secondary);
+}
+/* the epoch strip: the newest first, each with its batch and its run */
+.strip { list-style: none; margin: 0; padding: 0; }
+.strip li { display: flex; flex-direction: column; gap: 2px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.strip li > div { display: flex; justify-content: space-between; gap: 8px; font-weight: 500; color: var(--text-primary); }
 .add { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .add .input { flex: 1; min-width: 12rem; padding-top: 4px; color: var(--text-secondary); }
 .add .input::file-selector-button {
