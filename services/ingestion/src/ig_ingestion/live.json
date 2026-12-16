@@ -40,5 +40,10 @@
       "centring": "none",
       "storage": "full"
     }
+  },
+  {
+    "kind": "chunking",
+    "name": "multilingual",
+    "config": {"type": "recursive_char", "chunk_size": 960, "chunk_overlap": 128, "separators": ["\n\n", "\n", " ", ""]}
   }
 ]

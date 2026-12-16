@@ -132,6 +132,8 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         named = defaults[stack] = TypeAdapter(api.DefaultProfiles).validate_python(value)
         assert set(named.items()) <= configs.keys(), (stack, set(named.items()) - configs.keys())
         assert named["extractor"] == held, stack  # entity.extract refuses a job of another extractor profile
+        bound = configs["extractor", held].get("max_chunk_chars", configs["chunking", named["chunking"]]["chunk_size"])
+        assert configs["chunking", named["chunking"]]["chunk_size"] <= bound, stack  # else the binding refuses it
         served = json.loads(COMPOSE.with_name(routes).read_text(encoding="utf-8"))["routes"]
         wanted = {configs[pair]["route"] for pair in named.items() if "route" in configs[pair]}
         assert wanted <= served.keys(), (stack, wanted - served.keys())  # else its jobs wait for a route for ever

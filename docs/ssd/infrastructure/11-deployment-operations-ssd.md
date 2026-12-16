@@ -189,7 +189,9 @@ one override file, `deploy/compose/models.yaml`:
   to the other one is served after the variable is changed and the project brought up again. A batch it received
   while the other extractor ran keeps a `dead` `entity.extract` job (`profile_mismatch` is not retryable, 09 §4), and
   the corpus's epoch stops at it; after the switch each such job is retried (`POST /v1/jobs/{job_id}:retry`, 09
-  §3.2), so a deployment whose corpora are bound to `parity` sets the variable before it upgrades.
+  §3.2), so a deployment whose corpora are bound to `parity` sets the variable before it upgrades. [Proposed, PL-118]
+  The variable names the default `chunking` too, the profile of the same name, whose chunks that extractor reads
+  whole (960 or 1,024 characters).
   [Proposed, PL-109] It also mounts the host's Google credentials file that `IG_VERTEX_CREDENTIALS` names, read-only,
   at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing

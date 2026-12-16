@@ -15,8 +15,14 @@ from pipelinetest import bind
 
 ROOT = Path(__file__).resolve().parents[1]
 SETS = [("ig_ingestion", "ingestion"), ("ig_graph", "graph")]  # each service's package and role
-IDS = {  # the ids under which the live tools registered these profiles (M-demo's live corpus), then the gemini pair
-    "ig_ingestion": ["embedding:live@fc80c26ee7e3", "embedding:qwen3@ca9b4ffcdd5b", "embedding:gemini@55c0ad726fd7"],
+IDS = {  # the ids under which the live tools registered these profiles (M-demo's live corpus), then the gemini pair,
+    # then the chunking that the multilingual extractor reads whole, L3.1b's 960 / 128 (`chunking:probe-960` there)
+    "ig_ingestion": [
+        "embedding:live@fc80c26ee7e3",
+        "embedding:qwen3@ca9b4ffcdd5b",
+        "embedding:gemini@55c0ad726fd7",
+        "chunking:multilingual@020910d65670",
+    ],
     "ig_graph": ["growth:qwen3@10e7da0c3853", "growth:gemini@37ae42aaede1"],
 }
 
@@ -43,7 +49,7 @@ def test_the_live_embeddings_are_the_parity_route_uncentred_the_gate_corpus_s_qw
     [parity] = [p for p in profile_set("ig_ingestion") if p["kind"] == "embedding"]
     gate = json.loads((ROOT / "tools/retrieval/profiles.json").read_text(encoding="utf-8"))
     [qwen3] = [p for p in gate if p["kind"] == "embedding"]  # the gate corpus's tool keeps its own
-    live, *others, gemini = profile_set("ig_ingestion", "live.json")
+    live, *others, gemini = [p for p in profile_set("ig_ingestion", "live.json") if p["kind"] == "embedding"]
     assert [live, *others] == [parity | {"name": "live", "config": parity["config"] | {"centring": "none"}}, qwen3]
     config = gemini["config"]
     route = json.loads((ROOT / "deploy/compose/gateway.gemini.json").read_text(encoding="utf-8"))["routes"][
@@ -53,6 +59,14 @@ def test_the_live_embeddings_are_the_parity_route_uncentred_the_gate_corpus_s_qw
     assert [config[key] for key in ("expected_model", "dimensions", "normalise", "query_prefix", "passage_prefix")] == [
         route[key] for key in ("model", "dimensions", "normalize", "query_prefix", "passage_prefix")
     ]  # what the ingestion worker checks against the gateway's routes before it claims
+
+
+def test_the_live_chunking_is_parity_s_cut_at_what_the_multilingual_extractor_reads_whole() -> None:
+    [parity] = [p for p in profile_set("ig_ingestion") if p["kind"] == "chunking"]
+    [live] = [p for p in profile_set("ig_ingestion", "live.json") if p["kind"] == "chunking"]
+    [extractor] = [p["config"] for p in profile_set("ig_entity") if p["name"] == "multilingual"]
+    size = {"chunk_size": extractor["max_chunk_chars"]}  # 960, with parity's overlap and separators (L3.1b)
+    assert live == parity | {"name": "multilingual", "config": parity["config"] | size}
 
 
 @needs_database
