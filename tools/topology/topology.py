@@ -150,11 +150,11 @@ def cut(documents: np.ndarray, cap: int) -> np.ndarray:
 
 
 def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, Any]) -> dict[str, np.ndarray]:
-    """The arm's rows: with a `set`, its documents of the set's topics; in its `order` (`stack`, as exported;
-    `interleaved`, the k-th document of each topic and language in turn; `blocked`, by language, then topic); cut
-    into batches of `batch_size` rows. The rows gain their topic and language (the design's `labels` pattern on the
-    titles); the links follow the rows. Without any of the three keys the data is returned as it is. The batch ends
-    are the stack's for a whole corpus in its own order, else there are none without a batch size."""
+    """The arm's rows: with a `set`, its documents of the set's topics and languages; in its `order` (`stack`, as
+    exported; `interleaved`, the k-th document of each topic and language in turn; `blocked`, by language, then
+    topic); cut into batches of `batch_size` rows. The rows gain their topic and language (the design's `labels`
+    pattern on the titles); the links follow the rows. Without any of the three keys the data is returned as it is.
+    The batch ends are the stack's for a whole corpus in its own order, else there are none without a batch size."""
     if not {"set", "order", "batch_size"} & set(arm):
         return data
     if "set" not in arm:
@@ -166,8 +166,9 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
     runs = [(int(documents[s]), int(s), int(e)) for s, e in zip(starts, np.r_[starts[1:], len(documents)], strict=True)]
     if len({run[0] for run in runs}) != len(runs):
         raise SystemExit("a document's rows are not in one run: the export is not in batch order")
-    wanted = chosen.get("topics")
+    wanted, tongues = chosen.get("topics"), chosen.get("languages")
     runs = [run for run in runs if wanted is None or topics[run[1]] in wanted]
+    runs = [run for run in runs if tongues is None or languages[run[1]] in tongues]
     seen: Counter[tuple[str, str]] = Counter()
     keyed = []
     for position, (document, start, end) in enumerate(runs):
@@ -188,7 +189,7 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         found["links"] = np.column_stack([new[links[:, 0]], links[:, 1:]])
     if "batch_size" in arm:
         found["ends"] = cut(found["documents"], arm["batch_size"])
-    elif wanted is None and arm.get("order", "stack") == "stack":
+    elif wanted is None and tongues is None and arm.get("order", "stack") == "stack":
         found["ends"] = data["ends"]
     return found
 

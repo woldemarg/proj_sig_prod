@@ -237,6 +237,7 @@ def labelled() -> dict[str, Any]:
 def multi(**changes: Any) -> dict[str, Any]:
     """The multilingual design on the toy: its rule, two seeds, the toy's sets."""
     sets = {"all": {"corpus": "s360"}, "one": {"corpus": "s360", "topics": ["t01"]}}
+    sets |= {"en": {"corpus": "s360", "topics": ["t01", "t02"], "languages": ["en"]}}
     reference = MULTI["reference"] | {"arms": {"all": "ref"}}
     return MULTI | {"seeds": [42, 7], "sets": sets, "reference": reference} | changes
 
@@ -274,6 +275,9 @@ def test_an_order_moves_whole_documents_and_the_links_follow_their_rows() -> Non
         and one["ends"].tolist() == [60]
         and "ends" not in prepare(data, {"set": "one"}, multi())
     )
+    en = prepare(data, {"set": "en"}, multi())  # one language of two topics, without the stack's batches
+    assert set(zip(en["topics"].tolist(), en["languages"].tolist(), strict=True)) == {("t01", "en"), ("t02", "en")}
+    assert "ends" not in en
     with pytest.raises(SystemExit, match="needs a set"):
         prepare(data, {"order": "interleaved"}, multi())
 
