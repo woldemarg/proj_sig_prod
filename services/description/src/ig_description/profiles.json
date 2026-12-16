@@ -331,7 +331,8 @@
         "neighbours": 8,
         "children": 6,
         "min_words": 20,
-        "max_input_tokens": 2000
+        "max_input_tokens": 2000,
+        "chars_per_token": 2.2
       },
       "output": {
         "max_tokens": 600,

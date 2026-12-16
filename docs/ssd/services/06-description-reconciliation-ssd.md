@@ -191,6 +191,7 @@ are data in that file and are left out here. The default passport profile:
 | `route` | gateway route for generation | `summary` |
 | `prompt` | prompt template and its version | Open (to be written and evaluated). [Proposed, PL-89] Version 1, in the default profile: a system text (the shape, the language of the passages), a user template of the terms, the names, the numbered neighbours and the passages, and a repair text that states what failed. [Proposed, PL-102] Version 2 replaces it: the text says what the node is about, in the language of its passages, never names its own input (passages, node, terms), and fixes the title's case; the user template lists a community's parts apart from its neighbours |
 | `context.chunks`, `context.neighbours`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens. [Proposed, PL-89] Up to 8 neighbours of each kind (section 7.5) |
+| `context.chars_per_token` | the context's token estimate | [Proposed, PL-114] The characters a token is estimated at, in any script, measured for the route's chat model: 2.2 for `claude-haiku-5-5` (section 7.5). Another chat model is measured and given a summary profile of its own |
 | `context.children` | a community's parts | [Proposed, PL-102] The number of a community's largest children, of the run its passport was computed on, listed as its parts with their top terms, apart from its neighbours but numbered with them; its passages are drawn from them (section 7.5). A concept has none |
 | `context.min_words` | the floor of a passage | [Proposed, PL-102] A representative chunk of fewer words is passed over; when every one is below it, the longest is kept, so a request never goes out without a passage |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
@@ -217,7 +218,7 @@ WP8.8 reviewed (D-2). [Proposed, PL-102] M-run replaced it with version 2. The d
     "user": "Terms: {terms}\nNames: {entities}\n\nParts:\n{parts}\n\nNeighbouring subjects:\n{neighbours}\n\nPassages:\n{passages}",
     "repair": "Your previous answer could not be used: {error}. Answer again in the same shape: three or four sentences, then a line that starts with Title: and a last line that starts with Links:."
   },
-  "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000},
+  "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000, "chars_per_token": 2.2},
   "output": {"max_tokens": 600, "body_chars": [100, 1200]},
   "language": "passages",
   "stale_shift": 0.2,
@@ -665,19 +666,19 @@ the deadline, and a start with a shorter one is refused.
 [Proposed, PL-89] A concept lists up to `context.neighbours` related concepts by weight. A community lists as many
 communities joined to it by the heaviest edges of the run its passport is based on, then as many of its children by
 size: a level-2 community's level-1 communities, a level-1 community's concepts by member count. Ties go to the lower
-id. A neighbour is named by its summary's title, else by its passport's three top terms, cut to 100 characters, and
-one without a passport is left out. The passages are the texts of the first `context.chunks` representative chunks, of
-the `medoids.count` a passport keeps (3 under the default passport profile, so the default `context.chunks` of 6 gives
-3). When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of characters until
-it does not, a token estimated as 2.2 characters in any script (the provider's count is in the stored usage); the
-repair's request, the first one's with the repair text added, is fitted the same way. [Proposed, PL-114] 2.2 is the
-fewest characters a token the summary route counted on passages of Ukrainian, Russian and English (2.24), rounded down,
-so the estimate is not below the route's count in any of the three and a request stays within its bound; one ratio for
-every script gives passages of the three one share of characters; a script the model reads at fewer characters a
-token, such as an ideographic one, is underestimated. Once the passages are spent, the terms, the names, the numbered
-list and the repair text are cut to an equal share of characters the same way, each from its end, so that its lowest-ranked items go first: the profiles'
-counts and the label's length alone do not keep a request within its bound (a profile may count more terms and
-names, or set a lower bound). The instructions are not cut. A node without a passport is `failed` (`not_found`), and no
+id. A neighbour is named by its summary's title, else by its passport's three top terms, cut to 100 characters, and one
+without a passport is left out. The passages are the texts of the first `context.chunks` representative chunks, of the
+`medoids.count` a passport keeps (3 under the default passport profile, so the default `context.chunks` of 6 gives 3).
+When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of characters until it
+does not, a token estimated as `context.chars_per_token` characters in any script (the provider's count is in the stored
+usage); the repair's request, the first one's with the repair text added, is fitted the same way. [Proposed, PL-114] The
+default profile's 2.2 is the fewest characters a token the summary route, on `claude-haiku-5-5`, counted on passages of
+Ukrainian, Russian and English (2.24), rounded down, so the estimate is not below the route's count in any of the three
+and a request stays within its bound; one ratio for every script gives passages of the three one share of characters; a
+script the model reads at fewer characters a token, such as an ideographic one, is underestimated. Once the passages are
+spent, the terms, the names, the numbered list and the repair text are cut to an equal share of characters the same way,
+each from its end, so that its lowest-ranked items go first: the profiles' counts and the label's length alone do not
+keep a request within its bound (a profile may count more terms and names, or set a lower bound). The instructions are not cut. A node without a passport is `failed` (`not_found`), and no
 request is sent. The caller passes the call: whole for pre-warming, streamed for a request (WP8.5); the repair is whole
 either way. A failure stores the error object's `code`, `message` and `retryable` (10 §7), the last from the gateway's
 answer, or false for a refusal, an answer invalid twice and a node without a passport. A stored summary's `usage` sums
