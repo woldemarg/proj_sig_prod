@@ -159,9 +159,9 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
-| `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` (L4) |
-| `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` (L2) |
-| `GET /status/entity-types` | — | `{extractor_profile, labels[]}` (L2) |
+| `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` |
+| `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` |
+| `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -173,8 +173,8 @@ arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which 
 every relation when the request names none (PL-80, PL-81).
 
 [Proposed, PL-108] The last three operations were contracted before they were built, so that the page of L2 and L4 is
-built against their examples; L4 serves a node's documents, and the two of L2 stay marked `x-implemented-in` until it
-serves them ([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
+built against their examples; L4 serves a node's documents and L2 the other two
+([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
 made of: a document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks
 in the node over that sum for all the node's current chunks, a community's weights summed over its concepts in the
 served run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the

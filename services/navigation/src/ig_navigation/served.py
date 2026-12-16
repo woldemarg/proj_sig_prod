@@ -149,3 +149,33 @@ WHERE %(level)s > 0 AND corpus_id = %(corpus)s AND run_id = %(run)s AND level = 
     AND community_lo = ANY(%(ids)s::bigint[]) AND community_hi = ANY(%(ids)s::bigint[])
 ORDER BY weight DESC, lo, hi LIMIT %(limit)s
 """
+
+# The corpus's epochs below `below` (all when null), newest first (07 §6.1, PL-108): each with the batch it added and
+# its run, of the runs on it the served one, else a running one, else the latest finished, ties by `run_id`.
+EPOCHS = """
+WITH page AS (
+    SELECT * FROM graph_api.epochs_v1
+    WHERE corpus_id = %(corpus)s AND (%(below)s::bigint IS NULL OR epoch < %(below)s)
+    ORDER BY epoch DESC LIMIT %(limit)s
+), chosen AS (  -- the corpus's runs read once for the whole page
+    SELECT DISTINCT ON (r.based_on_epoch) r.based_on_epoch, r.run_id, r.status, r.finished_at,
+           s.run_id IS NOT NULL AS served
+    FROM analytics_api.runs_v1 r LEFT JOIN navigation.served s ON s.corpus_id = r.corpus_id AND s.run_id = r.run_id
+    WHERE r.corpus_id = %(corpus)s AND r.based_on_epoch IN (SELECT epoch FROM page)
+    ORDER BY r.based_on_epoch, s.run_id IS NULL, r.status <> 'running', r.finished_at DESC NULLS LAST, r.run_id
+)
+SELECT e.epoch, e.cause, e.published_at, e.through_batch_seq,
+       b.batch_seq, b.sealed_at, b.chunks_added, b.chunks_retired, r.run_id, r.status, r.finished_at, r.served
+FROM page e
+LEFT JOIN ingestion_api.batches_v1 b
+    ON e.cause = 'batch' AND b.corpus_id = e.corpus_id AND b.batch_seq = e.through_batch_seq
+LEFT JOIN chosen r ON r.based_on_epoch = e.epoch
+ORDER BY e.epoch DESC
+"""
+
+# The labels of the corpus's bound `extractor` profile, in its order; no row without one (07 §6.1, PL-108).
+ENTITY_TYPES = """
+SELECT b.profile_id, p.config -> 'labels' AS labels
+FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
+WHERE b.corpus_id = %(corpus)s AND b.kind = 'extractor'
+"""
