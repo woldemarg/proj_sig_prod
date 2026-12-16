@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 Bounds = dict[str, tuple[float, float]]
+ANSWER = {True: "yes", False: "no", None: "unknown"}
 
 
 def finals(result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -80,17 +81,19 @@ def reduces(result: dict[str, Any], control: dict[str, Any], raw: dict[str, Any]
 def judge(
     result: dict[str, Any], control: dict[str, Any], raw: dict[str, Any] | None, design: dict[str, Any]
 ) -> dict[str, Any]:
-    """*No worse than the control*: every primary marker within its bound at every seed, and both guards hold."""
+    """*No worse than the control*: every primary marker within its bound at every seed, and both guards hold;
+    None where nothing fails but a guard is unknown."""
     rule = design["rule"]
     holds = {
         marker: all(low <= value <= high for value in values(result, marker))
         for marker, (low, high) in bounds(control, rule).items()
     }
     guard = guards(result, control, rule, design["target"]["concepts"])
+    ok = all(holds.values()) and False not in guard.values()
     return {
         "holds": holds,
         "guards": guard,
-        "verdict": all(holds.values()) and all(value is True for value in guard.values()),
+        "verdict": (None if None in guard.values() else True) if ok else False,
         "reduces": None if raw is None else reduces(result, control, raw, rule),
     }
 
@@ -173,9 +176,9 @@ def table(design: dict[str, Any], results: dict[str, dict[str, Any]], decided: d
             str(result["factor"] if result["factor"] is not None else "transfer"),
             str(result["peers"]),
             *ranges,
-            "yes" if judged["verdict"] else "no",
+            ANSWER[judged["verdict"]],
             {True: "yes", False: "no", None: "—"}[judged["reduces"]],
-            "—" if holdout is None else ("yes" if holdout["verdict"] else "no"),
+            "—" if holdout is None else ANSWER[holdout["verdict"]],
         ]
         lines.append("| " + " | ".join(cells) + " |")
     return "\n".join(lines)

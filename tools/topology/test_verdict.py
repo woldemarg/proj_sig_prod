@@ -72,7 +72,9 @@ def test_each_guard_stops_the_verdict() -> None:
     assert scattered["guards"]["documents"] is False and not scattered["verdict"]  # 0.30 less the margin 0.05
     assert judge(result(HEALTHY | {"ami_documents": [0.30, 0.26, 0.31]}), result(CONTROL), None, DESIGN)["verdict"]
     unknown = judge(result(HEALTHY | {"ami_documents": [None] * 3}), result(CONTROL), None, DESIGN)
-    assert unknown["guards"]["documents"] is None and not unknown["verdict"]
+    assert unknown["guards"]["documents"] is None and unknown["verdict"] is None
+    worse = judge(result(RAW | {"ami_documents": [None] * 3}), result(CONTROL), None, DESIGN)
+    assert worse["verdict"] is False  # a failed bound decides, whatever the unknown guard
 
 
 def test_the_label_asks_for_half_the_gap_at_the_arm_s_worst_seed() -> None:

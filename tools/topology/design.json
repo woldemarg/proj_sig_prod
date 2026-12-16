@@ -32,11 +32,11 @@
     "ami_documents": ["min", 0.0]
   },
   "shape": {
-    "peers": [7, 14, 21, 30, 40],
-    "floor_shift": [0.0, -0.05],
+    "peers": [5, 7, 10],
+    "floor_shift": [0.0],
     "lambda_ent": [0.25, 0.5, 1.0],
-    "resolution_l1": [0.5, 0.75, 1.0],
-    "resolution_l2": [0.25, 0.5, 0.75]
+    "resolution_l1": [1.0, 2.0, 3.0, 4.0, 6.0],
+    "resolution_l2": [0.5, 1.0, 1.5, 2.0, 3.0]
   },
   "arms": [
     {"name": "control-qwen3", "vectors": "qwen3", "factor": 0.9, "peers": 7,
