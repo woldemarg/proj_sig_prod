@@ -484,7 +484,9 @@ latent growth: the engine mints concepts from the orphans of one batch, and its 
 of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
 regrow replays them as they were sealed; no other service's profile is read here. [Proposed] `dev` and `ci` start
 with `seal.max_chunks = 400`, the size of the prototype's batches (3,115 chunks in eight batches on the reference
-corpus; lac: `docs/v4-entity-bridges/health-markers.md`); [Proposed, PL-105] the end of a load, the client of a
+corpus; lac: `docs/v4-entity-bridges/health-markers.md`), a size never calibrated: [Proposed, PL-119] the
+multilingual experiments measure 400 to 4,000 with a concept cap that grows with it
+([plan](../../plans/multilingual-topology-experiments.md)); [Proposed, PL-105] the end of a load, the client of a
 submission without titles or an operator seals the rest.
 
 ### 7.4 Deletion

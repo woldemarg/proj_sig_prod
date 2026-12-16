@@ -1,10 +1,28 @@
+import dataclasses
 import json
 import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
-from verdict import adopt, bounds, decide, judge, scores, table
+from ig_analytics.profile import Profile
+from ig_graph import engine
+from ig_graph.latent import EXACT
+from verdict import (
+    adopt,
+    bounds,
+    decide,
+    emit_profiles,
+    judge,
+    pick_b1,
+    pick_b2,
+    pick_shape,
+    ready,
+    scores,
+    screen,
+    table,
+)
 
 DESIGN = json.loads((Path(__file__).parent / "design.json").read_text(encoding="utf-8"))
 CONTROL: dict[
@@ -136,3 +154,144 @@ def test_no_verdict_is_given_while_a_control_differs_from_the_stack() -> None:
     assert decide(design, {"control-qwen3": passed, "x": result(HEALTHY)})["arms"]["x"]["verdict"]
     with pytest.raises(SystemExit, match="control-qwen3"):
         decide(design, {"control-qwen3": passed | {"control_passed": False}, "x": result(HEALTHY)})
+
+
+MULTI: dict[str, Any] = json.loads((Path(__file__).parent / "design-multilingual.json").read_text(encoding="utf-8"))
+TOPICAL = {  # one seed of a multilingual-ready arm: healthy, by topic at both levels, quick batches
+    "latent_isolated_share": 0.05,
+    "isolated_share": 0.08,
+    "single_member_share": 0.12,
+    "top10_share": 0.25,
+    "giant_share": 0.85,
+    "l1_l2_ratio": 3.0,
+    "communities_l2": 12,
+    "concepts": 300,
+    "ami_topic_l1": 0.60,
+    "ami_language_l1": 0.10,
+    "ami_topic_l2": 0.50,
+    "ami_language_l2": 0.10,
+    "first_seconds": 40,
+    "later_p95_seconds": 10,
+}
+CAL = {"name": "arm", "set": "cal", "batch_size": 1000}
+
+
+def seeds(**changes: Any) -> dict[str, Any]:
+    """Three seeds of `TOPICAL`, a change per marker the same at every seed or a list of one a seed."""
+    return {
+        "runs": [
+            {"curve": {"1": TOPICAL | {k: v[i] if isinstance(v, list) else v for k, v in changes.items()}}}
+            for i in range(3)
+        ]
+    }
+
+
+REFERENCE = seeds(giant_share=[0.80, 0.82, 0.81], isolated_share=[0.10, 0.12, 0.11], ami_topic_l1=[0.55, 0.60, 0.58])
+
+
+def test_a_topic_map_is_ready_and_a_language_map_is_not() -> None:
+    assert ready(seeds(), REFERENCE, MULTI, CAL)["verdict"]
+    by_language = ready(seeds(ami_language_l1=[0.1, 0.1, 0.4]), REFERENCE, MULTI, CAL)
+    assert by_language["grouping"]["l1"] is False and by_language["verdict"] is False
+
+
+def test_level_two_needs_its_topic_floor_and_the_set_s_range() -> None:
+    weak = ready(seeds(ami_topic_l2=0.2, ami_language_l2=0.05), REFERENCE, MULTI, CAL)
+    assert weak["grouping"] == {"l1": True, "l2": False, "l2_range": True}
+    assert not ready(seeds(communities_l2=[12, 12, 30]), REFERENCE, MULTI, CAL)["grouping"]["l2_range"]
+    assert not ready(seeds(communities_l2=2), REFERENCE, MULTI, CAL)["grouping"]["l2_range"]  # CAL's floor is 3
+    assert ready(seeds(communities_l2=2), REFERENCE, MULTI, CAL | {"set": "val"})["grouping"]["l2_range"]
+
+
+def test_an_absolute_floor_fails_even_where_the_reference_is_worse() -> None:
+    worse = seeds(giant_share=[0.50, 0.52, 0.51], l1_l2_ratio=1.1)
+    judged = ready(seeds(giant_share=0.60, l1_l2_ratio=1.2), worse, MULTI, CAL)
+    assert judged["holds"]["giant_share"] and not judged["floors"]["giant_share"]
+    assert not judged["floors"]["l1_l2_ratio"] and judged["verdict"] is False
+
+
+def test_the_guards_band_the_concepts_by_batch_size_and_hold_the_topic_agreement() -> None:
+    assert not ready(seeds(concepts=150), REFERENCE, MULTI, CAL)["guards"]["concepts"]  # 0.5× at 1,000 rows a batch
+    assert ready(seeds(concepts=150), REFERENCE, MULTI, CAL | {"batch_size": 2000})["guards"]["concepts"]
+    assert not ready(seeds(concepts=450), REFERENCE, MULTI, CAL | {"batch_size": 2000})["guards"]["concepts"]
+    assert not ready(seeds(ami_topic_l1=0.45), REFERENCE, MULTI, CAL)["guards"]["topic"]  # below 0.55 − 0.05
+
+
+def test_the_card_s_x_screens_transforms_and_never_enters_the_graph_rule() -> None:
+    transform = {"name": "t", "family": "static-language"}
+    low, high = seeds() | {"card": {"x_cross": 0.3}}, seeds() | {"card": {"x_cross": 0.6}}
+    assert ready(low, REFERENCE, MULTI, CAL) == ready(high, REFERENCE, MULTI, CAL)
+    assert not screen(MULTI, transform, low) and screen(MULTI, transform, high)
+    assert not screen(MULTI, transform, seeds(ami_topic_l1=0.2, ami_language_l1=0.4) | {"card": {"x_cross": 0.9}})
+    assert screen(MULTI, {"name": "c", "family": "control"}, low)
+
+
+def arms(stage: str, **sizes: dict[str, Any]) -> dict[str, Any]:
+    """`MULTI` with one embedder's arms of `stage` only, named by the keyword."""
+    extra = [
+        {"name": name, "stage": stage, "embedder": "e", "order": "interleaved"} | arm for name, arm in sizes.items()
+    ]
+    return MULTI | {"arms": extra}
+
+
+def test_b1_takes_the_cheapest_ready_family_and_a_tie_to_the_higher_topic_agreement() -> None:
+    design = arms(
+        "B1",
+        graph={"family": "supergraph"},
+        frozen={"family": "frozen"},
+        mean={"family": "static-global"},
+        means={"family": "static-global"},
+    )
+    results = {"graph": seeds(), "frozen": seeds(), "mean": seeds(ami_topic_l1=0.6), "means": seeds(ami_topic_l1=0.7)}
+    judged = {name: {"verdict": True} for name in results}
+    assert pick_b1(design, judged, results, "e") == "graph"
+    judged["graph"]["verdict"] = judged["frozen"]["verdict"] = False
+    assert pick_b1(design, judged, results, "e") == "means"
+    assert pick_b1(design, judged, results, "other") is None
+
+
+def test_b2_takes_the_largest_ready_batch_within_the_tolerance_and_the_time_limits() -> None:
+    design = arms("B2", **{f"b{n}": {"batch_size": n} for n in (400, 1000, 2000, 4000)})
+    results = {
+        "b400": seeds(ami_topic_l1=0.60),
+        "b1000": seeds(ami_topic_l1=0.61),
+        "b2000": seeds(ami_topic_l1=0.605),
+        "b4000": seeds(ami_topic_l1=0.62, first_seconds=[40, 95, 40]),  # over the first batch's 90 s
+    }
+    judged = {name: {"verdict": True} for name in results}
+    assert pick_b2(design, judged, results, "e") == "b2000"  # within 0.02 of the best (0.62)
+    results["b2000"] = seeds(ami_topic_l1=0.61, later_p95_seconds=[10, 31, None])  # over the later batches' 30 s
+    assert pick_b2(design, judged, results, "e") == "b1000"
+    judged["b1000"]["verdict"] = False
+    assert pick_b2(design, judged, results, "e") == "b400"
+
+
+def test_shape_picks_the_last_step_s_ready_point_of_the_widest_topic_margin() -> None:
+    points = [
+        TOPICAL | {"step": 1, "ami_topic_l1": 0.9, "ami_language_l1": 0.0},
+        TOPICAL | {"step": 2, "ami_topic_l1": 0.7, "ami_language_l1": 0.4, "resolution_l1": 2},  # by language
+        TOPICAL | {"step": 2, "ami_topic_l1": 0.6, "ami_language_l1": 0.1, "resolution_l1": 1},
+        TOPICAL | {"step": 2, "ami_topic_l1": 0.6, "ami_language_l1": 0.2, "resolution_l1": 0.5},
+    ]
+    chosen = pick_shape(points, REFERENCE, MULTI, CAL)
+    assert chosen is not None and chosen["resolution_l1"] == 1
+    assert pick_shape(points[1:2], REFERENCE, MULTI, CAL) is None
+
+
+def test_the_emitted_profiles_load_as_the_services_take_them(tmp_path: Path) -> None:
+    live = json.loads((Path(engine.__file__).parent / "live.json").read_text(encoding="utf-8"))
+    growth = next(p["config"] for p in live if p["name"] == "gemini")
+    fields = [f.name for f in dataclasses.fields(engine.EngineConfig)]
+    analytics = {"lambda_ent": 0.25, "resolution_l1": 0.5, "resolution_l2": 0.25}
+    arm = {"name": "w", "embedder": "e", "batch_size": 1000, "centre": "static", "name_weight": 0.25}
+    result = {"arm": arm | {"analytics": analytics}, "caps": [97, 194], "rows": 9500}
+    (tmp_path / "w.json").write_text(json.dumps(result | {"config": {f: growth[f] for f in fields}}), encoding="utf-8")
+    np.savez_compressed(tmp_path / "w.means.npz", en=np.ones(3))
+    found = json.loads(emit_profiles(MULTI, tmp_path, tmp_path / "out", "w").read_text(encoding="utf-8"))
+    kinds = {p["kind"]: p["config"] for p in found["profiles"]}
+    assert kinds["growth"] == growth and engine.EngineConfig(**{f: kinds["growth"][f] for f in fields})
+    assert {m: kinds["growth"][m] for m in EXACT} == EXACT
+    assert Profile(**kinds["analytics"]).lambda_ent == 0.25
+    assert kinds["structural"] == {"mode": "absolute", "max_degree": 97, "link_degree": 19, "bridge_degree": 194}
+    assert found["IG_INGESTION_SEAL_MAX_CHUNKS"] == 1000 and (tmp_path / "out" / "w.means.npz").exists()
+    assert len(found["product_changes"]) == 2
