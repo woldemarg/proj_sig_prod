@@ -93,7 +93,12 @@ def test_the_process_registers_its_profile_set_runs_both_workers_and_is_ready_on
     entity.main()
     assert len(released) == 2  # both workers' jobs go back once the server returns
     [(registered, app, options)] = served
-    assert registered == [("resolution", "exact"), ("extractor", "parity"), ("extractor", "stub")]
+    assert registered == [
+        ("resolution", "exact"),
+        ("extractor", "multilingual"),
+        ("extractor", "parity"),
+        ("extractor", "stub"),
+    ]
     assert options == {"host": "127.0.0.1", "port": 8083, "log_config": None}
     with TestClient(app) as client:
         assert client.get("/ready").status_code == 200  # the database is at the schema this release reads

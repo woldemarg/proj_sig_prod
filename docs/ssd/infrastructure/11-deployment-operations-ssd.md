@@ -184,6 +184,9 @@ one override file, `deploy/compose/models.yaml`:
   the key's line empty. The same substitutions name the embedder's embedding and growth profiles and add
   `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+  [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
+  `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
+  to the other one is served after the variable is changed and the project brought up again.
   [Proposed, PL-109] It also mounts the host's Google credentials file that `IG_VERTEX_CREDENTIALS` names, read-only,
   at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
@@ -460,7 +463,11 @@ since that driver reports none per process: both models resident and idle hold 3
 by the drop when it restarted, and the extractor 0.8); the embeddings server reached its share, 3.0 GiB, while a
 load's documents were embedded in the route's batches of 64, and the extractor peaked at 2.6 GiB over a load's seven
 batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was 5.3 GiB of 8, the
-desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. The embeddings
+desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. [Proposed, PL-117]
+The multilingual extractor, measured the same way on the same card beside the resident embeddings server (L3.3), holds
+1.26 GiB idle and peaked at 3.0 GiB over a load of 2,278 chunks of at most 960 characters in seven batches of up to
+387 texts, then went back to its idle figure; the card's peak was 5.7 GiB of 8, the desktop's 0.4 GiB included. Its
+share, and so the free memory its start-up asks for, stay as they are. The embeddings
 server has no room left in its share: the allocator's expandable segments, set for the extractor only, are its
 first remedy too, and a smaller batch of the route the next, both measured before they are relied on.
 Each process checks the free memory before it loads and refuses with the numbers, and both release the
