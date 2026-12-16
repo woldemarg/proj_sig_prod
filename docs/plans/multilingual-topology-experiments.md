@@ -230,8 +230,9 @@ growth-values family.
 - hold their median `AMI_t` (L1) within 0.02 of B2's best;
 - keep the first batch within 90 s and the later batches' 95th percentile within 30 s.
 
-Times are wall times with the stage's processes in parallel. A breach is measured again alone before it decides. B2
-sets the growth batch only; how often analytics runs stays 05 A-6's policy, which the report may revise.
+Times are wall times with the stage's processes in parallel. A breach is measured again alone before it decides
+(`topology.py run --alone`, whose times B2 then reads). B2 sets the growth batch only; how often analytics runs stays
+05 A-6's policy, which the report may revise.
 
 **The cap rule:** `cap(B) = min(500, round(200 · √(B / 400)))`, which gives 200, 316, 447 and 500, with
 `dictionary_k_step` = round(cap / 10). The sweep therefore keeps about 10 fits, and both caps stay below the vector

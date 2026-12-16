@@ -262,6 +262,9 @@ def test_b2_takes_the_largest_ready_batch_within_the_tolerance_and_the_time_limi
     assert pick_b2(design, judged, results, "e") == "b2000"  # within 0.02 of the best (0.62)
     results["b2000"] = seeds(ami_topic_l1=0.61, later_p95_seconds=[10, 31, None])  # over the later batches' 30 s
     assert pick_b2(design, judged, results, "e") == "b1000"
+    results["b2000.alone"] = seeds(later_p95_seconds=[10, 12, 9])  # measured again alone: within the limit
+    assert pick_b2(design, judged, results, "e") == "b2000"
+    del results["b2000.alone"]
     judged["b1000"]["verdict"] = False
     assert pick_b2(design, judged, results, "e") == "b400"
 

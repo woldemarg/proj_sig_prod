@@ -9,12 +9,14 @@ corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multiling
                                                    either layer (IG_ADMIN_DATABASE_URL); with --texts, the texts
                                                    beside it in `<file>.texts.json`. Both files hold the texts'
                                                    content and stay outside the repository
-    topology.py run <design> <dir> [arm ..] [--holdout]
+    topology.py run <design> <dir> [arm ..] [--holdout | --alone]
                                                    each arm, or those named: its vectors (`<dir>/<vectors>.npz`)
                                                    transformed, its values fitted, fixed or transferred, then a
                                                    growth per seed with the marker panel along the growth curve;
                                                    `<dir>/<arm>.json`. --holdout fits on the first batches only
-                                                   (`<dir>/<arm>.holdout.json`)
+                                                   (`<dir>/<arm>.holdout.json`); --alone is the run that measures
+                                                   a time limit's breach again, with nothing else running
+                                                   (`<dir>/<arm>.alone.json`; #260's B2)
     topology.py shape <design> <dir> <arm>         the arm's seed-42 graph without regrowing, under the design's
                                                    grid of related peers and floors and analytics values; a grid in
                                                    two steps (#260) varies peers, the entity weight, the hub caps and
@@ -761,6 +763,7 @@ def main() -> int:
     run.add_argument("dir", type=Path)
     run.add_argument("arms", nargs="*")
     run.add_argument("--holdout", action="store_true")
+    run.add_argument("--alone", action="store_true")
     shown = commands.add_parser("shape")
     shown.add_argument("design", type=Path)
     shown.add_argument("dir", type=Path)
@@ -809,7 +812,7 @@ def main() -> int:
             same_as_stack(data)
         result, grown = run_arm(arm, design, data, reference_data, print_line, holdout, means, stop, targets)
         result["provenance"] = provenance(args.design)
-        stem = f"{arm['name']}.holdout" if holdout else arm["name"]
+        stem = arm["name"] + (".holdout" if holdout else "") + (".alone" if args.alone else "")
         (args.dir / f"{stem}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
         if not holdout:
             arrays = {key: getattr(grown, key) for key in ("centroids", "act_chunk", "act_concept", "act_weight")}
