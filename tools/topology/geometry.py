@@ -1,8 +1,12 @@
-"""The vectors' geometry for the topology experiments (`docs/plans/gemini-topology-experiments.md`): the transforms
-an arm applies, the geometry card, the cone ratio and the transfer of a reference profile's values into another
-geometry. Pure functions of unit rows; nothing here grows a graph.
+"""The vectors' geometry for the topology experiments (`docs/plans/gemini-topology-experiments.md`,
+`docs/plans/multilingual-topology-experiments.md`): the transforms an arm applies, the language group of a text, the
+geometry card and its neighbour measures, the cone ratio and the transfer of a reference profile's values into another
+geometry. Pure functions of unit rows and texts; nothing here grows a graph.
 
-    geometry.py card <vectors.npz> [--centre] [--mean-batches N] [--components K]
+    geometry.py card <vectors.npz> [--centre] [--mean-batches N] [--components K] [--labels PATTERN]
+
+With `--labels`, the documents' titles (`export`'s `titles`) give each row a topic and a language through the
+pattern's groups `topic` and `lang`, and the card adds the neighbour measures (`crossing`).
 
 The cone ratio `ρ = (1 − mean cosine of the arm's rows) / (1 − mean cosine of the reference's rows)` measures how
 much narrower the arm's cone is. A quantile map sends a value `v` of the reference's cosine distribution to the value
@@ -14,7 +18,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +32,9 @@ BLOCK = 1024  # query rows per block of the exact nearest-neighbour search
 QUANTILES = (0.05, 0.25, 0.5, 0.75, 0.95)
 PAIR_VALUES = ("min_assign_threshold", "max_assign_threshold", "min_activation_alignment", "related_to_min_weight")
 NEAREST_VALUES = ("soft_merge_low",)  # a merge compares a concept with its nearest one, not a random one
+CYRILLIC, LATIN = re.compile(r"[\u0400-\u04ff]"), re.compile(r"[A-Za-z]")
+UK, RU = re.compile("[іїєґ]"), re.compile("[ыэъё]")
+LANGUAGES = ("en", "uk", "ru")
 
 
 def unit(x: np.ndarray) -> np.ndarray:
@@ -33,13 +42,57 @@ def unit(x: np.ndarray) -> np.ndarray:
     return (x / np.where(norms == 0, 1, norms)).astype(np.float32)
 
 
-def transform(x: np.ndarray, ends: np.ndarray, arm: dict[str, Any], upto: int | None = None) -> np.ndarray:
-    """The arm's vectors: as stored, or less the mean of the sample rows, then less their top `components` principal
-    directions, at unit length. The sample is the first `mean_batches` batches, else every row before `upto` (the
-    hold-out's fitting rows), else every row."""
+def group(text: str) -> str:
+    """A text's language group from its letters alone, with no model: `en` when Latin letters are at least as many as
+    Cyrillic ones; else `uk` or `ru` by which of their own letters (і ї є ґ against ы э ъ ё) are more; on a tie,
+    `cyrillic`, which takes the mean of all Cyrillic rows."""
+    lower = text.lower()
+    if len(LATIN.findall(lower)) >= len(CYRILLIC.findall(lower)):
+        return "en"
+    uk, ru = len(UK.findall(lower)), len(RU.findall(lower))
+    return "uk" if uk > ru else "ru" if ru > uk else "cyrillic"
+
+
+def static_means(x: np.ndarray, groups: np.ndarray) -> dict[str, np.ndarray]:
+    """The means a static transform ships with the profile: of all rows, of each script (`latin`: the `en` rows;
+    `cyrillic`: the rest) and of each language that has rows."""
+    x64, latin = x.astype(np.float64), groups == "en"
+    found = {"global": x64.mean(axis=0), "latin": x64[latin].mean(axis=0), "cyrillic": x64[~latin].mean(axis=0)}
+    return found | {name: x64[groups == name].mean(axis=0) for name in LANGUAGES if (groups == name).any()}
+
+
+def static_keys(groups: np.ndarray, by: str) -> list[str]:
+    """Each row's mean under `by`: `global`, `script` (Latin or Cyrillic) or `language` (a tie takes the Cyrillic
+    mean)."""
+    if by == "global":
+        return ["global"] * len(groups)
+    if by == "script":
+        return ["latin" if g == "en" else "cyrillic" for g in groups.tolist()]
+    return [g if g in LANGUAGES else "cyrillic" for g in groups.tolist()]
+
+
+def transform(
+    x: np.ndarray,
+    ends: np.ndarray,
+    arm: dict[str, Any],
+    upto: int | None = None,
+    groups: np.ndarray | None = None,
+    means: dict[str, np.ndarray] | None = None,
+) -> np.ndarray:
+    """The arm's vectors, at unit length: as stored; less a static mean per row (`centre: static`, the `means` of
+    another set, chosen by `by` from the rows' `groups`); or less the mean of the sample rows, then less their top
+    `components` principal directions. The sample is the first `mean_rows` rows, else the first `mean_batches`
+    batches, else every row before `upto` (the hold-out's fitting rows), else every row."""
     if not arm.get("centre"):
         return x
-    rows = int(ends[arm["mean_batches"] - 1]) if arm.get("mean_batches") else (upto or len(x))
+    if arm["centre"] == "static":
+        assert means is not None and groups is not None
+        keys = static_keys(groups, arm.get("by", "global"))
+        return unit(x.astype(np.float64) - np.stack([means.get(k, means["global"]) for k in keys]))
+    if arm.get("mean_rows"):
+        rows = arm["mean_rows"]
+    else:
+        rows = int(ends[arm["mean_batches"] - 1]) if arm.get("mean_batches") else (upto or len(x))
     sample = x[: min(rows, upto or rows)].astype(np.float64)
     mean = sample.mean(axis=0)
     y = x.astype(np.float64) - mean
@@ -139,6 +192,46 @@ def card(x: np.ndarray, ends: np.ndarray, before: np.ndarray | None = None) -> d
     return found
 
 
+def crossing(
+    x: np.ndarray, documents: np.ndarray, topics: np.ndarray, languages: np.ndarray
+) -> dict[str, float | None]:
+    """L3.1b's neighbour measures (`docs/reports/demo-l3-probes.md`): each row's 10 nearest rows of other documents;
+    `s_topic`, the mean share of them with the row's topic; `s_cross`, with its topic in another language; `e_cross`,
+    the share of other-language rows among the rows of its topic in other documents; `X` = mean `s_cross` / mean
+    `e_cross`, 1 when language does not matter within a topic."""
+    index = np.empty((len(x), NEIGHBOURS), dtype=np.int64)
+    for start in range(0, len(x), BLOCK):
+        sims = x[start : start + BLOCK].astype(np.float32) @ x.T.astype(np.float32)
+        sims[documents[start : start + BLOCK, None] == documents[None, :]] = -np.inf  # the row's own document
+        index[start : start + len(sims)] = np.argpartition(-sims, NEIGHBOURS, axis=1)[:, :NEIGHBOURS]
+    same = topics[index] == topics[:, None]
+    s_topic, s_cross = same.mean(axis=1), (same & (languages[index] != languages[:, None])).mean(axis=1)
+    in_topic, in_document = Counter(topics.tolist()), Counter(documents.tolist())
+    in_language = Counter(zip(topics.tolist(), languages.tolist(), strict=True))
+    e_cross = np.array(
+        [
+            (in_topic[t] - in_language[t, la]) / max(1, in_topic[t] - in_document[d])
+            for t, la, d in zip(topics.tolist(), languages.tolist(), documents.tolist(), strict=True)
+        ]
+    )
+    return {
+        "s_topic": round(float(s_topic.mean()), 4),
+        "s_cross": round(float(s_cross.mean()), 4),
+        "e_cross": round(float(e_cross.mean()), 4),
+        "x_cross": round(float(s_cross.mean() / e_cross.mean()), 4) if e_cross.mean() else None,
+    }
+
+
+def labels(titles: np.ndarray, documents: np.ndarray, pattern: str) -> tuple[np.ndarray, np.ndarray]:
+    """Each row's topic and language, from its document's title by `pattern`'s groups `topic` and `lang`."""
+    found = [re.fullmatch(pattern, str(title)) for title in titles.tolist()]
+    if missing := [str(t) for t, m in zip(titles.tolist(), found, strict=True) if m is None]:
+        raise SystemExit(f"{len(missing)} titles do not match the label pattern, e.g. {missing[0]!r}")
+    topic = np.array([m["topic"] for m in found if m is not None])
+    language = np.array([m["lang"] for m in found if m is not None])
+    return topic[documents], language[documents]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["card"])
@@ -146,12 +239,18 @@ def main() -> int:
     parser.add_argument("--centre", action="store_true")
     parser.add_argument("--mean-batches", type=int)
     parser.add_argument("--components", type=int, default=0)
+    parser.add_argument("--labels")
     args = parser.parse_args()
     with np.load(args.vectors) as data:
-        x, ends = data["x"], data["ends"]
+        loaded = dict(data)
+    x, ends = loaded["x"], loaded["ends"]
     arm = {"centre": args.centre, "mean_batches": args.mean_batches, "components": args.components}
     y = transform(x, ends, arm)
-    print(json.dumps(card(y, ends, x if args.centre else None)))
+    found = card(y, ends, x if args.centre else None)
+    if args.labels:
+        topics, languages = labels(loaded["titles"], loaded["documents"], args.labels)
+        found |= crossing(y, loaded["documents"], topics, languages)
+    print(json.dumps(found))
     return 0
 
 

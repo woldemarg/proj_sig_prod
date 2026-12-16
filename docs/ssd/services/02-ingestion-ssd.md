@@ -111,6 +111,10 @@ denser text can still pass the window and is counted as truncated. On the probe'
 mixed texts of three languages, 960 / 128 with `parity`'s separators kept the map's topics within 0.05 of 1,024 / 128
 by the report's rule, under the default profiles, and made 7 % more chunks. It becomes the demonstration's chunking
 profile if the candidate model is adopted ([report](../../reports/demo-l3-probes.md), «Grouping and chunk size»).
+[Proposed, PL-118] The model was adopted (PL-117), so `live.json` (section 3.2) holds that profile as `multilingual`,
+which the model stack binds with the extractor of the same name; the binding of profiles to a corpus refuses a
+chunking profile longer than the bound extractor profile's `max_chunk_chars`
+([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
 
 ### 3.2 Embedding profile
 
@@ -145,11 +149,12 @@ centred 384-dimension vectors. O-2 stays open for production.
 
 [Proposed, PL-97] **The service's profile sets.** Ingestion registers its profile sets at start, before its listener
 answers, as every other service does: `profiles.json` (the parity chunking and embedding profiles) and `live.json`
-beside it, which holds two embedding profiles. `live` is the stub's route without centring, the profile a corpus of
-the stub stack binds; `qwen3` is the Qwen3 profile above, the model the stack serves under its model override. O-2 is
-thereby decided for a new corpus of this deployment: Qwen3-Embedding-0.6B, 1,024 dimensions, no centring. A profile's
-id is its kind, its name and a hash of its content, none of which changes, so the ids are those the M-demo live
-corpus bound. A deployment names which of them a new corpus binds
+beside it, which holds two embedding profiles ([Proposed, PL-118] and the `multilingual` chunking profile, section 3.1).
+`live` is the stub's route without centring, the profile a corpus of the stub stack binds; `qwen3` is the Qwen3 profile
+above, the model the stack serves under its model override. O-2 is thereby decided for a new corpus of this deployment:
+Qwen3-Embedding-0.6B, 1,024 dimensions, no centring. A profile's id is its kind, its name and a hash of its content,
+none of which changes, so the ids are those the M-demo live corpus bound. A deployment names which of them a new
+corpus binds
 ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin));
 the retrieval gate's corpus keeps its own profiles with its tool.
 
@@ -484,7 +489,9 @@ latent growth: the engine mints concepts from the orphans of one batch, and its 
 of batch sizes ([04 §7.2](04-graph-ssd.md#72-latent-growth)). Batch boundaries are recorded with the batch, so a
 regrow replays them as they were sealed; no other service's profile is read here. [Proposed] `dev` and `ci` start
 with `seal.max_chunks = 400`, the size of the prototype's batches (3,115 chunks in eight batches on the reference
-corpus; lac: `docs/v4-entity-bridges/health-markers.md`); [Proposed, PL-105] the end of a load, the client of a
+corpus; lac: `docs/v4-entity-bridges/health-markers.md`), a size never calibrated: [Proposed, PL-119] the
+multilingual experiments measure 400 to 4,000 with a concept cap that grows with it
+([plan](../../plans/multilingual-topology-experiments.md)); [Proposed, PL-105] the end of a load, the client of a
 submission without titles or an operator seals the rest.
 
 ### 7.4 Deletion

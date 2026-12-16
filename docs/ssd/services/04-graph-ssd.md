@@ -178,6 +178,12 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
      The embedding profile and search do not change, and a corpus moves by `regrow` (section 7.7).
    - **3b. A frozen transform of the vectors**, only when 3a is not adoptable: the vectors minus a frozen mean, never a
      running one (ING-6), and optionally minus the leading directions. Where the transform lives is G-8 (below).
+   - **3c. Multilingual corpora.** [Proposed, PL-119] A corpus of several languages can grow a map that groups by
+     language rather than by topic. Its calibration also reads, on a labelled set, each level's agreement with the
+     topics and with the languages, and may take a static mean per script or language (a constant of the profile,
+     so G-8's placement A is open to it), hub caps that grow with `N` (section 3.2, G-3) and the name layer's term in
+     the supergraph's weight ([05 §12](05-analytics-ssd.md#12-open-questions-and-decisions), A-2). Its rules and arms
+     are pre-registered in the [multilingual experiments' plan](../../plans/multilingual-topology-experiments.md), not run.
 4. **Gate and hold-out.** An arm is adoptable only when it is *no worse than the control* and passes the hold-out.
    Among adoptable arms the cheapest family wins (growth values, then a stored transform, then a model request), a tie
    going to the higher agreement with the documents. If no arm is adoptable, no growth profile is calibrated and the
@@ -662,7 +668,7 @@ Acceptance criteria:
 |---|---|---|
 | G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Accepted (2026-12-04): [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
 | G-2 | Consolidation thresholds (`merge_cosine`, `merge_anchor_overlap`, `split_size`) and schedule. | Open; no validated values exist. Needed: an experiment on the evaluation corpora. |
-| G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. |
+| G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. [Proposed, PL-119] The multilingual experiments measure one scaling, `max_degree` = ⌊√N⌋ and `bridge_degree` = 2⌊√N⌋, against the `absolute` caps ([plan](../../plans/multilingual-topology-experiments.md)). |
 | G-4 | When to regrow after retirements. | Open; the metric is defined, the threshold is not. |
 | G-5 | An epoch is a lower bound, not a snapshot. Exact snapshots would need versioned rows in the largest tables. No consumer needs exactness: every derived structure is replaced by the next run and names its basis. | Proposed; revisit if a consumer must reproduce a past state |
 | G-6 | Does the latent layer keep the prototype's vector space (centred, 384 dimensions) or move to the uncentred space of the validated retrieval result? Decided with O-2 in [01 §16](../01-target-architecture.md#16-open-questions); either way it is one `embedding` profile per growth run. | Open |

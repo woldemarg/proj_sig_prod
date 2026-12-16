@@ -1,8 +1,9 @@
 """The ingestion process (02 §9; plan decision 11): `python -m ig_ingestion` serves the ingestion API on the main thread
 and runs two workers on daemon threads, once it has registered the service's profile sets (09 §3.1: `profiles.json`,
-the parity set; `live.json`, the `live`, `qwen3` and `gemini` embedding profiles, 02 §3.2): the documents' and the
-loads' (`ig_ingestion.loader.handler`, 02 §7.7), so that documents are processed while a load still fetches. When the
-server stops, the jobs being run go back to the queue (11 §9); a step stopped part-way rolls back.
+the parity set; `live.json`, the `live`, `qwen3` and `gemini` embedding profiles and the `multilingual` chunking
+profile, 02 §3.2): the documents' and the loads' (`ig_ingestion.loader.handler`, 02 §7.7), so that documents are
+processed while a load still fetches. When the server stops, the jobs being run go back to the queue (11 §9); a step
+stopped part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `ingestion`; `IG_BLOB_STORE_URL` is a `file://` URL of the blob directory;
 `IG_LLM_GATEWAY_URL` and `IG_SERVICE_TOKEN` reach the LLM gateway as caller `ingestion`. A load fetches its titles

@@ -4,10 +4,14 @@ from geometry import (
     PAIR_VALUES,
     card,
     cone_ratio,
+    crossing,
+    group,
+    labels,
     mean_cosine,
     neighbours,
     quantile_map,
     rules,
+    static_means,
     transfer,
     transform,
     unit,
@@ -111,3 +115,68 @@ def test_the_card_reads_the_cone_and_a_transform_that_moves_no_neighbour() -> No
     assert found["halves_cosine"] > 0.9  # the shared component is in both halves
     assert found["neighbour_overlap"] == 1.0
     assert "neighbour_overlap" not in card(x, ENDS * 5 // 3)
+
+
+def test_a_frozen_mean_in_rows_comes_from_the_first_rows_whatever_the_batches() -> None:
+    x = cone()
+    frozen = transform(x, ENDS, {"centre": True, "mean_rows": 50})
+    np.testing.assert_allclose(frozen, unit(x.astype(np.float64) - x[:50].astype(np.float64).mean(axis=0)), atol=1e-6)
+    np.testing.assert_allclose(frozen, transform(x, np.array([10, 120]), {"centre": True, "mean_rows": 50}))
+
+
+def test_the_language_group_reads_the_letters_alone() -> None:
+    assert group("abc def") == "en" and group("") == "en"  # no letters: Latin by the tie
+    assert group("ааа ббб і") == "uk" and group("ааа ббб ы") == "ru"
+    assert group("ааа ббб") == "cyrillic" and group("ааа ї ы") == "cyrillic"  # a tie of the own letters
+    assert group("abcd ааа і") == "en" and group("abc ааа і") == "uk"  # a tie of the scripts is Latin
+    assert group("ЇЄҐ") == "uk"  # case does not matter
+
+
+def two_languages(seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Two topics in two languages, four documents of five rows each: a row is its topic's direction, its language's
+    larger direction and noise."""
+    rng = np.random.default_rng(seed)
+    cells = [(t, la, d) for t in range(2) for la in range(2) for d in range(4)]
+    topic = np.repeat([t for t, _, _ in cells], 5)
+    language = np.repeat([la for _, la, _ in cells], 5)
+    documents = np.repeat(np.arange(len(cells)), 5)
+    x = unit(np.eye(16)[topic] + 3 * np.eye(16)[2 + language] + 0.3 * rng.normal(size=(len(topic), 16)))
+    return x, documents, np.array(["t0", "t1"])[topic], np.array(["en", "uk"])[language]
+
+
+def test_language_means_lift_the_cross_language_index_and_a_global_mean_does_not() -> None:
+    x, documents, topics, languages = two_languages()
+    means = static_means(x, languages)
+    assert set(means) == {"global", "latin", "cyrillic", "en", "uk"}
+    np.testing.assert_allclose(means["uk"], x[languages == "uk"].astype(np.float64).mean(axis=0))
+    np.testing.assert_array_equal(means["cyrillic"], means["uk"])  # the only Cyrillic language here
+    raw = crossing(x, documents, topics, languages)["x_cross"]
+    centred = crossing(
+        transform(x, ENDS, {"centre": "static", "by": "global"}, None, languages, means), documents, topics, languages
+    )
+    by_language = transform(x, ENDS, {"centre": "static", "by": "language"}, None, languages, means)
+    lifted = crossing(by_language, documents, topics, languages)
+    low, high, topic = centred["x_cross"], lifted["x_cross"], lifted["s_topic"]
+    assert raw is not None and low is not None and high is not None and topic is not None
+    assert raw < 0.2 and low < 0.2 < 0.8 < high
+    assert topic > 0.9 and lifted["e_cross"] == pytest.approx(20 / 35, abs=1e-4)  # 20 of a topic's other 35 rows
+
+
+def test_a_static_transform_takes_the_given_means_never_the_rows_own() -> None:
+    x, _, _, languages = two_languages()
+    other = two_languages(seed=5)[0]
+    means = static_means(other, languages)
+    moved = transform(x, ENDS, {"centre": "static", "by": "script"}, None, languages, means)
+    keys = np.where(languages == "en", "latin", "cyrillic")
+    np.testing.assert_allclose(moved, unit(x.astype(np.float64) - np.stack([means[k] for k in keys])), atol=1e-6)
+    ties = np.array(["cyrillic"] * len(x))  # a tie takes the Cyrillic mean under `language`
+    tied = transform(x, ENDS, {"centre": "static", "by": "language"}, None, ties, means)
+    np.testing.assert_allclose(tied, unit(x.astype(np.float64) - means["cyrillic"]), atol=1e-6)
+
+
+def test_the_labels_come_from_the_titles_by_the_pattern() -> None:
+    titles = np.array(["01-t01-en", "02-t02-uk"])
+    topics, languages = labels(titles, np.array([0, 0, 1]), r"^(?P<nn>\d{2})-(?P<topic>t\d{2})-(?P<lang>en|uk|ru)$")
+    assert topics.tolist() == ["t01", "t01", "t02"] and languages.tolist() == ["en", "en", "uk"]
+    with pytest.raises(SystemExit, match="1 titles"):
+        labels(np.array(["01-t01-en", "other"]), np.array([0, 1]), r"^(?P<nn>\d{2})-(?P<topic>t\d{2})-(?P<lang>en)$")

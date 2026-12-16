@@ -1,10 +1,17 @@
-"""The pre-registered rule of the topology experiments (`docs/plans/gemini-topology-experiments.md`; every parameter
-in `design.json`'s `rule`) over the arms' result files: one-sided bounds from the control's seeds, the guards, the
-verdict, the label for the report, the hold-out and the adoption order; and the scores of the candidate health
-bounds, which gate nothing.
+"""The pre-registered rule of the topology experiments over the arms' result files. #206
+(`docs/plans/gemini-topology-experiments.md`, `design.json`): one-sided bounds from the control's seeds, the guards,
+the verdict, the label for the report, the hold-out and the adoption order; and the scores of the candidate health
+bounds, which gate nothing. #260 (`docs/plans/multilingual-topology-experiments.md`, `design-multilingual.json`, whose
+rule has `grouping`): *multilingual-ready* against the reference of the same set, the screen of stage A, the choices
+of B1 and B2, the hold-out of C, the pick of a `shape` grid and the winner's profiles.
 
-    verdict.py <design> <dir> [--table]   one JSON object (the bounds, each arm's judgement, the adopted arm or
-                                          none), or with --table the report's table
+    verdict.py <design> <dir> [--table]           one JSON object (the bounds, each arm's judgement, the adopted arm or
+                                                  none; for #260 the stages' choices), or with --table the table
+    verdict.py <design> <dir> --shape <arm>       #260: the point of the arm's `shape` grid the rule picks
+    verdict.py <design> <dir> --emit-profiles <out> <arm>
+                                                  #260: the arm's growth, analytics and structural profiles in the
+                                                  services' `live.json` shape, its batch size, its static means and
+                                                  the product changes it needs, in `<out>/<arm>.json`
 """
 
 from __future__ import annotations
@@ -12,10 +19,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shutil
 import statistics
 import sys
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
+
+from ig_graph.latent import EXACT
 
 Bounds = dict[str, tuple[float, float]]
 ANSWER = {True: "yes", False: "no", None: "unknown"}
@@ -135,6 +146,227 @@ def adopt(design: dict[str, Any], judged: dict[str, dict[str, Any]], results: di
     return str(min(adoptable, key=key)["name"])
 
 
+def grouping(result: dict[str, Any], rule: dict[str, Any], chosen: str) -> dict[str, bool]:
+    """*By topic*, at every seed: level 1's `AMI_t` at least `ratio` × its `AMI_l`; the same at level 2 with `AMI_t`
+    at least `l2_topic_floor`; level 2's communities within the set's `l2_range`."""
+    rule, seen = rule["grouping"], finals(result)
+    low, high = rule["l2_range"][chosen]
+    return {
+        "l1": all(f["ami_topic_l1"] >= rule["ratio"] * f["ami_language_l1"] for f in seen),
+        "l2": all(
+            f["ami_topic_l2"] >= rule["ratio"] * f["ami_language_l2"] and f["ami_topic_l2"] >= rule["l2_topic_floor"]
+            for f in seen
+        ),
+        "l2_range": all(low <= f["communities_l2"] <= high for f in seen),
+    }
+
+
+def ready(
+    result: dict[str, Any], reference: dict[str, Any], design: dict[str, Any], arm: dict[str, Any]
+) -> dict[str, Any]:
+    """*Multilingual-ready*: every primary marker within the reference's one-sided bound and every absolute floor
+    at every seed, by topic, the concept count within its band of the reference's first seed (wider from
+    `large_batch` rows a batch), and level 1's `AMI_t` not below the reference's lowest seed by more than
+    `topic_margin`."""
+    rule = design["rule"]
+    holds = {
+        marker: all(low <= value <= high for value in values(result, marker))
+        for marker, (low, high) in bounds(reference, rule).items()
+    }
+    target, band = values(reference, "concepts")[0], rule["concepts_band"]
+    low, high = rule["concepts_band_large"] if arm.get("batch_size", 0) >= rule["large_batch"] else (1 - band, 1 + band)
+    guard = {
+        "concepts": all(target * low <= c <= target * high for c in values(result, "concepts")),
+        "topic": min(values(result, "ami_topic_l1")) >= min(values(reference, "ami_topic_l1")) - rule["topic_margin"],
+    }
+    floors, topic = scores(result, rule["absolute"]), grouping(result, rule, arm["set"])
+    parts = [*holds.values(), *floors.values(), *topic.values(), *guard.values()]
+    return {"holds": holds, "floors": floors, "grouping": topic, "guards": guard, "verdict": all(parts)}
+
+
+def median(result: dict[str, Any], marker: str) -> float:
+    return float(statistics.median(values(result, marker)))
+
+
+def screen(design: dict[str, Any], arm: dict[str, Any], result: dict[str, Any]) -> bool:
+    """Stage A: a control always goes on; a transform when its card's `X` is at least `x_floor` and its level 1 is
+    not by language at any seed (`AMI_l` ≥ `ratio` × `AMI_t`, L3.1b's rule)."""
+    if arm.get("family", "control") == "control":
+        return True
+    rule = design["rule"]
+    by_language = any(f["ami_language_l1"] >= rule["grouping"]["ratio"] * f["ami_topic_l1"] for f in finals(result))
+    return (result.get("card", {}).get("x_cross") or 0) >= rule["x_floor"] and not by_language
+
+
+def pick_b1(design: dict[str, Any], judged: dict[str, Any], results: dict[str, Any], embedder: str) -> str | None:
+    """B1: the cheapest multilingual-ready configuration (`b1_order` over the arms' families), a tie to the higher
+    median `AMI_t` at level 1."""
+    order = design["rule"]["b1_order"]
+    found = [
+        arm
+        for arm in design["arms"]
+        if arm.get("stage") == "B1"
+        and arm.get("embedder") == embedder
+        and arm.get("family") in order
+        and judged.get(arm["name"], {}).get("verdict")
+    ]
+    best = min(
+        found, key=lambda a: (order.index(a["family"]), -median(results[a["name"]], "ami_topic_l1")), default=None
+    )
+    return None if best is None else str(best["name"])
+
+
+def pick_b2(design: dict[str, Any], judged: dict[str, Any], results: dict[str, Any], embedder: str) -> str | None:
+    """B2: among the interleaved arms that are multilingual-ready, those whose median `AMI_t` at level 1 is within
+    `b2_tolerance` of the best and whose first batch and later batches' 95th percentile keep their limits; the
+    largest batch, a tie to the higher median `AMI_t`."""
+    rule = design["rule"]
+    ready_arms = [
+        arm
+        for arm in design["arms"]
+        if arm.get("stage") == "B2"
+        and arm.get("embedder") == embedder
+        and arm.get("order") == "interleaved"
+        and judged.get(arm["name"], {}).get("verdict")
+    ]
+    if not ready_arms:
+        return None
+    best = max(median(results[a["name"]], "ami_topic_l1") for a in ready_arms)
+    kept = [
+        a
+        for a in ready_arms
+        if median(results[a["name"]], "ami_topic_l1") >= best - rule["b2_tolerance"]
+        and max(values(results[a["name"]], "first_seconds")) <= rule["first_seconds"]
+        and max(v or 0 for v in values(results[a["name"]], "later_p95_seconds")) <= rule["later_p95_seconds"]
+    ]
+    chosen = max(kept, key=lambda a: (a["batch_size"], median(results[a["name"]], "ami_topic_l1")), default=None)
+    return None if chosen is None else str(chosen["name"])
+
+
+def pick_shape(
+    points: list[dict[str, Any]], reference: dict[str, Any], design: dict[str, Any], arm: dict[str, Any]
+) -> dict[str, Any] | None:
+    """The `shape` point the rule picks: of the last step's points that are multilingual-ready on their one seed,
+    the highest `AMI_t` − `AMI_l` at level 1."""
+    last = max(point.get("step", 1) for point in points)
+    passing = [
+        point
+        for point in points
+        if point.get("step", 1) == last
+        and ready({"runs": [{"curve": {"1": point}}]}, reference, design, arm)["verdict"]
+    ]
+    return max(passing, key=lambda p: p["ami_topic_l1"] - p["ami_language_l1"], default=None)
+
+
+def decide_multilingual(design: dict[str, Any], results: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Each arm's readiness against the reference of its set, stage A's screen, B1's and B2's choices per embedder
+    and C's hold-out of B2's choice (the arm `like` it); none while a control differs from the stack's numbers."""
+    if failed := sorted(name for name, result in results.items() if result.get("control_passed") is False):
+        raise SystemExit(f"no verdict: {', '.join(failed)} did not reproduce the stack's numbers")
+    judged: dict[str, Any] = {}
+    for arm in design["arms"]:
+        reference = results.get(design["reference"]["arms"].get(arm.get("set", ""), ""))
+        if (result := results.get(arm["name"])) is not None and reference is not None:
+            judged[arm["name"]] = ready(result, reference, design, result["arm"]) | {"gated": bool(result.get("gated"))}
+    embedders = sorted({arm["embedder"] for arm in design["arms"] if "embedder" in arm})
+    stage_a = [
+        a["name"]
+        for a in design["arms"]
+        if a.get("stage") == "A" and a["name"] in results and screen(design, a, results[a["name"]])
+    ]
+    b1 = {e: pick_b1(design, judged, results, e) for e in embedders}
+    b2 = {e: pick_b2(design, judged, results, e) for e in embedders}
+    held = {
+        e: next((judged.get(a["name"], {}).get("verdict") for a in design["arms"] if a.get("like") == b2[e]), None)
+        for e in embedders
+    }
+    return {"arms": judged, "stage_a": stage_a, "b1": b1, "b2": b2, "c": held}
+
+
+def table_multilingual(design: dict[str, Any], results: dict[str, dict[str, Any]], decided: dict[str, Any]) -> str:
+    """One row an arm: its stage, embedder, set and batch size, the agreements' ranges over the seeds, the card's
+    `X`, the health markers' ranges and the verdict."""
+    markers = [
+        "ami_topic_l1",
+        "ami_language_l1",
+        "ami_topic_l2",
+        "ami_language_l2",
+        "communities_l2",
+        "giant_share",
+        "isolated_share",
+        "l1_l2_ratio",
+        "concepts",
+    ]
+    head = ["arm", "stage", "embedder", "set", "batch", "X", *markers, "ready"]
+    lines = ["| " + " | ".join(head) + " |", "|---|---|---|---|" + "---:|" * (len(head) - 4)]
+    for arm in design["arms"]:
+        if (result := results.get(arm["name"])) is None:
+            continue
+        judged = decided["arms"].get(arm["name"], {})
+        cells = [
+            arm["name"],
+            arm.get("stage", "—"),
+            arm.get("embedder", "—"),
+            arm.get("set", "—"),
+            str(result["arm"].get("batch_size", "stack")),
+            str(result.get("card", {}).get("x_cross", "—")),
+            *(f"{min(values(result, m))}–{max(values(result, m))}" for m in markers),
+            ANSWER.get(judged.get("verdict"), "—") + (" (gated)" if judged.get("gated") else ""),
+        ]
+        lines.append("| " + " | ".join(cells) + " |")
+    return "\n".join(lines)
+
+
+def emit_profiles(design: dict[str, Any], directory: Path, out: Path, name: str) -> Path:
+    """The arm's configuration as the services take it: its growth values with the worker's exact modes, the
+    analytics profile with its values, the structural profile at its caps (`link_degree` = max(10, ⌊0.2·√N⌋), 04
+    §3.2), the batch size as `IG_INGESTION_SEAL_MAX_CHUNKS`, its static means beside it, and the product changes the
+    configuration needs before a deployment can take it."""
+    result = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
+    arm, caps = result["arm"], result["caps"]
+    listed = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
+    base = {p["name"]: p["config"] for p in listed}
+    changes = []
+    if arm.get("centre"):
+        changes.append("the vector transform at ingestion and on queries (04 G-8)")
+    if arm.get("name_weight"):
+        changes.append("the name layer's term in the supergraph's weight (ig_analytics.supergraph, 05 A-2)")
+    found = {
+        "arm": name,
+        "profiles": [
+            {
+                "kind": "growth",
+                "name": f"{arm.get('embedder', 'arm')}-multilingual",
+                "config": result["config"] | EXACT,
+            },
+            {
+                "kind": "analytics",
+                "name": "multilingual",
+                "config": base[design["analytics_profile"]] | arm.get("analytics", {}),
+            },
+            {
+                "kind": "structural",
+                "name": "multilingual",
+                "config": {
+                    "mode": "absolute",
+                    "max_degree": caps[0],
+                    "link_degree": max(10, math.floor(0.2 * math.sqrt(result["rows"]))),
+                    "bridge_degree": caps[1],
+                },
+            },
+        ],
+        "IG_INGESTION_SEAL_MAX_CHUNKS": arm.get("batch_size"),
+        "means": f"{name}.means.npz" if (directory / f"{name}.means.npz").exists() else None,
+        "product_changes": changes,
+    }
+    out.mkdir(parents=True, exist_ok=True)
+    if found["means"]:
+        shutil.copyfile(directory / f"{name}.means.npz", out / f"{name}.means.npz")
+    path = out / f"{name}.json"
+    path.write_text(json.dumps(found, indent=1), encoding="utf-8")
+    return path
+
+
 def read(design: dict[str, Any], directory: Path) -> dict[str, dict[str, Any]]:
     found = {}
     for arm in design["arms"]:
@@ -189,9 +421,24 @@ def main() -> int:
     parser.add_argument("design", type=Path)
     parser.add_argument("dir", type=Path)
     parser.add_argument("--table", action="store_true")
+    parser.add_argument("--shape", metavar="ARM")
+    parser.add_argument("--emit-profiles", nargs=2, metavar=("OUT", "ARM"))
     args = parser.parse_args()
     design = json.loads(args.design.read_text(encoding="utf-8"))
     results = read(design, args.dir)
+    if args.emit_profiles:
+        print(emit_profiles(design, args.dir, Path(args.emit_profiles[0]), args.emit_profiles[1]))
+        return 0
+    if args.shape:
+        arm = results[args.shape]["arm"]
+        points = json.loads((args.dir / f"{args.shape}.shape.json").read_text(encoding="utf-8"))
+        reference = results[design["reference"]["arms"][arm["set"]]]
+        print(json.dumps(pick_shape(points, reference, design, arm), indent=1))
+        return 0
+    if "grouping" in design["rule"]:
+        found = decide_multilingual(design, results)
+        print(table_multilingual(design, results, found) if args.table else json.dumps(found, indent=1))
+        return 0
     decided = decide(design, results)
     print(table(design, results, decided) if args.table else json.dumps(decided, indent=1))
     return 0

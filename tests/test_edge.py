@@ -121,7 +121,9 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
     }
     chosen = "${IG_EXTRACTOR:-multilingual}"  # one value for the extractor the coordinator binds and the process holds
     assert chosen in listed and extractor == chosen
-    assert {("extractor", "multilingual"), ("extractor", "parity")} <= configs.keys()  # IG_EXTRACTOR's two values
+    assert {
+        (k, v) for k in ("chunking", "extractor") for v in ("multilingual", "parity")
+    } <= configs.keys()  # its values
     stacks = {
         stack: (value.replace(chosen, "multilingual"), held.replace(chosen, "multilingual"), routes)
         for stack, (value, held, routes) in stacks.items()
@@ -132,6 +134,8 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         named = defaults[stack] = TypeAdapter(api.DefaultProfiles).validate_python(value)
         assert set(named.items()) <= configs.keys(), (stack, set(named.items()) - configs.keys())
         assert named["extractor"] == held, stack  # entity.extract refuses a job of another extractor profile
+        bound = configs["extractor", held].get("max_chunk_chars", configs["chunking", named["chunking"]]["chunk_size"])
+        assert configs["chunking", named["chunking"]]["chunk_size"] <= bound, stack  # else the binding refuses it
         served = json.loads(COMPOSE.with_name(routes).read_text(encoding="utf-8"))["routes"]
         wanted = {configs[pair]["route"] for pair in named.items() if "route" in configs[pair]}
         assert wanted <= served.keys(), (stack, wanted - served.keys())  # else its jobs wait for a route for ever

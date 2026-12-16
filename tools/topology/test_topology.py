@@ -1,6 +1,9 @@
 import dataclasses
 import json
+import math
+import re
 import sys
+from collections import Counter
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -8,26 +11,40 @@ from typing import Any
 import numpy as np
 import pytest
 import topology
+import verdict
 from geometry import unit
 from ig_analytics.profile import Profile
 from topology import (
     COARSE,
     COSINE,
+    STACK_CAPS,
     config,
+    curve_of,
+    cut,
     fit_factor,
     fit_peers,
     grow,
+    layer,
+    layers,
+    merged,
     panel,
+    prepare,
     profiles,
+    ranked,
     related,
+    resolved,
     run_arm,
+    same_as_stack,
     shape,
+    sublinear,
     trace,
 )
 
 PARITY = profiles("ig_graph", "parity")
 LIVE = {p["name"]: p["config"] for p in json.loads(files("ig_graph").joinpath("live.json").read_text(encoding="utf-8"))}
 DESIGN: dict[str, Any] = json.loads((Path(__file__).parent / "design.json").read_text(encoding="utf-8"))
+MULTI: dict[str, Any] = json.loads((Path(__file__).parent / "design-multilingual.json").read_text(encoding="utf-8"))
+PATTERN = MULTI["labels"]["s360"]
 ANALYTICS = Profile(**profiles("ig_analytics", DESIGN["analytics_profile"]))
 NONE: dict[str, Any] = {"rho": None, "values": {}}
 SNAPSHOT = ("centroids", "act_chunk", "act_concept", "act_weight")
@@ -201,3 +218,201 @@ def test_a_run_refuses_to_start_without_the_image_s_numeric_settings(monkeypatch
     with pytest.raises(SystemExit) as stopped:
         topology.main()
     assert stopped.value.code == 2
+
+
+def labelled() -> dict[str, Any]:
+    """`toy` with titles in the pattern (two topics, two languages, three documents of each pair), each row's language
+    group, and links of both layers: the toy's mentions and one of four names a row."""
+    data = toy()
+    titles = np.array([f"{i:02d}-t0{1 + i % 2}-{('en', 'uk')[(i // 2) % 2]}" for i in range(12)])
+    names = np.random.default_rng(3).integers(8, 12, 120)
+    links = [[row, a, 0] for row, a in data["mentions"].tolist()] + [[row, int(a), 1] for row, a in enumerate(names)]
+    return data | {
+        "titles": titles,
+        "groups": np.array([t[-2:] for t in titles])[data["documents"]],
+        "links": np.array(links),
+    }
+
+
+def multi(**changes: Any) -> dict[str, Any]:
+    """The multilingual design on the toy: its rule, two seeds, the toy's sets."""
+    sets = {"all": {"corpus": "s360"}, "one": {"corpus": "s360", "topics": ["t01"]}}
+    reference = MULTI["reference"] | {"arms": {"all": "ref"}}
+    return MULTI | {"seeds": [42, 7], "sets": sets, "reference": reference} | changes
+
+
+def test_a_batch_takes_whole_documents_while_its_total_stays_within_the_cap() -> None:
+    documents = np.repeat([0, 1, 2, 3], [3, 4, 2, 5])
+    assert cut(documents, 6).tolist() == [3, 9, 14]
+    assert cut(documents, 2).tolist() == [3, 7, 9, 14]  # a document over the cap is a batch of its own
+    assert cut(documents, 100).tolist() == [14]
+
+
+def test_an_order_moves_whole_documents_and_the_links_follow_their_rows() -> None:
+    data = labelled()
+
+    def runs(found: dict[str, Any]) -> list[int]:
+        return list(dict.fromkeys(found["documents"].tolist()))
+
+    interleaved = prepare(data, {"set": "all", "order": "interleaved", "batch_size": 25}, multi())
+    assert runs(interleaved) == [0, 2, 1, 3, 4, 6, 5, 7, 8, 10, 9, 11]  # each topic and language in turn
+    assert interleaved["ends"].tolist() == [20, 40, 60, 80, 100, 120]
+    blocked = prepare(data, {"set": "all", "order": "blocked", "batch_size": 400}, multi())
+    assert runs(blocked) == [0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11] and blocked["ends"].tolist() == [120]
+    for found in (interleaved, blocked):
+        assert all(len(set(np.flatnonzero(found["documents"] == d).tolist())) == 10 for d in range(12))
+        before = Counter((int(data["documents"][r]), e, k) for r, e, k in data["links"].tolist())
+        after = Counter((int(found["documents"][r]), e, k) for r, e, k in found["links"].tolist())
+        assert before == after
+        np.testing.assert_array_equal(found["x"][found["documents"] == 3], data["x"][data["documents"] == 3])
+    stack = prepare(data, {"set": "all"}, multi())
+    np.testing.assert_array_equal(stack["x"], data["x"])
+    assert stack["ends"].tolist() == [40, 80, 120] and stack["languages"][:10].tolist() == ["en"] * 10
+    one = prepare(data, {"set": "one", "batch_size": 400}, multi())
+    assert (
+        set(one["topics"].tolist()) == {"t01"}
+        and one["ends"].tolist() == [60]
+        and "ends" not in prepare(data, {"set": "one"}, multi())
+    )
+    with pytest.raises(SystemExit, match="needs a set"):
+        prepare(data, {"order": "interleaved"}, multi())
+
+
+def test_a_layer_is_recounted_by_the_status_rule_and_the_stack_s_caps_reproduce_the_stack() -> None:
+    links = np.array([[0, 1], [1, 1], [0, 2], [1, 2], [2, 2], [5, 3]])
+    kept, found = layer(links, 10, 2)  # entity 1 in 2 chunks bridges; 2 in 3 is a hub; 3 in 1 is a singleton
+    assert found == {1: pytest.approx(math.log(1 + 10 / 2))} and kept.tolist() == [[0, 1], [1, 1]]
+    data = labelled()
+    mentions, anchors = layers(data, STACK_CAPS)["mention"]
+    assert set(anchors) == set(range(8)) and len(mentions) == 240  # every toy anchor is in 2 to 50 chunks
+    assert layers(data, (20, 100))["mention"][1] == {}  # each is in about 30: hubs under a cap of 20
+    same_as_stack(data | {"anchors": np.array([[a, s] for a, s in anchors.items()])})
+    with pytest.raises(SystemExit, match="differs"):
+        same_as_stack(data)  # the toy's stored specificities are not the formula's
+    cfg = config(PARITY, {}, 1.0, 3, 42, NONE)
+    grown = grow(data["x"], data["ends"], cfg).final
+    stored = toy() | {"anchors": np.array([[a, s] for a, s in anchors.items()])}
+    assert panel(grown, cfg, stored, ANALYTICS) == panel(grown, cfg, {k: v for k, v in data.items()}, ANALYTICS)
+
+
+def test_the_name_layer_adds_its_term_whatever_the_mention_weight() -> None:
+    edges = [(0, 1, 1.0, 0.8, 0.2), (1, 2, 0.5, 0.5, 0.0)]
+    names = [(0, 1, 0.3, 0.0, 0.3), (0, 2, 0.1, 0.0, 0.1)]
+    assert merged(edges, names) == [
+        (0, 1, pytest.approx(1.3), 0.8, pytest.approx(0.5)),
+        (0, 2, 0.1, 0.0, 0.1),
+        (1, 2, 0.5, 0.5, 0.0),
+    ]
+    data = prepare(labelled(), {"set": "all"}, multi())
+    cfg = config(PARITY, {}, 1.0, 3, 42, NONE)
+    grown = grow(data["x"], data["ends"], cfg).final
+    zero = ANALYTICS.model_copy(update={"lambda_ent": 0.0})
+    plain, named = panel(grown, cfg, data, zero), panel(grown, cfg, data, zero, STACK_CAPS, 0.25)
+    assert plain["edges_entity"] == 0 and plain["cross_mention"] is None and plain["cross_name"] is None
+    assert named["edges_entity"] > 0 and named["cross_name"] is not None
+    for level in ("l1", "l2"):
+        assert -1 <= named[f"ami_topic_{level}"] <= 1 and 0 < named[f"language_purity_{level}"] <= 1
+    assert 0 <= named["language_mixing"] <= 0.5  # two languages: a majority holds at least half
+
+
+def test_the_sublinear_cap_and_the_curve_s_quarters() -> None:
+    assert [sublinear(b) for b in (400, 1000, 2000, 4000)] == [
+        {"max_concept_count": 200, "dictionary_k_step": 20},
+        {"max_concept_count": 316, "dictionary_k_step": 32},
+        {"max_concept_count": 447, "dictionary_k_step": 45},
+        {"max_concept_count": 500, "dictionary_k_step": 50},
+    ]
+    scaled = config(PARITY, {"batch_size": 1000, "cap": "sublinear"}, 1.0, 3, 42, NONE)
+    assert (scaled.max_concept_count, scaled.dictionary_k_step) == (316, 32)
+    assert curve_of(multi(), np.array([40, 80, 120])) == [1, 2, 3]
+    assert curve_of(multi(), np.array([10, 20, 30, 40, 50, 60, 70, 80])) == [2, 4, 6, 8]
+
+
+def test_the_seed_gate_stops_an_arm_after_its_first_seed() -> None:
+    arm = {"name": "toy", "set": "all", "batch_size": 40, "order": "interleaved", "factor": 1.0, "peers": 3}
+    result, _ = run_arm(arm, multi(), labelled(), labelled(), quiet, stop=lambda found: True)
+    assert len(result["runs"]) == 1 and result["gated"] and result["rows"] == 120
+    assert {"x_cross", "s_topic"} <= set(result["card"]) and result["groups"] == {"agreement": 1.0, "ties": 0.0}
+    assert result["runs"][0]["trace"]["epochs"] == 3 and result["runs"][0]["trace"]["first_seconds"] is not None
+    full, _ = run_arm(arm, multi(), labelled(), labelled(), quiet, stop=lambda found: False)
+    assert len(full["runs"]) == 2 and "gated" not in full
+
+
+def test_a_hold_out_like_a_calibration_arm_takes_its_values_frozen(tmp_path: Path) -> None:
+    calibration = {
+        "name": "cal",
+        "stage": "B2",
+        "set": "one",
+        "batch_size": 40,
+        "order": "interleaved",
+        "transfer": True,
+    }
+    frozen = dataclasses.asdict(config(PARITY, {}, 0.9, 5, 42, NONE))
+    (tmp_path / "cal.json").write_text(json.dumps({"config": frozen}), encoding="utf-8")
+    arm = resolved({"name": "val", "like": "cal", "set": "all"}, {"cal": calibration}, tmp_path)
+    assert arm["set"] == "all" and arm["batch_size"] == 40 and arm["frozen"] == frozen and "stage" not in arm
+    result, _ = run_arm(arm, multi(), labelled(), labelled(), quiet)
+    assert result["config"] == frozen and result["peers"] == 5 and result["derived"] == NONE and result["grid"] == []
+    assert result["runs"][1]["seed"] == 7  # only the seed moves
+
+
+def test_shape_varies_the_supergraph_first_then_the_resolutions_on_its_best_points(tmp_path: Path) -> None:
+    arm = {
+        "name": "toy",
+        "embedder": "toy",
+        "set": "all",
+        "batch_size": 40,
+        "order": "interleaved",
+        "factor": 1.0,
+        "peers": 3,
+    }
+    grid: dict[str, Any] = {
+        "step1": {"peers": [2, 3], "lambda_ent": [0, 0.5], "caps": [[50, 100], "sqrt"], "name_weight": [0, 0.25]},
+        "best": {"count": 2, "ratio": 0, "isolated": 1.0},
+        "step2": {"resolution_l1": [0.5, 1.0], "resolution_l2": [0.25, 0.5, 1.0]},
+    }
+    design = multi(shape=grid)
+    result, first = run_arm(arm, design, labelled(), labelled(), quiet)
+    (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
+    np.savez(tmp_path / "s360-toy.npz", **labelled())
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(first, key) for key in SNAPSHOT})
+    points = shape(design, tmp_path, "toy")
+    one, two = [p for p in points if p["step"] == 1], [p for p in points if p["step"] == 2]
+    assert len(one) == 16 and len(two) == 2 * 3 and all(p["resolution_l2"] < p["resolution_l1"] for p in two)
+    assert {tuple(p["caps"]) for p in one} == {(50, 100), (10, 20)}  # √120 is 10
+    best = ranked(one, grid["best"])
+    assert {(p["peers"], p["lambda_ent"]) for p in two} <= {(p["peers"], p["lambda_ent"]) for p in best}
+    rule = design["rule"] | {"grouping": design["rule"]["grouping"] | {"l2_range": {"all": [1, 100]}}}
+    verdict.pick_shape(points, result, design | {"rule": rule}, arm)  # a point holds every marker the rule reads
+
+
+def test_the_best_points_of_a_shape_step_drop_a_grouping_by_language() -> None:
+    points = [
+        {"ami_topic_l1": 0.5, "ami_language_l1": 0.3, "isolated_share": 0.1},
+        {"ami_topic_l1": 0.6, "ami_language_l1": 0.1, "isolated_share": 0.1},
+        {"ami_topic_l1": 0.9, "ami_language_l1": 0.1, "isolated_share": 0.5},
+        {"ami_topic_l1": 0.7, "ami_language_l1": 0.1, "isolated_share": 0.2},
+    ]
+    assert ranked(points, {"count": 3, "ratio": 2, "isolated": 0.2}) == [points[3], points[1]]
+
+
+def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
+    keys = {"name", "stage", "family", "embedder", "set", "factor", "peers", "batch_size", "order", "centre", "by"}
+    keys |= {"means", "mean_rows", "transfer", "rules", "profile", "expect", "caps", "name_weight", "analytics"}
+    keys |= {"cap", "like"}
+    for arm in MULTI["arms"]:
+        assert set(arm) <= keys and arm["set"] in MULTI["sets"], arm["name"]
+        assert arm.get("order", "stack") in ("stack", "interleaved", "blocked"), arm["name"]
+        assert arm.get("family") in [*MULTI["rule"]["b1_order"], "control"], arm["name"]
+        if arm.get("centre") == "static":
+            assert arm["means"] == "cal" and arm["by"] in ("global", "script", "language"), arm["name"]
+        if "factor" in arm:  # the live profiles, rebuilt as #206's controls are
+            live = LIVE[arm["embedder"]]
+            built = dataclasses.asdict(config(PARITY, arm, arm["factor"], arm["peers"], live["random_seed"], NONE))
+            assert built == {key: live[key] for key in built}, arm["name"]
+    names = {arm["name"] for arm in MULTI["arms"]}
+    assert set(MULTI["reference"]["arms"].values()) <= names
+    assert set(MULTI["rule"]["grouping"]["l2_range"]) == set(MULTI["reference"]["arms"])
+    for topics in (MULTI["sets"]["cal"]["topics"], MULTI["sets"]["val"]["topics"]):
+        assert all(re.fullmatch(PATTERN, f"01-{t}-uk") for t in topics)
+    assert not set(MULTI["sets"]["cal"]["topics"]) & set(MULTI["sets"]["val"]["topics"])

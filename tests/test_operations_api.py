@@ -173,6 +173,37 @@ def test_a_corpus_refuses_an_alias_name_an_unknown_or_mismatched_profile_and_a_b
     assert client.get("/v1/corpora/d", headers=OPERATOR).status_code == 404  # nothing was stored
 
 
+def test_a_chunking_profile_longer_than_the_bound_extractor_reads_whole_is_not_bound(url: str) -> None:
+    chunks = {
+        n: register(url, "chunking", name=f"c{n}", config=f'{{"chunk_size": {n}}}')["chunking"] for n in (960, 961)
+    }
+    [bounded] = register(url, "extractor", name="m", config='{"max_chunk_chars": 960}').values()
+    [unbounded] = register(url, "extractor", name="u").values()  # without the field: not checked (03 §3.1)
+    with TestClient(api.create(role_url(url, "coordinator"), {"chunking": "c961", "extractor": "m"})) as client:
+        refused = corpus(client, "d", {"chunking": chunks[961], "extractor": bounded})
+        assert error(refused) == (400, "invalid_request")
+        said = refused.json()["error"]
+        assert said["details"] == {
+            "chunking": chunks[961],
+            "chunk_size": 961,
+            "extractor": bounded,
+            "max_chunk_chars": 960,
+        }
+        assert all(str(part) in said["message"] for part in said["details"].values())  # both profiles, both numbers
+        assert corpus(client, "d", {"chunking": chunks[960], "extractor": bounded}).status_code == 200
+        rebound = corpus(client, "d", {"chunking": chunks[961], "extractor": bounded})
+        assert error(rebound) == (409, "conflict")  # the history's refusal first: no shorter chunking gets past it
+        assert corpus(client, "e", {"chunking": chunks[961], "extractor": unbounded}).status_code == 200
+        assert error(corpus(client, "e", {"chunking": chunks[961], "extractor": bounded})) == (400, "invalid_request")
+        assert corpus(client, "f", {"chunking": chunks[961]}).status_code == 200  # no extractor to read the chunks
+        assert corpus(client, "h", {}).status_code == 200
+        earlier = bind(url, "h", chunking=chunks[961], extractor=bounded)  # as a release before the check bound it
+        assert corpus(client, "h", earlier | {"growth": PROFILE}).status_code == 200  # its other kinds still change
+        defaults = client.put("/v1/corpora/g", json={"title": "T"}, headers=ADMIN)
+        assert error(defaults) == (400, "invalid_request")  # the deployment's defaults are held to it too
+        assert client.get("/v1/corpora/g", headers=OPERATOR).status_code == 404  # nothing was stored
+
+
 def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         [(extractor,)] = conn.execute("SELECT pipeline.register_profile('extractor', 'x', '{}')").fetchall()

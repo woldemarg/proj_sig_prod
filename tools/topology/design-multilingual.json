@@ -1,0 +1,79 @@
+{
+  "seeds": [42, 7, 1234],
+  "analytics_profile": "demo",
+  "curve": "quarters",
+  "labels": {
+    "s40": "^(?P<lang>en|uk|ru)-(?P<topic>[A-D])\\d+$",
+    "s360": "^(?P<nn>\\d{2})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$"
+  },
+  "sets": {
+    "s40": {"corpus": "s40"},
+    "s360": {"corpus": "s360"},
+    "cal": {"corpus": "s360", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"]},
+    "val": {"corpus": "s360", "topics": ["t09", "t10", "t11", "t12"]}
+  },
+  "reference": {
+    "embedder": "qwen3",
+    "profile": "qwen3",
+    "arms": {"s40": "a-qwen3-live", "cal": "b-qwen3-reference", "val": "c-qwen3-reference"}
+  },
+  "rule": {
+    "primary": {
+      "latent_isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "single_member_share": {"healthy": "lower", "epsilon": 0.03},
+      "top10_share": {"healthy": "lower", "epsilon": 0.03},
+      "giant_share": {"healthy": "higher", "epsilon": 0.03}
+    },
+    "absolute": {
+      "giant_share": ["min", 0.65],
+      "isolated_share": ["max", 0.2],
+      "top10_share": ["max", 0.35],
+      "single_member_share": ["max", 0.2],
+      "l1_l2_ratio": ["min", 1.5]
+    },
+    "grouping": {
+      "ratio": 2,
+      "l2_topic_floor": 0.25,
+      "l2_range": {"s40": [2, 15], "cal": [3, 25], "val": [2, 15]}
+    },
+    "topic_margin": 0.05,
+    "concepts_band": 0.4,
+    "concepts_band_large": [0.4, 1.4],
+    "large_batch": 2000,
+    "x_floor": 0.5,
+    "b1_order": ["supergraph", "frozen", "static-global", "static-script", "static-language"],
+    "b2_tolerance": 0.02,
+    "first_seconds": 90,
+    "later_p95_seconds": 30,
+    "seed_gate": true
+  },
+  "shape": {
+    "step1": {"peers": [7, 15, 25], "lambda_ent": [0, 0.25, 0.5, 1], "caps": [[50, 100], "sqrt"], "name_weight": [0, 0.25]},
+    "best": {"count": 3, "ratio": 2, "isolated": 0.2},
+    "step2": {"resolution_l1": [0.25, 0.5, 1, 2], "resolution_l2": [0.1, 0.25, 0.5, 1]}
+  },
+  "arms": [
+    {"name": "a-qwen3-check", "stage": "A", "family": "control", "embedder": "qwen3", "set": "s40", "factor": 0.9, "peers": 7},
+    {"name": "a-gemini-check", "stage": "A", "family": "control", "embedder": "gemini", "set": "s40", "factor": 0.33, "peers": 21},
+    {"name": "a-qwen3-live", "stage": "A", "family": "control", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
+    {"name": "a-gemini-live", "stage": "A", "family": "control", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "interleaved", "factor": 0.33, "peers": 21},
+    {"name": "a-qwen3-frozen", "stage": "A", "family": "frozen", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": true, "mean_rows": 1200, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-gemini-frozen", "stage": "A", "family": "frozen", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": true, "mean_rows": 1200, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-qwen3-static-global", "stage": "A", "family": "static-global", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "global", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-gemini-static-global", "stage": "A", "family": "static-global", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "global", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-qwen3-static-script", "stage": "A", "family": "static-script", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-gemini-static-script", "stage": "A", "family": "static-script", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-qwen3-static-language", "stage": "A", "family": "static-language", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "language", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-gemini-static-language", "stage": "A", "family": "static-language", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "interleaved", "centre": "static", "by": "language", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-qwen3-frozen-blocked", "stage": "A", "family": "frozen", "embedder": "qwen3", "set": "s40", "batch_size": 400, "order": "blocked", "centre": true, "mean_rows": 1200, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "a-gemini-frozen-blocked", "stage": "A", "family": "frozen", "embedder": "gemini", "set": "s40", "batch_size": 400, "order": "blocked", "centre": true, "mean_rows": 1200, "transfer": true, "rules": ["tolerance", "step", "mixture"]},
+    {"name": "b-qwen3-check", "stage": "B1", "family": "control", "embedder": "qwen3", "set": "s360", "factor": 0.9, "peers": 7},
+    {"name": "b-gemini-check", "stage": "B1", "family": "control", "embedder": "gemini", "set": "s360", "factor": 0.33, "peers": 21},
+    {"name": "b-qwen3-reference", "stage": "B1", "family": "control", "embedder": "qwen3", "set": "cal", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
+    {"name": "b-qwen3-live", "stage": "B1", "family": "supergraph", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "factor": 0.9, "peers": 7},
+    {"name": "b-gemini-live", "stage": "B1", "family": "supergraph", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "factor": 0.33, "peers": 21},
+    {"name": "c-qwen3-reference", "stage": "C", "family": "control", "embedder": "qwen3", "set": "val", "batch_size": 400, "order": "interleaved", "factor": 0.9, "peers": 7},
+    {"name": "c-gemini-live", "stage": "C", "family": "control", "embedder": "gemini", "set": "val", "batch_size": 400, "order": "interleaved", "factor": 0.33, "peers": 21}
+  ]
+}
