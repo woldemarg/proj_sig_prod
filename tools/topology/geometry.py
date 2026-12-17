@@ -54,10 +54,12 @@ def group(text: str) -> str:
 
 
 def static_means(x: np.ndarray, groups: np.ndarray) -> dict[str, np.ndarray]:
-    """The means a static transform ships with the profile: of all rows, of each script (`latin`: the `en` rows;
-    `cyrillic`: the rest) and of each language that has rows."""
+    """The means a static transform ships with the profile: of all rows, of each script that has rows (`latin`: the
+    `en` rows; `cyrillic`: the rest) and of each language that has rows; a row of a script with none takes the mean of
+    all (`transform`)."""
     x64, latin = x.astype(np.float64), groups == "en"
-    found = {"global": x64.mean(axis=0), "latin": x64[latin].mean(axis=0), "cyrillic": x64[~latin].mean(axis=0)}
+    found = {"global": x64.mean(axis=0)}
+    found |= {name: x64[rows].mean(axis=0) for name, rows in (("latin", latin), ("cyrillic", ~latin)) if rows.any()}
     return found | {name: x64[groups == name].mean(axis=0) for name in LANGUAGES if (groups == name).any()}
 
 

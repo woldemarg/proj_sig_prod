@@ -13,16 +13,17 @@ threshold and the analytics entity weight, picked together over the saved graphs
                                           candidates, the pick and its refinement; then, on the `check` and `off`
                                           grids where they are there, the hold-out, the scale gate, the guard and the
                                           growth-rule probe; `<dir>/decision.json`
-    joint.py compare <design> <old> <new>
+    joint.py compare <design> <old> <new> <out>
                                           controls 1 and 2: on the texts both exports hold, the vectors' cosine and the
                                           mention links per chunk, the new export's kept at the base threshold, against
-                                          the design's `controls`
+                                          the design's `controls`; `<out>` is `<dir>/compare.json`
     joint.py borrow <vectors> <donor> <out>
                                           another load's links on the rows of the same texts; the rows left without
-                                          one are counted
+                                          one are counted, and their documents named
 
 A grid is an arm's points on each of the design's seeds (`<arm>[.<seed>].<grid>.shape.json`). Every number a rule
-reads is the design's or a stage's file; `verdict.holds` is the rules of #272 and #276, reused as it is.
+reads is the design's or a stage's file; `verdict.holds` is the rules of #272 and #276, reused as it is. No stage runs
+while a control has not passed (`controls`).
 """
 
 from __future__ import annotations
@@ -143,14 +144,16 @@ def shortlist(rule: dict[str, Any], extraction: dict[str, Any], grids: Grids) ->
     }
 
 
-def weights(listed: list[float], shares: dict[float, float], reach: float) -> tuple[list[float], float | None]:
-    """A threshold's weights: the design's list, then by doubling its largest until the entity share (on the first
-    selection set, `shares` by weight) reaches `reach`; and the next weight the grid still lacks, if any."""
+def weights(
+    listed: list[float], shares: dict[float, float], reach: float, cap: float
+) -> tuple[list[float], float | None]:
+    """A threshold's weights: the design's list, then by doubling its largest, up to `cap`, until the entity share (on
+    the first selection set, `shares` by weight) reaches `reach`; and the next weight the grid still lacks, if any."""
     found = list(listed)
     if missing := [w for w in found if w not in shares]:
         return found, missing[0]
-    while shares[found[-1]] < reach:
-        if (following := round(2 * found[-1], 6)) not in shares:
+    while shares[found[-1]] < reach and (following := round(2 * found[-1], 6)) <= cap:
+        if following not in shares:
             return found, following
         found.append(following)
     return found, None
@@ -240,12 +243,13 @@ def pick(
     """Stage 3 at today's resolutions: each shortlisted threshold's weights (`weights`); the candidates; among those
     within `near` of the best strength, the higher balance (equal within the largest fall tolerance), then the smaller
     entity share, the higher strength and the threshold nearer the base. No candidate: no pick, weight 0 kept. While a
-    threshold lacks a weight (`extend`), there is no pick yet."""
+    threshold lacks a weight (`extend`), there is no pick yet; a threshold whose share stays under the mark at the cap
+    is `short`, judged on the weights tried."""
     rule = design["rule"]["joint"]
     chosen, base = rule["pick"], rule["base"]
     today = {"resolution_l1": base["resolution_l1"], "resolution_l2": base["resolution_l2"]}
     lead = grids[chosen["selection"][0]]
-    seen, extend = [], {}
+    seen, extend, short = [], {}, []
     for t in thresholds:
         shares = {
             p["lambda_ent"]: statistics.median(
@@ -254,15 +258,18 @@ def pick(
             for p in lead[0]
             if p["threshold"] == t and all(p[key] == value for key, value in today.items())
         }
-        found, need = weights(chosen["weights"] if listed is None else listed, shares, chosen["share_reach"])
+        listing = chosen["weights"] if listed is None else listed
+        found, need = weights(listing, shares, chosen["share_reach"], chosen["weight_cap"])
         if need is not None:
             extend[str(t)] = need
             continue
+        if shares[found[-1]] < chosen["share_reach"]:
+            short.append(str(t))
         seen += [
             candidate(design, noise, grids, arms, {"threshold": t, "lambda_ent": w} | today) for w in found if w > 0
         ]
     kept_points = [c for c in seen if c["candidate"]]
-    result: dict[str, Any] = {"candidates": kept_points, "points": seen, "extend": extend, "pick": None}
+    result: dict[str, Any] = {"candidates": kept_points, "points": seen, "extend": extend, "short": short, "pick": None}
     if extend or not kept_points:
         return result
     best = max(c["strength"] for c in kept_points)
@@ -279,7 +286,8 @@ def refine(
     """The pick at one step of each resolution around today's (`refine`), each against today's map and gaining over
     its own weight-0 map: a neighbour replaces today's resolutions only when it is a candidate and, on each selection
     set, both its gain and its score exceed the unrefined pick's by more than the gain tolerance; of several, the one
-    whose score rises most. `need` lists the neighbours the grids still lack."""
+    whose smallest rise, of gain and score on the selection sets, is largest. `need` lists the neighbours the grids
+    still lack."""
     rule = design["rule"]["joint"]
     base, tolerance = rule["base"], noise["gain"][str(picked["threshold"])]
     today = picked | {"resolution_l1": base["resolution_l1"], "resolution_l2": base["resolution_l2"]}
@@ -384,12 +392,39 @@ def probe(
     return {"falls": falls, "spread": round(spread, 4), "holds": held, "trigger": lower or not all(held.values())}
 
 
-def borrow(vectors: Path, donor: Path, out: Path) -> list[int]:
-    """`vectors`' rows with `donor`'s links (`entity_layer.borrowed`), written to `out`; the rows left without."""
+def borrow(vectors: Path, donor: Path, out: Path) -> dict[str, Any]:
+    """`vectors`' rows with `donor`'s links (`entity_layer.borrowed`), written to `out`; the rows left without links
+    and their documents."""
     with np.load(vectors) as loaded, np.load(donor) as given:
-        found, missing = borrowed(dict(loaded), dict(given))
+        data = dict(loaded)
+        found, missing = borrowed(data, dict(given))
     np.savez_compressed(out, **found)
-    return missing
+    documents = sorted({str(data["titles"][d]) for d in data["documents"][missing].tolist()})
+    return {"rows_without_links": len(missing), "documents": documents}
+
+
+def controls(design: dict[str, Any], directory: Path) -> None:
+    """Every stage refuses while a control has not passed (the plan's «Controls»): 1 and 2 (`compare.json`), 3
+    (`same.json`), the stack check (its `expect`, committed after the load, and its result) and every arm with an
+    `expect` whose result is there (the guard's, against #272's graphs). Control 5 stops `run` itself."""
+
+    def read(name: str) -> dict[str, Any]:
+        path = directory / f"{name}.json"
+        found: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        return found
+
+    if unset := [a["name"] for a in design["arms"] if a.get("stage") == "control" and "expect" not in a]:
+        raise SystemExit(f"no stage: {', '.join(unset)} has no expect: commit the stack's numbers first")
+    failed = [f"{name}.json" for name in ("compare", "same") if read(name).get("passed") is not True]
+    failed += [
+        arm["name"]
+        for arm in design["arms"]
+        if "expect" in arm
+        and (arm.get("stage") == "control" or (directory / f"{arm['name']}.json").exists())
+        and read(arm["name"]).get("control_passed") is not True
+    ]
+    if failed:
+        raise SystemExit(f"no stage: {', '.join(failed)} not passed")
 
 
 def compare(old: dict[str, Any], new: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
@@ -475,7 +510,7 @@ def main() -> int:
         stage.add_argument("design", type=Path)
         stage.add_argument("dir", type=Path)
     pair = commands.add_parser("compare")
-    for name in ("design", "old", "new"):
+    for name in ("design", "old", "new", "out"):
         pair.add_argument(name, type=Path)
     lent = commands.add_parser("borrow")
     for name in ("vectors", "donor", "out"):
@@ -484,14 +519,16 @@ def main() -> int:
     if args.command == "compare":
         rule = json.loads(args.design.read_text(encoding="utf-8"))["rule"]["joint"]
         with np.load(args.old) as old, np.load(args.new) as new:
-            print(json.dumps(compare(dict(old), dict(new), rule), indent=1))
+            compared = compare(dict(old), dict(new), rule)
+        args.out.write_text(json.dumps(compared, indent=1), encoding="utf-8")
+        print(json.dumps(compared, indent=1))
         return 0
     if args.command == "borrow":
-        missing = borrow(args.vectors, args.donor, args.out)
-        print(json.dumps({"rows_without_links": len(missing)}))
+        print(json.dumps(borrow(args.vectors, args.donor, args.out), ensure_ascii=False))
         return 0
     design = json.loads(args.design.read_text(encoding="utf-8"))
     rule = design["rule"]["joint"]
+    controls(design, args.dir)
     if args.command == "noise":
         names = [*rule["noise"]["gain"], *rule["noise"]["fall"]]
         grids = grids_of(design, args.dir, "noise", names)

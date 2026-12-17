@@ -49,7 +49,7 @@
       "share": 0.5,
       "noise": {"gain": ["j-qwen3-cal", "j-qwen3-dev"], "fall": ["j-qwen3-dev", "j-qwen3-dev-cyr"], "draws": 10000, "quantile": 0.95, "seed": 0, "floor_gain": 0.01, "floor_cohesion": 0.005, "cap_fall": 0.02},
       "shortlist": {"thresholds": [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], "base": 0.5, "others": 2, "collapse": 0.75, "starved": 0.75, "languages": ["uk", "ru"], "arms": ["j-qwen3-dev", "j-qwen3-dev-cyr"]},
-      "pick": {"selection": ["j-qwen3-cal", "j-qwen3-dev"], "twins": ["j-qwen3-cal-cyr", "j-qwen3-dev-cyr"], "weights": [0, 0.035, 0.06, 0.1, 0.15, 0.25, 0.4], "share_reach": 0.6, "near": 0.75},
+      "pick": {"selection": ["j-qwen3-cal", "j-qwen3-dev"], "twins": ["j-qwen3-cal-cyr", "j-qwen3-dev-cyr"], "weights": [0, 0.035, 0.06, 0.1, 0.15, 0.25, 0.4], "share_reach": 0.6, "weight_cap": 6.4, "near": 0.75},
       "refine": {"resolution_l1": [1.5, 2.5], "resolution_l2": [0.15, 0.35]},
       "holdout": {"gain": ["j-qwen3-test"], "twins": ["j-qwen3-test-cyr"], "holds": ["j-qwen3-val"]},
       "scale": {"arms": {"j-qwen3-l36": "j-qwen3-cal", "j-qwen3-l36-cyr": "j-qwen3-cal-cyr"}, "keep": 0.75},

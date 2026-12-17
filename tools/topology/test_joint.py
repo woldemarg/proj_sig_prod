@@ -135,6 +135,7 @@ def test_each_rule_drops_a_candidate_and_a_fall_inside_the_null_spread_does_not(
         ("j-qwen3-cal", {"communities_l2": 4}, False),  # level 2 lost communities
         ("j-qwen3-cal-cyr", {"l2_largest_share": 0.6}, False),  # one domain holds more than half
         ("j-qwen3-dev-cyr", {"entity_cohesion_l1": 0.2}, False),  # a twin's gain below 0, and rule 5
+        ("j-qwen3-dev-cyr", {"entity_cohesion_l1": 0.296, "entity_cohesion_l2": 0.196}, False),  # the gain alone
     ):
         grids = selection(gains)
         grids[arm] = changed(grids[arm], 0.06, change)
@@ -145,18 +146,32 @@ def test_each_rule_drops_a_candidate_and_a_fall_inside_the_null_spread_does_not(
         "candidates": [],
         "points": [],
         "extend": {},
+        "short": [],
         "pick": None,
     }
     assert joint.pick(DESIGN, NOISE, [0.5], selection({(0.5, 0): 0.0}), ARMS, weights)["extend"] == {"0.5": 0.06}
 
 
 def test_a_threshold_s_weights_go_on_by_doubling_until_the_entity_share_reaches_its_mark() -> None:
-    reach = RULE["pick"]["share_reach"]
+    reach, cap = RULE["pick"]["share_reach"], RULE["pick"]["weight_cap"]
     low = {0: 0.0, 0.1: 0.1, 0.4: 0.4}
-    assert joint.weights([0, 0.1, 0.4], low, reach) == ([0, 0.1, 0.4], 0.8)  # 0.4 is under the mark: 0.8 next
-    assert joint.weights([0, 0.1, 0.4], low | {0.8: 0.65}, reach) == ([0, 0.1, 0.4, 0.8], None)
-    assert joint.weights([0, 0.1, 0.4], {0: 0.0, 0.1: 0.2, 0.4: 0.8}, reach) == ([0, 0.1, 0.4], None)
-    assert joint.weights([0, 0.1, 0.4], {0: 0.0, 0.4: 0.8}, reach) == ([0, 0.1, 0.4], 0.1)  # the list comes first
+    assert joint.weights([0, 0.1, 0.4], low, reach, cap) == ([0, 0.1, 0.4], 0.8)  # 0.4 is under the mark: 0.8 next
+    assert joint.weights([0, 0.1, 0.4], low | {0.8: 0.65}, reach, cap) == ([0, 0.1, 0.4, 0.8], None)
+    assert joint.weights([0, 0.1, 0.4], {0: 0.0, 0.1: 0.2, 0.4: 0.8}, reach, cap) == ([0, 0.1, 0.4], None)
+    assert joint.weights([0, 0.1, 0.4], {0: 0.0, 0.4: 0.8}, reach, cap) == ([0, 0.1, 0.4], 0.1)  # the list first
+    flat = dict.fromkeys([0, 0.1, 0.4, 0.8, 1.6, 3.2, 6.4], 0.0)  # an entity term that never weighs: up to the cap
+    assert joint.weights([0, 0.1, 0.4], flat, reach, cap) == ([0, 0.1, 0.4, 0.8, 1.6, 3.2, 6.4], None)
+    ladder = [0, 0.06, 0.12, 0.24, 0.48, 0.96, 1.92, 3.84]  # 7.68 is over the cap
+    never = grids_of({name: joint_points({(0.5, w): 0.0 for w in ladder}, entity_share=0.0) for name in SELECTING})
+    found = joint.pick(DESIGN, NOISE, [0.5], never, ARMS, [0, 0.06])
+    assert found["extend"] == {} and found["short"] == ["0.5"]
+
+
+def test_a_tie_in_balance_share_and_strength_goes_to_the_threshold_nearer_the_base() -> None:
+    noise = NOISE | {"gain": {"0.4": 0.01, "0.7": 0.01}, "cohesion": {"0.4": 0.005, "0.7": 0.005}}
+    gains = {(t, w): g for t in (0.4, 0.7) for w, g in ((0, 0.0), (0.06, 0.04), (0.1, 0.0))}
+    found = joint.pick(DESIGN, noise, [0.7, 0.4], selection(gains), ARMS, [0, 0.06, 0.1])
+    assert len(found["candidates"]) == 2 and found["pick"] == {"threshold": 0.4, "lambda_ent": 0.06}
 
 
 def test_a_neighbour_resolution_needs_a_higher_gain_and_a_higher_score() -> None:
@@ -215,6 +230,8 @@ def test_the_probe_s_trigger_fires_on_a_lower_share_beyond_cal_s_spread_or_a_fai
     assert joint.probe(DESIGN, NOISE, picked, checks, lower, ARMS)["trigger"]
     failed = checks | {first: changed(checks[first], 0.06, {"communities_l2": 3})}
     assert joint.probe(DESIGN, NOISE, picked, failed, offs, ARMS)["trigger"]
+    spread = [[point(threshold=0.5, max_share_l2=None, l2_largest_share=s)] for s in (0.5, 0.55, 0.6)]
+    assert not joint.probe(DESIGN, NOISE, picked, checks, lower | {rule["spread"]: spread}, ARMS)["trigger"]
 
 
 def test_with_no_candidate_today_s_values_are_kept_and_the_probe_is_still_read(tmp_path: Path) -> None:
@@ -240,13 +257,31 @@ def test_with_no_candidate_today_s_values_are_kept_and_the_probe_is_still_read(t
 
 def test_borrowed_links_are_written_beside_the_vectors_with_the_rows_left_out(tmp_path: Path) -> None:
     empty = np.empty((0, 3), dtype=np.int64)
-    np.savez(tmp_path / "a.npz", x=np.zeros((2, 2)), hashes=np.array(["h1", "h9"]), links=empty)
+    np.savez(
+        tmp_path / "a.npz", x=np.zeros((2, 2)), hashes=["h1", "h9"], links=empty, documents=[0, 1], titles=["d0", "d1"]
+    )
     links = np.array([[0, 5, 0]])
     np.savez(tmp_path / "b.npz", hashes=["h1"], links=links, link_scores=[0.7], link_labels=["date"])
-    missing = joint.borrow(tmp_path / "a.npz", tmp_path / "b.npz", tmp_path / "c.npz")
+    left = joint.borrow(tmp_path / "a.npz", tmp_path / "b.npz", tmp_path / "c.npz")
     with np.load(tmp_path / "c.npz") as found:
         assert found["links"].tolist() == [[0, 5, 0]] and found["link_labels"].tolist() == ["date"]
-    assert missing == [1]
+    assert left == {"rows_without_links": 1, "documents": ["d1"]}
+
+
+def test_no_stage_is_read_while_a_control_has_not_passed(tmp_path: Path) -> None:
+    arms = [a | {"expect": {"concepts": 9}} if a["name"] == "j-qwen3-l36-check" else a for a in DESIGN["arms"]]
+    design = DESIGN | {"arms": arms}
+    with pytest.raises(SystemExit, match="j-qwen3-l36-check has no expect"):
+        joint.controls(DESIGN, tmp_path)  # the stack's numbers are committed after the load
+    with pytest.raises(SystemExit, match="compare.json, same.json, j-qwen3-l36-check not passed"):
+        joint.controls(design, tmp_path)
+    passed = {"compare": {"passed": True}, "same": {"passed": True}, "j-qwen3-l36-check": {"control_passed": True}}
+    for name, found in passed.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(found), encoding="utf-8")
+    joint.controls(design, tmp_path)
+    (tmp_path / "j-gemini-cal.json").write_text(json.dumps({"control_passed": False}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="j-gemini-cal not passed"):
+        joint.controls(design, tmp_path)  # a guard arm that does not reproduce #272's graph
 
 
 def test_the_joint_design_is_fixed_before_its_run() -> None:

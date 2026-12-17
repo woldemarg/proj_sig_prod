@@ -700,9 +700,12 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
         return real(*args, **kwargs)
 
     monkeypatch.setattr(topology, "panel", panel)
+    real_provenance = topology.provenance
+    monkeypatch.setattr(topology, "provenance", lambda design: real_provenance(design) | {"modified": True})
     command = ["topology.py", "shape", str(tmp_path / "design.json"), str(tmp_path), "toy", "--grid", "joint"]
     monkeypatch.setattr(sys, "argv", [*command, "--where", "lambda_ent=0"])
     assert topology.main() == 0
+    monkeypatch.setattr(topology, "provenance", lambda design: real_provenance(design) | {"modified": False})
     first = json.loads((tmp_path / "toy.joint.shape.json").read_text(encoding="utf-8"))
     assert [(p["threshold"], p["lambda_ent"]) for p in first] == [(0.3, 0), (0.6, 0)] and calls == [0, 0]
     low, high = first
@@ -713,10 +716,21 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
     assert topology.main() == 0
     found = json.loads((tmp_path / "toy.joint.shape.json").read_text(encoding="utf-8"))
     assert found[:2] == first and len(found) == 4 and calls == [0, 0, 0.5, 0.5]  # the points there are kept
+    stored = json.loads((tmp_path / "toy.joint.shape.provenance.json").read_text(encoding="utf-8"))
+    assert stored["modified"]  # points added from a modified tree keep the mark
+    # each threshold reads its own layer and halves, as a grid of that threshold alone does; and a point scored on
+    # another threshold's halves, at weight 0, where the map reads no threshold, scores as that threshold's point
+    by = {(p["threshold"], p["lambda_ent"]): p for p in found}
+    cohesive = ["entity_cohesion_l1", "entity_cohesion_l2"]
+    alone = shape(design, tmp_path, "toy", None, {"threshold": [0.6], "lambda_ent": [0.5]})[0]
+    assert [alone[k] for k in cohesive] == [by[0.6, 0.5][k] for k in cohesive]
+    held = shape(design, tmp_path, "toy", None, {"threshold": [0.6], "lambda_ent": [0], "held_threshold": [0.3]})[0]
+    assert [held[k] for k in cohesive] == [by[0.3, 0][k] for k in cohesive] != [by[0.6, 0][k] for k in cohesive]
     monkeypatch.setattr(sys, "argv", [*command[:-1], "scaled"])
+    before = len(calls)
     assert topology.main() == 0 and topology.main() == 0
     capped = json.loads((tmp_path / "toy.scaled.shape.json").read_text(encoding="utf-8"))
-    assert [p["caps"] for p in capped] == [[10, 20]] and len(calls) == 5  # a cap named by its rule is there too
+    assert [p["caps"] for p in capped] == [[10, 20]] and len(calls) == before + 1  # a cap named by its rule is there
     (tmp_path / "design.json").write_text(json.dumps(design | {"seeds": [42]}), encoding="utf-8")
     with pytest.raises(SystemExit, match="another design"):
         topology.main()

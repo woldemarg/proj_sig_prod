@@ -753,9 +753,10 @@ def shape(
 
 
 def means_of(design: dict[str, Any], arm: dict[str, Any], directory: Path) -> dict[str, np.ndarray]:
-    """A static arm's means, shipped with its profile: a growth profile's stored script means (`profile:<name>`,
-    with their average for a text of another script, as `ig_common.centring` takes it); else those of another set's
-    rows, of its first `mean_rows` rows in the arm's order where the arm names them."""
+    """A static arm's means, shipped with its profile: a growth profile's stored script means (`profile:<name>`, and
+    their average as `global`); else those of another set's rows, of its first `mean_rows` rows in the arm's order
+    where the arm names them. A row is keyed by `geometry.group`, so a text with no letters takes the Latin mean here
+    and the means' average in the stack (`ig_common.centring`): the stack check's control measures the difference."""
     if arm["means"].startswith("profile:"):
         stored = profiles("ig_graph", arm["means"].removeprefix("profile:"))["script_means"]
         found = {script.lower(): np.array(mean, dtype=np.float64) for script, mean in stored.items()}
@@ -825,6 +826,7 @@ def main() -> int:
             before = json.loads(path.with_suffix(".provenance.json").read_text(encoding="utf-8")) if done else made
             if any(before[key] != made[key] for key in ("design_sha256", "commit")):
                 raise SystemExit(f"{path.name} holds points of another design or commit")
+            made["modified"] = made["modified"] or before["modified"]  # a point from a modified tree keeps its mark
         found = shape(design, args.dir, args.arm, args.seed, grid, done)
         path.write_text(json.dumps(found, indent=1), encoding="utf-8")
         # the grid is a bare list, which the verdicts read

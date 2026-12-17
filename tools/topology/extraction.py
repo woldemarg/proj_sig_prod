@@ -12,7 +12,8 @@
     extraction.py same <design> <texts> <out> [--seed S]
                                           control 3: the design's `controls.sample` of the export's texts asked at each
                                           of its `controls.asked` thresholds, against the lowest threshold's spans
-                                          filtered by score
+                                          filtered by score; `passed` when no span apart is beyond the
+                                          boundary
 
 The server's route is `IG_EXTRACTOR_URL`, read from the environment and never written out. A request the route
 refuses (an error that is not the server's absence) is counted and its sentence left out. Public data; no cost.
@@ -178,6 +179,7 @@ def main() -> int:
         asked = {t: ask(kept_texts, t)[0] for t in controls["asked"]}
         result = same([a for a in low if a is not None], asked, controls["boundary"])
         result |= {"refused_lowest": refused}
+        result["passed"] = all(result[str(t)]["beyond_boundary"] == 0 for t in controls["asked"])
     args.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result if args.command == "same" else result["f1"], indent=1))
     return 0

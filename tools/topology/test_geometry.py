@@ -174,6 +174,15 @@ def test_language_means_lift_the_cross_language_index_and_a_global_mean_does_not
     assert topic > 0.9 and lifted["e_cross"] == pytest.approx(20 / 35, abs=1e-4)  # 20 of a topic's other 35 rows
 
 
+def test_a_script_with_no_rows_ships_no_mean_and_its_rows_take_the_mean_of_all() -> None:
+    x = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    means = static_means(x, np.array(["uk", "ru", "uk"]))
+    assert "latin" not in means and np.isfinite(means["cyrillic"]).all()
+    row = np.array([[2.0, 0.0]])  # a row of no letters, or of more Latin than Cyrillic ones, in a Cyrillic sample
+    found = transform(row, np.array([1]), {"centre": "static", "by": "script"}, groups=np.array(["en"]), means=means)
+    assert np.allclose(found, unit(row - means["global"]))
+
+
 def test_a_static_transform_takes_the_given_means_never_the_rows_own() -> None:
     x, _, _, languages = two_languages()
     other = two_languages(seed=5)[0]
