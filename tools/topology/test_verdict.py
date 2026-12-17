@@ -13,15 +13,20 @@ from verdict import (
     adopt,
     bounds,
     decide,
+    decide_entity,
     decide_multilingual,
     emit_profiles,
+    gain,
+    holds,
     judge,
     pick_b1,
     pick_b2,
+    pick_entity,
     pick_shape,
     ready,
     scores,
     screen,
+    stem,
     table,
 )
 
@@ -332,3 +337,101 @@ def test_without_an_entity_term_no_structural_profile_is_emitted(tmp_path: Path)
     (tmp_path / "w.json").write_text(json.dumps(result), encoding="utf-8")
     found = json.loads(emit_profiles(MULTI, tmp_path, tmp_path / "out", "w").read_text(encoding="utf-8"))
     assert [p["kind"] for p in found["profiles"]] == ["growth", "analytics"] and found["product_changes"] == []
+
+
+ENTITY: dict[str, Any] = json.loads((Path(__file__).parent / "design-entity.json").read_text(encoding="utf-8"))
+E_ARM = {"name": "e", "set": "cal", "batch_size": 1000}
+BASE = TOPICAL | {  # the base point of one graph: weight 0 at the profile's resolutions
+    "lambda_ent": 0,
+    "resolution_l1": 2,
+    "resolution_l2": 0.25,
+    "communities_l1": 12,
+    "communities_l2": 4,
+    "entity_cohesion_l1": 0.30,
+    "entity_cohesion_l2": 0.30,
+    "cross_chunk_cohesion_l1": 0.20,
+    "cross_chunk_cohesion_l2": 0.20,
+    "entity_share": 0.0,
+}
+
+
+def point(**changes: Any) -> dict[str, Any]:
+    return BASE | changes
+
+
+def test_each_entity_rule_drops_a_point_the_base_would_not() -> None:
+    def failed(base: dict[str, Any] = BASE, **changes: Any) -> list[str]:
+        return sorted(rule for rule, kept in holds([point(**changes)], [base], ENTITY, E_ARM).items() if not kept)
+
+    assert failed(lambda_ent=0.1) == []
+    assert failed(giant_share=0.6) == ["ready"]  # an absolute floor the base passes
+    assert failed(BASE | {"giant_share": 0.6}, giant_share=0.6) == []  # one it fails too
+    assert failed(ami_topic_l2=0.47, ami_language_l2=0.08) == ["topic"] and failed(ami_topic_l2=0.49) == []
+    assert failed(ami_topic_l2=0.47) == ["balance", "topic"]  # the topic's fall moves the balance too
+    assert failed(ami_topic_l1=0.595, ami_language_l1=0.125) == ["balance"]  # each within 0.02, together 0.03
+    assert failed(communities_l2=3) == ["level2"]
+    assert failed(entity_cohesion_l1=0.29) == ["cohesion"] and failed(entity_cohesion_l2=0.296) == []
+
+
+def test_over_the_seeds_level_two_and_the_tolerances_are_read_on_medians() -> None:
+    def judged(arm: dict[str, Any] = E_ARM, base: dict[str, Any] = BASE, **per_seed: list[Any]) -> dict[str, bool]:
+        points = [point(**{k: v[i] for k, v in per_seed.items()}) for i in range(3)]
+        return holds(points, [base] * 3, ENTITY, arm)
+
+    assert judged(communities_l2=[4, 3, 4])["level2"]  # a seed one below, the median holds
+    assert not judged(communities_l2=[3, 3, 4])["level2"]  # the median drops
+    assert not judged(communities_l2=[4, 2, 5])["level2"]  # a seed more than one below
+    val = E_ARM | {"set": "val"}  # four topics: a base of 7 may merge down to them at a seed
+    assert judged(val, BASE | {"communities_l2": 7}, communities_l2=[7, 4, 7])["level2"]
+    assert judged(ami_topic_l2=[0.47, 0.49, 0.50])["topic"] and not judged(ami_topic_l2=[0.47, 0.47, 0.5])["topic"]
+    assert not judged(entity_cohesion_l2=[0.3, 0.29, 0.3])["cohesion"]  # at every seed
+
+
+def test_the_gain_is_counted_over_the_best_weight_zero_map_that_holds() -> None:
+    better = point(resolution_l2=0.5, entity_cohesion_l1=0.40, entity_cohesion_l2=0.40)
+    candidate = point(lambda_ent=0.1, entity_cohesion_l1=0.36, entity_cohesion_l2=0.36)
+    failing = better | {"communities_l2": 3}  # a weight-0 map that fails level 2 sets no bar
+    assert gain([BASE, failing, candidate], candidate, ENTITY, E_ARM) == pytest.approx(0.06)
+    assert gain([BASE, better, candidate], candidate, ENTITY, E_ARM) == pytest.approx(-0.04)
+
+
+def screened(scores: dict[float, float], failing: tuple[float, ...] = ()) -> dict[str, Any] | None:
+    """The screen on one row of resolutions: the first arm's scores by weight, a weight in `failing` losing a level-2
+    community there; the second arm holds everywhere."""
+    lead = [
+        point(lambda_ent=w, entity_cohesion_l1=s, entity_cohesion_l2=s)
+        | ({"communities_l2": 3} if w in failing else {})
+        for w, s in scores.items()
+    ]
+    grids = {"e-qwen3-cal": lead, "e-gemini-cal": [point(lambda_ent=w) for w in scores]}
+    picked: dict[str, Any] | None = pick_entity(ENTITY, grids, dict.fromkeys(grids, E_ARM))["pick"]
+    return picked
+
+
+def test_the_screen_needs_the_next_weight_to_hold_and_a_tie_takes_the_smaller() -> None:
+    at = {"resolution_l1": 2, "resolution_l2": 0.25}
+    assert screened({0: 0.30, 0.016: 0.33, 0.035: 0.335, 0.06: 0.34}, (0.06,)) == {"lambda_ent": 0.016} | at
+    assert screened({0: 0.30, 0.016: 0.32, 0.035: 0.335, 0.06: 0.34}) == {"lambda_ent": 0.035} | at
+    assert screened({0: 0.30, 0.016: 0.331, 0.035: 0.335, 0.06: 0.34}) == {"lambda_ent": 0.016} | at  # within 0.005
+    assert screened({0: 0.30, 0.016: 0.31, 0.035: 0.315, 0.06: 0.34}) is None  # the largest weight has no next: keep 0
+
+
+def test_the_entity_decision_reads_each_seed_s_grid_and_waits_for_a_missing_arm(tmp_path: Path) -> None:
+    design = ENTITY | {"seeds": [42, 7]}
+    grid = [BASE, point(lambda_ent=0.016, entity_cohesion_l1=0.34, entity_cohesion_l2=0.34), point(lambda_ent=0.035)]
+    results: dict[str, Any] = {}
+    for name in ("e-qwen3-cal", "e-gemini-cal", "e-qwen3-val"):
+        results[name] = {
+            "arm": {"name": name, "set": name.rsplit("-", 1)[1], "batch_size": 1000},
+            "control_passed": True,
+        }
+        for seed in design["seeds"]:
+            (tmp_path / f"{stem(design, name, seed)}.shape.json").write_text(json.dumps(grid), encoding="utf-8")
+    assert stem(design, "e-qwen3-cal", 7) == "e-qwen3-cal.7" and stem(design, "e-qwen3-cal", 42) == "e-qwen3-cal"
+    found = decide_entity(design, results, tmp_path)
+    assert found["pick"] == {"lambda_ent": 0.016, "resolution_l1": 2, "resolution_l2": 0.25}
+    assert found["open"] == ["e-qwen3-l36", "e-gemini-val"] and found["adopt"] is None
+    assert found["arms"]["e-qwen3-cal"]["gains"] == [0.04, 0.04] and found["arms"]["e-qwen3-cal"]["rules"]["gain"]
+    assert "gain" not in found["arms"]["e-gemini-cal"]["rules"]  # a guard needs no gain
+    with pytest.raises(SystemExit, match="did not reproduce"):
+        decide_entity(design, results | {"e-gemini-val": {"control_passed": False}}, tmp_path)

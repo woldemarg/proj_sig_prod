@@ -1,6 +1,7 @@
 """Controlled experiments on the latent graph's topology under one corpus's vectors (#206: the design and its rules
 in `docs/plans/gemini-topology-experiments.md`, the arms and every rule parameter in `design.json`; #260, multilingual
-corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multilingual.json`).
+corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multilingual.json`; #272, the entity weight of
+the multilingual map: `docs/plans/entity-weight-experiments.md` and `design-entity.json`).
 
     topology.py export <corpus> <file> [--texts]   a corpus's added chunks in batch order, under its bound embedding
                                                    profile: vectors, batch bounds, documents and their titles, text
@@ -16,13 +17,17 @@ corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multiling
                                                    `<dir>/<arm>.json`. --holdout fits on the first batches only
                                                    (`<dir>/<arm>.holdout.json`); --alone is the run that measures
                                                    a time limit's breach again, with nothing else running
-                                                   (`<dir>/<arm>.alone.json`; #260's B2). Neither writes the
-                                                   arm's snapshot, which `shape` reads from the arm's own run
-    topology.py shape <design> <dir> <arm>         the arm's seed-42 graph without regrowing, under the design's
-                                                   grid of related peers and floors and analytics values; a grid in
-                                                   two steps (#260) varies peers, the entity weight, the hub caps and
-                                                   the name layer's weight first, then the resolutions on step 1's
-                                                   best points; `<dir>/<arm>.shape.json`
+                                                   (`<dir>/<arm>.alone.json`; #260's B2). The arm's own run keeps
+                                                   each seed's final graph, `<dir>/<arm>.snapshot.npz` for the
+                                                   first seed and `<dir>/<arm>.<seed>.snapshot.npz` for the others;
+                                                   neither --holdout nor --alone writes them
+    topology.py shape <design> <dir> <arm> [--seed SEED]
+                                                   the arm's graph of its first seed, or of SEED, without regrowing,
+                                                   under the design's grid of related peers and floors and analytics
+                                                   values; a grid in two steps (#260) varies peers, the entity
+                                                   weight, the hub caps and the name layer's weight first, then the
+                                                   resolutions on step 1's best points; `<dir>/<arm>.shape.json`, or
+                                                   `<dir>/<arm>.<seed>.shape.json`
 
 An arm changes the vectors, the growth profile, the batches or the supergraph's values, never the engine. Each growth
 runs the graph service's engine and the analytics service's supergraph, detection (cold, without a previous run) and
@@ -79,6 +84,7 @@ LIBRARIES = ("numpy", "scipy", "scikit-learn", "networkx", "igraph", "leidenalg"
 STACK_CAPS = (50, 100)  # the `absolute` structural profile's `max_degree` and `bridge_degree` (ig_graph/profiles.json)
 CAP, CAP_ROWS, CAP_MAX = 200, 400, 500  # the sublinear concept cap: 200 at 400 rows a batch, √-scaled, at most 500
 ORDERS = ("stack", "interleaved", "blocked")
+SAVED = ("centroids", "act_chunk", "act_concept", "act_weight")  # a graph's arrays that `shape` reads
 
 VECTORS = """
 SELECT b.batch_seq, c.document_id::text, c.text_hash, c.text, v.vector::real[], d.title
@@ -405,13 +411,15 @@ def panel(
     name_weight: float = 0.0,
     pairs: list[tuple[int, int, float]] | None = None,
     entity_layers: dict[str, tuple[np.ndarray, dict[int, float]]] | None = None,
+    held: Held | None = None,
 ) -> dict[str, Any]:
     """The marker panel of a grown graph: its members' spread, the latent layer, the supergraph's health and
-    reach, the map's two levels and the agreement with the documents; where the rows have topics and languages,
-    each level's agreement with both, the cross-language shares of each edge term and the language mixing inside the
-    concepts. The supergraph, the levels and the health markers are the analytics service's own; the entity layers
-    are the stack's at `caps`, and the name layer adds its term at `name_weight`. `pairs` and `entity_layers` may come
-    computed (a `shape` grid reuses them)."""
+    reach, the entity terms' share of its weight, the map's two levels and the agreement with the documents; where the
+    rows have topics and languages, each level's agreement with both, the cross-language shares of each edge term, the
+    language mixing inside the concepts and the map's held-out entity cohesion. The supergraph, the levels and the
+    health markers are the analytics service's own; the entity layers are the stack's at `caps`, and the name layer
+    adds its term at `name_weight`. `pairs`, `entity_layers` and the mention layer's halves `held` may come computed
+    (a `shape` grid reuses them)."""
     members = np.bincount(grown.act_concept, minlength=len(grown.centroids))
     pairs = related(grown.centroids, cfg) if pairs is None else pairs
     entity_layers = layers(data, caps) if entity_layers is None else entity_layers
@@ -446,7 +454,8 @@ def panel(
     cover = int(np.searchsorted(np.cumsum(sizes), COVER * sum(sizes)) + 1)
     chunks, concepts = strongest(grown)
     documents = data.get("documents")
-    return {
+    weight = sum(edge[2] for edge in edges)
+    markers = {
         "concepts": n,
         "memberships": int(members.sum()),
         "related_pairs": len(pairs),
@@ -464,6 +473,7 @@ def panel(
         "degree_max_share": round(max(dict(graph.degree).values()) / max(1, n - 1), 4),
         "clustering": round(nx.average_clustering(graph), 4),
         "edges_entity": markers["edges_entity"],
+        "entity_share": round(sum(edge[4] for edge in edges) / weight, 4) if weight else 0.0,
         "communities_l1": markers["communities_l1"],
         "communities_l2": markers["communities_l2"],
         "l2_cover95": cover,
@@ -473,7 +483,16 @@ def panel(
         "ami_documents": None
         if documents is None
         else round(float(adjusted_mutual_info_score(documents[chunks], [level1[c] for c in concepts.tolist()])), 4),
-    } | (labelled(grown, data, (level1, level2), (mentions, names)) if "topics" in data else {})
+    }
+    if "topics" not in data:
+        return markers
+    held = held_out(grown, *entity_layers["mention"]) if held is None else held
+    terms = (mentions, names)
+    return (
+        markers
+        | labelled(grown, data, (level1, level2), terms)
+        | cohesion(found.concepts, terms, (level1, level2), analytics, held)
+    )
 
 
 def labelled(
@@ -499,6 +518,95 @@ def labelled(
         "cross_name": crossed(names, major, 4),
         "language_mixing": round(1 - float(np.mean([share for _, share in major.values()])), 4),
     }
+
+
+@dataclasses.dataclass(frozen=True)
+class Held:
+    """A graph's mention layer in two halves (`halves`): each half's entity term at weight 1, and the graphs of every
+    concept a partition is scored on, each half's term and its cross-chunk term (`apart`)."""
+
+    terms: tuple[list[supergraph.Edge], list[supergraph.Edge]]
+    scored: tuple[nx.Graph, nx.Graph]
+    apart: tuple[nx.Graph, nx.Graph]
+
+
+def halves(links: np.ndarray, anchors: dict[int, float]) -> list[tuple[np.ndarray, dict[int, float]]]:
+    """The layer's bridging entities in two halves, dealt in turn in order of their chunk count (ties by a hash of the
+    identifier), so that rare and common entities split evenly: each half's links and anchors."""
+    degree = Counter(links[:, 1].tolist())
+    order = sorted(anchors, key=lambda a: (degree[a], hashlib.blake2b(str(a).encode(), digest_size=8).digest()))
+    found = []
+    for half in (set(order[0::2]), set(order[1::2])):
+        keep = np.fromiter((entity in half for entity in links[:, 1].tolist()), dtype=bool, count=len(links))
+        found.append((links[keep], {a: anchors[a] for a in sorted(half)}))
+    return found
+
+
+def apart(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float]) -> list[tuple[int, int, float]]:
+    """The entity term at weight 1 counted only through chunks that are not members of both concepts: per anchor,
+    `idf(a) · min(|S_u − S_v|, |S_v − S_u|)` over each concept's member chunks `S` that hold it, divided as the
+    supergraph divides, by `sqrt(|A(u)| · |A(v)|)`."""
+    held: defaultdict[int, list[int]] = defaultdict(list)
+    for row, entity in links[:, :2].tolist():
+        held[row].append(entity)
+    chunks: defaultdict[int, defaultdict[int, set[int]]] = defaultdict(lambda: defaultdict(set))
+    for row, concept in zip(grown.act_chunk.tolist(), grown.act_concept.tolist(), strict=True):
+        for a in held[row]:
+            chunks[a][concept].add(row)
+    count = Counter(concept for holders in chunks.values() for concept in holders)  # |A(u)|
+    shared: defaultdict[tuple[int, int], float] = defaultdict(float)
+    for a in sorted(chunks):
+        for (u, s_u), (v, s_v) in itertools.combinations(sorted(chunks[a].items()), 2):
+            if f := min(len(s_u - s_v), len(s_v - s_u)):
+                shared[u, v] += anchors[a] * f
+    return [(u, v, s / math.sqrt(count[u] * count[v])) for (u, v), s in sorted(shared.items())]
+
+
+def held_out(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float]) -> Held:
+    """The halves of a graph's mention layer, their terms and their scoring graphs, built once per graph."""
+    nodes = range(len(grown.centroids))
+    terms, scored, cross = [], [], []
+    for part, kept in halves(links, anchors):
+        found = Export(
+            epoch=0, growth_run=0, concepts={}, related=[], anchors=kept, holdings=holdings(grown, part), comention=[]
+        )
+        terms.append(supergraph.edges(found, 0.0, 1.0))
+        scored.append(health.graph(nodes, ((lo, hi, w) for lo, hi, w, _, _ in terms[-1])))
+        cross.append(health.graph(nodes, apart(grown, part, kept)))
+    return Held((terms[0], terms[1]), (scored[0], scored[1]), (cross[0], cross[1]))
+
+
+def modularity(graph: nx.Graph, level: dict[int, int]) -> float:
+    """A level's modularity on a weighted graph of every concept; 0 on a graph without weight."""
+    if not graph.size(weight="weight"):
+        return 0.0
+    return float(nx.community.modularity(graph, detect.groups(level).values(), weight="weight"))
+
+
+def cohesion(
+    concepts: dict[int, int],
+    terms: tuple[list[supergraph.Edge], list[supergraph.Edge]],
+    levels: detect.Levels,
+    analytics: Profile,
+    held: Held,
+) -> dict[str, float]:
+    """The map's held-out entity cohesion (`docs/plans/entity-weight-experiments.md`): for each half, the two levels
+    detected with the mention term read from that half only, at the same weight, scored by modularity on the other
+    half's term (`entity_cohesion`) and on its cross-chunk term (`cross_chunk_cohesion`); the mean over the halves.
+    Weight 0 reads no entity, so both halves' levels are the map's own `levels`. `terms` are the supergraph's mention
+    edges and the name layer's."""
+    mentions, names = terms
+    semantic = [(lo, hi, s, s, 0.0) for lo, hi, _, s, _ in mentions if s > 0]
+    scores: defaultdict[str, list[float]] = defaultdict(list)
+    for k, term in enumerate(held.terms):
+        own = levels
+        if analytics.lambda_ent:
+            scaled = [(lo, hi, analytics.lambda_ent * w, 0.0, analytics.lambda_ent * w) for lo, hi, w, _, _ in term]
+            own = detect.levels(concepts, merged(semantic, names + scaled), analytics, ({}, {}), {})
+        for name, graphs in (("entity_cohesion", held.scored), ("cross_chunk_cohesion", held.apart)):
+            for tag, level in zip(("l1", "l2"), own, strict=True):
+                scores[f"{name}_{tag}"].append(modularity(graphs[1 - k], level))
+    return {key: round(float(np.mean(found)), 4) for key, found in scores.items()}
 
 
 def fit_peers(centroids: np.ndarray, cfg: engine.EngineConfig, target: int) -> int:
@@ -580,13 +688,13 @@ def run_arm(
     means: dict[str, np.ndarray] | None = None,
     stop: Callable[[dict[str, Any]], bool] | None = None,
     targets: dict[str, int] | None = None,
-) -> tuple[dict[str, Any], GraphSnapshot]:
+) -> tuple[dict[str, Any], dict[int, GraphSnapshot]]:
     """One arm: its rows (`prepare`), its vectors (a static transform takes `means`), its values (fixed, fitted at
     the first seed on the fitting batches, transferred, or `frozen` from a calibration arm), then one growth per seed
     on every batch with the panel along the curve, under the arm's entity caps, name weight and analytics values.
     `holdout` holds the reference's concepts and related pairs after the hold-out's last fitting batch: the targets of
     a fit on those batches only; else `targets` (the reference's of the same set), else the design's. After the first
-    seed, `stop` may end the arm (the seed gate). Returns the result and the first seed's final graph."""
+    seed, `stop` may end the arm (the seed gate). Returns the result and each grown seed's final graph."""
     parity, analytics = profiles("ig_graph", "parity"), analytics_of(design, arm)
     data, reference = prepare(data, arm, design), prepare(reference, arm, design)
     if "ends" not in data:
@@ -654,7 +762,7 @@ def run_arm(
             "agreement": round(float(np.mean(data["groups"] == data["languages"])), 4),
             "ties": round(float(np.mean(data["groups"] == "cyrillic")), 4),
         }
-    first: GraphSnapshot | None = None
+    finals: dict[int, GraphSnapshot] = {}
     for seed in seeds:
         cfg = config(parity, arm, factor, peers, seed, derived)
         growth = grow(x, ends, cfg, curve)
@@ -664,7 +772,7 @@ def run_arm(
         }
         result["runs"].append({"seed": seed, "trace": trace(growth, x, ends, cfg), "curve": shown})
         log({"arm": arm["name"], "seed": seed, "final": shown[str(len(ends))]})
-        first = first or growth.final
+        finals[seed] = growth.final
         if stop is not None and seed == seeds[0] and stop(result):
             result["gated"] = True  # the seed gate: the first seed already fails the rule
             break
@@ -672,8 +780,7 @@ def run_arm(
         final = result["runs"][0]["curve"][str(len(ends))]
         result["control"] = {name: [value, final[name]] for name, value in expect.items()}
         result["control_passed"] = all(value == got for value, got in result["control"].values())
-    assert first is not None
-    return result, first
+    return result, finals
 
 
 def ranked(points: list[dict[str, Any]], rule: dict[str, Any]) -> list[dict[str, Any]]:
@@ -687,21 +794,21 @@ def ranked(points: list[dict[str, Any]], rule: dict[str, Any]) -> list[dict[str,
     return sorted(kept, key=lambda p: p["ami_language_l1"] - p["ami_topic_l1"])[: rule["count"]]
 
 
-def shape(design: dict[str, Any], directory: Path, name: str) -> list[dict[str, Any]]:
-    """The design's `shape` grid on an arm's saved seed-42 graph, without regrowing: related peers, a shift of the
-    related floor, the entity caps, the name weight and the analytics values. A grid in two steps varies the
-    supergraph's values first (`step1`), then the resolutions on its `best` points (`step2`, level 2 below level 1).
-    The related pairs and the entity layers are computed once per peer count and per caps."""
+def shape(design: dict[str, Any], directory: Path, name: str, seed: int | None = None) -> list[dict[str, Any]]:
+    """The design's `shape` grid on an arm's saved graph of its first seed, or of `seed`, without regrowing: related
+    peers, a shift of the related floor, the entity caps, the name weight and the analytics values. A grid in two
+    steps varies the supergraph's values first (`step1`), then the resolutions on its `best` points (`step2`, level 2
+    below level 1). The related pairs are computed once per peer count, and the entity layers and their halves once
+    per caps."""
     result = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
-    with np.load(directory / f"{name}.snapshot.npz") as saved:
-        grown = GraphSnapshot(
-            *(saved[key] for key in ("centroids", "act_chunk", "act_concept", "act_weight")), *([np.empty(0)] * 3)
-        )
+    with np.load(directory / f"{verdict.stem(design, name, seed)}.snapshot.npz") as saved:
+        grown = GraphSnapshot(*(saved[key] for key in SAVED), *([np.empty(0)] * 3))
     arm = result["arm"]
     data = prepare(load(directory, vectors_of(design, arm)), arm, design)
     cfg, analytics = engine.EngineConfig(**result["config"]), analytics_of(design, arm)
     pairs: dict[tuple[int, float], list[tuple[int, int, float]]] = {}
     entity: dict[tuple[int, int], dict[str, tuple[np.ndarray, dict[int, float]]]] = {}
+    held: dict[tuple[int, int], Held] = {}
 
     def point(values: dict[str, Any]) -> dict[str, Any]:
         floor = round(cfg.related_to_min_weight + values.get("floor_shift", 0.0), 6)
@@ -711,12 +818,15 @@ def shape(design: dict[str, Any], directory: Path, name: str) -> list[dict[str, 
         caps = caps_of(values.get("caps", arm.get("caps", STACK_CAPS)), len(data["x"]))
         key = (moved.related_to_peer_count, floor)
         pairs[key] = pairs[key] if key in pairs else related(grown.centroids, moved)
-        entity[caps] = entity[caps] if caps in entity else layers(data, caps)
+        if caps not in entity:
+            entity[caps] = layers(data, caps)
+            held[caps] = held_out(grown, *entity[caps]["mention"])
         chosen = analytics.model_copy(
             update={k: values[k] for k in ("lambda_ent", "resolution_l1", "resolution_l2") if k in values}
         )
         weight = values.get("name_weight", arm.get("name_weight", 0.0))
-        return values | {"caps": list(caps)} | panel(grown, moved, data, chosen, caps, weight, pairs[key], entity[caps])
+        found = panel(grown, moved, data, chosen, caps, weight, pairs[key], entity[caps], held[caps])
+        return values | {"caps": list(caps)} | found
 
     grid = design["shape"]
     if "step1" not in grid:
@@ -770,6 +880,7 @@ def main() -> int:
     shown.add_argument("design", type=Path)
     shown.add_argument("dir", type=Path)
     shown.add_argument("arm")
+    shown.add_argument("--seed", type=int)
     args = parser.parse_args()
     if args.command == "export":
         export(os.environ["IG_ADMIN_DATABASE_URL"], args.corpus, args.file, args.texts)
@@ -778,8 +889,9 @@ def main() -> int:
         parser.error(f"the graph image's numeric settings are required: {' '.join(unset)}")
     design = json.loads(args.design.read_text(encoding="utf-8"))
     if args.command == "shape":
-        found = shape(design, args.dir, args.arm)
-        (args.dir / f"{args.arm}.shape.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+        found = shape(design, args.dir, args.arm, args.seed)
+        stem = verdict.stem(design, args.arm, args.seed)
+        (args.dir / f"{stem}.shape.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
         return 0
     arms = {arm["name"]: arm for arm in design["arms"]}
     if unknown := set(args.arms) - set(arms):
@@ -816,9 +928,10 @@ def main() -> int:
         result["provenance"] = provenance(args.design)
         stem = arm["name"] + (".holdout" if holdout else "") + (".alone" if args.alone else "")
         (args.dir / f"{stem}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-        if not holdout and not args.alone:  # `shape` reads the graph of the arm's own run
-            arrays = {key: getattr(grown, key) for key in ("centroids", "act_chunk", "act_concept", "act_weight")}
-            np.savez_compressed(args.dir / f"{arm['name']}.snapshot.npz", **arrays)
+        if not holdout and not args.alone:  # `shape` reads the graphs of the arm's own run
+            for seed, final in grown.items():
+                arrays = {key: getattr(final, key) for key in SAVED}
+                np.savez_compressed(args.dir / f"{verdict.stem(design, arm['name'], seed)}.snapshot.npz", **arrays)
     return 0
 
 

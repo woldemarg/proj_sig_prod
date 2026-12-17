@@ -13,20 +13,27 @@ import pytest
 import topology
 import verdict
 from geometry import unit
+from ig_analytics import detect, health
 from ig_analytics.profile import Profile
+from ig_graph.snapshot import GraphSnapshot
 from topology import (
     COARSE,
     COSINE,
     STACK_CAPS,
+    apart,
+    cohesion,
     config,
     curve_of,
     cut,
     fit_factor,
     fit_peers,
     grow,
+    halves,
+    held_out,
     layer,
     layers,
     merged,
+    modularity,
     panel,
     prepare,
     profiles,
@@ -168,11 +175,12 @@ def test_the_panel_holds_the_health_markers_and_the_agreement_with_the_documents
 
 def test_an_arm_runs_each_seed_on_its_chosen_values_and_reports_its_control() -> None:
     arm = {"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3, "expect": {"concepts": -1}}
-    result, first = run_arm(arm, small(), toy(), toy(), quiet)
-    assert [run["seed"] for run in result["runs"]] == [42, 7] and result["grid"] == []
+    result, grown = run_arm(arm, small(), toy(), toy(), quiet)
+    assert [run["seed"] for run in result["runs"]] == [42, 7] == list(grown) and result["grid"] == []
     assert list(result["runs"][0]["curve"]) == ["1", "3"]
     final = result["runs"][0]["curve"]["3"]
-    assert final["concepts"] == len(first.centroids)
+    assert final["concepts"] == len(grown[42].centroids)
+    assert result["runs"][1]["curve"]["3"]["concepts"] == len(grown[7].centroids)
     assert result["control"] == {"concepts": [-1, final["concepts"]]} and not result["control_passed"]
     assert result["config"]["random_seed"] == 42 and result["derived"] == NONE
 
@@ -193,7 +201,8 @@ def test_a_hold_out_fits_on_its_first_batches_only() -> None:
 def test_shape_reads_the_saved_graph_under_its_grid(tmp_path: Path) -> None:
     grid = {"peers": [2, 4], "floor_shift": [0.0], "lambda_ent": [0.5], "resolution_l1": [1.0], "resolution_l2": [0.5]}
     design = small(shape=grid)
-    result, first = run_arm({"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}, design, toy(), toy(), quiet)
+    result, grown = run_arm({"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}, design, toy(), toy(), quiet)
+    first = grown[42]
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     np.savez(tmp_path / "toy.npz", **toy())
     np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(first, key) for key in SNAPSHOT})
@@ -397,10 +406,10 @@ def test_shape_varies_the_supergraph_first_then_the_resolutions_on_its_best_poin
         "step2": {"resolution_l1": [0.5, 1.0], "resolution_l2": [0.25, 0.5, 1.0]},
     }
     design = multi(shape=grid)
-    result, first = run_arm(arm, design, labelled(), labelled(), quiet)
+    result, grown = run_arm(arm, design, labelled(), labelled(), quiet)
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     np.savez(tmp_path / "s360-toy.npz", **labelled())
-    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(first, key) for key in SNAPSHOT})
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42], key) for key in SNAPSHOT})
     points = shape(design, tmp_path, "toy")
     one, two = [p for p in points if p["step"] == 1], [p for p in points if p["step"] == 2]
     assert len(one) == 16 and len(two) == 2 * 3 and all(p["resolution_l2"] < p["resolution_l1"] for p in two)
@@ -446,3 +455,133 @@ def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
     for topics in (MULTI["sets"]["cal"]["topics"], MULTI["sets"]["val"]["topics"]):
         assert all(re.fullmatch(PATTERN, f"01-{t}-uk") for t in topics)
     assert not set(MULTI["sets"]["cal"]["topics"]) & set(MULTI["sets"]["val"]["topics"])
+
+
+ENTITY: dict[str, Any] = json.loads((Path(__file__).parent / "design-entity.json").read_text(encoding="utf-8"))
+RIGHT = {0: 0, 1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 1, 7: 1}  # the two entity-bound groups of `bound`
+MIXED = {0: 0, 1: 0, 2: 1, 3: 1, 4: 0, 5: 0, 6: 1, 7: 1}
+
+
+def hand(chunks: list[list[int]]) -> GraphSnapshot:
+    """A graph whose concepts have the member chunks listed."""
+    act_chunk = [chunk for members in chunks for chunk in members]
+    act_concept = [concept for concept, members in enumerate(chunks) for _ in members]
+    weights = np.ones(len(act_chunk))
+    return GraphSnapshot(
+        np.zeros((len(chunks), 2)), np.array(act_chunk), np.array(act_concept), weights, *[np.empty(0)] * 3
+    )
+
+
+def bound() -> tuple[GraphSnapshot, np.ndarray, dict[int, float]]:
+    """Eight concepts of two chunks each; entities 0, 1, 4 and 5 bind concepts 0 to 3, entities 2, 3 and 6 concepts 4
+    to 7, at chunk counts 2 to 8, so that each half holds entities of both groups."""
+    spans = [(1, 2), (3, 3), (9, 4), (10, 5), (1, 6), (0, 7), (8, 8)]  # first chunk, chunk count
+    links = np.array(
+        [[row, entity] for entity, (start, count) in enumerate(spans) for row in range(start, start + count)]
+    )
+    return hand([[2 * u, 2 * u + 1] for u in range(8)]), links, dict.fromkeys(range(len(spans)), 1.0)
+
+
+def test_the_halves_split_the_bridging_entities_evenly_by_chunk_count() -> None:
+    links = np.array([[row, a] for a in range(10) for row in range(a + 2)])  # entity a in a + 2 chunks
+    (one, first), (two, second) = halves(links, dict.fromkeys(range(10), 1.0))
+    assert first.keys() | second.keys() == set(range(10)) and not first.keys() & second.keys()
+    assert len(one) + len(two) == len(links) and set(one[:, 1].tolist()) == set(first)
+    degree = Counter(links[:, 1].tolist())
+    assert [sorted(degree[a] for a in half) for half in (first, second)] == [[2, 4, 6, 8, 10], [3, 5, 7, 9, 11]]
+
+
+def test_a_held_out_half_scores_the_entity_bound_split_above_a_mixed_one() -> None:
+    held = held_out(*bound())
+    for scored in held.scored:
+        assert modularity(scored, RIGHT) > max(0.0, modularity(scored, MIXED))
+    assert modularity(health.graph(range(3), []), {0: 0, 1: 0, 2: 1}) == 0.0  # a graph without weight
+
+
+def test_the_cross_chunk_term_drops_an_entity_shared_only_through_a_common_chunk() -> None:
+    grown = hand([[0, 1], [0, 2]])  # chunk 0 is a member of both concepts
+    assert apart(grown, np.array([[0, 9]]), {9: 1.0}) == []
+    assert apart(grown, np.array([[0, 9], [1, 9], [2, 9]]), {9: 1.0}) == [(0, 1, 1.0)]  # min(|{1}|, |{2}|)
+    assert held_out(grown, np.array([[0, 9], [1, 9], [2, 9]]), {9: 1.0}).terms[0] == [(0, 1, 2.0, 0.0, 2.0)]
+
+
+def test_at_weight_zero_the_halves_read_the_map_and_at_a_weight_only_their_own_term(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grown, links, anchors = bound()
+    held, concepts = held_out(grown, links, anchors), dict.fromkeys(range(8), 2)
+    semantic = [(0, 1, 0.5, 0.5, 0.0), (4, 5, 0.5, 0.5, 0.0)]
+    seen: list[list[Any]] = []
+
+    def levels(nodes: Any, edges: list[Any], *rest: Any) -> tuple[dict[int, int], dict[int, int]]:
+        seen.append(edges)
+        return RIGHT, RIGHT
+
+    monkeypatch.setattr(detect, "levels", levels)
+    found = cohesion(concepts, (semantic, []), (RIGHT, RIGHT), ANALYTICS.model_copy(update={"lambda_ent": 0.0}), held)
+    expected = np.mean([modularity(scored, RIGHT) for scored in held.scored])
+    assert seen == [] and found["entity_cohesion_l1"] == found["entity_cohesion_l2"] == round(float(expected), 4)
+    cohesion(concepts, (semantic, []), (MIXED, MIXED), ANALYTICS.model_copy(update={"lambda_ent": 0.5}), held)
+    for edges, term in zip(seen, held.terms, strict=True):  # each half's detection sees its own term only
+        assert {(lo, hi): e for lo, hi, _, _, e in edges if e} == {
+            (lo, hi): pytest.approx(0.5 * w) for lo, hi, w, _, _ in term
+        }
+
+
+def test_the_panel_holds_the_entity_share_and_the_held_out_cohesion() -> None:
+    data = prepare(labelled(), {"set": "all"}, multi())
+    cfg = config(PARITY, {}, 1.0, 3, 42, NONE)
+    grown = grow(data["x"], data["ends"], cfg).final
+    zero, half = (panel(grown, cfg, data, ANALYTICS.model_copy(update={"lambda_ent": w})) for w in (0.0, 0.5))
+    assert zero["entity_share"] == 0 and 0 < half["entity_share"] < 1
+    names = ("entity_cohesion", "cross_chunk_cohesion")
+    assert all(-0.5 <= found[f"{n}_{level}"] <= 1 for found in (zero, half) for n in names for level in ("l1", "l2"))
+    held = held_out(grown, *layers(data, STACK_CAPS)["mention"])
+    assert panel(grown, cfg, data, ANALYTICS, held=held) == half  # the halves computed once give the same panel
+
+
+def test_a_run_keeps_every_seed_s_graph_and_shape_reads_the_one_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in topology.NUMERIC.items():
+        monkeypatch.setenv(name, value)
+    arm = {"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}
+    grid = {"lambda_ent": [0.0], "resolution_l1": [1.0], "resolution_l2": [0.5]}
+    design = small(reference=DESIGN["reference"] | {"vectors": "toy", "arm": "toy"}, arms=[arm], shape=grid)
+    (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
+    np.savez(tmp_path / "toy.npz", **toy())
+    monkeypatch.setattr(sys, "argv", ["topology.py", "run", str(tmp_path / "design.json"), str(tmp_path), "toy"])
+    assert topology.main() == 0
+    result = json.loads((tmp_path / "toy.json").read_text(encoding="utf-8"))
+    assert {path.name for path in tmp_path.glob("*.snapshot.npz")} == {"toy.snapshot.npz", "toy.7.snapshot.npz"}
+    for seed, run in zip((42, 7), result["runs"], strict=True):
+        with np.load(tmp_path / f"{verdict.stem(design, 'toy', seed)}.snapshot.npz") as saved:
+            assert len(saved["centroids"]) == run["curve"]["3"]["concepts"]
+    shown = ["topology.py", "shape", str(tmp_path / "design.json"), str(tmp_path), "toy", "--seed", "7"]
+    monkeypatch.setattr(sys, "argv", shown)
+    assert topology.main() == 0
+    (point,) = json.loads((tmp_path / "toy.7.shape.json").read_text(encoding="utf-8"))
+    assert (
+        point["concepts"] == result["runs"][1]["curve"]["3"]["concepts"] and not (tmp_path / "toy.shape.json").exists()
+    )
+
+
+def test_the_entity_design_is_fixed_before_its_run() -> None:
+    named, rule, grid = {arm["name"]: arm for arm in ENTITY["arms"]}, ENTITY["rule"]["entity"], ENTITY["shape"]
+    assert set(grid) == set(verdict.KEYS) and grid["lambda_ent"][0] == 0
+    assert all(r2 < r1 for r1 in grid["resolution_l1"] for r2 in grid["resolution_l2"])
+    profile = Profile(**profiles("ig_analytics", ENTITY["analytics_profile"]))
+    assert profile.model_dump(include=set(verdict.KEYS)) == rule["base"]  # the base is the product's profile
+    assert all(rule["base"][key] in grid[key] for key in verdict.KEYS)
+    sources = {arm["name"]: arm for arm in MULTI["arms"]}
+    for name in {*rule["screen"], *rule["decides"], *rule["guards"]}:
+        arm = named[name]
+        source = {k: v for k, v in named[arm["like"]].items() if k != "stage"}
+        assert source == {k: v for k, v in sources[arm["like"]].items() if k != "stage"}, name  # #260's product arm
+        assert source["analytics"] == rule["base"] and arm["set"] in ENTITY["rule"]["grouping"]["l2_range"], name
+        chosen = ENTITY["sets"][arm["set"]]
+        assert all(re.fullmatch(ENTITY["labels"][chosen["corpus"]], f"01-{t}-uk") for t in chosen["topics"]), name
+    assert rule["screen"][0] in rule["decides"] and rule["screen"][1] in rule["guards"]
+    assert set(ENTITY["sets"]["cal"]["topics"]) | set(ENTITY["sets"]["val"]["topics"]) < set(
+        ENTITY["sets"]["l36"]["topics"]
+    )
