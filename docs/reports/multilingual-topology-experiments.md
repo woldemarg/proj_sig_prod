@@ -37,8 +37,8 @@ are marked **post-hoc** and decide nothing by the rules; they answer questions t
   0.26–0.29; and on Ukrainian alone Qwen3's level 2 merges to two communities at every seed. The product therefore
   takes the 1,000-row design, and the model stack seals 1,000 chunks a batch. Its first batch takes 94–148 s alone,
   once per corpus, beyond the plan's limit, which is the owner's decision. Its later batches take 0.7–4.6 s at p95,
-  and a whole growth of CAL takes no longer than at 400 rows. CAL holds 6,883 rows, so 2,000 rows make four batches:
-  whether a large batch merges level 2 on a corpus of millions is not measured.
+  and a whole growth of CAL takes 104–150 s against 100–113 s at 400 rows. CAL holds 6,883 rows, so 2,000 rows make
+  four batches: whether a large batch merges level 2 on a corpus of millions is not measured.
 - **The hold-out (VAL: 4 topics, 2,578 chunks).**
   - **Qwen3:** its 1,000-row design holds at all three seeds (0.661–0.720 against 0.012–0.018).
   - **Gemini, pre-registered choice** (`static-language`, 1,000 rows): fails. At one seed the ten largest concepts
