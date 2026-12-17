@@ -22,6 +22,7 @@ from topology import (
     COARSE,
     COSINE,
     STACK_CAPS,
+    caps_of,
     config,
     curve_of,
     cut,
@@ -712,3 +713,9 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
     (tmp_path / "design.json").write_text(json.dumps(design | {"seeds": [42]}), encoding="utf-8")
     with pytest.raises(SystemExit, match="another design"):
         topology.main()
+
+
+def test_the_caps_follow_the_corpus_at_its_root_or_twice_it_and_no_batch_size_keeps_the_stack_s_batches() -> None:
+    assert [caps_of(spec, 120) for spec in ("sqrt", "2sqrt", [50, 100])] == [(10, 20), (20, 40), (50, 100)]
+    data = labelled()
+    assert prepare(data, {"set": "all", "batch_size": None}, multi())["ends"].tolist() == [40, 80, 120]

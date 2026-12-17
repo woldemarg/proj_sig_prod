@@ -210,7 +210,7 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         links = data["links"][held]
         found["links"] = np.column_stack([new[links[:, 0]], links[:, 1:]])
         found |= {key: data[key][held] for key in LINKED[1:] if key in data}
-    if "batch_size" in arm:
+    if arm.get("batch_size"):  # none: the stack's batches, as the next branch keeps them
         found["ends"] = cut(found["documents"], arm["batch_size"])
     elif wanted is None and tongues is None and arm.get("order", "stack") == "stack":
         found["ends"] = data["ends"]
@@ -228,9 +228,10 @@ def same_as_stack(data: dict[str, np.ndarray]) -> None:
 
 
 def caps_of(spec: Any, rows: int) -> tuple[int, int]:
-    """The (`max_degree`, `bridge_degree`) pair a grid names: as given, or `sqrt`, (⌊√N⌋, 2⌊√N⌋) over N rows."""
-    if spec == "sqrt":
-        root = math.isqrt(rows)
+    """The (`max_degree`, `bridge_degree`) pair a grid names: as given, or `sqrt`, (⌊√N⌋, 2⌊√N⌋) over N rows, or
+    `2sqrt`, twice that (04 §3.2's `corpus_relative` caps, whose floor of 50 the sets here are above)."""
+    if spec in ("sqrt", "2sqrt"):
+        root = math.isqrt(rows) * (2 if spec == "2sqrt" else 1)
         return root, 2 * root
     return int(spec[0]), int(spec[1])
 
