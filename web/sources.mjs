@@ -73,23 +73,23 @@ export function showAround({ path, children, documents, fragments }, detail, go)
     body.push(section(`${title} (${children.length})`, ...parts));
   }
   if (documents?.items.length) {
-    const most = documents.items[0].share; // the bars are drawn against the largest share, the text says each one
+    // ponytail: the listed documents (the node's largest shares) reordered here; an API order when one is missed
+    const items = documents.items.toSorted((a, b) => b.document_share - a.document_share);
+    const level = kind(detail).toLowerCase();
     const source = (item) => {
       const row = button(undefined, () => go.document(item.chunk_id));
       row.className = "source";
-      const level = kind(detail).toLowerCase();
-      const line = `${percent(item.share)} of the ${level} · ${percent(item.document_share)} of the document`;
+      const line = `${percent(item.document_share)} of the document · ${percent(item.share)} of the ${level}`;
       row.append(
         el("span", item.document.title),
-        el("progress", undefined, { max: most, value: item.share }),
+        el("progress", undefined, { max: 1, value: item.document_share }),
         el("span", `${line} · ${item.chunks} chunks`, { className: "meta" }),
       );
       return row;
     };
-    const parts = [list(documents.items, source)];
+    const parts = [list(items, source)];
     if (more(documents) > 0) parts.push(left(more(documents)));
-    const level = kind(detail).toLowerCase();
-    const legend = `How much of the ${level} each document makes up, and how much of the document is about it.`;
+    const legend = `How much of each document is about the ${level}, and how much of the ${level} it makes up.`;
     parts.unshift(el("p", legend, { className: "meta" }));
     body.push(section("Sources", ...parts));
   }

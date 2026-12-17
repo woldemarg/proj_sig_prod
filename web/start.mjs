@@ -40,19 +40,22 @@ export const offered = (corpora, demo) =>
   corpora.some((c) => c.corpus_id === DEMO && c.last_sealed_batch === null && !demo?.job);
 
 // A load's progress: its documents whose processing has ended, against the titles it declared, and those that failed.
-// A load whose job succeeded is whole: a title it skipped never holds a document, and the result counts it.
+// A load whose job succeeded is whole: a title it skipped never holds a document, and the result counts it. `parts`
+// is the text in pieces, each with its tone: failed documents `bad`, skipped titles `quiet`, when there are any.
 export function progress({ declared_documents: declared, documents, job }) {
   const ended = Object.entries(documents).reduce((sum, [state, n]) => sum + (WAITING.has(state) ? 0 : n), 0);
   const done = job.status === "succeeded";
-  const failed = documents.failed ? `, ${documents.failed} failed` : "";
-  const counts = done
-    ? `${count(job.result.documents, "document")}${failed}, ${count(job.result.skipped, "title")} skipped`
-    : `${ended} of ${count(declared, "document")}${failed}`;
+  const tone = JOB[job.status];
+  const counts = done ? count(job.result.documents, "document") : `${ended} of ${count(declared, "document")}`;
+  const parts = [[`load ${job.status} · ${counts}`, tone]];
+  if (documents.failed) parts.push([`, ${documents.failed} failed`, "bad"]);
+  if (done) parts.push([`, ${count(job.result.skipped, "title")} skipped`, job.result.skipped ? "quiet" : tone]);
   return {
     value: done ? declared : ended,
     max: declared,
-    text: `load ${job.status} · ${counts}`,
-    tone: JOB[job.status],
+    text: parts.map(([text]) => text).join(""),
+    parts,
+    tone,
     retry: job.status === "dead" ? job.job_id : null,
   };
 }
@@ -89,7 +92,9 @@ export function showCorpora(body, rows, open, retry, documents) {
       if (r.load) {
         // `max` before `value`: a progress element holds a value no greater than its maximum
         load.append(el("progress", null, { max: r.load.max, value: r.load.value }));
-        load.append(el("span", r.load.text, { className: `state ${r.load.tone}` }));
+        const line = el("span", undefined, { className: `state ${r.load.tone}` });
+        line.append(...r.load.parts.map(([text, tone]) => el("span", text, { className: tone })));
+        load.append(line);
         if (r.load.retry) {
           const again = () => retry(r.load.retry);
           load.append(el("button", "Retry", { type: "button", className: "button small", onclick: again }));

@@ -576,9 +576,9 @@ with Stage 10.
 reference (a domain is a level-2 community, a community a level-1 one, a topic a concept) and lists its parents above
 its name, each with its level, asked for at most twice, each a step up. A community lists its first ten children with
 their names from `GET /map` with `parent`, as the map draws them, and how many more there are; a topic's children are
-chunks and are not listed. The panel lists the node's documents with `limit=10`: each with its share of the node as a
-bar drawn against the largest, the node's share of the document, and its chunks, under a line that says what the two
-shares are, and how many documents are left (`total` less those listed). Its representative chunks, three at most, show
+chunks and are not listed. The panel lists the node's documents with `limit=10`, reordered by the node's share of each document,
+highest first: each with that share as a bar out of the whole document, its share of the node, and its chunks, under a
+line that says what the two shares are, and how many documents are left (`total` less those listed). Its representative chunks, three at most, show
 their text. A document or a chunk opens the document's view: the text of the chunk's section from `getChunk` with
 `context = section`, the chunk marked and scrolled to, cut at its offsets counted as code points (`sources.mjs`, two
 text nodes and a `mark` holding the chunk, nothing parsed as markup); a chunk's panel opens it too. From a topic to its
@@ -595,7 +595,8 @@ demonstration load as its empty state, with one button, which needs the administ
 deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
 ([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
-polled as the status is; a load whose job died shows a retry. The page holds a
+polled as the status is, its failed documents in red and its skipped titles in grey when there are any; a load
+whose job died shows a retry. The page holds a
 token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
 **A corpus from the page (L2).** Above the table, the start view creates a corpus with the deployment's default
 profiles (the administrator; an id the list holds already opens that corpus rather than renaming it). The table
@@ -624,8 +625,9 @@ typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page 
 open licence, so the content security policy allows fonts from the page's own origin
 ([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
 page's custom properties, read once, and the canvas is drawn again once the page's fonts have loaded: a concept is
-a dark disc, a community a tint of the pane that deepens with each level, outlines and bridges are hairlines, the
-accent marks the selected circle, and labels are in the page's sans-serif face. The reference has no graph screen,
+a dark disc, a community a tint of the pane that deepens with each level, outlines are hairlines, the
+accent marks the selected circle, and only its bridges are drawn, faint in the accent, with the circles they reach
+outlined as faintly, and labels are in the page's sans-serif face. The reference has no graph screen,
 so the drawing takes these from its tokens. It marks no search hit, since a search answers with chunks and a chunk
 has no circle of its own, so the results are listed in the details' pane; and it marks no state of a node, whose
 summary's state its panel shows. Only what the page has is
@@ -634,7 +636,7 @@ style sheet, and its node tests hold every text colour to a contrast of 4.5 on e
 its own fills (the reference's third text step is nudged up to pass on the raised surface), every property read to
 its definition, and the markup and the modules to no image, icon element or inline style. The top bar holds the
 product's name, the open corpus as the way back to the list, the status line and sign-out; the map's pane holds search, its mode as a segmented control, and the canvas; the details
-are the right pane, 340 pixels wide.
+are the right pane, 340 pixels wide at first, its left edge the browser's grip that makes it wider or narrower.
 
 ---
 

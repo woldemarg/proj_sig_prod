@@ -387,11 +387,12 @@ canvas.addEventListener("keydown", (event) => {
   } else return;
   event.preventDefault();
 });
-window.addEventListener("resize", () => {
-  if (!api) return;
+// The window, or the details pane dragged wider or narrower, resizes the map.
+new ResizeObserver(() => {
+  if (!api || !canvas.clientWidth) return;
   resize();
   render();
-});
+}).observe(canvas);
 // Labels drawn before the page's typefaces arrived are in a fallback face until the canvas is drawn again.
 document.fonts.addEventListener("loadingdone", () => api && view && render());
 

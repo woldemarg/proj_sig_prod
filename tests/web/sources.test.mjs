@@ -187,21 +187,22 @@ test("a domain lists its first communities and how many more, and its sources wi
   const go = { node: (ref) => opened.push(ref), document: (id) => opened.push(`document ${id}`) };
   const domain = { node_ref: "community:9", counts: { level: 2 } };
   const children = Array.from({ length: SOURCES + 2 }, (_, i) => ({ node_ref: `community:${i}`, title: `c${i}` }));
-  const item = (share, id) => ({ document: { title: `d${id}` }, share, document_share: 1, chunks: 1, chunk_id: id });
-  const documents = { items: [item(0.4, 1), item(0.1, 2)], total: 5 };
+  const item = (share, document_share, id) => ({ document: { title: `d${id}` }, share, document_share, chunks: 1, chunk_id: id });
+  const documents = { items: [item(0.4, 0.2, 1), item(0.1, 0.9, 2)], total: 5 };
   const { body } = showAround({ children, documents }, domain, go);
   const [communities, sources] = body;
   assert.deepEqual(texts(communities).slice(0, 2), [`Communities (${SOURCES + 2})`, "c0"]);
   assert.equal(find(communities, "button").length, SOURCES);
   assert.equal(texts(communities).at(-1), "and 2 more");
   assert.deepEqual(texts(sources).at(-1), "and 3 more");
-  assert.match(texts(sources)[1], /^How much of the domain each document makes up/);
-  assert.equal(texts(sources)[3], "40% of the domain · 100% of the document · 1 chunks");
+  assert.match(texts(sources)[1], /^How much of each document is about the domain/);
+  assert.equal(texts(sources)[2], "d2"); // by the share of the document, highest first
+  assert.equal(texts(sources)[3], "90% of the document · 10% of the domain · 1 chunks");
   const bars = find(sources, "progress").map((bar) => [bar.max, bar.value]);
-  assert.deepEqual(bars, [[0.4, 0.4], [0.4, 0.1]]); // against the largest share
+  assert.deepEqual(bars, [[1, 0.9], [1, 0.2]]);
   find(sources, "button")[1].onclick();
   find(communities, "button")[0].onclick();
-  assert.deepEqual(opened, ["document 2", "community:0"]);
+  assert.deepEqual(opened, ["document 1", "community:0"]);
   delete globalThis.document;
 });
 
