@@ -1,9 +1,10 @@
 # The balance of the map's top level: pre-registered comparison
 
-**Status: revision 2, prepared.** This plan, the harness `tools/topology` and its `design-domains.json` fix every rule
-before any grid point with a changed level 2 is read on the calibration graphs. A change to a rule after a result is a
-new revision of this file, with the reason (below, *Revisions*). The comparison reuses the graphs of the [entity-weight
-experiments](entity-weight-experiments.md) ([report](../reports/entity-weight-experiments.md)) and grows nothing.
+**Status: revision 2, run: `max_share_l2` 0.5** ([report](../reports/domain-balance-experiments.md)). This plan, the
+harness `tools/topology` and its `design-domains.json` fix every rule before any grid point with a changed level 2 is
+read on the calibration graphs. A change to a rule after a result is a new revision of this file, with the reason
+(below, *Revisions*). The comparison reuses the graphs of the [entity-weight experiments](entity-weight-experiments.md)
+([report](../reports/entity-weight-experiments.md)) and grows nothing.
 
 ## Question
 
