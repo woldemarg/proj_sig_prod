@@ -1,7 +1,8 @@
 """The analytics profile (05 §3.1; PL-54): one JSON object, its keys the parameters, `lineage` nested. A key outside
 the shape is refused, so a profile that sets sparsification (`min_edge_weight`, `max_edges_per_concept`) is refused
-until a measured edge count asks for it. `max_share_l2` is the largest share of the concepts one level-2 community
-may hold (PL-124); it may be left out, and level 2 is then one detection at `resolution_l2`."""
+until a measured edge count asks for it. `max_share_l2` is the largest share of the memberships (its concepts'
+member counts summed) one level-2 community may hold (PL-124); it may be left out, and level 2 is then one detection
+at `resolution_l2`."""
 
 from typing import Literal
 

@@ -2,9 +2,9 @@
 through `leidenalg` (docs/reports/stage6-library-check.md), behind one function, `leiden`. Level 1 is detected on the
 supergraph at `resolution_l1`, level 2 on the graph of level-1 communities at `resolution_l2`, the weight inside a
 community on its self-loop; under `max_share_l2` it is detected again at higher resolutions while one community
-holds more than that share of the concepts (PL-124). With `warm_start` both start from the previous run's partition,
-defined on concepts (PL-55). The concepts are numbered in order and the supergraph's edges come sorted, so the
-membership does not depend on the order of the export's rows (AN-11)."""
+holds more than that share of the memberships (PL-124). With `warm_start` both start from the previous run's
+partition, defined on concepts (PL-55). The concepts are numbered in order and the supergraph's edges come sorted, so
+the membership does not depend on the order of the export's rows (AN-11)."""
 
 import math
 from collections import Counter, defaultdict
@@ -104,17 +104,28 @@ def rungs(base: float) -> list[float]:
     return [base, *(min(1.0, round(base + step * STEP, 9)) for step in range(1, steps + 1))]
 
 
+def largest(level: Mapping[int, int], concepts: Mapping[int, int]) -> float:
+    """The share of the memberships (a community's: its concepts' member counts summed, PL-52) that the largest
+    community of `level`, by concept, holds; 0 without a membership."""
+    held: Counter[int] = Counter()
+    for concept, community in level.items():
+        held[community] += concepts[concept]
+    total = sum(held.values())
+    return max(held.values()) / total if total else 0.0
+
+
 def levels(
-    concepts: Iterable[int],
+    concepts: Mapping[int, int],
     edges: list[Edge],
     profile: Profile,
     previous: tuple[Mapping[int, int], Mapping[int, int]],
     redirects: Mapping[int, Collection[int]],
 ) -> Levels:
-    """Each exported concept's community of level 1 and of level 2, by label. `previous` holds the previous run's two
-    levels by concept (empty without one), `redirects` maps a concept to its successors (`concept_redirects_v1`);
-    `edges` are the supergraph's, in its order. Level 2 is the first detection, by rising resolution (`rungs`), whose
-    largest community holds at most `max_share_l2` of the concepts, and the one at resolution 1 when none does."""
+    """Each exported concept's community of level 1 and of level 2, by label. `concepts` maps every exported concept
+    to its member count, `previous` holds the previous run's two levels by concept (empty without one), `redirects`
+    maps a concept to its successors (`concept_redirects_v1`); `edges` are the supergraph's, in its order. Level 2 is
+    the first detection, by rising resolution (`rungs`), whose largest community holds at most `max_share_l2` of the
+    memberships (`largest`), and the one at resolution 1 when none does."""
     nodes = sorted(concepts)
     index = {concept: i for i, concept in enumerate(nodes)}
     ends = resolver(redirects)
@@ -130,8 +141,8 @@ def levels(
     upper = [(a, b, weight) for (a, b), weight in sorted(aggregate(edges, level1).items())]
     share = profile.max_share_l2 or 1  # unset: the first detection, whatever its largest community holds
     for resolution in rungs(profile.resolution_l2):  # every one from the previous run's start
-        level2 = leiden(starts, upper, resolution, profile.seed)
-        held = Counter(level2[community] for community in level1.values())  # concepts by level-2 community
-        if max(held.values(), default=0) <= share * len(nodes):
+        found = leiden(starts, upper, resolution, profile.seed)
+        level2 = {concept: found[community] for concept, community in level1.items()}
+        if largest(level2, concepts) <= share:
             break
-    return level1, {concept: level2[community] for concept, community in level1.items()}
+    return level1, level2

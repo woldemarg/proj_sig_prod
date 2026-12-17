@@ -479,7 +479,7 @@ def panel(
         "communities_l2": markers["communities_l2"],
         "l2_cover95": cover,
         "l2_single": sum(len(group) == 1 for group in detect.groups(level2).values()),
-        "l2_largest_share": round(int(markers["size_max_l2"] or 0) / n, 4),  # of the concepts, as `max_share_l2`
+        "l2_largest_share": round(float(markers["share_max_l2"] or 0), 4),  # of the memberships, as `max_share_l2`
         "l1_l2_ratio": round(int(markers["communities_l1"] or 0) / max(1, int(markers["communities_l2"] or 0)), 3),
         "modularity_l1": round(float(markers["modularity_l1"] or 0), 4),
         "ami_documents": None

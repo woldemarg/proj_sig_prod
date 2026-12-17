@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 
 import networkx as nx
 
-from ig_analytics.detect import groups
+from ig_analytics.detect import groups, largest
 from ig_analytics.export import Export
 from ig_analytics.supergraph import Edge
 
@@ -67,6 +67,7 @@ def report(
         parts = groups(partition)
         markers[f"communities_l{level}"] = len(parts)
         markers[f"size_max_l{level}"] = max(map(len, parts.values()), default=0)
+        markers[f"share_max_l{level}"] = largest(partition, export.concepts)  # of the memberships, as `max_share_l2`
         weighted = nx.community.modularity(supergraph, parts.values()) if supergraph.number_of_edges() else None
         markers[f"modularity_l{level}"] = weighted  # by the edges' combined weight, at resolution 1
     latent = {"concepts": related.number_of_nodes(), "related_edges": related.number_of_edges()}

@@ -8,11 +8,12 @@ from ig_analytics.export import Export
 from ig_analytics.health import report
 from ig_analytics.supergraph import Edge
 
-# concepts 1-6, a related path 1-2-3; anchors 10-16, a co-mention triangle 10-11-12 with a tail 12-13-14-15, 16 alone
+# concepts 1-6, 6 of four members, a related path 1-2-3; anchors 10-16, a co-mention triangle 10-11-12 with a tail
+# 12-13-14-15, 16 alone
 EXPORT = Export(
     epoch=2,
     growth_run=1,
-    concepts={concept: 1 for concept in range(1, 7)},
+    concepts={concept: 1 for concept in range(1, 6)} | {6: 4},
     related=[(1, 2, 0.9), (2, 3, 0.8)],
     anchors={anchor: 1.0 for anchor in range(10, 17)},
     holdings=[],
@@ -69,6 +70,8 @@ def test_the_markers_of_the_three_layers() -> None:
         "communities_l2": 2,
         "size_max_l1": 3,
         "size_max_l2": 5,
+        "share_max_l1": 4 / 9,  # of the memberships: concept 6 alone, over the three of one member each
+        "share_max_l2": 5 / 9,
     }
     assert supergraph["modularity_l1"] == pytest.approx(modularity(EDGES, LEVELS[0]))
     assert supergraph["modularity_l2"] == pytest.approx(modularity(EDGES, LEVELS[1]))

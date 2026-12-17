@@ -168,7 +168,7 @@ def test_the_panel_holds_the_health_markers_and_the_agreement_with_the_documents
     assert found["single_member_share"] == round(float(np.mean(members == 1)), 4)
     assert found["isolated_share"] == round(found["isolated_concepts"] / found["concepts"], 4)
     assert 0 < found["giant_share"] <= 1 and found["l2_cover95"] <= found["communities_l2"]
-    assert 1 / found["communities_l2"] <= found["l2_largest_share"] <= 1  # of the concepts, level 2's largest
+    assert 1 / found["communities_l2"] <= found["l2_largest_share"] <= 1  # of the memberships, level 2's largest
     assert -1 <= found["ami_documents"] <= 1
     without = {key: value for key, value in data.items() if key != "documents"}
     assert panel(grown, cfg, without, ANALYTICS)["ami_documents"] is None

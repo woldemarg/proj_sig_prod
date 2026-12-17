@@ -1,8 +1,8 @@
 # The balance of the map's top level: pre-registered comparison
 
-**Status: prepared.** This plan, the harness `tools/topology` and its `design-domains.json` fix every rule before any
-grid point with a changed level 2 is read on the calibration graphs. A change to a rule after a result is a new
-revision of this file, with the reason. The comparison reuses the graphs of the [entity-weight
+**Status: revision 2, prepared.** This plan, the harness `tools/topology` and its `design-domains.json` fix every rule
+before any grid point with a changed level 2 is read on the calibration graphs. A change to a rule after a result is a
+new revision of this file, with the reason (below, *Revisions*). The comparison reuses the graphs of the [entity-weight
 experiments](entity-weight-experiments.md) ([report](../reports/entity-weight-experiments.md)) and grows nothing.
 
 ## Question
@@ -26,9 +26,9 @@ Which change of level 2 cures the imbalance without moving what the calibration 
 
 | # | Change | Arms |
 |---|---|---|
-| H1 | **A share bound.** Level 2 is detected at `resolution_l2`, and again at every 0.05 above it up to 1 while one community holds more than `max_share_l2` of the concepts (`ig_analytics.detect.levels`, a profile key that may be left out) | `max_share_l2` 0.5 and 0.4, at `resolution_l2` 0.25 |
+| H1 | **A share bound.** Level 2 is detected at `resolution_l2`, and again at every 0.05 above it up to 1 while one community holds more than `max_share_l2` of the memberships, its concepts' member counts summed, as the page sizes a circle (`ig_analytics.detect.levels`, a profile key that may be left out) | `max_share_l2` 0.5 and 0.4, at `resolution_l2` 0.25 |
 | H2 | **A higher fixed resolution** | `resolution_l2` 0.5, 0.75, 1 without a bound |
-| H3 | **Counting only real domains.** The page already draws a top-level community of under ten memberships as a pale ring without a label, and the run's metrics already hold the largest community's size (`size_max_l2`) beside the concepts | no arm: the number of single-concept domains (`l2_single`) is reported for every arm |
+| H3 | **Counting only real domains, and the largest one's share in the health report.** The page already draws a top-level community of under ten memberships as a pale ring without a label; the health report gains `share_max_l1` and `share_max_l2`, the memberships of a level's largest community over all | no arm: the number of single-concept domains (`l2_single`) is reported for every arm |
 
 The bound stops at resolution 1, where two communities join only when the weight between them is above what chance
 gives them; a community over the bound is cut no further. Every rung starts from the previous run's partition, so a
@@ -38,7 +38,7 @@ run on an unchanged graph returns its result (05 §10, stability).
 
 `topology.py shape` reads each saved graph under the grid `resolution_l2` {0.25, 0.5, 0.75, 1} × `max_share_l2`
 {none, 0.5, 0.4} at #272's base otherwise (`lambda_ent` 0, `resolution_l1` 2), with the panel of #272 and one marker
-added, `l2_largest_share`: the concepts of level 2's largest community over all concepts.
+added, `l2_largest_share`: the health report's `share_max_l2`.
 
 ## Rules (`design-domains.json`, `rule.domains`)
 
@@ -49,7 +49,7 @@ arm against the base (`resolution_l2` 0.25, no bound):
    the base passes (the floors, the level-1 to level-2 ratio among them, the set's level-2 range); each level's topic
    agreement and its margin over the language agreement within 0.02 of the base's, on the median change; level 2's
    median count at least the base's; the held-out entity cohesion within 0.005 at every seed.
-2. **The share:** no level-2 community over half the concepts at any seed.
+2. **The share:** no level-2 community over half the memberships at any seed.
 
 An arm passes where every graph holds. **The pick** is the passing arm that moves the fewest maps (a graph's seed
 whose level 2 differs from the base's), a tie to the earlier arm in the design's order (H1 before H2). No passing arm
@@ -62,6 +62,15 @@ stack keeps, and every epoch of the random set) are detected again with each arm
 epoch as the stack does: the largest community's share, the communities of five concepts or more, the share of the
 previous epoch's concepts that stay together. On the demonstration a rough labelling of the titles by field, kept
 outside the repository, gives the agreement of each document's main domain with its field.
+
+## Revisions
+
+**Revision 2** (this one). Revision 1 (`851db76`) counted the share in concepts. Its verdict picked `max_share_l2`
+0.5. The diagnostic then showed that the count misses the fault it is for. On the random set's last epoch, under that
+bound, the largest domain holds 48 % of the concepts but 76 % of the memberships and the main domain of 211 of the 250
+articles: the page, which sizes a circle by its memberships, would still show one large circle. A concept's member
+count is in the export `levels` already reads. The arms, the tolerances, the graphs and the pick's rule are
+unchanged; D1 and the verdict run again under the memberships.
 
 ## Stages
 
