@@ -8,6 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+import geometry
 import numpy as np
 import pytest
 import topology
@@ -634,3 +635,80 @@ def test_the_domains_design_is_fixed_before_its_run() -> None:
     for key in ("primary", "absolute", "grouping"):  # judged by #272's floors
         kept = {k: v for k, v in ENTITY["rule"][key].items() if k != "l2_range"}
         assert {k: v for k, v in DOMAINS["rule"][key].items() if k != "l2_range"} == kept
+
+
+def scored(data: dict[str, Any]) -> dict[str, Any]:
+    """`labelled` with a score in 0.3 to 1 on each mention link, none on a name link, and a label on each."""
+    flags = data["links"][:, 2]
+    scores = np.where(flags == 0, np.random.default_rng(4).uniform(0.3, 1.0, len(flags)).round(4), np.nan)
+    return data | {
+        "link_scores": scores,
+        "link_labels": np.array([("person", "date")[i % 2] for i in range(len(flags))]),
+    }
+
+
+def test_the_links_scores_and_labels_follow_their_rows() -> None:
+    data = scored(labelled())
+    found = prepare(data, {"set": "all", "order": "blocked", "batch_size": 400}, multi())
+
+    def keyed(rows: dict[str, Any]) -> Counter[tuple[Any, ...]]:
+        columns = (rows["links"].tolist(), rows["link_scores"].tolist(), rows["link_labels"].tolist())
+        return Counter(
+            (int(rows["documents"][r]), e, k, str(s), label) for (r, e, k), s, label in zip(*columns, strict=True)
+        )
+
+    assert keyed(found) == keyed(data)
+
+
+def test_a_static_arm_centres_on_a_profile_s_stored_means_or_on_its_own_first_rows(tmp_path: Path) -> None:
+    stored = profiles("ig_graph", "qwen3-multilingual")["script_means"]
+    means = topology.means_of(multi(), {"means": "profile:qwen3-multilingual"}, tmp_path)
+    assert means["latin"].tolist() == stored["LATIN"] and means["cyrillic"].tolist() == stored["CYRILLIC"]
+    np.testing.assert_allclose(means["global"], (means["latin"] + means["cyrillic"]) / 2)  # another script's
+    np.savez(tmp_path / "s360-toy.npz", **labelled())
+    arm = {"means": "all", "embedder": "toy", "order": "interleaved"}
+    whole, first = (topology.means_of(multi(), arm | more, tmp_path) for more in ({}, {"mean_rows": 30}))
+    rows = prepare(labelled(), {"set": "all", "order": "interleaved"}, multi())
+    for found, n in ((whole, 120), (first, 30)):
+        expected = geometry.static_means(rows["x"][:n], rows["groups"][:n])
+        assert all(np.allclose(found[key], expected[key]) for key in expected)
+    assert not np.allclose(whole["latin"], first["latin"])
+
+
+def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_missing_points(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in topology.NUMERIC.items():
+        monkeypatch.setenv(name, value)
+    arm = {"name": "toy", "embedder": "toy", "set": "all", "batch_size": 40, "order": "interleaved"}
+    arm |= {"factor": 1.0, "peers": 3}
+    design = multi(grids={"joint": {"threshold": [0.3, 0.6], "lambda_ent": [0, 0.5]}})
+    result, grown = run_arm(arm, design, scored(labelled()), scored(labelled()), quiet)
+    (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
+    (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
+    np.savez(tmp_path / "s360-toy.npz", **scored(labelled()))
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42], key) for key in SNAPSHOT})
+    calls: list[float] = []
+    real = topology.panel
+
+    def panel(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(args[3].lambda_ent)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(topology, "panel", panel)
+    command = ["topology.py", "shape", str(tmp_path / "design.json"), str(tmp_path), "toy", "--grid", "joint"]
+    monkeypatch.setattr(sys, "argv", [*command, "--where", "lambda_ent=0"])
+    assert topology.main() == 0
+    first = json.loads((tmp_path / "toy.joint.shape.json").read_text(encoding="utf-8"))
+    assert [(p["threshold"], p["lambda_ent"]) for p in first] == [(0.3, 0), (0.6, 0)] and calls == [0, 0]
+    low, high = first
+    assert min(map(float, high["card"]["purity"])) >= 0.6 and min(map(float, low["card"]["purity"])) < 0.6
+    assert "efficiency" not in low and "mean_path" not in low and "giant_share" in low  # the reach no rule reads
+    assert low["concepts"] == result["runs"][0]["curve"]["3"]["concepts"]
+    monkeypatch.setattr(sys, "argv", command)
+    assert topology.main() == 0
+    found = json.loads((tmp_path / "toy.joint.shape.json").read_text(encoding="utf-8"))
+    assert found[:2] == first and len(found) == 4 and calls == [0, 0, 0.5, 0.5]  # the points there are kept
+    (tmp_path / "design.json").write_text(json.dumps(design | {"seeds": [42]}), encoding="utf-8")
+    with pytest.raises(SystemExit, match="another design"):
+        topology.main()

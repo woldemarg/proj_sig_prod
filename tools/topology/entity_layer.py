@@ -1,6 +1,7 @@
 """The entity layers of the topology experiments (`docs/plans/entity-weight-experiments.md`,
 `docs/plans/joint-calibration-experiments.md`): a layer recounted over an arm's rows, a concept's holdings of each
-entity, the name layer's term merged into the supergraph's, and the map's held-out entity cohesion."""
+entity, the name layer's term merged into the supergraph's, and the map's held-out entity cohesion; the links at an
+extractor's threshold, another load's links on the same texts, and the card of the entity term over a labelled set."""
 
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ import hashlib
 import itertools
 import math
 from collections import Counter, defaultdict
+from collections.abc import Callable
+from typing import Any
 
 import networkx as nx
 import numpy as np
@@ -16,6 +19,7 @@ from ig_analytics import detect, health, supergraph
 from ig_analytics.export import Export
 from ig_analytics.profile import Profile
 from ig_graph.snapshot import GraphSnapshot
+from scipy import stats
 
 
 def layer(links: np.ndarray, rows: int, cap: int) -> tuple[np.ndarray, dict[int, float]]:
@@ -131,13 +135,18 @@ def cohesion(
     levels: detect.Levels,
     analytics: Profile,
     held: Held,
+    resolution_l2: float | None = None,
 ) -> dict[str, float]:
     """The map's held-out entity cohesion (`docs/plans/entity-weight-experiments.md`): for each half, the two levels
     detected with the mention term read from that half only, at the same weight, scored by modularity on the other
     half's term (`entity_cohesion`) and on its cross-chunk term (`cross_chunk_cohesion`); the mean over the halves.
     Weight 0 reads no entity, so both halves' levels are the map's own `levels`. `terms` are the supergraph's mention
-    edges and the name layer's."""
+    edges and the name layer's. Given the `resolution_l2` the map kept, each half's level 2 is detected there, with no
+    share search of its own (`docs/plans/joint-calibration-experiments.md`), so that both halves and the map have
+    level 2 at one scale."""
     mentions, names = terms
+    if resolution_l2 is not None:
+        analytics = analytics.model_copy(update={"resolution_l2": resolution_l2, "max_share_l2": None})
     semantic = [(lo, hi, s, s, 0.0) for lo, hi, _, s, _ in mentions if s > 0]
     scores: defaultdict[str, list[float]] = defaultdict(list)
     for k, term in enumerate(held.terms):
@@ -149,3 +158,181 @@ def cohesion(
             for tag, level in zip(("l1", "l2"), own, strict=True):
                 scores[f"{name}_{tag}"].append(modularity(graphs[1 - k], level))
     return {key: round(float(np.mean(found)), 4) for key, found in scores.items()}
+
+
+LINKED = ("links", "link_scores", "link_labels")  # an export's arrays of one row a link
+
+
+def kept(data: dict[str, Any], threshold: float | None) -> dict[str, Any]:
+    """The rows' links at an extractor's `threshold`: the mention links scored at or above it, and the name links of
+    the entities that keep a mention link; the data as it is without a threshold. The extractor keeps spans greedily
+    by their score, so a lower threshold's links filtered by score are the links the threshold gives (the plan's
+    control 3); the scores are stored at four decimals."""
+    if threshold is None:
+        return data
+    if "link_scores" not in data:
+        raise SystemExit("a threshold needs the links' scores: export the corpus again")
+    links, scores = data["links"], data["link_scores"]
+    mention = (links[:, 2] == 0) & (scores >= threshold)
+    keep = mention | ((links[:, 2] == 1) & np.isin(links[:, 1], links[mention, 1]))
+    return data | {key: data[key][keep] for key in LINKED if key in data}
+
+
+def borrowed(data: dict[str, Any], donor: dict[str, Any]) -> tuple[dict[str, Any], list[int]]:
+    """`data`'s rows with `donor`'s links, matched by text hash (a load of the same texts under another model: a text's
+    mentions are the same in every chunk that holds it), each from the donor's first row of the text; and the rows of
+    `data` no donor row matches."""
+    first: dict[str, int] = {}
+    for row, text in enumerate(donor["hashes"].tolist()):
+        first.setdefault(text, row)
+    targets: defaultdict[int, list[int]] = defaultdict(list)
+    missing = []
+    for row, text in enumerate(data["hashes"].tolist()):
+        if text in first:
+            targets[first[text]].append(row)
+        else:
+            missing.append(row)
+    pairs = [(i, row) for i, source in enumerate(donor["links"][:, 0].tolist()) for row in targets.get(source, [])]
+    index = np.array([i for i, _ in pairs], dtype=np.int64)
+    links = donor["links"][index].copy()
+    links[:, 0] = [row for _, row in pairs]
+    order = np.lexsort((links[:, 1], links[:, 0], links[:, 2]))  # the export's order: layer, row, entity
+    found = {"links": links[order]} | {key: donor[key][index][order] for key in LINKED[1:] if key in donor}
+    return data | found, missing
+
+
+def major(grown: GraphSnapshot, column: np.ndarray) -> dict[int, str]:
+    """Each concept with members: the value of `column` most of its members hold, the first met on a tie."""
+    counts: defaultdict[int, Counter[str]] = defaultdict(Counter)
+    for row, concept in zip(grown.act_chunk.tolist(), grown.act_concept.tolist(), strict=True):
+        counts[concept][str(column[row])] += 1
+    return {concept: seen.most_common(1)[0][0] for concept, seen in counts.items()}
+
+
+def term(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float]) -> list[tuple[int, int, float]]:
+    """The entity term at weight 1 of the links of `anchors`: `(lo, hi, weight)` per pair."""
+    held = holdings(grown, links)
+    found = Export(epoch=0, growth_run=0, concepts={}, related=[], anchors=anchors, holdings=held, comention=[])
+    return [(lo, hi, w_ent) for lo, hi, _, _, w_ent in supergraph.edges(found, 0.0, 1.0)]
+
+
+def share(edges: list[tuple[int, int, float]], keep: Callable[[int, int], bool]) -> float | None:
+    """The share of the edges' weight on the pairs `keep(lo, hi)` holds; none without weight."""
+    total = sum(w for _, _, w in edges)
+    return round(sum(w for lo, hi, w in edges if keep(lo, hi)) / total, 4) if total else None
+
+
+def purity(links: np.ndarray, topics: np.ndarray) -> np.ndarray:
+    """Each link's leave-one-out purity: the share of its entity's other links whose chunk is in the link's own topic;
+    the links of entities in at least two chunks, others NaN."""
+    seen: defaultdict[int, Counter[str]] = defaultdict(Counter)
+    for row, entity in links[:, :2].tolist():
+        seen[entity][str(topics[row])] += 1
+    found = np.full(len(links), np.nan)
+    for i, (row, entity) in enumerate(links[:, :2].tolist()):
+        n = seen[entity].total()
+        if n >= 2:
+            found[i] = (seen[entity][str(topics[row])] - 1) / (n - 1)
+    return found
+
+
+def incident(edges: list[tuple[int, int, float]], members: np.ndarray, name: str) -> dict[str, Any]:
+    """A term's response to concept size: per concept its incident weight against its member count, as their rank
+    correlation and the slope of their logarithms, over the concepts the term reaches; and its mean incident weight."""
+    weight = np.zeros(len(members))
+    for lo, hi, value in edges:
+        weight[lo] += value
+        weight[hi] += value
+    reached = (weight > 0) & (members > 0)
+    m, w = members[reached].astype(float), weight[reached]
+    varied = reached.sum() >= 3 and len(set(m.tolist())) > 1 and len(set(w.tolist())) > 1
+    return {
+        f"incident_rho_{name}": round(float(stats.spearmanr(m, w).statistic), 4) if varied else None,
+        f"incident_slope_{name}": round(float(np.polyfit(np.log(m), np.log(w), 1)[0]), 4) if varied else None,
+        f"incident_mean_{name}": float(w.mean()) if len(w) else 0.0,
+    }
+
+
+def card(
+    grown: GraphSnapshot,
+    data: dict[str, Any],
+    anchors: dict[int, float],
+    pairs: list[tuple[int, int, float]],
+    cap: int,
+    spread: float = 0.8,
+) -> dict[str, Any]:
+    """The entity term at weight 1 over a labelled set's graph, at the threshold `data`'s links were kept at, with its
+    bridging `anchors` at the mention cap `cap` (`docs/plans/joint-calibration-experiments.md`, stage 2 and the
+    read-out):
+
+    - the two terms' summed weights, so that any weight's entity share follows;
+    - each term's topic precision, the share of its weight between concepts of one majority topic;
+    - the share of concepts with an entity edge;
+    - the entity weight between concepts of different majority languages, of the same topic and of others;
+    - the entities in two or more chunks over the cap (hubs): their share of those entities and of their links, and
+      the share of hubs and of bridging entities whose links lie in one topic, at least `spread` of them;
+    - the leave-one-out purity of the mention links by score band of 0.1;
+    - per label, its share of the bridging links, their purity, and the term its own links give: its topic precision
+      and its weight against the whole term's;
+    - each term's response to concept size, and the ratio of their mean incident weights."""
+    topics, links = data["topics"], data["links"]
+    mention = links[:, 2] == 0
+    links, scores, labels = links[mention][:, :2], data["link_scores"][mention], data["link_labels"][mention]
+    bridging = np.isin(links[:, 1], list(anchors))
+    entity, semantic = term(grown, links[bridging], anchors), [(lo, hi, c) for lo, hi, c in pairs]
+    topic, language = major(grown, topics), major(grown, data["languages"])
+
+    def same(lo: int, hi: int) -> bool:
+        return lo in topic and topic[lo] == topic.get(hi)
+
+    def crossed(lo: int, hi: int) -> bool:
+        return language.get(lo) != language.get(hi)
+
+    members = np.bincount(grown.act_concept, minlength=len(grown.centroids))
+    degree = Counter(links[:, 1].tolist())
+    counted = [a for a, d in degree.items() if d >= 2]
+    hubs = [a for a in counted if degree[a] > cap]
+    rows: defaultdict[int, Counter[str]] = defaultdict(Counter)
+    for row, a in links.tolist():
+        rows[a][str(topics[row])] += 1
+
+    def one(entities: list[int]) -> float | None:
+        held = [rows[a].most_common(1)[0][1] / rows[a].total() >= spread for a in entities]
+        return round(float(np.mean(held)), 4) if held else None
+
+    pure = purity(links, topics)
+    bands: defaultdict[str, list[float]] = defaultdict(list)
+    for score, value in zip(scores.tolist(), pure.tolist(), strict=True):
+        if not math.isnan(value):
+            bands[f"{math.floor(round(score * 10, 6)) / 10:.1f}"].append(value)
+    total = sum(w for _, _, w in entity)
+    by_label = {}
+    for label in sorted(set(labels[bridging].tolist())):
+        chosen = bridging & (labels == label)
+        held = set(links[chosen, 1].tolist())
+        own = term(grown, links[chosen], {a: s for a, s in anchors.items() if a in held})
+        by_label[label] = {
+            "links": round(int(chosen.sum()) / int(bridging.sum()), 4),
+            "purity": round(float(np.nanmean(pure[chosen])), 4),
+            "precision": share(own, same),
+            "weight": round(sum(w for _, _, w in own) / total, 4) if total else None,
+        }
+    found: dict[str, Any] = {
+        "weight_semantic": round(sum(c for _, _, c in semantic), 4),
+        "weight_entity": round(total, 4),
+        "topic_precision_entity": share(entity, same),
+        "topic_precision_semantic": share(semantic, same),
+        "entity_concepts": round(len({u for lo, hi, _ in entity for u in (lo, hi)}) / len(members), 4),
+        "cross_language_same_topic": share(entity, lambda lo, hi: crossed(lo, hi) and same(lo, hi)),
+        "cross_language_other_topic": share(entity, lambda lo, hi: crossed(lo, hi) and not same(lo, hi)),
+        "hub_entities": round(len(hubs) / len(counted), 4) if counted else None,
+        "hub_links": round(sum(degree[a] for a in hubs) / sum(degree[a] for a in counted), 4) if counted else None,
+        "hub_one_topic": one(hubs),
+        "bridging_one_topic": one([a for a in counted if degree[a] <= cap]),
+        "purity": {band: round(float(np.mean(values)), 4) for band, values in sorted(bands.items())},
+        "labels": by_label,
+    }
+    found |= incident(entity, members, "entity") | incident(semantic, members, "semantic")
+    mean_entity = found.pop("incident_mean_entity")
+    found["incident_ratio"] = round(found.pop("incident_mean_semantic") / mean_entity, 4) if mean_entity else None
+    return found
