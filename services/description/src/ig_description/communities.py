@@ -21,6 +21,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
+from ig_common.centring import centred
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
@@ -174,7 +175,8 @@ def levelled(
     forms = {e: (form, s) for e, form, s in conn.execute(ENTITIES, (shown,)).fetchall()}
     chunks = sorted({m["chunk_id"] for *_, medoids in stored.values() for m in medoids})
     found = conn.execute(VECTORS, (corpus, chunks)).fetchall()
-    read = concepts.grown(conn, corpus, np.array([v for _, v, _ in found], dtype=np.float64), [t for *_, t in found])
+    means = concepts.script_means(conn, corpus)
+    read = centred(np.array([v for _, v, _ in found], dtype=np.float64), [t for *_, t in found], means)
     vectors: dict[int, np.ndarray] = dict(zip((chunk for chunk, *_ in found), read, strict=True))
     parts, missing = {}, 0
     for community, members in sorted(groups.items()):
@@ -224,7 +226,7 @@ def chosen(
     medoids: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """The representative chunks among the members' own, nearest the member-count-weighted mean of the members'
-    centroids (06 §7.3); `vectors`: the chunks' as the growth read them (`concepts.grown`)."""
+    centroids (06 §7.3); `vectors`: the chunks' as the growth read them (`centred`)."""
     weighted = [(stored[c][0], centroids[c]) for c in own if c in centroids]
     ids = [m["chunk_id"] for c in own for m in stored[c][2] if m["chunk_id"] in vectors]
     if not weighted or not ids:

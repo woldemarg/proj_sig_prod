@@ -147,8 +147,8 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         "qwen3 with a key",
     ]
     assert [(defaults[stack]["embedding"], defaults[stack]["growth"]) for stack in ("gemini", "qwen3")] == [
-        ("gemini", "gemini"),  # each embedder with the growth profile fitted to its vectors
-        ("qwen3", "qwen3"),
+        ("gemini", "gemini-multilingual"),  # each embedder with its growth profile centred by script (PL-121)
+        ("qwen3", "qwen3-multilingual"),
     ]
     beside = json.loads(COMPOSE.with_name("gateway.gemini.json").read_text(encoding="utf-8"))["routes"]
     assert "embedding_qwen3" in beside  # a corpus bound to the local embedder keeps its route under the cloud one

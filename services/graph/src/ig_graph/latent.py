@@ -26,7 +26,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.centring import centred
+from ig_common.centring import ScriptMeans, centred
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
@@ -242,10 +242,7 @@ def _grow(task: Task) -> None:
             conn.execute(query, writes)
 
 
-ScriptMeans = dict[str, list[float]] | None  # a growth profile's `script_means` (`ig_common.centring`), or none
-
-
-def _config(conn: psycopg.Connection[Any], profile: str) -> tuple[engine.EngineConfig, ScriptMeans]:
+def _config(conn: psycopg.Connection[Any], profile: str) -> tuple[engine.EngineConfig, ScriptMeans | None]:
     """The growth profile's engine settings and its script means; this worker applies the exact modes only
     (04 §3.1)."""
     [(config,)] = conn.execute(CONFIG, (profile,)).fetchall()
@@ -255,19 +252,17 @@ def _config(conn: psycopg.Connection[Any], profile: str) -> tuple[engine.EngineC
     return engine.EngineConfig(**fields), config.get("script_means")
 
 
-def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMeans) -> np.ndarray:
+def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMeans | None) -> np.ndarray:
     """The engine's rows of stored `vectors`: as stored, or each less the mean of its text's script, at unit length
     (04 §3.3, step 3c)."""
     x = np.array(vectors, dtype=np.float32)
-    if script_means is None or not len(x):
-        return x
-    if {len(mean) for mean in script_means.values()} != {x.shape[1]}:
+    if script_means is not None and len(x) and {len(mean) for mean in script_means.values()} != {x.shape[1]}:
         raise JobFailed("profile_mismatch", "the growth profile's script means do not fit the vectors", False)
-    return centred(x, texts, script_means).astype(np.float32)
+    return centred(x, texts, script_means).astype(np.float32, copy=False)
 
 
 def _compute(
-    conn: psycopg.Connection[Any], config: engine.EngineConfig, script_means: ScriptMeans, params: dict[str, Any]
+    conn: psycopg.Connection[Any], config: engine.EngineConfig, script_means: ScriptMeans | None, params: dict[str, Any]
 ) -> _Grown:
     """Steps 2 to 9 on a read of the batch and the run."""
     started, seq = time.perf_counter(), params["seq"]

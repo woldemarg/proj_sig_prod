@@ -284,7 +284,7 @@ def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url:
     concept = key(ordered(found(url))[0])
     named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named, profile, CONFIG, None) == (False, False)
     assert [rows(url, query) for query in TABLES] == before
 
 
@@ -312,7 +312,7 @@ def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed
     monkeypatch.setattr(concepts, "ahead", late)
     named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named, profile, CONFIG, None) == (False, False)
     assert after and [rows(url, query) for query in TABLES] == after[0]
     assert node not in found(url) and states(url)[node] == "closed"
 

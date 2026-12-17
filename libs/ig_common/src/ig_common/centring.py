@@ -30,9 +30,14 @@ def script(text: str) -> str:
     return max(counts, key=counts.__getitem__, default="")
 
 
-def centred(vectors: np.ndarray, texts: Sequence[str], script_means: Mapping[str, Sequence[float]]) -> np.ndarray:
-    """`vectors`, a row for each of `texts` and as wide as the means, each less the mean of its text's script, at unit
-    length, in float64."""
+ScriptMeans = Mapping[str, Sequence[float]]  # a growth profile's `script_means`: a script's mean
+
+
+def centred(vectors: np.ndarray, texts: Sequence[str], script_means: ScriptMeans | None) -> np.ndarray:
+    """`vectors`, a row for each of `texts`, as a growth under `script_means` reads them: each less the mean of its
+    text's script, at unit length, in float64; as given without means or rows."""
+    if not script_means or not len(vectors):
+        return np.asarray(vectors)
     otherwise = [sum(values) / len(script_means) for values in zip(*script_means.values(), strict=True)]
     held = np.array([script_means.get(script(text), otherwise) for text in texts], dtype=np.float64)
     y = np.asarray(vectors, dtype=np.float64) - held

@@ -13,6 +13,7 @@ import pytest
 from graphtest import (
     CENTRES,
     CONFIG,
+    MEAN,
     REQUEUE,
     ROWS,
     SCRIPT_MEANS,
@@ -81,8 +82,10 @@ def test_sealed_batches_grow_through_the_tables_as_the_engine_grows_them_in_memo
         chunks = write(url, (f"d{seq}", stored, texts))
         assert sealed(url) == seq
         assert run(url)
-        x = latent._rows(stored.tolist(), texts, SCRIPT_MEANS if centred else None)
-        assert centred != np.array_equal(x, stored)
+        x = stored
+        if centred:  # the texts alternate Latin and Cyrillic, whose means are MEAN and -MEAN
+            y = stored.astype(np.float64) - np.array([MEAN, -MEAN])[np.arange(len(stored)) % 2]
+            x = (y / np.linalg.norm(y, axis=1, keepdims=True)).astype(np.float32)
         before = len(memory.chunk_counts)
         acts, stats = engine.run_batch(memory, x, chunks, CONFIG, seq)
         activations += acts

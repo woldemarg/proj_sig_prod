@@ -71,7 +71,8 @@ services:
     depends_on:
       model-init: { condition: service_completed_successfully }
 
-  ingestion:  # batches of 1,000 chunks, the size the multilingual growth profiles are fitted at (04 §3.3, step 3c)
+  ingestion:  # batches of 1,000 chunks, the size the multilingual growth profiles are fitted at (04 §3.3, step 3c),
+    # for every corpus of the stack, those bound to the earlier growth profiles too
     environment:
       IG_INGESTION_SEAL_MAX_CHUNKS: 1000
 

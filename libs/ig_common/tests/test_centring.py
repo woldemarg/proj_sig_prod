@@ -17,3 +17,4 @@ def test_a_vector_loses_its_script_s_mean_or_else_the_means_average_and_comes_ba
     vectors = np.array([[2.0, 0.0], [0.0, 5.0], [0.5, 2.5], [1.5, 1.5], [1.0, 0.0]])
     texts = ["abc", "абв", "αβγ", "12", "xyz"]  # another script and no letters lose the average [0.5, 1.5]
     assert centred(vectors, texts, held).tolist() == [[1.0, 0.0], [0.0, 1.0], [0.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+    assert centred(vectors, texts, None) is vectors and centred(vectors[:0], [], held).shape == (0, 2)  # as given
