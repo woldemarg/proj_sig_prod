@@ -278,8 +278,9 @@ def decide_multilingual(design: dict[str, Any], results: dict[str, dict[str, Any
     ]
     b1 = {e: pick_b1(design, judged, results, e) for e in embedders}
     b2 = {e: pick_b2(design, judged, results, e) for e in embedders}
+    c_arms = [a for a in design["arms"] if a.get("stage") == "C"]  # a post-hoc arm like B2's choice decides nothing
     held = {
-        e: next((judged.get(a["name"], {}).get("verdict") for a in design["arms"] if a.get("like") == b2[e]), None)
+        e: next((judged.get(a["name"], {}).get("verdict") for a in c_arms if a.get("like") == b2[e]), None)
         for e in embedders
     }
     return {"arms": judged, "stage_a": stage_a, "b1": b1, "b2": b2, "c": held}
