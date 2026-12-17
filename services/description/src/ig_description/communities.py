@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.centring import centred
+from ig_common.centring import ScriptMeans, centred
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
@@ -99,7 +99,7 @@ ON CONFLICT (corpus_id, stream) DO UPDATE SET run_id = excluded.run_id
 def refresh_communities(task: Task) -> None:
     job, conn = task.job, task.conn
     corpus, profile_id, run_id = job["corpus_id"], job["profile_id"], job["scope"]["id"]
-    config = concepts.configured(conn, profile_id)
+    config, means = concepts.configured(conn, profile_id), concepts.script_means(conn, corpus)
     found = conn.execute(RUN, (run_id, corpus)).fetchone()
     if found is None:
         raise JobFailed("not_found", f"corpus {corpus} has no completed run {run_id}", retryable=False)
@@ -119,7 +119,7 @@ def refresh_communities(task: Task) -> None:
         for concept, first, first_active, second, second_active in members:
             if (first_active, second_active)[level - 1]:
                 groups[(first, second)[level - 1]].append(concept)
-        written, left_out = levelled(task, level, groups, basis, config)
+        written, left_out = levelled(task, level, groups, basis, config, means)
         updated, missing = updated + written, missing + left_out
     staled = 0
     task.check()
@@ -156,11 +156,11 @@ def done(conn: psycopg.Connection, corpus: str, refs: list[str], run_id: str) ->
 
 
 def levelled(
-    task: Task, level: int, groups: dict[int, list[int]], basis: dict[str, Any], config: Any
+    task: Task, level: int, groups: dict[int, list[int]], basis: dict[str, Any], config: Any, means: ScriptMeans | None
 ) -> tuple[int, int]:
     """A level's passports in one transaction, unless all are on the basis, before the lock or under it; how many it
     wrote, and how many members without stored parts it left out. A level without communities, on the current run, has
-    empty counts."""
+    empty counts. `means`: the corpus's script means (`concepts.script_means`)."""
     conn, corpus, profile_id = task.conn, task.job["corpus_id"], task.job["profile_id"]
     refs = [f"community:{community}" for community in sorted(groups)]
     if done(conn, corpus, refs, basis["run_id"]):  # a repeat (06 §7.6)
@@ -175,7 +175,6 @@ def levelled(
     forms = {e: (form, s) for e, form, s in conn.execute(ENTITIES, (shown,)).fetchall()}
     chunks = sorted({m["chunk_id"] for *_, medoids in stored.values() for m in medoids})
     found = conn.execute(VECTORS, (corpus, chunks)).fetchall()
-    means = concepts.script_means(conn, corpus)
     read = centred(np.array([v for _, v, _ in found], dtype=np.float64), [t for *_, t in found], means)
     vectors: dict[int, np.ndarray] = dict(zip((chunk for chunk, *_ in found), read, strict=True))
     parts, missing = {}, 0
