@@ -31,6 +31,7 @@ import argparse
 import functools
 import itertools
 import json
+import operator
 import statistics
 import sys
 from collections.abc import Callable
@@ -53,14 +54,6 @@ def at(grid: list[dict[str, Any]], values: dict[str, Any]) -> dict[str, Any]:
         if all(point.get(key) == value for key, value in values.items()):
             return point
     raise KeyError(values)
-
-
-def score(point: dict[str, Any]) -> float:
-    return verdict.score(point)
-
-
-def marker(point: dict[str, Any], name: str) -> float:
-    return float(point[name])
 
 
 def balance(point: dict[str, Any], level: str) -> float:
@@ -96,9 +89,9 @@ def noise(rule: dict[str, Any], gains: Grids, falls: Grids) -> dict[str, Any]:
     gain, cohesion = {}, {}
     thresholds = sorted({p["threshold"] for grids in gains.values() for p in grids[0]})
     for t in thresholds:
-        nulls = [null(matrix(grids, t, score)) for grids in gains.values()]
+        nulls = [null(matrix(grids, t, verdict.score)) for grids in gains.values()]
         seen = [
-            pairs(matrix(grids, t, functools.partial(marker, name=f"entity_cohesion_{level}")))
+            pairs(matrix(grids, t, operator.itemgetter(f"entity_cohesion_{level}")))
             for grids in gains.values()
             for level in LEVELS
         ]
@@ -109,7 +102,7 @@ def noise(rule: dict[str, Any], gains: Grids, falls: Grids) -> dict[str, Any]:
         t = min(p["threshold"] for p in grids[0])  # at weight 0 the map does not read the threshold
         markers: list[Callable[[dict[str, Any]], float]] = []
         for level in LEVELS:
-            markers += [functools.partial(marker, name=f"ami_topic_{level}"), functools.partial(balance, level=level)]
+            markers += [operator.itemgetter(f"ami_topic_{level}"), functools.partial(balance, level=level)]
         fall[arm] = round(min(rule["cap_fall"], max(0.0, *(null(matrix(grids, t, m)) for m in markers))), 4)
     return {"gain": gain, "cohesion": cohesion, "fall": fall}
 
@@ -199,8 +192,10 @@ def assess(
     return {
         "rules": rules,
         "holds": all(rules.values()),
-        "gain": round(statistics.median(score(p) - score(z) for p, z in zip(points, zeros, strict=True)), 4),
-        "score": round(statistics.median(score(p) for p in points), 4),
+        "gain": round(
+            statistics.median(verdict.score(p) - verdict.score(z) for p, z in zip(points, zeros, strict=True)), 4
+        ),
+        "score": round(statistics.median(verdict.score(p) for p in points), 4),
         "balance": round(
             statistics.mean(verdict.moved(pairs, f"ami_topic_{lv}", f"ami_language_{lv}") for lv in LEVELS), 4
         ),

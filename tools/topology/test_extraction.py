@@ -36,7 +36,9 @@ def test_a_threshold_s_own_spans_are_the_lowest_s_filtered_except_at_the_boundar
     low = [span(0, 2, "person", 0.8), span(3, 5, "date", 0.4), span(6, 8, "location", 0.5004)]
     at_half = [span(0, 2, "person", 0.8)]  # the third's score moved under 0.5 in this request
     found = same([low], {0.5: [at_half]}, boundary=0.001)
-    assert found["0.5"] == {"texts": 1, "equal": 0, "spans_apart": 1, "beyond_boundary": 0}
+    assert found["0.5"] == {"texts": 1, "equal": 0, "spans_apart": 1, "beyond_boundary": 0, "refused": 0}
     low = [span(0, 2, "person", 0.8), span(3, 5, "date", 0.4), span(6, 8, "location", 0.7)]
     found = same([low], {0.5: [[span(0, 2, "person", 0.8), span(3, 5, "date", 0.6)]]}, boundary=0.001)
     assert found["0.5"]["beyond_boundary"] == 2  # a span the filter lacks, and one it keeps that the request did not
+    found = same([low, low], {0.7: [None, [span(0, 2, "person", 0.8), span(6, 8, "location", 0.7)]]}, boundary=0.001)
+    assert found["0.7"] == {"texts": 2, "equal": 1, "spans_apart": 0, "beyond_boundary": 0, "refused": 1}

@@ -66,7 +66,7 @@ import geometry
 import networkx as nx
 import numpy as np
 import verdict
-from entity_layer import LINKED, Held, card, cohesion, held_out, holdings, kept, layer, layers, merged
+from entity_layer import LINKED, Held, card, cohesion, held_out, holdings, kept, layer, layers, major, merged
 from ig_analytics import detect, health, supergraph
 from ig_analytics.export import Export
 from ig_analytics.profile import Profile
@@ -356,14 +356,6 @@ def agreement(assigned: list[int], truth: np.ndarray) -> tuple[float, float]:
     return round(ami, 4), round(sum(best.values()) / len(assigned), 4)
 
 
-def languages(grown: GraphSnapshot, data: dict[str, np.ndarray]) -> dict[int, tuple[str, float]]:
-    """Each concept with members: its members' majority language and that language's share."""
-    counts: defaultdict[int, Counter[str]] = defaultdict(Counter)
-    for row, concept in zip(grown.act_chunk.tolist(), grown.act_concept.tolist(), strict=True):
-        counts[concept][str(data["languages"][row])] += 1
-    return {c: (seen.most_common(1)[0][0], seen.most_common(1)[0][1] / seen.total()) for c, seen in counts.items()}
-
-
 def crossed(edges: list[supergraph.Edge], major: dict[int, tuple[str, float]], column: int) -> float | None:
     """The share of an edge term's weight on edges whose two concepts have different majority languages."""
     total = sum(edge[column] for edge in edges)
@@ -488,13 +480,13 @@ def labelled(
         groups = [assigned[c] for c in concepts.tolist()]
         for name, key in (("topic", "topics"), ("language", "languages")):
             found[f"ami_{name}_{level}"], found[f"{name}_purity_{level}"] = agreement(groups, data[key][chunks])
-    major = languages(grown, data)
+    language = major(grown, data["languages"])
     mentions, names = terms
     return found | {
-        "cross_semantic": crossed(mentions, major, 3),
-        "cross_mention": crossed(mentions, major, 4),
-        "cross_name": crossed(names, major, 4),
-        "language_mixing": round(1 - float(np.mean([share for _, share in major.values()])), 4),
+        "cross_semantic": crossed(mentions, language, 3),
+        "cross_mention": crossed(mentions, language, 4),
+        "cross_name": crossed(names, language, 4),
+        "language_mixing": round(1 - float(np.mean([share for _, share in language.values()])), 4),
     }
 
 
@@ -739,6 +731,7 @@ def shape(
 
     if grid is not None:
         combos = [dict(zip(grid, v, strict=True)) for v in itertools.product(*grid.values())]
+        combos = [c | {"caps": list(caps_of(c["caps"], len(data["x"])))} if "caps" in c else c for c in combos]
         there = [{k: p.get(k) for k in grid} for p in done or []]
         return (done or []) + [point(values) for values in combos if values not in there]
     steps: dict[str, Any] = design["shape"]

@@ -142,6 +142,3 @@ def test_with_the_bound_on_a_half_is_detected_at_the_map_s_kept_resolution(monke
     identity = {u: u for u in range(4)}
     cohesion(dict.fromkeys(range(4), 2), ([], []), (identity, identity), profile, held, 0.45)
     assert [(p.resolution_l2, p.max_share_l2) for p in seen] == [(0.45, None), (0.45, None)]
-    seen.clear()
-    cohesion(dict.fromkeys(range(4), 2), ([], []), (identity, identity), profile, held)
-    assert [(p.resolution_l2, p.max_share_l2) for p in seen] == [(0.25, 0.5), (0.25, 0.5)]  # as before, unpinned

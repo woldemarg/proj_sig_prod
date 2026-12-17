@@ -548,10 +548,12 @@ def test_at_weight_zero_the_halves_read_the_map_and_at_a_weight_only_their_own_t
         return RIGHT, RIGHT
 
     monkeypatch.setattr(detect, "levels", levels)
-    found = cohesion(concepts, (semantic, []), (RIGHT, RIGHT), ANALYTICS.model_copy(update={"lambda_ent": 0.0}), held)
+    unweighted = ANALYTICS.model_copy(update={"lambda_ent": 0.0})
+    found = cohesion(concepts, (semantic, []), (RIGHT, RIGHT), unweighted, held, ANALYTICS.resolution_l2)
     expected = np.mean([modularity(scored, RIGHT) for scored in held.scored])
     assert seen == [] and found["entity_cohesion_l1"] == found["entity_cohesion_l2"] == round(float(expected), 4)
-    cohesion(concepts, (semantic, []), (MIXED, MIXED), ANALYTICS.model_copy(update={"lambda_ent": 0.5}), held)
+    weighted = ANALYTICS.model_copy(update={"lambda_ent": 0.5})
+    cohesion(concepts, (semantic, []), (MIXED, MIXED), weighted, held, ANALYTICS.resolution_l2)
     for edges, term in zip(seen, held.terms, strict=True):  # each half's detection sees its own term only
         assert {(lo, hi): e for lo, hi, _, _, e in edges if e} == {
             (lo, hi): pytest.approx(0.5 * w) for lo, hi, w, _, _ in term
@@ -683,7 +685,8 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
         monkeypatch.setenv(name, value)
     arm = {"name": "toy", "embedder": "toy", "set": "all", "batch_size": 40, "order": "interleaved"}
     arm |= {"factor": 1.0, "peers": 3}
-    design = multi(grids={"joint": {"threshold": [0.3, 0.6], "lambda_ent": [0, 0.5]}})
+    scaled = {"threshold": [0.6], "lambda_ent": [0], "caps": ["sqrt"]}
+    design = multi(grids={"joint": {"threshold": [0.3, 0.6], "lambda_ent": [0, 0.5]}, "scaled": scaled})
     result, grown = run_arm(arm, design, scored(labelled()), scored(labelled()), quiet)
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
@@ -710,6 +713,10 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
     assert topology.main() == 0
     found = json.loads((tmp_path / "toy.joint.shape.json").read_text(encoding="utf-8"))
     assert found[:2] == first and len(found) == 4 and calls == [0, 0, 0.5, 0.5]  # the points there are kept
+    monkeypatch.setattr(sys, "argv", [*command[:-1], "scaled"])
+    assert topology.main() == 0 and topology.main() == 0
+    capped = json.loads((tmp_path / "toy.scaled.shape.json").read_text(encoding="utf-8"))
+    assert [p["caps"] for p in capped] == [[10, 20]] and len(calls) == 5  # a cap named by its rule is there too
     (tmp_path / "design.json").write_text(json.dumps(design | {"seeds": [42]}), encoding="utf-8")
     with pytest.raises(SystemExit, match="another design"):
         topology.main()

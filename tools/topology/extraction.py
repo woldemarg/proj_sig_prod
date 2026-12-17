@@ -81,15 +81,19 @@ def measure(truth: list[set[Span]], found: list[list[dict[str, Any]]], threshold
 
 
 def same(
-    low: list[list[dict[str, Any]]], asked: dict[float, list[list[dict[str, Any]]]], boundary: float
+    low: list[list[dict[str, Any]]], asked: dict[float, list[list[dict[str, Any]] | None]], boundary: float
 ) -> dict[str, Any]:
     """Control 3: per threshold, the texts whose spans asked at it equal the lowest threshold's spans scored at or
     above it, and the spans that differ; a span apart whose score, in either request, lies within `boundary` of the
-    threshold is the boundary's (a request's scores may move in the last digits), any other is beyond it."""
+    threshold is the boundary's (a request's scores may move in the last digits), any other is beyond it. A text the
+    route refused at a threshold is counted there, not compared."""
     found = {}
     for t, answers in asked.items():
-        equal = apart = beyond = 0
+        equal = apart = beyond = refused = 0
         for mine, theirs in zip(low, answers, strict=True):
+            if theirs is None:
+                refused += 1
+                continue
             scores = defaultdict(list)
             for e in [*theirs, *mine]:
                 scores[e["start"], e["end"], e["label"]].append(e["score"])
@@ -100,19 +104,16 @@ def same(
             apart += len(differ)
             beyond += sum(all(abs(score - t) > boundary for score in scores[key]) for key in differ)
         found[str(t)] = {"texts": len(low), "equal": equal, "spans_apart": apart, "beyond_boundary": beyond}
+        found[str(t)]["refused"] = refused
     return found
-
-
-def client() -> tuple[dict[str, Any], Any]:
-    from ig_entity.extract import Remote  # the entity service's client, imported only where a server is asked
-
-    profile = topology.profiles("ig_entity", "multilingual")
-    return profile, Remote(profile, os.environ["IG_EXTRACTOR_URL"], 1)
 
 
 def ask(texts: list[str], threshold: float) -> tuple[list[list[dict[str, Any]] | None], int]:
     """Each text's spans at `threshold`, none for a text the route refuses, and the count of those."""
-    profile, remote = client()
+    from ig_entity.extract import Remote  # the entity service's client, imported only where a server is asked
+
+    profile = topology.profiles("ig_entity", "multilingual")
+    remote = Remote(profile, os.environ["IG_EXTRACTOR_URL"], 1)
 
     def one(text: str) -> list[dict[str, Any]] | None:
         try:
@@ -175,12 +176,8 @@ def main() -> int:
         low, refused = ask(chosen, min(thresholds))
         kept_texts = [text for text, answer in zip(chosen, low, strict=True) if answer is not None]
         asked = {t: ask(kept_texts, t)[0] for t in controls["asked"]}
-        result = same(
-            [a for a in low if a is not None],
-            {t: [a or [] for a in found] for t, found in asked.items()},
-            controls["boundary"],
-        )
-        result |= {"refused": refused}
+        result = same([a for a in low if a is not None], asked, controls["boundary"])
+        result |= {"refused_lowest": refused}
     args.out.write_text(json.dumps(result, indent=1), encoding="utf-8")
     print(json.dumps(result if args.command == "same" else result["f1"], indent=1))
     return 0
