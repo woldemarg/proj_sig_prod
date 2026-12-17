@@ -18,7 +18,7 @@ are marked **post-hoc** and decide nothing by the rules; they answer questions t
 - **One design serves both models.** The pre-registered order picked Qwen3's `static-script` and Gemini's
   `static-language`; Gemini's `static-script` failed under its own `shape` point (7–13 level-2 communities, a level
   ratio of 1.15 at one seed). **Post-hoc**, Gemini centred by script at Qwen3's `shape` point is multilingual-ready
-  at all three seeds. The design that the product takes (PL-121) is therefore the same for both models:
+  at all three seeds. The design proposed for the product (PR #269) is therefore the same for both models:
   - growth: centring by script, the cosine-scale values transferred from the reference space by the quantile maps
     (no search), `related_to_peer_count` 25, and the cap rule for `max_concept_count` and `dictionary_k_step`;
   - supergraph: `lambda_ent` 0 and no name term (the hub caps then move nothing), `resolution_l1` 2,
@@ -27,18 +27,19 @@ are marked **post-hoc** and decide nothing by the rules; they answer questions t
   What remains per model is its two script means and the transfer. Centred, the two models' transferred values
   nearly coincide (the mixture, tolerance and activation values to the third digit; the assignment bounds 0.21–0.37
   against 0.23–0.40).
-- **Batch size: the rules conflict, and the product takes 1,000 rows with the cap rule.** On CAL both models are
+- **Batch size: the rules conflict, and the proposal is 1,000 rows with the cap rule.** On CAL both models are
   multilingual-ready at 400 rows and at 1,000 rows with the cap rule's 316, and neither at 2,000 or 4,000 rows, with
   or without the cap rule: at some seed level 2 falls to one or two communities. At 1,000 rows with the fixed cap of
   200, Qwen3 merges level 2 too and Gemini breaks the top-10 floor. Measured alone, only 400 rows keeps the first
   batch within the plan's 90 seconds (64–73 s, against 94–148 s at 1,000 rows), so B2 picks 400 rows for both
   models. Held out, the 400-row choices then fail at every seed: the ten largest concepts hold 0.436–0.452 of VAL's
   memberships under Qwen3 and 0.467–0.507 under Gemini (floor 0.35), where Qwen3's design at 1,000 rows holds
-  0.26–0.29; and on Ukrainian alone Qwen3's level 2 merges to two communities at every seed. The product therefore
-  takes the 1,000-row design, and the model stack seals 1,000 chunks a batch. Its first batch takes 94–148 s alone,
-  once per corpus, beyond the plan's limit, which is the owner's decision. Its later batches take 0.7–4.6 s at p95,
-  and a whole growth of CAL takes 104–150 s against 100–113 s at 400 rows. CAL holds 6,883 rows, so 2,000 rows make
-  four batches: whether a large batch merges level 2 on a corpus of millions is not measured.
+  0.26–0.29; and on Ukrainian alone Qwen3's level 2 merges to two communities at every seed. The proposal is
+  therefore the 1,000-row design, with the model stack sealing 1,000 chunks a batch. Its first batch takes 94–148 s
+  alone, once per corpus, beyond the plan's limit: which of the two sizes the product takes is the owner's decision.
+  Its later batches take 0.7–4.6 s at p95, and a whole growth of CAL takes 104–150 s against 100–113 s at 400 rows.
+  CAL holds 6,883 rows, so 2,000 rows make four batches: whether a large batch merges level 2 on a corpus of
+  millions is not measured.
 - **The hold-out (VAL: 4 topics, 2,578 chunks).**
   - **Qwen3:** its 1,000-row design holds at all three seeds (0.661–0.720 against 0.012–0.018).
   - **Gemini, pre-registered choice** (`static-language`, 1,000 rows): fails. At one seed the ten largest concepts
@@ -55,8 +56,9 @@ are marked **post-hoc** and decide nothing by the rules; they answer questions t
   0.320) and on VAL (0.43–0.49 against 0.10–0.12). The stack's own S360 corpus under the previous Qwen3 defaults shows
   the same map: level-1 agreement 0.56 against 0.023, 41 level-1 and 38 level-2 communities, 157 of 575 concepts
   isolated.
-- **One language.** The model stack binds the multilingual profiles to every new corpus, so they were also grown
-  on one language (post-hoc: CAL's English and Ukrainian documents), where they centre by that script's mean alone.
+- **One language.** The proposal binds the multilingual profiles to every new corpus of the model stack, so they
+  were also grown on one language (post-hoc: CAL's English and Ukrainian documents), where they centre by that
+  script's mean alone.
   - **At 1,000 rows:** Qwen3 and Gemini are multilingual-ready on English, and Gemini on Ukrainian, where each
     previous default fails the floors. Qwen3 on Ukrainian (1,667 rows, two batches) merges level 2 to two
     communities at one seed, its other markers healthy.
@@ -232,25 +234,28 @@ On one script the centring is a single fixed mean, the kind of transform #206 me
 profile carries none). The means come from CAL's rows, so these rows are part of the data the means were computed
 from; VAL is the test on data they were not.
 
-## What the product takes (PL-121)
+## Proposed for the product (PR #269)
 
-- `ig_common.centring`: a text's script is the one most of its letters are written in, by their Unicode names; a
-  text of another script, or without letters, takes the average of the means. On the 11,739 chunks of S40 and S360
-  this key agrees with the harness's script group on every chunk with letters; the 10 chunks without letters took the
-  Latin mean in the harness (3 of them in CAL, 5 in VAL) and take the average in the product.
-- The growth profiles `qwen3-multilingual` and `gemini-multilingual` hold the script means as `script_means`
+None of this is in the product at this report's commit. PR #269 proposes it and records it in the traceability
+matrix as PL-121; the batch size is the owner's decision (the answer, above).
+
+- **A text's script** (a new module, `ig_common.centring`): the one most of its letters are written in, by their
+  Unicode names; a text of another script, or without letters, takes the average of the means. On the 11,739 chunks
+  of S40 and S360 this key agrees with the harness's script group on every chunk with letters; the 10 chunks without
+  letters took the Latin mean in the harness (3 of them in CAL, 5 in VAL) and would take the average in the product.
+- **Two growth profiles**, `qwen3-multilingual` and `gemini-multilingual`: the script means as `script_means`
   (`verdict.py --emit-profiles`), with the 1,000-row design's values (`max_concept_count` 316, `dictionary_k_step`
-  32, `related_to_peer_count` 25), and `graph.grow_latent` reads each stored vector less its script's mean at unit
-  length, bit for bit the harness's `static-script` transform; description picks representative chunks in the same
-  space. Search ranks by the stored vectors (G-8, placement B). A centred chunk keeps 0.87 (Qwen3) and 0.78 (Gemini)
-  of its ten nearest neighbours on CAL; the neighbours it drops are mostly of its own script (same-script share
-  0.891 → 0.824 for Qwen3, 0.912 → 0.761 for Gemini), the number the owner's acceptance of the two spaces (G-8,
-  condition 3) rests on.
-- The analytics profile `multilingual`: the `demo` profile with `lambda_ent` 0, `resolution_l1` 2,
+  32, `related_to_peer_count` 25). Under them `graph.grow_latent` would read each stored vector less its script's
+  mean at unit length, bit for bit the harness's `static-script` transform, and description would pick
+  representative chunks in the same space. Search would keep ranking by the stored vectors (G-8, placement B). A
+  centred chunk keeps 0.87 (Qwen3) and 0.78 (Gemini) of its ten nearest neighbours on CAL; the neighbours it drops
+  are mostly of its own script (same-script share 0.891 → 0.824 for Qwen3, 0.912 → 0.761 for Gemini), the number
+  the owner's acceptance of the two spaces (G-8, condition 3) rests on.
+- **An analytics profile**, `multilingual`: the `demo` profile with `lambda_ent` 0, `resolution_l1` 2,
   `resolution_l2` 0.25.
-- The model stack binds them by default and seals 1,000 chunks a batch (`models.yaml`); the stub stack keeps 400.
-  Existing profiles do not change. An existing corpus keeps its profiles and its sealed batches, and seals its later
-  batches at 1,000 rows. The growth engine's arithmetic does not change.
+- **The model stack's defaults:** it would bind them to a new corpus and seal 1,000 chunks a batch (`models.yaml`);
+  the stub stack would keep 400. Existing profiles would not change. An existing corpus would keep its profiles and
+  its sealed batches, and seal its later batches at 1,000 rows. The growth engine's arithmetic would not change.
 
 ## Caveats
 
