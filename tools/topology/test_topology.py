@@ -332,6 +332,27 @@ def test_the_sublinear_cap_and_the_curve_s_quarters() -> None:
     assert curve_of(multi(), np.array([10, 20, 30, 40, 50, 60, 70, 80])) == [2, 4, 6, 8]
 
 
+def test_a_run_alone_writes_its_times_beside_the_arm_s_snapshot_and_is_no_hold_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in topology.NUMERIC.items():
+        monkeypatch.setenv(name, value)
+    arm = {"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}
+    design = small(seeds=[42], reference=DESIGN["reference"] | {"vectors": "toy", "arm": "toy"}, arms=[arm])
+    (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
+    np.savez(tmp_path / "toy.npz", **toy())
+    (tmp_path / "toy.snapshot.npz").write_bytes(b"the arm's own run's")
+    run = ["topology.py", "run", str(tmp_path / "design.json"), str(tmp_path), "toy", "--alone"]
+    monkeypatch.setattr(sys, "argv", run)
+    assert topology.main() == 0
+    assert json.loads((tmp_path / "toy.alone.json").read_text(encoding="utf-8"))["runs"][0]["seed"] == 42
+    assert (tmp_path / "toy.snapshot.npz").read_bytes() == b"the arm's own run's"  # `shape` still reads that run
+    monkeypatch.setattr(sys, "argv", [*run, "--holdout"])
+    with pytest.raises(SystemExit) as stopped:
+        topology.main()
+    assert stopped.value.code == 2 and not (tmp_path / "toy.holdout.alone.json").exists()
+
+
 def test_the_seed_gate_stops_an_arm_after_its_first_seed() -> None:
     arm = {"name": "toy", "set": "all", "batch_size": 40, "order": "interleaved", "factor": 1.0, "peers": 3}
     result, _ = run_arm(arm, multi(), labelled(), labelled(), quiet, stop=lambda found: True)

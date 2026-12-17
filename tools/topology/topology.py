@@ -16,7 +16,8 @@ corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multiling
                                                    `<dir>/<arm>.json`. --holdout fits on the first batches only
                                                    (`<dir>/<arm>.holdout.json`); --alone is the run that measures
                                                    a time limit's breach again, with nothing else running
-                                                   (`<dir>/<arm>.alone.json`; #260's B2)
+                                                   (`<dir>/<arm>.alone.json`; #260's B2). Neither writes the
+                                                   arm's snapshot, which `shape` reads from the arm's own run
     topology.py shape <design> <dir> <arm>         the arm's seed-42 graph without regrowing, under the design's
                                                    grid of related peers and floors and analytics values; a grid in
                                                    two steps (#260) varies peers, the entity weight, the hub caps and
@@ -762,8 +763,9 @@ def main() -> int:
     run.add_argument("design", type=Path)
     run.add_argument("dir", type=Path)
     run.add_argument("arms", nargs="*")
-    run.add_argument("--holdout", action="store_true")
-    run.add_argument("--alone", action="store_true")
+    mode = run.add_mutually_exclusive_group()
+    mode.add_argument("--holdout", action="store_true")
+    mode.add_argument("--alone", action="store_true")
     shown = commands.add_parser("shape")
     shown.add_argument("design", type=Path)
     shown.add_argument("dir", type=Path)
@@ -814,7 +816,7 @@ def main() -> int:
         result["provenance"] = provenance(args.design)
         stem = arm["name"] + (".holdout" if holdout else "") + (".alone" if args.alone else "")
         (args.dir / f"{stem}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-        if not holdout:
+        if not holdout and not args.alone:  # `shape` reads the graph of the arm's own run
             arrays = {key: getattr(grown, key) for key in ("centroids", "act_chunk", "act_concept", "act_weight")}
             np.savez_compressed(args.dir / f"{arm['name']}.snapshot.npz", **arrays)
     return 0
