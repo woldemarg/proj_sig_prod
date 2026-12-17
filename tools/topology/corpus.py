@@ -13,8 +13,10 @@ The spec lives outside the repository; its categories name the topics, which the
      "topics": {"t01": {"<edition>": "<category>", ..., "exclude": ["<subcategory>", ...]}, ...}}
 
 A category's articles are its own and those of its direct subcategories but the excluded ones (a subcategory bound to
-one place). An article shorter than `min_length` characters, a disambiguation page or one the source fails to give is
-passed over; a topic and edition left short of articles stops the build. Public pages; no cost.
+one place); a topic with `"subcategories": false` takes its categories' own articles only. A topic's draw depends on
+the seed and its code alone, so a topic can be built again on its own with the same articles. An article shorter
+than `min_length` characters, a disambiguation page or one the source fails to give is passed over; a topic and
+edition left short of articles stops the build. Public pages; no cost.
 """
 
 from __future__ import annotations
@@ -60,11 +62,14 @@ def listing(source: httpx.Client, url: str, category: str, sleep: Sleep) -> list
     return [member for part in query(source, url, params, sleep) for member in part.get("categorymembers", [])]
 
 
-def members(source: httpx.Client, url: str, category: str, exclude: set[str], sleep: Sleep) -> list[str]:
-    """The articles of `category` and of its direct subcategories but those `exclude` names, sorted, once each."""
+def members(
+    source: httpx.Client, url: str, category: str, exclude: set[str], sleep: Sleep, deep: bool = True
+) -> list[str]:
+    """The articles of `category` and, when `deep`, of its direct subcategories but those `exclude` names, sorted, once
+    each."""
     found, subcategories = set(), []
     for member in listing(source, url, category, sleep):
-        if member["ns"] == 14 and member["title"] not in exclude:
+        if member["ns"] == 14 and deep and member["title"] not in exclude:
             subcategories.append(member["title"])
         elif member["ns"] == 0:
             found.add(member["title"])
@@ -104,12 +109,13 @@ def take(
 
 def build(spec: dict[str, Any], out: Path, source: httpx.Client, sleep: Sleep = time.sleep) -> list[dict[str, Any]]:
     """The set written into `out`, and its manifest: per file, its topic, edition, title, kind and SHA-256."""
-    rng, manifest = random.Random(spec["seed"]), []
+    manifest = []
     lead, *others = spec["editions"]
     out.mkdir(parents=True, exist_ok=True)
     for topic, categories in spec["topics"].items():
-        exclude = set(categories.get("exclude", []))
-        pool = {e: members(source, url, categories[e], exclude, sleep) for e, url in spec["editions"].items()}
+        rng, exclude = random.Random(f"{spec['seed']}-{topic}"), set(categories.get("exclude", []))
+        deep = categories.get("subcategories", True)
+        pool = {e: members(source, url, categories[e], exclude, sleep, deep) for e, url in spec["editions"].items()}
         found = {e: links(source, spec["editions"][lead], pool[lead], e, sleep) for e in others}
         linked = [
             {lead: t} | {e: found[e][t] for e in others} for t in pool[lead] if all(t in found[e] for e in others)

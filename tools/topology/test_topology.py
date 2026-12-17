@@ -237,6 +237,7 @@ def labelled() -> dict[str, Any]:
 def multi(**changes: Any) -> dict[str, Any]:
     """The multilingual design on the toy: its rule, two seeds, the toy's sets."""
     sets = {"all": {"corpus": "s360"}, "one": {"corpus": "s360", "topics": ["t01"]}}
+    sets |= {"en": {"corpus": "s360", "topics": ["t01", "t02"], "languages": ["en"]}}
     reference = MULTI["reference"] | {"arms": {"all": "ref"}}
     return MULTI | {"seeds": [42, 7], "sets": sets, "reference": reference} | changes
 
@@ -274,6 +275,9 @@ def test_an_order_moves_whole_documents_and_the_links_follow_their_rows() -> Non
         and one["ends"].tolist() == [60]
         and "ends" not in prepare(data, {"set": "one"}, multi())
     )
+    en = prepare(data, {"set": "en"}, multi())  # one language of two topics, without the stack's batches
+    assert set(zip(en["topics"].tolist(), en["languages"].tolist(), strict=True)) == {("t01", "en"), ("t02", "en")}
+    assert "ends" not in en
     with pytest.raises(SystemExit, match="needs a set"):
         prepare(data, {"order": "interleaved"}, multi())
 
@@ -326,6 +330,27 @@ def test_the_sublinear_cap_and_the_curve_s_quarters() -> None:
     assert (scaled.max_concept_count, scaled.dictionary_k_step) == (316, 32)
     assert curve_of(multi(), np.array([40, 80, 120])) == [1, 2, 3]
     assert curve_of(multi(), np.array([10, 20, 30, 40, 50, 60, 70, 80])) == [2, 4, 6, 8]
+
+
+def test_a_run_alone_writes_its_times_beside_the_arm_s_snapshot_and_is_no_hold_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in topology.NUMERIC.items():
+        monkeypatch.setenv(name, value)
+    arm = {"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}
+    design = small(seeds=[42], reference=DESIGN["reference"] | {"vectors": "toy", "arm": "toy"}, arms=[arm])
+    (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
+    np.savez(tmp_path / "toy.npz", **toy())
+    (tmp_path / "toy.snapshot.npz").write_bytes(b"the arm's own run's")
+    run = ["topology.py", "run", str(tmp_path / "design.json"), str(tmp_path), "toy", "--alone"]
+    monkeypatch.setattr(sys, "argv", run)
+    assert topology.main() == 0
+    assert json.loads((tmp_path / "toy.alone.json").read_text(encoding="utf-8"))["runs"][0]["seed"] == 42
+    assert (tmp_path / "toy.snapshot.npz").read_bytes() == b"the arm's own run's"  # `shape` still reads that run
+    monkeypatch.setattr(sys, "argv", [*run, "--holdout"])
+    with pytest.raises(SystemExit) as stopped:
+        topology.main()
+    assert stopped.value.code == 2 and not (tmp_path / "toy.holdout.alone.json").exists()
 
 
 def test_the_seed_gate_stops_an_arm_after_its_first_seed() -> None:
@@ -400,8 +425,10 @@ def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
     keys = {"name", "stage", "family", "embedder", "set", "factor", "peers", "batch_size", "order", "centre", "by"}
     keys |= {"means", "mean_rows", "transfer", "rules", "profile", "expect", "caps", "name_weight", "analytics"}
     keys |= {"cap", "like"}
-    for arm in MULTI["arms"]:
-        assert set(arm) <= keys and arm["set"] in MULTI["sets"], arm["name"]
+    named = {arm["name"]: arm for arm in MULTI["arms"]}
+    for given in MULTI["arms"]:
+        arm = {k: v for k, v in named.get(given.get("like", ""), {}).items() if k != "name"} | given  # as resolved
+        assert set(given) <= keys and arm["set"] in MULTI["sets"], arm["name"]
         assert arm.get("order", "stack") in ("stack", "interleaved", "blocked"), arm["name"]
         assert arm.get("family") in [*MULTI["rule"]["b1_order"], "control"], arm["name"]
         if arm.get("centre") == "static":
@@ -409,7 +436,10 @@ def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
         if "factor" in arm:  # the live profiles, rebuilt as #206's controls are
             live = LIVE[arm["embedder"]]
             built = dataclasses.asdict(config(PARITY, arm, arm["factor"], arm["peers"], live["random_seed"], NONE))
-            assert built == {key: live[key] for key in built}, arm["name"]
+            ruled = {"max_concept_count", "dictionary_k_step"} if arm.get("cap") else set()  # the cap rule's own
+            assert {k: v for k, v in built.items() if k not in ruled} == {
+                k: live[k] for k in built if k not in ruled
+            }, arm["name"]
     names = {arm["name"] for arm in MULTI["arms"]}
     assert set(MULTI["reference"]["arms"].values()) <= names
     assert set(MULTI["rule"]["grouping"]["l2_range"]) == set(MULTI["reference"]["arms"])

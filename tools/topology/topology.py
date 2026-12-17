@@ -9,12 +9,15 @@ corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multiling
                                                    either layer (IG_ADMIN_DATABASE_URL); with --texts, the texts
                                                    beside it in `<file>.texts.json`. Both files hold the texts'
                                                    content and stay outside the repository
-    topology.py run <design> <dir> [arm ..] [--holdout]
+    topology.py run <design> <dir> [arm ..] [--holdout | --alone]
                                                    each arm, or those named: its vectors (`<dir>/<vectors>.npz`)
                                                    transformed, its values fitted, fixed or transferred, then a
                                                    growth per seed with the marker panel along the growth curve;
                                                    `<dir>/<arm>.json`. --holdout fits on the first batches only
-                                                   (`<dir>/<arm>.holdout.json`)
+                                                   (`<dir>/<arm>.holdout.json`); --alone is the run that measures
+                                                   a time limit's breach again, with nothing else running
+                                                   (`<dir>/<arm>.alone.json`; #260's B2). Neither writes the
+                                                   arm's snapshot, which `shape` reads from the arm's own run
     topology.py shape <design> <dir> <arm>         the arm's seed-42 graph without regrowing, under the design's
                                                    grid of related peers and floors and analytics values; a grid in
                                                    two steps (#260) varies peers, the entity weight, the hub caps and
@@ -150,11 +153,11 @@ def cut(documents: np.ndarray, cap: int) -> np.ndarray:
 
 
 def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, Any]) -> dict[str, np.ndarray]:
-    """The arm's rows: with a `set`, its documents of the set's topics; in its `order` (`stack`, as exported;
-    `interleaved`, the k-th document of each topic and language in turn; `blocked`, by language, then topic); cut
-    into batches of `batch_size` rows. The rows gain their topic and language (the design's `labels` pattern on the
-    titles); the links follow the rows. Without any of the three keys the data is returned as it is. The batch ends
-    are the stack's for a whole corpus in its own order, else there are none without a batch size."""
+    """The arm's rows: with a `set`, its documents of the set's topics and languages; in its `order` (`stack`, as
+    exported; `interleaved`, the k-th document of each topic and language in turn; `blocked`, by language, then
+    topic); cut into batches of `batch_size` rows. The rows gain their topic and language (the design's `labels`
+    pattern on the titles); the links follow the rows. Without any of the three keys the data is returned as it is.
+    The batch ends are the stack's for a whole corpus in its own order, else there are none without a batch size."""
     if not {"set", "order", "batch_size"} & set(arm):
         return data
     if "set" not in arm:
@@ -166,8 +169,9 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
     runs = [(int(documents[s]), int(s), int(e)) for s, e in zip(starts, np.r_[starts[1:], len(documents)], strict=True)]
     if len({run[0] for run in runs}) != len(runs):
         raise SystemExit("a document's rows are not in one run: the export is not in batch order")
-    wanted = chosen.get("topics")
+    wanted, tongues = chosen.get("topics"), chosen.get("languages")
     runs = [run for run in runs if wanted is None or topics[run[1]] in wanted]
+    runs = [run for run in runs if tongues is None or languages[run[1]] in tongues]
     seen: Counter[tuple[str, str]] = Counter()
     keyed = []
     for position, (document, start, end) in enumerate(runs):
@@ -188,7 +192,7 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         found["links"] = np.column_stack([new[links[:, 0]], links[:, 1:]])
     if "batch_size" in arm:
         found["ends"] = cut(found["documents"], arm["batch_size"])
-    elif wanted is None and arm.get("order", "stack") == "stack":
+    elif wanted is None and tongues is None and arm.get("order", "stack") == "stack":
         found["ends"] = data["ends"]
     return found
 
@@ -759,7 +763,9 @@ def main() -> int:
     run.add_argument("design", type=Path)
     run.add_argument("dir", type=Path)
     run.add_argument("arms", nargs="*")
-    run.add_argument("--holdout", action="store_true")
+    mode = run.add_mutually_exclusive_group()
+    mode.add_argument("--holdout", action="store_true")
+    mode.add_argument("--alone", action="store_true")
     shown = commands.add_parser("shape")
     shown.add_argument("design", type=Path)
     shown.add_argument("dir", type=Path)
@@ -808,9 +814,9 @@ def main() -> int:
             same_as_stack(data)
         result, grown = run_arm(arm, design, data, reference_data, print_line, holdout, means, stop, targets)
         result["provenance"] = provenance(args.design)
-        stem = f"{arm['name']}.holdout" if holdout else arm["name"]
+        stem = arm["name"] + (".holdout" if holdout else "") + (".alone" if args.alone else "")
         (args.dir / f"{stem}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-        if not holdout:
+        if not holdout and not args.alone:  # `shape` reads the graph of the arm's own run
             arrays = {key: getattr(grown, key) for key in ("centroids", "act_chunk", "act_concept", "act_weight")}
             np.savez_compressed(args.dir / f"{arm['name']}.snapshot.npz", **arrays)
     return 0

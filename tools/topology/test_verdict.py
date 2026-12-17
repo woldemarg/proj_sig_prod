@@ -13,6 +13,7 @@ from verdict import (
     adopt,
     bounds,
     decide,
+    decide_multilingual,
     emit_profiles,
     judge,
     pick_b1,
@@ -262,8 +263,27 @@ def test_b2_takes_the_largest_ready_batch_within_the_tolerance_and_the_time_limi
     assert pick_b2(design, judged, results, "e") == "b2000"  # within 0.02 of the best (0.62)
     results["b2000"] = seeds(ami_topic_l1=0.61, later_p95_seconds=[10, 31, None])  # over the later batches' 30 s
     assert pick_b2(design, judged, results, "e") == "b1000"
+    results["b2000.alone"] = seeds(later_p95_seconds=[10, 12, 9])  # measured again alone: within the limit
+    assert pick_b2(design, judged, results, "e") == "b2000"
+    del results["b2000.alone"]
     judged["b1000"]["verdict"] = False
     assert pick_b2(design, judged, results, "e") == "b400"
+
+
+def test_c_holds_out_b2_s_choice_on_its_stage_c_arm_whatever_a_post_hoc_arm_like_it_shows() -> None:
+    design = arms("B2", b400={"batch_size": 400, "set": "cal"})
+    design["arms"] += [
+        {"name": "post", "stage": "post", "like": "b400", "set": "cal"},  # listed before the hold-out, by language
+        {"name": "held", "stage": "C", "like": "b400", "set": "val"},
+    ]
+    results = {MULTI["reference"]["arms"][name]: REFERENCE for name in ("cal", "val")} | {
+        "b400": seeds() | {"arm": CAL | {"batch_size": 400}},
+        "post": seeds(ami_language_l1=0.4) | {"arm": CAL},
+        "held": seeds() | {"arm": CAL | {"set": "val"}},
+    }
+    decided = decide_multilingual(design, results)
+    assert decided["arms"]["post"]["verdict"] is False and decided["b2"] == {"e": "b400"}
+    assert decided["c"] == {"e": True}
 
 
 def test_shape_picks_the_last_step_s_ready_point_of_the_widest_topic_margin() -> None:

@@ -219,7 +219,8 @@ def pick_b1(design: dict[str, Any], judged: dict[str, Any], results: dict[str, A
 def pick_b2(design: dict[str, Any], judged: dict[str, Any], results: dict[str, Any], embedder: str) -> str | None:
     """B2: among the interleaved arms that are multilingual-ready, those whose median `AMI_t` at level 1 is within
     `b2_tolerance` of the best and whose first batch and later batches' 95th percentile keep their limits; the
-    largest batch, a tie to the higher median `AMI_t`."""
+    largest batch, a tie to the higher median `AMI_t`. An arm's times are its run alone's where it has one
+    (`topology.py run --alone`), since a breach is measured again alone before it decides."""
     rule = design["rule"]
     ready_arms = [
         arm
@@ -232,12 +233,13 @@ def pick_b2(design: dict[str, Any], judged: dict[str, Any], results: dict[str, A
     if not ready_arms:
         return None
     best = max(median(results[a["name"]], "ami_topic_l1") for a in ready_arms)
+    timed = {a["name"]: results.get(f"{a['name']}.alone", results[a["name"]]) for a in ready_arms}
     kept = [
         a
         for a in ready_arms
         if median(results[a["name"]], "ami_topic_l1") >= best - rule["b2_tolerance"]
-        and max(values(results[a["name"]], "first_seconds")) <= rule["first_seconds"]
-        and max(v or 0 for v in values(results[a["name"]], "later_p95_seconds")) <= rule["later_p95_seconds"]
+        and max(values(timed[a["name"]], "first_seconds")) <= rule["first_seconds"]
+        and max(v or 0 for v in values(timed[a["name"]], "later_p95_seconds")) <= rule["later_p95_seconds"]
     ]
     chosen = max(kept, key=lambda a: (a["batch_size"], median(results[a["name"]], "ami_topic_l1")), default=None)
     return None if chosen is None else str(chosen["name"])
@@ -276,8 +278,9 @@ def decide_multilingual(design: dict[str, Any], results: dict[str, dict[str, Any
     ]
     b1 = {e: pick_b1(design, judged, results, e) for e in embedders}
     b2 = {e: pick_b2(design, judged, results, e) for e in embedders}
+    c_arms = [a for a in design["arms"] if a.get("stage") == "C"]  # a post-hoc arm like B2's choice decides nothing
     held = {
-        e: next((judged.get(a["name"], {}).get("verdict") for a in design["arms"] if a.get("like") == b2[e]), None)
+        e: next((judged.get(a["name"], {}).get("verdict") for a in c_arms if a.get("like") == b2[e]), None)
         for e in embedders
     }
     return {"arms": judged, "stage_a": stage_a, "b1": b1, "b2": b2, "c": held}
@@ -370,7 +373,7 @@ def emit_profiles(design: dict[str, Any], directory: Path, out: Path, name: str)
 def read(design: dict[str, Any], directory: Path) -> dict[str, dict[str, Any]]:
     found = {}
     for arm in design["arms"]:
-        for stem in (arm["name"], f"{arm['name']}.holdout"):
+        for stem in (arm["name"], f"{arm['name']}.holdout", f"{arm['name']}.alone"):
             if (path := directory / f"{stem}.json").exists():
                 found[stem] = json.loads(path.read_text(encoding="utf-8"))
     return found

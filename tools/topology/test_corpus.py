@@ -84,3 +84,15 @@ def test_build_writes_linked_then_independent_articles(tmp_path: Path) -> None:
 def test_build_stops_on_a_short_topic(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="t01: too few articles in en"):
         build(spec(independent=4), tmp_path, source([]), sleep=lambda _: None)
+
+
+def test_a_topic_without_subcategories_reads_its_categories_own_articles_and_draws_alone(tmp_path: Path) -> None:
+    requests: list[dict[str, str]] = []
+    direct = spec()
+    direct["topics"]["t01"] |= {"subcategories": False}
+    manifest = build(direct, tmp_path, source(requests), sleep=lambda _: None)
+    assert not any(r.get("cmtitle") == "Category:Sub" for r in requests)
+    again = spec()
+    again["topics"] = {"t00": again["topics"]["t01"], "t01": direct["topics"]["t01"]}
+    both = build(again, tmp_path / "two", source([]), sleep=lambda _: None)
+    assert [m for m in both if m["topic"] == "t01"] == manifest  # t00 drawn first changes nothing of t01
