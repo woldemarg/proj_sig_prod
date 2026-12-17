@@ -162,13 +162,45 @@ def test_a_level_2_within_its_share_is_the_detection_at_resolution_l2(seed: int)
     assert levels(concepts, found, HALF, NONE, {}) == levels(concepts, found, DEMO, NONE, {})
 
 
-@pytest.mark.parametrize("seed", range(2, 12))
-def test_under_a_share_it_returns_its_own_result_on_an_unchanged_graph(seed: int) -> None:
-    """05 §10's stability row where level 2 was detected again: every resolution starts from the previous run."""
-    concepts, found = planted([[12] * 4] * 4, TIED, seed)
+WEAK = {  # graphs of weak structure, and of each the seeds where one search's result, as a start, stops a rung lower
+    (TIED, 4, 12): (17, 79, 125),
+    ((0.25, 0.06, 0.03), 5, 10): (37, 100, 135, 156, 170),
+    ((0.3, 0.1, 0.05), 6, 8): (7, 33, 34, 42, 67, 93),
+}
+
+
+@pytest.mark.parametrize(
+    ("p", "blocks", "size", "seed"),
+    [(p, blocks, size, seed) for (p, blocks, size), lower in WEAK.items() for seed in (*range(2, 8), *lower)],
+)
+def test_under_a_share_it_returns_its_own_result_on_an_unchanged_graph(
+    p: tuple[float, float, float], blocks: int, size: int, seed: int
+) -> None:
+    """05 §10's stability row where level 2 was detected again: the search is repeated from its own result until it
+    returns it, since from that start a lower resolution can be within the share."""
+    concepts, found = planted([[size] * blocks] * (4 if blocks < 6 else 3), p, seed)
     first = levels(concepts, found, HALF, NONE, {})
     again = levels(concepts, found, HALF, first, {})
     assert [parts(level) for level in again] == [parts(level) for level in first]
+
+
+@pytest.mark.parametrize("seed", (2, 4, 5))
+def test_a_share_no_resolution_gives_keeps_the_first_detection_with_the_smallest_largest_community(seed: int) -> None:
+    """A block that level 1 keeps whole holds two thirds of the memberships, so no level 2 is within half. Level 2 is
+    then the detection at `resolution_l2`, where that block's community is already as small as it can be, and not the
+    one at resolution 1, which cuts the rest of the map for nothing."""
+    concepts, found = planted([[48], [12] * 4, [12] * 4, [12] * 4], (0.6, 0.04, 0.002), seed)
+    heavy = concepts | dict.fromkeys(list(concepts)[:48], 6)
+    plain = levels(heavy, found, DEMO, NONE, {})
+    assert detect.largest(plain[0], heavy) > 0.5 and len(parts(plain[1])) < len(parts(plain[0]))
+    assert levels(heavy, found, HALF, NONE, {}) == plain
+
+
+def test_the_resolution_level_2_was_detected_at_comes_with_the_levels() -> None:
+    concepts, found = planted([[12] * 4] * 4, TIED, 2)
+    assert detect.detected(concepts, found, DEMO, NONE, {}) == (levels(concepts, found, DEMO, NONE, {}), 0.25)
+    both, resolution = detect.detected(concepts, found, HALF, NONE, {})
+    assert both == levels(concepts, found, HALF, NONE, {}) and 0.25 < resolution <= 1
 
 
 @pytest.mark.parametrize("seed", range(2, 12))

@@ -37,7 +37,7 @@ def modularity(edges: list[Edge], partition: dict[int, int]) -> float:
 
 
 def test_the_markers_of_the_three_layers() -> None:
-    found = report(EXPORT, EDGES, LEVELS)
+    found = report(EXPORT, EDGES, LEVELS, 0.3)
     assert found["latent"] == {
         "concepts": 6,
         "related_edges": 2,
@@ -72,6 +72,7 @@ def test_the_markers_of_the_three_layers() -> None:
         "size_max_l2": 5,
         "share_max_l1": 4 / 9,  # of the memberships: concept 6 alone, over the three of one member each
         "share_max_l2": 5 / 9,
+        "resolution_l2": 0.3,  # as given: the resolution level 2 was detected at
     }
     assert supergraph["modularity_l1"] == pytest.approx(modularity(EDGES, LEVELS[0]))
     assert supergraph["modularity_l2"] == pytest.approx(modularity(EDGES, LEVELS[1]))
@@ -80,21 +81,21 @@ def test_the_markers_of_the_three_layers() -> None:
 def test_the_markers_do_not_depend_on_the_order_of_the_export_s_rows() -> None:
     comention = [(a, b) for a in range(40) for b in range(a + 1, 40) if (a * 7 + b * 3) % 11 < 2]  # Louvain-sensitive
     base = Export(**(vars(EXPORT) | {"anchors": dict.fromkeys(range(40), 1.0), "comention": comention}))
-    expected = report(base, EDGES, LEVELS)
+    expected = report(base, EDGES, LEVELS, 0.25)
     for seed in range(20):
         rows = random.Random(seed)
         anchors = dict(rows.sample(sorted(base.anchors.items()), len(base.anchors)))
         shuffled = Export(**(vars(base) | {"anchors": anchors, "comention": rows.sample(comention, len(comention))}))
-        assert report(shuffled, rows.sample(EDGES, len(EDGES)), LEVELS) == expected  # equal, not approximately
+        assert report(shuffled, rows.sample(EDGES, len(EDGES)), LEVELS, 0.25) == expected  # equal, not approximately
 
 
 def test_a_layer_without_nodes_or_edges_has_counts_and_no_ratio() -> None:
     empty = Export(epoch=1, growth_run=1, concepts={}, related=[], anchors={}, holdings=[], comention=[])
-    found = report(empty, [], ({}, {}))
+    found = report(empty, [], ({}, {}), 0.25)
     assert found["latent"] == dict.fromkeys(found["latent"], 0)
     assert (found["structural"]["clustering"], found["structural"]["modularity"]) == (None, None)
     assert found["supergraph"]["modularity_l1"] is None and found["supergraph"]["communities_l1"] == 0
     lone = Export(**(vars(empty) | {"concepts": {1: 1, 2: 1}, "anchors": {10: 1.0}}))
-    found = report(lone, [], ({1: 0, 2: 1}, {1: 0, 2: 0}))
+    found = report(lone, [], ({1: 0, 2: 1}, {1: 0, 2: 0}), 0.25)
     assert found["structural"]["clustering"] == 0 and found["structural"]["modularity"] is None
     assert (found["supergraph"]["isolated_concepts"], found["supergraph"]["modularity_l2"]) == (2, None)

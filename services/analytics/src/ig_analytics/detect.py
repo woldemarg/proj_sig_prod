@@ -97,9 +97,9 @@ def carried(partition: Mapping[int, int], ends: Callable[[int], frozenset[int]])
 
 
 def rungs(base: float) -> list[float]:
-    """The resolutions a level 2 over its share is detected at, in turn: `base`, then every `STEP` above it up to 1.
-    At 1 two communities join only when the weight between them is above what chance gives them, so a community
-    over the share is cut no further than into parts tied no closer than that."""
+    """The resolutions a level 2 over its share is detected at, in turn: `base`, then every `STEP` above it up to 1,
+    and `base` alone when it is 1 or more. At 1 two communities join only when the weight between them is above what
+    chance gives them, so a community over the share is cut no further than into parts tied no closer than that."""
     steps = math.ceil(round((1 - base) / STEP, 9))
     return [base, *(min(1.0, round(base + step * STEP, 9)) for step in range(1, steps + 1))]
 
@@ -114,18 +114,24 @@ def largest(level: Mapping[int, int], concepts: Mapping[int, int]) -> float:
     return max(held.values()) / total if total else 0.0
 
 
-def levels(
+def detected(
     concepts: Mapping[int, int],
     edges: list[Edge],
     profile: Profile,
     previous: tuple[Mapping[int, int], Mapping[int, int]],
     redirects: Mapping[int, Collection[int]],
-) -> Levels:
-    """Each exported concept's community of level 1 and of level 2, by label. `concepts` maps every exported concept
-    to its member count, `previous` holds the previous run's two levels by concept (empty without one), `redirects`
-    maps a concept to its successors (`concept_redirects_v1`); `edges` are the supergraph's, in its order. Level 2 is
-    the first detection, by rising resolution (`rungs`), whose largest community holds at most `max_share_l2` of the
-    memberships (`largest`), and the one at resolution 1 when none does."""
+) -> tuple[Levels, float]:
+    """Each exported concept's community of level 1 and of level 2, by label, and the resolution level 2 was detected
+    at. `concepts` maps every exported concept to its member count, `previous` holds the previous run's two levels by
+    concept (empty without one), `redirects` maps a concept to its successors (`concept_redirects_v1`); `edges` are
+    the supergraph's, in its order.
+
+    Level 2 is the first detection, by rising resolution (`rungs`), whose largest community holds at most
+    `max_share_l2` of the memberships (`largest`); where none does, the first of those whose largest community holds
+    the least, so a share that no resolution gives cuts the map no further than it helps. From a search's result as
+    the start a lower resolution can be within the share, so with `warm_start` a search that went past its first
+    resolution is repeated from its result until it returns one it has returned: the next run on an unchanged graph,
+    which starts there, returns it too (05 §10, stability)."""
     nodes = sorted(concepts)
     index = {concept: i for i, concept in enumerate(nodes)}
     ends = resolver(redirects)
@@ -140,9 +146,29 @@ def levels(
         starts.append(most(votes) if votes else None)
     upper = [(a, b, weight) for (a, b), weight in sorted(aggregate(edges, level1).items())]
     share = profile.max_share_l2 or 1  # unset: the first detection, whatever its largest community holds
-    for resolution in rungs(profile.resolution_l2):  # every one from the previous run's start
-        found = leiden(starts, upper, resolution, profile.seed)
-        level2 = {concept: found[community] for concept, community in level1.items()}
-        if largest(level2, concepts) <= share:
+    seen: list[list[int]] = []
+    while True:
+        tried: list[tuple[float, float, list[int]]] = []
+        for resolution in rungs(profile.resolution_l2):  # every one from the same start
+            found = leiden(starts, upper, resolution, profile.seed)
+            held = largest({concept: found[community] for concept, community in level1.items()}, concepts)
+            tried.append((held, resolution, found))
+            if held <= share:
+                break
+        _, resolution, found = min(tried, key=lambda rung: rung[0])  # the first smallest: the last, within the share
+        if len(tried) == 1 or not profile.warm_start or found in seen:  # one detection returns its own result (PL-69)
             break
-    return level1, level2
+        seen.append(found)
+        starts = [*found]
+    return (level1, {concept: found[community] for concept, community in level1.items()}), resolution
+
+
+def levels(
+    concepts: Mapping[int, int],
+    edges: list[Edge],
+    profile: Profile,
+    previous: tuple[Mapping[int, int], Mapping[int, int]],
+    redirects: Mapping[int, Collection[int]],
+) -> Levels:
+    """`detected`'s two levels."""
+    return detected(concepts, edges, profile, previous, redirects)[0]

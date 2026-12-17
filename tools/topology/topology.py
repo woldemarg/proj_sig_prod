@@ -441,8 +441,8 @@ def panel(
     mentions = supergraph.edges(found, analytics.lambda_sem, analytics.lambda_ent)
     names = supergraph.edges(exports["name"], 0.0, name_weight) if name_weight and "name" in exports else []
     edges = merged(mentions, names) if names else mentions
-    level1, level2 = detect.levels(found.concepts, edges, analytics, ({}, {}), {})
-    report = health.report(found, edges, (level1, level2))
+    (level1, level2), kept_at = detect.detected(found.concepts, edges, analytics, ({}, {}), {})
+    report = health.report(found, edges, (level1, level2), kept_at)
     latent, markers = report["latent"], report["supergraph"]
     graph = health.graph(found.concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in edges))
     giant = graph.subgraph(max(nx.connected_components(graph), key=len))
@@ -479,7 +479,8 @@ def panel(
         "communities_l2": markers["communities_l2"],
         "l2_cover95": cover,
         "l2_single": sum(len(group) == 1 for group in detect.groups(level2).values()),
-        "l2_largest_share": round(float(markers["share_max_l2"] or 0), 4),  # of the memberships, as `max_share_l2`
+        "l2_largest_share": float(markers["share_max_l2"] or 0),  # of the memberships, as `max_share_l2` compares it
+        "l2_resolution": kept_at,
         "l1_l2_ratio": round(int(markers["communities_l1"] or 0) / max(1, int(markers["communities_l2"] or 0)), 3),
         "modularity_l1": round(float(markers["modularity_l1"] or 0), 4),
         "ami_documents": None
@@ -642,8 +643,9 @@ def profiles(package: str, name: str) -> dict[str, Any]:
 
 
 def analytics_of(design: dict[str, Any], arm: dict[str, Any]) -> Profile:
-    """The design's analytics profile with the arm's own `analytics` values."""
-    return Profile(**(profiles("ig_analytics", design["analytics_profile"]) | arm.get("analytics", {})))
+    """The design's analytics profile under the design's own `analytics` values, then the arm's."""
+    named = profiles("ig_analytics", design["analytics_profile"])
+    return Profile(**(named | design.get("analytics", {}) | arm.get("analytics", {})))
 
 
 def vectors_of(design: dict[str, Any], arm: dict[str, Any]) -> str:
