@@ -536,7 +536,7 @@ def decide_entity(design: dict[str, Any], results: dict[str, dict[str, Any]], di
 def decide_domains(design: dict[str, Any], results: dict[str, dict[str, Any]], directory: Path) -> dict[str, Any]:
     """The top level's balance: each arm against the base on every graph's seeds (`<graph>[.<seed>].shape.json`),
     by the entity rules (`holds`, the tolerances of `domains`) and the share, no level-2 community over `share` of the
-    concepts at any seed; an arm passes where every graph holds. The pick is the passing arm that moves the fewest
+    memberships at any seed; an arm passes where every graph holds. The pick is the passing arm that moves the fewest
     maps (a graph's seed whose level 2 differs from the base's), a tie to the earlier arm; none where no arm passes."""
     if failed := sorted(name for name, result in results.items() if result.get("control_passed") is False):
         raise SystemExit(f"no verdict: {', '.join(failed)} did not reproduce the saved numbers")
