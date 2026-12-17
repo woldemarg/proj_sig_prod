@@ -9,3 +9,5 @@ __pycache__/
 .ruff_cache/
 # the model files, fetched before deployment; never committed
 /models/
+# notes kept on one machine; never committed
+/docs/local/
