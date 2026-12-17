@@ -241,3 +241,17 @@ test("only the selected circle's edges are drawn, faintly, and the circles they 
   const faintly = ["<selected>", 0.35];
   assert.deepEqual(strokes, [faintly, ["<selected>", 1], faintly, ["<line>", 1]]); // edge, chosen, linked, other
 });
+
+test("a selected community draws no edges", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", {
+      nodes: [circle("community:1", 2, -0.5, 0.05, SMALL), circle("community:2", 2, 0.5, 0.05, SMALL)],
+      edges: [{ source: "community:1", target: "community:2" }],
+    }],
+  ]);
+  draw(ctx, fitted(800, 800), tree, "community:1", colours);
+  assert.equal(calls.filter(([key]) => key === "lineTo").length, 0);
+  const strokes = calls.filter(([key]) => key === "stroke").map(([, , held]) => held.strokeStyle);
+  assert.deepEqual(strokes, ["<selected>", "<line>"]);
+});

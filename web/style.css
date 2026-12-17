@@ -63,6 +63,7 @@
   --control-pressed: #ffffff1f;
   --control-primary: #ffffff;
   --control-primary-pressed: #e6e6e6;
+  --details-width: 340px;
   --line: #dedcd114;
   --line-strong: #dedcd13d;
   --line-focus: #4682d5;
@@ -158,9 +159,10 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 }
 .pane.map { flex: 1; }
 .pane.side { flex: 0 0 340px; }
-/* the details: wider or narrower by the browser's grip, which `rtl` puts on its left edge */
-#mapped > .side { flex: none; width: 340px; min-width: 280px; max-width: 70vw; resize: horizontal; direction: rtl; }
-#mapped > .side > * { direction: ltr; }
+/* the details: their width set by dragging the grip, their left edge */
+#mapped > .side { flex: 0 0 var(--details-width); min-width: 280px; max-width: 70vw; position: relative; }
+.grip { position: absolute; inset: 0 auto 0 0; width: 6px; cursor: col-resize; touch-action: none; }
+.grip:hover, .grip:focus-visible { background: var(--line-strong); outline: none; }
 .pane.wide { flex: 1; }
 .scroll {
   flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--control) transparent;

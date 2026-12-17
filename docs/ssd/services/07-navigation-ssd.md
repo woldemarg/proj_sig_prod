@@ -626,17 +626,18 @@ open licence, so the content security policy allows fonts from the page's own or
 ([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
 page's custom properties, read once, and the canvas is drawn again once the page's fonts have loaded: a concept is
 a dark disc, a community a tint of the pane that deepens with each level, outlines are hairlines, the
-accent marks the selected circle, and only its bridges are drawn, faint in the accent, with the circles they reach
-outlined as faintly, and labels are in the page's sans-serif face. The reference has no graph screen,
+accent marks the selected circle, and only a selected topic's bridges are drawn, faint in the accent, with the topics
+they reach outlined as faintly, and labels are in the page's sans-serif face. The reference has no graph screen,
 so the drawing takes these from its tokens. It marks no search hit, since a search answers with chunks and a chunk
 has no circle of its own, so the results are listed in the details' pane; and it marks no state of a node, whose
 summary's state its panel shows. Only what the page has is
 drawn: no screen, tab or dialog is built because the reference shows one. Every colour is a custom property of the
 style sheet, and its node tests hold every text colour to a contrast of 4.5 on every surface, the inverse text held on
 its own fills (the reference's third text step is nudged up to pass on the raised surface), every property read to
-its definition, and the markup and the modules to no image, icon element or inline style. The top bar holds the
+its definition, and the markup and the modules to no image, icon element or inline style but the details' width, a
+custom property the sheet defines. The top bar holds the
 product's name, the open corpus as the way back to the list, the status line and sign-out; the map's pane holds search, its mode as a segmented control, and the canvas; the details
-are the right pane, 340 pixels wide at first, its left edge the browser's grip that makes it wider or narrower.
+are the right pane, 340 pixels wide at first, its left edge a grip dragged, or moved by the arrows, to make it wider or narrower.
 
 ---
 

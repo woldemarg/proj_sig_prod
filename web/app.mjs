@@ -387,6 +387,17 @@ canvas.addEventListener("keydown", (event) => {
   } else return;
   event.preventDefault();
 });
+// The details' width: their left edge dragged, or the arrows on it; the map follows through its observer.
+const grip = $("grip");
+const widen = (px) => grip.parentElement.style.setProperty("--details-width", `${Math.round(px)}px`);
+grip.addEventListener("pointerdown", (event) => grip.setPointerCapture(event.pointerId));
+grip.addEventListener("pointermove", (event) => {
+  if (grip.hasPointerCapture(event.pointerId)) widen(grip.parentElement.getBoundingClientRect().right - event.clientX);
+});
+grip.addEventListener("keydown", (event) => {
+  const step = { ArrowLeft: 20, ArrowRight: -20 }[event.key];
+  if (step) widen(grip.parentElement.offsetWidth + step);
+});
 // The window, or the details pane dragged wider or narrower, resizes the map.
 new ResizeObserver(() => {
   if (!api || !canvas.clientWidth) return;

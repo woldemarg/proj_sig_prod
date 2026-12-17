@@ -112,12 +112,13 @@ export function palette(read) {
 }
 
 // Draws the top level and every opened community's children in `colours` (as `palette` gives them); returns the
-// circles drawn, for `hit`. Only the selected circle's edges are drawn, faintly, and the circles they reach outlined.
+// circles drawn, for `hit`. Only a selected topic's edges are drawn, faintly, and the topics they reach outlined.
 export function draw(ctx, view, tree, selected, colours) {
   ctx.clearRect(0, 0, view.width, view.height);
   const drawn = [];
   const mute = !tree.get("top")?.nodes.every(faint); // a top level of small ones only is drawn whole
-  const touches = (edge) => edge.source === selected || edge.target === selected;
+  const topic = selected?.startsWith("concept:");
+  const touches = (edge) => topic && (edge.source === selected || edge.target === selected);
   const linked = new Set([...tree.values()].flatMap((e) => e.edges.filter(touches)).flatMap((e) => [e.source, e.target]));
   linked.delete(selected);
   const layer = (key) => {
