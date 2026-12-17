@@ -223,7 +223,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .document mark { background: var(--surface-selected); color: var(--text-primary); border-radius: 2px; }
 /* the start view: the corpora's table, a state as coloured text, a load's progress, the demonstration's offer */
 #corpora { width: 100%; border-collapse: collapse; }
-#corpora th, #documents th {
+#corpora th, #documents th, #dataset-list th {
   height: 32px; padding: 0 16px; text-align: left; background: var(--surface-raised); color: var(--text-secondary);
   font: 400 11px/16px var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase;
 }
@@ -255,7 +255,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
   height: 36px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px;
   background: var(--surface-pane); border-bottom: 1px solid var(--line);
 }
-.subbar:has(#where[hidden]):has(#status:empty) { display: none; }
+.subbar:has(#where[hidden]):has(#places[hidden]):has(#status:empty) { display: none; }
 .subbar .tabs { height: 28px; }
 /* under it, the entity types the corpus's extractor looks for; with none, nothing */
 .typebar {
@@ -274,19 +274,31 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .strip li > div { display: flex; justify-content: space-between; gap: 8px; font-weight: 500; color: var(--text-primary); }
 .add { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 .add .input { flex: 1; min-width: 12rem; padding-top: 4px; color: var(--text-secondary); }
-.add .input::file-selector-button {
+.input::file-selector-button {
   height: 24px; margin-right: 8px; padding: 0 8px; border: none; border-radius: var(--radius-s);
   font: inherit; font-weight: 500; color: var(--text-primary); background: var(--control); cursor: pointer;
 }
-.add .input::file-selector-button:hover { background: var(--control-pressed); }
+.input::file-selector-button:hover { background: var(--control-pressed); }
 #selection { padding: 16px; border-bottom: 1px solid var(--line); }
-#selected { list-style: none; margin: 8px 0 0; padding: 0; }
-#selected li {
+.answers { list-style: none; margin: 8px 0 0; padding: 0; }
+.answers li {
   display: flex; justify-content: space-between; gap: 16px; padding: 4px 0; border-bottom: 1px solid var(--line);
 }
-#selected li > span:first-child { color: var(--text-primary); overflow-wrap: anywhere; }
-#documents { width: 100%; border-collapse: collapse; }
-#documents td { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--text-primary); }
+.answers li > :first-child { color: var(--text-primary); overflow-wrap: anywhere; min-width: 0; }
+#documents, #dataset-list { width: 100%; border-collapse: collapse; }
+#documents td, #dataset-list td { padding: 8px 16px; border-bottom: 1px solid var(--line); color: var(--text-primary); }
+/* the datasets view: the choice of files, the datasets, and the chosen one's files and graph beside them */
+.choice { flex: 1; min-width: 16rem; }
+.create .choice .input { width: 100%; padding-top: 4px; color: var(--text-secondary); }
+#gathering, #dataset-more { padding: 16px; border-bottom: 1px solid var(--line); }
+#dataset-more:has(#process[hidden]):has(#dataset-note:empty) { display: none; }
+#dataset-note { color: var(--text-red); overflow-wrap: anywhere; }
+#dataset-note:not(:empty) { margin-top: 8px; }
+#parsed { padding: 0 16px; }
+#dataset-title { overflow-wrap: anywhere; }
+#dataset-list td > button { font-weight: 500; overflow-wrap: anywhere; }
+#dataset-list td > button:hover { text-decoration: underline; }
+#dataset-list .chosen { background: var(--surface-selected); }
 .state { display: block; font: 400 11px/16px var(--font-mono); }
 .state.ok, .state .ok { color: var(--text-green); }
 .state.busy, .state .busy { color: var(--text-purple); }

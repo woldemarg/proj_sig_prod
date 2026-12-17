@@ -1,0 +1,58 @@
+# The datasets service: its own project, outside the workspace, whose packages run on Python 3.12; the parser needs 3.14.
+[project]
+name = "ig-datasets"
+version = "0.1.0"
+description = "Datasets of uploaded files, parsed into text that a corpus is built from"
+requires-python = "==3.14.*"
+dependencies = [
+    "fastapi>=0.165.1",
+    "httpx>=0.28",
+    "knowledge-extraction[easyocr]==0.5.1",
+    "python-multipart>=0.0.34",
+    "uvicorn>=0.55.0",
+]
+
+[tool.uv.sources]
+knowledge-extraction = { git = "https://github.com/a1-team-gh/knowledge-extraction", tag = "v0.5.1" }
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+torchvision = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
+# On Linux, the image's system, the parser runs on the processor: without this its torch brings 5 GB of CUDA libraries.
+[tool.uv]
+override-dependencies = ["torch", "torchvision"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[dependency-groups]
+dev = [
+    "mypy",
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["uv_build>=0.11,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["data_layer.*"]  # the parser ships no type information
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

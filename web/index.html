@@ -22,6 +22,9 @@
       <button id="sign-out" class="button small" type="button">Sign out</button>
     </header>
     <div class="subbar">
+      <nav id="places" class="segmented tabs" aria-label="Corpora and datasets" hidden>
+        <a id="place-start" href="#">Corpora</a><a id="place-datasets" href="#/datasets">Datasets</a>
+      </nav>
       <span id="where" class="where" hidden><span id="corpus-title"></span><code id="corpus-id"></code></span>
       <nav id="tabs" class="segmented tabs" aria-label="Views of the corpus" hidden>
         <a id="tab-map">Map</a><a id="tab-files">Documents</a>
@@ -60,6 +63,43 @@
         </div>
       </section>
     </main>
+    <main id="datasets" hidden>
+      <section class="pane wide">
+        <form id="gather" class="create">
+          <label><span class="label">New dataset</span>
+            <input class="input" name="title" required maxlength="200" placeholder="Title, any text" aria-label="Dataset title"></label>
+          <label class="choice"><span class="label">Files</span>
+            <input class="input" name="files" type="file" multiple required
+              accept=".pdf,.docx,.pptx,.txt,.md" aria-label="Files of the dataset"></label>
+          <button class="button primary">Process</button>
+        </form>
+        <div class="scroll">
+          <div id="gathering" hidden>
+            <p id="gathering-state" class="meta" aria-live="polite"></p>
+            <ul id="gathered" class="answers"></ul>
+          </div>
+          <table id="dataset-list">
+            <thead><tr><th>Dataset</th><th>Files</th><th>State</th><th>Graph</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <aside id="dataset" class="pane side" hidden>
+        <div class="pane-head"><h2 id="dataset-title"></h2></div>
+        <div class="scroll">
+          <form id="build" class="create" hidden>
+            <label><span class="label">New corpus for its graph</span>
+              <input class="input" name="corpus" required pattern="[a-z][a-z0-9\-]{0,39}" maxlength="40" aria-label="ID of the new corpus"></label>
+            <button class="button primary">Build graph</button>
+          </form>
+          <div id="dataset-more">
+            <button id="process" class="button" type="button" hidden></button>
+            <p id="dataset-note" role="alert"></p>
+          </div>
+          <ul id="parsed" class="answers"></ul>
+        </div>
+      </aside>
+    </main>
     <main id="files" hidden>
       <section class="pane wide">
         <div class="pane-head">
@@ -73,7 +113,7 @@
         <div class="scroll">
           <div id="selection" hidden>
             <p id="selection-state" class="meta" aria-live="polite"></p>
-            <ul id="selected"></ul>
+            <ul id="selected" class="answers"></ul>
           </div>
           <table id="documents">
             <thead><tr><th>Document</th><th>State</th><th>Size</th><th>Registered</th></tr></thead>

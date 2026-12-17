@@ -207,6 +207,17 @@ def test_the_sample_environment_file_names_every_variable_the_compose_files_read
     assert sorted(named) == sorted(read)
 
 
+def test_the_datasets_override_adds_one_hardened_service_behind_the_proxy() -> None:
+    override = load("datasets.yaml")
+    assert set(override) == {"services"} and set(override["services"]) == {"datasets"}  # the stack itself as it is
+    service = override["services"]["datasets"]
+    assert "ports" not in service and service["restart"] == "unless-stopped" and "healthcheck" in service
+    hardened = load("compose.yaml")["x-hardened"]
+    assert {name: service.get(name) for name in hardened} == hardened
+    token = load("compose.yaml")["services"]["proxy"]["environment"]["IG_PROXY_TOKEN_OPERATOR"]
+    assert service["environment"]["IG_API_TOKEN"] == token  # the one the proxy knows
+
+
 def test_the_processor_override_keeps_an_embedding_request_inside_the_read_time_out() -> None:
     class Loader(yaml.SafeLoader):  # knows Compose's `!reset`
         pass

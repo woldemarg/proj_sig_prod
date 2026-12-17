@@ -176,3 +176,28 @@ test("a corpus's epochs, by page, and its entity types are status reads", async 
     ],
   );
 });
+
+test("the datasets service is asked beside the corpora: a dataset made, filled, processed and sent to a corpus", async () => {
+  const { calls, fetching } = recorder();
+  const api = client("t", "", fetching);
+  await api.datasets();
+  await api.dataset("d 1");
+  await api.gather("Field notes");
+  await api.addFile("d-1", Object.assign(new Blob(["%PDF"]), { name: "a.pdf" }));
+  await api.process("d-1");
+  await api.build("d-1", "notes");
+  assert.deepEqual(
+    calls.map(({ url, init }) => [init.method ?? "GET", url]),
+    [
+      ["GET", "/v1/datasets"],
+      ["GET", "/v1/datasets/d%201"],
+      ["POST", "/v1/datasets"],
+      ["POST", "/v1/datasets/d-1/files"],
+      ["POST", "/v1/datasets/d-1:process"],
+      ["POST", "/v1/datasets/d-1:build"],
+    ],
+  );
+  assert.deepEqual([calls[2], calls[5]].map(({ init }) => JSON.parse(init.body)), [{ title: "Field notes" }, { corpus_id: "notes" }]);
+  assert.equal(calls[3].init.body.get("file").name, "a.pdf");
+  assert.equal(calls[3].init.headers["Content-Type"], undefined); // the form sets its own, with its boundary
+});

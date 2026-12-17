@@ -77,5 +77,18 @@ export function client(token, corpus, fetching = fetch) {
       return call(`${base}/documents`, { method: "POST", body: form, headers: { "Idempotency-Key": key } });
     },
     seal: () => call(`${base}/batches:seal`, { method: "POST" }), // null once nothing is pending (`204`)
+    // the datasets service, where the stack has it: its datasets and one's files (a reader), a new one, filled and
+    // processed (a curator), and sent to a corpus (an operator)
+    datasets: () => call("/v1/datasets"),
+    dataset: (id) => call(`/v1/datasets/${encodeURIComponent(id)}`),
+    gather: (title) => call("/v1/datasets", { method: "POST", body: JSON.stringify({ title }) }),
+    addFile: (id, file) => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      return call(`/v1/datasets/${encodeURIComponent(id)}/files`, { method: "POST", body: form });
+    },
+    process: (id) => call(`/v1/datasets/${encodeURIComponent(id)}:process`, { method: "POST" }),
+    build: (id, corpus) =>
+      call(`/v1/datasets/${encodeURIComponent(id)}:build`, { method: "POST", body: JSON.stringify({ corpus_id: corpus }) }),
   };
 }

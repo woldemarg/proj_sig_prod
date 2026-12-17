@@ -1,10 +1,11 @@
 // The Mind Map (07 §9, PL-61, PL-101): asks once for a role token and keeps it for the browser session only; opens on
 // the corpora and the demonstration's offer, `#<corpus>` on its served map, asking for a community's children as its
-// circle grows, and `#<corpus>/documents` on its documents and files added; polls the list, the documents or the
-// corpus's status.
+// circle grows, `#<corpus>/documents` on its documents and files added, and `#/datasets` on the datasets, where the
+// stack has their service; polls the list, the documents, the datasets or the corpus's status.
 
 import { client } from "./api.mjs";
 import { once, open, settle, showDocuments, showFiles, upload } from "./corpus.mjs";
+import { build, gather, offers, row as datasetRow, showDatasets, showParsed, suggested } from "./datasets.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import {
   button,
@@ -43,7 +44,8 @@ const visited = []; // the panels shown before this one, each a way to show it a
 let current = null; // the way to show the panel again
 let reading = null; // the panel's summary stream: another panel, a refresh or a new session aborts it
 let listing = null; // the start view's session
-let filing = null; // the documents view's session; `end` ends every view's at once
+let filing = null; // the documents view's session
+let gathering = null; // the datasets view's session; `end` ends every view's at once
 let timer;
 
 // Drops the map; the requests in flight no longer count, so the next `load` asks again, and the next status names
@@ -56,7 +58,7 @@ function drop() {
 }
 
 function failed(error) {
-  if (!api && !listing && !filing) return; // the session was ended already
+  if (!api && !listing && !filing && !gathering) return; // the session was ended already
   if (error.status === 401) return signIn("The token was refused.");
   $("status").textContent = refusal(error);
 }
@@ -229,12 +231,19 @@ function retry(mine, job) {
   mine.list.retry(job).then(again, (error) => mine === listing && failed(error));
 }
 
-// One of the views: `start`, `files` or `mapped`.
+// One of the views: `start`, `datasets`, `files` or `mapped`; the first two are places beside each other, the others
+// a corpus's.
 function views(shown) {
+  const place = shown === "start" || shown === "datasets";
   $("sign-in").hidden = true;
   $("app").hidden = false;
-  for (const id of ["start", "files", "mapped"]) $(id).hidden = id !== shown;
-  for (const id of ["corpus", "where", "typebar", "tabs"]) $(id).hidden = shown === "start";
+  for (const id of ["start", "datasets", "files", "mapped"]) $(id).hidden = id !== shown;
+  for (const id of ["corpus", "where", "typebar", "tabs"]) $(id).hidden = place;
+  for (const id of ["start", "datasets"]) {
+    if (id === shown) $(`place-${id}`).setAttribute("aria-current", "page");
+    else $(`place-${id}`).removeAttribute("aria-current");
+  }
+  if (!place) $("places").hidden = true;
 }
 
 // The top bar of a corpus's view: its title, ID and entity types, and the view shown among the map and the documents.
@@ -255,7 +264,7 @@ function header(token, corpus, shown) {
 
 // Ends the view's session, whichever it is: its poll stops, and its answers and requests in flight are dropped.
 function end() {
-  api = listing = filing = null;
+  api = listing = filing = gathering = null;
   drop();
   shown += 1;
   forget();
@@ -268,6 +277,11 @@ function openList(token, note = "") {
   $("status").textContent = note;
   views("start");
   refresh(mine);
+  // the datasets' tab only where their service answers: a stack without it has no such route to answer for
+  mine.list.datasets().then(
+    () => mine === listing && ($("places").hidden = false),
+    () => mine === listing && ($("places").hidden = true),
+  );
 }
 
 function openMap(token, corpus) {
@@ -297,7 +311,8 @@ function route() {
   const token = sessionStorage.getItem("token");
   if (!token) return signIn("");
   const [corpus, part] = location.hash.slice(1).split("/"); // as typed: one that is not a corpus's id is refused
-  if (corpus && part === "documents") openFiles(token, corpus);
+  if (!corpus && part === "datasets") openDatasets(token);
+  else if (corpus && part === "documents") openFiles(token, corpus);
   else if (corpus) openMap(token, corpus);
   else openList(token);
 }
@@ -514,6 +529,116 @@ $("create").addEventListener("submit", async (event) => {
     if (error.status === 401) failed(error);
     else $("created").textContent = refusal(error);
   }
+});
+
+// The datasets view: the datasets, the newest first, and the chosen one's files, polled. The newest is chosen first.
+function openDatasets(token) {
+  end();
+  const mine = (gathering = { token, list: client(token, ""), chosen: null, detail: null });
+  $("status").textContent = "";
+  $("gather").reset();
+  $("gather").querySelector("button").disabled = false;
+  $("gathering").hidden = $("dataset").hidden = true;
+  $("dataset-list").tBodies[0].replaceChildren();
+  views("datasets");
+  $("places").hidden = false;
+  datasets(mine);
+}
+
+async function datasets(mine) {
+  if (mine !== gathering) return;
+  clearTimeout(mine.timer); // one poll, however often it is asked again
+  const asked = (mine.asked = {}); // an answer an action has overtaken is dropped
+  try {
+    const { items } = await mine.list.datasets();
+    const chosen = mine.chosen ?? items[0]?.dataset_id ?? null;
+    const detail = chosen && (await mine.list.dataset(chosen));
+    if (mine !== gathering || asked !== mine.asked) return;
+    const choose = (id) => ((mine.chosen = id), datasets(mine));
+    showDatasets($("dataset-list").tBodies[0], items.map(datasetRow), chosen, choose, (id) => (location.hash = id));
+    $("status").textContent = count(items.length, "dataset");
+    if (detail) chooseDataset(mine, detail);
+  } catch (error) {
+    if (mine !== gathering || asked !== mine.asked) return;
+    failed(error);
+  }
+  mine.timer = setTimeout(() => datasets(mine), 2000);
+}
+
+// The chosen dataset's pane: what can be asked of it, and its files; the corpus's ID typed there outlives a poll.
+function chooseDataset(mine, detail) {
+  const another = mine.detail?.dataset_id !== detail.dataset_id;
+  const offer = offers(detail);
+  mine.detail = detail;
+  $("dataset").hidden = false;
+  $("dataset-title").textContent = detail.title;
+  $("build").hidden = !offer.build;
+  $("process").hidden = !offer.process && !offer.again;
+  $("process").textContent = offer.process ? "Process" : "Process the failed files again";
+  if (another) $("build").corpus.value = detail.build?.corpus_id ?? suggested(detail);
+  if (another) mine.note = "";
+  $("dataset-note").textContent = mine.note || detail.build?.reason || "";
+  showParsed($("parsed"), detail.files);
+}
+
+// An action on the chosen dataset, its button held while it is asked; a refusal is shown in the dataset's pane.
+async function act(mine, button, action) {
+  button.disabled = true;
+  mine.note = "";
+  try {
+    await action();
+  } catch (error) {
+    if (error.status === 401) return mine === gathering && failed(error);
+    mine.note = refusal(error);
+  } finally {
+    button.disabled = false;
+  }
+  datasets(mine);
+}
+
+// A choice of files: a new dataset of them, each answer beside its file, processed as soon as all are sent.
+$("gather").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const mine = gathering;
+  if (!mine) return;
+  const form = event.target;
+  const files = [...form.files.files];
+  const answers = [];
+  const names = files.map((f) => f.name);
+  const say = (text) => mine === gathering && ($("gathering-state").textContent = text);
+  const draw = () => mine === gathering && showFiles($("gathered"), names, answers);
+  $("gathering").hidden = false;
+  draw();
+  say("sending the files: keep the page open");
+  event.submitter.disabled = true;
+  try {
+    const title = form.title.value.trim();
+    mine.chosen = await gather(mine.list, title, files, (at, answer) => ((answers[at] = answer), draw()));
+    if (mine !== gathering) return;
+    const refused = answers.filter((answer) => answer.tone === "bad").length;
+    say(refused ? `${count(refused, "file")} not taken` : "");
+    $("gathering").hidden = !refused; // the dataset's pane shows the files from here on
+    form.reset();
+    datasets(mine);
+  } catch (error) {
+    if (mine !== gathering) return;
+    if (error.status === 401) failed(error);
+    else say(refusal(error));
+  } finally {
+    event.submitter.disabled = false;
+  }
+});
+$("process").addEventListener("click", (event) => {
+  const mine = gathering;
+  if (mine?.detail) act(mine, event.currentTarget, () => mine.list.process(mine.detail.dataset_id));
+});
+$("build").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const mine = gathering;
+  if (!mine?.detail) return;
+  const { detail } = mine;
+  const corpus = event.target.corpus.value;
+  act(mine, event.submitter, () => build(mine.list, client(mine.token, corpus), detail, corpus));
 });
 
 route();
