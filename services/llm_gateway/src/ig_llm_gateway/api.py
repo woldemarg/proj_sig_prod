@@ -343,6 +343,8 @@ class Gateway:
         self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
         if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
             raise SystemExit("invalid configuration: two callers have the same service token")
+        for name in ("httpx", "httpcore"):  # their request and connection logs name a backend's address (11 §4)
+            logging.getLogger(name).setLevel(logging.WARNING)
         self.client = httpx.AsyncClient(transport=transport)
         self.chats = {
             name: chat.client(backend.base_url, self.keys[name])

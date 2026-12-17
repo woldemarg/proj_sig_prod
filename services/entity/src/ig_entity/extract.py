@@ -140,7 +140,8 @@ class Remote:
     def __init__(
         self, config: dict[str, Any], url: str, in_flight: int, transport: httpx.BaseTransport | None = None
     ) -> None:
-        logging.getLogger("httpx").setLevel(logging.WARNING)  # its request log names the route
+        for name in ("httpx", "httpcore"):  # their request and connection logs name the route
+            logging.getLogger(name).setLevel(logging.WARNING)
         self.client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), transport=transport)
         self.url, self.in_flight, self.model, self.up = url, in_flight, config["models"]["default"]["name"], True
         if (served := self._served()) != self.model:

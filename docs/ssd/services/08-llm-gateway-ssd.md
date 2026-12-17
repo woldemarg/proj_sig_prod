@@ -376,7 +376,13 @@ and releases the allocator's cache after a request when no other waits. It runs 
 service, on the internal `models` network only, from the files `model-init` laid out
 ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). A newer library build may give
 vectors that differ in the last bits; the retrieval gate's live check, a mean cosine of at least 0.999 against the
-recorded question vectors, decides whether its vectors are the fitted ones.
+recorded question vectors, decides whether its vectors are the fitted ones. [Proposed, PL-122] Or the Qwen3 route's
+backend is a remote OpenAI-compatible server of the same model (`IG_EMBEDDER_URL`, 11 §2.1), and no `embeddings`
+service runs. That server must serve the manifest's revision in float32 with last-token pooling, as this one does;
+text-embeddings-inference so started matched this server's vectors at a cosine of at least 0.9999993 on test texts in
+three languages. The gateway's probe checks only the vectors' size, so the model and its revision are the server's to
+keep. httpx's request log, which names a backend's address, is held at `WARNING`, since such a server may check no
+caller.
 
 Chat provider. [Proposed] In this version the `summary` route calls Claude Haiku through the Anthropic API (owner,
 2026-12-07; L-2 and L-5 in section 12; PL-62). The provider is configured as the reference project configures one: a
@@ -440,7 +446,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
-| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project (section 9); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
+| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project or [Proposed, PL-122] by a remote server of the same model (section 9); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |
 | L-5 | Hosted providers at all: may corpus text leave the deployment? | Decided for chat by the owner on 2026-12-07 (PL-62): chunk text in summary contexts goes to a hosted provider. A corpus whose text may not leave binds no `summary` profile and keeps its passports. Embeddings and entity extraction stay local; for them the question stays open, and the proposal assumes on-premises models. |

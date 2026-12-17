@@ -1,0 +1,39 @@
+# The Qwen3 embeddings server in the stack (IG_EMBEDDER_URL empty), which models.yaml includes: one model image for
+# both model processes, built once, and the model read offline from the volume `models` that `model-init` lays out
+# (08 §9; 11 §2.1, §5.4). The gateway's Qwen3 route reaches it at http://embeddings:8090/v1.
+x-hardened: &hardened  # models.yaml's: an anchor does not reach across files
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+x-offline: &offline  # the model hub's client never asks the network; its cache is the volume (11 §5.4)
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HF_HUB_CACHE: /var/lib/insightgraph/models
+  HF_HOME: /tmp/hf
+  HOME: /tmp
+
+services:
+  embeddings:  # on the internal network only, so no route out (11 §6)
+    <<: *hardened
+    image: ${COMPOSE_PROJECT_NAME}-models  # extractor.yaml's model image: the same build under the same name
+    build: { context: ../.., args: { PACKAGE: ig-llm-gateway ig-entity, EXTRAS: local model } }
+    command: ["python", "-m", "ig_llm_gateway.embedder"]
+    environment:
+      <<: *offline
+      IG_EMBEDDER_MODEL_DIR: /var/lib/insightgraph/models/Qwen3-Embedding-0.6B
+      IG_EMBEDDER_DEVICE: cuda
+      IG_EMBEDDER_HTTP_HOST: 0.0.0.0
+    tmpfs: [/tmp]
+    volumes:
+      - models:/var/lib/insightgraph/models:ro
+    networks: [models]
+    gpus: all
+    restart: unless-stopped
+    healthcheck:  # answers once the model is loaded
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 300s  # a cold volume
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health')"]
+    depends_on:
+      model-init: { condition: service_completed_successfully }
