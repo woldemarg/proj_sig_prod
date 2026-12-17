@@ -72,8 +72,10 @@ Level-2 ranges of *multilingual-ready*: `cal` [3, 25], `val` [2, 15], `l36` [8, 
 
 **Arms** (`design-joint.json`): every arm is `like` #260's product arm of its embedder, so it grows under the frozen
 values the live growth profile holds, and is centred by that profile's stored script means (`means:
-"profile:<name>"`), exactly as the stack centres. The probe's arms centre by their own set's means, whole (`own`) or
-of its first 1,000 rows in the interleaved order (`first`). Seeds 42, 7 and 1234; 1,000-row batches.
+"profile:<name>"`), as the stack centres; but a chunk with no letters takes the Latin mean here and the means' average
+in the stack (#260's report counted 10 such chunks in 11,739), which control 4 measures. The probe's arms centre by
+their own set's means, whole (`own`) or of its first 1,000 rows in the interleaved order (`first`); a script with no
+rows there has no mean of its own, and its rows take the mean of all. Seeds 42, 7 and 1234; 1,000-row batches.
 
 ## Controls, before any result is read
 
@@ -92,8 +94,11 @@ documents left out (`joint.py compare`, `joint.py borrow`).
    bridging entities with their specificity (`same_as_stack`, which `run` applies).
 
 The Gemini guard's arms must reproduce #272's graphs (their `expect`: concepts, related pairs, memberships). Control 3
-passes when no span apart lies beyond the boundary at either threshold. A control that fails stops the round before
-any stage is read; the report names it, and what follows is a revision of this plan.
+passes when no span apart lies beyond the boundary at either threshold; a text the route refuses at a threshold is
+counted there, not compared. A control that fails stops the round before any stage is read; the report names it, and
+what follows is a revision of this plan. `joint.py` runs no stage until controls 1 to 3 have passed (`compare.json`,
+`same.json`), the stack check holds its `expect` and reproduced it, and every guard arm whose result is there
+reproduced #272's graph (`joint.controls`).
 
 ## Measures
 
@@ -164,7 +169,8 @@ Today's profile with the bound on, at today's resolutions, on three seeds of `ca
 
 **Grid.** The shortlist × `lambda_ent` {0, 0.035, 0.06, 0.1, 0.15, 0.25, 0.4}. Where 0.4 leaves the median entity share
 on `cal` under 0.6 (the top of #272's range), a threshold's list goes on by doubling (0.8, 1.6, …) until the share
-reaches 0.6, so that every threshold is tried over the same range of influence; `decide` names the weight each
+reaches 0.6 or the weight 6.4, so that every threshold is tried over the same range of influence; a threshold still
+under 0.6 at 6.4 is reported `short` and judged on the weights tried; `decide` names the weight each
 threshold still needs.
 
 | Step | Rule |
@@ -227,17 +233,18 @@ that the warm start and paced growth are covered.
 ## Run-book
 
 The working directory holds the exports and every result; it stays outside the repository. Every command after step 2
-runs from one pushed commit with the tree unmodified: `provenance` records both, and `shape` refuses to add points to a
-grid file of another design or commit. A grid is `topology.py shape design-joint.json <dir> <arm> --seed S --grid NAME
+runs from one pushed commit with the tree unmodified: `provenance` records both, `shape` refuses to add points to a
+grid file of another design or commit, and a file keeps the mark of a modified tree once it has one. A grid is `topology.py shape design-joint.json <dir> <arm> --seed S --grid NAME
 --where KEY=V1,V2 ...`, once per seed (42, 7, 1234); `--where` replaces the grid's lists, and a point the file holds
 is not computed again.
 
 1. Build t13–t36 (`corpus.py`), load L36 with the 0.3 profile, export it with its texts (`topology.py export ...
    --texts`) as `l36-qwen3.npz`; place its links on #260's Gemini export (`joint.py borrow`, `s360b-gemini.npz`).
-2. Controls 1–3 (`joint.py compare design-joint.json <old> <new>`, `extraction.py same design-joint.json <texts>
-   <out>`); commit the stack check's `expect` and push.
-3. `topology.py run design-joint.json <dir>`: the source arms' results are copied in first; then the stack check
-   (controls 4 and 5) and every `j-*` arm.
+2. Controls 1–3 (`joint.py compare design-joint.json <old> <new> <dir>/compare.json`, `extraction.py same
+   design-joint.json <texts> <dir>/same.json`); commit the stack check's `expect` and push.
+3. The two source arms' results are copied from #260's run: every `j-*` arm takes its frozen values from them, and
+   they are never run here (`run` would grow them again on this corpus). Then `topology.py run design-joint.json
+   <dir> <arm>`, one process per arm, for the stack check (controls 4 and 5) and every `j-*` arm, each named.
 4. Stage 0: grid `noise` on `j-qwen3-cal`, `j-qwen3-dev` and `j-qwen3-dev-cyr`; `joint.py noise design-joint.json
    <dir>`.
 5. Stage 2: `extraction.py fetch <sentences>` and `extraction.py check design-joint.json <sentences>
