@@ -1,10 +1,12 @@
 # Entity weight in the multilingual map: results (issue #272)
 
-Question ([plan](../plans/entity-weight-experiments.md)): does a small entity weight, with the resolutions moved to
-suit it, make concepts that share entities fall together more often, without merging level 2 or moving the grouping
-from topic to language? Every rule and arm was fixed in `tools/topology/design-entity.json` before the first grid point
-with a weight was read. Every result carries one commit (`1ba28e8`, PR #273), one design hash (`a4b607e2…`) and an
-unmodified tree. Numbers marked **post-hoc** decide nothing; they answer questions the result raised.
+Question ([plan](../plans/entity-weight-experiments.md)): does a small entity weight, with the resolutions moved to suit
+it, make concepts that share entities fall together more often, without merging level 2 or moving the grouping from
+topic to language? Every rule and arm was fixed in `tools/topology/design-entity.json` before the first grid point with
+a weight was read. Every result carries one commit (`1ba28e8`, PR #273), one design hash (`a4b607e2…`) and an unmodified
+tree. The design later gained one line, `"analytics": {"max_share_l2": null}`, which pins the profile the run read after
+PL-124 added the share bound to it (#276): its hash changes, and a grid run again under it gives the same maps. Numbers
+marked **post-hoc** decide nothing; they answer questions the result raised.
 
 ## Answer
 
