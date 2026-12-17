@@ -3,7 +3,7 @@
 **Verdict: `max_share_l2` 0.5**, set in the `multilingual` analytics profile (PL-124). The
 [plan](../plans/domain-balance-experiments.md) fixed the rules before the run. Revisions 1 and 2 ran at `851db76` and
 `a4d6920`; their grids carry no provenance, so that order rests on local file times. Revision 3, after the review of
-#277 fixed two faults of the search ([below](#revision-3-the-search-fixed)), ran at `066a30c` with `design-domains.json`
+#277 fixed two faults of the search ([below](#revision-3-the-search-fixed)), ran at `12b74ae` with `design-domains.json`
 (sha256 `2299cd2f…`, unchanged since revision 1); each of its grids has its commit, its tree's state and the design hash
 beside it. The inputs were copies of #272's twelve saved graphs: four arms (Qwen3 and Gemini, CAL and VAL) at three
 growth seeds each.
