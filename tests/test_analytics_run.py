@@ -312,7 +312,7 @@ def test_an_attempt_that_lost_its_lease_to_a_completed_one_writes_nothing_and_ma
         (analytics, "opened"),
         (export, "read"),
         (supergraph, "edges"),
-        (detect, "levels"),
+        (detect, "detected"),
         (lineage, "match"),
         (health, "report"),
         (analytics, "write"),
@@ -345,10 +345,10 @@ def test_the_rows_of_runs_beyond_the_kept_ones_are_pruned_and_every_community_id
     grown(url)
     assert detected(url, keep=1)
 
-    def apart(concepts: Any, edges: Any, profile: Any, previous: Any, redirects: Any) -> detect.Levels:
+    def apart(concepts: Any, edges: Any, profile: Any, previous: Any, redirects: Any) -> tuple[detect.Levels, float]:
         """Every concept alone at level 1, and all of them in one community at level 2."""
         nodes = sorted(concepts)
-        return {c: i for i, c in enumerate(nodes)}, dict.fromkeys(nodes, 0)
+        return ({c: i for i, c in enumerate(nodes)}, dict.fromkeys(nodes, 0)), profile.resolution_l2
 
     other = "INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, based_on_epoch, status,"
     other += " finished_at) VALUES (%s, gen_random_uuid(), 'd', 'analytics:x@0', %s, 'superseded', now())"
@@ -361,7 +361,7 @@ def test_the_rows_of_runs_beyond_the_kept_ones_are_pruned_and_every_community_id
         planted(url, {})
         with monkeypatch.context() as patched:
             if levels:
-                patched.setattr(detect, "levels", levels)
+                patched.setattr(detect, "detected", levels)
             assert detected(url, keep=1)
     runs = rows(url, "SELECT run_id, status FROM analytics.runs WHERE corpus_id = 'c' ORDER BY finished_at")
     assert [status for _, status in runs] == ["superseded"] * 3 + ["succeeded"]
