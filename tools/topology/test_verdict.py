@@ -298,20 +298,37 @@ def test_shape_picks_the_last_step_s_ready_point_of_the_widest_topic_margin() ->
     assert pick_shape(points[1:2], REFERENCE, MULTI, CAL) is None
 
 
-def test_the_emitted_profiles_load_as_the_services_take_them(tmp_path: Path) -> None:
+@pytest.mark.parametrize("by", ["script", "language"])
+def test_the_emitted_profiles_load_as_the_services_take_them(tmp_path: Path, by: str) -> None:
     live = json.loads((Path(engine.__file__).parent / "live.json").read_text(encoding="utf-8"))
     growth = next(p["config"] for p in live if p["name"] == "gemini")
     fields = [f.name for f in dataclasses.fields(engine.EngineConfig)]
     analytics = {"lambda_ent": 0.25, "resolution_l1": 0.5, "resolution_l2": 0.25}
-    arm = {"name": "w", "embedder": "e", "batch_size": 1000, "centre": "static", "name_weight": 0.25}
+    arm = {"name": "w", "embedder": "e", "batch_size": 1000, "centre": "static", "by": by, "name_weight": 0.25}
     result = {"arm": arm | {"analytics": analytics}, "caps": [97, 194], "rows": 9500}
     (tmp_path / "w.json").write_text(json.dumps(result | {"config": {f: growth[f] for f in fields}}), encoding="utf-8")
-    np.savez_compressed(tmp_path / "w.means.npz", en=np.ones(3))
+    np.savez_compressed(
+        tmp_path / "w.means.npz", latin=np.array([0.1, 0.2]), cyrillic=np.array([0.3, 0.4]), en=np.ones(2)
+    )
     found = json.loads(emit_profiles(MULTI, tmp_path, tmp_path / "out", "w").read_text(encoding="utf-8"))
     kinds = {p["kind"]: p["config"] for p in found["profiles"]}
-    assert kinds["growth"] == growth and engine.EngineConfig(**{f: kinds["growth"][f] for f in fields})
+    assert engine.EngineConfig(**{f: kinds["growth"][f] for f in fields})
+    assert kinds["growth"] | growth == kinds["growth"]  # the arm's values, and its means beside them
     assert {m: kinds["growth"][m] for m in EXACT} == EXACT
+    if by == "script":  # the means the growth worker reads, under the scripts' Unicode names
+        assert kinds["growth"]["script_means"] == {"LATIN": [0.1, 0.2], "CYRILLIC": [0.3, 0.4]}
+    assert ("script_means" in kinds["growth"]) == (by == "script")
     assert Profile(**kinds["analytics"]).lambda_ent == 0.25
     assert kinds["structural"] == {"mode": "absolute", "max_degree": 97, "link_degree": 19, "bridge_degree": 194}
-    assert found["IG_INGESTION_SEAL_MAX_CHUNKS"] == 1000 and (tmp_path / "out" / "w.means.npz").exists()
-    assert len(found["product_changes"]) == 2
+    assert found["IG_INGESTION_SEAL_MAX_CHUNKS"] == 1000
+    assert len(found["product_changes"]) == (1 if by == "script" else 2)
+
+
+def test_without_an_entity_term_no_structural_profile_is_emitted(tmp_path: Path) -> None:
+    live = json.loads((Path(engine.__file__).parent / "live.json").read_text(encoding="utf-8"))
+    config = next(p["config"] for p in live if p["name"] == "gemini")
+    arm = {"name": "w", "embedder": "e", "batch_size": 400, "analytics": {"lambda_ent": 0}, "name_weight": 0}
+    result = {"arm": arm, "caps": [50, 100], "rows": 400, "config": config}
+    (tmp_path / "w.json").write_text(json.dumps(result), encoding="utf-8")
+    found = json.loads(emit_profiles(MULTI, tmp_path, tmp_path / "out", "w").read_text(encoding="utf-8"))
+    assert [p["kind"] for p in found["profiles"]] == ["growth", "analytics"] and found["product_changes"] == []

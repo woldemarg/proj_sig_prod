@@ -13,7 +13,11 @@ its term counts, entities, representative chunks and sketch, and `term_totals` a
 of its old and new counts; its `fresh` summary turns `stale` when its members shifted beyond the summary profile's
 `stale_shift`, and a summary closed while it was dormant turns `stale`. A concept that is not active loses its passport
 and term counts, and its summary is closed. The job completes with `applied` at E and
-`description.passports.updated.v1`."""
+`description.passports.updated.v1`.
+
+The representative chunks are nearest a centroid the growth made, so they are picked among the members' vectors as the
+growth read them: less their scripts' means where the corpus's growth profile has them (04 §3.3, step 3c;
+`script_means`)."""
 
 from collections import Counter
 from collections.abc import Mapping
@@ -21,6 +25,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
+from ig_common.centring import ScriptMeans, centred
 from ig_common.worker import JobFailed, Task
 from psycopg.types.json import Jsonb
 
@@ -52,6 +57,11 @@ WHERE corpus_id = %(corpus)s AND node_ref LIKE 'concept:%%'
   AND node_ref NOT IN (SELECT 'concept:' || concept_id FROM ({ACTIVE}) a)
 ORDER BY 1
 """  # the changed concepts, then the repair's: active without a passport, a passport without an active concept
+SCRIPT_MEANS = """
+SELECT p.config->'script_means' FROM pipeline_api.corpus_profiles_v1 b
+JOIN pipeline_api.profiles_v1 p USING (profile_id)
+WHERE (b.corpus_id, b.kind) = (%s, 'growth')
+"""
 CENTROID = (
     f"SELECT centroid::real[] FROM graph_api.concepts_v1 WHERE concept_id = %(concept)s AND concept_id IN ({ACTIVE})"
 )
@@ -125,7 +135,7 @@ def configured(conn: psycopg.Connection, profile_id: str) -> Any:
 def refresh_concepts(task: Task) -> None:
     job, conn = task.job, task.conn
     corpus, profile_id = job["corpus_id"], job["profile_id"]
-    config = configured(conn, profile_id)
+    config, means = configured(conn, profile_id), script_means(conn, corpus)
     newest = conn.execute(EPOCH, (corpus,)).fetchone()
     if newest is None:
         raise JobFailed("not_found", f"corpus {corpus} has no epoch", retryable=False)
@@ -134,7 +144,7 @@ def refresh_concepts(task: Task) -> None:
     updated = staled = 0
     for (concept,) in conn.execute(NODES, named).fetchall():
         task.check()  # a lost lease stops the job between nodes (09 §4)
-        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, config)
+        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, config, means)
         updated, staled = updated + changed, staled + turned
     payload = {"scope": "concepts", "basis": {"epoch": newest[0]}, "nodes_updated": updated}
     payload |= {"summaries_staled": staled, "passport_profile": profile_id}
@@ -142,8 +152,18 @@ def refresh_concepts(task: Task) -> None:
         tx.execute(APPLY, (corpus, newest[0]))
 
 
-def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
-    """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned stale."""
+def script_means(conn: psycopg.Connection, corpus: str) -> ScriptMeans | None:
+    """The script means of the corpus's growth profile (04 §3.3, step 3c), under which the growth read the vectors its
+    centroids came from; none for a profile without them."""
+    found = conn.execute(SCRIPT_MEANS, (corpus,)).fetchone()
+    return found[0] if found else None
+
+
+def refreshed(
+    conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any, means: ScriptMeans | None
+) -> tuple[bool, bool]:
+    """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned stale;
+    `means`, the corpus's script means (`script_means`)."""
     corpus, node = named["corpus"], f"concept:{named['concept']}"
     centroid = conn.execute(CENTROID, named).fetchone()
     if centroid is None:  # not active, or a concept of a batch beyond the epoch's
@@ -160,6 +180,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     rows = conn.execute(ENTITIES, (corpus, ids)).fetchall()
     medoids = config["medoids"]
     vectors = np.array([vector for *_, vector in members], dtype=np.float64).reshape(len(members), len(centroid[0]))
+    vectors = centred(vectors, [text for _, text, *_ in members], means)
     chosen = passport.medoids(
         ids, vectors, np.array(centroid[0]), medoids["candidates"], medoids["count"], medoids["diversity"]
     )

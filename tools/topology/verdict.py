@@ -9,9 +9,10 @@ of B1 and B2, the hold-out of C, the pick of a `shape` grid and the winner's pro
                                                   none; for #260 the stages' choices), or with --table the table
     verdict.py <design> <dir> --shape <arm>       #260: the point of the arm's `shape` grid the rule picks
     verdict.py <design> <dir> --emit-profiles <out> <arm>
-                                                  #260: the arm's growth, analytics and structural profiles in the
-                                                  services' `live.json` shape, its batch size, its static means and
-                                                  the product changes it needs, in `<out>/<arm>.json`
+                                                  #260: the arm's growth profile (with its script means), analytics
+                                                  profile and, where entities weigh, structural profile in the
+                                                  services' `live.json` shape, its batch size and the product changes
+                                                  it needs, in `<out>/<arm>.json`
 """
 
 from __future__ import annotations
@@ -19,13 +20,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import shutil
 import statistics
 import sys
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from ig_graph.latent import EXACT
 
 Bounds = dict[str, tuple[float, float]]
@@ -321,50 +322,39 @@ def table_multilingual(design: dict[str, Any], results: dict[str, dict[str, Any]
 
 
 def emit_profiles(design: dict[str, Any], directory: Path, out: Path, name: str) -> Path:
-    """The arm's configuration as the services take it: its growth values with the worker's exact modes, the
-    analytics profile with its values, the structural profile at its caps (`link_degree` = max(10, ⌊0.2·√N⌋), 04
-    §3.2), the batch size as `IG_INGESTION_SEAL_MAX_CHUNKS`, its static means beside it, and the product changes the
-    configuration needs before a deployment can take it."""
+    """The arm's configuration as the services take it: its growth values with the worker's exact modes and, for a
+    static transform by script, its means as the profile's `script_means` (`ig_common.centring`); the analytics
+    profile with its values; where the supergraph weighs entities (`lambda_ent` or the name term), the structural
+    profile at its caps (`link_degree` = max(10, ⌊0.2·√N⌋), 04 §3.2); the batch size as
+    `IG_INGESTION_SEAL_MAX_CHUNKS`; and the product changes the configuration needs before a deployment can take it."""
     result = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
     arm, caps = result["arm"], result["caps"]
     listed = json.loads(files("ig_analytics").joinpath("profiles.json").read_text(encoding="utf-8"))
-    base = {p["name"]: p["config"] for p in listed}
+    analytics = {p["name"]: p["config"] for p in listed}[design["analytics_profile"]] | arm.get("analytics", {})
+    growth = result["config"] | EXACT
     changes = []
-    if arm.get("centre"):
-        changes.append("the vector transform at ingestion and on queries (04 G-8)")
+    if arm.get("centre") == "static" and arm.get("by") == "script":
+        with np.load(directory / f"{name}.means.npz") as means:  # the study's two scripts (`geometry.static_means`)
+            growth["script_means"] = {s.upper(): means[s].tolist() for s in ("latin", "cyrillic")}
+    elif arm.get("centre"):
+        changes.append("a transform the product lacks: it centres by script only (ig_common.centring, 04 §3.3 3c)")
     if arm.get("name_weight"):
         changes.append("the name layer's term in the supergraph's weight (ig_analytics.supergraph, 05 A-2)")
+    profiles = [
+        {"kind": "growth", "name": f"{arm.get('embedder', 'arm')}-multilingual", "config": growth},
+        {"kind": "analytics", "name": "multilingual", "config": analytics},
+    ]
+    if analytics["lambda_ent"] or arm.get("name_weight"):  # without either, entities move no community
+        link = max(10, math.floor(0.2 * math.sqrt(result["rows"])))
+        structural = {"mode": "absolute", "max_degree": caps[0], "link_degree": link, "bridge_degree": caps[1]}
+        profiles.append({"kind": "structural", "name": "multilingual", "config": structural})
     found = {
         "arm": name,
-        "profiles": [
-            {
-                "kind": "growth",
-                "name": f"{arm.get('embedder', 'arm')}-multilingual",
-                "config": result["config"] | EXACT,
-            },
-            {
-                "kind": "analytics",
-                "name": "multilingual",
-                "config": base[design["analytics_profile"]] | arm.get("analytics", {}),
-            },
-            {
-                "kind": "structural",
-                "name": "multilingual",
-                "config": {
-                    "mode": "absolute",
-                    "max_degree": caps[0],
-                    "link_degree": max(10, math.floor(0.2 * math.sqrt(result["rows"]))),
-                    "bridge_degree": caps[1],
-                },
-            },
-        ],
+        "profiles": profiles,
         "IG_INGESTION_SEAL_MAX_CHUNKS": arm.get("batch_size"),
-        "means": f"{name}.means.npz" if (directory / f"{name}.means.npz").exists() else None,
         "product_changes": changes,
     }
     out.mkdir(parents=True, exist_ok=True)
-    if found["means"]:
-        shutil.copyfile(directory / f"{name}.means.npz", out / f"{name}.means.npz")
     path = out / f"{name}.json"
     path.write_text(json.dumps(found, indent=1), encoding="utf-8")
     return path

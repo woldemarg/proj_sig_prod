@@ -16,6 +16,7 @@ from geometry import (
     transform,
     unit,
 )
+from ig_graph import latent
 
 ENDS = np.array([40, 80, 120])
 
@@ -130,6 +131,17 @@ def test_the_language_group_reads_the_letters_alone() -> None:
     assert group("ааа ббб") == "cyrillic" and group("ааа ї ы") == "cyrillic"  # a tie of the own letters
     assert group("abcd ааа і") == "en" and group("abc ааа і") == "uk"  # a tie of the scripts is Latin
     assert group("ЇЄҐ") == "uk"  # case does not matter
+
+
+def test_the_growth_worker_s_centred_rows_are_the_static_script_transform_s_bit_for_bit() -> None:
+    """The product's rows (`ig_graph.latent`, `ig_common.centring`) are the experiments' `static` transform by script
+    wherever a text has letters, under the means the profile ships."""
+    x, texts = cone(), ["abc", "ааа і", "ааа ы", "ааа"] * 30
+    groups = np.array([group(text) for text in texts])
+    means = static_means(x, groups)
+    script_means = {"LATIN": means["latin"].tolist(), "CYRILLIC": means["cyrillic"].tolist()}
+    static = transform(x, ENDS, {"centre": "static", "by": "script"}, groups=groups, means=means)
+    np.testing.assert_array_equal(latent._rows(x.tolist(), texts, script_means), static)
 
 
 def two_languages(seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

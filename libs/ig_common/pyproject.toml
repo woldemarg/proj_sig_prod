@@ -15,6 +15,9 @@ dependencies = [
     "pymorphy3-dicts-ru==2.4.417150.4580142",
 ]
 
+[project.optional-dependencies]
+vectors = ["numpy==2.4.6"]  # `centring`, for the services that read the latent layer's vectors
+
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
 build-backend = "uv_build"

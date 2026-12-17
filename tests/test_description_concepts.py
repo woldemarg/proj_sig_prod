@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from descriptiontest import CONFIG, described, grown, key, planted, states, summary, texts
 from entitytest import bound, settle
-from graphtest import ABSOLUTE, around, run, schedule, sealed, write
+from graphtest import ABSOLUTE, SCRIPT_MEANS, around, latin, rebind, run, schedule, sealed, write
 from ig_description import concepts, passport
 from ig_graph import epochs
 from pgtest import connect, needs_database, rows
@@ -56,9 +56,10 @@ def members(url: str, node: str) -> list[int]:
     ]
 
 
-def expected(url: str) -> dict[str, dict[str, Any]]:
+def expected(url: str, centred: bool = False) -> dict[str, dict[str, Any]]:
     """Each passport's parts by 06 §3 and §7.2, from whole tables read as the administrator: the active concepts of
-    the active run within the newest epoch's batch, over their current member chunks."""
+    the active run within the newest epoch's batch, over their current member chunks; `centred`, the representative
+    chunks among the members' rows as a growth under `SCRIPT_MEANS` read them (the texts are Latin)."""
     [(epoch, through)] = rows(url, "SELECT epoch, through_batch_seq FROM graph.epochs ORDER BY epoch DESC LIMIT 1")
     active = dict(rows(url, ACTIVE, through))
     members: dict[int, list[tuple[int, str, list[float]]]] = defaultdict(list)
@@ -75,6 +76,7 @@ def expected(url: str) -> dict[str, dict[str, Any]]:
         counts = sum((passport.term_counts(text, STOP, *grams) for _, text, _ in held), Counter())
         chunks = Counter((entity, form, s) for chunk, _, _ in held for entity, form, s in mentions[chunk])
         vectors = np.array([v for *_, v in held], dtype=np.float64).reshape(len(held), len(centroid))
+        vectors = latin(vectors) if centred else vectors
         ids = [chunk for chunk, *_ in held]
         parts[f"concept:{concept}"] = {
             "terms": passport.kept(counts, CONFIG["terms"]["kept_per_node"]),
@@ -142,11 +144,16 @@ def consistent(url: str) -> None:
     assert rows(url, "SELECT nodes, terms_total FROM description.level_stats") == [(nodes, total)]
 
 
-def test_every_active_concept_gets_the_passport_of_its_member_chunks(url: str, growth: str) -> None:
+@pytest.mark.parametrize("centred", [False, True])
+def test_every_active_concept_gets_the_passport_of_its_member_chunks(url: str, growth: str, centred: bool) -> None:
+    if centred:  # the representative chunks are then the nearest the centroid among the rows the growth read
+        rebind(url, growth, "centred", script_means=SCRIPT_MEANS)
     profile = grown(url)["passport"]
     assert described(url)
-    parts = expected(url)
+    parts = expected(url, centred)
     assert found(url) == parts and len(parts) > 3
+    other = expected(url, not centred)
+    assert [parts[n]["medoids"] for n in parts] != [other[n]["medoids"] for n in parts], "premise: the spaces differ"
     consistent(url)
     totals, nodes, total = Counter[str](), 0, 0
     stored = {node: top for node, *_, top, _, _ in rows(url, STORED)}
@@ -277,7 +284,7 @@ def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url:
     concept = key(ordered(found(url))[0])
     named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named, profile, CONFIG, None) == (False, False)
     assert [rows(url, query) for query in TABLES] == before
 
 
@@ -305,7 +312,7 @@ def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed
     monkeypatch.setattr(concepts, "ahead", late)
     named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named, profile, CONFIG, None) == (False, False)
     assert after and [rows(url, query) for query in TABLES] == after[0]
     assert node not in found(url) and states(url)[node] == "closed"
 
