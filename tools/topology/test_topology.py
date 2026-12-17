@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 import topology
 import verdict
+from entity_layer import apart, cohesion, halves, held_out, layer, layers, merged, modularity
 from geometry import unit
 from ig_analytics import detect, health
 from ig_analytics.profile import Profile
@@ -20,20 +21,12 @@ from topology import (
     COARSE,
     COSINE,
     STACK_CAPS,
-    apart,
-    cohesion,
     config,
     curve_of,
     cut,
     fit_factor,
     fit_peers,
     grow,
-    halves,
-    held_out,
-    layer,
-    layers,
-    merged,
-    modularity,
     panel,
     prepare,
     profiles,
