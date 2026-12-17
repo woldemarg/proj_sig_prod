@@ -130,8 +130,9 @@ def detected(
     `max_share_l2` of the memberships (`largest`); where none does, the first of those whose largest community holds
     the least, so a share that no resolution gives cuts the map no further than it helps. From a search's result as
     the start a lower resolution can be within the share, so with `warm_start` a search that went past its first
-    resolution is repeated from its result until it returns one it has returned: the next run on an unchanged graph,
-    which starts there, returns it too (05 §10, stability)."""
+    resolution is repeated from its result until a result comes again. The rounds since it came first go round: of
+    them, the one with the least largest share, then the lowest resolution, is kept, and a run on an unchanged graph,
+    which starts there, goes round them too and keeps it (05 §10, stability)."""
     nodes = sorted(concepts)
     index = {concept: i for i, concept in enumerate(nodes)}
     ends = resolver(redirects)
@@ -146,7 +147,7 @@ def detected(
         starts.append(most(votes) if votes else None)
     upper = [(a, b, weight) for (a, b), weight in sorted(aggregate(edges, level1).items())]
     share = profile.max_share_l2 or 1  # unset: the first detection, whatever its largest community holds
-    seen: list[list[int]] = []
+    rounds: list[tuple[float, float, list[int]]] = []  # each round's result, from the one before as its start
     while True:
         tried: list[tuple[float, float, list[int]]] = []
         for resolution in rungs(profile.resolution_l2):  # every one from the same start
@@ -155,11 +156,16 @@ def detected(
             tried.append((held, resolution, found))
             if held <= share:
                 break
-        _, resolution, found = min(tried, key=lambda rung: rung[0])  # the first smallest: the last, within the share
-        if len(tried) == 1 or not profile.warm_start or found in seen:  # one detection returns its own result (PL-69)
+        kept = min(tried, key=lambda rung: rung[0])  # the first smallest: the last, within the share
+        if len(tried) == 1 or not profile.warm_start:  # one detection returns its own result (PL-69)
             break
-        seen.append(found)
-        starts = [*found]
+        returned = [found for _, _, found in rounds]
+        if kept[2] in returned:  # the rounds since it came first go round; each run that starts in them keeps the least
+            kept = min([*rounds[returned.index(kept[2]) + 1 :], kept])
+            break
+        rounds.append(kept)
+        starts = [*kept[2]]
+    _, resolution, found = kept
     return (level1, {concept: found[community] for concept, community in level1.items()}), resolution
 
 

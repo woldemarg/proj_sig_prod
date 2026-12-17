@@ -61,8 +61,8 @@ The review of #277 found two faults of the search, not of the rules:
 
 - **A second run on an unchanged graph could return another map.** Each rung starts from the previous run's
   partition; from a climbed search's own result, a lower rung can already be within the share. On planted graphs of
-  weak structure this happened at 14 of 600 graphs. A search that climbed is now repeated from its result until it
-  returns one it has returned; the next run starts there and returns it too.
+  weak structure this happened at 14 of 600 graphs. A search that climbed is now repeated from its result until a
+  result comes again, and keeps the least of the rounds since; the next run starts there and keeps it too.
 - **Where no rung met the bound, level 2 was the map at resolution 1**, cut further without coming nearer the bound,
   since a level-1 community over the share cannot be cut. Level 2 is now the first rung whose largest community holds
   the least.

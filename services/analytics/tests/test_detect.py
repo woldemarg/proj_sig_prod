@@ -184,6 +184,28 @@ def test_under_a_share_it_returns_its_own_result_on_an_unchanged_graph(
     assert [parts(level) for level in again] == [parts(level) for level in first]
 
 
+def test_where_the_repeated_search_goes_round_every_run_keeps_the_same_member_of_the_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A library that, from either of two partitions within the share, returns the other: each run stops where a
+    result comes again, and keeps the least of the round (by its largest share, then its resolution, then its labels),
+    so the next run, which starts at it, keeps it too."""
+    a, b = [0, 0, 1, 1], [0, 1, 1, 0]
+
+    def leiden(starts: list[int | None], edges: object, resolution: float, seed: int) -> list[int]:
+        if resolution == DEMO.resolution_l1:
+            return [0, 1, 2, 3]  # every concept a level-1 community of its own
+        if resolution == DEMO.resolution_l2:
+            return [0, 0, 0, 0]  # one community: over the share
+        return b if starts == a else a
+
+    monkeypatch.setattr(detect, "leiden", leiden)
+    concepts, pairs = one([1, 2, 3, 4]), [(1, 2, 1.0, 1.0, 0.0), (3, 4, 1.0, 1.0, 0.0)]
+    first = levels(concepts, pairs, HALF, NONE, {})
+    assert [parts(level) for level in levels(concepts, pairs, HALF, first, {})] == [parts(level) for level in first]
+    assert parts(first[1]) == {frozenset({1, 2}), frozenset({3, 4})}  # a, the least
+
+
 @pytest.mark.parametrize("seed", (2, 4, 5))
 def test_a_share_no_resolution_gives_keeps_the_first_detection_with_the_smallest_largest_community(seed: int) -> None:
     """A block that level 1 keeps whole holds two thirds of the memberships, so no level 2 is within half. Level 2 is

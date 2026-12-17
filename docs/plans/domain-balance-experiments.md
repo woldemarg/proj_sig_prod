@@ -37,8 +37,8 @@ Which change of level 2 cures the imbalance without moving what the calibration 
 The bound stops at resolution 1, where two communities join only when the weight between them is above what chance
 gives them; a community over the bound is cut no further. Where no rung is within the bound, level 2 is the first
 rung whose largest community holds the least (revision 3). Every rung starts from the previous run's partition; with
-the warm start a search that climbed is repeated from its own result until it returns one it has returned, so a run
-on an unchanged graph returns its result (05 §10, stability; revision 3).
+the warm start a search that climbed is repeated from its own result until a result comes again, and keeps the least
+of the rounds since, so a run on an unchanged graph returns its result (05 §10, stability; revision 3).
 
 ## Measures
 
