@@ -101,10 +101,12 @@ New parameters [Proposed]:
 | `threshold_estimate` | `exact` or `sampled` (with `threshold_sample_size`) |
 | `weight_refresh_epsilon` | a membership weight is refreshed when its concept's centroid has moved by more than this since the last refresh; `0` refreshes every touched concept |
 | `consolidation.*` | merge and split criteria (section 7.6) |
+| `script_means` | optional (PL-121): a script's name → its mean, as wide as the embedding profile's vectors; the growth reads each stored vector less the mean of its chunk's script, at unit length (section 3.3, step 3c). Absent, the vectors are read as stored; means of another width fail the job as `profile_mismatch` |
 
 The parity profile is `neighbor_search = exact`, `threshold_estimate = exact`, `weight_refresh_epsilon = 0`,
-consolidation off (no `consolidation` keys), with the reference run's values of the prototype's parameters. It is the
-graph service's default profile set: a file shipped with the service and registered at its start-up (09 §3.1).
+consolidation off (no `consolidation` keys), no `script_means`, with the reference run's values of the prototype's
+parameters. It is the graph service's default profile set: a file shipped with the service and registered at its
+start-up (09 §3.1).
 
 [Proposed, PL-64] M-demo's live corpus, embedded by Qwen3 without centring
 ([02 §3.2](02-ingestion-ssd.md#32-embedding-profile)), binds a growth profile `qwen3` fitted by a sweep on one axis:
@@ -214,7 +216,9 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
        at 1,000 rows), but its choices concentrated the held-out topics' map at every seed (the ten largest concepts
        held 0.44–0.51 of the memberships) and merged level 2 on one language. At 1,000 rows the held-out maps were
        less concentrated (Qwen3's held, Gemini's as above), and the first batch's time, once per corpus, is the
-       owner's to accept.
+       owner's to accept. As a job in the image the 1,000-row first batch took 177 s from start to completion on a
+       stack still loading the corpus (167 s on a quiet one), so `graph.grow_latent`'s lease is 360 s: twice it,
+       rounded up to the minute (migration 0037, in place of the 240 s measured at the reference corpus's 382 rows).
      - **The supergraph.** The entity term and a name-layer term merged level 2 across topics and moved no grouping
        by language once the vectors were centred, so the multilingual analytics profile weighs neither
        ([05 §3.1](05-analytics-ssd.md#31-analytics-profile)); the hub caps then move no community (G-3).

@@ -1,8 +1,9 @@
 """The graph process (04 §9; plan decision 11): `python -m ig_graph` registers the service's profile sets (09 §3.1:
-`profiles.json`, and `live.json` with the `qwen3` and `gemini` growth profiles of the live corpora, 04 §3),
-serves `/health`, `/ready` and `/metrics` on the main thread and runs two workers on daemon threads, `graph-latent`
-and `graph-structural` (04 §9), so that a structural build never waits behind a growth. When the server stops, the
-jobs being run go back to the queue (11 §9); a batch stopped part-way rolls back.
+`profiles.json`, and `live.json` with the `qwen3` and `gemini` growth profiles of the live corpora and each one's
+`-multilingual` profile, centred by script, 04 §3), serves `/health`, `/ready` and `/metrics` on the main thread and
+runs two workers on daemon threads, `graph-latent` and `graph-structural` (04 §9), so that a structural build never
+waits behind a growth. When the server stops, the jobs being run go back to the queue (11 §9); a batch stopped
+part-way rolls back.
 
 `IG_DATABASE_URL` connects as role `graph`. `/metrics` gives the statistics that `growth_log` holds of each corpus's
 latest batch (04 §4). ponytail: one job at a time a role; the epoch lag is the coordinator's corpus metric.
