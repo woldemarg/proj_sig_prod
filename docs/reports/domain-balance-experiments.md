@@ -3,10 +3,10 @@
 **Verdict: `max_share_l2` 0.5**, set in the `multilingual` analytics profile (PL-124). The
 [plan](../plans/domain-balance-experiments.md) fixed the rules before the run. Revisions 1 and 2 ran at `851db76` and
 `a4d6920`; their grids carry no provenance, so that order rests on local file times. Revision 3, after the review of
-#277 fixed two faults of the search ([below](#revision-3-the-search-fixed)), ran at COMMIT with `design-domains.json`
-(sha256 `2299cd2f…`, unchanged since revision 1); each of its grids has its commit, its tree's state and the design
-hash beside it. The inputs were copies of #272's twelve saved graphs: four arms (Qwen3 and Gemini, CAL and VAL) at
-three growth seeds each.
+#277 fixed two faults of the search ([below](#revision-3-the-search-fixed)), ran at `066a30c` with `design-domains.json`
+(sha256 `2299cd2f…`, unchanged since revision 1); each of its grids has its commit, its tree's state and the design hash
+beside it. The inputs were copies of #272's twelve saved graphs: four arms (Qwen3 and Gemini, CAL and VAL) at three
+growth seeds each.
 
 The bound is the one arm that passed every rule, and it harmed neither map it moved. That is all the comparison can
 show: it acts only above half, so it moved 2 of the 12 maps, and the fixed resolutions, which raise level 2's agreement
@@ -33,8 +33,8 @@ No arm moves level 1, or level 2's agreement with the languages by more than 0.0
 
 The counts are at one detection seed. A reviewer's rerun of the base and the arms at 15 more Leiden seeds (192
 graph-by-seed cases, on the fixed search) finds the bound failing no rule at any of them, but it would move more maps:
-Gemini CAL at growth seed 1234 holds over half at 12 of the 16 seeds (up to 0.62), so "2 of 12" and "31–53 %" are
-seed 42's.
+at the base, Gemini CAL at growth seed 1234 holds over half at 12 of the 16 seeds (up to 0.62), so "2 of 12" and "31–53
+%" are seed 42's.
 
 At the base, the largest level-2 community holds 31–53 % of the memberships. The bound moves only the two maps above
 half. Both gain agreement with the topics, partly because a level 2 of fewer communities than topics gains it from any
@@ -72,7 +72,7 @@ the share unrounded. D1, the verdict and both replays below ran again on the fix
 
 - **Bound 0.5:** every one of the 12 maps is the same as in revision 2, and the verdict is the same.
 - **Bound 0.4** moves 8 maps instead of 11. On the three where 0.4 cannot be met (Qwen3 VAL at seeds 42 and 1234,
-  Gemini VAL at 1234, a largest share of 0.42–0.43 that one level-1 community holds), it now keeps the base's map. It
+  Gemini VAL at 1234, a largest share of 0.42–0.43 that no resolution up to 1 lowers), it now keeps the base's map. It
   still fails.
 - **The paced replay** gives the map each run on the branch's stack served, at all 17 epochs.
 - **The first stack's replay** differs at one epoch: the random set's fourth, under the bound, has the same largest

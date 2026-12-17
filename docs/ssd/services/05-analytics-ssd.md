@@ -145,9 +145,10 @@ agreement with the topics 0.64 at weight 0, 0.39–0.49 above it), and a name-la
 resolutions were the shape step's choice for both models. [Proposed, PL-124] It also sets `max_share_l2` 0.5. On
 corpora whose subjects are not strongly separated, level 2 at 0.25 joined most level-1 communities into one: 76–84 %
 of the memberships on the demonstration's titles, all of them on 250 random articles in three languages. Under the
-bound no level-2 community held over half on any of them; it cannot cut a level-1 community that holds over half
-alone. On the calibration graphs it moved the 2 of 12 maps over half and passed every rule; fixed resolutions of 0.5
-to 1 raised level 2's agreement with the topics more, but broke the level-1 to level-2 ratio
+bound no level-2 community held over half on any of them; it cannot split what no resolution up to 1 splits, such as
+a level-1 community that holds over half alone. On the calibration graphs it moved the 2 of 12 maps over half and
+passed every rule; fixed resolutions of 0.5 to 1 raised level 2's agreement with the topics more, but broke the level-1
+to level-2 ratio
 ([report](../../reports/domain-balance-experiments.md)). With `lambda_ent` 0 every component of the related-pairs
 graph is at least one community; on the set the largest held 99–100 % of the concepts. The demo profile stays the
 reference corpus's and the stub stack's.
