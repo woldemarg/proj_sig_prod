@@ -70,7 +70,7 @@ WHERE corpus_id = %(corpus)s AND state = 'active'
 ACTIVE = "SELECT applied_batch_seq FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'active'"
 LOGGED = "SELECT result FROM graph.growth_log WHERE growth_run = %(run)s AND batch_seq = %(seq)s"
 BATCH = """
-SELECT b.op, b.chunk_id, v.vector::real[], CASE WHEN %(centred)s THEN ch.text END
+SELECT b.op, b.chunk_id, v.vector::real[], ch.text
 FROM ingestion_api.batch_chunks_v1 b
 LEFT JOIN ingestion_api.chunk_vectors_v1 v
        ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, %(embedding)s)
@@ -88,11 +88,10 @@ SELECT c.run_ordinal, m.multiplicity FROM graph.chunk_concepts m JOIN graph.conc
 WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id = ANY(%(retired)s::bigint[])
 """
 # Every membership of each chunk that has one in a touched concept: a weight's denominator is its chunk's activations.
-# ponytail: a centred profile re-reads each member's text for its script; a script stored with the chunk if this read
-# grows heavy at Stage 5's scale.
+# ponytail: each member's text is read again for its script, which only a centred profile uses; a script stored with
+# the chunk if this read grows heavy at Stage 5's scale.
 TOUCHED = """
-SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[],
-       CASE WHEN %(centred)s THEN ch.text END
+SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[], ch.text
 FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
 JOIN ingestion_api.chunk_vectors_v1 v
   ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (m.corpus_id, m.chunk_id, %(embedding)s)
@@ -206,7 +205,6 @@ def _grow(task: Task) -> None:
     params |= {"campaign": job.get("campaign_id"), "current": None}
     switch = job["input"].get("switch", False)
     config, script_means = _config(conn, job["profile_id"])
-    params["centred"] = script_means is not None
     if params["campaign"] is None:
         conn.execute(FIRST_RUN, params)
     else:  # a replay grows the chunks still current at the active run's marker, which stays until the switch
