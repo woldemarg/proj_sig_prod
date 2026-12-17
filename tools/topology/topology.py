@@ -70,6 +70,7 @@ from entity_layer import LINKED, Held, card, cohesion, held_out, holdings, kept,
 from ig_analytics import detect, health, supergraph
 from ig_analytics.export import Export
 from ig_analytics.profile import Profile
+from ig_common.centring import script
 from ig_graph import engine
 from ig_graph.snapshot import GraphSnapshot
 from sklearn.metrics import adjusted_mutual_info_score
@@ -146,6 +147,7 @@ def export(url: str, corpus: str, path: Path, texts: bool) -> None:
         titles=np.array([titles[document] for document in number]),
         hashes=np.array([row[2] for row in rows]),
         groups=np.array([geometry.group(row[3]) for row in rows]),
+        scripts=np.array([script(row[3]) for row in rows]),
         mentions=mentions,
         anchors=anchors,
         links=np.array([row[:3] for row in linked], dtype=np.int64).reshape(-1, 3),
@@ -200,7 +202,7 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         keyed.append((key, document, start, end))
     rows = np.concatenate([np.arange(start, end) for _, _, start, end in sorted(keyed)])
     found: dict[str, np.ndarray] = {
-        key: data[key][rows] for key in ("x", "documents", "groups", "hashes") if key in data
+        key: data[key][rows] for key in ("x", "documents", "groups", "scripts", "hashes") if key in data
     }
     found |= {"topics": topics[rows], "languages": languages[rows], "titles": data["titles"]}
     if "links" in data:
@@ -590,7 +592,7 @@ def run_arm(
         )
     batches = holdout_batches if holdout else len(ends)
     upto, reference_upto = int(ends[batches - 1]), int(reference["ends"][batches - 1])
-    x = geometry.transform(data["x"], ends, arm, upto, data.get("groups"), means)
+    x = geometry.transform(data["x"], ends, arm, upto, data.get("groups"), means, data.get("scripts"))
     reference_x = reference["x"][:reference_upto]
     frozen = arm.get("frozen")
     reference_profile = profiles("ig_graph", design["reference"]["profile"])
@@ -755,11 +757,11 @@ def shape(
 def means_of(design: dict[str, Any], arm: dict[str, Any], directory: Path) -> dict[str, np.ndarray]:
     """A static arm's means, shipped with its profile: a growth profile's stored script means (`profile:<name>`, and
     their average as `global`); else those of another set's rows, of its first `mean_rows` rows in the arm's order
-    where the arm names them. A row is keyed by `geometry.group`, so a text with no letters takes the Latin mean here
-    and the means' average in the stack (`ig_common.centring`): the stack check's control measures the difference."""
+    where the arm names them. A row takes its mean as the stack does where the export records its script
+    (`geometry.transform`); in an export without them, a text with no letters takes the Latin mean."""
     if arm["means"].startswith("profile:"):
         stored = profiles("ig_graph", arm["means"].removeprefix("profile:"))["script_means"]
-        found = {script.lower(): np.array(mean, dtype=np.float64) for script, mean in stored.items()}
+        found = {name.lower(): np.array(mean, dtype=np.float64) for name, mean in stored.items()}
         return found | {"global": np.mean(list(found.values()), axis=0)}
     source = {"set": arm["means"], "embedder": arm["embedder"]}
     if "mean_rows" in arm:

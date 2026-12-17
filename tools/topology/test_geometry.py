@@ -16,6 +16,7 @@ from geometry import (
     transform,
     unit,
 )
+from ig_common.centring import script
 from ig_graph import latent
 
 ENDS = np.array([40, 80, 120])
@@ -135,13 +136,18 @@ def test_the_language_group_reads_the_letters_alone() -> None:
 
 def test_the_growth_worker_s_centred_rows_are_the_static_script_transform_s_bit_for_bit() -> None:
     """The product's rows (`ig_graph.latent`, `ig_common.centring`) are the experiments' `static` transform by script
-    wherever a text has letters, under the means the profile ships."""
-    x, texts = cone(), ["abc", "ааа і", "ааа ы", "ааа"] * 30
+    under the means the profile ships: every row, keyed by the scripts an export records (a text without letters, or
+    of a script without a mean, takes the means' average); without them, every row whose text has letters of its
+    own script, keyed by its language group."""
+    x, texts = cone(), ["abc", "ааа і", "ааа ы", "ааа", "1948–1952", "αβγ"] * 20
     groups = np.array([group(text) for text in texts])
     means = static_means(x, groups)
     script_means = {"LATIN": means["latin"].tolist(), "CYRILLIC": means["cyrillic"].tolist()}
-    static = transform(x, ENDS, {"centre": "static", "by": "script"}, groups=groups, means=means)
-    np.testing.assert_array_equal(latent._rows(x.tolist(), texts, script_means), static)
+    product = latent._rows(x.tolist(), texts, script_means)
+    arm, scripts = {"centre": "static", "by": "script"}, np.array([script(text) for text in texts])
+    np.testing.assert_array_equal(transform(x, ENDS, arm, groups=groups, means=means, scripts=scripts), product)
+    lettered = np.isin(scripts, ["LATIN", "CYRILLIC"])
+    np.testing.assert_array_equal(transform(x, ENDS, arm, groups=groups, means=means)[lettered], product[lettered])
 
 
 def two_languages(seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

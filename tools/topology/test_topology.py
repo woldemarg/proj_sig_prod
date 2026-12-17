@@ -286,6 +286,7 @@ def test_a_batch_takes_whole_documents_while_its_total_stays_within_the_cap() ->
 
 def test_an_order_moves_whole_documents_and_the_links_follow_their_rows() -> None:
     data = labelled()
+    data["scripts"] = np.char.add("S", data["documents"].astype(str))  # a row's script, as the export records it
 
     def runs(found: dict[str, Any]) -> list[int]:
         return list(dict.fromkeys(found["documents"].tolist()))
@@ -301,6 +302,7 @@ def test_an_order_moves_whole_documents_and_the_links_follow_their_rows() -> Non
         after = Counter((int(found["documents"][r]), e, k) for r, e, k in found["links"].tolist())
         assert before == after
         np.testing.assert_array_equal(found["x"][found["documents"] == 3], data["x"][data["documents"] == 3])
+        assert found["scripts"].tolist() == [f"S{d}" for d in found["documents"].tolist()]
     stack = prepare(data, {"set": "all"}, multi())
     np.testing.assert_array_equal(stack["x"], data["x"])
     assert stack["ends"].tolist() == [40, 80, 120] and stack["languages"][:10].tolist() == ["en"] * 10

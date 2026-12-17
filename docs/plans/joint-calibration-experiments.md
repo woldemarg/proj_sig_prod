@@ -72,10 +72,12 @@ Level-2 ranges of *multilingual-ready*: `cal` [3, 25], `val` [2, 15], `l36` [8, 
 
 **Arms** (`design-joint.json`): every arm is `like` #260's product arm of its embedder, so it grows under the frozen
 values the live growth profile holds, and is centred by that profile's stored script means (`means:
-"profile:<name>"`), as the stack centres; but a chunk with no letters takes the Latin mean here and the means' average
-in the stack (#260's report counted 10 such chunks in 11,739), which control 4 measures. The probe's arms centre by
-their own set's means, whole (`own`) or of its first 1,000 rows in the interleaved order (`first`); a script with no
-rows there has no mean of its own, and its rows take the mean of all. Seeds 42, 7 and 1234; 1,000-row batches.
+"profile:<name>"`), as the stack centres: the export records each row's script by the stack's own rule
+(`ig_common.centring.script`), so a chunk with no letters, or of a script without a mean, takes the average of the
+script means here too. #260's Gemini exports, which the guard reads, record no scripts: there such a chunk takes the
+Latin mean, as in #272's graphs the guard reproduces. The probe's arms centre by their own set's means, whole (`own`)
+or of its first 1,000 rows in the interleaved order (`first`); a script with no rows there has no mean of its own,
+and its rows take the average of the script means, as the stack would. Seeds 42, 7 and 1234; 1,000-row batches.
 
 ## Controls, before any result is read
 
@@ -89,7 +91,8 @@ documents left out (`joint.py compare`, `joint.py borrow`).
    the threshold; a span apart counts only when its score is more than 0.001 from the threshold
    (`extraction.py same`).
 4. **The stack's growth.** The arm `j-qwen3-l36-check` grows the whole corpus in the stack's batches and must give
-   the stack's concept count, committed as its `expect` after the load and before any stage.
+   the stack's numbers at seed 42, as #260's stack checks did: concepts, related pairs, memberships, isolated
+   concepts, components and entity edges, committed as its `expect` after the load and before any stage.
 5. **The stack's entity layer.** On the whole corpus, the layer recounted at the stack's caps holds the stack's
    bridging entities with their specificity (`same_as_stack`, which `run` applies).
 

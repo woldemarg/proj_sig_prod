@@ -80,17 +80,25 @@ def transform(
     upto: int | None = None,
     groups: np.ndarray | None = None,
     means: dict[str, np.ndarray] | None = None,
+    scripts: np.ndarray | None = None,
 ) -> np.ndarray:
     """The arm's vectors, at unit length: as stored; less a static mean per row (`centre: static`, the `means` of
     another set, chosen by `by` from the rows' `groups`); or less the mean of the sample rows, then less their top
     `components` principal directions. The sample is the first `mean_rows` rows, else the first `mean_batches`
-    batches, else every row before `upto` (the hold-out's fitting rows), else every row."""
+    batches, else every row before `upto` (the hold-out's fitting rows), else every row. By script, where the export
+    records the rows' `scripts`, a row is keyed as the stack keys it (`ig_common.centring`): a text without letters,
+    or of a script without a mean, takes the average of the script means."""
     if not arm.get("centre"):
         return x
     if arm["centre"] == "static":
         assert means is not None and groups is not None
-        keys = static_keys(groups, arm.get("by", "global"))
-        return unit(x.astype(np.float64) - np.stack([means.get(k, means["global"]) for k in keys]))
+        if arm.get("by") == "script" and scripts is not None:
+            held = {name: mean for name, mean in means.items() if name not in ("global", *LANGUAGES)}
+            otherwise: np.ndarray = np.mean(list(held.values()), axis=0)
+            centres = [held.get(name.lower(), otherwise) for name in scripts.tolist()]
+        else:
+            centres = [means.get(k, means["global"]) for k in static_keys(groups, arm.get("by", "global"))]
+        return unit(x.astype(np.float64) - np.stack(centres))
     if arm.get("mean_rows"):
         rows = arm["mean_rows"]
     else:
