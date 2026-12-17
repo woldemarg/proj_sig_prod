@@ -203,7 +203,7 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
        did, at three seeds (Gemini's script arm post-hoc, its pre-registered choice being the per-language means):
        level 1's agreement with the topics 0.73–0.79 against 0.01 with the languages. On four topics held out,
        Qwen3's profile held at three seeds; Gemini's kept the grouping and missed the ten largest concepts' floor
-       (0.35) at two, by 0.001 and 0.013.
+       (0.35) at two, by 0.001 and 0.013, the second also below the concept guard (155 against 160).
      - **The cap rule.** The first batch's dictionary sweep ends at the cap, so the cap is the first batch's concept
        count: `max_concept_count` = min(500, round(200·√(B/400))) for a batch of `B` rows, and `dictionary_k_step` =
        round(`max_concept_count`/10); at 400 rows it is the parity profile's 200.
@@ -212,8 +212,9 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
        the labelled set both models were ready at 400 and at 1,000 rows and neither at 2,000 or 4,000, where level 2
        merged. Only 400 rows kept the first batch within the experiments' 90 seconds (64–73 s alone, against 94–148 s
        at 1,000 rows), but its choices concentrated the held-out topics' map at every seed (the ten largest concepts
-       held 0.44–0.51 of the memberships) and merged level 2 on one language. At 1,000 rows the profiles held there,
-       and the first batch's time, once per corpus, is the owner's to accept.
+       held 0.44–0.51 of the memberships) and merged level 2 on one language. At 1,000 rows the held-out maps were
+       less concentrated (Qwen3's held, Gemini's as above), and the first batch's time, once per corpus, is the
+       owner's to accept.
      - **The supergraph.** The entity term and a name-layer term merged level 2 across topics and moved no grouping
        by language once the vectors were centred, so the multilingual analytics profile weighs neither
        ([05 §3.1](05-analytics-ssd.md#31-analytics-profile)); the hub caps then move no community (G-3).
