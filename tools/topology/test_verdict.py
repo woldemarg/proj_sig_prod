@@ -13,6 +13,7 @@ from verdict import (
     adopt,
     bounds,
     decide,
+    decide_domains,
     decide_entity,
     decide_multilingual,
     emit_profiles,
@@ -361,7 +362,8 @@ def point(**changes: Any) -> dict[str, Any]:
 
 def test_each_entity_rule_drops_a_point_the_base_would_not() -> None:
     def failed(base: dict[str, Any] = BASE, **changes: Any) -> list[str]:
-        return sorted(rule for rule, kept in holds([point(**changes)], [base], ENTITY, E_ARM).items() if not kept)
+        found = holds([point(**changes)], [base], ENTITY, E_ARM, ENTITY["rule"]["entity"])
+        return sorted(rule for rule, kept in found.items() if not kept)
 
     assert failed(lambda_ent=0.1) == []
     assert failed(giant_share=0.6) == ["ready"]  # an absolute floor the base passes
@@ -376,7 +378,7 @@ def test_each_entity_rule_drops_a_point_the_base_would_not() -> None:
 def test_over_the_seeds_level_two_and_the_tolerances_are_read_on_medians() -> None:
     def judged(arm: dict[str, Any] = E_ARM, base: dict[str, Any] = BASE, **per_seed: list[Any]) -> dict[str, bool]:
         points = [point(**{k: v[i] for k, v in per_seed.items()}) for i in range(3)]
-        return holds(points, [base] * 3, ENTITY, arm)
+        return holds(points, [base] * 3, ENTITY, arm, ENTITY["rule"]["entity"])
 
     assert judged(communities_l2=[4, 3, 4])["level2"]  # a seed one below, the median holds
     assert not judged(communities_l2=[3, 3, 4])["level2"]  # the median drops
@@ -435,3 +437,53 @@ def test_the_entity_decision_reads_each_seed_s_grid_and_waits_for_a_missing_arm(
     assert "gain" not in found["arms"]["e-gemini-cal"]["rules"]  # a guard needs no gain
     with pytest.raises(SystemExit, match="did not reproduce"):
         decide_entity(design, results | {"e-gemini-val": {"control_passed": False}}, tmp_path)
+
+
+DOMAINS: dict[str, Any] = json.loads((Path(__file__).parent / "design-domains.json").read_text(encoding="utf-8"))
+
+
+def domain(resolution: float, share: float | None, largest: float, **changes: Any) -> dict[str, Any]:
+    """A point of the domains grid: its two analytics values, its largest level-2 community's share, the rest the
+    base's."""
+    return BASE | {"resolution_l2": resolution, "max_share_l2": share, "l2_largest_share": largest} | changes
+
+
+def decided(tmp_path: Path, grids: list[list[dict[str, Any]]]) -> dict[str, Any]:
+    """The decision on one graph, a grid a seed."""
+    design = json.loads(json.dumps(DOMAINS))
+    design["rule"]["domains"]["graphs"] = ["e-qwen3-cal"]
+    for seed, grid in zip(design["seeds"], grids, strict=True):
+        (tmp_path / f"{stem(design, 'e-qwen3-cal', seed)}.shape.json").write_text(json.dumps(grid), encoding="utf-8")
+    return decide_domains(design, {"e-qwen3-cal": {"arm": E_ARM}}, tmp_path)
+
+
+def test_the_domains_pick_holds_under_the_share_and_moves_the_fewest_graphs(tmp_path: Path) -> None:
+    """One seed's level 2 is over the share. The share of a half cuts it there and moves nothing else; the tighter
+    share moves every seed; 0.5 leaves a seed over the share; 0.75 and 1 make level 2 too near level 1."""
+
+    def grid(largest: float) -> list[dict[str, Any]]:
+        over = largest > 0.5
+        return [
+            domain(0.25, None, largest),
+            domain(0.25, 0.5, 0.45 if over else largest, communities_l2=5 if over else 4),
+            domain(0.25, 0.4, 0.38, communities_l2=5),
+            domain(0.5, None, 0.55 if over else largest, communities_l2=5),
+            domain(0.75, None, 0.3, communities_l2=9, l1_l2_ratio=1.3),
+            domain(1.0, None, 0.2, communities_l2=11, l1_l2_ratio=1.1),
+        ]
+
+    found = decided(tmp_path, [grid(0.6), grid(0.42), grid(0.45)])
+    assert found["pick"] == {"resolution_l2": 0.25, "max_share_l2": 0.5}
+    half, tight, fixed, *near = found["arms"]
+    assert (half["verdict"], half["moved"]) == (True, 1) and (tight["verdict"], tight["moved"]) == (True, 3)
+    assert not fixed["verdict"] and not fixed["graphs"]["e-qwen3-cal"]["share"]
+    assert [arm["graphs"]["e-qwen3-cal"]["ready"] for arm in near] == [False, False]
+
+
+def test_no_arm_is_picked_where_each_fails_a_rule(tmp_path: Path) -> None:
+    lost = {"ami_topic_l2": 0.40}  # every arm's level 2 agrees less with the topics than the base's
+    grid = [domain(0.25, None, 0.6)] + [
+        domain(arm["resolution_l2"], arm["max_share_l2"], 0.4, **lost) for arm in DOMAINS["rule"]["domains"]["arms"]
+    ]
+    found = decided(tmp_path, [grid] * 3)
+    assert found["pick"] is None and not any(arm["verdict"] for arm in found["arms"])

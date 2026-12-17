@@ -168,6 +168,7 @@ def test_the_panel_holds_the_health_markers_and_the_agreement_with_the_documents
     assert found["single_member_share"] == round(float(np.mean(members == 1)), 4)
     assert found["isolated_share"] == round(found["isolated_concepts"] / found["concepts"], 4)
     assert 0 < found["giant_share"] <= 1 and found["l2_cover95"] <= found["communities_l2"]
+    assert 1 / found["communities_l2"] <= found["l2_largest_share"] <= 1  # of the concepts, level 2's largest
     assert -1 <= found["ami_documents"] <= 1
     without = {key: value for key, value in data.items() if key != "documents"}
     assert panel(grown, cfg, without, ANALYTICS)["ami_documents"] is None
@@ -210,6 +211,25 @@ def test_shape_reads_the_saved_graph_under_its_grid(tmp_path: Path) -> None:
     assert [p["peers"] for p in points] == [2, 4]
     assert points[0]["related_pairs"] <= points[1]["related_pairs"]  # mutual neighbours at 2 are mutual at 4
     assert points[0]["concepts"] == len(first.centroids)
+
+
+def test_shape_gives_a_point_s_analytics_values_to_the_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    design = small(shape={"resolution_l2": [0.25], "max_share_l2": [None, 0.5]})
+    result, grown = run_arm({"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}, design, toy(), toy(), quiet)
+    (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
+    np.savez(tmp_path / "toy.npz", **toy())
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42], key) for key in SNAPSHOT})
+    seen: list[Profile] = []
+    real = topology.panel
+
+    def panel(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(args[3])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(topology, "panel", panel)
+    plain, bound = shape(design, tmp_path, "toy")
+    assert [(p.resolution_l2, p.max_share_l2) for p in seen] == [(0.25, None), (0.25, 0.5)]
+    assert bound["l2_largest_share"] <= plain["l2_largest_share"] and bound["max_share_l2"] == 0.5
 
 
 def test_a_design_that_does_not_fit_the_vectors_batches_stops_before_any_growth() -> None:
@@ -458,6 +478,7 @@ def test_the_multilingual_design_names_known_keys_sets_and_references() -> None:
 
 
 ENTITY: dict[str, Any] = json.loads((Path(__file__).parent / "design-entity.json").read_text(encoding="utf-8"))
+DOMAINS: dict[str, Any] = json.loads((Path(__file__).parent / "design-domains.json").read_text(encoding="utf-8"))
 RIGHT = {0: 0, 1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 1, 7: 1}  # the two entity-bound groups of `bound`
 MIXED = {0: 0, 1: 0, 2: 1, 3: 1, 4: 0, 5: 0, 6: 1, 7: 1}
 
@@ -585,3 +606,19 @@ def test_the_entity_design_is_fixed_before_its_run() -> None:
     assert set(ENTITY["sets"]["cal"]["topics"]) | set(ENTITY["sets"]["val"]["topics"]) < set(
         ENTITY["sets"]["l36"]["topics"]
     )
+
+
+def test_the_domains_design_is_fixed_before_its_run() -> None:
+    named, rule, grid = {arm["name"]: arm for arm in DOMAINS["arms"]}, DOMAINS["rule"]["domains"], DOMAINS["shape"]
+    assert all(set(point) == set(grid) for point in (rule["base"], *rule["arms"]))
+    assert all(point[key] in grid[key] for point in (rule["base"], *rule["arms"]) for key in grid)
+    assert rule["base"] not in rule["arms"] and set(grid) <= set(Profile.model_fields)
+    entity = {arm["name"]: arm for arm in ENTITY["arms"]}
+    for name in rule["graphs"]:  # #272's graphs: the same arms, their level 2 without a share
+        arm = named[name]
+        assert arm == entity[name] and arm["set"] in DOMAINS["rule"]["grouping"]["l2_range"], name
+        source, before = named[arm["like"]], entity[arm["like"]]
+        assert source == before | {"analytics": before["analytics"] | {"max_share_l2": None}}, name
+    for key in ("primary", "absolute", "grouping"):  # judged by #272's floors
+        kept = {k: v for k, v in ENTITY["rule"][key].items() if k != "l2_range"}
+        assert {k: v for k, v in DOMAINS["rule"][key].items() if k != "l2_range"} == kept

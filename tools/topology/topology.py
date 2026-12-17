@@ -1,7 +1,8 @@
 """Controlled experiments on the latent graph's topology under one corpus's vectors (#206: the design and its rules
 in `docs/plans/gemini-topology-experiments.md`, the arms and every rule parameter in `design.json`; #260, multilingual
 corpora: `docs/plans/multilingual-topology-experiments.md` and `design-multilingual.json`; #272, the entity weight of
-the multilingual map: `docs/plans/entity-weight-experiments.md` and `design-entity.json`).
+the multilingual map: `docs/plans/entity-weight-experiments.md` and `design-entity.json`; the balance of the map's
+top level: `docs/plans/domain-balance-experiments.md` and `design-domains.json`).
 
     topology.py export <corpus> <file> [--texts]   a corpus's added chunks in batch order, under its bound embedding
                                                    profile: vectors, batch bounds, documents and their titles, text
@@ -24,7 +25,7 @@ the multilingual map: `docs/plans/entity-weight-experiments.md` and `design-enti
     topology.py shape <design> <dir> <arm> [--seed SEED]
                                                    the arm's graph of its first seed, or of SEED, without regrowing,
                                                    under the design's grid of related peers and floors and analytics
-                                                   values; a grid in two steps (#260) varies peers, the entity
+                                                   profile values; a grid in two steps (#260) varies peers, the entity
                                                    weight, the hub caps and the name layer's weight first, then the
                                                    resolutions on step 1's best points; `<dir>/<arm>.shape.json`, or
                                                    `<dir>/<arm>.<seed>.shape.json`
@@ -478,6 +479,7 @@ def panel(
         "communities_l2": markers["communities_l2"],
         "l2_cover95": cover,
         "l2_single": sum(len(group) == 1 for group in detect.groups(level2).values()),
+        "l2_largest_share": round(int(markers["size_max_l2"] or 0) / n, 4),  # of the concepts, as `max_share_l2`
         "l1_l2_ratio": round(int(markers["communities_l1"] or 0) / max(1, int(markers["communities_l2"] or 0)), 3),
         "modularity_l1": round(float(markers["modularity_l1"] or 0), 4),
         "ami_documents": None
@@ -821,9 +823,7 @@ def shape(design: dict[str, Any], directory: Path, name: str, seed: int | None =
         if caps not in entity:
             entity[caps] = layers(data, caps)
             held[caps] = held_out(grown, *entity[caps]["mention"])
-        chosen = analytics.model_copy(
-            update={k: values[k] for k in ("lambda_ent", "resolution_l1", "resolution_l2") if k in values}
-        )
+        chosen = analytics.model_copy(update={k: v for k, v in values.items() if k in Profile.model_fields})
         weight = values.get("name_weight", arm.get("name_weight", 0.0))
         found = panel(grown, moved, data, chosen, caps, weight, pairs[key], entity[caps], held[caps])
         return values | {"caps": list(caps)} | found

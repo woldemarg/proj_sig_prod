@@ -5,11 +5,14 @@ bounds, which gate nothing. #260 (`docs/plans/multilingual-topology-experiments.
 rule has `grouping`): *multilingual-ready* against the reference of the same set, the screen of stage A, the choices
 of B1 and B2, the hold-out of C, the pick of a `shape` grid and the winner's profiles. #272
 (`docs/plans/entity-weight-experiments.md`, `design-entity.json`, whose rule has `entity`): the screen of the entity
-weight's grid, its pick or none, and the pick's confirmation on each judged arm's seeds.
+weight's grid, its pick or none, and the pick's confirmation on each judged arm's seeds. The top level's balance
+(`docs/plans/domain-balance-experiments.md`, `design-domains.json`, whose rule has `domains`): each level-2 arm against
+the base on every graph and seed, and the passing arm that moves the fewest maps.
 
     verdict.py <design> <dir> [--table]           one JSON object (the bounds, each arm's judgement, the adopted arm or
                                                   none; for #260 the stages' choices; for #272 the pick and each
-                                                  judged arm's rules), or with --table the table
+                                                  judged arm's rules; for the domains each arm's rules and the
+                                                  pick), or with --table the table
     verdict.py <design> <dir> --shape <arm>       #260: the point of the arm's `shape` grid the rule picks
     verdict.py <design> <dir> --emit-profiles <out> <arm>
                                                   #260: the arm's growth profile (with its script means), analytics
@@ -399,14 +402,18 @@ def moved(pairs: list[tuple[dict[str, Any], dict[str, Any]]], marker: str, less:
 
 
 def holds(
-    points: list[dict[str, Any]], bases: list[dict[str, Any]], design: dict[str, Any], arm: dict[str, Any]
+    points: list[dict[str, Any]],
+    bases: list[dict[str, Any]],
+    design: dict[str, Any],
+    arm: dict[str, Any],
+    rule: dict[str, Any],
 ) -> dict[str, bool]:
     """The entity rules of a point against the base, a seed each, both on one graph: (1) `ready`, every part the
     base passes; (2) each level's `AMI_t` and (3) its `AMI_t` − `AMI_l`, the median change within `topic` and
     `balance`; (4) level 2's median count at least the base's, and at every seed at least the lesser of the base's
     less one and the set's topic count (on one seed: the base's or more); (5) each level's entity cohesion within
-    `cohesion` of the base's at every seed."""
-    rule, pairs = design["rule"]["entity"], list(zip(points, bases, strict=True))
+    `cohesion` of the base's at every seed. `rule` holds the three tolerances."""
+    pairs = list(zip(points, bases, strict=True))
     mine, own = ready(wrapped(points), wrapped(bases), design, arm), ready(wrapped(bases), wrapped(bases), design, arm)
     parts = ("holds", "floors", "grouping", "guards")
     topics = len(design["sets"][arm["set"]]["topics"])
@@ -440,8 +447,9 @@ def at(grid: list[dict[str, Any]], values: dict[str, Any]) -> dict[str, Any]:
 def gain(grid: list[dict[str, Any]], point: dict[str, Any], design: dict[str, Any], arm: dict[str, Any]) -> float:
     """A point's score less the highest score of its graph's weight-0 points that hold against the base: a gain the
     resolutions alone give does not count, and a weight-0 map that fails the rules does not raise the bar."""
-    base = at(grid, design["rule"]["entity"]["base"])
-    zero = [q for q in grid if q["lambda_ent"] == 0 and all(holds([q], [base], design, arm).values())]
+    rule = design["rule"]["entity"]
+    base = at(grid, rule["base"])
+    zero = [q for q in grid if q["lambda_ent"] == 0 and all(holds([q], [base], design, arm, rule).values())]
     return score(point) - max(score(q) for q in zero)
 
 
@@ -458,7 +466,8 @@ def pick_entity(
 
     def holding(values: dict[str, Any]) -> bool:
         return all(
-            all(holds([at(grids[n], values)], [at(grids[n], base)], design, arms[n]).values()) for n in rule["screen"]
+            all(holds([at(grids[n], values)], [at(grids[n], base)], design, arms[n], rule).values())
+            for n in rule["screen"]
         )
 
     found = []
@@ -486,7 +495,7 @@ def confirm(
     (`gains`), the gain, its median at least `gain` and above 0 at every seed."""
     rule = design["rule"]["entity"]
     points, bases = [at(grid, pick) for grid in grids], [at(grid, rule["base"]) for grid in grids]
-    found = holds(points, bases, design, arm)
+    found = holds(points, bases, design, arm, rule)
     seen = [round(gain(grid, point, design, arm), 4) for grid, point in zip(grids, points, strict=True)]
     if gains:
         found["gain"] = statistics.median(seen) >= rule["gain"] and min(seen) > 0
@@ -522,6 +531,49 @@ def decide_entity(design: dict[str, Any], results: dict[str, dict[str, Any]], di
     open_arms = [name for name in judged if name not in found]
     refused = screened["pick"] is None or not all(arm["verdict"] for arm in found.values())
     return screened | {"arms": found, "open": open_arms, "adopt": False if refused else None if open_arms else True}
+
+
+def decide_domains(design: dict[str, Any], results: dict[str, dict[str, Any]], directory: Path) -> dict[str, Any]:
+    """The top level's balance: each arm against the base on every graph's seeds (`<graph>[.<seed>].shape.json`),
+    by the entity rules (`holds`, the tolerances of `domains`) and the share, no level-2 community over `share` of the
+    concepts at any seed; an arm passes where every graph holds. The pick is the passing arm that moves the fewest
+    maps (a graph's seed whose level 2 differs from the base's), a tie to the earlier arm; none where no arm passes."""
+    if failed := sorted(name for name, result in results.items() if result.get("control_passed") is False):
+        raise SystemExit(f"no verdict: {', '.join(failed)} did not reproduce the saved numbers")
+    rule = design["rule"]["domains"]
+    keys = list(rule["base"])
+    grids = {
+        name: [
+            json.loads((directory / f"{stem(design, name, seed)}.shape.json").read_text(encoding="utf-8"))
+            for seed in design["seeds"]
+        ]
+        for name in rule["graphs"]
+    }
+
+    def found(grid: list[dict[str, Any]], values: dict[str, Any]) -> dict[str, Any]:
+        return next(point for point in grid if all(point[key] == values[key] for key in keys))
+
+    shown = ("communities_l2", "l2_largest_share", "ami_topic_l2", "ami_language_l2")
+    arms = []
+    for values in rule["arms"]:
+        judged, moved = {}, 0
+        for name, seeds in grids.items():
+            points, bases = [found(g, values) for g in seeds], [found(g, rule["base"]) for g in seeds]
+            judged[name] = holds(points, bases, design, results[name]["arm"], rule) | {
+                "share": all(p["l2_largest_share"] <= rule["share"] for p in points)
+            }
+            moved += sum(any(p[m] != b[m] for m in shown) for p, b in zip(points, bases, strict=True))
+        arms.append(
+            {
+                "values": values,
+                "graphs": judged,
+                "moved": moved,
+                "verdict": all(all(rules.values()) for rules in judged.values()),
+            }
+        )
+    passing = [arm for arm in arms if arm["verdict"]]
+    pick = min(passing, key=lambda arm: arm["moved"])["values"] if passing else None  # min keeps the earlier
+    return {"arms": arms, "pick": pick}
 
 
 def read(design: dict[str, Any], directory: Path) -> dict[str, dict[str, Any]]:
@@ -594,6 +646,9 @@ def main() -> int:
         return 0
     if "entity" in design["rule"]:
         print(json.dumps(decide_entity(design, results, args.dir), indent=1))
+        return 0
+    if "domains" in design["rule"]:
+        print(json.dumps(decide_domains(design, results, args.dir), indent=1))
         return 0
     if "grouping" in design["rule"]:
         found = decide_multilingual(design, results)
