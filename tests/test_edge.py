@@ -171,6 +171,7 @@ def test_where_each_model_runs_is_its_address_and_a_remote_model_has_nothing_in_
     gateway_ = models["services"]["llm-gateway"]
     assert gateway_["environment"]["IG_EMBEDDER_URL"] == f"${{IG_EMBEDDER_URL:-http://embeddings:{EMBEDDINGS_PORT}/v1}}"
     assert gateway_["depends_on"]["embeddings"]["required"] is False  # not in the stack with an address
+    assert gateway_["depends_on"]["model-init"] == {"condition": "service_completed_successfully"}  # `up --wait`
     embeddings, entity = load("embedder.yaml")["services"]["embeddings"], load("extractor.yaml")["services"]["entity"]
     assert (entity["image"], entity["build"]) == (embeddings["image"], embeddings["build"])  # one model image
     offline = {k: v for k, v in embeddings["environment"].items() if not k.startswith("IG_")}
@@ -193,6 +194,9 @@ def test_where_each_model_runs_is_its_address_and_a_remote_model_has_nothing_in_
     assert {m["repository"] for m in manifest if m["process"] == "entity"} == read  # with an address, none laid out
     route = json.loads(COMPOSE.with_name("gateway.qwen3.json").read_text(encoding="utf-8"))["routes"]["embedding_qwen3"]
     assert [m["repository"] for m in manifest if m["process"] == "embeddings"] == [route["model"]]  # the server's
+    for routes in COMPOSE.parent.glob("gateway.*.json"):  # the files the model override mounts: Qwen3 where it runs
+        backends = json.loads(routes.read_text(encoding="utf-8"))["backends"]
+        assert backends.get("embeddings", {"base_url": "${IG_EMBEDDER_URL}"})["base_url"] == "${IG_EMBEDDER_URL}"
 
 
 def test_the_sample_environment_file_names_every_variable_the_compose_files_read() -> None:

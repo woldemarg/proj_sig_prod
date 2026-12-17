@@ -184,9 +184,9 @@ one override file, `deploy/compose/models.yaml`:
   ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)). The two are independent, and with both
   addresses no model image is built. The sample leaves both empty, because a server that checks no caller makes its
   address the key to it; a model's texts then leave the deployment for its server.
-- **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with their model
-  extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every other image
-  stays without `torch`. The build downloads wheels from the lock, never a model.
+- **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
+  their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
+  other image stays without `torch`. The build downloads wheels from the lock, never a model.
 - **The model services** mount the volume read-only (the extractor's `HF_HUB_CACHE` names it), set `HF_HUB_OFFLINE`
   and `TRANSFORMERS_OFFLINE`, keep `HOME` and `HF_HOME` on the container's temporary file system, and take the
   host's GPU. The embeddings server is on the
@@ -209,7 +209,8 @@ one override file, `deploy/compose/models.yaml`:
   [Proposed, PL-109] It also mounts the host's Google credentials file that `IG_VERTEX_CREDENTIALS` names, read-only,
   at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
-  does, and the embeddings server keeps running under either, for the corpora bound to Qwen3. [Proposed, PL-122] The
+  does while `IG_EMBEDDER_URL` is empty, and the Qwen3 server keeps serving under either, for the corpora bound to
+  Qwen3. [Proposed, PL-122] The
   routes files take the `embeddings` backend's `base_url` from `IG_EMBEDDER_URL`, which the model override sets to
   the stack's server, `http://embeddings:8090/v1`, when the variable is empty.
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
@@ -349,9 +350,9 @@ would change it).
 
 [Proposed, PL-96] On the single node the model files live in the named volume `models`, filled by `model-init` from the
 user's `models/` directory (section 2.1) and mounted read-only by the model services ([Proposed, PL-120, PL-122] the
-files of the models that run in the stack only, and none with both on remote servers). The volume is recomputable from that directory and holds no
-corpus data; removing it costs one copy at the next start. The directory is the deployment's input, not the
-repository's, and is never committed or copied into an image.
+files of the models that run in the stack only, and none with both on remote servers). The volume is recomputable
+from that directory and holds no corpus data; removing it costs one copy at the next start. The directory is the
+deployment's input, not the repository's, and is never committed or copied into an image.
 
 ---
 

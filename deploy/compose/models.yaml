@@ -70,6 +70,7 @@ services:
       - ${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro  # the host's credentials file; without one, nothing
     depends_on:  # its probe of the Qwen3 route passes at once (08 §7, rule 1); a server away is probed again
       embeddings: { condition: service_healthy, required: false }  # not in the stack with an address
+      model-init: { condition: service_completed_successfully }  # waited for with both addresses too, or `--wait` fails
 
 volumes:
   models:
