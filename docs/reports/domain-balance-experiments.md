@@ -73,6 +73,42 @@ Between epochs the bound keeps most of a domain's concepts together: the agreeme
 on their shared concepts is 0.80–0.86 on the demonstration and 0.52–0.83 on the random set. At today's value it is
 0.81–1.00 and 1.00, but those values come from a level 2 that is one community.
 
+## Live run (a stack from the branch at `073e263`)
+
+A stack built from the branch, with remote Qwen3 and GLiNER as on the stack where the fault was seen, loaded both
+corpora's stored texts again. The new corpora bound the same profiles, except for the new `multilingual`. One
+demonstration article fails embedding on both stacks, so each holds the same 149 and 250 documents. They were loaded
+two ways:
+
+- **at once:** growth outran analytics, which coalesced to one or two runs;
+- **paced:** one of the original batches or uploads at a time, each waiting for its epoch's run, as the first stack
+  ran them.
+
+| Corpus | Stack | Runs | Largest share of the memberships | Real domains, last run | Articles by main domain, last run | AMI with the fields |
+|---|---|---:|---|---:|---|---:|
+| Demonstration | first stack, 0.25 | 9 | 0.75–0.84 (epochs 8–11) | 2 | 124, 25 | 0.23 |
+| | branch, at once | 2 | 0.42 at both | 4 | 61, 49, 23, 16 | 0.54 |
+| | branch, paced | 11 | 0.30–0.50 | 3 | 80, 56, 13 | 0.26 |
+| Random set | first stack, 0.25 | 6 | 1.00 at every epoch | 1 | 250 | — |
+| | branch, at once | 1 | 0.36 | 4 | 120, 69, 57, 4 | — |
+| | branch, paced | 6 | 0.36–0.41 | 3 | 121, 79, 50 | — |
+
+**Control.** The same detection run offline on the paced runs' saved epochs, warm started from epoch to epoch, gives
+the stack's share at every epoch. Without the bound, the same epochs end with 0.77 of the demonstration's memberships in
+one domain (AMI 0.17) and every one of the random set's.
+
+Consecutive paced runs agree on their shared concepts at 0.76–0.95 (demonstration) and 0.52–0.94 (random set). The
+resolution the bound kept moved between 0.25 and 0.7 over the demonstration's epochs and stayed at 0.5–0.55 over the
+random set's.
+
+**What the bound does not do.** It keeps any domain to at most half the map, not to one subject. At the paced
+demonstration's last epoch, the bound stops at the first resolution within it, 0.30, where the largest domain holds
+0.48. The largest of its three domains holds articles of seven of the ten field groups, and most of four of them. Loaded
+at once, the same corpus gives two field groups a domain each, nearly alone. Offline on the paced epochs, a bound of 0.4
+gives five domains (AMI 0.40) and a fixed resolution of 1 gives seven (0.51); on the calibration graphs the first lost
+entity cohesion and the second the level-1 to level-2 ratio. How many top-level domains the map shows is the product
+decision 05 §11 names.
+
 ## Hypothesis 3
 
 The demonstration has 3–4 level-2 communities of one concept under every arm. They are concepts without an edge,
@@ -83,7 +119,9 @@ arm changes them, and the number of communities keeps its meaning. The health re
 ## Cost
 
 A run over the share detects level 2 again on the graph of level-1 communities: at most 16 detections from 0.25, on
-tens to hundreds of nodes where level 1 runs on the concepts. A run within the share does one, as before.
+tens to hundreds of nodes where level 1 runs on the concepts. A run within the share does one, as before. Live, the
+detection step took 0.03 s on the demonstration on both stacks, and 0.17 s against 0.06 s on the random set, where
+the bound climbed to 0.55.
 
 ## Not covered
 
