@@ -43,6 +43,7 @@
     "seed_gate": false,
     "joint": {
       "base": {"threshold": 0.5, "lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25},
+      "controls": {"cosine": 0.9999, "links_equal": 0.98, "boundary": 0.001, "sample": 200, "asked": [0.5, 0.7]},
       "topic": 0.02,
       "balance": 0.02,
       "share": 0.5,

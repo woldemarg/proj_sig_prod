@@ -13,9 +13,10 @@ threshold and the analytics entity weight, picked together over the saved graphs
                                           candidates, the pick and its refinement; then, on the `check` and `off`
                                           grids where they are there, the hold-out, the scale gate, the guard and the
                                           growth-rule probe; `<dir>/decision.json`
-    joint.py compare <old> <new> [--threshold T]
+    joint.py compare <design> <old> <new>
                                           controls 1 and 2: on the texts both exports hold, the vectors' cosine and the
-                                          mention links per chunk, the new export's kept at T
+                                          mention links per chunk, the new export's kept at the base threshold, against
+                                          the design's `controls`
     joint.py borrow <vectors> <donor> <out>
                                           another load's links on the rows of the same texts; the rows left without
                                           one are counted
@@ -352,19 +353,19 @@ def check(
 def probe(
     design: dict[str, Any],
     noise: dict[str, Any],
-    picked: dict[str, Any],
+    picked: dict[str, Any] | None,
     checks: Grids,
     offs: Grids,
     arms: dict[str, Any],
 ) -> dict[str, Any]:
     """The growth-rule probe, which decides nothing in this round: with the share bound off (`offs`), the largest
-    level-2 community's share under today's means against the set's own; and the pick's rules on the graphs centred by
-    the set's own means and its first rows' (`checks`). The trigger for a round of its own: a share lower under the
-    set's own means by at least `fall` and by more than the `spread` set's range over its seeds, or a pick that fails
-    on either graph."""
+    level-2 community's share under today's means against the set's own; and the pick's rules, if there is a pick, on
+    the graphs centred by the set's own means and its first rows' (`checks`). The trigger for a round of its own: a
+    share lower under the set's own means by at least `fall` and by more than the `spread` set's range over its seeds,
+    or a pick that fails on either graph."""
     rule = design["rule"]["joint"]
     chosen = rule["probe"]
-    off = {"threshold": picked["threshold"], "lambda_ent": 0, "max_share_l2": None}
+    off = {"threshold": (picked or rule["base"])["threshold"], "lambda_ent": 0, "max_share_l2": None}
 
     def largest(name: str) -> list[float]:
         return [float(at(grid, off)["l2_largest_share"]) for grid in offs[name]]
@@ -374,12 +375,16 @@ def probe(
         own: round(statistics.median(largest(name)) - statistics.median(largest(own)), 4)
         for name, (own, _) in chosen["arms"].items()
     }
-    base = rule["base"] | {"threshold": picked["threshold"]}
-    held = {
-        name: assess(design, noise, checks, arms[name], picked, base)["holds"]
-        for pair in chosen["arms"].values()
-        for name in pair
-    }
+    base = rule["base"] | {"threshold": off["threshold"]}
+    held = (
+        {}
+        if picked is None
+        else {
+            name: assess(design, noise, checks, arms[name], picked, base)["holds"]
+            for pair in chosen["arms"].values()
+            for name in pair
+        }
+    )
     lower = any(fall >= chosen["fall"] and fall > spread for fall in falls.values())
     return {"falls": falls, "spread": round(spread, 4), "holds": held, "trigger": lower or not all(held.values())}
 
@@ -392,10 +397,11 @@ def borrow(vectors: Path, donor: Path, out: Path) -> list[int]:
     return missing
 
 
-def compare(old: dict[str, Any], new: dict[str, Any], threshold: float | None) -> dict[str, Any]:
-    """Controls 1 and 2 on the texts both exports hold: the lowest cosine between a text's two vectors, and the share
-    of its chunks whose mention links number the same, the new export's kept at `threshold`; and the documents of
-    `old` none of whose texts `new` holds."""
+def compare(old: dict[str, Any], new: dict[str, Any], rule: dict[str, Any]) -> dict[str, Any]:
+    """Controls 1 and 2 on the texts both exports hold: the lowest cosine between a text's two vectors, at least
+    `cosine`, and the share of its chunks whose mention links number the same, at least `links_equal`, the new
+    export's kept at the base threshold; and the documents of `old` none of whose texts `new` holds."""
+    controls, threshold = rule["controls"], rule["base"]["threshold"]
     index = {text: row for row, text in enumerate(new["hashes"].tolist())}
     rows = [(row, index[text]) for row, text in enumerate(old["hashes"].tolist()) if text in index]
     mine, theirs = (np.array(side) for side in zip(*rows, strict=True))
@@ -406,12 +412,13 @@ def compare(old: dict[str, Any], new: dict[str, Any], threshold: float | None) -
         return np.bincount(links[links[:, 2] == 0][:, 0], minlength=len(data["x"]))
 
     before, after = counts(old)[mine], counts(kept(new, threshold))[theirs]
-    held = set(old["documents"][mine].tolist())
+    held, equal = set(old["documents"][mine].tolist()), float(np.mean(before == after))
     return {
+        "passed": bool(cosine.min() >= controls["cosine"] and equal >= controls["links_equal"]),
         "rows": len(old["x"]),
         "matched": len(rows),
         "cosine_min": round(float(cosine.min()), 6),
-        "links_equal": round(float(np.mean(before == after)), 4),
+        "links_equal": round(equal, 4),
         "links": [int(before.sum()), int(after.sum())],
         "left_out": sorted({str(old["titles"][d]) for d in set(old["documents"].tolist()) - held}),
     }
@@ -438,26 +445,28 @@ def decide(design: dict[str, Any], directory: Path) -> dict[str, Any]:
     }
     selecting = [*rule["pick"]["selection"], *rule["pick"]["twins"]]
     joint_grids = grids_of(design, directory, "joint", selecting)
-    found = pick(design, stage["noise"], stage["shortlist"]["shortlist"], joint_grids, arms)
-    if found["pick"] is None:
-        return found
-    refined = refine(design, stage["noise"], found["pick"], joint_grids, arms)
-    if refined["need"]:
-        return found | {"refine": refined}
-    picked = refined["pick"]
+    result = pick(design, stage["noise"], stage["shortlist"]["shortlist"], joint_grids, arms)
+    if result["extend"]:
+        return result
     later = [name for name in arms if name not in selecting]
     checks = grids_of(design, directory, "check", later) | {
         name: grids for name, grids in joint_grids.items() if name in rule["scale"]["arms"].values()
     }
-    result = found | {"refine": refined, "check": check(design, stage["noise"], picked, checks, arms)}
+    picked = None  # no candidate: today's values are kept, and only the probe is left to read
+    if result["pick"] is not None:
+        result["refine"] = refine(design, stage["noise"], result["pick"], joint_grids, arms)
+        if result["refine"]["need"]:
+            return result
+        picked = result["refine"]["pick"]
+        result["check"] = check(design, stage["noise"], picked, checks, arms)
     offs = grids_of(design, directory, "off", list(arms))
     probed = [
         *rule["probe"]["arms"],
         *[n for pair in rule["probe"]["arms"].values() for n in pair],
         rule["probe"]["spread"],
     ]
-    if all(name in offs for name in probed) and all(
-        n in checks for pair in rule["probe"]["arms"].values() for n in pair
+    if all(name in offs for name in probed) and (
+        picked is None or all(n in checks for pair in rule["probe"]["arms"].values() for n in pair)
     ):
         result["probe"] = probe(design, stage["noise"], picked, checks, offs, arms)
     return result
@@ -471,16 +480,16 @@ def main() -> int:
         stage.add_argument("design", type=Path)
         stage.add_argument("dir", type=Path)
     pair = commands.add_parser("compare")
-    pair.add_argument("old", type=Path)
-    pair.add_argument("new", type=Path)
-    pair.add_argument("--threshold", type=float)
+    for name in ("design", "old", "new"):
+        pair.add_argument(name, type=Path)
     lent = commands.add_parser("borrow")
     for name in ("vectors", "donor", "out"):
         lent.add_argument(name, type=Path)
     args = parser.parse_args()
     if args.command == "compare":
+        rule = json.loads(args.design.read_text(encoding="utf-8"))["rule"]["joint"]
         with np.load(args.old) as old, np.load(args.new) as new:
-            print(json.dumps(compare(dict(old), dict(new), args.threshold), indent=1))
+            print(json.dumps(compare(dict(old), dict(new), rule), indent=1))
         return 0
     if args.command == "borrow":
         missing = borrow(args.vectors, args.donor, args.out)

@@ -9,9 +9,10 @@
                                           per language and threshold of the design's shortlist stage, the precision,
                                           recall and F1 on person, organisation and location (exact character spans),
                                           from one request a sentence at the lowest threshold
-    extraction.py same <design> <texts> <out> [--sample N] [--seed S]
-                                          control 3: N of the export's texts asked at 0.5 and 0.7 against the lowest
-                                          threshold's spans filtered by score
+    extraction.py same <design> <texts> <out> [--seed S]
+                                          control 3: the design's `controls.sample` of the export's texts asked at each
+                                          of its `controls.asked` thresholds, against the lowest threshold's spans
+                                          filtered by score
 
 The server's route is `IG_EXTRACTOR_URL`, read from the environment and never written out. A request the route
 refuses (an error that is not the server's absence) is counted and its sentence left out. Public data; no cost.
@@ -150,14 +151,14 @@ def main() -> int:
         command.add_argument("design", type=Path)
         command.add_argument("input", type=Path)
         command.add_argument("out", type=Path)
-    controlled.add_argument("--sample", type=int, default=200)
     controlled.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     if args.command == "fetch":
         found = {language: fetch(args.dataset, language, args.rows) for language in args.languages}
         args.out.write_text(json.dumps({"dataset": args.dataset, "sentences": found}), encoding="utf-8")
         return 0
-    thresholds = json.loads(args.design.read_text(encoding="utf-8"))["rule"]["joint"]["shortlist"]["thresholds"]
+    rule = json.loads(args.design.read_text(encoding="utf-8"))["rule"]["joint"]
+    thresholds, controls = rule["shortlist"]["thresholds"], rule["controls"]
     if args.command == "check":
         given = json.loads(args.input.read_text(encoding="utf-8"))
         result: dict[str, Any] = {"dataset": given["dataset"], "f1": {}, "scores": {}, "sentences": {}, "refused": {}}
@@ -170,12 +171,14 @@ def main() -> int:
             result["f1"][language], result["refused"][language] = {t: s["f1"] for t, s in scores.items()}, refused
     else:
         texts = json.loads(args.input.read_text(encoding="utf-8"))
-        chosen = [texts[i] for i in sorted(random.Random(args.seed).sample(range(len(texts)), args.sample))]
+        chosen = [texts[i] for i in sorted(random.Random(args.seed).sample(range(len(texts)), controls["sample"]))]
         low, refused = ask(chosen, min(thresholds))
         kept_texts = [text for text, answer in zip(chosen, low, strict=True) if answer is not None]
-        asked = {t: ask(kept_texts, t)[0] for t in (0.5, 0.7)}
+        asked = {t: ask(kept_texts, t)[0] for t in controls["asked"]}
         result = same(
-            [a for a in low if a is not None], {t: [a or [] for a in found] for t, found in asked.items()}, 0.001
+            [a for a in low if a is not None],
+            {t: [a or [] for a in found] for t, found in asked.items()},
+            controls["boundary"],
         )
         result |= {"refused": refused}
     args.out.write_text(json.dumps(result, indent=1), encoding="utf-8")

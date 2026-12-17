@@ -6,6 +6,7 @@ import joint
 import numpy as np
 import pytest
 import topology
+import verdict
 
 DESIGN: dict[str, Any] = json.loads((Path(__file__).parent / "design-joint.json").read_text(encoding="utf-8"))
 RULE = DESIGN["rule"]["joint"]
@@ -216,6 +217,27 @@ def test_the_probe_s_trigger_fires_on_a_lower_share_beyond_cal_s_spread_or_a_fai
     assert joint.probe(DESIGN, NOISE, picked, failed, offs, ARMS)["trigger"]
 
 
+def test_with_no_candidate_today_s_values_are_kept_and_the_probe_is_still_read(tmp_path: Path) -> None:
+    (tmp_path / "noise.json").write_text(json.dumps(NOISE), encoding="utf-8")
+    (tmp_path / "shortlist.json").write_text(json.dumps({"shortlist": [0.5]}), encoding="utf-8")
+    for name, arm in ARMS.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps({"arm": arm}), encoding="utf-8")
+    rule = RULE["probe"]
+    names = {*rule["arms"], *[a for pair in rule["arms"].values() for a in pair], rule["spread"]}
+    offs = grids_of({name: [point(threshold=0.5, max_share_l2=None, l2_largest_share=0.5)] for name in names})
+    own = rule["arms"]["j-qwen3-dev"][0]
+    offs |= grids_of({own: [point(threshold=0.5, max_share_l2=None, l2_largest_share=0.44)]})
+    written = {"joint": selection({(0.5, w): 0.0 for w in RULE["pick"]["weights"]}), "off": offs}  # no gain at all
+    for grid, held in written.items():
+        for name, per_seed in held.items():
+            for seed, points in zip(DESIGN["seeds"], per_seed, strict=True):
+                path = tmp_path / f"{verdict.stem(DESIGN, name, seed)}.{grid}.shape.json"
+                path.write_text(json.dumps(points), encoding="utf-8")
+    decided = joint.decide(DESIGN, tmp_path)
+    assert decided["pick"] is None and not decided["candidates"] and "check" not in decided
+    assert decided["probe"]["falls"][own] == 0.06 and decided["probe"]["holds"] == {} and decided["probe"]["trigger"]
+
+
 def test_borrowed_links_are_written_beside_the_vectors_with_the_rows_left_out(tmp_path: Path) -> None:
     empty = np.empty((0, 3), dtype=np.int64)
     np.savez(tmp_path / "a.npz", x=np.zeros((2, 2)), hashes=np.array(["h1", "h9"]), links=empty)
@@ -258,3 +280,23 @@ def test_the_joint_design_is_fixed_before_its_run() -> None:
     assert analytics.max_share_l2 == RULE["share"] and analytics.lambda_ent == 0  # today's profile, the bound on
     with pytest.raises(KeyError):
         joint.at([point()], {"threshold": 0.9})
+
+
+def test_the_controls_compare_the_texts_both_exports_hold_at_the_base_threshold() -> None:
+    old = {
+        "x": np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]]),
+        "hashes": np.array(["a", "b", "c"]),
+        "documents": np.array([0, 0, 1]),
+        "titles": np.array(["01-t01-en", "01-t02-en"]),
+        "links": np.array([[0, 7, 0], [1, 8, 0], [1, 9, 1]]),
+    }
+    new = {
+        "x": np.array([[0.0, 2.0], [3.0, 0.0]]),
+        "hashes": np.array(["b", "a"]),
+        "links": np.array([[0, 8, 0], [0, 6, 0], [1, 7, 0]]),
+        "link_scores": np.array([0.9, 0.4, 0.5]),
+    }
+    found = joint.compare(old, new, RULE)
+    assert found["matched"] == 2 and found["cosine_min"] == 1.0 and found["links_equal"] == 1.0  # 0.4 is not kept
+    assert found["left_out"] == ["01-t02-en"] and found["passed"]
+    assert not joint.compare(old, new | {"link_scores": np.array([0.9, 0.6, 0.5])}, RULE)["passed"]
