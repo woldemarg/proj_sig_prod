@@ -86,7 +86,7 @@ def checked(url: str, run_id: Any) -> None:
     assert found is not None and (epoch, status, growth_run) == (found.epoch, "succeeded", found.growth_run)
     before = levels_of(url, previous) if previous else ({}, {})
     edges = supergraph.edges(found, DEMO.lambda_sem, DEMO.lambda_ent)
-    pure = detect.levels(found.concepts, edges, DEMO, before, found.redirects)
+    pure, kept_at = detect.detected(found.concepts, edges, DEMO, before, found.redirects)
     stored = levels_of(url, run_id)
     assert stored[0].keys() == found.concepts.keys()  # criterion 1
     assert [parts(level) for level in stored] == [parts(level) for level in pure]
@@ -124,7 +124,7 @@ def checked(url: str, run_id: Any) -> None:
             communities.append((*row, run_id if community in born else born_run[community]))
     columns = "community_id, level, parent_id, size, memberships, status, last_run, born_run"
     assert read(columns, "communities_v1", "2, 1") == sorted(communities, key=lambda row: (row[1], row[0]))
-    report = health.report(found, edges, pure)
+    report = health.report(found, edges, pure, kept_at)
     markers = [(layer, marker, value) for layer, values in report.items() for marker, value in values.items()]
     assert read("layer, marker, value", "health_reports_v1", "1, 2") == sorted(markers, key=lambda row: row[:2])
 
@@ -312,7 +312,7 @@ def test_an_attempt_that_lost_its_lease_to_a_completed_one_writes_nothing_and_ma
         (analytics, "opened"),
         (export, "read"),
         (supergraph, "edges"),
-        (detect, "levels"),
+        (detect, "detected"),
         (lineage, "match"),
         (health, "report"),
         (analytics, "write"),
@@ -345,10 +345,10 @@ def test_the_rows_of_runs_beyond_the_kept_ones_are_pruned_and_every_community_id
     grown(url)
     assert detected(url, keep=1)
 
-    def apart(concepts: Any, edges: Any, profile: Any, previous: Any, redirects: Any) -> detect.Levels:
+    def apart(concepts: Any, edges: Any, profile: Any, previous: Any, redirects: Any) -> tuple[detect.Levels, float]:
         """Every concept alone at level 1, and all of them in one community at level 2."""
         nodes = sorted(concepts)
-        return {c: i for i, c in enumerate(nodes)}, dict.fromkeys(nodes, 0)
+        return ({c: i for i, c in enumerate(nodes)}, dict.fromkeys(nodes, 0)), profile.resolution_l2
 
     other = "INSERT INTO analytics.runs (run_id, job_id, corpus_id, analytics_profile, based_on_epoch, status,"
     other += " finished_at) VALUES (%s, gen_random_uuid(), 'd', 'analytics:x@0', %s, 'superseded', now())"
@@ -361,7 +361,7 @@ def test_the_rows_of_runs_beyond_the_kept_ones_are_pruned_and_every_community_id
         planted(url, {})
         with monkeypatch.context() as patched:
             if levels:
-                patched.setattr(detect, "levels", levels)
+                patched.setattr(detect, "detected", levels)
             assert detected(url, keep=1)
     runs = rows(url, "SELECT run_id, status FROM analytics.runs WHERE corpus_id = 'c' ORDER BY finished_at")
     assert [status for _, status in runs] == ["superseded"] * 3 + ["succeeded"]

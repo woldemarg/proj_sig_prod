@@ -18,7 +18,7 @@ SETS = [("ig_ingestion", "ingestion"), ("ig_graph", "graph"), ("ig_analytics", "
 MULTILINGUAL = [  # #260's profiles: per embedder its growth profile centred by script, and their analytics profile
     "growth:qwen3-multilingual@ab6f1bf74226",
     "growth:gemini-multilingual@3694a195137b",
-    "analytics:multilingual@d2b760e1b2ab",
+    "analytics:multilingual@dbcab04e1598",  # with PL-124's share bound
 ]
 IDS = {  # the ids under which the live tools registered these profiles (M-demo's live corpus), then the gemini pair,
     # then the chunking that the multilingual extractor reads whole, L3.1b's 960 / 128 (`chunking:probe-960` there)

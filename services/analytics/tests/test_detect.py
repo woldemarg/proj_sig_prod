@@ -4,6 +4,7 @@ export's rows, and both levels start from the previous run's partition, defined 
 
 import itertools
 import random
+from collections.abc import Iterable
 
 import leidenalg
 import networkx as nx
@@ -15,6 +16,7 @@ from ig_analytics.lineage import resolver
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import Edge, edges
 from ig_common.profiles import profile_set
+from pydantic import ValidationError
 
 [_DEMO] = profile_set("ig_analytics")
 # the default but level 2 at 0.25, which these planted graphs are built for, whatever the reference corpus's default
@@ -26,9 +28,14 @@ CYCLE: list[Edge] = [  # a ring of six concepts
 ]
 
 
-def planted(blocks: list[list[int]], p: tuple[float, float, float], seed: int) -> tuple[list[int], list[Edge]]:
-    """Concepts from 101 in blocks of the given sizes, grouped by row; a pair is an edge with p[0] in a block, p[1]
-    in a group and p[2] otherwise, its weight uniform in [0.5, 1.5]."""
+def one(concepts: Iterable[int]) -> dict[int, int]:
+    """The concepts, each with one member."""
+    return dict.fromkeys(concepts, 1)
+
+
+def planted(blocks: list[list[int]], p: tuple[float, float, float], seed: int) -> tuple[dict[int, int], list[Edge]]:
+    """Concepts from 101, one member each, in blocks of the given sizes, grouped by row; a pair is an edge with p[0]
+    in a block, p[1] in a group and p[2] otherwise, its weight uniform in [0.5, 1.5]."""
     rng = random.Random(seed)
     sizes = [(g, size) for g, row in enumerate(blocks) for size in row]
     block = [b for b, (_, size) in enumerate(sizes) for _ in range(size)]
@@ -38,7 +45,7 @@ def planted(blocks: list[list[int]], p: tuple[float, float, float], seed: int) -
         if rng.random() < (p[0] if block[u] == block[v] else p[1] if group[u] == group[v] else p[2]):
             weight = rng.uniform(0.5, 1.5)
             found.append((101 + u, 101 + v, weight, weight, 0.0))
-    return [101 + i for i in range(len(block))], found
+    return one(101 + i for i in range(len(block))), found
 
 
 def parts(level: dict[int, int]) -> set[frozenset[int]]:
@@ -75,7 +82,7 @@ def test_every_concept_is_in_one_community_of_each_level_and_every_community_is_
     rng = random.Random(seed)
     blocks = [[rng.randint(1, 12) for _ in range(rng.randint(1, 4))] for _ in range(rng.randint(1, 4))]
     concepts, found = planted(blocks, (0.5, 0.08, 0.01), seed)
-    concepts += [9001, 9002, 9003]  # without an edge
+    concepts |= one([9001, 9002, 9003])  # without an edge
     previous = {concept: 10 + rng.randrange(4) for concept in concepts if rng.random() < 0.8}
     graph = health.graph(concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in found))
     for profile, start in (
@@ -83,7 +90,7 @@ def test_every_concept_is_in_one_community_of_each_level_and_every_community_is_
         (DEMO, (previous, {c: 20 + k % 2 for c, k in previous.items()})),
         (COLD, NONE),
     ):
-        level1, level2 = levels(rng.sample(concepts, len(concepts)), found, profile, start, {})
+        level1, level2 = levels(dict(rng.sample(sorted(concepts.items()), len(concepts))), found, profile, start, {})
         assert level1.keys() == level2.keys() == set(concepts)
         assert all(len({level2[c] for c in part}) == 1 for part in parts(level1))  # each in one level-2 community
         assert all(nx.is_connected(graph.subgraph(part)) for level in (level1, level2) for part in parts(level))
@@ -98,13 +105,13 @@ def test_the_steps_give_one_membership_whatever_the_order_of_the_export_s_rows()
     export = Export(
         epoch=2,
         growth_run=1,
-        concepts=dict.fromkeys(concepts, 1),
+        concepts=concepts,
         related=[(lo, hi, cosine) for lo, hi, cosine, _, _ in found],
         anchors={anchor: rng.uniform(0.5, 3) for anchor in range(1, 31)},
         holdings=holdings,
         comention=[],
     )
-    previous = ({c: 10 + c % 5 for c in concepts[::2]}, {c: 20 + c % 2 for c in concepts[::2]})
+    previous = ({c: 10 + c % 5 for c in list(concepts)[::2]}, {c: 20 + c % 2 for c in list(concepts)[::2]})
 
     def steps(export: Export) -> tuple[dict[int, int], dict[int, int]]:
         return levels(export.concepts, edges(export, DEMO.lambda_sem, DEMO.lambda_ent), DEMO, previous, {})
@@ -131,6 +138,129 @@ def test_started_from_its_own_result_on_an_unchanged_graph_it_returns_that_resul
     )
     again = levels(concepts, found, DEMO, ids, {})
     assert [parts(level) for level in again] == [parts(level) for level in first]
+
+
+TIED = (0.6, 0.06, 0.02)  # sixteen blocks in four groups tied closely enough for resolution 0.25 to join them all
+HALF = DEMO.model_copy(update={"max_share_l2": 0.5})
+
+
+@pytest.mark.parametrize("seed", range(2, 12))
+def test_a_level_2_community_over_its_share_is_detected_again_until_none_is(seed: int) -> None:
+    """`max_share_l2`: level 2 is detected at higher resolutions until no community holds over half the memberships
+    (here one a concept); it still joins level-1 communities, and level 1 is as without the share."""
+    concepts, found = planted([[12] * 4] * 4, TIED, seed)
+    level1, joined = levels(concepts, found, DEMO, NONE, {})
+    again, level2 = levels(concepts, found, HALF, NONE, {})
+    assert len(parts(joined)) == 1 and again == level1
+    assert max(map(len, parts(level2))) <= len(concepts) / 2
+    assert 1 < len(parts(level2)) < len(parts(level1))
+
+
+@pytest.mark.parametrize("seed", range(2, 12))
+def test_a_level_2_within_its_share_is_the_detection_at_resolution_l2(seed: int) -> None:
+    concepts, found = planted([[12] * 4] * 4, (0.6, 0.04, 0.002), seed)  # four groups, a quarter each
+    assert levels(concepts, found, HALF, NONE, {}) == levels(concepts, found, DEMO, NONE, {})
+
+
+WEAK = {  # graphs of weak structure, and of each the seeds where one search's result, as a start, stops a rung lower
+    (TIED, 4, 12): (17, 79, 125),
+    ((0.25, 0.06, 0.03), 5, 10): (37, 100, 135, 156, 170),
+    ((0.3, 0.1, 0.05), 6, 8): (7, 33, 34, 42, 67, 93),
+}
+
+
+@pytest.mark.parametrize(
+    ("p", "blocks", "size", "seed"),
+    [(p, blocks, size, seed) for (p, blocks, size), lower in WEAK.items() for seed in (*range(2, 8), *lower)],
+)
+def test_under_a_share_it_returns_its_own_result_on_an_unchanged_graph(
+    p: tuple[float, float, float], blocks: int, size: int, seed: int
+) -> None:
+    """05 §10's stability row where level 2 was detected again: the search is repeated from its own result until it
+    returns it, since from that start a lower resolution can be within the share."""
+    concepts, found = planted([[size] * blocks] * (4 if blocks < 6 else 3), p, seed)
+    first = levels(concepts, found, HALF, NONE, {})
+    again = levels(concepts, found, HALF, first, {})
+    assert [parts(level) for level in again] == [parts(level) for level in first]
+
+
+def test_where_the_repeated_search_goes_round_every_run_keeps_the_same_member_of_the_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A library that, from either of two partitions within the share, returns the other: each run stops where a
+    result comes again, and keeps the least of the round (by its largest share, then its resolution, then its labels),
+    so the next run, which starts at it, keeps it too."""
+    a, b = [0, 0, 1, 1], [0, 1, 1, 0]
+
+    def leiden(starts: list[int | None], edges: object, resolution: float, seed: int) -> list[int]:
+        if resolution == DEMO.resolution_l1:
+            return [0, 1, 2, 3]  # every concept a level-1 community of its own
+        if resolution == DEMO.resolution_l2:
+            return [0, 0, 0, 0]  # one community: over the share
+        return b if starts == a else a
+
+    monkeypatch.setattr(detect, "leiden", leiden)
+    concepts, pairs = one([1, 2, 3, 4]), [(1, 2, 1.0, 1.0, 0.0), (3, 4, 1.0, 1.0, 0.0)]
+    first = levels(concepts, pairs, HALF, NONE, {})
+    assert [parts(level) for level in levels(concepts, pairs, HALF, first, {})] == [parts(level) for level in first]
+    assert parts(first[1]) == {frozenset({1, 2}), frozenset({3, 4})}  # a, the least
+
+
+@pytest.mark.parametrize("seed", (2, 4, 5))
+def test_a_share_no_resolution_gives_keeps_the_first_detection_with_the_smallest_largest_community(seed: int) -> None:
+    """A block that level 1 keeps whole holds two thirds of the memberships, so no level 2 is within half. Level 2 is
+    then the detection at `resolution_l2`, where that block's community is already as small as it can be, and not the
+    one at resolution 1, which cuts the rest of the map for nothing."""
+    concepts, found = planted([[48], [12] * 4, [12] * 4, [12] * 4], (0.6, 0.04, 0.002), seed)
+    heavy = concepts | dict.fromkeys(list(concepts)[:48], 6)
+    plain = levels(heavy, found, DEMO, NONE, {})
+    assert detect.largest(plain[0], heavy) > 0.5 and len(parts(plain[1])) < len(parts(plain[0]))
+    assert levels(heavy, found, HALF, NONE, {}) == plain
+
+
+def test_the_resolution_level_2_was_detected_at_comes_with_the_levels() -> None:
+    concepts, found = planted([[12] * 4] * 4, TIED, 2)
+    assert detect.detected(concepts, found, DEMO, NONE, {}) == (levels(concepts, found, DEMO, NONE, {}), 0.25)
+    both, resolution = detect.detected(concepts, found, HALF, NONE, {})
+    assert both == levels(concepts, found, HALF, NONE, {}) and 0.25 < resolution <= 1
+
+
+@pytest.mark.parametrize("seed", range(2, 12))
+def test_the_share_counts_the_memberships_not_the_concepts(seed: int) -> None:
+    """Four groups, a quarter of the concepts each. With one member a concept the level 2 at `resolution_l2` is within
+    the share; with four in the first group, it holds 0.57 of the memberships there, and level 2 is detected again
+    until it holds at most half."""
+    concepts, found = planted([[12] * 4] * 4, (0.6, 0.02, 0.002), seed)
+    assert levels(concepts, found, HALF, NONE, {}) == levels(concepts, found, DEMO, NONE, {})
+    heavy = concepts | dict.fromkeys(list(concepts)[:48], 4)
+    plain, (level1, level2) = levels(heavy, found, DEMO, NONE, {}), levels(heavy, found, HALF, NONE, {})
+    assert level1 == plain[0] and detect.largest(level2, heavy) <= 0.5
+    assert detect.largest(plain[1], heavy) > 0.5 or level2 == plain[1]  # within the share at 0.25: as detected
+
+
+def test_the_largest_share_of_the_memberships() -> None:
+    assert detect.largest({1: 7, 2: 7, 3: 8}, {1: 1, 2: 2, 3: 9}) == 0.75  # 9 of 12, though one concept of three
+    assert detect.largest({1: 7}, {1: 0}) == detect.largest({}, {}) == 0.0
+
+
+def test_communities_tied_above_chance_stay_one_community_over_its_share() -> None:
+    """The resolutions end at 1: level-1 communities with more weight between them than chance gives stay one
+    level-2 community, though it holds 12 of the 17 concepts. Here two groups of six tied at 0.8 of their own
+    weight, which level 1 at resolution 2 parts, and a group of five on one edge."""
+    a, b, c = range(1, 7), range(7, 13), range(13, 18)
+    found: list[Edge] = [(x, y, 1.0, 1.0, 0.0) for group in (a, b, c) for x, y in itertools.combinations(group, 2)]
+    found += [(x, y, 0.8, 0.8, 0.0) for x in a for y in b] + [(6, 13, 1.0, 1.0, 0.0)]
+    level1, level2 = levels(one(range(1, 18)), found, HALF.model_copy(update={"resolution_l1": 2}), NONE, {})
+    assert len(parts(level1)) > 2
+    assert parts(level2) == {frozenset([*a, *b]), frozenset(c)}
+
+
+def test_a_share_is_above_0_and_at_most_1() -> None:
+    for share in (0, 1.01, -0.5):
+        with pytest.raises(ValidationError):
+            Profile.model_validate(DEMO.model_dump() | {"max_share_l2": share})
+    assert Profile.model_validate(DEMO.model_dump() | {"max_share_l2": 1}).max_share_l2 == 1
+    assert DEMO.max_share_l2 is None  # unset: one detection at `resolution_l2`
 
 
 def test_level_2_scores_the_level_1_communities_as_the_supergraph_does() -> None:
@@ -161,13 +291,13 @@ def test_the_weights_between_and_inside_communities() -> None:
 
 
 def test_a_run_without_concepts_or_edges() -> None:
-    assert levels([], [], DEMO, NONE, {}) == ({}, {})
+    assert levels({}, [], DEMO, NONE, {}) == ({}, {})
 
 
 def test_a_concept_without_an_edge_is_alone_whatever_its_start() -> None:
     triangle: list[Edge] = [(1, 2, 1.0, 1.0, 0.0), (1, 3, 1.0, 1.0, 0.0), (2, 3, 1.0, 1.0, 0.0)]
     previous = (dict.fromkeys([1, 2, 3, 4, 5], 10), dict.fromkeys([1, 2, 3, 4, 5], 20))
-    level1, level2 = levels([1, 2, 3, 4, 5], triangle, DEMO, previous, {})
+    level1, level2 = levels(one([1, 2, 3, 4, 5]), triangle, DEMO, previous, {})
     assert parts(level1) == parts(level2) == {frozenset({1, 2, 3}), frozenset({4}), frozenset({5})}
 
 
@@ -177,7 +307,7 @@ def test_a_community_joined_by_weights_too_small_to_move_a_node_is_cut_into_its_
     block, found = planted([[200]], (0.1, 0.0, 0.0), 1)
     found += [(1001, 1002, 1e-6, 1e-6, 0.0), (1003, 1004, 1e-6, 1e-6, 0.0)]
     previous = dict.fromkeys(block, 10) | dict.fromkeys([1001, 1002, 1003, 1004], 11)
-    level1, level2 = levels([*block, 1001, 1002, 1003, 1004], found, DEMO, (previous, {}), {})
+    level1, level2 = levels(block | one([1001, 1002, 1003, 1004]), found, DEMO, (previous, {}), {})
     assert {frozenset({1001, 1002}), frozenset({1003, 1004})} <= parts(level1) & parts(level2)
 
 
@@ -206,11 +336,12 @@ def test_a_community_the_library_returns_disconnected_is_cut_into_its_parts(monk
 
 def test_the_seed_decides_between_equally_good_partitions() -> None:
     found = [
-        parts(levels(range(1, 7), CYCLE, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) for seed in range(20)
+        parts(levels(one(range(1, 7)), CYCLE, DEMO.model_copy(update={"seed": seed}), NONE, {})[0])
+        for seed in range(20)
     ]
     assert len({frozenset(part) for part in found}) > 1
     assert all(
-        parts(levels(range(1, 7), CYCLE, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) == part
+        parts(levels(one(range(1, 7)), CYCLE, DEMO.model_copy(update={"seed": seed}), NONE, {})[0]) == part
         for seed, part in enumerate(found)
     )
 
@@ -222,8 +353,8 @@ def ring(start: int) -> dict[int, int]:
 
 def test_level_1_starts_from_the_previous_run_s_communities() -> None:
     for start in range(6):  # equally good partitions: the start decides
-        assert parts(levels(range(1, 7), CYCLE, DEMO, (ring(start), {}), {})[0]) == parts(ring(start))
-    cold = {frozenset(parts(levels(range(1, 7), CYCLE, COLD, (ring(start), {}), {})[0])) for start in range(6)}
+        assert parts(levels(one(range(1, 7)), CYCLE, DEMO, (ring(start), {}), {})[0]) == parts(ring(start))
+    cold = {frozenset(parts(levels(one(range(1, 7)), CYCLE, COLD, (ring(start), {}), {})[0])) for start in range(6)}
     assert len(cold) == 1  # without `warm_start`, no start
 
 
@@ -265,7 +396,7 @@ def test_the_starts_of_both_levels(monkeypatch: pytest.MonkeyPatch) -> None:
     clique += [(a, b, 1.0, 1.0, 0.0) for a, b in itertools.combinations([40, 41], 2)]
     l1 = {1: 10, 2: 10, 3: 11, 4: 11, 5: 12, 6: 12, 7: 13, 8: 13, 9: 14, 29: 14}
     l2 = {1: 20, 2: 20, 3: 21, 4: 21, 5: 21, 6: 21, 7: 23, 8: 23, 9: 22, 29: 22}
-    level1, _ = levels([1, 2, 3, 4, 5, 6, 7, 8, 9, 30, 40, 41], clique, DEMO, (l1, l2), {29: [30]})
+    level1, _ = levels(one([1, 2, 3, 4, 5, 6, 7, 8, 9, 30, 40, 41]), clique, DEMO, (l1, l2), {29: [30]})
     assert calls[0] == [10, 10, 11, 11, 12, 12, 13, 13, 14, 14, None, None]
     assert parts(level1) == {frozenset(range(1, 7)), frozenset({7, 8, 9, 30}), frozenset({40, 41})}
     by_community = {level1[concept]: start for concept, start in zip([1, 7, 40], [21, 22, None], strict=True)}

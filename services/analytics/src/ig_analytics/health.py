@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 
 import networkx as nx
 
-from ig_analytics.detect import groups
+from ig_analytics.detect import groups, largest
 from ig_analytics.export import Export
 from ig_analytics.supergraph import Edge
 
@@ -39,10 +39,10 @@ def shape(found: nx.Graph, isolated: str) -> dict[str, Value]:
 
 
 def report(
-    export: Export, edges: list[Edge], levels: tuple[Mapping[int, int], Mapping[int, int]]
+    export: Export, edges: list[Edge], levels: tuple[Mapping[int, int], Mapping[int, int]], resolution: float
 ) -> dict[str, dict[str, Value]]:
     """The markers by layer; `levels` maps every exported concept, and no other, to its community of level 1 and of
-    level 2."""
+    level 2, which was detected at `resolution`."""
     related = graph(export.concepts, export.related)
     comention = graph(export.anchors, ((lo, hi, 1) for lo, hi in export.comention))  # unweighted, as the prototype's
     supergraph = graph(export.concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in edges))
@@ -67,7 +67,9 @@ def report(
         parts = groups(partition)
         markers[f"communities_l{level}"] = len(parts)
         markers[f"size_max_l{level}"] = max(map(len, parts.values()), default=0)
+        markers[f"share_max_l{level}"] = largest(partition, export.concepts)  # of the memberships, as `max_share_l2`
         weighted = nx.community.modularity(supergraph, parts.values()) if supergraph.number_of_edges() else None
         markers[f"modularity_l{level}"] = weighted  # by the edges' combined weight, at resolution 1
+    markers["resolution_l2"] = resolution  # the profile's, or the higher one `max_share_l2` moved level 2 to
     latent = {"concepts": related.number_of_nodes(), "related_edges": related.number_of_edges()}
     return {"latent": latent | shape(related, "isolated_concepts"), "structural": structural, "supergraph": markers}

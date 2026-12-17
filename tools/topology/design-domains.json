@@ -1,0 +1,59 @@
+{
+  "seeds": [42, 7, 1234],
+  "analytics_profile": "multilingual",
+  "curve": "quarters",
+  "labels": {"s360": "^(?P<nn>\\d{2})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$"},
+  "sets": {
+    "cal": {"corpus": "s360", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"]},
+    "val": {"corpus": "s360", "topics": ["t09", "t10", "t11", "t12"]}
+  },
+  "reference": {
+    "embedder": "qwen3",
+    "profile": "qwen3",
+    "arms": {}
+  },
+  "rule": {
+    "primary": {
+      "latent_isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "single_member_share": {"healthy": "lower", "epsilon": 0.03},
+      "top10_share": {"healthy": "lower", "epsilon": 0.03},
+      "giant_share": {"healthy": "higher", "epsilon": 0.03}
+    },
+    "absolute": {"giant_share": ["min", 0.65], "isolated_share": ["max", 0.2], "top10_share": ["max", 0.35], "single_member_share": ["max", 0.2], "l1_l2_ratio": ["min", 1.5]},
+    "topic_margin": 0.05,
+    "concepts_band": 0.4,
+    "concepts_band_large": [0.4, 1.4],
+    "large_batch": 2000,
+    "grouping": {
+      "ratio": 2,
+      "l2_topic_floor": 0.25,
+      "l2_range": {"cal": [3, 25], "val": [2, 15]}
+    },
+    "seed_gate": false,
+    "domains": {
+      "base": {"resolution_l2": 0.25, "max_share_l2": null},
+      "arms": [
+        {"resolution_l2": 0.25, "max_share_l2": 0.5},
+        {"resolution_l2": 0.25, "max_share_l2": 0.4},
+        {"resolution_l2": 0.5, "max_share_l2": null},
+        {"resolution_l2": 0.75, "max_share_l2": null},
+        {"resolution_l2": 1.0, "max_share_l2": null}
+      ],
+      "share": 0.5,
+      "topic": 0.02,
+      "balance": 0.02,
+      "cohesion": 0.005,
+      "graphs": ["e-qwen3-cal", "e-qwen3-val", "e-gemini-cal", "e-gemini-val"]
+    }
+  },
+  "shape": {"resolution_l2": [0.25, 0.5, 0.75, 1.0], "max_share_l2": [null, 0.5, 0.4]},
+  "arms": [
+    {"name": "b-qwen3-static-script-cap-shaped", "stage": "source", "family": "static-script", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "cap": "sublinear", "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25, "max_share_l2": null}},
+    {"name": "p-gemini-static-script-cap-common", "stage": "source", "family": "static-script", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "cap": "sublinear", "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25, "max_share_l2": null}},
+    {"name": "e-qwen3-cal", "stage": "E0", "like": "b-qwen3-static-script-cap-shaped", "set": "cal", "expect": {"concepts": 245, "related_pairs": 2333, "memberships": 15924, "isolated_concepts": 0, "components": 1, "communities_l1": 10, "communities_l2": 3, "ami_topic_l1": 0.7328, "ami_language_l1": 0.0138}},
+    {"name": "e-gemini-cal", "stage": "E0", "like": "p-gemini-static-script-cap-common", "set": "cal", "expect": {"concepts": 328, "related_pairs": 2846, "memberships": 15671, "isolated_concepts": 1, "components": 2, "communities_l1": 13, "communities_l2": 6, "ami_topic_l1": 0.7881, "ami_language_l1": 0.014}},
+    {"name": "e-qwen3-val", "stage": "E0", "like": "b-qwen3-static-script-cap-shaped", "set": "val", "expect": {"concepts": 186, "related_pairs": 1596, "memberships": 6740, "isolated_concepts": 0, "components": 1, "communities_l1": 8, "communities_l2": 3, "ami_topic_l1": 0.6606, "ami_language_l1": 0.0184}},
+    {"name": "e-gemini-val", "stage": "E0", "like": "p-gemini-static-script-cap-common", "set": "val", "expect": {"concepts": 174, "related_pairs": 1471, "memberships": 6506, "isolated_concepts": 0, "components": 1, "communities_l1": 8, "communities_l2": 3, "ami_topic_l1": 0.6907, "ami_language_l1": 0.0214}}
+  ]
+}

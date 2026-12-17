@@ -19,7 +19,7 @@ from entitytest import bound, settle
 from graphtest import ABSOLUTE, run, schedule, start_graph
 from ig_analytics import export, health
 from ig_analytics import run as analytics
-from ig_analytics.detect import groups, levels
+from ig_analytics.detect import detected, groups, levels
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import edges
 from ig_common.profiles import profile_set
@@ -88,7 +88,7 @@ def test_every_concept_of_the_reference_corpus_is_in_one_community_of_each_level
     for lambda_ent, resolution in itertools.product((0, 0.25, 0.5, 1, 2), (0.1, 0.25, 0.5, 1)):
         profile = DEMO.model_copy(update={"lambda_ent": lambda_ent, "resolution_l2": resolution})
         weighted = edges(found, profile.lambda_sem, lambda_ent)
-        markers = health.report(found, weighted, levels(found.concepts, weighted, profile, ({}, {}), {}))
+        markers = health.report(found, weighted, *detected(found.concepts, weighted, profile, ({}, {}), {}))
         grid.append({"lambda_ent": lambda_ent, "resolution_l2": resolution} | markers["supergraph"])
     print(json.dumps({"grid": grid}))  # the owner picks the default from it (plan decision 9)
 
