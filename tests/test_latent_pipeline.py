@@ -71,7 +71,7 @@ def test_three_batches_reach_their_epochs_through_the_real_handlers_with_each_pr
             died = once(patched, store, "save")
             with running(url):
                 assert died.wait(60)
-        with connect(url) as admin:  # its lease runs out: a pass would reclaim it after 240 s
+        with connect(url) as admin:  # its lease runs out: a pass would reclaim it after 360 s
             [(job_id,)] = admin.execute(GROWTH, ("2",)).fetchall()
             reclaim(admin, job_id)
             admin.execute("UPDATE pipeline.jobs SET available_at = now() WHERE job_id = %s", (job_id,))

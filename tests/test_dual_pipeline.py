@@ -89,7 +89,7 @@ def snapshot(url: str) -> list[Any]:
 
 
 def lease_expired(url: str, job_type: str, seq: str) -> None:
-    """The stopped job's lease runs out and the scheduler reclaims it (a pass would, after 240 s)."""
+    """The stopped job's lease runs out and the scheduler reclaims it (a pass would, after 360 s)."""
     with connect(url) as admin:
         [(job_id,)] = admin.execute(JOB_OF, (job_type, seq)).fetchall()
         reclaim(admin, job_id)

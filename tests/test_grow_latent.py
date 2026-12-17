@@ -270,7 +270,7 @@ def test_a_crash_inside_the_write_transaction_leaves_nothing_and_the_retry_appli
     assert jobs(url) == [("succeeded", 2, None)]
 
 
-FIRST_BATCH = 93.7  # seconds: the reference corpus's first batch as a job in the image (docs/reports)
+FIRST_BATCH = 177.1  # seconds: the model stack's first batch, 1,000 rows, as a job in the image (04 §3.3, step 3c)
 
 
 def test_the_growth_lease_is_twice_the_measured_first_batch_rounded_up_to_the_minute(url: str) -> None:
