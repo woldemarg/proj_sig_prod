@@ -136,14 +136,14 @@ test("the drawing takes every colour and its labels' typeface from the palette, 
   const colours = Object.fromEntries(Object.keys(PALETTE).map((key) => [key, `<${key}>`]));
   const circle = (node_ref, level, x, r) => ({ node_ref, level, x, y: 0, r, title: node_ref, top_terms: [] });
   const tree = new Map([
-    ["top", { nodes: [circle("community:2", 2, 0, 0.5)], edges: [] }],
+    ["top", { nodes: [circle("community:2", 2, 0, 0.5), { ...circle("community:3", 2, 0.9, 0.05), size: 1 }], edges: [] }],
     ["community:2", {
       nodes: [circle("community:1", 1, -0.1, 0.3), circle("concept:1", 0, 0.32, 0.1)],
       edges: [{ source: "community:1", target: "concept:1" }],
     }],
   ]);
   const drawn = draw(ctx, fitted(800, 800), tree, "concept:1", colours);
-  assert.deepEqual(drawn.map((n) => n.node_ref), ["community:2", "community:1", "concept:1"]);
+  assert.deepEqual(drawn.map((n) => n.node_ref), ["community:2", "community:1", "concept:1", "community:3"]);
   const styles = set.filter(([key]) => key === "fillStyle" || key === "strokeStyle").map(([, value]) => value);
   assert.deepEqual(styles.filter((value) => !/^<\w+>$/.test(value)), []); // no colour of its own
   const fills = set.filter(([key, value]) => key === "fillStyle" && value !== "<label>").map(([, value]) => value);
@@ -222,4 +222,36 @@ test("a small community below the top level is drawn as any other", () => {
   const fills = calls.filter(([key]) => key === "fill").map(([, , held]) => held.fillStyle);
   assert.deepEqual(fills, ["<top>", "<community>"]);
   assert.ok(calls.some(([key, [text]]) => key === "fillText" && text === "1"));
+});
+
+test("only the selected circle's edges are drawn, faintly, and the circles they reach are outlined faintly", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", {
+      nodes: [circle("concept:1", 0, -0.5, 0.05, 1), circle("concept:2", 0, 0, 0.05, 1), circle("concept:3", 0, 0.5, 0.05, 1)],
+      edges: [{ source: "concept:1", target: "concept:2" }, { source: "concept:2", target: "concept:3" }],
+    }],
+  ]);
+  draw(ctx, fitted(800, 800), tree, null, colours);
+  assert.equal(calls.filter(([key]) => key === "lineTo").length, 0); // nothing selected, no edge
+  calls.length = 0;
+  draw(ctx, fitted(800, 800), tree, "concept:1", colours);
+  assert.equal(calls.filter(([key]) => key === "lineTo").length, 1);
+  const strokes = calls.filter(([key]) => key === "stroke").map(([, , held]) => [held.strokeStyle, held.globalAlpha]);
+  const faintly = ["<selected>", 0.35];
+  assert.deepEqual(strokes, [faintly, ["<selected>", 1], faintly, ["<line>", 1]]); // edge, chosen, linked, other
+});
+
+test("a selected community draws no edges", () => {
+  const { ctx, calls } = recorder();
+  const tree = new Map([
+    ["top", {
+      nodes: [circle("community:1", 2, -0.5, 0.05, SMALL), circle("community:2", 2, 0.5, 0.05, SMALL)],
+      edges: [{ source: "community:1", target: "community:2" }],
+    }],
+  ]);
+  draw(ctx, fitted(800, 800), tree, "community:1", colours);
+  assert.equal(calls.filter(([key]) => key === "lineTo").length, 0);
+  const strokes = calls.filter(([key]) => key === "stroke").map(([, , held]) => held.strokeStyle);
+  assert.deepEqual(strokes, ["<selected>", "<line>"]);
 });

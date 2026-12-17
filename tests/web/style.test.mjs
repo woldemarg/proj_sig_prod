@@ -79,11 +79,12 @@ test("every file the sheet names is a file of the page, and each typeface has it
   assert.match(file("fonts/OFL.txt"), /SIL OPEN FONT LICENSE Version 1\.1/);
 });
 
+// A module may set a custom property the sheet defines, as the details' width; no other style.
 test("the markup and the modules hold no image, no icon element and no inline style", () => {
   assert.doesNotMatch(file("index.html"), /<(svg|img|style)\b|\sstyle\s*=/i);
   for (const name of MODULES) {
     // a tag or attribute named by a string reaches the page through any helper, so the strings are what is checked
     const code = file(name);
-    assert.doesNotMatch(code, /["'`](svg|img)["'`]|createElementNS|\.style\b|\bstyle\s*:|["'`]style["'`]|innerHTML/, name);
+    assert.doesNotMatch(code, /["'`](svg|img)["'`]|createElementNS|\.style\b(?!\.setProperty\(["'`]--)|\bstyle\s*:|["'`]style["'`]|innerHTML/, name);
   }
 });
