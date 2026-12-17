@@ -1,10 +1,12 @@
 """Communities in two levels (05 §7.2 steps 4 and 5; AN-3, AN-4, AN-5, AN-11; plan decision 7): Leiden on modularity
 through `leidenalg` (docs/reports/stage6-library-check.md), behind one function, `leiden`. Level 1 is detected on the
 supergraph at `resolution_l1`, level 2 on the graph of level-1 communities at `resolution_l2`, the weight inside a
-community on its self-loop. With `warm_start` both start from the previous run's partition, defined on concepts
-(PL-55). The concepts are numbered in order and the supergraph's edges come sorted, so the membership does not depend
-on the order of the export's rows (AN-11)."""
+community on its self-loop; under `max_share_l2` it is detected again at higher resolutions while one community
+holds more than that share of the concepts (PL-124). With `warm_start` both start from the previous run's partition,
+defined on concepts (PL-55). The concepts are numbered in order and the supergraph's edges come sorted, so the
+membership does not depend on the order of the export's rows (AN-11)."""
 
+import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
@@ -16,6 +18,7 @@ from ig_analytics.profile import Profile
 from ig_analytics.supergraph import Edge
 
 Levels = tuple[dict[int, int], dict[int, int]]  # each concept's community of level 1 and of level 2
+STEP = 0.05  # between the resolutions level 2 is detected at under `max_share_l2`: the search's grain
 
 
 def groups(level: Mapping[int, int]) -> dict[int, list[int]]:
@@ -93,6 +96,14 @@ def carried(partition: Mapping[int, int], ends: Callable[[int], frozenset[int]])
     return {concept: partition.get(concept, most(held)) for concept, held in votes.items()}
 
 
+def rungs(base: float) -> list[float]:
+    """The resolutions a level 2 over its share is detected at, in turn: `base`, then every `STEP` above it up to 1.
+    At 1 two communities join only when the weight between them is above what chance gives them, so a community
+    over the share is cut no further than into parts tied no closer than that."""
+    steps = math.ceil(round((1 - base) / STEP, 9))
+    return [base, *(min(1.0, round(base + step * STEP, 9)) for step in range(1, steps + 1))]
+
+
 def levels(
     concepts: Iterable[int],
     edges: list[Edge],
@@ -102,7 +113,8 @@ def levels(
 ) -> Levels:
     """Each exported concept's community of level 1 and of level 2, by label. `previous` holds the previous run's two
     levels by concept (empty without one), `redirects` maps a concept to its successors (`concept_redirects_v1`);
-    `edges` are the supergraph's, in its order."""
+    `edges` are the supergraph's, in its order. Level 2 is the first detection, by rising resolution (`rungs`), whose
+    largest community holds at most `max_share_l2` of the concepts, and the one at resolution 1 when none does."""
     nodes = sorted(concepts)
     index = {concept: i for i, concept in enumerate(nodes)}
     ends = resolver(redirects)
@@ -116,5 +128,10 @@ def levels(
         votes = Counter(before[1][concept] for concept in members[community] if concept in before[1])
         starts.append(most(votes) if votes else None)
     upper = [(a, b, weight) for (a, b), weight in sorted(aggregate(edges, level1).items())]
-    level2 = leiden(starts, upper, profile.resolution_l2, profile.seed)
+    share = profile.max_share_l2 or 1  # unset: the first detection, whatever its largest community holds
+    for resolution in rungs(profile.resolution_l2):  # every one from the previous run's start
+        level2 = leiden(starts, upper, resolution, profile.seed)
+        held = Counter(level2[community] for community in level1.values())  # concepts by level-2 community
+        if max(held.values(), default=0) <= share * len(nodes):
+            break
     return level1, {concept: level2[community] for concept, community in level1.items()}

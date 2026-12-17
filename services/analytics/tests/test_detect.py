@@ -15,6 +15,7 @@ from ig_analytics.lineage import resolver
 from ig_analytics.profile import Profile
 from ig_analytics.supergraph import Edge, edges
 from ig_common.profiles import profile_set
+from pydantic import ValidationError
 
 [_DEMO] = profile_set("ig_analytics")
 # the default but level 2 at 0.25, which these planted graphs are built for, whatever the reference corpus's default
@@ -131,6 +132,57 @@ def test_started_from_its_own_result_on_an_unchanged_graph_it_returns_that_resul
     )
     again = levels(concepts, found, DEMO, ids, {})
     assert [parts(level) for level in again] == [parts(level) for level in first]
+
+
+TIED = (0.6, 0.06, 0.02)  # sixteen blocks in four groups tied closely enough for resolution 0.25 to join them all
+HALF = DEMO.model_copy(update={"max_share_l2": 0.5})
+
+
+@pytest.mark.parametrize("seed", range(2, 12))
+def test_a_level_2_community_over_its_share_is_detected_again_until_none_is(seed: int) -> None:
+    """`max_share_l2`: level 2 is detected at higher resolutions until no community holds over half the concepts;
+    it still joins level-1 communities, and level 1 is as without the share."""
+    concepts, found = planted([[12] * 4] * 4, TIED, seed)
+    level1, joined = levels(concepts, found, DEMO, NONE, {})
+    again, level2 = levels(concepts, found, HALF, NONE, {})
+    assert len(parts(joined)) == 1 and again == level1
+    assert max(map(len, parts(level2))) <= len(concepts) / 2
+    assert 1 < len(parts(level2)) < len(parts(level1))
+
+
+@pytest.mark.parametrize("seed", range(2, 12))
+def test_a_level_2_within_its_share_is_the_detection_at_resolution_l2(seed: int) -> None:
+    concepts, found = planted([[12] * 4] * 4, (0.6, 0.04, 0.002), seed)  # four groups, a quarter each
+    assert levels(concepts, found, HALF, NONE, {}) == levels(concepts, found, DEMO, NONE, {})
+
+
+@pytest.mark.parametrize("seed", range(2, 12))
+def test_under_a_share_it_returns_its_own_result_on_an_unchanged_graph(seed: int) -> None:
+    """05 §10's stability row where level 2 was detected again: every resolution starts from the previous run."""
+    concepts, found = planted([[12] * 4] * 4, TIED, seed)
+    first = levels(concepts, found, HALF, NONE, {})
+    again = levels(concepts, found, HALF, first, {})
+    assert [parts(level) for level in again] == [parts(level) for level in first]
+
+
+def test_communities_tied_above_chance_stay_one_community_over_its_share() -> None:
+    """The resolutions end at 1: level-1 communities with more weight between them than chance gives stay one
+    level-2 community, though it holds 12 of the 17 concepts. Here two groups of six tied at 0.8 of their own
+    weight, which level 1 at resolution 2 parts, and a group of five on one edge."""
+    a, b, c = range(1, 7), range(7, 13), range(13, 18)
+    found: list[Edge] = [(x, y, 1.0, 1.0, 0.0) for group in (a, b, c) for x, y in itertools.combinations(group, 2)]
+    found += [(x, y, 0.8, 0.8, 0.0) for x in a for y in b] + [(6, 13, 1.0, 1.0, 0.0)]
+    level1, level2 = levels(range(1, 18), found, HALF.model_copy(update={"resolution_l1": 2}), NONE, {})
+    assert len(parts(level1)) > 2
+    assert parts(level2) == {frozenset([*a, *b]), frozenset(c)}
+
+
+def test_a_share_is_above_0_and_at_most_1() -> None:
+    for share in (0, 1.01, -0.5):
+        with pytest.raises(ValidationError):
+            Profile.model_validate(DEMO.model_dump() | {"max_share_l2": share})
+    assert Profile.model_validate(DEMO.model_dump() | {"max_share_l2": 1}).max_share_l2 == 1
+    assert DEMO.max_share_l2 is None  # unset: one detection at `resolution_l2`
 
 
 def test_level_2_scores_the_level_1_communities_as_the_supergraph_does() -> None:
