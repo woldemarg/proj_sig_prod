@@ -2,6 +2,7 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -106,21 +107,25 @@ def test_a_copy_that_fails_takes_the_previous_manifests_marker_with_it(
     assert model_store.lay_out(manifest, source, store) == 6
 
 
-def test_a_remote_extractor_s_files_are_neither_asked_for_nor_laid_out(
+def test_a_remote_model_s_files_are_neither_asked_for_nor_laid_out(
     manifest: dict[str, Any], source: Path, tmp_path: Path
 ) -> None:
     for m, process in zip(manifest["models"], ("embeddings", "entity"), strict=True):
         m["process"] = process
-    assert model_store.served(manifest, "local") == manifest
-    remote = model_store.served(manifest, "remote")
+    assert model_store.served(manifest, "local", "local") == manifest
+    remote = model_store.served(manifest, "local", "remote")
     assert [m["repository"] for m in remote["models"]] == ["org-a/plain-model"]
+    assert [m["repository"] for m in model_store.served(manifest, "remote", "local")["models"]] == ["org-b/hub-model"]
     for name in FILES:  # the extractor's folder is not there at all
         (source / "hub-model" / name).unlink()
     store = tmp_path / "store"
     assert model_store.lay_out(remote, source, store) == 3
     assert sorted(p.name for p in store.iterdir()) == [".complete", "plain-model"]
     with pytest.raises(SystemExit, match="hub-model/config.json is missing"):  # back to local, the files are asked for
-        model_store.lay_out(model_store.served(manifest, "local"), source, store)
+        model_store.lay_out(model_store.served(manifest, "local", "local"), source, store)
+    shutil.rmtree(source)  # both on servers: no file is asked for, and the store keeps none of the earlier manifest
+    assert model_store.lay_out(model_store.served(manifest, "remote", "remote"), source, store) == 0
+    assert [p.name for p in store.iterdir()] == [".complete"]
 
 
 def test_a_new_manifests_copy_leaves_no_file_of_the_earlier_one(

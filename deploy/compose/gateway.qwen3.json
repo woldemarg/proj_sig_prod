@@ -1,7 +1,7 @@
 {
   "backends": {
     "stub": {"type": "openai", "base_url": "http://embedding-stub:8000/v1", "key_variable": "IG_EMBEDDING_STUB_KEY"},
-    "embeddings": {"type": "openai", "base_url": "http://embeddings:8090/v1", "key_variable": "IG_EMBEDDINGS_KEY"}
+    "embeddings": {"type": "openai", "base_url": "${IG_EMBEDDER_URL}", "key_variable": "IG_EMBEDDINGS_KEY"}
   },
   "callers": {"ingestion": "IG_GATEWAY_TOKEN_INGESTION", "navigation": "IG_GATEWAY_TOKEN_NAVIGATION"},
   "routes": {

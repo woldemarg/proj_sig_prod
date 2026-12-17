@@ -506,7 +506,7 @@ the host run's: the fresh-extraction comparison was repeated in the image (R2.4)
 [Proposed, PL-120] **A remote extractor.** Where `IG_ENTITY_EXTRACTOR_URL` names the route of a GLiNER server
 (`gliner.serve`, from the library's `serve` extra), the process holds the profile's model as that server's and loads
 none: it runs from the service's plain image, without the `model` extra, `torch` or a model file, and needs no GPU
-(11 §2.1, `IG_EXTRACTOR_MODE=remote`). The start-up asks the server's readiness (`<route>/v1/ready`) and refuses a
+(11 §2.1: `IG_EXTRACTOR_URL`, PL-122). The start-up asks the server's readiness (`<route>/v1/ready`) and refuses a
 server that names another model than the profile's `models.default`; the revision the profile pins is the server's to
 serve, which no answer of the server shows, so the server is started from that revision. Each text is one request,
 `{text, labels, threshold}` to `{entities}`, with `IG_ENTITY_BATCH_SIZE` requests in flight, which the server batches

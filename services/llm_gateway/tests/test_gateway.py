@@ -448,6 +448,14 @@ def test_no_text_and_no_vector_reaches_the_log(caplog: pytest.LogCaptureFixture)
     assert "embeddings" in logged and "confidential-text" not in logged and "0.333" not in logged
 
 
+def test_a_backend_s_address_reaches_no_log(caplog: pytest.LogCaptureFixture) -> None:  # a server may check no caller
+    caplog.set_level(logging.DEBUG)
+    with gateway() as (client, calls):
+        assert client.post("/v1/embeddings", headers=AS_INGESTION, json=REQUEST).status_code == 200
+    assert [call.url.host for call in calls] == ["upstream"]
+    assert "http://upstream" not in " ".join(record.getMessage() for record in caplog.records)
+
+
 @pytest.mark.parametrize(
     ("route", "refusal"),
     [

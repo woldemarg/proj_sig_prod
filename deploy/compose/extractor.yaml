@@ -1,7 +1,7 @@
-# The extractor in the stack (IG_EXTRACTOR_MODE=local), which models.yaml includes: the entity process
-# runs from the model image, on the GPU, and reads the model IG_EXTRACTOR names, and its encoder, offline from the
-# volume `models` that `model-init` lays out (03 §9; 11 §2.1).
-x-offline: &offline  # models.yaml's: an anchor does not reach across files
+# The extractor in the stack (IG_EXTRACTOR_URL empty), which models.yaml includes: the entity process runs from the
+# model image, on the GPU, and reads the model IG_EXTRACTOR names, and its encoder, offline from the volume `models`
+# that `model-init` lays out (03 §9; 11 §2.1).
+x-offline: &offline  # embedder.yaml's: an anchor does not reach across files
   HF_HUB_OFFLINE: "1"
   TRANSFORMERS_OFFLINE: "1"
   HF_HUB_CACHE: /var/lib/insightgraph/models
@@ -10,7 +10,7 @@ x-offline: &offline  # models.yaml's: an anchor does not reach across files
 
 services:
   entity:  # the extractor IG_EXTRACTOR names, on the GPU (03 §9)
-    image: ${COMPOSE_PROJECT_NAME}-models  # models.yaml's model image: the same build under the same name
+    image: ${COMPOSE_PROJECT_NAME}-models  # embedder.yaml's model image: the same build under the same name
     build: { context: ../.., args: { PACKAGE: ig-llm-gateway ig-entity, EXTRAS: local model } }
     environment:
       <<: *offline
