@@ -1,6 +1,8 @@
 # Entity weight in the multilingual map: pre-registered experiments (issue #272)
 
-**Status: prepared, not run.** This plan, the harness `tools/topology` and its `design-entity.json` fix every rule
+**Status: run, keep 0** ([report](../reports/entity-weight-experiments.md)). E0, E1 and the verdict ran at
+`1ba28e8`. No weight passed the screen, so nothing was confirmed and E3 was not loaded. The rest of this file is the
+plan as it stood before the run. This plan, the harness `tools/topology` and its `design-entity.json` fix every rule
 before any grid point with an entity weight is read. No rule changes after a result. A change to a rule after a result
 is a new revision of this file, with the reason. The experiments follow
 [#260's](multilingual-topology-experiments.md) ([report](../reports/multilingual-topology-experiments.md)), whose
