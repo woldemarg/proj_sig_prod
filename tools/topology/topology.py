@@ -28,7 +28,7 @@ top level: `docs/plans/domain-balance-experiments.md` and `design-domains.json`)
                                                    profile values; a grid in two steps (#260) varies peers, the entity
                                                    weight, the hub caps and the name layer's weight first, then the
                                                    resolutions on step 1's best points; `<dir>/<arm>.shape.json`, or
-                                                   `<dir>/<arm>.<seed>.shape.json`
+                                                   `<dir>/<arm>.<seed>.shape.json`, its provenance beside it
 
 An arm changes the vectors, the growth profile, the batches or the supergraph's values, never the engine. Each growth
 runs the graph service's engine and the analytics service's supergraph, detection (cold, without a previous run) and
@@ -894,6 +894,8 @@ def main() -> int:
         found = shape(design, args.dir, args.arm, args.seed)
         stem = verdict.stem(design, args.arm, args.seed)
         (args.dir / f"{stem}.shape.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+        made = json.dumps(provenance(args.design), indent=1)  # the grid is a bare list, which the verdicts read
+        (args.dir / f"{stem}.shape.provenance.json").write_text(made, encoding="utf-8")
         return 0
     arms = {arm["name"]: arm for arm in design["arms"]}
     if unknown := set(args.arms) - set(arms):

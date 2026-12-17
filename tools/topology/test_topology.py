@@ -599,6 +599,8 @@ def test_a_run_keeps_every_seed_s_graph_and_shape_reads_the_one_named(
     assert (
         point["concepts"] == result["runs"][1]["curve"]["3"]["concepts"] and not (tmp_path / "toy.shape.json").exists()
     )
+    made = json.loads((tmp_path / "toy.7.shape.provenance.json").read_text(encoding="utf-8"))
+    assert made["design_sha256"] == result["provenance"]["design_sha256"]  # the grid names the design it ran
 
 
 def test_the_entity_design_is_fixed_before_its_run() -> None:
