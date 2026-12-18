@@ -43,11 +43,11 @@ def entity_term(export: Export, lambda_sem: float, peers: int, cells: int = CELL
     index = {u: i for i, u in enumerate(concepts)}
     column = {a: j for j, a in enumerate(sorted(export.degrees))}
     entries: list[tuple[int, int, float]] = []
-    for u, a, f in export.holdings:  # in any order: the matrix sorts its entries
-        part = f / export.members[u]
-        value = part * math.log(part * export.chunks / export.degrees[a])
+    for concept, anchor, f in export.holdings:  # in any order: the matrix sorts its entries
+        part = f / export.members[concept]
+        value = part * math.log(part * export.chunks / export.degrees[anchor])
         if value > 0:  # `max(0, ·)`: a profile stores its positive values only
-            entries.append((index[u], column[a], value))
+            entries.append((index[concept], column[anchor], value))
     rows, columns = (np.array([entry[side] for entry in entries], dtype=np.int64) for side in (0, 1))
     holders = np.bincount(columns, minlength=len(column))  # the concepts that hold an anchor at positive weight
     linked = np.unique(rows[holders[columns] > 1])
@@ -75,9 +75,7 @@ def entity_term(export: Export, lambda_sem: float, peers: int, cells: int = CELL
     mutual = (u < v) & np.isin(v * size + u, u * size + v)
     order = np.argsort(u[mutual] * size + v[mutual])
     lo, hi, s = (side[mutual][order].tolist() for side in (u, v, weight))
-    reached = len(set(lo) | set(hi))
-    if not reached:
-        return Term([], 0.0, 0.0)
+    reached = len(set(lo) | set(hi))  # 2 or more: the strongest pair is mutual, its weight the same both ways
     pairs = [(concepts[a], concepts[b], w) for a, b, w in zip(lo, hi, s, strict=True)]
     per_semantic = lambda_sem * math.fsum(cosine for _, _, cosine in export.related) / size  # in any order
     per_entity = math.fsum(s) / reached
