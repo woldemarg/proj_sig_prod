@@ -21,6 +21,8 @@ updates:
     schedule: { interval: weekly }
     groups:
       docker: { patterns: ["*"] }
+    ignore:  # requires-python is ==3.12.*: parity's reference runs on 3.12
+      - { dependency-name: python, versions: [">=3.13"] }
 
   - package-ecosystem: docker-compose
     directory: /deploy/compose
