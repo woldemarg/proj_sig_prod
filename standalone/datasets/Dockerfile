@@ -1,7 +1,6 @@
 # The datasets service's image, on the parser's Python. The parser's repository is private, so its wheel is built on the
-# host first, with the host's own access, and no credential enters the build:
-#   uvx --python 3.14 pip wheel --no-deps --wheel-dir wheels "git+https://github.com/a1-team-gh/knowledge-extraction@v0.5.1"
-# Everything else comes from the lock. The models are mounted, never downloaded.
+# host first, by prepare.sh, with the host's own access, and no credential enters the build. Everything else comes from
+# the lock. The models are mounted, never downloaded.
 FROM python:3.14.10-slim-trixie AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never

@@ -9,12 +9,23 @@ what the library wrote, or the text file itself) becomes a document, the corpus 
 graph. The rest of what the library wrote stays in the folder.
 
 It is a project of its own, outside the workspace: the library needs Python 3.14, the stack's services run on 3.12.
-The library's repository is private, so `uv sync` needs access to it; its layout, table and OCR models are provisioned
-as its README says.
+The library's repository is private, so this machine needs access to it.
+
+## Once a machine
+
+```sh
+sh standalone/datasets/prepare.sh
+```
+
+It builds the library's wheel, which the image installs, sets up the service's environment and downloads the
+library's models, at the revisions it pins, to where it reads them: `~/.cache/docling/models` (page layout, tables)
+and `~/.EasyOCR/model` (scanned pages), about 600 MB. Without the models a PDF fails with the model it lacks named;
+DOCX, PPTX and text files are still read. Run it again after the library's version changes.
+
+## On this machine
 
 ```sh
 cd standalone/datasets
-uv sync
 IG_API_TOKEN=<the operator's token> IG_DATASETS_DIR=<a folder outside the repository> uv run python -m ig_datasets
 ```
 
@@ -41,22 +52,16 @@ machine, should reach the service.
 
 ## In the stack
 
-An override file adds the service to the stack; without it the stack runs as it does. Build the library's wheel first,
-with your own access to its repository, so that none enters the image (from `standalone/datasets`):
+An override file adds the service to the stack; without it the stack runs as it does. After `prepare.sh`, from the
+repository's root, with `IG_DATASETS_DIR` in your copy of `env.sample`, outside the repository:
 
 ```sh
-uvx --python 3.14 pip wheel --no-deps --wheel-dir wheels "git+https://github.com/a1-team-gh/knowledge-extraction@v0.5.1"
-```
-
-Then, from the repository's root:
-
-```sh
-IG_DATASETS_DIR=<a folder outside the repository> docker compose -f deploy/compose/compose.yaml \
+docker compose --env-file <your copy of env.sample> -f deploy/compose/compose.yaml \
   -f deploy/compose/datasets.yaml up --wait --build
 ```
 
-The library's models are read from where its README puts them, `~/.cache/docling/models` and `~/.EasyOCR/model`. The
-container takes up to 10 GB of memory; a file that needs more fails alone.
+The container reads the models `prepare.sh` downloaded, and takes up to 10 GB of memory; a file that needs more fails
+alone.
 
 ## Checks
 

@@ -521,12 +521,19 @@ ingestion розіб'є й ембедить їх, і запечатує решт
 файл із тим самим вмістом сервіс удруге не реєструє за жодних умов. Список показує 500 найновіших документів корпусу.
 
 **Датасети: PDF, DOCX і PPTX.** Необов'язковий сервіс датасетів розбирає файли на текст на цій самій машині й
-передає його в корпус. Його додає до стеку окремий файл; що підготувати перед першим запуском, каже
-[`standalone/datasets/README.md`](standalone/datasets/README.md):
+передає його в корпус. Перед першим запуском, один раз на машині, скрипт збирає пакет бібліотеки розбору й
+завантажує її моделі (≈ 600 МБ; потрібен доступ до її приватного репозиторію,
+[`standalone/datasets/README.md`](standalone/datasets/README.md)):
 
 ```bash
-IG_DATASETS_DIR=<тека для датасетів поза клоном> docker compose --env-file ../insightgraph.env \
-  -f deploy/compose/compose.yaml -f deploy/compose/datasets.yaml up --wait --build
+sh standalone/datasets/prepare.sh
+```
+
+У файлі змінних (3.4) впишіть у `IG_DATASETS_DIR` повний шлях до теки для датасетів поза клоном і запускайте стек з
+окремим файлом сервісу:
+
+```bash
+docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/datasets.yaml up --wait --build
 ```
 
 Біля списку корпусів тоді з'являється вкладка **Datasets** (`#/datasets`). Дайте датасету назву, виберіть файли
