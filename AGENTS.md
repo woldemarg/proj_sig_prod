@@ -1,8 +1,7 @@
 # AGENTS.md
 
 InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cluster. The specification is in
-`docs/ssd/` (start at `docs/ssd/README.md`); the current milestones' plans are `docs/plans/demo-l3.md` and
-`docs/plans/demo-l4-l2.md`.
+`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/scale-mechanisms.md`.
 
 ## Rule 0: the gate
 
