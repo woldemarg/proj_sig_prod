@@ -224,7 +224,7 @@ flowchart TB
 були. Перша збірка образу моделей триває до 40 хвилин (на шлюзі віхи — 21 хвилину разом зі стартом). Чи бачить Docker відеокарту, перевіряє одноразовий контейнер — він має надрукувати таблицю `nvidia-smi` з вашою карткою:
 
 ```bash
-docker run --rm --gpus all python:3.12.16-slim-trixie nvidia-smi
+docker run --rm --gpus all python:3.15.3-slim-trixie nvidia-smi
 ```
 
 ### 3.2 Що виходить за межі машини
@@ -270,7 +270,7 @@ uvx --from huggingface_hub==1.33.0 hf download microsoft/mdeberta-v3-base config
 Без `uv` те саме робить одноразовий контейнер:
 
 ```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/models:/models" python:3.12.16-slim-trixie sh -c '
+MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/models:/models" python:3.15.3-slim-trixie sh -c '
   pip install -q huggingface_hub==1.33.0 &&
   hf download Qwen/Qwen3-Embedding-0.6B --revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3 \
     --local-dir /models/Qwen3-Embedding-0.6B &&

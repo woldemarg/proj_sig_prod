@@ -2,7 +2,7 @@
 name = "ig-common"
 version = "0.1.0"
 description = "Code shared by the InsightGraph services"
-requires-python = "==3.12.*"
+requires-python = "==3.15.*"
 dependencies = [
     "fastapi>=0.165.1",
     "httpx>=0.29.0",
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-vectors = ["numpy==2.4.6"]  # `centring`, for the services that read the latent layer's vectors
+vectors = ["numpy==2.5.5"]  # `centring`, for the services that read the latent layer's vectors
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

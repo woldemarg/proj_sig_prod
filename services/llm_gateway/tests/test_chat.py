@@ -716,10 +716,10 @@ class Provider:
             [pydantic.TypeAdapter(RawMessageStreamEvent).validate_python(e) for e in events],
         )
 
-    async def create(self, **_: Any) -> "Provider":
+    async def create(self, **_: Any) -> Provider:
         return self
 
-    async def __aenter__(self) -> "Provider":
+    async def __aenter__(self) -> Provider:
         return self
 
     async def __aexit__(self, *_: object) -> None:

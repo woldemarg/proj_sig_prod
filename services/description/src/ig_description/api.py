@@ -336,7 +336,7 @@ def _dump(passport: Passport | None) -> dict[str, Any] | None:
 async def _generation(
     request: Request,
     opening: list[str],
-    pieces: "queue.Queue[str | None]",
+    pieces: queue.Queue[str | None],
     named: dict[str, Any],
     passport: Passport | None,
     correlation: str,

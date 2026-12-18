@@ -117,7 +117,8 @@ def pair_cosines(x: np.ndarray, pairs: int = PAIRS, seed: int = 0) -> np.ndarray
     rng = np.random.default_rng(seed)
     a = rng.integers(0, len(x), pairs)
     b = (a + rng.integers(1, len(x), pairs)) % len(x)  # never the row itself
-    return np.sort(np.einsum("ij,ij->i", x[a].astype(np.float64), x[b].astype(np.float64)))
+    cosines: np.ndarray = np.einsum("ij,ij->i", x[a].astype(np.float64), x[b].astype(np.float64))
+    return np.sort(cosines)
 
 
 def neighbours(x: np.ndarray, k: int = NEIGHBOURS) -> tuple[np.ndarray, np.ndarray]:

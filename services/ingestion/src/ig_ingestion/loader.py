@@ -89,7 +89,7 @@ def _asked(response: httpx.Response) -> float:
     bounded in number too; infinite when it names none."""
     try:
         return max(float(response.headers["Retry-After"]), DELAY)
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return math.inf
 
 

@@ -15,14 +15,14 @@ dev = [
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py315"
 extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.15"
 strict = true
 untyped_calls_exclude = ["google.auth", "google.oauth2"]  # the Vertex AI backend's credentials: untyped
 files = ["libs/ig_common/src", "services/analytics/src", "services/coordinator/src", "services/description/src", "services/entity/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "services/navigation/src", "scripts", "tools"]

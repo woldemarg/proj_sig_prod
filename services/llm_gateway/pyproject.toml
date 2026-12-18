@@ -2,7 +2,7 @@
 name = "ig-llm-gateway"
 version = "0.1.0"
 description = "The LLM gateway: embeddings behind route keys"
-requires-python = "==3.12.*"
+requires-python = "==3.15.*"
 dependencies = [
     "anthropic==2.18.0",
     "google-auth[requests]>=2.63.6",
