@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from entity_kernels import cap, edges, medians, mutual, rho, screened, shared, term
+from entity_kernels import cap, edges, medians, mutual, reach, rho, screened, shared, term
 from entity_layer import entity_edges, holdings
 from ig_analytics import supergraph
 from ig_analytics.export import Export
@@ -108,6 +108,7 @@ def test_the_analytics_service_s_term_is_lift_in_the_mutual_frame_bit_for_bit_at
     for cells in (1, 5, 36):
         found = supergraph.entity_term(export, 1.0, 2, cells)
         assert found.pairs == expected and found.rho == rho(related, expected, 6, 1.0)  # equal, not approximately
+        assert found.reach == reach(expected, 6) == 5 / 6  # concept 1 keeps no mutual pair
 
 
 def test_the_status_rule_s_bound_of_each_kernel() -> None:

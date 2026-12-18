@@ -75,6 +75,17 @@ def test_a_wave_whose_run_is_not_served_in_time_stops_the_load(tmp_path: Path) -
     assert not (tmp_path / "wave-1.json").exists()
 
 
+def test_a_re_run_resumes_at_the_first_wave_without_its_file(tmp_path: Path) -> None:
+    (tmp_path / "wave-1.json").write_text("{}", encoding="utf-8")  # read before a stop in wave 2
+    stack = Stack()
+    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(4)]
+    with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
+        waves.load(api, "c", documents, 2, tmp_path, lambda _: None)
+    assert (tmp_path / "wave-1.json").read_text(encoding="utf-8") == "{}"  # not overwritten by a later state
+    assert json.loads((tmp_path / "wave-2.json").read_text(encoding="utf-8"))["documents"] == {"processed": 2}
+    assert stack.asked.count("POST /submissions") == 1  # wave 1 is not loaded again
+
+
 def test_an_epoch_that_does_not_reach_the_newest_batch_is_not_the_wave_s() -> None:
     def epochs(item: dict[str, Any]) -> httpx.MockTransport:
         def answer(request: httpx.Request) -> httpx.Response:

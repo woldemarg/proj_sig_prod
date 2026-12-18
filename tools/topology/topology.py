@@ -799,8 +799,7 @@ def shape(
             scale = entity_kernels.rho(pairs, term, size, chosen.lambda_sem)
             weight = values["eta"] * scale if "eta" in values else chosen.lambda_ent
             chosen = chosen.model_copy(update={"lambda_ent": weight})
-            reach = len({end for lo, hi, _ in term for end in (lo, hi)}) / size  # the share of concepts it links
-            found |= {"rho": scale, "lambda_ent": weight, "reach": reach}
+            found |= {"rho": scale, "lambda_ent": weight, "reach": entity_kernels.reach(term, size)}
             if values.get("screen"):
                 screen = entity_kernels.screened(grown, rows_at(threshold, drop), term, pairs, own["mention"][0])
                 return values | found | screen

@@ -18,9 +18,10 @@ RULE = GATE["rule"]["gate"]
 QUARTERS = ["l36@b6", "w24@b6"]
 NAMES = [*gate.graphs_of(GATE), *QUARTERS]
 NOISE = {
-    "gain": {"lift-mutual": 0.01, "today-mutual": 0.01},
+    "gain": {"lift-mutual": 0.01, "today-mutual": 0.03},
     "cohesion": {"lift-mutual": 0.05, "today-mutual": 0.005},
     "fall": {"dev": 0.01, "dev-cyr": 0.01},
+    "topic_fall": {"cal": 0.01, "dev": 0.01},
 }
 Marks = dict[Any, dict[str, Any]]  # a point's markers by `base`, `grain` or an `eta`
 
@@ -69,8 +70,15 @@ def test_the_gate_design_is_fixed_before_the_load() -> None:
     assert stacked["seed"] == [live["seed"]] and live["lambda_ent"] == RULE["grain"]["eta"] == 0
     assert all(live[key] == RULE["grain"][key] for key in ("reference_concepts", "max_factor_l2"))
     assert RULE["grain"]["cell"] == f"{live['entity_term']['kernel']}-mutual"
-    keys = {*Profile.model_fields, "threshold", "cell", "eta", "seed"}
+    keys = {*Profile.model_fields, "threshold", "cell", "eta", "seed", "drop"}
     assert all(set(found) <= keys for found in GATE["grids"].values())
+    dropped = {name: found.get("drop") for name, found in GATE["grids"].items()}  # the guard's load has seven labels
+    assert dropped == {name: [["date"]] for name in dropped} | {
+        RULE["stack"]["grid"]: None
+    }  # the stack's, the product's
+    grain = SCALE["rule"]["noise"]["grain"]  # #282's topic falls against today's: uncapped, on cal and dev
+    assert RULE["topic"] == {"fall": grain["fall"], "cap_fall": grain["cap_fall"]}
+    assert GATE["rule"]["joint"]["topic"] == grain["floor_fall"]
 
 
 def test_the_gate_picks_the_smallest_eta_within_tolerance_of_the_best_smaller_gain() -> None:
@@ -81,6 +89,8 @@ def test_the_gate_picks_the_smallest_eta_within_tolerance_of_the_best_smaller_ga
     assert [e["gains"] for e in found["etas"]][1] == {"cal": 0.02, "dev": 0.02}
     assert found["pick"] == 0.1 and found["outcome"] == "set"  # 0.15's 0.025 is the best; 0.1 is within 0.01
     assert found["tolerance"] == 0.02  # #278's floor over this run's falls
+    wide = gate.decide(GATE, NOISE | {"topic_fall": {"cal": 0.04, "dev": 0.01}}, grids(cal=cal, dev=dev))
+    assert wide["tolerance"] == 0.04  # a fall over the floor widens it
 
 
 def test_without_a_candidate_the_weight_stays_0_and_every_failed_rule_is_named() -> None:
@@ -127,26 +137,30 @@ def test_an_eta_is_judged_against_the_term_at_0_not_against_today_s_map() -> Non
 
 def test_an_eta_is_read_at_the_narrower_cohesion_tolerance_beside_its_own() -> None:
     drift = graph(marks={0.1: {"entity_cohesion_l2": 0.18}})  # 0.02: within lift's 0.05, beyond today's 0.005
-    found = gate.decide(GATE, NOISE, grids(cal_cyr=drift))
+    found = gate.decide(GATE, NOISE, grids(cal_cyr=drift, dev=graph({0.05: -0.001})))
     assert found["etas"][1]["failed"] == [] and found["etas"][1]["holds_narrow"] is False
+    assert found["etas"][0]["failed"] == ["gain:dev"]  # a loss, not a cohesion that fails at the narrower tolerance
     assert all(e["holds_narrow"] for e in found["etas"] if e["eta"] != 0.1)
 
 
-def exports(directory: Path, name: str, rows: list[tuple[str, list[tuple[str, int]]]]) -> None:
-    """An export of chunks by text hash, each with its (label, kind) links."""
-    links = [(row, entity, kind) for row, (_, held) in enumerate(rows) for entity, (_, kind) in enumerate(held)]
-    labels = [label for _, held in rows for label, _ in held]
-    hashes = np.array([h for h, _ in rows])
-    np.savez(directory / name, hashes=hashes, links=np.array(links).reshape(-1, 3), link_labels=np.array(labels))
+def exports(directory: Path, name: str, rows: list[tuple[str, list[tuple[str, int, float]]]]) -> None:
+    """An export of chunks by text hash, each with its (label, kind, score) links."""
+    links = [(row, entity, kind) for row, (_, held) in enumerate(rows) for entity, (_, kind, _) in enumerate(held)]
+    labels, scores = [link[0] for _, held in rows for link in held], [link[2] for _, held in rows for link in held]
+    hashes, linked = np.array([h for h, _ in rows]), np.array(links).reshape(-1, 3)
+    np.savez(directory / name, hashes=hashes, links=linked, link_labels=np.array(labels), link_scores=np.array(scores))
 
 
 def test_the_links_that_differ_are_counted_by_label_on_the_chunks_both_exports_hold(tmp_path: Path) -> None:
-    exports(tmp_path, "new.npz", [("a", [("p", 0), ("p", 0), ("q", 0)]), ("b", [("p", 0)]), ("n", [("p", 0)])])
-    exports(tmp_path, "old.npz", [("a", [("p", 0), ("d", 0), ("p", 1)]), ("b", [("p", 0), ("q", 0)]), ("o", [])])
+    p, q = ("p", 0, 0.9), ("q", 0, 0.9)
+    exports(tmp_path, "new.npz", [("a", [p, p, q]), ("b", [p]), ("n", [p])])
+    # the name link's entity (1) keeps a mention at 0.5 (b's q), so only the count of mentions leaves it out
+    exports(tmp_path, "old.npz", [("a", [p, ("p", 1, 0.9), ("d", 0, 0.9)]), ("b", [p, q, ("p", 0, 0.4)]), ("o", [])])
     with np.load(tmp_path / "new.npz") as new, np.load(tmp_path / "old.npz") as old:
-        # a: p 2 against 1, q 1 against 0; b: q 0 against 1; the date and the name link apart; n and o unshared
-        assert gate.differ(dict(new), dict(old), ["d"]) == round(3 / 5, 4)
-        assert gate.differ(dict(old), dict(old), []) == 0.0
+        # a: p 2 against 1, q 1 against 0; b: q 0 against 1; the date, the name link and the link under 0.5 apart;
+        # n and o unshared
+        assert gate.differ(dict(new), dict(old), ["d"], 0.5) == round(3 / 5, 4)
+        assert gate.differ(dict(old), dict(old), [], 0.5) == 0.0
 
 
 def stacked(directory: Path, **changes: Any) -> None:
@@ -154,7 +168,9 @@ def stacked(directory: Path, **changes: Any) -> None:
     replay."""
     replay: dict[str, Any] = {"communities_l1": 30, "communities_l2": 10, "share_max_l2": 0.3, "resolution_l2": 0.25}
     replay |= {"entity_rho": 3.7, "entity_reach": 0.96, "entity_share": 0.16123}
-    found: dict[str, Any] = {"run": {"epoch": 9, "seed": 42}, "epoch": 9, "replay": replay | changes}
+    replay |= changes
+    stored = {"concepts": 300} | {key: replay[key] for key in gate.STORED}  # the run's own metrics
+    found: dict[str, Any] = {"run": {"epoch": 9, "seed": 42, "metrics": stored}, "epoch": 9, "replay": replay}
     found["graph"] = {"concepts": 300, "memberships": 900, "related_pairs": 1200}
     (directory / "stack.json").write_text(json.dumps(found), encoding="utf-8")
     final = point(memberships=900, related_pairs=1200)
@@ -164,23 +180,31 @@ def stacked(directory: Path, **changes: Any) -> None:
     shown["entity_share"] = 0.1612  # the panel's four decimals
     grid = directory / f"{RULE['stack']['arm']}.{RULE['stack']['grid']}.shape.json"
     grid.write_text(json.dumps([shown]), encoding="utf-8")
-    exports(directory, RULE["stack"]["export"], [("a", [("p", 0)])])
-    exports(directory, RULE["stack"]["round"], [("a", [("p", 0), ("date", 0)])])
+    exports(directory, RULE["stack"]["export"], [("a", [("p", 0, 0.9)])])
+    exports(directory, RULE["stack"]["round"], [("a", [("p", 0, 0.9), ("date", 0, 0.9), ("q", 0, 0.4)])])
 
 
 def test_the_controls_pass_only_where_the_replay_is_the_harness_s_point_on_the_stack_s_graph(tmp_path: Path) -> None:
     stacked(tmp_path)
     found = gate.controls(GATE, tmp_path)
-    assert found["passed"] and found["links_differ"] == 0.0  # the round's dates apart; rho to its last bits
+    assert found["passed"] and found["links_differ"] == 0.0  # the round's dates and links under 0.5 apart; rho exact
     assert gate.same(None, None) and not gate.same(None, 0.0) and not gate.same(0.0, None)  # a marker one side lacks
     for changes in ({"communities_l2": 11}, {"entity_reach": 0.95}, {"resolution_l2": None}, {"entity_share": 0.1613}):
         stacked(tmp_path, **changes)
-        assert gate.controls(GATE, tmp_path)["checks"] == {"epoch": True, "seed": True, "graph": True, "run": False}
+        checks = {"epoch": True, "stored": True, "seed": True, "graph": True, "run": False}
+        assert gate.controls(GATE, tmp_path)["checks"] == checks
     stacked(tmp_path)
     found = json.loads((tmp_path / "stack.json").read_text(encoding="utf-8"))
-    for key, value in (("epoch", 8), ("graph", {"concepts": 301, "memberships": 900, "related_pairs": 1200})):
+    run, metrics = found["run"], found["run"]["metrics"]
+    for check, key, value in (
+        ("epoch", "epoch", 8),
+        ("graph", "graph", {"concepts": 301, "memberships": 900, "related_pairs": 1200}),
+        ("seed", "run", run | {"seed": 7}),
+        ("stored", "run", run | {"metrics": metrics | {"entity_rho": 3.6}}),  # another run's edges
+        ("stored", "run", run | {"metrics": metrics | {"concepts": 301}}),
+    ):
         (tmp_path / "stack.json").write_text(json.dumps(found | {key: value}), encoding="utf-8")
-        assert gate.controls(GATE, tmp_path)["checks"][key] is False
+        assert gate.controls(GATE, tmp_path)["checks"][check] is False, (check, value)
 
 
 def saved(directory: Path, name: str, grid: str, points: list[dict[str, Any]], batch: int | None = None) -> None:
@@ -202,12 +226,22 @@ def test_a_stage_runs_only_after_the_controls_and_reads_the_quarters_of_each_arm
     (tmp_path / "controls.json").write_text(json.dumps({"passed": True}), encoding="utf-8")
     rng = np.random.default_rng(0)
     for name in ("cal", "dev", "dev-cyr"):
-        jitter = [point(**RULE["grain"], seed=s, entity_cohesion_l1=0.3 + 0.01 * rng.normal()) for s in range(50)]
+        topic = 0.05 if name == "dev" else 0.0  # dev's topic agreement moves beyond 0.02 between two blocks of seeds
+        jitter = [
+            point(
+                **RULE["grain"],
+                seed=s,
+                entity_cohesion_l1=0.3 + 0.01 * rng.normal(),
+                ami_topic_l2=0.6 + topic * rng.normal(),
+            )
+            for s in range(50)
+        ]
         noisy = [p | {"cell": cell} for cell in ("lift-mutual", "today-mutual") for p in jitter]
         saved(tmp_path, name, "gate-noise", noisy)
     found = gate.run("noise", GATE, tmp_path)
     assert set(found["gain"]) == set(found["cohesion"]) == {"lift-mutual", "today-mutual"}
-    assert set(found["fall"]) == {"dev", "dev-cyr"}
+    assert set(found["fall"]) == {"dev", "dev-cyr"} and found["fall"]["dev"] == 0.02  # #278's, capped
+    assert set(found["topic_fall"]) == {"cal", "dev"} and found["topic_fall"]["dev"] > 0.02  # #282's, uncapped
     (tmp_path / "noise.json").write_text(json.dumps(NOISE), encoding="utf-8")
     graphs = gate.graphs_of(GATE)
     for name in RULE["quarters"]:  # the four quarters' panels: three earlier quarters each

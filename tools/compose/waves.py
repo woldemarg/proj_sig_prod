@@ -8,7 +8,8 @@ The directory's text files, in path order, are cut into `--waves` contiguous par
 until the corpus's newest epoch covers its newest sealed batch and the run on that epoch is served. Only then does
 the next part start, so the coalescing of runs (PL-106) skips no wave's epoch. After each wave it reads, as an
 operator, the corpus's status, the served run's health report and the map's top level, and writes them to
-`<out>/wave-<n>.json`. A run not served within the deadline stops the load.
+`<out>/wave-<n>.json`. A run not served within the deadline stops the load; a re-run resumes at the first wave
+without its file.
 """
 
 import argparse
@@ -53,8 +54,11 @@ def load(
     sleep: loader.Sleep = time.sleep,
     polls: int = POLLS,
 ) -> None:
-    """Each wave loaded, then waited for until its run is served (`served`), then read into `<out>/wave-<n>.json`."""
+    """Each wave loaded, then waited for until its run is served (`served`), then read into `<out>/wave-<n>.json`; a
+    wave whose file exists was read before a stop and is not loaded again."""
     for n, part in enumerate(parts(documents, waves), 1):
+        if (path := out / f"wave-{n}.json").exists():
+            continue
         states, sealed = loader.load(api, corpus, f"wave {n} of {waves}", part, sleep)
         for _ in range(polls):
             if epoch := served(api, corpus):
@@ -66,7 +70,7 @@ def load(
         found |= {"status": read(api, f"/v1/corpora/{corpus}/status")}
         found |= {"health": read(api, f"/v1/corpora/{corpus}/health-report", run_id=epoch["run"]["run_id"])}
         found |= {"map": read(api, f"/v1/corpora/{corpus}/map")}
-        (out / f"wave-{n}.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
+        path.write_text(json.dumps(found, indent=1), encoding="utf-8")
         print(f"wave {n}: {sum(states.values())} documents, epoch {epoch['epoch']} served", file=sys.stderr)
 
 

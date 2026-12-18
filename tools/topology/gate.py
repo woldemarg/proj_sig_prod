@@ -1,15 +1,17 @@
 """S1.5's gate (`docs/plans/scale-mechanisms.md`, «S1.5 The gate»; every rule in `design-gate.json`, committed
 before the load): on the export of a live load, today's detection (`base`), the grain (`grain`) and the grain with
-the entity term at each `eta`, each judged against `base`, and the `eta` picked; before that, the stack's current
+the entity term at each `eta`, each judged against `base`, and the `eta` picked; before that, the stack's served
 run against the harness on the same graph (`controls`).
 
-    IG_ADMIN_DATABASE_URL=<administrator> python gate.py stack <design> <dir> <corpus>
-                          the corpus's current run and the product's replay of it, cold; `<dir>/stack.json`
+    IG_ADMIN_DATABASE_URL=<administrator> python gate.py stack <design> <dir> <run_id>
+                          the run served after the last wave (`waves.py`'s `wave-<n>.json`) and the product's replay
+                          of it, cold; `<dir>/stack.json`
     python gate.py controls <design> <dir>
                           control 3: `stack.json` against the harness's regrowth in the stack's order and its
                           `gate-stack` point; `<dir>/controls.json`
     python gate.py noise <design> <dir>
-                          the tolerances, as #278's (`joint.noise`), from the `gate-noise` grids; `<dir>/noise.json`
+                          the tolerances, as #278's (`joint.noise`), and the topic falls uncapped, as #282's grain
+                          stage, from the `gate-noise` grids; `<dir>/noise.json`
     python gate.py decide <design> <dir>
                           steps 5, 6 and 8 on the sets', quarters' and guard's grids; `<dir>/decide.json`
 
@@ -25,6 +27,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+import entity_layer
 import joint
 import numpy as np
 import scale
@@ -32,11 +35,11 @@ import topology
 
 Grids = joint.Grids
 
-# The corpus's current run (10 §8: `analytics_api.runs_v1`), its profile's body and its health report.
-CURRENT = """
-SELECT r.run_id, r.based_on_epoch, r.metrics, p.config FROM analytics_api.runs_v1 r
+# A named run (10 §8: a consumer names the run it reads; `analytics_api.runs_v1`), its profile's body and its report.
+NAMED = """
+SELECT r.corpus_id, r.based_on_epoch, r.metrics, p.config FROM analytics_api.runs_v1 r
 JOIN pipeline_api.profiles_v1 p ON p.profile_id = r.analytics_profile
-WHERE r.corpus_id = %(corpus)s AND r.current
+WHERE r.run_id = %(run)s
 """
 HEALTH = "SELECT layer, marker, value FROM analytics_api.health_reports_v1 WHERE run_id = %(run)s ORDER BY 1, 2"
 GRAPH = ("concepts", "memberships", "related_pairs")  # the latent graph's, in both the export and the harness's panel
@@ -51,10 +54,11 @@ RUN = {
     "entity_reach": "reach",
 }
 ROUNDED = {"entity_share": 0.5e-4}  # the harness's panel keeps four decimals
+STORED = ("entity_share", "entity_rho", "entity_reach")  # the edges' alone, so the run's own, not a detection's
 
 
-def stack(url: str, corpus: str, timeout: float = 600.0) -> dict[str, Any]:
-    """The corpus's current run (its epoch, metrics, profile seed and health report) and, on the newest epoch's
+def stack(url: str, run: str, timeout: float = 600.0) -> dict[str, Any]:
+    """A named run (its corpus, epoch, metrics, profile seed and health report) and, on its corpus's newest epoch's
     export, the latent graph's counts and the product's replay of the run: `ig_analytics.run`'s steps at the run's
     profile, cold (no previous levels), as the harness detects. The served run itself starts from its predecessor."""
     import psycopg
@@ -62,8 +66,8 @@ def stack(url: str, corpus: str, timeout: float = 600.0) -> dict[str, Any]:
     from ig_analytics.profile import Profile
 
     with psycopg.connect(url, autocommit=True) as conn:  # the export takes its own read-only transaction
-        [(run_id, epoch, metrics, config)] = conn.execute(CURRENT, {"corpus": corpus}).fetchall()
-        report = conn.execute(HEALTH, {"run": run_id}).fetchall()
+        [(corpus, epoch, metrics, config)] = conn.execute(NAMED, {"run": run}).fetchall()
+        report = conn.execute(HEALTH, {"run": run}).fetchall()
         profile = Profile.model_validate(config)
         found = export.read(conn, corpus, timeout, profile.entity_term is not None)
     if found is None:
@@ -74,7 +78,7 @@ def stack(url: str, corpus: str, timeout: float = 600.0) -> dict[str, Any]:
     levels, grain = detect.detected(found.concepts, edges, profile, ({}, {}), found.redirects)
     replay = health.report(found, edges, levels, grain, term)["supergraph"]
     return {
-        "run": {"run_id": str(run_id), "epoch": epoch, "seed": profile.seed, "metrics": metrics},
+        "run": {"run_id": run, "corpus": corpus, "epoch": epoch, "seed": profile.seed, "metrics": metrics},
         "report": [{"layer": layer, "marker": marker, "value": value} for layer, marker, value in report],
         "epoch": found.epoch,
         "graph": {"concepts": len(found.concepts), "memberships": sum(found.concepts.values())}
@@ -83,18 +87,17 @@ def stack(url: str, corpus: str, timeout: float = 600.0) -> dict[str, Any]:
     }
 
 
-def differ(new: dict[str, np.ndarray], old: dict[str, np.ndarray], drop: list[str]) -> float:
-    """The share of mention links that differ between two exports of one corpus, a read-out: on the chunks both hold
-    (by their text's hash), the links of each label but `drop`, counted per chunk; the difference over the larger."""
+def differ(new: dict[str, np.ndarray], old: dict[str, np.ndarray], drop: list[str], threshold: float) -> float:
+    """The share of mention links that differ between two exports of one corpus, a read-out: each kept at the
+    extractor's `threshold` and less the labels `drop` (`entity_layer`), on the chunks both hold (by their text's
+    hash), the links of each label counted per chunk; the difference over the larger."""
 
     def counted(data: dict[str, np.ndarray]) -> Counter[tuple[str, str]]:
+        data = entity_layer.without(entity_layer.kept(data, threshold), drop)
         hashes, links = data["hashes"], data["links"]
         mentions = links[:, 2] == 0
-        return Counter(
-            (str(hashes[row]), str(label))
-            for row, label in zip(links[mentions, 0], data["link_labels"][mentions], strict=True)
-            if str(label) not in drop
-        )
+        labels = data["link_labels"][mentions]
+        return Counter((str(hashes[row]), str(label)) for row, label in zip(links[mentions, 0], labels, strict=True))
 
     shared = set(map(str, new["hashes"])) & set(map(str, old["hashes"]))
     left, right = counted(new), counted(old)
@@ -112,24 +115,27 @@ def same(a: Any, b: Any, rounded: float = 0.0) -> bool:
 
 
 def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
-    """Control 3 on `stack.json`: the replay is on the run's epoch; the harness's regrowth of the export in the stack's
-    batches (`stack.arm`, at the design's first seed) holds the export's latent graph; its `gate-stack` point, one
-    detection at the run's profile and seed, is the replay. The share of links that differ from the round's layer, less
-    `drop`, is read out."""
+    """Control 3 on `stack.json`: the replay is on the run's epoch, and what the edges alone decide (`STORED`) and the
+    concept count are the run's stored metrics; the harness's regrowth of the export in the stack's batches
+    (`stack.arm`, at the design's first seed) holds the export's latent graph; its `gate-stack` point, one detection at
+    the run's profile and seed, is the replay. The share of links that differ from the round's layer, both kept at
+    `base`'s threshold and less `drop`, is read out."""
     rule = design["rule"]["gate"]["stack"]
     found = scale.read(directory, "stack")
     final = scale.finals(directory, rule["arm"])[0]
     [point] = scale.read(directory, f"{rule['arm']}.{rule['grid']}.shape")
     graph = {key: [found["graph"][key], final[key]] for key in GRAPH}
     run = {key: [found["replay"][key], point.get(theirs)] for key, theirs in RUN.items()}
+    stored, replay = found["run"]["metrics"], found["graph"] | found["replay"]
     checks = {
         "epoch": found["epoch"] == found["run"]["epoch"],
+        "stored": all(same(stored.get(key), replay[key]) for key in ("concepts", *STORED)),
         "seed": point["seed"] == found["run"]["seed"],
         "graph": all(same(a, b) for a, b in graph.values()),
         "run": all(same(a, b, ROUNDED.get(key, 0.0)) for key, (a, b) in run.items()),
     }
     with np.load(directory / rule["export"]) as new, np.load(directory / rule["round"]) as old:
-        links = differ(dict(new), dict(old), rule["drop"])
+        links = differ(dict(new), dict(old), rule["drop"], design["rule"]["gate"]["base"]["threshold"])
     return {"checks": checks, "passed": all(checks.values()), "graph": graph, "run": run, "links_differ": links}
 
 
@@ -143,8 +149,9 @@ def decide(design: dict[str, Any], noised: dict[str, Any], grids: Grids) -> dict
     a point against another on the same graph and seed:
 
     - `grain` and the term at each `eta` against `base`: ready wherever `base` is (`scale.ready`); topic agreement at
-      both levels not below `base`'s by more than the larger of #278's floor and this run's falls (`scale.topical`);
-      on each `range` set, level 2's communities within the set's range (`grouping`) at every seed;
+      both levels not below `base`'s by more than the larger of #278's floor and this run's uncapped falls
+      (`topic_fall`, as #282's grain stage; `scale.topical`); on each `range` set, level 2's communities within the
+      set's range (`grouping`) at every seed;
     - each `eta` against the term at 0 (the `grain` point): #278's rules (`joint.assess`) at the cell's cohesion
       tolerance, and a median gain of at least 0 on each `gain` set;
     - a candidate is an `eta` that passes both; of those whose smaller gain is within the cell's gain tolerance of the
@@ -154,7 +161,7 @@ def decide(design: dict[str, Any], noised: dict[str, Any], grids: Grids) -> dict
     Each `eta` is also judged at `read_cell`'s cohesion tolerance, a read-out."""
     rule = design["rule"]["gate"]
     arms, cell = scale.arms_of(list(grids)), rule["grain"]["cell"]
-    tolerance = max(design["rule"]["joint"]["topic"], *noised["fall"].values())
+    tolerance = max(design["rule"]["joint"]["topic"], *noised["topic_fall"].values())
     ranges = design["rule"]["grouping"]["l2_range"]
 
     def against_base(values: dict[str, Any]) -> list[str]:
@@ -172,21 +179,19 @@ def decide(design: dict[str, Any], noised: dict[str, Any], grids: Grids) -> dict
         return failed
 
     def held(values: dict[str, Any], noise: dict[str, Any]) -> tuple[list[str], dict[str, float]]:
+        """The graphs where #278's rules fail, and the gains on the `gain` sets."""
         found = {name: joint.assess(design, noise, grids, arms[name], values, rule["grain"]) for name in grids}
         gains = {name: found[name]["gain"] for name in rule["gain"]}
-        failed = [f"holds:{name}" for name, f in found.items() if not f["holds"]]
-        return failed + [f"gain:{name}" for name, gain in gains.items() if gain < 0], gains
+        return [f"holds:{name}" for name, f in found.items() if not f["holds"]], gains
 
     narrow = noised | {"cohesion": {cell: noised["cohesion"][rule["read_cell"]]}}
     grain = against_base(rule["grain"])
     etas: list[dict[str, Any]] = []
     for eta in rule["etas"]:
         values = rule["grain"] | {"eta": eta}
-        failed, gains = held(values, noised)
-        etas.append(
-            {"eta": eta, "failed": against_base(values) + failed, "gains": gains}
-            | {"holds_narrow": not held(values, narrow)[0]}
-        )
+        holds, gains = held(values, noised)
+        failed = against_base(values) + holds + [f"gain:{name}" for name, gain in gains.items() if gain < 0]
+        etas.append({"eta": eta, "failed": failed, "gains": gains, "holds_narrow": not held(values, narrow)[0]})
     kept = [e for e in etas if not e["failed"]]
     pick = None
     if kept:
@@ -204,11 +209,13 @@ def run(command: str, design: dict[str, Any], directory: Path) -> dict[str, Any]
         raise SystemExit("no stage: the controls have not passed (gate.py controls)")
     graphs = graphs_of(design)
     if command == "noise":
-        chosen = design["rule"]["noise"]
-        found = scale.stage_grids(design, directory, chosen["grid"], graphs, [*chosen["gain"], *chosen["fall"]])
-        if need := [name for name in [*chosen["gain"], *chosen["fall"]] if name not in found]:
+        chosen, wide = design["rule"]["noise"], design["rule"]["gate"]["topic"]
+        names = [*chosen["gain"], *chosen["fall"], *wide["fall"]]
+        found = scale.stage_grids(design, directory, chosen["grid"], graphs, names)
+        if need := [name for name in names if name not in found]:
             return {"need": need}
-        return joint.noise(chosen, {s: found[s] for s in chosen["gain"]}, {s: found[s] for s in chosen["fall"]})
+        nulls = joint.noise(chosen, {s: found[s] for s in chosen["gain"]}, {s: found[s] for s in chosen["fall"]})
+        return nulls | {"topic_fall": joint.noise(chosen | wide, {}, {s: found[s] for s in wide["fall"]})["fall"]}
     rule, names = design["rule"]["gate"], [*graphs]
     names += [q for s in rule["quarters"] for q in scale.quarters(design, directory, graphs[s], s)]
     stages = [scale.stage_grids(design, directory, grid, graphs, names) for grid in rule["grids"]]
@@ -226,13 +233,13 @@ def main() -> int:
     parser.add_argument("command", choices=("stack", "controls", "noise", "decide"))
     parser.add_argument("design", type=Path)
     parser.add_argument("dir", type=Path)
-    parser.add_argument("corpus", nargs="?")
+    parser.add_argument("run", nargs="?", help="stack: the run's id, served after the last wave")
     args = parser.parse_args()
     design = json.loads(args.design.read_text(encoding="utf-8"))
     if args.command == "stack":
-        if not args.corpus or not (url := os.environ.get("IG_ADMIN_DATABASE_URL")):
-            parser.error("stack needs a corpus and IG_ADMIN_DATABASE_URL")
-        found = stack(url, args.corpus)
+        if not args.run or not (url := os.environ.get("IG_ADMIN_DATABASE_URL")):
+            parser.error("stack needs a run's id and IG_ADMIN_DATABASE_URL")
+        found = stack(url, args.run)
     else:
         found = run(args.command, design, args.dir)
     found["provenance"] = topology.provenance(args.design)

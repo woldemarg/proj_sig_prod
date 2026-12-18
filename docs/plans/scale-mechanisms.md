@@ -278,6 +278,11 @@ each rule on fabricated results. The design fixes the two open choices:
 - **Each `eta` at its own cell's cohesion tolerance,** against the term at 0 on the same points. The same judgement
   at `today`-mutual's tolerance is a read-out, as in #282.
 
+Every grid but the stack's own drops `date`: #282's Gemini graphs, the guard, come from a load with seven labels and
+are judged on the product's six, as #282 judged them. Topic agreement against `base` is read at the larger of #278's
+0.02 and this run's uncapped falls on `cal` and `dev`, as #282's grain stage read it; #278's rules keep their falls
+capped at 0.02.
+
 S1.4a left online centring out of S1, so the gate has no `means` arm and no arm with one fitted script.
 
 **S1.5b, the run:**
@@ -286,14 +291,16 @@ S1.4a left online centring out of S1, so the gate has no `means` arm and no arm 
    no local GPU). The 36-topic corpus goes in four waves through the normal flow (`waves.py`: its files in path
    order, four contiguous quarters). After a wave its last batch is sealed and the load waits until the served run is
    based on the wave's last epoch; the map is read; then the next wave. One uninterrupted load would let the
-   coalescing skip a quarter's epoch (PL-106). No campaign is started.
+   coalescing skip a quarter's epoch (PL-106). A re-run after a stop resumes at the first wave without its file. No
+   campaign is started.
 2. The stack's vectors and six-label links exported to the harness.
-3. **Controls:** the stack's last run equals the harness on the same graph and seed (concepts, both levels, largest
-   share, level 2's resolution, `rho`, reach, the entity share at the harness's four decimals; the factors follow
-   from the concepts). The stack's run starts from its
-   predecessor, so `gate.py stack` replays it cold through the product's own steps, as the harness detects. The
-   harness's regrowth in the stack's batches gives the graph, and its point at the run's profile and seed the run.
-   The share of links that differ from #282's filtered layer is reported.
+3. **Controls:** the run served after the last wave, named by its id, equals the harness on the same graph and seed
+   (concepts, both levels, largest share, level 2's resolution, `rho`, reach, the entity share at the harness's four
+   decimals; the factors follow from the concepts). The run starts from its predecessor, so `gate.py stack` replays
+   it cold through the product's own steps, as the harness detects; what the edges alone decide (the entity share,
+   `rho`, reach) and the concept count equal the run's stored metrics. The harness's regrowth in the stack's batches
+   gives the graph, and its point at the run's profile and seed the run. The share of links that differ from #282's
+   layer, both kept at 0.5 and less `date`, is reported.
 4. **Arms** on the export, three growth seeds, ten detection seeds, cohesion at 25: `base` (today's on the new
    layer), `grain`, and `all` (the grain with the term) at `eta` 0, 0.05, 0.10, 0.15, 0.20. Sets and quarters as in
    #282, and #282's Gemini graphs as the guard.

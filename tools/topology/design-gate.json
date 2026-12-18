@@ -34,12 +34,12 @@
     "seed_gate": false,
     "joint": {"key": "cell", "zero": {"eta": 0, "lambda_ent": 0}, "topic": 0.02, "balance": 0.02, "share": 0.5},
     "noise": {"draws": 10000, "quantile": 0.95, "seed": 0, "block": 10, "floor_gain": 0.01, "floor_cohesion": 0.005, "grid": "gate-noise", "gain": ["cal", "dev"], "fall": ["dev", "dev-cyr"], "key": "cell", "cap_fall": 0.02},
-    "gate": {"base": {"threshold": 0.5, "reference_concepts": null, "max_factor_l2": 10, "cell": "lift-mutual", "eta": 0}, "grain": {"threshold": 0.5, "reference_concepts": 246, "max_factor_l2": 10, "cell": "lift-mutual", "eta": 0}, "etas": [0.05, 0.1, 0.15, 0.2], "gain": ["cal", "dev"], "range": ["l36"], "read_cell": "today-mutual", "grids": ["gate-base", "gate"], "quarters": ["l36", "w24"], "stack": {"arm": "s1-stack-l36", "grid": "gate-stack", "export": "l36-qwen3.npz", "round": "l36-qwen3-round.npz", "drop": ["date"]}}
+    "gate": {"base": {"threshold": 0.5, "reference_concepts": null, "max_factor_l2": 10, "cell": "lift-mutual", "eta": 0}, "grain": {"threshold": 0.5, "reference_concepts": 246, "max_factor_l2": 10, "cell": "lift-mutual", "eta": 0}, "etas": [0.05, 0.1, 0.15, 0.2], "gain": ["cal", "dev"], "range": ["l36"], "topic": {"fall": ["cal", "dev"], "cap_fall": 1.0}, "read_cell": "today-mutual", "grids": ["gate-base", "gate"], "quarters": ["l36", "w24"], "stack": {"arm": "s1-stack-l36", "grid": "gate-stack", "export": "l36-qwen3.npz", "round": "l36-qwen3-round.npz", "drop": ["date"]}}
   },
   "grids": {
-    "gate-base": {"threshold": [0.5], "max_factor_l2": [10], "reference_concepts": [null], "cell": ["lift-mutual"], "eta": [0]},
-    "gate": {"threshold": [0.5], "max_factor_l2": [10], "reference_concepts": [246], "cell": ["lift-mutual"], "eta": [0, 0.05, 0.1, 0.15, 0.2]},
-    "gate-noise": {"threshold": [0.5], "max_factor_l2": [10], "reference_concepts": [246], "cell": ["today-mutual", "lift-mutual"], "eta": [0], "seed": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]},
+    "gate-base": {"threshold": [0.5], "drop": [["date"]], "max_factor_l2": [10], "reference_concepts": [null], "cell": ["lift-mutual"], "eta": [0]},
+    "gate": {"threshold": [0.5], "drop": [["date"]], "max_factor_l2": [10], "reference_concepts": [246], "cell": ["lift-mutual"], "eta": [0, 0.05, 0.1, 0.15, 0.2]},
+    "gate-noise": {"threshold": [0.5], "drop": [["date"]], "max_factor_l2": [10], "reference_concepts": [246], "cell": ["today-mutual", "lift-mutual"], "eta": [0], "seed": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]},
     "gate-stack": {"threshold": [0.5], "max_factor_l2": [10], "reference_concepts": [246], "cell": ["lift-mutual"], "eta": [0], "seed": [42]}
   },
   "arms": [

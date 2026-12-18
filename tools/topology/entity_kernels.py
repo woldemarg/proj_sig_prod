@@ -120,6 +120,11 @@ def edges(cell: str, rows: int, peers: int) -> Term:
     ]
 
 
+def reach(entity: Pairs, size: int) -> float:
+    """The share of the `size` concepts the term links, as the analytics service's `entity_reach`."""
+    return len({u for lo, hi, _ in entity for u in (lo, hi)}) / size
+
+
 def rho(semantic: Pairs, entity: Pairs, size: int, lambda_sem: float) -> float:
     """The scale that puts the entity term against the semantic one: the semantic weight a concept, over the entity
     weight a concept the term reaches, faded by the share of concepts it reaches where that is under `REACH`."""
