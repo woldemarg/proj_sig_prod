@@ -150,7 +150,16 @@ bound no level-2 community held over half on any of them; it cannot split what n
 a level-1 community that holds over half alone. On the calibration graphs it moved the 2 of 12 maps over half and
 passed every rule; fixed resolutions of 0.5 to 1 raised level 2's agreement with the topics more, but broke the level-1
 to level-2 ratio
-([report](../../reports/domain-balance-experiments.md)). With `lambda_ent` 0 every component of the related-pairs
+([report](../../reports/domain-balance-experiments.md)). [Proposed, PL-128] It also sets `reference_concepts` 246, the
+median concepts of the scale rehearsal's calibration graphs, and `max_factor_l2` 10. At fixed resolutions level 2
+merged as the map widened, to 5–7 communities on 36 topics against a range of 8–70. On the rehearsal's saved graphs
+this detection gives the rehearsal's points at `p` 1 with the narrowing bound at every seed, and is ready wherever
+today's is: on the hold-out sets, at every earlier quarter of the two widest growths and on the Gemini sets. On 36
+topics (470–512 concepts, factors 1.9–2.1) level 2 holds 9–11 communities, its agreement with the topics rises from
+0.322 to 0.418 and its largest share falls from 0.45 to 0.26 (medians; [plan](../../plans/scale-mechanisms.md),
+[rehearsal](../../reports/scale-rehearsal-experiments.md)). The cap is the identity on every measured graph: it stops
+level 2's factor at about 2,500 concepts, where level 2 would hold about 50 communities, under the map's 200 nodes.
+With `lambda_ent` 0 every component of the related-pairs
 graph is at least one community; on the set the largest held 99–100 % of the concepts. The demo profile stays the
 reference corpus's and the stub stack's.
 
