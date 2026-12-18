@@ -1,9 +1,11 @@
 # The extractor's threshold and the entity weight, picked together: pre-registered experiments (issue #278)
 
-**Status: revision 1, pre-registered; nothing run.** This plan, the harness `tools/topology` (`topology.py`,
-`entity_layer.py`, `joint.py`, `extraction.py`) and `design-joint.json` fix every rule before any result of this round
-exists. A rule changed after a result is a new revision of this file, with the reason. The results go to
-`docs/reports/joint-calibration-experiments.md`.
+**Status: run, keep 0.5 and 0** ([report](../reports/joint-calibration-experiments.md)). Stages 0, 2 and 3 and the
+probe ran at `2a1ca2a`. No pair of threshold and weight is a candidate, so the hold-out, scale and guard had nothing to
+confirm. The probe's trigger fired (issue #280). The rest of this file is the plan as it stood before the run, plus
+one run-book line on the reference file the borrowed corpus needs. This plan, the harness `tools/topology`
+(`topology.py`, `entity_layer.py`, `joint.py`, `extraction.py`) and `design-joint.json` fix every rule before any
+result of this round exists. A rule changed after a result is a new revision of this file, with the reason.
 
 ## Question
 
@@ -243,6 +245,8 @@ is not computed again.
 
 1. Build t13–t36 (`corpus.py`), load L36 with the 0.3 profile, export it with its texts (`topology.py export ...
    --texts`) as `l36-qwen3.npz`; place its links on #260's Gemini export (`joint.py borrow`, `s360b-gemini.npz`).
+   `run` also loads the reference embedder's vectors of an arm's corpus: `s360b-qwen3.npz` is #260's Qwen3 export of
+   the same 360 documents, of which a frozen arm reads only the batch bounds.
 2. Controls 1–3 (`joint.py compare design-joint.json <old> <new> <dir>/compare.json`, `extraction.py same
    design-joint.json <texts> <dir>/same.json`); commit the stack check's `expect` and push.
 3. The two source arms' results are copied from #260's run: every `j-*` arm takes its frozen values from them, and
