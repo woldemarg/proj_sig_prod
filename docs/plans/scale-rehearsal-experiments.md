@@ -1,8 +1,12 @@
 # Growth rule, community grain and the entity term, rehearsed for scale on one corpus: pre-registered experiments (issue #282)
 
-**Status: pre-registered, not run.** This plan, the harness `tools/topology` (`topology.py`, `entity_layer.py`,
-`entity_kernels.py`, `joint.py`, `extraction.py`, `scale.py`) and `design-scale.json` fix every rule before any
-result of this round exists. A rule changed after a result is a new revision of this file, with the reason.
+**Status: run, keep today's on every stage** ([report](../reports/scale-rehearsal-experiments.md)). Every stage ran
+at `2fcb6d0`. Stage 1 kept the profile's means, stage 2 today's detection, and stage 3c found no candidate, so
+stage 3d had nothing to transfer; the leak check moved the dates' route to "keep extracting, leave out". The rest of
+this file is the plan as it stood before the run. This plan, the harness `tools/topology` (`topology.py`,
+`entity_layer.py`, `entity_kernels.py`, `joint.py`, `extraction.py`, `scale.py`) and `design-scale.json` fix every
+rule before any result of this round exists. A rule changed after a result is a new revision of this file, with the
+reason.
 
 ## Question
 
