@@ -6,7 +6,7 @@ requires-python = "==3.15.*"
 dependencies = [
     "httpx>=0.29.0",
     "ig-common",
-    "numpy==2.5.5",
+    "numpy==2.6.0rc1",
     "python-multipart>=0.0.34",
     "uvicorn>=0.55.0",
 ]

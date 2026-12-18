@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-vectors = ["numpy==2.5.5"]  # `centring`, for the services that read the latent layer's vectors
+vectors = ["numpy==2.6.0rc1"]  # `centring`, for the services that read the latent layer's vectors
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]
