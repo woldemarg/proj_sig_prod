@@ -116,12 +116,16 @@ def entity_edges(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, flo
     return supergraph.edges(found, 0.0, 1.0)
 
 
-def held_out(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float]) -> Held:
-    """The halves of a graph's mention layer, their terms and their scoring graphs, built once per graph."""
+Term = Callable[[GraphSnapshot, np.ndarray, dict[int, float]], list[supergraph.Edge]]
+
+
+def held_out(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float], kernel: Term = entity_edges) -> Held:
+    """The halves of a graph's mention layer, their terms under `kernel` (the supergraph's by default) and their
+    scoring graphs, built once per graph; the cross-chunk term is the supergraph's under every kernel."""
     nodes = range(len(grown.centroids))
     terms, scored, cross = [], [], []
     for part, kept in halves(links, anchors):
-        terms.append(entity_edges(grown, part, kept))
+        terms.append(kernel(grown, part, kept))
         scored.append(health.graph(nodes, ((lo, hi, w) for lo, hi, w, _, _ in terms[-1])))
         cross.append(health.graph(nodes, apart(grown, part, kept)))
     return Held((terms[0], terms[1]), (scored[0], scored[1]), (cross[0], cross[1]))
@@ -165,6 +169,14 @@ def cohesion(
 
 
 LINKED = ("links", "link_scores", "link_labels")  # an export's arrays of one row a link
+ROWS = ("x", "documents", "groups", "scripts", "hashes", "topics", "languages")  # an export's arrays of one row a row
+
+
+def mentioned(data: dict[str, Any], mention: np.ndarray) -> dict[str, Any]:
+    """The data with the mention links `mention` marks, and the name links of the entities that keep one."""
+    links = data["links"]
+    keep = mention | ((links[:, 2] == 1) & np.isin(links[:, 1], links[mention, 1]))
+    return data | {key: data[key][keep] for key in LINKED if key in data}
 
 
 def kept(data: dict[str, Any], threshold: float | None) -> dict[str, Any]:
@@ -176,10 +188,28 @@ def kept(data: dict[str, Any], threshold: float | None) -> dict[str, Any]:
         return data
     if "link_scores" not in data:
         raise SystemExit("a threshold needs the links' scores: export the corpus again")
-    links, scores = data["links"], data["link_scores"]
-    mention = (links[:, 2] == 0) & (scores >= threshold)
-    keep = mention | ((links[:, 2] == 1) & np.isin(links[:, 1], links[mention, 1]))
-    return data | {key: data[key][keep] for key in LINKED if key in data}
+    return mentioned(data, (data["links"][:, 2] == 0) & (data["link_scores"] >= threshold))
+
+
+def without(data: dict[str, Any], labels: list[str]) -> dict[str, Any]:
+    """The rows' links less the mention links of the entities of `labels` (an entity has one label), and the name
+    links of the entities left without a mention, as an extractor that does not ask for those labels would give them
+    (`docs/plans/scale-rehearsal-experiments.md`, stage 3a); the data as it is without a label."""
+    if not labels:
+        return data
+    return mentioned(data, (data["links"][:, 2] == 0) & ~np.isin(data["link_labels"], labels))
+
+
+def prefix(data: dict[str, Any], rows: int) -> dict[str, Any]:
+    """The data of the first `rows` rows, as a growth that stopped there holds them: each row's values, the links of
+    those rows and the batch ends within them; what is not a row's (the documents' titles) as it is."""
+    found = data | {key: data[key][:rows] for key in ROWS if key in data}
+    if "links" in data:
+        held = data["links"][:, 0] < rows
+        found |= {key: data[key][held] for key in LINKED if key in data}
+    if "ends" in data:
+        found["ends"] = data["ends"][data["ends"] <= rows]
+    return found
 
 
 def borrowed(data: dict[str, Any], donor: dict[str, Any]) -> tuple[dict[str, Any], list[int]]:

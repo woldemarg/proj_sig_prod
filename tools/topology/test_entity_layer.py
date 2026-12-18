@@ -2,7 +2,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from entity_layer import borrowed, card, cohesion, held_out, kept
+from entity_layer import borrowed, card, cohesion, held_out, kept, prefix, without
 from ig_analytics import detect
 from ig_analytics.profile import Lineage, Profile
 from ig_graph.snapshot import GraphSnapshot
@@ -27,6 +27,35 @@ def test_a_threshold_keeps_the_mentions_at_or_above_it_and_the_names_of_the_enti
     assert kept(data, None) is data and kept(data, 0.3)["links"].tolist() == data["links"][[0, 1, 2, 3, 4]].tolist()
     with pytest.raises(SystemExit, match="scores"):
         kept({"links": data["links"]}, 0.5)
+
+
+def test_a_label_left_out_drops_its_mentions_and_the_names_of_the_entities_left_without_one() -> None:
+    data = rows(
+        links=[[0, 1, 0], [1, 2, 0], [2, 2, 0], [3, 3, 0], [0, 2, 1], [1, 3, 1]],
+        link_scores=[0.9, 0.8, 0.7, 0.6, NAN, NAN],
+        link_labels=["person", "date", "date", "location", "", ""],
+    )
+    found = without(data, ["date"])
+    assert found["links"].tolist() == [[0, 1, 0], [3, 3, 0], [1, 3, 1]]  # entity 2 was a date: its name goes too
+    assert found["link_labels"].tolist() == ["person", "location", ""]
+    assert without(data, []) is data
+    assert without(kept(data, 0.75), ["date"])["links"].tolist() == [[0, 1, 0]]  # a threshold, then the label
+
+
+def test_a_prefix_holds_the_first_rows_their_links_and_the_batches_that_end_within_them() -> None:
+    data = rows(
+        x=np.arange(10).reshape(5, 2),
+        topics=list("aabbc"),
+        ends=[2, 4, 5],
+        titles=["one", "two"],
+        links=[[0, 7, 0], [3, 7, 0], [4, 8, 0], [1, 9, 1]],
+        link_scores=[0.9, 0.8, 0.7, NAN],
+        link_labels=["person", "person", "date", ""],
+    )
+    found = prefix(data, 4)
+    assert found["x"].tolist() == data["x"][:4].tolist() and found["topics"].tolist() == list("aabb")
+    assert found["ends"].tolist() == [2, 4] and found["titles"] is data["titles"]  # documents' titles are not rows
+    assert found["links"].tolist() == [[0, 7, 0], [3, 7, 0], [1, 9, 1]] and found["link_labels"].tolist()[-1] == ""
 
 
 def test_borrowed_links_land_on_the_rows_of_the_same_text_and_a_text_without_one_is_listed() -> None:
