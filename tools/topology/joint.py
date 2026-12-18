@@ -87,7 +87,7 @@ def noise(rule: dict[str, Any], gains: Grids, falls: Grids) -> dict[str, Any]:
         graphs, seeds = found.shape
         order = rng.permuted(np.broadcast_to(np.arange(seeds), (rule["draws"], graphs, seeds)), axis=2)
         held = np.take_along_axis(np.broadcast_to(found, order.shape), order[..., : 2 * block], axis=2)
-        return np.median(held[..., :block], axis=2) - np.median(held[..., block:], axis=2)
+        return np.asarray(np.median(held[..., :block], axis=2) - np.median(held[..., block:], axis=2))
 
     def null(found: np.ndarray) -> float:
         if block > 1:
