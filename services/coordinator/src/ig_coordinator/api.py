@@ -407,7 +407,8 @@ def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> N
         if changed and conn.execute(query, (corpus_id, argument)).fetchone() is not None:
             raise http.ApiError("conflict", message, {"kinds": changed})
     pair: tuple[ProfileKind, ...] = ("chunking", "extractor")  # one already bound passes, so other kinds can change
-    chunking, extractor = (found[profiles[k]]["config"] if k in profiles else {} for k in pair)
+    configs: list[dict[str, Any]] = [found[profiles[k]]["config"] if k in profiles else {} for k in pair]
+    chunking, extractor = configs
     new = any(profiles.get(k) != bound.get(k) for k in pair)
     if new and (size := chunking.get("chunk_size", 0)) > (limit := extractor.get("max_chunk_chars", size)):  # PL-118
         details = {"chunking": profiles["chunking"], "chunk_size": size}

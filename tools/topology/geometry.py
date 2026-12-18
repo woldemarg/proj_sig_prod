@@ -39,7 +39,7 @@ LANGUAGES = ("en", "uk", "ru")
 
 def unit(x: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(x, axis=1, keepdims=True)
-    return (x / np.where(norms == 0, 1, norms)).astype(np.float32)
+    return np.asarray(x / np.where(norms == 0, 1, norms), dtype=np.float32)
 
 
 def group(text: str) -> str:

@@ -63,7 +63,7 @@ HEALTHY = CONTROL | {
 }
 
 
-def result(markers: dict[str, list[Any]]) -> dict[str, Any]:
+def result(markers: dict[str, Any]) -> dict[str, Any]:
     early = dict.fromkeys(markers)  # only the panel after the last batch is judged
     runs = [
         {"seed": s, "curve": {"14": early, "27": {m: v[i] for m, v in markers.items()}}}
