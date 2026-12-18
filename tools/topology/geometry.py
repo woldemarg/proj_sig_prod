@@ -63,6 +63,31 @@ def static_means(x: np.ndarray, groups: np.ndarray) -> dict[str, np.ndarray]:
     return found | {name: x64[groups == name].mean(axis=0) for name in LANGUAGES if (groups == name).any()}
 
 
+def fitted(
+    x: np.ndarray, scripts: np.ndarray, prior: dict[str, np.ndarray], rows: int | None, shrink: int
+) -> dict[str, np.ndarray]:
+    """A growth profile's script means (`prior`, lower-case keys) refitted on a corpus's rows in its order
+    (`docs/plans/scale-rehearsal-experiments.md`, stage 1): each script with at least `rows` rows takes the mean of its
+    first `rows` (of all its rows without a count), drawn towards the prior's mean of that script by `shrink` rows,
+    `(n·mean + n0·prior) / (n + n0)`; a script under the count keeps the prior's, and a text without letters fits
+    none."""
+    found = dict(prior)
+    for name in sorted(set(scripts.tolist()) - {""}):
+        held = x[scripts == name].astype(np.float64)
+        n = len(held) if rows is None else rows
+        if len(held) < n:
+            continue
+        mean, key = held[:n].mean(axis=0), name.lower()
+        found[key] = (n * mean + shrink * prior[key]) / (n + shrink) if shrink and key in prior else mean
+    return found
+
+
+def residual(x: np.ndarray, scripts: np.ndarray) -> dict[str, float]:
+    """The length of each script's mean row after centring: what a script's mean leaves of its common direction."""
+    names = sorted(set(scripts.tolist()) - {""})
+    return {name: round(float(np.linalg.norm(x[scripts == name].astype(np.float64).mean(axis=0))), 4) for name in names}
+
+
 def static_keys(groups: np.ndarray, by: str) -> list[str]:
     """Each row's mean under `by`: `global`, `script` (Latin or Cyrillic) or `language` (a tie takes the Cyrillic
     mean)."""
