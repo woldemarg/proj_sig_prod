@@ -732,8 +732,9 @@ def shape(
     - `k0` with `grain` p, every resolution times `max(1, (K / k0)^p)` on a graph of K concepts (`finer`), and with
       `share_rule` `root`, the share bound times `min(1, sqrt(k0 / K))`;
     - `drop`, the labels whose links are left out (`without`);
-    - `cell`, the entity term's kernel and frame at the kernel's caps (`entity_kernels`), its halves its own, at
-      `eta` times its scale `rho`, else at `lambda_ent`; with `screen`, its term read without detection."""
+    - `cell`, the entity term's kernel and frame at the kernel's caps, or the point's `caps` (`entity_kernels`), its
+      halves its own, at `eta` times its scale `rho`, else at `lambda_ent`; with `screen`, its term read without
+      detection."""
     result = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
     stem = verdict.stem(design, name, seed) + (f".b{batch}" if batch else "")
     with np.load(directory / f"{stem}.snapshot.npz") as saved:
@@ -779,7 +780,11 @@ def shape(
         moved = dataclasses.replace(cfg, related_to_peer_count=peers, related_to_min_weight=floor)
         threshold, drop, cell = values.get("threshold"), tuple(values.get("drop", ())), values.get("cell")
         top = entity_kernels.cap(cell.split("-")[0], rows) if cell else 0
-        caps = (top, 2 * top) if cell else caps_of(values.get("caps", arm.get("caps", STACK_CAPS)), rows)
+        caps = (
+            (top, 2 * top)
+            if cell and "caps" not in values
+            else caps_of(values.get("caps", arm.get("caps", STACK_CAPS)), rows)
+        )
         pairs, own = pairs_at(peers, floor), layers_at(threshold, drop, caps)
         chosen = analytics.model_copy(update={k: v for k, v in values.items() if k in Profile.model_fields})
         found: dict[str, Any] = {"caps": list(caps)}
@@ -793,7 +798,7 @@ def shape(
                 screen = entity_kernels.screened(grown, rows_at(threshold, drop), term, pairs, own["mention"][0])
                 return values | found | screen
         factor = 1.0
-        if "k0" in values:
+        if values.get("k0"):
             factor = max(1.0, (size / values["k0"]) ** values.get("grain", 0))
             if values.get("share_rule") == "root" and chosen.max_share_l2:
                 share = round(chosen.max_share_l2 * min(1.0, math.sqrt(values["k0"] / size)), 4)

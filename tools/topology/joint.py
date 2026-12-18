@@ -186,15 +186,16 @@ def assess(
     """A point on one set's seeds: rules 1 to 5 against the base (`verdict.holds`, rule 5 at the threshold's
     cohesion tolerance), rule 6 (no level-2 community over `share` of the memberships at any seed, where the base meets
     that), and on a set with a fall tolerance, topic agreement and balance not below the base's by more than it; the
-    median gain over the point's own weight-0 map, score, balance change and entity share."""
+    median gain over the point's own weight-0 map, score, balance change and entity share. The rule's `key` (the
+    threshold by default) names the value the tolerances are kept by, and its `zero` the values of the weight-0 map."""
     rule = design["rule"]["joint"]
     points = [at(grid, values) for grid in grids[arm["name"]]]
     bases = [at(grid, base) for grid in grids[arm["name"]]]
-    zeros = [at(grid, values | {"lambda_ent": 0}) for grid in grids[arm["name"]]]
+    zeros = [at(grid, values | rule.get("zero", {"lambda_ent": 0})) for grid in grids[arm["name"]]]
     tolerances = {
         "topic": rule["topic"],
         "balance": rule["balance"],
-        "cohesion": noise["cohesion"][str(values["threshold"])],
+        "cohesion": noise["cohesion"][str(values[rule.get("key", "threshold")])],
     }
     rules = verdict.holds(points, bases, design, arm, tolerances)
     bound = rule["share"]
@@ -230,8 +231,9 @@ def candidate(
     strength is the lower selection gain over the tolerance, its balance the mean change on the sets with a fall
     tolerance, its share the first selection set's."""
     rule = design["rule"]["joint"]
-    chosen, tolerance = rule["pick"], noise["gain"][str(values["threshold"])]
-    base = rule["base"] | {"threshold": values["threshold"]}
+    key = rule.get("key", "threshold")
+    chosen, tolerance = rule["pick"], noise["gain"][str(values[key])]
+    base = rule["base"] | {key: values[key]}
     found = {
         name: assess(design, noise, grids, arms[name], values, base)
         for name in [*chosen["selection"], *chosen["twins"]]

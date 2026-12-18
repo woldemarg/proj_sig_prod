@@ -851,6 +851,10 @@ def test_a_grid_point_reads_its_map_at_each_detection_seed_its_grain_its_cell_an
     assert "date" in dated["card"]["labels"] and "date" not in undated["card"]["labels"]
     (screen,) = shape(design, tmp_path, "toy", None, base | {"cell": ["cosine-dense"], "screen": [True]})
     assert 0 < screen["reach"] <= 1 and "communities_l1" not in screen  # read without detection
+    pinned = base | {"cell": ["lift-dense"], "caps": [[10, 20]], "screen": [True]}
+    assert shape(design, tmp_path, "toy", None, pinned)[0]["caps"] == [10, 20]  # a cap named over the kernel's
+    (unset,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "grain": [1], "k0": [None]})
+    assert unset == plain | {"grain": 1, "k0": None}  # a k0 not filled in yet: no factor
 
 
 def test_the_caps_follow_the_corpus_at_its_root_or_twice_it_and_no_batch_size_keeps_the_stack_s_batches() -> None:
