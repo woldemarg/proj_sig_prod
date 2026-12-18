@@ -99,9 +99,10 @@ def carried(partition: Mapping[int, int], ends: Callable[[int], frozenset[int]])
 
 
 def rungs(base: float) -> list[float]:
-    """The resolutions a level 2 over its share is detected at, in turn: `base`, then every `STEP` above it up to 1,
-    and `base` alone when it is 1 or more. At 1 two communities join only when the weight between them is above what
-    chance gives them, so a community over the share is cut no further than into parts tied no closer than that."""
+    """The resolutions a level 2 over its share is detected at, in turn, in the profile's units (each times level 2's
+    factor for the library, `scaled`): `base`, then every `STEP` above it up to 1, and `base` alone when it is 1 or
+    more. At 1 and factor 1 two communities join only when the weight between them is above what chance gives them,
+    so a community over the share is cut no further than into parts tied no closer than that."""
     steps = math.ceil(round((1 - base) / STEP, 9))
     return [base, *(min(1.0, round(base + step * STEP, 9)) for step in range(1, steps + 1))]
 

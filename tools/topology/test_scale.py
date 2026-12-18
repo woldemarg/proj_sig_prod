@@ -486,10 +486,14 @@ def test_s1_2_s_grain_must_give_the_rehearsal_s_points_and_be_ready_wherever_tod
 
     names = [*rule["selection"], *rule["confirm"], *rule["product"]["guard"], "l36@b6", "w24@b5"]
     found = {name: product() for name in names}
-    grains = {name: [[point(**rooted, **finer)]] * 3 for name in [*rule["selection"], *rule["confirm"]]}
+    rounds = [[point(**rooted, **finer), point(**scale.TODAY, k0=246.0)]] * 3
+    grains = {name: rounds for name in [*rule["selection"], *rule["confirm"]]}
     held = scale.product(DESIGN, 0.02, 246.0, found, grains)
     assert held["passed"] and held["check"]["rise"] == pytest.approx(0.09)  # reported, deciding nothing
-    assert not scale.product(DESIGN, 0.02, 246.0, found | {"l36": product(communities_l2=16)}, grains)["same"]["l36"]
+    moved_today = [[point(reference_concepts=None, ami_topic_l2=0.5), product()[0][1]]] * 3
+    for moved in (product(communities_l2=16), moved_today):
+        unlike = scale.product(DESIGN, 0.02, 246.0, found | {"l36": moved}, grains)  # the round's or today's
+        assert not unlike["same"]["l36"] and not unlike["passed"]
     late = scale.product(DESIGN, 0.02, 246.0, found | {"l36@b6": product(communities_l2=3)}, grains)
     assert late["same"]["l36"] and not late["passed"]  # a quarter under the widest set's range: a stop
     harmed = scale.product(DESIGN, 0.02, 246.0, found | {"g-val": product(ami_topic_l1=0.6)}, grains)

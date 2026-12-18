@@ -234,17 +234,20 @@ def product(design: dict[str, Any], tolerance: float, k0: float, found: Grids, g
     """S1.2 (PL-128): the product's detection at `reference_concepts` k0 against today's, both on `found`, its
     `product` grids. It gives stage 2's points at `grain` 1 and `share_rule` `root` (`grains`) at every seed, the
     markers equal (`same`), and passes stage 2's confirmation on every set, quarter and guard it was read on; level
-    2's rise on the widest graph is reported, deciding nothing. A set that fails is a stop for the owner."""
+    2's rise on the widest graph is reported, deciding nothing; without a reference width it gives stage 2's points of
+    today. A set that fails is a stop for the owner."""
     rule, grids = design["rule"]["grain"], design["grids"]
     pick, rooted = {"reference_concepts": round(k0)}, {"grain": 1, "share_rule": "root", "k0": k0}
+    pairs = ((pick, rooted), ({"reference_concepts": None}, TODAY))
 
     def markers(point: dict[str, Any], grid: str) -> dict[str, Any]:
         return {key: value for key, value in point.items() if key not in grids[grid]}
 
     same = {
         name: all(
-            markers(joint.at(mine, pick), rule["product"]["grid"]) == markers(joint.at(theirs, rooted), rule["grid"])
+            markers(joint.at(mine, ours), rule["product"]["grid"]) == markers(joint.at(theirs, round_s), rule["grid"])
             for mine, theirs in zip(found[name], grains[name], strict=True)
+            for ours, round_s in pairs
         )
         for name in grains
     }

@@ -436,11 +436,11 @@ def test_both_levels_are_detected_finer_and_level_2_s_search_keeps_its_steps_in_
 ) -> None:
     concepts, found = planted([[12] * 4] * 4, TIED, seed)  # 192 concepts: factor 4, level 2's capped at 2
     calls = resolutions(monkeypatch)
-    wide = HALF.model_copy(update={"warm_start": False, "reference_concepts": 48, "max_factor_l2": 2})
-    (level1, level2), grain = detect.detected(concepts, found, wide, NONE, {})
+    update = {"warm_start": False, "reference_concepts": 48, "max_factor_l2": 2, "max_share_l2": 0.3}
+    (level1, level2), grain = detect.detected(concepts, found, HALF.model_copy(update=update), NONE, {})
     rungs = detect.rungs(DEMO.resolution_l2)
-    assert calls == [DEMO.resolution_l1 * 4, *(rung * 2 for rung in rungs[: len(calls) - 1])]
-    assert grain == (rungs[len(calls) - 2], 4, 2, 0.3536) and detect.largest(level2, concepts) <= 0.3536
+    assert len(calls) > 2 and calls == [DEMO.resolution_l1 * 4, *(rung * 2 for rung in rungs[: len(calls) - 1])]
+    assert grain == (rungs[len(calls) - 2], 4, 2, 0.2121) and detect.largest(level2, concepts) <= 0.2121
 
 
 def test_a_factor_without_a_share_bound_detects_each_level_once(monkeypatch: pytest.MonkeyPatch) -> None:
