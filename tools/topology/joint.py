@@ -68,16 +68,30 @@ def noise(rule: dict[str, Any], gains: Grids, falls: Grids) -> dict[str, Any]:
     - `cohesion`, per threshold: the `quantile` of a level's difference between two seeds on one graph, the largest
       over the levels and sets, at least `floor_cohesion`; the null of rule 5, which is read seed by seed;
     - `fall`, per `falls` set: as `gain`, for each level's topic agreement and balance, the largest, at most
-      `cap_fall`; a change that small is no fall."""
+      `cap_fall`; a change that small is no fall.
+
+    With a `block` above 1 (`docs/plans/scale-rehearsal-experiments.md`), a difference is between the medians of two
+    disjoint blocks of that many seeds, as a rule reads a map detected at that many seeds; the grids may be keyed by
+    another value than the threshold (`key`)."""
     rng, q = np.random.default_rng(rule["seed"]), rule["quantile"]
+    block, key = rule.get("block", 1), rule.get("key", "threshold")
 
     def matrix(
         grids: list[list[dict[str, Any]]], threshold: float, value: Callable[[dict[str, Any]], float]
     ) -> np.ndarray:
-        rows = [{p["seed"]: value(p) for p in grid if p["threshold"] == threshold} for grid in grids]
+        rows = [{p["seed"]: value(p) for p in grid if p[key] == threshold} for grid in grids]
         return np.array([[row[seed] for seed in sorted(rows[0])] for row in rows])
 
+    def blocks(found: np.ndarray) -> np.ndarray:
+        """`draws` differences per graph between the medians of two disjoint blocks of its seeds."""
+        graphs, seeds = found.shape
+        order = rng.permuted(np.broadcast_to(np.arange(seeds), (rule["draws"], graphs, seeds)), axis=2)
+        held = np.take_along_axis(np.broadcast_to(found, order.shape), order[..., : 2 * block], axis=2)
+        return np.median(held[..., :block], axis=2) - np.median(held[..., block:], axis=2)
+
     def null(found: np.ndarray) -> float:
+        if block > 1:
+            return float(np.quantile(np.median(blocks(found), axis=1), q))
         graphs, seeds = found.shape
         first = rng.integers(0, seeds, (rule["draws"], graphs))
         second = (first + rng.integers(1, seeds, first.shape)) % seeds  # another seed of the same graph
@@ -85,10 +99,12 @@ def noise(rule: dict[str, Any], gains: Grids, falls: Grids) -> dict[str, Any]:
         return float(np.quantile(np.median(found[rows, first] - found[rows, second], axis=1), q))
 
     def pairs(found: np.ndarray) -> float:
+        if block > 1:
+            return float(np.quantile(blocks(found), q))
         return float(np.quantile([a - b for row in found for a, b in itertools.permutations(row, 2)], q))
 
     gain, cohesion = {}, {}
-    thresholds = sorted({p["threshold"] for grids in gains.values() for p in grids[0]})
+    thresholds = sorted({p[key] for grids in gains.values() for p in grids[0]})
     for t in thresholds:
         nulls = [null(matrix(grids, t, verdict.score)) for grids in gains.values()]
         seen = [
@@ -100,7 +116,7 @@ def noise(rule: dict[str, Any], gains: Grids, falls: Grids) -> dict[str, Any]:
         cohesion[str(t)] = round(max(rule["floor_cohesion"], *seen), 4)
     fall = {}
     for arm, grids in falls.items():
-        t = min(p["threshold"] for p in grids[0])  # at weight 0 the map does not read the threshold
+        t = min(p[key] for p in grids[0])  # at weight 0 the map does not read the threshold, nor the kernel
         markers: list[Callable[[dict[str, Any]], float]] = []
         for level in LEVELS:
             markers += [operator.itemgetter(f"ami_topic_{level}"), functools.partial(balance, level=level)]
