@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 import topology
 import verdict
-from entity_layer import apart, cohesion, halves, held_out, layer, layers, merged, modularity
+from entity_kernels import medians
+from entity_layer import apart, cohesion, halves, held_out, layer, layers, merged, modularity, prefix
 from geometry import unit
 from ig_analytics import detect, health
 from ig_analytics.profile import Profile
@@ -47,6 +48,7 @@ LIVE = {p["name"]: p["config"] for p in json.loads(files("ig_graph").joinpath("l
 DESIGN: dict[str, Any] = json.loads((Path(__file__).parent / "design.json").read_text(encoding="utf-8"))
 MULTI: dict[str, Any] = json.loads((Path(__file__).parent / "design-multilingual.json").read_text(encoding="utf-8"))
 PATTERN = MULTI["labels"]["s360"]
+ANALYTICS_ML = topology.analytics_of(MULTI, {})
 ANALYTICS = Profile(**profiles("ig_analytics", DESIGN["analytics_profile"]))
 NONE: dict[str, Any] = {"rho": None, "values": {}}
 SNAPSHOT = ("centroids", "act_chunk", "act_concept", "act_weight")
@@ -176,8 +178,8 @@ def test_an_arm_runs_each_seed_on_its_chosen_values_and_reports_its_control() ->
     assert [run["seed"] for run in result["runs"]] == [42, 7] == list(grown) and result["grid"] == []
     assert list(result["runs"][0]["curve"]) == ["1", "3"]
     final = result["runs"][0]["curve"]["3"]
-    assert final["concepts"] == len(grown[42].centroids)
-    assert result["runs"][1]["curve"]["3"]["concepts"] == len(grown[7].centroids)
+    assert final["concepts"] == len(grown[42].final.centroids)
+    assert result["runs"][1]["curve"]["3"]["concepts"] == len(grown[7].final.centroids)
     assert result["control"] == {"concepts": [-1, final["concepts"]]} and not result["control_passed"]
     assert result["config"]["random_seed"] == 42 and result["derived"] == NONE
 
@@ -199,7 +201,7 @@ def test_shape_reads_the_saved_graph_under_its_grid(tmp_path: Path) -> None:
     grid = {"peers": [2, 4], "floor_shift": [0.0], "lambda_ent": [0.5], "resolution_l1": [1.0], "resolution_l2": [0.5]}
     design = small(shape=grid)
     result, grown = run_arm({"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}, design, toy(), toy(), quiet)
-    first = grown[42]
+    first = grown[42].final
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     np.savez(tmp_path / "toy.npz", **toy())
     np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(first, key) for key in SNAPSHOT})
@@ -214,7 +216,7 @@ def test_shape_gives_a_point_s_analytics_values_to_the_profile(tmp_path: Path, m
     result, grown = run_arm({"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}, design, toy(), toy(), quiet)
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     np.savez(tmp_path / "toy.npz", **toy())
-    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42], key) for key in SNAPSHOT})
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42].final, key) for key in SNAPSHOT})
     seen: list[Profile] = []
     real = topology.panel
 
@@ -437,7 +439,7 @@ def test_shape_varies_the_supergraph_first_then_the_resolutions_on_its_best_poin
     result, grown = run_arm(arm, design, labelled(), labelled(), quiet)
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     np.savez(tmp_path / "s360-toy.npz", **labelled())
-    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42], key) for key in SNAPSHOT})
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42].final, key) for key in SNAPSHOT})
     points = shape(design, tmp_path, "toy")
     one, two = [p for p in points if p["step"] == 1], [p for p in points if p["step"] == 2]
     assert len(one) == 16 and len(two) == 2 * 3 and all(p["resolution_l2"] < p["resolution_l1"] for p in two)
@@ -572,6 +574,8 @@ def test_the_panel_holds_the_entity_share_and_the_held_out_cohesion() -> None:
     assert all(-0.5 <= found[f"{n}_{level}"] <= 1 for found in (zero, half) for n in names for level in ("l1", "l2"))
     held = held_out(grown, *layers(data, STACK_CAPS)["mention"])
     assert panel(grown, cfg, data, ANALYTICS, held=held) == half  # the halves computed once give the same panel
+    empty = panel(grown, cfg, data, ANALYTICS.model_copy(update={"lambda_ent": 0.5}), entity=[])
+    assert empty["entity_share"] == 0 and empty["ami_topic_l1"] == zero["ami_topic_l1"]  # a kernel that links nothing
 
 
 def test_a_run_keeps_every_seed_s_graph_and_shape_reads_the_one_named(
@@ -582,15 +586,23 @@ def test_a_run_keeps_every_seed_s_graph_and_shape_reads_the_one_named(
     arm = {"name": "toy", "vectors": "toy", "factor": 1.0, "peers": 3}
     grid = {"lambda_ent": [0.0], "resolution_l1": [1.0], "resolution_l2": [0.5]}
     design = small(reference=DESIGN["reference"] | {"vectors": "toy", "arm": "toy"}, arms=[arm], shape=grid)
+    design["keep_curve"] = True
     (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
     np.savez(tmp_path / "toy.npz", **toy())
     monkeypatch.setattr(sys, "argv", ["topology.py", "run", str(tmp_path / "design.json"), str(tmp_path), "toy"])
     assert topology.main() == 0
     result = json.loads((tmp_path / "toy.json").read_text(encoding="utf-8"))
-    assert {path.name for path in tmp_path.glob("*.snapshot.npz")} == {"toy.snapshot.npz", "toy.7.snapshot.npz"}
+    saved_as = {f"{stem}{tag}.snapshot.npz" for stem in ("toy", "toy.7") for tag in ("", ".b1", ".b3")}
+    assert {path.name for path in tmp_path.glob("*.snapshot.npz")} == saved_as  # and each curve batch's
     for seed, run in zip((42, 7), result["runs"], strict=True):
-        with np.load(tmp_path / f"{verdict.stem(design, 'toy', seed)}.snapshot.npz") as saved:
-            assert len(saved["centroids"]) == run["curve"]["3"]["concepts"]
+        for tag, batch in (("", "3"), (".b1", "1"), (".b3", "3")):
+            with np.load(tmp_path / f"{verdict.stem(design, 'toy', seed)}{tag}.snapshot.npz") as saved:
+                assert len(saved["centroids"]) == run["curve"][batch]["concepts"]
+    early = ["topology.py", "shape", str(tmp_path / "design.json"), str(tmp_path), "toy", "--seed", "7", "--batch", "1"]
+    monkeypatch.setattr(sys, "argv", early)
+    assert topology.main() == 0
+    (point,) = json.loads((tmp_path / "toy.7.b1.shape.json").read_text(encoding="utf-8"))
+    assert point["concepts"] == result["runs"][1]["curve"]["1"]["concepts"]  # the graph after batch 1, read again
     shown = ["topology.py", "shape", str(tmp_path / "design.json"), str(tmp_path), "toy", "--seed", "7"]
     monkeypatch.setattr(sys, "argv", shown)
     assert topology.main() == 0
@@ -693,7 +705,7 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
     (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
     (tmp_path / "design.json").write_text(json.dumps(design), encoding="utf-8")
     np.savez(tmp_path / "s360-toy.npz", **scored(labelled()))
-    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42], key) for key in SNAPSHOT})
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42].final, key) for key in SNAPSHOT})
     calls: list[float] = []
     real = topology.panel
 
@@ -736,6 +748,116 @@ def test_a_named_grid_scores_each_threshold_on_its_own_layer_and_adds_only_its_m
     (tmp_path / "design.json").write_text(json.dumps(design | {"seeds": [42]}), encoding="utf-8")
     with pytest.raises(SystemExit, match="another design"):
         topology.main()
+
+
+def test_topic_by_topic_and_a_cut_after_some_batches() -> None:
+    data = labelled()
+
+    def runs(found: dict[str, Any]) -> list[int]:
+        return list(dict.fromkeys(found["documents"].tolist()))
+
+    by_topic = prepare(data, {"set": "all", "order": "topics", "batch_size": 25}, multi())
+    assert runs(by_topic) == [0, 2, 4, 6, 8, 10, 1, 3, 5, 7, 9, 11]  # a topic's documents, its languages in turn
+    arm = {"set": "all", "order": "interleaved", "batch_size": 25}
+    cut_off, whole = prepare(data, arm | {"batches": 2}, multi()), prepare(data, arm, multi())
+    assert cut_off["ends"].tolist() == [20, 40] and cut_off["x"].tolist() == whole["x"][:40].tolist()
+    assert cut_off["links"].tolist() == prefix(whole, 40)["links"].tolist()
+
+
+def test_an_early_batch_s_panel_counts_the_entities_of_the_rows_grown_so_far() -> None:
+    arm = {"name": "toy", "embedder": "toy", "set": "all", "batch_size": 40, "order": "interleaved"}
+    arm |= {"factor": 1.0, "peers": 3}
+    design = multi(curve=[1, 3])
+    full, _ = run_arm(arm, design, scored(labelled()), scored(labelled()), quiet)
+    alone, _ = run_arm(arm | {"batches": 1}, multi(curve=[1]), scored(labelled()), scored(labelled()), quiet)
+    for first, own in zip(full["runs"], alone["runs"], strict=True):
+        assert first["curve"]["1"] == own["curve"]["1"]  # every marker, the entity layer's included
+
+
+def test_script_means_fitted_on_a_set_s_first_rows_and_drawn_towards_the_profile_s() -> None:
+    x = np.arange(24, dtype=np.float64).reshape(8, 3)
+    scripts = np.array(["LATIN", "CYRILLIC", "LATIN", "", "LATIN", "CYRILLIC", "LATIN", "GREEK"])
+    prior = {"latin": np.zeros(3), "cyrillic": np.ones(3)}
+    found = geometry.fitted(x, scripts, prior, 3, 0)
+    np.testing.assert_allclose(found["latin"], x[[0, 2, 4]].mean(axis=0))  # its first three of four
+    assert found["cyrillic"] is prior["cyrillic"] and "greek" not in found  # under the count: the profile's or none
+    shrunk = geometry.fitted(x, scripts, prior, 3, 3)
+    np.testing.assert_allclose(shrunk["latin"], x[[0, 2, 4]].mean(axis=0) / 2)  # half its own, half the prior's
+    whole = geometry.fitted(x, scripts, prior, None, 0)
+    np.testing.assert_allclose(whole["cyrillic"], x[[1, 5]].mean(axis=0))
+    np.testing.assert_allclose(whole["greek"], x[7])  # all of a script's rows, one row is enough
+    lengths = geometry.residual(x, scripts)  # what centring leaves of each script's mean
+    assert set(lengths) == {"LATIN", "CYRILLIC", "GREEK"} and lengths["GREEK"] == round(float(np.linalg.norm(x[7])), 4)
+
+
+def test_a_static_arm_may_refit_its_profile_s_means_on_its_own_rows(tmp_path: Path) -> None:
+    data = labelled()
+    data["scripts"] = np.where(np.arange(120) % 3 == 0, "CYRILLIC", "LATIN")
+    np.savez(tmp_path / "s360-toy.npz", **data)
+    arm = {"means": "profile:qwen3-multilingual", "embedder": "toy", "set": "all", "order": "interleaved"}
+    found = topology.means_of(multi(), arm | {"refit": {"rows": 30, "shrink": 0}}, tmp_path)
+    rows = prepare(data, arm, multi())
+    stored = {k.lower(): np.array(v) for k, v in profiles("ig_graph", "qwen3-multilingual")["script_means"].items()}
+    expected = geometry.fitted(rows["x"], rows["scripts"], stored, 30, 0)
+    assert all(np.allclose(found[key], expected[key]) for key in expected)
+    np.testing.assert_allclose(found["global"], (found["latin"] + found["cyrillic"]) / 2)
+
+
+def test_a_grid_point_reads_its_map_at_each_detection_seed_its_grain_its_cell_and_its_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arm = {"name": "toy", "embedder": "toy", "set": "all", "batch_size": 40, "order": "interleaved"}
+    arm |= {"factor": 1.0, "peers": 3}
+    design = multi(detections=[42, 7, 1234])
+    result, grown = run_arm(arm, design, scored(labelled()), scored(labelled()), quiet)
+    (tmp_path / "toy.json").write_text(json.dumps(result), encoding="utf-8")
+    np.savez(tmp_path / "s360-toy.npz", **scored(labelled()))
+    np.savez(tmp_path / "toy.snapshot.npz", **{key: getattr(grown[42].final, key) for key in SNAPSHOT})
+    seen: list[Profile] = []
+    real_panel, resolutions, real_leiden = topology.panel, [], detect.leiden
+
+    def panel(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        seen.append(args[3])
+        return real_panel(*args, **kwargs)
+
+    def leiden(starts: Any, edges: Any, resolution: float, seed: int) -> list[int]:
+        resolutions.append(resolution)
+        return real_leiden(starts, edges, resolution, seed)
+
+    monkeypatch.setattr(topology, "panel", panel)
+    monkeypatch.setattr(detect, "leiden", leiden)
+    base: dict[str, list[Any]] = {"threshold": [0.3], "lambda_ent": [0]}
+    singles = [shape(design, tmp_path, "toy", None, base | {"seed": [s]})[0] for s in (42, 7, 1234)]
+    (pooled,) = shape(design, tmp_path, "toy", None, base)
+    assert [p.seed for p in seen] == [42, 7, 1234] * 2  # a seed named is one detection; else the design's
+    assert pooled == {k: v for k, v in medians(singles).items() if k != "seed"}  # each number their median
+    plain, size = singles[1], len(grown[42].final.centroids)
+    (level,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "grain": [0], "k0": [size]})
+    assert level == plain | {"grain": 0, "k0": size}  # a factor of 1 is the product's detection
+    resolutions.clear()
+    shape(design, tmp_path, "toy", None, base | {"seed": [7], "grain": [1], "k0": [size / 4]})
+    assert resolutions[0] == 4 * ANALYTICS_ML.resolution_l1  # the factor, (K / K0)^p, on every resolution
+    resolutions.clear()
+    shape(design, tmp_path, "toy", None, base | {"seed": [7], "grain": [1], "k0": [4 * size]})
+    assert resolutions[0] == ANALYTICS_ML.resolution_l1  # never coarser than the profile
+    seen.clear()
+    rooted: dict[str, list[Any]] = {"seed": [7], "max_share_l2": [0.5], "share_rule": ["root"], "k0": [size / 4]}
+    shape(design, tmp_path, "toy", None, base | rooted)
+    assert seen[0].max_share_l2 == 0.25  # 0.5·√(K0/K)
+    (cell,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "cell": ["lift-mutual"], "eta": [0.5]})
+    assert cell["rho"] > 0 and cell["lambda_ent"] == pytest.approx(0.5 * cell["rho"]) and cell["entity_share"] > 0
+    assert cell["caps"] == [120, 240]  # lift's: no cap within the rows
+    (today,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "cell": ["today-dense"], "eta": [0]})
+    unchanged = {k: v for k, v in today.items() if k not in ("cell", "eta", "rho", "lambda_ent")}
+    assert unchanged | {"lambda_ent": 0} == plain and today["lambda_ent"] == 0  # the product's path at weight 0
+    dated, undated = shape(design, tmp_path, "toy", None, base | {"seed": [7], "drop": [[], ["date"]]})
+    assert "date" in dated["card"]["labels"] and "date" not in undated["card"]["labels"]
+    (screen,) = shape(design, tmp_path, "toy", None, base | {"cell": ["cosine-dense"], "screen": [True]})
+    assert 0 < screen["reach"] <= 1 and "communities_l1" not in screen  # read without detection
+    pinned: dict[str, list[Any]] = base | {"cell": ["lift-dense"], "caps": [[10, 20]], "screen": [True]}
+    assert shape(design, tmp_path, "toy", None, pinned)[0]["caps"] == [10, 20]  # a cap named over the kernel's
+    (unset,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "grain": [1], "k0": [None]})
+    assert unset == plain | {"grain": 1, "k0": None}  # a k0 not filled in yet: no factor
 
 
 def test_the_caps_follow_the_corpus_at_its_root_or_twice_it_and_no_batch_size_keeps_the_stack_s_batches() -> None:

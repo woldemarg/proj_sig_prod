@@ -60,6 +60,21 @@ def test_the_noise_is_the_null_spread_of_the_statistic_each_rule_judges() -> Non
     assert joint.noise(RULE["noise"], {"a": graphs}, {"a": moving})["fall"]["a"] == RULE["noise"]["cap_fall"]
 
 
+def test_the_noise_of_a_median_of_five_detections_is_narrower_and_may_be_keyed_by_any_value() -> None:
+    rng = np.random.default_rng(1)
+    cells = ("a-dense", "b-mutual")
+    graphs = [
+        [point(cell=c, seed=s, entity_cohesion_l1=0.3 + 0.02 * rng.normal()) for c in cells for s in range(25)]
+        for _ in range(3)
+    ]
+    rule = RULE["noise"] | {"key": "cell", "floor_gain": 0.0, "floor_cohesion": 0.0}
+    one, five = (joint.noise(rule | {"block": b}, {"x": graphs}, {"x": graphs}) for b in (1, 5))
+    assert one == joint.noise(rule, {"x": graphs}, {"x": graphs})  # a block of one is #278's null
+    assert set(one["gain"]) == set(one["cohesion"]) == set(cells)
+    for kind in ("gain", "cohesion"):  # the median of five detections moves about half as far as one
+        assert all(0 < five[kind][c] < 0.75 * one[kind][c] for c in cells), (kind, one, five)
+
+
 def card(precision: float, concepts: float) -> dict[str, Any]:
     return {"topic_precision_entity": precision, "entity_concepts": concepts}
 

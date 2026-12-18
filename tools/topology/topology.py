@@ -61,12 +61,28 @@ from importlib import metadata
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
+import entity_kernels
 import geometry
 import networkx as nx
 import numpy as np
 import verdict
-from entity_layer import LINKED, Held, card, cohesion, held_out, holdings, kept, layer, layers, major, merged
+from entity_layer import (
+    LINKED,
+    Held,
+    card,
+    cohesion,
+    held_out,
+    holdings,
+    kept,
+    layer,
+    layers,
+    major,
+    merged,
+    prefix,
+    without,
+)
 from ig_analytics import detect, health, supergraph
 from ig_analytics.export import Export
 from ig_analytics.profile import Profile
@@ -91,7 +107,7 @@ COVER = 0.95  # the share of memberships the largest top-level communities are c
 LIBRARIES = ("numpy", "scipy", "scikit-learn", "networkx", "igraph", "leidenalg")
 STACK_CAPS = (50, 100)  # the `absolute` structural profile's `max_degree` and `bridge_degree` (ig_graph/profiles.json)
 CAP, CAP_ROWS, CAP_MAX = 200, 400, 500  # the sublinear concept cap: 200 at 400 rows a batch, √-scaled, at most 500
-ORDERS = ("stack", "interleaved", "blocked")
+ORDERS = ("stack", "interleaved", "blocked", "topics")
 SAVED = ("centroids", "act_chunk", "act_concept", "act_weight")  # a graph's arrays that `shape` reads
 
 VECTORS = """
@@ -174,9 +190,10 @@ def cut(documents: np.ndarray, cap: int) -> np.ndarray:
 def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, Any]) -> dict[str, np.ndarray]:
     """The arm's rows: with a `set`, its documents of the set's topics and languages; in its `order` (`stack`, as
     exported; `interleaved`, the k-th document of each topic and language in turn; `blocked`, by language, then
-    topic); cut into batches of `batch_size` rows. The rows gain their topic and language (the design's `labels`
-    pattern on the titles); the links, their scores and labels follow the rows. Without any of the three keys the data
-    is returned as it is.
+    topic; `topics`, topic by topic, its languages in turn); cut into batches of `batch_size` rows, the first
+    `batches` of them where the arm names a count (`prefix`). The rows gain their topic and language (the design's
+    `labels` pattern on the titles); the links, their scores and labels follow the rows. Without any of the three keys
+    the data is returned as it is.
     The batch ends are the stack's for a whole corpus in its own order, else there are none without a batch size."""
     if not {"set", "order", "batch_size"} & set(arm):
         return data
@@ -198,7 +215,12 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         topic, language = str(topics[start]), str(languages[start])
         rank, seen[topic, language] = seen[topic, language], seen[topic, language] + 1
         order = arm.get("order", "stack")
-        key = {"stack": (position,), "interleaved": (rank, topic, language), "blocked": (language, topic, rank)}[order]
+        key = {
+            "stack": (position,),
+            "interleaved": (rank, topic, language),
+            "blocked": (language, topic, rank),
+            "topics": (topic, rank, language),
+        }[order]
         keyed.append((key, document, start, end))
     rows = np.concatenate([np.arange(start, end) for _, _, start, end in sorted(keyed)])
     found: dict[str, np.ndarray] = {
@@ -216,7 +238,7 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         found["ends"] = cut(found["documents"], arm["batch_size"])
     elif wanted is None and tongues is None and arm.get("order", "stack") == "stack":
         found["ends"] = data["ends"]
-    return found
+    return prefix(found, int(found["ends"][arm["batches"] - 1])) if arm.get("batches") else found
 
 
 def same_as_stack(data: dict[str, np.ndarray]) -> None:
@@ -378,6 +400,7 @@ def panel(
     entity_layers: dict[str, tuple[np.ndarray, dict[int, float]]] | None = None,
     held: Held | None = None,
     reach: bool = True,
+    entity: entity_kernels.Pairs | None = None,
 ) -> dict[str, Any]:
     """The marker panel of a grown graph: its members' spread, the latent layer, the supergraph's health and
     reach, the entity terms' share of its weight, the map's two levels and the agreement with the documents; where the
@@ -386,7 +409,8 @@ def panel(
     health markers are the analytics service's own; the entity layers are the stack's at `caps`, and the name layer
     adds its term at `name_weight`. `pairs`, `entity_layers` and the mention layer's halves `held` may come computed
     (a `shape` grid reuses them). Without `reach`, the reach markers no rule reads (efficiency, mean path,
-    clustering) are left out. The held-out halves are detected at the level-2 resolution the map kept."""
+    clustering) are left out. The held-out halves are detected at the level-2 resolution the map kept. An `entity`
+    term at weight 1 (`entity_kernels`) takes the place of the supergraph's own, at its weight."""
     members = np.bincount(grown.act_concept, minlength=len(grown.centroids))
     pairs = related(grown.centroids, cfg) if pairs is None else pairs
     entity_layers = layers(data, caps) if entity_layers is None else entity_layers
@@ -404,7 +428,9 @@ def panel(
         for kind, (links, anchors) in entity_layers.items()
     }
     found = exports["mention"]
-    mentions = supergraph.edges(found, analytics.lambda_sem, analytics.lambda_ent)
+    mentions = supergraph.edges(found, analytics.lambda_sem, 0.0 if entity is not None else analytics.lambda_ent)
+    if entity is not None and (weight := analytics.lambda_ent):
+        mentions = merged(mentions, [(lo, hi, weight * s, 0.0, weight * s) for lo, hi, s in entity])
     names = supergraph.edges(exports["name"], 0.0, name_weight) if name_weight and "name" in exports else []
     edges = merged(mentions, names) if names else mentions
     (level1, level2), kept_at = detect.detected(found.concepts, edges, analytics, ({}, {}), {})
@@ -572,13 +598,14 @@ def run_arm(
     means: dict[str, np.ndarray] | None = None,
     stop: Callable[[dict[str, Any]], bool] | None = None,
     targets: dict[str, int] | None = None,
-) -> tuple[dict[str, Any], dict[int, GraphSnapshot]]:
+) -> tuple[dict[str, Any], dict[int, Growth]]:
     """One arm: its rows (`prepare`), its vectors (a static transform takes `means`), its values (fixed, fitted at
     the first seed on the fitting batches, transferred, or `frozen` from a calibration arm), then one growth per seed
-    on every batch with the panel along the curve, under the arm's entity caps, name weight and analytics values.
+    on every batch with the panel along the curve, under the arm's entity caps, name weight and analytics values; a
+    point of the curve reads the rows grown so far, their entity layers recounted over them (`prefix`).
     `holdout` holds the reference's concepts and related pairs after the hold-out's last fitting batch: the targets of
     a fit on those batches only; else `targets` (the reference's of the same set), else the design's. After the first
-    seed, `stop` may end the arm (the seed gate). Returns the result and each grown seed's final graph."""
+    seed, `stop` may end the arm (the seed gate). Returns the result and each grown seed's growth."""
     parity, analytics = profiles("ig_graph", "parity"), analytics_of(design, arm)
     data, reference = prepare(data, arm, design), prepare(reference, arm, design)
     if "ends" not in data:
@@ -600,7 +627,6 @@ def run_arm(
     targets = holdout or targets or design.get("target")
     base = parity["related_to_peer_count"]
     caps = caps_of(arm.get("caps", STACK_CAPS), len(x))
-    entity_layers = layers(data, caps)
 
     def count(factor: float) -> dict[str, Any]:
         cfg = config(parity, arm, factor, base, seeds[0], derived)
@@ -646,17 +672,23 @@ def run_arm(
             "agreement": round(float(np.mean(data["groups"] == data["languages"])), 4),
             "ties": round(float(np.mean(data["groups"] == "cyrillic")), 4),
         }
-    finals: dict[int, GraphSnapshot] = {}
+    if "scripts" in data:
+        result["residual"] = geometry.residual(x, data["scripts"])
+    grown_so_far = {b: prefix(data, int(ends[b - 1])) for b in curve}
+    caps_so_far = {b: caps_of(arm.get("caps", STACK_CAPS), int(ends[b - 1])) for b in curve}
+    layers_so_far = {b: layers(grown_so_far[b], caps_so_far[b]) for b in curve}
+    finals: dict[int, Growth] = {}
     for seed in seeds:
         cfg = config(parity, arm, factor, peers, seed, derived)
         growth = grow(x, ends, cfg, curve)
+        weight = arm.get("name_weight", 0.0)
         shown = {
-            str(b): panel(shot, cfg, data, analytics, caps, arm.get("name_weight", 0.0), None, entity_layers)
+            str(b): panel(shot, cfg, grown_so_far[b], analytics, caps_so_far[b], weight, None, layers_so_far[b])
             for b, shot in sorted(growth.shots.items())
         }
         result["runs"].append({"seed": seed, "trace": trace(growth, x, ends, cfg), "curve": shown})
         log({"arm": arm["name"], "seed": seed, "final": shown[str(len(ends))]})
-        finals[seed] = growth.final
+        finals[seed] = growth
         if stop is not None and seed == seeds[0] and stop(result):
             result["gated"] = True  # the seed gate: the first seed already fails the rule
             break
@@ -685,51 +717,106 @@ def shape(
     seed: int | None = None,
     grid: dict[str, list[Any]] | None = None,
     done: list[dict[str, Any]] | None = None,
+    batch: int | None = None,
 ) -> list[dict[str, Any]]:
     """The design's `shape` grid on an arm's saved graph of its first seed, or of `seed`, without regrowing: related
     peers, a shift of the related floor, the entity caps, the name weight and the analytics values. A grid in two
     steps varies the supergraph's values first (`step1`), then the resolutions on its `best` points (`step2`, level 2
-    below level 1). The related pairs are computed once per peer count, and the entity layers and their halves once
-    per caps and extractor threshold. A named `grid` may vary the `threshold` the links are kept at (`kept`) and
-    the one the held-out halves are read at (`held_threshold`, else the point's own); its points carry the entity
-    term's card and leave the reach markers out, and the points `done` are kept, not computed again."""
+    below level 1). The related pairs, the entity layers, their terms, halves and cards are computed once each. A
+    named `grid` may vary the `threshold` the links are kept at (`kept`) and the one the held-out halves are read at
+    (`held_threshold`, else the point's own); its points carry the entity term's card and leave the reach markers out,
+    and the points `done` are kept, not computed again. With `batch`, the graph saved after that batch, over the rows
+    it held (`prefix`). The scale rehearsal's keys (`docs/plans/scale-rehearsal-experiments.md`):
+
+    - `seed`, one detection at that seed; without it, each number the median of the design's `detections`;
+    - `k0` with `grain` p, every resolution times `max(1, (K / k0)^p)` on a graph of K concepts (`finer`), and with
+      `share_rule` `root`, the share bound times `min(1, sqrt(k0 / K))`;
+    - `drop`, the labels whose links are left out (`without`);
+    - `cell`, the entity term's kernel and frame at the kernel's caps, or the point's `caps` (`entity_kernels`), its
+      halves its own, at `eta` times its scale `rho`, else at `lambda_ent`; with `screen`, its term read without
+      detection."""
     result = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
-    with np.load(directory / f"{verdict.stem(design, name, seed)}.snapshot.npz") as saved:
+    stem = verdict.stem(design, name, seed) + (f".b{batch}" if batch else "")
+    with np.load(directory / f"{stem}.snapshot.npz") as saved:
         grown = GraphSnapshot(*(saved[key] for key in SAVED), *([np.empty(0)] * 3))
     arm = result["arm"]
     data = prepare(load(directory, vectors_of(design, arm)), arm, design)
+    data = prefix(data, int(data["ends"][batch - 1])) if batch else data
     cfg, analytics = engine.EngineConfig(**result["config"]), analytics_of(design, arm)
-    pairs: dict[tuple[int, float], list[tuple[int, int, float]]] = {}
-    entity: dict[tuple[float | None, tuple[int, int]], dict[str, tuple[np.ndarray, dict[int, float]]]] = {}
-    held: dict[tuple[float | None, tuple[int, int]], Held] = {}
-    cards: dict[tuple[float | None, tuple[int, int], tuple[int, float]], dict[str, Any]] = {}
-    named = grid is not None
+    named, size, rows = grid is not None, len(grown.centroids), len(data["x"])
+    Layers = dict[str, tuple[np.ndarray, dict[int, float]]]
 
-    def layers_at(threshold: float | None, caps: tuple[int, int]) -> dict[str, tuple[np.ndarray, dict[int, float]]]:
-        if (threshold, caps) not in entity:
-            entity[threshold, caps] = layers(kept(data, threshold), caps)
-            held[threshold, caps] = held_out(grown, *entity[threshold, caps]["mention"])
-        return entity[threshold, caps]
+    @functools.cache
+    def pairs_at(peers: int, floor: float) -> list[tuple[int, int, float]]:
+        return related(
+            grown.centroids, dataclasses.replace(cfg, related_to_peer_count=peers, related_to_min_weight=floor)
+        )
+
+    @functools.cache
+    def rows_at(threshold: float | None, drop: tuple[str, ...]) -> dict[str, np.ndarray]:
+        return without(kept(data, threshold), list(drop))
+
+    @functools.cache
+    def layers_at(threshold: float | None, drop: tuple[str, ...], caps: tuple[int, int]) -> Layers:
+        return layers(rows_at(threshold, drop), caps)
+
+    @functools.cache
+    def held_at(threshold: float | None, drop: tuple[str, ...], caps: tuple[int, int], cell: str, peers: int) -> Held:
+        mention = layers_at(threshold, drop, caps)["mention"]
+        return held_out(grown, *mention, entity_kernels.edges(cell, rows, peers))
+
+    @functools.cache
+    def term_at(threshold: float | None, drop: tuple[str, ...], caps: tuple[int, int], cell: str, peers: int) -> Any:
+        return entity_kernels.term(grown, *layers_at(threshold, drop, caps)["mention"], rows, cell, peers)
+
+    @functools.cache
+    def card_at(threshold: float | None, drop: tuple[str, ...], caps: tuple[int, int], peers: int, floor: float) -> Any:
+        anchors = layers_at(threshold, drop, caps)["mention"][1]
+        return card(grown, rows_at(threshold, drop), anchors, pairs_at(peers, floor), caps[0])
 
     def point(values: dict[str, Any]) -> dict[str, Any]:
         floor = round(cfg.related_to_min_weight + values.get("floor_shift", 0.0), 6)
-        moved = dataclasses.replace(
-            cfg, related_to_peer_count=values.get("peers", cfg.related_to_peer_count), related_to_min_weight=floor
+        peers = values.get("peers", cfg.related_to_peer_count)
+        moved = dataclasses.replace(cfg, related_to_peer_count=peers, related_to_min_weight=floor)
+        threshold, drop, cell = values.get("threshold"), tuple(values.get("drop", ())), values.get("cell")
+        top = entity_kernels.cap(cell.split("-")[0], rows) if cell else 0
+        caps = (
+            (top, 2 * top)
+            if cell and "caps" not in values
+            else caps_of(values.get("caps", arm.get("caps", STACK_CAPS)), rows)
         )
-        caps = caps_of(values.get("caps", arm.get("caps", STACK_CAPS)), len(data["x"]))
-        key = (moved.related_to_peer_count, floor)
-        pairs[key] = pairs[key] if key in pairs else related(grown.centroids, moved)
-        threshold = values.get("threshold")
-        own, scored_at = layers_at(threshold, caps), values.get("held_threshold", threshold)
-        layers_at(scored_at, caps)
+        pairs, own = pairs_at(peers, floor), layers_at(threshold, drop, caps)
         chosen = analytics.model_copy(update={k: v for k, v in values.items() if k in Profile.model_fields})
+        found: dict[str, Any] = {"caps": list(caps)}
+        term = term_at(threshold, drop, caps, cell, peers) if cell else None
+        if term is not None:
+            scale = entity_kernels.rho(pairs, term, size, chosen.lambda_sem)
+            weight = values["eta"] * scale if "eta" in values else chosen.lambda_ent
+            chosen = chosen.model_copy(update={"lambda_ent": weight})
+            found |= {"rho": scale, "lambda_ent": weight}
+            if values.get("screen"):
+                screen = entity_kernels.screened(grown, rows_at(threshold, drop), term, pairs, own["mention"][0])
+                return values | found | screen
+        factor = 1.0
+        if values.get("k0"):
+            factor = max(1.0, (size / values["k0"]) ** values.get("grain", 0))
+            if values.get("share_rule") == "root" and chosen.max_share_l2:
+                share = round(chosen.max_share_l2 * min(1.0, math.sqrt(values["k0"] / size)), 4)
+                chosen = chosen.model_copy(update={"max_share_l2": share})
+        held = held_at(values.get("held_threshold", threshold), drop, caps, cell or "today-dense", peers)
         weight = values.get("name_weight", arm.get("name_weight", 0.0))
-        found = panel(grown, moved, data, chosen, caps, weight, pairs[key], own, held[scored_at, caps], not named)
+        own_term = None if cell in (None, "today-dense") else term
+
+        def detected(seed: int) -> dict[str, Any]:
+            at = chosen.model_copy(update={"seed": seed})
+            return panel(grown, moved, data, at, caps, weight, pairs, own, held, not named, own_term)
+
+        with finer(factor):
+            seeds = [chosen.seed] if "seed" in values else design.get("detections", [chosen.seed])
+            found |= entity_kernels.medians([detected(seed) for seed in seeds])
         if named and "topics" in data:
-            if (threshold, caps, key) not in cards:
-                cards[threshold, caps, key] = card(grown, kept(data, threshold), own["mention"][1], pairs[key], caps[0])
-            found["card"] = cards[threshold, caps, key]
-        return values | {"caps": list(caps)} | found
+            found["card"] = card_at(threshold, drop, caps, peers, floor)
+        return values | found
 
     if grid is not None:
         combos = [dict(zip(grid, v, strict=True)) for v in itertools.product(*grid.values())]
@@ -754,14 +841,25 @@ def shape(
     return first + second
 
 
+def finer(factor: float) -> Any:
+    """The product's detection with every resolution it detects at times `factor`: `detect.leiden` wrapped while it
+    runs, so the share search keeps its steps in the profile's units (`docs/plans/scale-rehearsal-experiments.md`)."""
+    real = detect.leiden
+    return mock.patch.object(detect, "leiden", lambda starts, edges, at, seed: real(starts, edges, at * factor, seed))
+
+
 def means_of(design: dict[str, Any], arm: dict[str, Any], directory: Path) -> dict[str, np.ndarray]:
     """A static arm's means, shipped with its profile: a growth profile's stored script means (`profile:<name>`, and
-    their average as `global`); else those of another set's rows, of its first `mean_rows` rows in the arm's order
+    their average as `global`), refitted on the arm's own rows in its order where it names a `refit`'s `rows` and
+    `shrink` (`geometry.fitted`); else those of another set's rows, of its first `mean_rows` rows in the arm's order
     where the arm names them. A row takes its mean as the stack does where the export records its script
     (`geometry.transform`); in an export without them, a text with no letters takes the Latin mean."""
     if arm["means"].startswith("profile:"):
         stored = profiles("ig_graph", arm["means"].removeprefix("profile:"))["script_means"]
         found = {name.lower(): np.array(mean, dtype=np.float64) for name, mean in stored.items()}
+        if refit := arm.get("refit"):
+            own = prepare(load(directory, vectors_of(design, arm)), arm, design)
+            found = geometry.fitted(own["x"], own["scripts"], found, refit["rows"], refit.get("shrink", 0))
         return found | {"global": np.mean(list(found.values()), axis=0)}
     source = {"set": arm["means"], "embedder": arm["embedder"]}
     if "mean_rows" in arm:
@@ -808,6 +906,7 @@ def main() -> int:
     shown.add_argument("dir", type=Path)
     shown.add_argument("arm")
     shown.add_argument("--seed", type=int)
+    shown.add_argument("--batch", type=int)
     shown.add_argument("--grid")
     shown.add_argument("--where", nargs="*", default=[], metavar="KEY=VALUES")
     args = parser.parse_args()
@@ -818,7 +917,8 @@ def main() -> int:
         parser.error(f"the graph image's numeric settings are required: {' '.join(unset)}")
     design = json.loads(args.design.read_text(encoding="utf-8"))
     if args.command == "shape":
-        stem = verdict.stem(design, args.arm, args.seed) + (f".{args.grid}" if args.grid else "")
+        stem = verdict.stem(design, args.arm, args.seed) + (f".b{args.batch}" if args.batch else "")
+        stem += f".{args.grid}" if args.grid else ""
         path, made = args.dir / f"{stem}.shape.json", provenance(args.design)
         grid, done = None, None
         if args.grid:
@@ -829,7 +929,7 @@ def main() -> int:
             if any(before[key] != made[key] for key in ("design_sha256", "commit")):
                 raise SystemExit(f"{path.name} holds points of another design or commit")
             made["modified"] = made["modified"] or before["modified"]  # a point from a modified tree keeps its mark
-        found = shape(design, args.dir, args.arm, args.seed, grid, done)
+        found = shape(design, args.dir, args.arm, args.seed, grid, done, args.batch)
         path.write_text(json.dumps(found, indent=1), encoding="utf-8")
         # the grid is a bare list, which the verdicts read
         path.with_suffix(".provenance.json").write_text(json.dumps(made, indent=1), encoding="utf-8")
@@ -867,10 +967,13 @@ def main() -> int:
         result["provenance"] = provenance(args.design)
         stem = arm["name"] + (".holdout" if holdout else "") + (".alone" if args.alone else "")
         (args.dir / f"{stem}.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
-        if not holdout and not args.alone:  # `shape` reads the graphs of the arm's own run
-            for seed, final in grown.items():
-                arrays = {key: getattr(final, key) for key in SAVED}
-                np.savez_compressed(args.dir / f"{verdict.stem(design, arm['name'], seed)}.snapshot.npz", **arrays)
+        if not holdout and not args.alone:  # `shape` reads the graphs of the arm's own run, and of its curve's batches
+            for seed, growth in grown.items():  # where the design keeps them (`<stem>.b<batch>.snapshot.npz`)
+                shots = {f".b{b}": shot for b, shot in growth.shots.items()} if design.get("keep_curve") else {}
+                for tag, graph in ({"": growth.final} | shots).items():
+                    arrays = {key: getattr(graph, key) for key in SAVED}
+                    stem = verdict.stem(design, arm["name"], seed) + tag
+                    np.savez_compressed(args.dir / f"{stem}.snapshot.npz", **arrays)
     return 0
 
 
