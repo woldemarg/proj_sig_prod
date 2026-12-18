@@ -5,7 +5,7 @@ description = "The LLM gateway: embeddings behind route keys"
 requires-python = "==3.15.*"
 dependencies = [
     "anthropic==2.18.0",
-    "google-auth[requests]>=2.63.6",
+    "google-auth[requests]>=2.63.7",
     "httpx>=0.29.0",
     "ig-common",
     "uvicorn>=0.55.0",
