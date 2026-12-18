@@ -338,6 +338,16 @@ def test_s1_4a_stops_without_a_gain_or_when_only_rules_1_to_3_pass_and_leaves_wh
     assert left["outcome"] == "leave" and left["need"] == [] and not any(f["stage_a"] for f in left["forms"].values())
 
 
+def test_s1_4a_picks_among_the_forms_that_gain_before_a_simpler_one_that_does_not() -> None:
+    grids, grains = centred([*LEAD, *LATER], FORMS)
+    wide = {"online-2000-none": maps(ami_topic_l2=0.615)[1], "online-2000-raw": maps(ami_topic_l2=0.63)[1]}
+    for form, grain in wide.items():  # within the topic's tolerance of each other; only `raw` beyond today's
+        grains[arm_of(form, "interleaved", RULE_C["wide"])] = grain
+    found = scale.centring(CENTRING, grids, grains, aligned)
+    assert found["pick"] == "online-2000-raw" and found["outcome"] == "build"
+    assert not found["forms"]["online-2000-none"]["gain"]["gain"]
+
+
 def test_s1_4a_reads_one_script_s_purity_and_balance_on_the_thin_set_and_the_guard_apart() -> None:
     grids, grains = centred([*LEAD, *LATER], FORMS)
     thin = arm_of("online-2000-none", "interleaved", RULE_C["thin"])
@@ -358,18 +368,30 @@ def test_s1_4a_reads_one_script_s_purity_and_balance_on_the_thin_set_and_the_gua
     assert not balance["forms"]["online-2000-none"]["cells"][f"interleaved/{RULE_C['thin']}"]["rules"]["balance"]
 
 
-def test_s1_4a_decides_only_once_the_regrown_arm_gives_the_round_s_panels_and_grid(tmp_path: Path) -> None:
-    design: dict[str, Any] = CENTRING | {"controls": {"exports": {}, "reproduce": {"new": "old"}}}
-    for name in ("new", "old"):
-        (tmp_path / f"{name}.json").write_text(json.dumps({"runs": [{"curve": {"8": point()}}] * 3}), encoding="utf-8")
+def test_s1_4a_decides_only_once_the_regrown_arms_give_the_round_s_panels_and_grid(tmp_path: Path) -> None:
+    controls = {"exports": {}, "reproduce": {"new": "old"}, "repeat": {"again": "new"}}
+    design: dict[str, Any] = CENTRING | {"controls": controls}
+
+    def grown(name: str, made: str, concepts: int = 300) -> None:
+        result = {"runs": [{"curve": {"8": point()}}] * 3, "provenance": {"design_sha256": made}}
+        (tmp_path / f"{name}.json").write_text(json.dumps(result), encoding="utf-8")
         for seed in design["seeds"]:
             path = tmp_path / f"{verdict.stem(design, name, seed)}.{RULE_C['grid']}.shape.json"
-            path.write_text(json.dumps(maps()[0][0]), encoding="utf-8")
+            path.write_text(json.dumps(maps(concepts=concepts)[0][0]), encoding="utf-8")
+
+    grown("old", "earlier")
+    grown("new", "this")
+    grown("again", "this")
     found = scale.centring_run(design, tmp_path)
-    assert found["controls"] == {"exports": True, "new": True} and found["passed"] and found["need"]
-    last = tmp_path / f"{verdict.stem(design, 'new', design['seeds'][-1])}.{RULE_C['grid']}.shape.json"
-    last.write_text(json.dumps(maps(concepts=301)[0][0]), encoding="utf-8")
-    assert scale.centring_run(design, tmp_path) == {"controls": {"exports": True, "new": False}, "passed": False}
+    assert found["controls"] == {"exports": True, "new": True, "again": True} and found["passed"] and found["need"]
+    grown("old", "this")  # the round's arm regrown by this design: the control would compare it with itself
+    assert scale.centring_run(design, tmp_path)["controls"]["new"] is False
+    grown("old", "earlier")
+    grown("again", "this", concepts=301)
+    assert scale.centring_run(design, tmp_path) == {
+        "controls": {"exports": True, "new": True, "again": False},
+        "passed": False,
+    }
 
 
 def test_the_centring_design_names_every_arm_its_rule_reads() -> None:
@@ -385,9 +407,8 @@ def test_the_centring_design_names_every_arm_its_rule_reads() -> None:
         RULE_C["grid"],
         RULE_C["grain_grid"],
     }
-    assert all(
-        arms[new] | {"name": old, "stage": "S1"} == arms[old] for new, old in CENTRING["controls"]["reproduce"].items()
-    )
+    pairs = [*CENTRING["controls"]["reproduce"].items(), *CENTRING["controls"]["repeat"].items()]
+    assert all(arms[new] | {"name": old, "stage": arms[old]["stage"]} == arms[old] for new, old in pairs)
     assert set(CENTRING["rule"]["grouping"]["l2_range"]) == set(CENTRING["sets"])
 
 
@@ -403,7 +424,7 @@ def test_rule_4_reads_each_graph_under_its_own_final_means(tmp_path: Path) -> No
         np.savez(tmp_path / f"{name}.means.npz", **PRIOR_16)
         rows = topology.prepare(data, arm, design)
         space = (
-            online.walk(rows, rows["ends"], more["online"], PRIOR_16).final
+            online.walk(rows, rows["ends"], arm | more, PRIOR_16).final
             if more
             else geometry.transform(rows["x"], rows["ends"], arm, None, rows["groups"], PRIOR_16, rows["scripts"])
         )

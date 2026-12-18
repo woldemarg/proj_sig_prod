@@ -6,8 +6,8 @@ per batch, before the batch is grown:
   (their count `n`, sum and sum of squared lengths); from `n >= N` it is frozen;
 - its mean is `(1 - w) · prior + w · m`, `m` the rows' mean and `w = min(1, n / N)`, and `r` is the rows'
   root-mean-square distance from that mean, `sqrt(q - 2<m, mean> + |mean|²)`, `q` their mean squared length;
-- the batch is centred on the new means as `geometry.transform` centres a static arm, a row of no script of the prior
-  on the average of the means;
+- the batch is centred on the new means by `geometry.transform`, as a static arm on its own, a row of no script of
+  the prior on the average of the means;
 - a concept moves by each script's change of mean, weighted by the script's share of the concept's memberships so far,
   and is brought back to unit length: the change as it is (`raw`), over the script's `r` (`scaled`), or also over
   `L`, the length of the mean of the concept's members' rows as their batches centred them, at least 0.1
@@ -109,44 +109,43 @@ def keys_of(data: dict[str, np.ndarray], names: list[str]) -> np.ndarray:
     return np.array([index.get(key, len(names)) for key in found], dtype=np.int64)
 
 
-def around(x: np.ndarray, keys: np.ndarray, means: np.ndarray) -> np.ndarray:
-    """`x` less each row's script mean, a row of none less their average, at unit length."""
-    centres = np.vstack([means, np.mean(means, axis=0)])
-    return geometry.unit(x.astype(np.float64) - centres[keys])
-
-
 def walk(
-    data: dict[str, np.ndarray], ends: np.ndarray, online: dict[str, Any], prior: dict[str, np.ndarray] | None
+    data: dict[str, np.ndarray], ends: np.ndarray, arm: dict[str, Any], prior: dict[str, np.ndarray] | None
 ) -> Walk:
-    """`online`'s `rows` and `shift` over an arm's rows in their batches, from a static arm's means (`prior`,
-    `topology.means_of`: its scripts, less `global`)."""
-    rows, shift = int(online["rows"]), online["shift"]
-    if shift not in SHIFTS or rows < 1 or prior is None:
+    """The static arm `arm`'s `online` rows and shift over its rows in their batches, from its means (`prior`,
+    `topology.means_of`: its scripts, less `global`). Each batch is centred by `geometry.transform` on the means it
+    starts with, a script without rows on the prior's own, so a run whose means never move is the static arm's."""
+    rows, shift = int(arm["online"]["rows"]), arm["online"]["shift"]
+    if shift not in SHIFTS or rows < 1 or prior is None or arm.get("centre") != "static":
         raise SystemExit(f"online centring takes a static arm's means, rows from 1 and a shift in {SHIFTS}")
     names = sorted(name for name in prior if name not in ("global", *geometry.LANGUAGES))
-    keys, x = keys_of(data, names), data["x"].astype(np.float64)
-    first = np.stack([prior[name] for name in names]).astype(np.float64)
+    keys, x, now = keys_of(data, names), data["x"].astype(np.float64), dict(prior)
+
+    def centred(cut: slice) -> np.ndarray:
+        parts = {key: data[key][cut] for key in ("groups", "scripts") if key in data}
+        return geometry.transform(data["x"][cut], ends, arm, None, parts.get("groups"), now, parts.get("scripts"))
+
     seen = [Seen(0, np.zeros(x.shape[1]), 0.0) for _ in names]
-    means, radii, centred, frozen, start = [], [], [], dict[str, int](), 0
+    means, radii, batches, frozen, start = [], [], [], dict[str, int](), 0
     for batch, end in enumerate(ends.tolist(), start=1):
         held = keys[start:end]
         seen = [s.taken(x[start:end][held == i], rows) for i, s in enumerate(seen)]
-        now = np.stack([s.mean(p, rows) for s, p in zip(seen, first, strict=True)])
-        means.append(now)
-        radii.append(np.array([s.radius(m) for s, m in zip(seen, now, strict=True)]))
-        centred.append(around(x[start:end], held, now))
+        now |= {name: s.mean(prior[name], rows) for name, s in zip(names, seen, strict=True)}
+        means.append(np.stack([now[name] for name in names]).astype(np.float64))
+        radii.append(np.array([s.radius(now[name]) for name, s in zip(names, seen, strict=True)]))
+        batches.append(centred(slice(start, end)))
         frozen |= {name: batch for name, s in zip(names, seen, strict=True) if s.rows >= rows and name not in frozen}
         start = end
-    final = around(x, keys, means[-1])
+    final = centred(slice(None))
     summary: dict[str, Any] = {
         name: {
             "frozen_after": frozen.get(name),  # the batch, counted from 1, after which the script took no row
             "rows": seen[i].rows,
-            "moved": round(float(np.linalg.norm(means[-1][i] - first[i])), 4),  # the last mean from the prior's
+            "moved": round(float(np.linalg.norm(means[-1][i] - prior[name])), 4),  # the last mean from the prior's
             "radius": round(float(radii[-1][i]), 4),
         }
         for i, name in enumerate(names)
     }
     if "scripts" in data:
         summary["residual_final"] = geometry.residual(final, data["scripts"])
-    return Walk(names, keys, means, radii, np.vstack(centred), final, shift, summary)
+    return Walk(names, keys, means, radii, np.vstack(batches), final, shift, summary)

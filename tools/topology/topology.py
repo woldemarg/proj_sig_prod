@@ -622,9 +622,9 @@ def run_arm(
         )
     batches = holdout_batches if holdout else len(ends)
     upto, reference_upto = int(ends[batches - 1]), int(reference["ends"][batches - 1])
-    x = geometry.transform(data["x"], ends, arm, upto, data.get("groups"), means, data.get("scripts"))
-    walk = online.walk(data, ends, arm["online"], means) if "online" in arm else None  # S1.4a: the means as it grows
-    x = walk.rows if walk else x
+    walk = online.walk(data, ends, arm, means) if "online" in arm else None  # S1.4a: the means as it grows
+    groups, scripts = data.get("groups"), data.get("scripts")
+    x = walk.rows if walk else geometry.transform(data["x"], ends, arm, upto, groups, means, scripts)
     reference_x = reference["x"][:reference_upto]
     frozen = arm.get("frozen")
     reference_profile = profiles("ig_graph", design["reference"]["profile"])

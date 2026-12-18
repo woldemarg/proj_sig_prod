@@ -447,7 +447,7 @@ def alignment(design: dict[str, Any], directory: Path, name: str) -> list[dict[s
     with np.load(directory / f"{name}.means.npz") as saved:
         means = dict(saved)
     if "online" in arm:
-        x = online.walk(data, data["ends"], arm["online"], means).final
+        x = online.walk(data, data["ends"], arm, means).final
     else:
         x = geometry.transform(data["x"], data["ends"], arm, None, data.get("groups"), means, data.get("scripts"))
     found = []
@@ -478,11 +478,11 @@ def centring(
 
     Stage A reads `lead` in each order; a form that passes rules 1–3 there in every order goes on to stage B: `harm` in
     each order, then `wide`, `thin` and the `guard` (interleaved), which only keeps the pick out of its profile. The
-    pick, among the forms that pass rules 1–6 everywhere: the highest rise of rule 7's topic agreement; within that
-    tolerance the lowest largest share; within its tolerance the simpler `shift` (`online.SHIFTS`), then the larger
-    `rows`. `build` when the pick gains; `stop` when it does not, or when a form passes rules 1–3 everywhere and none
-    passes 1–6; `leave` when none passes 1–3. The map without the bound (`off`), the concept counts and the angles
-    are reported only, the counts beside the `references`' on `lead`."""
+    pick, among the forms that pass rules 1–6 everywhere, those that gain by rule 7 if any do: the highest rise of rule
+    7's topic agreement; within that tolerance the lowest largest share; within its tolerance the simpler `shift`
+    (`online.SHIFTS`), then the larger `rows`. `build` when the pick gains; `stop` when it does not, or when a form
+    passes rules 1–3 everywhere and none passes 1–6; `leave` when none passes 1–3. The map without the bound (`off`),
+    the concept counts and the angles are reported only, the counts beside the `references`' on `lead`."""
     rule, need = design["rule"]["centring"], list[str]()
     floors, orders, on = rule["floors"], rule["orders"], rule["on"]
     forms = {
@@ -577,7 +577,8 @@ def centring(
         return {"forms": found, "pick": None, "outcome": outcome, "need": []}
     gains = {form: found[form]["gain"] for form in passing}
     topic_tolerance, share_tolerance = gains[passing[0]]["tolerances"]  # today's, the same for every form
-    best = max(g["topic"] for g in gains.values())
+    passing = [form for form in passing if gains[form]["gain"]] or passing  # a form that gains goes before any other
+    best = max(gains[form]["topic"] for form in passing)
     near = [form for form in passing if gains[form]["topic"] >= best - topic_tolerance]
     lowest = max(gains[form]["share"] for form in near)
     pick = min((form for form in near if gains[form]["share"] >= lowest - share_tolerance), key=forms.__getitem__)
@@ -586,17 +587,21 @@ def centring(
 
 
 def centring_run(design: dict[str, Any], directory: Path) -> dict[str, Any]:
-    """S1.4a on the saved arms, once its controls pass: the exports are the round's, and each arm regrown by this
-    harness gives the round's panels and `grid` points."""
+    """S1.4a on the saved arms, once its controls pass: the exports are the round's; each arm `reproduce` names, an
+    earlier design's, regrown by this harness gives its panels and `grid` points; each arm `repeat` names, grown twice
+    by this design, gives them again."""
     given, grid = design["controls"], design["rule"]["centring"]["grid"]
     checks = {"exports": exported(given, directory)}
-    for new, old in given["reproduce"].items():
-        shapes = [
-            read(directory, f"{verdict.stem(design, n, seed)}.{grid}.shape")
-            for seed in design["seeds"]
-            for n in (new, old)
-        ]
-        checks[new] = finals(directory, new) == finals(directory, old) and shapes[::2] == shapes[1::2]
+    for kind in ("reproduce", "repeat"):
+        for new, old in given[kind].items():
+            shapes = [
+                read(directory, f"{verdict.stem(design, n, seed)}.{grid}.shape")
+                for seed in design["seeds"]
+                for n in (new, old)
+            ]
+            made = {read(directory, n)["provenance"]["design_sha256"] for n in (new, old)}
+            same = finals(directory, new) == finals(directory, old) and shapes[::2] == shapes[1::2]
+            checks[new] = same and (len(made) == 2) == (kind == "reproduce")  # a regrow of itself proves nothing
     if not all(checks.values()):
         return {"controls": checks, "passed": False}
     rule = design["rule"]["centring"]

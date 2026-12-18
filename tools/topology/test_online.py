@@ -28,7 +28,8 @@ def rows() -> dict[str, np.ndarray]:
 
 def walked(rows_to_freeze: int, shift: str = "none", data: dict[str, np.ndarray] | None = None) -> online.Walk:
     data = rows() if data is None else data
-    return online.walk(data, data["ends"], {"rows": rows_to_freeze, "shift": shift}, PRIOR | {"global": np.zeros(4)})
+    arm = STATIC | {"online": {"rows": rows_to_freeze, "shift": shift}}
+    return online.walk(data, data["ends"], arm, PRIOR | {"global": np.zeros(4)})
 
 
 def test_a_script_adapts_from_the_prior_until_it_has_taken_n_rows_then_stays_frozen() -> None:
@@ -58,7 +59,7 @@ def test_each_batch_is_centred_on_its_means_as_a_static_arm_and_an_export_withou
     data, found = rows(), walked(6)
 
     def static(x: np.ndarray, means: np.ndarray, groups: np.ndarray, scripts: np.ndarray | None) -> np.ndarray:
-        named = dict(zip(found.names, means, strict=True)) | {"global": np.zeros(4)}
+        named = {name: means[found.names.index(name)] for name in PRIOR} | {"global": np.zeros(4)}  # the prior's order
         return geometry.transform(x, data["ends"], STATIC, None, groups, named, scripts)
 
     for batch, (start, end) in enumerate([(0, 6), (6, 12), (12, 18)]):
@@ -156,16 +157,17 @@ def test_no_concept_moves_once_every_script_is_frozen() -> None:
 
 
 @pytest.mark.parametrize(
-    ("spec", "prior"),
+    ("arm", "prior"),
     [
-        ({"rows": 6, "shift": "half"}, PRIOR),
-        ({"rows": 0, "shift": "none"}, PRIOR),
-        ({"rows": 6, "shift": "none"}, None),
+        (STATIC | {"online": {"rows": 6, "shift": "half"}}, PRIOR),
+        (STATIC | {"online": {"rows": 0, "shift": "none"}}, PRIOR),
+        (STATIC | {"online": {"rows": 6, "shift": "none"}}, None),
+        ({"online": {"rows": 6, "shift": "none"}}, PRIOR),
     ],
 )
-def test_a_shift_outside_the_three_no_rows_or_no_prior_stops_the_arm(spec: dict[str, Any], prior: Any) -> None:
+def test_an_unknown_shift_no_rows_no_prior_or_an_arm_not_centred_stops_the_arm(arm: dict[str, Any], prior: Any) -> None:
     with pytest.raises(SystemExit, match="online centring"):
-        online.walk(rows(), rows()["ends"], spec, prior)
+        online.walk(rows(), rows()["ends"], arm, prior)
 
 
 def test_the_growth_moves_the_concepts_before_each_batch(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -196,13 +198,26 @@ def curves(result: dict[str, Any]) -> list[dict[str, Any]]:
     return [run["curve"] for run in result["runs"]]
 
 
+def test_a_none_arm_whose_rows_the_prior_does_not_know_grows_today_s_graph() -> None:
+    """No mean moves without a row of the prior's scripts, so `none` grows the static arm's graph; at any finite `N`
+    a script's mean moves from its first row (`w = n / N`), so this is the only exact equality."""
+    data = scripted() | {"scripts": np.full(120, "CJK")}
+    arm: dict[str, Any] = {"name": "toy", "embedder": "toy", "set": "all", "batch_size": 40, "order": "interleaved"}
+    arm |= {"factor": 1.0, "peers": 3} | STATIC
+    static, before = run_arm(arm, multi(), data, data, quiet, means=PRIOR_16)
+    moved, after = run_arm(arm | {"online": {"rows": 30, "shift": "none"}}, multi(), data, data, quiet, means=PRIOR_16)
+    assert curves(moved) == curves(static) and moved["online"]["latin"]["rows"] == 0
+    for seed, grown in before.items():
+        assert all(np.array_equal(getattr(after[seed].final, key), getattr(grown.final, key)) for key in topology.SAVED)
+
+
 def test_an_online_arm_grows_on_its_batches_rows_and_records_its_means() -> None:
     data = scripted()
     arm: dict[str, Any] = {"name": "toy", "embedder": "toy", "set": "all", "batch_size": 40, "order": "interleaved"}
     arm |= {"factor": 1.0, "peers": 3} | STATIC | {"online": {"rows": 30, "shift": "scaled"}}
     result, _ = run_arm(arm, multi(), data, data, quiet, means=PRIOR_16)
     ordered = topology.prepare(data, arm, multi())
-    expected = online.walk(ordered, ordered["ends"], arm["online"], PRIOR_16)
+    expected = online.walk(ordered, ordered["ends"], arm, PRIOR_16)
     assert result["online"] == expected.summary and result["online"]["latin"]["frozen_after"] == 2
     assert result["residual"] == geometry.residual(expected.rows, ordered["scripts"])
     static, _ = run_arm({k: v for k, v in arm.items() if k != "online"}, multi(), data, data, quiet, means=PRIOR_16)
