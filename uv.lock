@@ -610,7 +610,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.165.1" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "numpy", marker = "extra == 'vectors'", specifier = "==2.4.6" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
     { name = "psycopg-pool", specifier = ">=3.3.3" },
     { name = "pymorphy3", specifier = "==2.0.6" },
     { name = "pymorphy3-dicts-ru", specifier = "==2.4.417150.4580142" },
