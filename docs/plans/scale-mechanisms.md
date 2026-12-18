@@ -23,7 +23,7 @@ The decisions rest on these numbers, and each traceability row carries its cavea
 |---|---|
 | Dates | without date links, a concept's entity edges fall 15 % on `dev` and 6 % on `dev-cyr`; reach 0.956–0.968. The round removed date links from a seven-label extraction; leaving the label out of the request moves 4.5 % of the other spans, so the product's layer is not the layer stage 3 ran on |
 | Grain | `l36`'s level 2 at `p` 1 with `root` holds 11, 10, 9 communities in the range 8–70; `w24h` 8, 6, 5 against 6–50; `l36-cyr` 7, 6, 5 against 8–70. Readiness at the depth quarters was not read. Measured up to 512 concepts (factor 2.1) |
-| Entity term | `lift` in the mutual frame: `eta` 0.05 holds on the four selection sets (gains +0.004, −0.002, +0.011, +0.004); 0.10 fails on `dev`; 0.15 was never measured; 0.20 holds under its own cohesion tolerance, five times wider than `today`-mutual's. Never read on a hold-out, a wide graph or along depth |
+| Entity term | `lift` in the mutual frame: `eta` 0.05 holds on the four selection sets (gains +0.004, −0.002, +0.011, +0.004); 0.10 fails on `dev`; 0.15 was never measured; 0.20 holds. Every weight holds only under `lift`-mutual's own cohesion tolerance, five times wider than `today`-mutual's (0.104 against 0.020); at the narrower one it fails on `cal-cyr` at every weight, on `dev-cyr` at 0.05 and 0.10 and on `cal` at 0.10. Never read on a hold-out, a wide graph or along depth |
 | Script means | the corpus's own means leave a residual of 0.005, fitted on all its rows; a mean of a script's first 2,000 rows leaves 0.04–0.05 (interleaved), 0.09–0.11 (blocked) or 0.09–0.13 (by topic). The profile's means, fitted on 6,883 rows of eight topics, leave 0.19–0.21 on other topics |
 | Online means | not measured: every arm of #282 grew all its rows in one final space. S1.4a is the rule's first measurement |
 | Search | navigation never centres a query and never reads the means; the online rule touches `graph` and `description` only |
@@ -94,28 +94,34 @@ on its branch, in a report no later branch touches.
 ```
 n_s, m_s, q_s  rows seen, their raw mean, their mean squared length
                a batch is taken whole while n_s < N before it; from n_s >= N the script is frozen
-mu_s  = (1 - w) · prior_s + w · m_s                    w = min(1, n_s / N)
-r_s   = sqrt(max(eps, q_s - 2<m_s, mu_s> + |mu_s|²))    the rows' root-mean-square distance from mu_s
-c_u  <- normalize(c_u - sum_s p_us · (mu_s_new - mu_s_old) / r_s)      over the scripts whose mean moved
+mu_s  = (1 - w) · prior_s + w · m_s                    w = min(1, n_s / N); n_s = 0: mu_s = prior_s
+r_s   = sqrt(max(1e-12, q_s - 2<m_s, mu_s> + |mu_s|²))  the rows' root-mean-square distance from the new mu_s
+d_s   = mu_s_new - mu_s_old                              zero for a frozen script or one without rows
+c_u  <- normalize(c_u - sum_s p_us · d_s / k_us)         only when some d_s is not zero
+k_us  = 1 (raw), r_s (scaled), r_s · max(0.1, L_u) (resultant); `none` moves no centroid
 ```
 
 - `p_us` is the share of the pulls that made centroid `c_u`, by script. A text of a script without a mean, or
   without letters, counts `1/|S|` to each script: it is centred on the average of the means, which moves by the
   average of their moves. A retirement takes no pull back, as it moves no centroid back (04 §7.4).
-- `r_s` comes from the cumulative state, so a batch with one row of a script, or none, cannot disturb it. A centroid
-  lives among rows already divided by their length from the mean (about 0.9 on Qwen3, 0.63 on Gemini); without the
-  division the shift falls short by about 12 % and 37 %. Both forms are arms.
+- `r_s` comes from the cumulative state, so a batch with one row of a script, or none, cannot disturb it. Rows
+  centred on a mean are divided by their distance from it, so the mean's move reaches them divided by `r_s`: on
+  #282's graphs `r_s` is 0.89–0.92 for Qwen3 and 0.62–0.66 for Gemini, so `raw` falls short by about 10 % and 35 %.
+- `L_u` is the length of the mean of the concept's members' rows as their batches centred them. A centroid points
+  along that mean, which turns by the rows' move divided by its length: on #282's `profile` graphs `L_u` is
+  0.45–0.59 for Qwen3 and 0.57–0.68 for Gemini (inter-quartile), so `scaled` moves a centroid about half the way.
+  `resultant` divides by it as well, at least 0.1.
 - The rule is written once, behind a per-batch hook of `grow` in `tools/topology/topology.py`; S1.4b moves it to
   `ig_common.centring`, and the harness imports it from there.
 - `tools/topology/design-centring.json` holds the arms and every rule number, committed before any arm is grown.
   The decision is a command of `scale.py`. Report: `docs/reports/scale-mechanisms-centring.md`.
 
-**Arms:** `N` in {2,000, 6,000} by shift in {`none`, `scaled`, `raw`}, against #282's `profile`, `own` and
+**Arms:** `N` in {2,000, 6,000} by shift in {`none`, `raw`, `scaled`, `resultant`}, against #282's `profile`, `own` and
 `refit-2000`. The sets' rows by script are printed first; a value of `N` that no saved set reaches in both scripts
 leaves the grid.
 
-**Stages,** as #282's: `dev` in its three orders first; only forms that pass go on to the harm sets, `l36` and
-Gemini's `g-val`. Three growth seeds, five detection seeds.
+**Stages,** as #282's: `dev` in its three orders first; only forms that pass go on to the harm sets `cal` and
+`dev-cyr` in the three orders, then `l36`, `l36-cyr` and Gemini's `g-val`. Three growth seeds, five detection seeds.
 
 **Rules,** each against `profile` on the same set, order and seed, with tolerances from this run's noise and
 `design-scale.json`'s floors. Every rule is read under the product's analytics profile: `max_share_l2` 0.5
@@ -125,20 +131,22 @@ throughout, the grain off in rules 1–5 and on in rules 6–7. A read without t
 2. `ami_topic` at both levels not below;
 3. the largest level-2 share not above;
 4. **the shift is accurate:** the median cosine between a concept's centroid and its members' mean under the run's
-   final means is within the one-space arm's seed range (floor 0.01);
-5. **one script only:** on `l36` with one script thinned under a quarter of `N`, `language_purity_l2` not above and
-   `ami_topic_l2 − ami_language_l2` not below;
+   final means is not below `profile`'s, which grew in one space, by more than its seed range (floor 0.01); the
+   median angle is reported beside it;
+5. **one script only:** on `l36-cyr`, whose 357 Latin rows are under a quarter of either `N`, `language_purity_l2`
+   not above and `ami_topic_l2 − ami_language_l2` not below;
 6. **with the grain on** (`p` 1, `root`): rules 1–3 hold, and the concept count is reported beside `profile`'s and
    `own`'s;
 7. **gain,** on `l36` with the grain on, at the median seed: `ami_topic_l2` higher beyond the tolerance; where it is
    within the tolerance, the largest level-2 share lower beyond its own.
 
 **Decision:** among forms that pass rules 1–6 everywhere, ranked by rule 7's `ami_topic_l2`; within the tolerance by
-the lower largest level-2 share; then the simpler form (`none`, `scaled`, `raw`); then the larger `N`. `none`
-winning means S1.4b needs no per-concept state and no shift.
+the lower largest level-2 share; then the simpler form (`none`, `raw`, `scaled`, `resultant`); then the larger `N`.
+`none` winning means S1.4b needs no per-concept state and no shift; the decided form is PL-130's.
 
 - passes 1–7: S1.4b is built;
-- passes 1–6 with no gain: a stop for the owner, with the numbers, before anything is built;
+- passes 1–6 with no gain, or a form passes 1–3 everywhere and none passes 1–6: a stop for the owner, with the
+  numbers, before anything is built;
 - no form passes 1–3: online centring leaves S1, and the gate runs without it. Gemini failing alone only keeps the
   parameter out of `gemini-multilingual`.
 
@@ -157,9 +165,10 @@ factor_l2 = min(factor_l1, max_factor_l2)      unset: no cap
 share     = max_share_l2 / sqrt(factor_l2)     unset max_share_l2: no bound and no search, as today
 ```
 
-- `ig_analytics/profile.py`: optional `reference_concepts` and `max_factor_l2`. `ig_analytics/detect.py`: one pure
-  function gives the two factors and the share; each `leiden` call takes `resolution · factor`; the share search
-  keeps its steps in the profile's units, as the harness's wrapper does.
+- `ig_analytics/profile.py`: optional `reference_concepts` (above 0) and `max_factor_l2` (at least 1).
+  `ig_analytics/detect.py`: one pure function gives the two factors and the share, rounded to four decimals as the
+  harness rounds it; each `leiden` call takes `resolution · factor`; the share search keeps its steps in the
+  profile's units, as the harness's wrapper does.
 - Markers `resolution_factor_l1`, `resolution_factor_l2` and the bound applied (key-value, no migration). 05 §3.1,
   §7.2, §7.4 and A-2 with it.
 - `live.json`: `multilingual` gets `"reference_concepts": 246, "max_factor_l2": 10`.
@@ -190,8 +199,8 @@ Three sets of concepts, as `tools/topology/entity_kernels.py` has them:
 | `mu_ent` (kept weight a concept) and `reach` | concepts that keep a mutual pair, after the frame |
 | `mu_sem` (semantic weight a concept) | all exported concepts |
 
-- `profile.py`: optional `entity_term: {"kernel": "lift", "peers": 25}`. Unset is AN-2's sum over bridging anchors at
-  a raw `lambda_ent`, bit for bit as today. With it, `lambda_ent` is `eta`.
+- `profile.py`: optional `entity_term: {"kernel": "lift", "peers": 25}`, `peers` at least 1. Unset is AN-2's sum over
+  bridging anchors at a raw `lambda_ent`, bit for bit as today. With it, `lambda_ent` is `eta`.
 - `export.py`, with the term only: holdings and specificities include hub anchors, and one more count per concept,
   `M_u`: the concept's chunks in `graph_api.chunk_concepts_v1` that are current at the epoch's `through_batch_seq`,
   each chunk once, so `f~ <= 1`. `anchors` stays the bridging set that health and today's kernel read.
@@ -213,8 +222,10 @@ Three sets of concepts, as `tools/topology/entity_kernels.py` has them:
 
 Built with the form and `N` that S1.4a decided.
 
-- **Parameter:** growth profile key `script_means_rows` (`N`). Without it, or without `script_means`, a run centres
-  on the profile's means as today, so the parity profile and acceptance criterion 5 hold bit for bit.
+- **Parameter:** growth profile key `script_means_rows` (`N`, at least 1), which `services/graph/tests/test_profiles.py`
+  adds to the profile's pinned keys. Without it, or without `script_means`, a run centres on the profile's means as
+  today, so the parity profile and acceptance criterion 5 hold bit for bit. A concept moves only while a script
+  adapts; `resultant`'s `L_u` is then read from the members of the concepts that move.
 - **Migration** `NNNN_graph_run_script_means.sql`: `graph.growth_runs.script_means` (the means a batch is centred on;
   null: the profile's) and `script_rows` (each script's `n_s`, `m_s`, `q_s`); `graph.concepts.script_pulls`, only if
   the decided form shifts; view `graph_api.growth_runs_v1 (corpus_id, growth_run, state, applied_batch_seq,
@@ -244,7 +255,9 @@ Built with the form and `N` that S1.4a decided.
 ## S1.5 The gate
 
 **S1.5a, before any load:** the gate's design file, its decision command in `tools/topology/scale.py`, the wave
-loader and tests of each rule on fabricated results.
+loader and tests of each rule on fabricated results. The design fixes how many detection seeds the rules read and
+whether every `eta` is judged at one cohesion tolerance: #282 judged `lift`-mutual at its own, five times wider than
+`today`-mutual's, and its report proposes more detection seeds.
 
 **S1.5b, the run:**
 
