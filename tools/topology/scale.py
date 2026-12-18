@@ -13,6 +13,8 @@ communities' grain and the entity term, decided in turn over the saved graphs' n
     scale.py screen <design> <dir>       stage 3b on the `screen` grids; `<dir>/screen.json`
     scale.py weight <design> <dir>       stage 3c on the `weight` grids; `<dir>/weight.json`
     scale.py transfer <design> <dir>     stage 3d on the `check3` and `raw` grids; `<dir>/transfer.json`
+    scale.py centring <design> <dir>     S1.4a, online centring (`docs/plans/scale-mechanisms.md`), on the `s1`
+                                         and `grain` grids once its own controls pass; `<dir>/centring.json`
 
 Each stage names the arms or grids it still lacks (`need`) and decides nothing while one is missing; no stage runs
 while a control has not passed. A grid is an arm's points on each of the design's seeds; an earlier quarter's is
@@ -22,27 +24,33 @@ while a control has not passed. A grid is an arm's points on each of the design'
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import math
 import statistics
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import entity_kernels
 import entity_layer
+import geometry
 import joint
 import numpy as np
+import online
 import topology
 import verdict
 from entity_layer import layers, without
 from ig_graph.snapshot import GraphSnapshot
+from scipy import sparse
 
 Grids = joint.Grids
 LEVELS = verdict.LEVELS
 TODAY = {"grain": 0, "share_rule": "fixed"}
 PARTS = ("holds", "floors", "grouping", "guards")
+SHARE = "l2_largest_share"
 
 
 def arm_of(rule: str, order: str, chosen: str) -> str:
@@ -313,15 +321,10 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
     supergraph's entity term; a factor of 1 is the product's detection; the date filter drops exactly the
     date-labelled mention links and the names left without a mention."""
     given, found = design["controls"], dict[str, Any]()
-
-    def finals(name: str) -> list[dict[str, Any]]:
-        return [run["curve"][max(run["curve"], key=int)] for run in read(directory, name)["runs"]]
-
-    found["exports"] = all(
-        hashlib.sha256((directory / f"{name}.npz").read_bytes()).hexdigest() == sha
-        for name, sha in given["exports"].items()
-    )
-    found["reproduce"] = {new: finals(new) == finals(old) for new, old in given["reproduce"].items()}
+    found["exports"] = exported(given, directory)
+    found["reproduce"] = {
+        new: finals(directory, new) == finals(directory, old) for new, old in given["reproduce"].items()
+    }
     graph, prefix = given["graph"], given["prefix"]
     stems = [verdict.stem(design, graph, seed) for seed in design["seeds"]]
     last = max(read(directory, graph)["runs"][0]["curve"], key=int)
@@ -329,7 +332,7 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
         same(directory / f"{s}.snapshot.npz", directory / f"{s}.b{last}.snapshot.npz") for s in stems
     )
     early = [run["curve"][str(prefix["batch"])] for run in read(directory, prefix["of"])["runs"]]
-    found["prefix"] = early == finals(prefix["arm"]) and all(
+    found["prefix"] = early == finals(directory, prefix["arm"]) and all(
         read(directory, f"{verdict.stem(design, prefix['of'], seed)}.b{prefix['batch']}.s1.shape")
         == read(directory, f"{verdict.stem(design, prefix['arm'], seed)}.s1.shape")
         for seed in design["seeds"]
@@ -346,7 +349,7 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
             all(point[key] == panel[key] for key in set(point) & set(panel) - {"caps"})
             for point, panel in zip(
                 (read(directory, f"{s}.factor.shape")[0] for s in stems),
-                finals(graph),
+                finals(directory, graph),
                 strict=True,
             )
         )
@@ -363,6 +366,19 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
     )
     found["passed"] = all(v if isinstance(v, bool) else all(v.values()) for v in found.values())
     return found
+
+
+def finals(directory: Path, name: str) -> list[dict[str, Any]]:
+    """An arm's last panel at each seed."""
+    return [run["curve"][max(run["curve"], key=int)] for run in read(directory, name)["runs"]]
+
+
+def exported(given: dict[str, Any], directory: Path) -> bool:
+    """The exports are the round's: their hashes."""
+    return all(
+        hashlib.sha256((directory / f"{name}.npz").read_bytes()).hexdigest() == sha
+        for name, sha in given["exports"].items()
+    )
 
 
 def same(left: Path, right: Path) -> bool:
@@ -421,6 +437,173 @@ def decided(directory: Path, name: str) -> dict[str, Any]:
     if found.get("need"):
         raise SystemExit(f"{name}.json still needs {found['need']}")
     return found
+
+
+def alignment(design: dict[str, Any], directory: Path, name: str) -> list[dict[str, float]]:
+    """S1.4a's rule 4 on an arm's graph at each seed: the median cosine, and its angle, between a concept's centroid and
+    the mean of its members' rows under the run's final means (an online arm's last, a static arm's own)."""
+    arm = read(directory, name)["arm"]
+    data = topology.prepare(topology.load(directory, topology.vectors_of(design, arm)), arm, design)
+    with np.load(directory / f"{name}.means.npz") as saved:
+        means = dict(saved)
+    if "online" in arm:
+        x = online.walk(data, data["ends"], arm["online"], means).final
+    else:
+        x = geometry.transform(data["x"], data["ends"], arm, None, data.get("groups"), means, data.get("scripts"))
+    found = []
+    for seed in design["seeds"]:
+        with np.load(directory / f"{verdict.stem(design, name, seed)}.snapshot.npz") as graph:
+            chunks, concepts, centroids = graph["act_chunk"], graph["act_concept"], graph["centroids"]
+        members = sparse.csr_array((np.ones(len(chunks)), (concepts, chunks)), shape=(len(centroids), len(x)))
+        cosine = float(np.median(np.sum(geometry.unit(members @ x) * centroids, axis=1)))
+        found.append({"cosine": round(cosine, 4), "angle": round(math.degrees(math.acos(min(1.0, cosine))), 2)})
+    return found
+
+
+def centring(
+    design: dict[str, Any], grids: Grids, grains: Grids, aligned: Callable[[str], list[dict[str, float]]]
+) -> dict[str, Any]:
+    """S1.4a (`docs/plans/scale-mechanisms.md`): online centring's forms, `online-<rows>-<shift>`, each against today's
+    means (`profile`) on the same set and order, seed by seed. A rule reads the product's map (`on`, the share bound
+    at 0.5), and a tolerance is the larger of its floor and today's spread over the growth seeds:
+
+    1. ready wherever today's is, at every seed (`ready`, one-sided);
+    2. topic agreement at both levels not below (`topical`);
+    3. the largest level-2 share not above;
+    4. the concepts' median alignment with their members' mean (`alignment`) not below;
+    5. on `thin`: language purity at level 2 not above, and level 2's balance not below;
+    6. on the `grain_grid` at `grain_on`: rules 1–3;
+    7. on `wide`'s grain grid, the gain: topic agreement at level 2 above by more than its tolerance, or within it and
+       the largest level-2 share below by more than its own.
+
+    Stage A reads `lead` in each order; a form that passes rules 1–3 there in every order goes on to stage B: `harm` in
+    each order, then `wide`, `thin` and the `guard` (interleaved), which only keeps the pick out of its profile. The
+    pick, among the forms that pass rules 1–6 everywhere: the highest rise of rule 7's topic agreement; within that
+    tolerance the lowest largest share; within its tolerance the simpler `shift` (`online.SHIFTS`), then the larger
+    `rows`. `build` when the pick gains; `stop` when it does not, or when a form passes rules 1–3 everywhere and none
+    passes 1–6; `leave` when none passes 1–3. The map without the bound (`off`), the concept counts and the angles
+    are reported only, the counts beside the `references`' on `lead`."""
+    rule, need = design["rule"]["centring"], list[str]()
+    floors, orders, on = rule["floors"], rule["orders"], rule["on"]
+    forms = {
+        f"online-{rows}-{shift}": (online.SHIFTS.index(shift), -rows)
+        for rows in rule["rows"]
+        for shift in rule["shifts"]
+    }
+
+    def have(*names: str, among: tuple[Grids, ...] = (grids, grains)) -> bool:
+        missing = [name for name in names if any(name not in found for found in among)]
+        need.extend(name for name in missing if name not in need)
+        return not missing
+
+    def spread(values: list[float]) -> float:
+        return max(values) - min(values)
+
+    def tolerance(floor: str, found: list[dict[str, Any]], *markers: str) -> float:
+        return float(max(floors[floor], *(spread([float(p[m]) for p in found]) for m in markers)))
+
+    def basic(mine: list[dict[str, Any]], own: list[dict[str, Any]], chosen: str) -> dict[str, bool]:
+        return {
+            "ready": ready(mine, own, design, chosen, one_sided=True),
+            "topic": topical(mine, own, tolerance("topic", own, *(f"ami_topic_{level}" for level in LEVELS))),
+            "share": median(mine, SHARE) - median(own, SHARE) <= tolerance("share", own, SHARE),
+        }
+
+    def judged(form: str, order: str, chosen: str) -> dict[str, Any]:
+        name, base = arm_of(form, order, chosen), arm_of("profile", order, chosen)
+        mine, own = points(grids, name, on), points(grids, base, on)
+        rules = basic(mine, own, chosen)
+        shown, today = aligned(name), aligned(base)
+        cosines = [a["cosine"] for a in today]
+        low = statistics.median(cosines) - max(floors["alignment"], max(cosines) - min(cosines))
+        rules["aligned"] = statistics.median(a["cosine"] for a in shown) >= low
+        grained = [points(grains, n, rule["grain_on"]) for n in (name, base)]
+        rules["grain"] = all(basic(grained[0], grained[1], chosen).values())
+        if chosen == rule["thin"]:
+            purity, pairs = "language_purity_l2", list(zip(mine, own, strict=True))
+            rules["purity"] = median(mine, purity) - median(own, purity) <= tolerance("purity", own, purity)
+            gap = max(floors["balance"], spread([joint.balance(p, "l2") for p in own]))
+            rules["balance"] = verdict.moved(pairs, "ami_topic_l2", "ami_language_l2") >= -gap
+        counted = [name, base, *(arm_of(n, order, chosen) for n in rule["references"] if chosen == rule["lead"])]
+        read_out = {
+            "share_off": [median(points(grids, n, rule["off"]), SHARE) for n in (name, base)],
+            "concepts": {n: median(points(grids, n, on), "concepts") for n in counted},  # rule 6's beside `own`'s
+        }
+        return {"rules": rules, "read": read_out | {"angle": [[a["angle"] for a in x] for x in (shown, today)]}}
+
+    def gain(form: str) -> dict[str, Any]:
+        mine, own = (
+            points(grains, arm_of(n, "interleaved", rule["wide"]), rule["grain_on"]) for n in (form, "profile")
+        )
+        topic, share = (
+            median(mine, "ami_topic_l2") - median(own, "ami_topic_l2"),
+            median(own, SHARE) - median(mine, SHARE),
+        )
+        tolerances = tolerance("topic", own, "ami_topic_l2"), tolerance("share", own, SHARE)
+        rises = topic > tolerances[0] or (abs(topic) <= tolerances[0] and share > tolerances[1])
+        return {"topic": round(topic, 4), "share": round(share, 4), "tolerances": tolerances, "gain": rises}
+
+    lead = [(o, rule["lead"]) for o in orders]
+    later = [(o, s) for s in rule["harm"] for o in orders] + [("interleaved", s) for s in (rule["wide"], rule["thin"])]
+    guard = ("interleaved", rule["guard"])
+    found: dict[str, dict[str, Any]] = {}
+    for form in forms:
+        references = [arm_of(n, o, s) for n in rule["references"] for o, s in lead]  # only their concepts are read
+        if not all(
+            [have(*(arm_of(n, o, s) for n in (form, "profile") for o, s in lead)), have(*references, among=(grids,))]
+        ):
+            continue
+        cells = {f"{o}/{s}": judged(form, o, s) for o, s in lead}
+        first = all(c["rules"][k] for c in cells.values() for k in ("ready", "topic", "share"))
+        if first and have(*(arm_of(n, o, s) for n in (form, "profile") for o, s in [*later, guard])):
+            cells |= {f"{o}/{s}": judged(form, o, s) for o, s in [*later, guard]}
+        found[form] = {"stage_a": first, "cells": cells}
+    if need:
+        return {"forms": found, "need": need}
+    qwen = [f"{o}/{s}" for o, s in [*lead, *later]]
+    for form, f in found.items():
+        cells = f["cells"]
+        f["passes_1_3"] = all(
+            k in cells and all(cells[k]["rules"][r] for r in ("ready", "topic", "share")) for k in qwen
+        )
+        f["passes_1_6"] = all(k in cells and all(cells[k]["rules"].values()) for k in qwen)
+        key = "/".join(guard)
+        f["gemini"] = all(cells[key]["rules"].values()) if key in cells else None
+        if f["passes_1_6"]:
+            f["gain"] = gain(form)
+    passing = [form for form in forms if found[form]["passes_1_6"]]
+    if not passing:
+        outcome = "stop" if any(f["passes_1_3"] for f in found.values()) else "leave"
+        return {"forms": found, "pick": None, "outcome": outcome, "need": []}
+    gains = {form: found[form]["gain"] for form in passing}
+    topic_tolerance, share_tolerance = gains[passing[0]]["tolerances"]  # today's, the same for every form
+    best = max(g["topic"] for g in gains.values())
+    near = [form for form in passing if gains[form]["topic"] >= best - topic_tolerance]
+    lowest = max(gains[form]["share"] for form in near)
+    pick = min((form for form in near if gains[form]["share"] >= lowest - share_tolerance), key=forms.__getitem__)
+    outcome = "build" if gains[pick]["gain"] else "stop"
+    return {"forms": found, "pick": pick, "outcome": outcome, "gemini": found[pick]["gemini"], "need": []}
+
+
+def centring_run(design: dict[str, Any], directory: Path) -> dict[str, Any]:
+    """S1.4a on the saved arms, once its controls pass: the exports are the round's, and each arm regrown by this
+    harness gives the round's panels and `grid` points."""
+    given, grid = design["controls"], design["rule"]["centring"]["grid"]
+    checks = {"exports": exported(given, directory)}
+    for new, old in given["reproduce"].items():
+        shapes = [
+            read(directory, f"{verdict.stem(design, n, seed)}.{grid}.shape")
+            for seed in design["seeds"]
+            for n in (new, old)
+        ]
+        checks[new] = finals(directory, new) == finals(directory, old) and shapes[::2] == shapes[1::2]
+    if not all(checks.values()):
+        return {"controls": checks, "passed": False}
+    rule = design["rule"]["centring"]
+    names = [arm["name"] for arm in design["arms"] if (directory / f"{arm['name']}.json").exists()]
+    grids, grains = (joint.grids_of(design, directory, rule[key], names) for key in ("grid", "grain_grid"))
+    aligned = functools.cache(lambda name: alignment(design, directory, name))
+    return {"controls": checks, "passed": True} | centring(design, grids, grains, aligned)
 
 
 def run(command: str, design: dict[str, Any], directory: Path, name: str | None) -> dict[str, Any]:
@@ -492,7 +675,8 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("controls", "grow", "noise", "grain", "screen", "weight", "transfer"))
+    commands = ("controls", "grow", "noise", "grain", "screen", "weight", "transfer", "centring")
+    parser.add_argument("command", choices=commands)
     parser.add_argument("design", type=Path)
     parser.add_argument("dir", type=Path)
     parser.add_argument("name", nargs="?", choices=("grain", "weight"))
@@ -500,6 +684,8 @@ def main() -> int:
     design = json.loads(args.design.read_text(encoding="utf-8"))
     if args.command == "controls":
         found = controls(design, args.dir)
+    elif args.command == "centring":
+        found = centring_run(design, args.dir)
     else:
         if not (args.dir / "controls.json").exists() or read(args.dir, "controls").get("passed") is not True:
             raise SystemExit("no stage: the controls have not passed (scale.py controls)")
