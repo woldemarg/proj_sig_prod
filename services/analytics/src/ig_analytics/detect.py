@@ -2,13 +2,15 @@
 through `leidenalg` (docs/reports/stage6-library-check.md), behind one function, `leiden`. Level 1 is detected on the
 supergraph at `resolution_l1`, level 2 on the graph of level-1 communities at `resolution_l2`, the weight inside a
 community on its self-loop; under `max_share_l2` it is detected again at higher resolutions while one community
-holds more than that share of the memberships (PL-124). With `warm_start` both start from the previous run's
-partition, defined on concepts (PL-55). The concepts are numbered in order and the supergraph's edges come sorted, so
-the membership does not depend on the order of the export's rows (AN-11)."""
+holds more than that share of the memberships (PL-124). On a map wider than `reference_concepts` both levels are
+detected finer, and the share narrows with level 2 (`scaled`, PL-128). With `warm_start` both start from the
+previous run's partition, defined on concepts (PL-55). The concepts are numbered in order and the supergraph's edges
+come sorted, so the membership does not depend on the order of the export's rows (AN-11)."""
 
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from typing import NamedTuple
 
 import igraph
 import leidenalg
@@ -104,6 +106,27 @@ def rungs(base: float) -> list[float]:
     return [base, *(min(1.0, round(base + step * STEP, 9)) for step in range(1, steps + 1))]
 
 
+class Grain(NamedTuple):
+    """How finely the levels were detected, by the names of their health markers (05 §7.4)."""
+
+    resolution_l2: float  # the resolution level 2 was detected at, in the profile's units
+    resolution_factor_l1: float
+    resolution_factor_l2: float
+    share_bound_l2: float | None  # the share level 2 was held to; None: no bound, one detection
+
+
+def scaled(profile: Profile, size: int) -> tuple[float, float, float | None]:
+    """Each level's resolution factor and level 2's share bound on a map of `size` concepts (PL-128): `max(1, size /
+    reference_concepts)`, level 2's at most `max_factor_l2`, and `max_share_l2` over the root of level 2's factor,
+    rounded as the scale rehearsal's harness rounds it; without `reference_concepts`, 1, 1 and `max_share_l2`."""
+    if profile.reference_concepts is None:
+        return 1.0, 1.0, profile.max_share_l2
+    factor = max(1.0, size / profile.reference_concepts)
+    capped = min(factor, profile.max_factor_l2 or factor)
+    share = profile.max_share_l2 and round(profile.max_share_l2 / math.sqrt(capped), 4)
+    return factor, capped, share
+
+
 def largest(level: Mapping[int, int], concepts: Mapping[int, int]) -> float:
     """The share of the memberships (a community's: its concepts' member counts summed, PL-52) that the largest
     community of `level`, by concept, holds; 0 without a membership."""
@@ -120,25 +143,29 @@ def detected(
     profile: Profile,
     previous: tuple[Mapping[int, int], Mapping[int, int]],
     redirects: Mapping[int, Collection[int]],
-) -> tuple[Levels, float]:
-    """Each exported concept's community of level 1 and of level 2, by label, and the resolution level 2 was detected
-    at. `concepts` maps every exported concept to its member count, `previous` holds the previous run's two levels by
-    concept (empty without one), `redirects` maps a concept to its successors (`concept_redirects_v1`); `edges` are
-    the supergraph's, in its order.
+) -> tuple[Levels, Grain]:
+    """Each exported concept's community of level 1 and of level 2, by label, and how finely they were detected
+    (`Grain`). `concepts` maps every exported concept to its member count, `previous` holds the previous run's two
+    levels by concept (empty without one), `redirects` maps a concept to its successors (`concept_redirects_v1`);
+    `edges` are the supergraph's, in its order.
 
-    Level 2 is the first detection, by rising resolution (`rungs`), whose largest community holds at most
-    `max_share_l2` of the memberships (`largest`); where none does, the first of those whose largest community holds
-    the least, so a share that no resolution gives cuts the map no further than it helps. From a search's result as
-    the start a lower resolution can be within the share, so with `warm_start` a search that went past its first
-    resolution is repeated from its result until a result comes again. The rounds since it came first go round: of
-    them, the one with the least largest share, then the lowest resolution, is kept, and a run on an unchanged graph,
-    which starts there, goes round them too and keeps it (05 §10, stability)."""
+    Each level is detected at its resolution times its factor (`scaled`). Level 2 is the first detection, by rising
+    resolution (`rungs`, in the profile's units), whose largest community holds at most the share bound (`largest`);
+    where none does, the first of those whose largest community holds the least, so a share that no resolution gives
+    cuts the map no further than it helps. From a search's result as the start a lower resolution can be within the
+    share, so with `warm_start` a search that went past its first resolution is repeated from its result until a
+    result comes again. The rounds since it came first go round: of them, the one with the least largest share, then
+    the lowest resolution, is kept, and a run on an unchanged graph, which starts there, goes round them too and keeps
+    it (05 §10, stability)."""
     nodes = sorted(concepts)
     index = {concept: i for i, concept in enumerate(nodes)}
     ends = resolver(redirects)
     before = [carried(level, ends) if profile.warm_start else {} for level in previous]
     pairs = [(index[lo], index[hi], weight) for lo, hi, weight, _, _ in edges]
-    first = leiden([before[0].get(concept) for concept in nodes], pairs, profile.resolution_l1, profile.seed)
+    factor_l1, factor_l2, bound = scaled(profile, len(nodes))
+    first = leiden(
+        [before[0].get(concept) for concept in nodes], pairs, profile.resolution_l1 * factor_l1, profile.seed
+    )
     level1 = dict(zip(nodes, first, strict=True))
     members = groups(level1)
     starts: list[int | None] = []
@@ -146,12 +173,12 @@ def detected(
         votes = Counter(before[1][concept] for concept in members[community] if concept in before[1])
         starts.append(most(votes) if votes else None)
     upper = [(a, b, weight) for (a, b), weight in sorted(aggregate(edges, level1).items())]
-    share = profile.max_share_l2 or 1  # unset: the first detection, whatever its largest community holds
+    share = bound or 1  # unset: the first detection, whatever its largest community holds
     rounds: list[tuple[float, float, list[int]]] = []  # each round's result, from the one before as its start
     while True:
         tried: list[tuple[float, float, list[int]]] = []
         for resolution in rungs(profile.resolution_l2):  # every one from the same start
-            found = leiden(starts, upper, resolution, profile.seed)
+            found = leiden(starts, upper, resolution * factor_l2, profile.seed)
             held = largest({concept: found[community] for concept, community in level1.items()}, concepts)
             tried.append((held, resolution, found))
             if held <= share:
@@ -166,7 +193,8 @@ def detected(
         rounds.append(kept)
         starts = [*kept[2]]
     _, resolution, found = kept
-    return (level1, {concept: found[community] for concept, community in level1.items()}), resolution
+    levels = (level1, {concept: found[community] for concept, community in level1.items()})
+    return levels, Grain(resolution, factor_l1, factor_l2, bound)
 
 
 def levels(

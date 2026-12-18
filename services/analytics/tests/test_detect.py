@@ -220,9 +220,10 @@ def test_a_share_no_resolution_gives_keeps_the_first_detection_with_the_smallest
 
 def test_the_resolution_level_2_was_detected_at_comes_with_the_levels() -> None:
     concepts, found = planted([[12] * 4] * 4, TIED, 2)
-    assert detect.detected(concepts, found, DEMO, NONE, {}) == (levels(concepts, found, DEMO, NONE, {}), 0.25)
-    both, resolution = detect.detected(concepts, found, HALF, NONE, {})
-    assert both == levels(concepts, found, HALF, NONE, {}) and 0.25 < resolution <= 1
+    plain = (levels(concepts, found, DEMO, NONE, {}), (0.25, 1, 1, None))
+    assert detect.detected(concepts, found, DEMO, NONE, {}) == plain
+    both, grain = detect.detected(concepts, found, HALF, NONE, {})
+    assert both == levels(concepts, found, HALF, NONE, {}) and 0.25 < grain.resolution_l2 <= 1
 
 
 @pytest.mark.parametrize("seed", range(2, 12))
@@ -401,3 +402,64 @@ def test_the_starts_of_both_levels(monkeypatch: pytest.MonkeyPatch) -> None:
     assert parts(level1) == {frozenset(range(1, 7)), frozenset({7, 8, 9, 30}), frozenset({40, 41})}
     by_community = {level1[concept]: start for concept, start in zip([1, 7, 40], [21, 22, None], strict=True)}
     assert calls[1] == [by_community[community] for community in range(3)]  # 21 of 2 against 4; 22 and 23 tie
+
+
+def resolutions(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The resolutions `detected` asks the library for, in turn."""
+    calls: list[float] = []
+    real = detect.leiden
+
+    def leiden(
+        starts: list[int | None], edges: list[tuple[int, int, float]], resolution: float, seed: int
+    ) -> list[int]:
+        calls.append(resolution)
+        return real(starts, edges, resolution, seed)
+
+    monkeypatch.setattr(detect, "leiden", leiden)
+    return calls
+
+
+def test_a_map_s_factor_is_its_width_over_the_reference_never_under_1_and_its_share_narrows_with_level_2_s() -> None:
+    """PL-128: both levels at `max(1, K / K0)`, level 2's at most `max_factor_l2`, and the share bound over the root of
+    level 2's factor, so the cap stops the bound too; without `reference_concepts`, 1, 1 and the profile's bound."""
+    wide = HALF.model_copy(update={"reference_concepts": 20})
+    assert detect.scaled(HALF, 400) == (1, 1, 0.5)  # unset: as today, at any width
+    assert detect.scaled(wide, 10) == detect.scaled(wide, 20) == (1, 1, 0.5)  # a narrower map is not coarser
+    assert detect.scaled(wide, 80) == (4, 4, 0.25)
+    assert detect.scaled(wide.model_copy(update={"max_factor_l2": 2}), 80) == (4, 2, 0.3536)
+    assert detect.scaled(wide.model_copy(update={"max_share_l2": None}), 80) == (4, 4, None)
+
+
+@pytest.mark.parametrize("seed", range(2, 6))
+def test_both_levels_are_detected_finer_and_level_2_s_search_keeps_its_steps_in_the_profile_s_units(
+    monkeypatch: pytest.MonkeyPatch, seed: int
+) -> None:
+    concepts, found = planted([[12] * 4] * 4, TIED, seed)  # 192 concepts: factor 4, level 2's capped at 2
+    calls = resolutions(monkeypatch)
+    wide = HALF.model_copy(update={"warm_start": False, "reference_concepts": 48, "max_factor_l2": 2})
+    (level1, level2), grain = detect.detected(concepts, found, wide, NONE, {})
+    rungs = detect.rungs(DEMO.resolution_l2)
+    assert calls == [DEMO.resolution_l1 * 4, *(rung * 2 for rung in rungs[: len(calls) - 1])]
+    assert grain == (rungs[len(calls) - 2], 4, 2, 0.3536) and detect.largest(level2, concepts) <= 0.3536
+
+
+def test_a_factor_without_a_share_bound_detects_each_level_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    concepts, found = planted([[12] * 4] * 4, TIED, 2)
+    calls = resolutions(monkeypatch)
+    detect.detected(concepts, found, DEMO.model_copy(update={"reference_concepts": 48}), NONE, {})
+    assert calls == [DEMO.resolution_l1 * 4, DEMO.resolution_l2 * 4]
+
+
+@pytest.mark.parametrize("seed", range(2, 6))
+def test_a_map_no_wider_than_its_reference_is_detected_as_without_one(seed: int) -> None:
+    concepts, found = planted([[12] * 4] * 4, TIED, seed)
+    assert levels(concepts, found, HALF.model_copy(update={"reference_concepts": 192}), NONE, {}) == levels(
+        concepts, found, HALF, NONE, {}
+    )
+
+
+def test_a_reference_is_a_positive_count_and_level_2_s_cap_at_least_1() -> None:
+    for update in ({"reference_concepts": 0}, {"reference_concepts": 2.5}, {"max_factor_l2": 0.5}):
+        with pytest.raises(ValidationError):
+            Profile.model_validate(DEMO.model_dump() | update)
+    assert DEMO.reference_concepts is None and DEMO.max_factor_l2 is None  # unset: as today

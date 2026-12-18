@@ -439,8 +439,8 @@ def panel(
         mentions = merged(mentions, [(lo, hi, weight * s, 0.0, weight * s) for lo, hi, s in entity])
     names = supergraph.edges(exports["name"], 0.0, name_weight) if name_weight and "name" in exports else []
     edges = merged(mentions, names) if names else mentions
-    (level1, level2), kept_at = detect.detected(found.concepts, edges, analytics, ({}, {}), {})
-    report = health.report(found, edges, (level1, level2), kept_at)
+    (level1, level2), grain = detect.detected(found.concepts, edges, analytics, ({}, {}), {})
+    report = health.report(found, edges, (level1, level2), grain)
     latent, markers = report["latent"], report["supergraph"]
     graph = health.graph(found.concepts, ((lo, hi, weight) for lo, hi, weight, _, _ in edges))
     giant = graph.subgraph(max(nx.connected_components(graph), key=len))
@@ -475,7 +475,7 @@ def panel(
         "l2_cover95": cover,
         "l2_single": sum(len(group) == 1 for group in detect.groups(level2).values()),
         "l2_largest_share": float(markers["share_max_l2"] or 0),  # of the memberships, as `max_share_l2` compares it
-        "l2_resolution": kept_at,
+        "l2_resolution": grain.resolution_l2,
         "l1_l2_ratio": round(int(markers["communities_l1"] or 0) / max(1, int(markers["communities_l2"] or 0)), 3),
         "modularity_l1": round(float(markers["modularity_l1"] or 0), 4),
         "ami_documents": None
@@ -495,7 +495,7 @@ def panel(
     return (
         markers
         | labelled(grown, data, (level1, level2), terms)
-        | cohesion(found.concepts, terms, (level1, level2), analytics, held, kept_at)
+        | cohesion(found.concepts, terms, (level1, level2), analytics, held, grain.resolution_l2)
     )
 
 
