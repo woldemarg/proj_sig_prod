@@ -1,5 +1,5 @@
 import pytest
-from extraction import gold, measure, same
+from extraction import gold, leak, measure, same
 
 TAGS = ["O", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC"]
 
@@ -42,3 +42,18 @@ def test_a_threshold_s_own_spans_are_the_lowest_s_filtered_except_at_the_boundar
     assert found["0.5"]["beyond_boundary"] == 2  # a span the filter lacks, and one it keeps that the request did not
     found = same([low, low], {0.7: [None, [span(0, 2, "person", 0.8), span(6, 8, "location", 0.7)]]}, boundary=0.001)
     assert found["0.7"] == {"texts": 2, "equal": 1, "spans_apart": 0, "beyond_boundary": 0, "refused": 1}
+
+
+def test_a_label_left_out_leaks_where_its_spans_return_under_another_and_moves_the_others() -> None:
+    full = [
+        [span(0, 4, "date", 0.9), span(10, 14, "person", 0.8), span(20, 24, "date", 0.7)],
+        [span(0, 6, "date", 0.6), span(8, 12, "location", 0.9)],
+    ]
+    without = [
+        [span(0, 9, "event", 0.6), span(10, 14, "person", 0.8)],  # one date span returns, overlapping, as an event
+        [span(8, 12, "organization", 0.7), span(30, 33, "product", 0.5)],  # another span moved, one is new
+    ]
+    found = leak(full, without, "date", {"returned": 0.5, "changed": 0.5})
+    assert found == {"texts": 2, "spans": 3, "returned": 0.3333, "others": 2, "changed": 1.5, "passed": False}
+    assert leak(full, [None, without[1]], "date", {"returned": 0.5, "changed": 2})["texts"] == 1  # a refusal
+    assert leak(full[:1], [[span(10, 14, "person", 0.8)]], "date", {"returned": 0.05, "changed": 0.02})["passed"]

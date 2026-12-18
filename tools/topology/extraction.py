@@ -1,5 +1,6 @@
 """The extractor's server against public labelled text and against itself (#278:
-`docs/plans/joint-calibration-experiments.md`, stage 2 and control 3), through the product's own client
+`docs/plans/joint-calibration-experiments.md`, stage 2 and control 3; #282: `docs/plans/scale-rehearsal-experiments.md`,
+stage 3a), through the product's own client
 (`ig_entity.extract.Remote`) under the `multilingual` extractor profile, whose seven labels every request names.
 
     extraction.py fetch <out> [--dataset NAME] [--rows N] [--languages L ..]
@@ -14,6 +15,10 @@
                                           of its `controls.asked` thresholds, against the lowest threshold's spans
                                           filtered by score; `passed` when no span apart is beyond the
                                           boundary
+    extraction.py leak <design> <vectors> <out>
+                                          #282's stage 3a: the design's `dates.sample` of the export's chunks with a
+                                          link of `dates.label`, asked with every label and without it, against
+                                          `dates`' bounds (`leak`); the texts from `<vectors>.texts.json`
 
 The server's route is `IG_EXTRACTOR_URL`, read from the environment and never written out. A request the route
 refuses (an error that is not the server's absence) is counted and its sentence left out. Public data; no cost.
@@ -27,11 +32,13 @@ import os
 import random
 import sys
 from collections import defaultdict
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 import topology
 
 TAGS = ["O", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC"]  # WikiANN's tags, in their order
@@ -109,8 +116,41 @@ def same(
     return found
 
 
-def ask(texts: list[str], threshold: float) -> tuple[list[list[dict[str, Any]] | None], int]:
-    """Each text's spans at `threshold`, none for a text the route refuses, and the count of those."""
+def leak(
+    full: Sequence[list[dict[str, Any]]],
+    reduced: Sequence[list[dict[str, Any]] | None],
+    label: str,
+    bounds: dict[str, float],
+) -> dict[str, Any]:
+    """Stage 3a's check (`docs/plans/scale-rehearsal-experiments.md`): texts asked with every label (`full`) and
+    without `label` (`reduced`, none where the route refused). `returned`: the share of the label's spans that another
+    span of the reduced request overlaps; `changed`: the other spans the reduced request lacks or adds, apart from
+    those over a former span of the label, over the other spans. Dropping the label `passed` when both are under
+    their `bounds`."""
+    texts = spans = returned = others = changed = 0
+    for mine, theirs in zip(full, reduced, strict=True):
+        if theirs is None:
+            continue
+        dated = [(e["start"], e["end"]) for e in mine if e["label"] == label]
+        kept = {(e["start"], e["end"], e["label"]) for e in mine if e["label"] != label}
+        given = {(e["start"], e["end"], e["label"]) for e in theirs}
+
+        def over(start: int, end: int, dated: list[tuple[int, int]] = dated) -> bool:
+            return any(start < b and a < end for a, b in dated)
+
+        texts, spans, others = texts + 1, spans + len(dated), others + len(kept)
+        returned += sum(any(start < b and a < end for start, end, _ in given) for a, b in dated)
+        changed += len(kept - given) + sum(not over(start, end) for start, end, _ in given - kept)
+    found = {"texts": texts, "spans": spans, "returned": round(returned / spans, 4) if spans else 0.0}
+    found |= {"others": others, "changed": round(changed / others, 4) if others else 0.0}
+    return found | {"passed": found["returned"] < bounds["returned"] and found["changed"] < bounds["changed"]}
+
+
+def ask(
+    texts: list[str], threshold: float, labels: list[str] | None = None
+) -> tuple[list[list[dict[str, Any]] | None], int]:
+    """Each text's spans at `threshold`, under the profile's labels or `labels`, none for a text the route refuses,
+    and the count of those."""
     from ig_entity.extract import Remote  # the entity service's client, imported only where a server is asked
 
     profile = topology.profiles("ig_entity", "multilingual")
@@ -118,7 +158,7 @@ def ask(texts: list[str], threshold: float) -> tuple[list[list[dict[str, Any]] |
 
     def one(text: str) -> list[dict[str, Any]] | None:
         try:
-            found: list[dict[str, Any]] = remote([text], profile["labels"], threshold)[0]
+            found: list[dict[str, Any]] = remote([text], labels or profile["labels"], threshold)[0]
         except httpx.HTTPStatusError:
             return None
         return found
@@ -154,10 +194,30 @@ def main() -> int:
         command.add_argument("input", type=Path)
         command.add_argument("out", type=Path)
     controlled.add_argument("--seed", type=int, default=0)
+    leaked = commands.add_parser("leak")
+    for name in ("design", "vectors", "out"):
+        leaked.add_argument(name, type=Path)
     args = parser.parse_args()
     if args.command == "fetch":
         found = {language: fetch(args.dataset, language, args.rows) for language in args.languages}
         args.out.write_text(json.dumps({"dataset": args.dataset, "sentences": found}), encoding="utf-8")
+        return 0
+    if args.command == "leak":
+        dates = json.loads(args.design.read_text(encoding="utf-8"))["rule"]["dates"]
+        with np.load(args.vectors) as data:
+            links, scores, labels = data["links"], data["link_scores"], data["link_labels"]
+        dated = (links[:, 2] == 0) & (labels == dates["label"]) & (scores >= dates["threshold"])
+        rows = sorted(set(links[dated, 0].tolist()))
+        texts = json.loads(Path(f"{args.vectors}.texts.json").read_text(encoding="utf-8"))
+        chosen = [texts[row] for row in sorted(random.Random(dates["seed"]).sample(rows, dates["sample"]))]
+        full, refused = ask(chosen, dates["threshold"])
+        named = topology.profiles("ig_entity", "multilingual")["labels"]
+        reduced = ask(chosen, dates["threshold"], [name for name in named if name != dates["label"]])[0]
+        both = [(mine, theirs) for mine, theirs in zip(full, reduced, strict=True) if mine is not None]
+        leaked_at = leak([mine for mine, _ in both], [theirs for _, theirs in both], dates["label"], dates)
+        leaked_at |= {"chunks_with_the_label": len(rows), "refused_full": refused}
+        args.out.write_text(json.dumps(leaked_at, indent=1), encoding="utf-8")
+        print(json.dumps(leaked_at, indent=1))
         return 0
     rule = json.loads(args.design.read_text(encoding="utf-8"))["rule"]["joint"]
     thresholds, controls = rule["shortlist"]["thresholds"], rule["controls"]
