@@ -269,10 +269,10 @@ def test_borrowed_links_are_written_beside_the_vectors_with_the_rows_left_out(tm
 
 
 def test_no_stage_is_read_while_a_control_has_not_passed(tmp_path: Path) -> None:
-    arms = [a | {"expect": {"concepts": 9}} if a["name"] == "j-qwen3-l36-check" else a for a in DESIGN["arms"]]
-    design = DESIGN | {"arms": arms}
+    arms = [{k: v for k, v in a.items() if k != "expect"} if a["stage"] == "control" else a for a in DESIGN["arms"]]
     with pytest.raises(SystemExit, match="j-qwen3-l36-check has no expect"):
-        joint.controls(DESIGN, tmp_path)  # the stack's numbers are committed after the load
+        joint.controls(DESIGN | {"arms": arms}, tmp_path)  # before the stack's numbers are committed
+    design = DESIGN
     with pytest.raises(SystemExit, match="compare.json, same.json, j-qwen3-l36-check not passed"):
         joint.controls(design, tmp_path)
     passed = {"compare": {"passed": True}, "same": {"passed": True}, "j-qwen3-l36-check": {"control_passed": True}}

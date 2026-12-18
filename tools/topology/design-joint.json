@@ -68,7 +68,8 @@
   "arms": [
     {"name": "b-qwen3-static-script-cap-shaped", "stage": "B1", "family": "static-script", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "cap": "sublinear", "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25}},
     {"name": "p-gemini-static-script-cap-common", "stage": "post", "family": "static-script", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "cap": "sublinear", "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25}},
-    {"name": "j-qwen3-l36-check", "stage": "control", "like": "b-qwen3-static-script-cap-shaped", "set": "l36-stack", "order": "stack", "batch_size": null, "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-l36-check", "stage": "control", "like": "b-qwen3-static-script-cap-shaped", "set": "l36-stack", "order": "stack", "batch_size": null, "means": "profile:qwen3-multilingual",
+     "expect": {"concepts": 452, "related_pairs": 3665, "memberships": 58622, "isolated_concepts": 0, "components": 1, "edges_entity": 0}},
     {"name": "j-qwen3-cal", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "cal", "means": "profile:qwen3-multilingual"},
     {"name": "j-qwen3-dev", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "dev", "means": "profile:qwen3-multilingual"},
     {"name": "j-qwen3-test", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "test", "means": "profile:qwen3-multilingual"},
