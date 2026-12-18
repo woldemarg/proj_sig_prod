@@ -32,7 +32,7 @@ from ig_common import http
 from ig_common.http import ApiError
 from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstraints, model_validator
 
-from ig_llm_gateway import chat
+from ig_llm_gateway import chat, vertex
 
 log = logging.getLogger("ig_llm_gateway")
 PROBE = "probe"  # the one input of a route's probe
@@ -55,9 +55,10 @@ class Strict(BaseModel):
 
 
 class Backend(Strict):
-    type: Literal["openai", "anthropic"]  # an OpenAI-compatible endpoint, or the Anthropic Messages API (08 §3.1)
+    # an OpenAI-compatible endpoint, the Anthropic Messages API, or Vertex AI's publisher models (08 §3.1)
+    type: Literal["openai", "anthropic", "vertex"]
     base_url: str
-    key_variable: str  # the environment variable that holds the provider key
+    key_variable: str  # the environment variable that holds the provider key; for `vertex`, its credentials file
 
 
 class Timeouts(Strict):
@@ -119,13 +120,13 @@ class Config(Strict):
     def _references_exist(self) -> "Config":
         for key, route in self.routes.items():
             # the anthropic type serves chat only, and an openai chat adapter arrives with a self-hosted chat server
-            kind = "anthropic" if isinstance(route, ChatRoute) else "openai"
+            kinds = ("anthropic",) if isinstance(route, ChatRoute) else ("openai", "vertex")
             names = [route.backend] + [other.backend for other in getattr(route, "fallback", [])]
             for name in names:
                 if name not in self.backends:
                     raise ValueError(f"route {key} names an unknown backend {name}")
-                if self.backends[name].type != kind:
-                    raise ValueError(f"route {key} needs a backend of type {kind}, not {name}")
+                if self.backends[name].type not in kinds:
+                    raise ValueError(f"route {key} needs a backend of type {' or '.join(kinds)}, not {name}")
             if unlisted := sorted(set(route.callers) - set(self.callers)):
                 raise ValueError(f"route {key} names callers without a token variable: {', '.join(unlisted)}")
         return self
@@ -161,10 +162,13 @@ def load(path: Path, environ: Mapping[str, str]) -> Config:
         raise SystemExit(f"the routes file is invalid: {error}") from None
 
 
+InputType = Literal["query", "passage"]
+
+
 class EmbeddingsRequest(Strict):
     model: RouteKey
     input: Text | Annotated[list[Text], Field(min_length=1)]
-    input_type: Literal["query", "passage"]
+    input_type: InputType
 
 
 class Embedding(BaseModel):
@@ -339,27 +343,35 @@ class Gateway:
         self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
         if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
             raise SystemExit("invalid configuration: two callers have the same service token")
+        for name in ("httpx", "httpcore"):  # their request and connection logs name a backend's address (11 §4)
+            logging.getLogger(name).setLevel(logging.WARNING)
         self.client = httpx.AsyncClient(transport=transport)
         self.chats = {
             name: chat.client(backend.base_url, self.keys[name])
             for name, backend in config.backends.items()
             if backend.type == "anthropic"
         }
+        self.vertex = {
+            name: vertex.Token(self.keys[name]) for name, backend in config.backends.items() if backend.type == "vertex"
+        }
         self.probed = {key: False for key, route in config.routes.items() if isinstance(route, EmbeddingsRoute)}
         self.in_flight: Counter[str] = Counter()
         self.counts: defaultdict[tuple[str, tuple[tuple[str, str], ...]], float] = defaultdict(float)  # metric, labels
 
     async def upstream(
-        self, route: EmbeddingsRoute, texts: list[str], headers: dict[str, str]
+        self, route: EmbeddingsRoute, texts: list[str], headers: dict[str, str], input_type: InputType = "passage"
     ) -> tuple[list[list[float]], str, EmbeddingsUsage]:
         """One request to the route's backend: its vectors in input order, its model name and its usage."""
         backend = self.config.backends[route.backend]
+        if backend.type == "vertex":
+            url, body = f"{backend.base_url}/{route.model}:predict", vertex.body(texts, input_type, route.dimensions)
+            auth = await self.vertex[route.backend].headers(route.backend)
+        else:
+            url, body = f"{backend.base_url}/embeddings", {"model": route.model, "input": texts}
+            auth = {"Authorization": f"Bearer {self.keys[route.backend]}"}
         try:
             response = await self.client.post(
-                f"{backend.base_url}/embeddings",
-                json={"model": route.model, "input": texts},
-                headers={"Authorization": f"Bearer {self.keys[route.backend]}", **headers},
-                timeout=httpx.Timeout(**route.timeouts.model_dump()),
+                url, json=body, headers=auth | headers, timeout=httpx.Timeout(**route.timeouts.model_dump())
             )
         except (httpx.ConnectError, httpx.ConnectTimeout):  # away, not failing: a probe finds it back (08 §6)
             raise ApiError("dependency_unavailable", f"backend {route.backend} could not be reached") from None
@@ -371,16 +383,22 @@ class Gateway:
             raise _failure(response, route.backend)
         try:  # the provider's model name, which may be more precise than the route's, and its usage
             answer = response.json()
-            data = sorted(answer["data"], key=lambda item: item["index"])
-            vectors = [[float(value) for value in item["embedding"]] for item in data]
-            usage = answer.get("usage") or {}
-            used = EmbeddingsUsage(
-                prompt_tokens=usage.get("prompt_tokens", 0), total_tokens=usage.get("total_tokens", 0)
-            )
-            model = str(answer.get("model") or route.model)
+            if backend.type == "vertex":  # in input order; the answer names no model
+                vectors, tokens = vertex.parsed(answer)
+                indices, model = list(range(len(vectors))), route.model
+                used = EmbeddingsUsage(prompt_tokens=tokens, total_tokens=tokens)
+            else:
+                data = sorted(answer["data"], key=lambda item: item["index"])
+                indices = [item["index"] for item in data]
+                vectors = [[float(value) for value in item["embedding"]] for item in data]
+                usage = answer.get("usage") or {}
+                used = EmbeddingsUsage(
+                    prompt_tokens=usage.get("prompt_tokens", 0), total_tokens=usage.get("total_tokens", 0)
+                )
+                model = str(answer.get("model") or route.model)
         except (ValueError, KeyError, TypeError, AttributeError, OverflowError):  # a ValidationError is a ValueError
             raise ApiError("upstream_error", f"backend {route.backend} answered in another shape") from None
-        if [item["index"] for item in data] != list(range(len(texts))) or any(
+        if indices != list(range(len(texts))) or any(
             len(vector) != route.dimensions or not all(map(math.isfinite, vector)) for vector in vectors
         ):
             message = f"backend {route.backend} did not answer one finite {route.dimensions}-dimension vector per input"
@@ -487,7 +505,9 @@ class Gateway:
         prefix = route.query_prefix if body.input_type == "query" else route.passage_prefix
         with self.flight(body.model, route.max_concurrency):
             try:
-                vectors, model, used = await self.upstream(route, [prefix + text for text in texts], headers)
+                vectors, model, used = await self.upstream(
+                    route, [prefix + text for text in texts], headers, body.input_type
+                )
             except ApiError as error:
                 self.failed(route.backend, error)
                 if error.code == "dependency_unavailable" and self.probed[body.model]:  # 08 §7, rule 1

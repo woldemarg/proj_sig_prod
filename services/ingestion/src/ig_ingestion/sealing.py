@@ -1,6 +1,7 @@
 """Sealing (02 §7.3): a corpus's pending changes become its next batch, with the sealed event, in one transaction."""
 
 import uuid
+from collections.abc import Mapping
 from typing import Any
 
 import psycopg
@@ -23,12 +24,12 @@ WHERE d.corpus_id = %s AND EXISTS (
 ORDER BY d.document_id FOR UPDATE
 """
 
-# Ready versions not sealed yet, of the documents locked, in registration order, with their chunk counts: the first
-# one, then the next ones while the running total stays within `max` (no `max`: all). A version is never split. A
-# version of a deleted document (its current version is `deleted`), or one older than a sealed version of its
-# document, is never added (02 §7.3).
+# Ready versions not sealed yet, of the documents locked, in registration order, with their chunk counts, their
+# ordinals and running totals; a seal adds the first one, then the next ones while the total stays within its cap. A
+# version is never split. A version of a deleted document (its current version is `deleted`), or one older than a
+# sealed version of its document, is never added (02 §7.3).
 ADDED = """
-SELECT document_id, document_version, chunks FROM (
+SELECT document_id, document_version, chunks, n, total FROM (
     SELECT v.document_id, v.document_version, v.registered_seq, count(c.chunk_id) AS chunks,
            sum(count(c.chunk_id)) OVER w AS total, row_number() OVER w AS n
     FROM ingestion.document_versions v
@@ -44,7 +45,6 @@ SELECT document_id, document_version, chunks FROM (
     GROUP BY v.document_id, v.document_version, v.registered_seq
     WINDOW w AS (ORDER BY v.registered_seq)
 ) pending
-WHERE n = 1 OR %(max)s::bigint IS NULL OR total <= %(max)s
 ORDER BY registered_seq
 """
 
@@ -101,6 +101,20 @@ INSERT INTO ingestion.batch_chunks (corpus_id, batch_seq, chunk_id, op)
 SELECT %(corpus)s, %(seq)s, chunk_id, 'retire' FROM retired
 """
 
+# [Proposed, PL-105] The load that registered the document has ended (02 §7.3): it has titles, each holds a document or
+# why it has none, and none of their documents' current versions is still to be processed.
+ENDED = """
+SELECT EXISTS (SELECT FROM ingestion.submission_titles t WHERE t.submission_id = d.submission_id)
+   AND NOT EXISTS (SELECT FROM ingestion.submission_titles t WHERE t.submission_id = d.submission_id
+                   AND t.document_id IS NULL AND t.skipped IS NULL)
+   AND NOT EXISTS (SELECT FROM ingestion.submission_titles t
+                   JOIN ingestion.documents o ON o.document_id = t.document_id
+                   JOIN ingestion.document_versions v
+                       ON (v.document_id, v.document_version) = (o.document_id, o.current_version)
+                   WHERE t.submission_id = d.submission_id AND v.state IN ('registered', 'processing'))
+FROM ingestion.documents d WHERE d.document_id = %s
+"""
+
 PROFILES = """
 SELECT DISTINCT chunking_profile, embedding_profile FROM ingestion.document_versions
 WHERE (document_id, document_version) IN (SELECT * FROM unnest(%(documents)s::uuid[], %(versions)s::integer[]))
@@ -112,12 +126,23 @@ def _versions(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
     return {"documents": [row[0] for row in rows], "versions": [row[1] for row in rows]}
 
 
+def lock(conn: psycopg.Connection[Any], corpus_id: str) -> None:
+    """The corpus's seal lock, in the caller's transaction: a document's finish takes it before the document's row."""
+    conn.execute(f"SELECT pg_advisory_xact_lock({LOCK})", (corpus_id,))
+
+
 def seal(
-    conn: psycopg.Connection[Any], corpus_id: str, max_chunks: int | None = None, cause: str | None = None
+    conn: psycopg.Connection[Any],
+    corpus_id: str,
+    max_chunks: int | None = None,
+    cause: str | None = None,
+    full: bool = False,
+    caused_by: str | None = None,
 ) -> tuple[str, int] | None:
     """Seals the pending changes of a corpus as its next batch, in the caller's transaction on a connection of role
-    `ingestion`; (`batch_id`, `batch_seq`), or None when nothing is pending. `max_chunks` is `seal.max_chunks`; `cause`
-    is the correlation id of the request or job that seals, and a new one without it (10 §2).
+    `ingestion`; (`batch_id`, `batch_seq`), or None when nothing is pending, or, if `full`, when the pending added
+    chunks do not reach `max_chunks`. `max_chunks` is `seal.max_chunks`; `cause` is the correlation id of the request
+    or job that seals, and a new one without it, and `caused_by` the job whose finish seals, if one does (10 §2).
 
     Its locks come in one order: this corpus's seal lock (`LOCK`), the documents it reads, their rows, then the append
     lock of publish_event (09 §5). So the caller's transaction holds no lock yet but rows of the caller's own records
@@ -128,9 +153,12 @@ def seal(
         raise psycopg.ProgrammingError("seal runs in its caller's transaction")
     cur = conn.cursor(row_factory=tuple_row)  # whatever rows the caller's connection makes
     # one seal of a corpus at a time: `batch_seq` gapless from 1 (10 §2), and no version in two batches
-    cur.execute(f"SELECT pg_advisory_xact_lock({LOCK})", (corpus_id,))
+    lock(conn, corpus_id)
     locked = [document for (document,) in cur.execute(PENDING, (corpus_id,))]
-    added = cur.execute(ADDED, {"corpus": corpus_id, "max": max_chunks, "locked": locked}).fetchall()
+    pending = cur.execute(ADDED, {"corpus": corpus_id, "locked": locked}).fetchall()
+    if full and (max_chunks is None or not pending or pending[-1][4] < max_chunks):
+        return None
+    added = [row[:3] for row in pending if row[3] == 1 or max_chunks is None or row[4] <= max_chunks]
     retired = cur.execute(RETIRED, {"corpus": corpus_id, **_versions(added)}).fetchall()
     if not added and not retired:
         return None
@@ -162,7 +190,25 @@ def seal(
         producer="ingestion",
         corpus_id=corpus_id,
         correlation_id=cause,
-        causation_id=cause,
+        causation_id=caused_by or cause,
     )
     cur.execute("SELECT pipeline.publish_event(%s)", (Jsonb(event),))
     return batch_id, seq
+
+
+def settle(
+    conn: psycopg.Connection[Any], corpus_id: str, document_id: str, max_chunks: int, job: Mapping[str, Any]
+) -> None:
+    """[Proposed, PL-105] Automatic sealing (02 §7.3), in the transaction that finishes a version of `document_id`,
+    which took the corpus's seal lock (`lock`) before the document's row: a batch while the pending added chunks
+    reach `max_chunks`, then the rest if the load that registered the document has ended. Its batches carry the
+    correlation id of `job`, the document job that finished, so a load's documents seal the load's batches (02 §7.7),
+    and name the job as their cause.
+
+    In a document job's finish, a seal publishes its event before `complete_job` locks the job's row, the reverse of
+    `fail_job`. A lease that expires during the finish can therefore deadlock with its reclaim; PostgreSQL aborts one
+    of the two, and the job ends as it would have without the deadlock: finished, or reclaimed."""
+    cause, caused_by = str(job["correlation_id"]), str(job["job_id"])
+    [(ended,)] = conn.cursor(row_factory=tuple_row).execute(ENDED, (document_id,)).fetchall()
+    while seal(conn, corpus_id, max_chunks, cause, full=not ended, caused_by=caused_by):  # ENDED reads no seal
+        pass

@@ -1,0 +1,7 @@
+[
+  {
+    "kind": "analytics",
+    "name": "multilingual",
+    "config": {"lambda_sem": 1, "lambda_ent": 0, "method": "leiden", "hierarchy": "aggregate", "resolution_l1": 2, "resolution_l2": 0.25, "max_share_l2": 0.5, "warm_start": true, "seed": 42, "lineage": {"theta": 0.5, "containment": 0.5, "size_change": 0.25}}
+  }
+]

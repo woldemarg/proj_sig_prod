@@ -15,7 +15,7 @@ from ig_coordinator.api import UNFINISHED
 from ig_ingestion import api, loader
 from ingestiontest import OPERATOR, READER, ROUTED, SPLITTING, STAND_IN, Gateway, page, run
 from pgtest import connect, held, needs_database, role_url
-from pipelinetest import bind
+from pipelinetest import bind, logged_events
 
 pytestmark = needs_database
 LOAD = "/v1/corpora/c/submissions:load"
@@ -64,15 +64,15 @@ def source(
     return httpx.Client(transport=httpx.MockTransport(answer))
 
 
-def working(url: str, blobs: Path, slept: list[float], stop: float | None = None) -> Pause:
-    """A pause of the load job, recorded, in which the document worker runs every job it can; a pause of `stop`
-    seconds ends the run as a crash would."""
+def working(url: str, blobs: Path, slept: list[float], stop: float | None = None, max_chunks: int = 400) -> Pause:
+    """A pause of the load job, recorded, in which the document worker runs every job it can, sealing by
+    `max_chunks`; a pause of `stop` seconds ends the run as a crash would."""
 
     def pause(task: Task, seconds: float) -> None:
         slept.append(seconds)
         if seconds == stop:
             raise RuntimeError("the process stops")
-        while run(url, blobs, Gateway()):
+        while run(url, blobs, Gateway(), max_chunks=max_chunks):
             pass
 
     return pause
@@ -236,6 +236,35 @@ def test_a_load_fetches_and_registers_its_titles_waits_for_their_jobs_and_seals_
     assert start(client, ["Delta"])  # a finished load holds no other back
 
 
+def test_a_load_ended_by_its_last_document_is_sealed_in_that_finish_and_completes_with_its_event(
+    client: TestClient, url: str, blobs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, job_id = start(client, ["Alpha", "Beta"])
+    left: list[int] = []
+    seal = loader.seal
+    monkeypatch.setattr(loader, "seal", lambda *args: left.extend(seal(*args)))  # what the loader itself seals
+    with source({"Alpha": [article("Alpha")], "Beta": [article("Beta")]}, []) as fetch:
+        assert load(url, client, fetch, working(url, blobs, []))
+    assert left == []  # the last document's finish sealed the rest (02 §7.3)
+    result = {"documents": 2, "skipped": 0, "batches": [1]}  # its documents' batches are the load's
+    assert job(url) == ("succeeded", 1, result, None)
+    [loaded] = [event for event in logged_events(url) if event["event_type"] == loader.LOADED]
+    assert (loaded["subject"], loaded["payload"]) == (f"job:{job_id}", result)
+
+
+def test_a_loads_documents_seal_full_batches_while_it_still_fetches(client: TestClient, url: str, blobs: Path) -> None:
+    start(client, ["Alpha", "Beta"])
+
+    def during(title: str) -> None:
+        if title == "Beta":  # Alpha's finish filled a batch of the cap while the load runs (02 §7.3)
+            with connect(url) as conn:
+                assert conn.execute("SELECT batch_seq FROM ingestion.batches").fetchall() == [(1,)]
+
+    with source({"Alpha": [article("Alpha")], "Beta": [article("Beta")]}, [], during) as fetch:
+        assert load(url, client, fetch, working(url, blobs, [], max_chunks=1))
+    assert job(url)[:3] == ("succeeded", 1, {"documents": 2, "skipped": 0, "batches": [1, 2]})
+
+
 def test_a_load_run_again_fetches_only_the_titles_without_a_document_and_a_cancelled_job_does_not_hold_it(
     client: TestClient, url: str, blobs: Path
 ) -> None:
@@ -367,20 +396,20 @@ def test_a_seal_that_finds_the_services_own_api_gone_gives_the_load_back_unspent
 def test_a_load_stopped_after_a_seal_reports_the_batches_an_earlier_attempt_sealed(
     client: TestClient, url: str, blobs: Path
 ) -> None:
-    start(client, ["Alpha"])
+    start(client, ["Alpha", "Gone"])  # Gone is skipped after Alpha finished: the loader seals the rest
 
     def stopped(response: httpx.Response) -> None:  # the process stops once a seal has committed
         if response.request.url.path.endswith("/batches:seal") and response.status_code == 200:
             raise RuntimeError("the process stops")
 
-    with source({"Alpha": [article("Alpha")]}, []) as fetch:
+    with source({"Alpha": [article("Alpha")], "Gone": [page("Gone", missing=True)] * 6}, []) as fetch:
         client.event_hooks = {"response": [stopped]}
         assert load(url, client, fetch, working(url, blobs, []))
         client.event_hooks = {"response": []}
         assert job(url)[:2] == ("queued", 1)
         again(url)
         assert load(url, client, fetch, working(url, blobs, []))  # nothing is left to seal
-    assert job(url) == ("succeeded", 2, {"documents": 1, "skipped": 0, "batches": [1]}, None)
+    assert job(url) == ("succeeded", 2, {"documents": 1, "skipped": 1, "batches": [1]}, None)
 
 
 def test_a_load_in_which_no_title_holds_a_document_fails_for_good(client: TestClient, url: str, blobs: Path) -> None:

@@ -26,5 +26,24 @@
       "centring": "none",
       "storage": "full"
     }
+  },
+  {
+    "kind": "embedding",
+    "name": "gemini",
+    "config": {
+      "route": "embedding_gemini",
+      "expected_model": "gemini-embedding-001",
+      "dimensions": 768,
+      "normalise": true,
+      "query_prefix": "",
+      "passage_prefix": "",
+      "centring": "none",
+      "storage": "full"
+    }
+  },
+  {
+    "kind": "chunking",
+    "name": "multilingual",
+    "config": {"type": "recursive_char", "chunk_size": 960, "chunk_overlap": 128, "separators": ["\n\n", "\n", " ", ""]}
   }
 ]

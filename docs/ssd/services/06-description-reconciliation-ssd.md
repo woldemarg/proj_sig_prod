@@ -126,7 +126,9 @@ by maximal marginal relevance: the next chunk is the candidate with the highest
 `(1 − diversity) · cos(chunk, centroid) − diversity · max cos(chunk, chosen)`, where `diversity` is
 `medoids.diversity`, until `medoids.count` are chosen; ties go to the lower `chunk_id`. [Proposed, PL-74] Before the
 first choice the maximum over the chosen is 0, so for a diversity below 1 the first chunk is the nearest; a node with
-fewer candidates than `medoids.count` shows them all.
+fewer candidates than `medoids.count` shows them all. [Proposed, PL-121] The cosines are taken in the space the growth
+made the centroids in: under a growth profile with `script_means`, each chunk's vector less the mean of its script, at
+unit length ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model), step 3c).
 
 ### 3.1 Passport profile
 
@@ -134,8 +136,8 @@ fewer candidates than `medoids.count` shows them all.
 |---|---|---|
 | `terms.count` | terms kept in a passport | Intended: 5–8 |
 | `terms.ngrams` | n-gram range | Intended: 1–2 |
-| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries English and Ukrainian lists; another language is added as data when a corpus needs it |
-| `terms.no_language` | the languages whose lists apply to a chunk without a language | [Proposed, PL-57] the default profile applies the union of its lists, English and Ukrainian |
+| `terms.stop_words` | stop words per language, as data: a list of words per language code | [Proposed, PL-57] the default profile carries a list per language it serves; another language is added as data when a corpus needs it. [Proposed, PL-113] With the Cyrillic rules of [03 §3.2](03-entity-ssd.md#32-resolution-profiles) in `words`, terms are lemmas. [Proposed, PL-116] A Cyrillic list holds its function words in every form, and a chunk's word is compared by its form before its lemma (`plain`): the dictionary gives some function words the lemma of a content word, which a list of lemmas would filter. The default profile carries English, Russian and Ukrainian lists, each Cyrillic one its function words and their case forms, reviewed by their uses in the probe's forty texts: a form a dictionary also reads as a content word is kept where the function reading is the common one, and dropped, with its source word when all its forms are, where a content reading of any of the three languages is |
+| `terms.no_language` | the languages whose lists apply to a chunk without a language | [Proposed, PL-57] the default profile applies the union of its lists: English, Russian and Ukrainian (PL-116) |
 | `terms.kept_per_node` | how many term counts are stored per node | Proposed; bounds storage, to calibrate |
 | `terms.min_letters` | the fewest letters a word of a term holds | [Proposed, PL-77] 2 in the default profile (the owner, at the Stage 7 gate): no single letter, no word of digits only |
 | `entities.count` | entities kept | Intended: 5 |
@@ -154,30 +156,31 @@ fewer candidates than `medoids.count` shows them all.
 }
 ```
 
-A language is named by the code `ingestion_api.chunks_v1.lang` carries, and a stop word is written in the shared word
-function's normal form. Terms are the unigrams and bigrams of the shared word function's word list (`words` in
-`ig_common.forms`, which `entity` and `navigation` use), taken line by line as `word_grams` takes them and counted from
-the list, since `word_grams` gives a set. There is no tokeniser parameter. A unigram that is a stop word of the chunk's
-language, and a bigram that holds one, is not counted. No chunk has a language yet (ingestion writes none), so a chunk
-without one takes the lists `terms.no_language` names. A language without a list is not filtered: tokenisation and stop
-words for it stay open (G-11 in the [traceability matrix](../traceability-matrix.md#4-gaps)). [Proposed, PL-74] A node
-stores its `terms.kept_per_node` highest counts, ties going to the term first in code-point order (`COLLATE "C"`),
-and `f(x)` and `A` are sums of stored counts. [Proposed, PL-75] A gram longer than 100 characters is not counted: it is
-no word, and the bound keeps a term well within the key size of `node_terms`. [Proposed, PL-77] Nor is a gram that
-holds a word of fewer than `terms.min_letters` letters, as one that holds a stop word: a single letter, a word of
-digits only, which has none, or a letter with an underscore, as a subscript leaves it; a word that joins two single
-letters (a subscripted name, an abbreviation with points) holds two and is counted. A markup command, a backslash
-followed by ASCII letters, is no word: it ends the words before it as a line break does, so no gram spans it. A path
-or an escape written with backslashes loses its words the same way. The key is required: a corpus bound to a passport
-profile registered without it, which it cannot rebind (09 §6), is rebuilt.
+A language is named by the code `ingestion_api.chunks_v1.lang` carries, and a stop word is written as the shared word
+function finds a word before its lemma (`plain` in `ig_common.forms`). Terms are the unigrams and bigrams of the shared
+word function's word list (`words` in `ig_common.forms`, which `entity` and `navigation` use), taken line by line as
+`word_grams` takes them and counted from the list, since `word_grams` gives a set. There is no tokeniser parameter. A
+unigram whose word is a stop word of the chunk's language by its form before its lemma, and a bigram that holds one, is
+not counted. No chunk has a language yet (ingestion writes none), so a chunk without one takes the lists
+`terms.no_language` names. A language without a list is not filtered: tokenisation and stop words for it stay open (G-11
+in the [traceability matrix](../traceability-matrix.md#4-gaps)). [Proposed, PL-74] A node stores its
+`terms.kept_per_node` highest counts, ties going to the term first in code-point order (`COLLATE "C"`), and `f(x)` and
+`A` are sums of stored counts. [Proposed, PL-75] A gram longer than 100 characters is not counted: it is no word, and
+the bound keeps a term well within the key size of `node_terms`. [Proposed, PL-77] Nor is a gram that holds a word of
+fewer than `terms.min_letters` letters, as one that holds a stop word: a single letter, a word of digits only, which has
+none, or a letter with an underscore, as a subscript leaves it; a word that joins two single letters (a subscripted
+name, an abbreviation with points) holds two and is counted. A markup command, a backslash followed by ASCII letters, is
+no word: it ends the words before it as a line break does, so no gram spans it. A path or an escape written with
+backslashes loses its words the same way. The key is required: a corpus bound to a passport profile registered without
+it, which it cannot rebind (09 §6), is rebuilt.
 
 [Proposed, PL-73] The service registers a default profile of each kind (its `profiles.json`). Their values are
-starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`) and Ukrainian (`uk`),
-are data in that file and are left out here. The default passport profile:
+starting values, not a calibration (D-5). The passport profile's stop-word lists, English (`en`), Russian (`ru`) and
+Ukrainian (`uk`), are data in that file and are left out here. The default passport profile:
 
 ```json
 {
-  "terms": {"count": 8, "ngrams": [1, 2], "kept_per_node": 200, "min_letters": 2, "no_language": ["en", "uk"]},
+  "terms": {"count": 8, "ngrams": [1, 2], "kept_per_node": 200, "min_letters": 2, "no_language": ["en", "ru", "uk"]},
   "entities": {"count": 5},
   "medoids": {"count": 3, "candidates": 20, "diversity": 0.3},
   "sketch": {"size": 128}
@@ -191,6 +194,7 @@ are data in that file and are left out here. The default passport profile:
 | `route` | gateway route for generation | `summary` |
 | `prompt` | prompt template and its version | Open (to be written and evaluated). [Proposed, PL-89] Version 1, in the default profile: a system text (the shape, the language of the passages), a user template of the terms, the names, the numbered neighbours and the passages, and a repair text that states what failed. [Proposed, PL-102] Version 2 replaces it: the text says what the node is about, in the language of its passages, never names its own input (passages, node, terms), and fixes the title's case; the user template lists a community's parts apart from its neighbours |
 | `context.chunks`, `context.neighbours`, `context.max_input_tokens` | context packet | Intended: 5–8 chunks, about 2,000 input tokens. [Proposed, PL-89] Up to 8 neighbours of each kind (section 7.5) |
+| `context.chars_per_token` | the context's token estimate | [Proposed, PL-114] The characters a token is estimated at, in any script, measured for the route's chat model: 2.2 for `claude-haiku-5-5` (section 7.5). Another chat model is measured and given a summary profile of its own. A profile registered before PL-114 has none and is read at 3, its earlier estimate on Latin text, so a corpus still bound to it keeps its summaries |
 | `context.children` | a community's parts | [Proposed, PL-102] The number of a community's largest children, of the run its passport was computed on, listed as its parts with their top terms, apart from its neighbours but numbered with them; its passages are drawn from them (section 7.5). A concept has none |
 | `context.min_words` | the floor of a passage | [Proposed, PL-102] A representative chunk of fewer words is passed over; when every one is below it, the longest is kept, so a request never goes out without a passage |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
@@ -217,7 +221,7 @@ WP8.8 reviewed (D-2). [Proposed, PL-102] M-run replaced it with version 2. The d
     "user": "Terms: {terms}\nNames: {entities}\n\nParts:\n{parts}\n\nNeighbouring subjects:\n{neighbours}\n\nPassages:\n{passages}",
     "repair": "Your previous answer could not be used: {error}. Answer again in the same shape: three or four sentences, then a line that starts with Title: and a last line that starts with Links:."
   },
-  "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000},
+  "context": {"chunks": 6, "neighbours": 8, "children": 6, "min_words": 20, "max_input_tokens": 2000, "chars_per_token": 2.2},
   "output": {"max_tokens": 600, "body_chars": [100, 1200]},
   "language": "passages",
   "stale_shift": 0.2,
@@ -386,7 +390,7 @@ answers in the summary's shape, so the stack shows summaries without a provider.
 |---|---|---|
 | consumes job | `description.refresh_concepts` | scope: epoch; ordered, coalesced |
 | consumes job | `description.refresh_communities` | scope: run; ordered; enqueued only when the concept passports have reached the run's `based_on_epoch` ([01 §8](../01-target-architecture.md#8-orchestration-strategy)) |
-| consumes job | `description.prewarm` | scope: run; only if a `summary` profile is bound to the corpus |
+| consumes job | `description.prewarm` | scope: run; only if a `summary` profile is bound to the corpus and, [Proposed, PL-107], the corpus is settled ([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)) |
 | emits | `description.passports.updated.v1` | `scope`, `basis`, `nodes_updated`, `summaries_staled`, `passport_profile`; [Proposed, PL-76] `members_without_parts` in the community scope |
 | emits | `description.summaries.generated.v1` | `origin`, `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | calls | `llm-gateway` `POST /v1/chat/completions`, route `summary` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
@@ -549,7 +553,8 @@ left out for lack of stored parts as `members_without_parts`, once per level.
    remove those communities' passports and term rows. The join enqueues a community refresh for the newest run only,
    so a run that completed before the concept passports caught up gets no job of its own; step 2 applies only this
    run's lineage, and this step is what keeps a community that an earlier run retired without a current summary.
-4. Emit `description.passports.updated.v1` (`scope = communities`), which triggers pre-warming.
+4. Emit `description.passports.updated.v1` (`scope = communities`), which triggers pre-warming ([Proposed, PL-107]
+   on a settled corpus, [09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)).
 
 "Closed" means the row stays for the retention period with the node's terminal status and is no longer served as
 current.
@@ -591,6 +596,10 @@ jobs, which wait while it runs.
 `prewarm.levels` as below them, by the size the selection already ranks by: a community's memberships, a concept's
 member count. The `top_n` largest are chosen first, as above, so the floor only drops nodes from them and never reaches
 further down. A reader's request still generates such a node.
+
+[Proposed, PL-107] The coordinator asks for the pre-warm only on a settled corpus
+([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)); the check above stays for a run superseded
+while its job waits.
 
 [Intended] The proposal also pre-warms the most visited nodes. `summaries.requests` counts on-demand requests per
 node so that this can be added without a new data flow; it is not used in the first version (section 12, D-3).
@@ -660,21 +669,24 @@ the deadline, and a start with a shorter one is refused.
 [Proposed, PL-89] A concept lists up to `context.neighbours` related concepts by weight. A community lists as many
 communities joined to it by the heaviest edges of the run its passport is based on, then as many of its children by
 size: a level-2 community's level-1 communities, a level-1 community's concepts by member count. Ties go to the lower
-id. A neighbour is named by its summary's title, else by its passport's three top terms, cut to 100 bytes, and one
-without a passport is left out. The passages are the texts of the first `context.chunks` representative chunks, of
-the `medoids.count` a passport keeps (3 under the default passport profile, so the default `context.chunks` of 6 gives
-3). When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of bytes until it
-does not, a token estimated as three bytes (the provider's count is in the stored usage); the repair's request, the
-first one's with the repair text added, is fitted the same way. Once the passages are spent, the terms, the names,
-the numbered list and the repair text are cut to an equal share of bytes the same way, each from its end, so that its
-lowest-ranked items go first: the profiles' counts and the label's length alone do not keep a request within the
-default bound (terms and names of 100 characters of a script of three bytes each pass it). The instructions are not
-cut. A node without a passport is `failed` (`not_found`), and no request is sent. The caller passes the call: whole
-for pre-warming, streamed for a request (WP8.5); the repair is whole either way. A failure stores the error object's
-`code`, `message` and `retryable` (10 §7), the last from the gateway's answer, or false for a refusal, an answer
-invalid twice and a node without a passport. A stored summary's `usage` sums its requests' usage and counts the
-requests; a failed generation stores none, since a row's usage is its text's, and the gateway's metrics count every
-request's tokens.
+id. A neighbour is named by its summary's title, else by its passport's three top terms, cut to 100 characters, and one
+without a passport is left out. The passages are the texts of the first `context.chunks` representative chunks, of the
+`medoids.count` a passport keeps (3 under the default passport profile, so the default `context.chunks` of 6 gives 3).
+When the request would pass `context.max_input_tokens`, every passage is cut to an equal share of characters until it
+does not, a token estimated as `context.chars_per_token` characters in any script (the provider's count is in the stored
+usage); the repair's request, the first one's with the repair text added, is fitted the same way. [Proposed, PL-114] The
+default profile's 2.2 is the fewest characters a token the summary route, on `claude-haiku-5-5`, counted on passages of
+Ukrainian, Russian and English (2.24), rounded down, so the estimate is not below the route's count in any of the three
+and a request stays within its bound; one ratio for every script gives passages of the three one share of characters; a
+script the model reads at fewer characters a token, such as an ideographic one, is underestimated. Once the passages are
+spent, the terms, the names, the numbered list and the repair text are cut to an equal share of characters the same way,
+each from its end, so that its lowest-ranked items go first: the profiles' counts and the label's length alone do not
+keep a request within its bound (a profile may count more terms and names, or set a lower bound). The instructions are not cut. A node without a passport is `failed` (`not_found`), and no
+request is sent. The caller passes the call: whole for pre-warming, streamed for a request (WP8.5); the repair is whole
+either way. A failure stores the error object's `code`, `message` and `retryable` (10 §7), the last from the gateway's
+answer, or false for a refusal, an answer invalid twice and a node without a passport. A stored summary's `usage` sums
+its requests' usage and counts the requests; a failed generation stores none, since a row's usage is its text's, and the
+gateway's metrics count every request's tokens.
 
 [Proposed, PL-102] Under version 2 of the prompt the context changes in three ways. First, a community's
 `context.children` largest children, of the run its passport is based on, ordered as above (a level-1 community by

@@ -10,6 +10,10 @@ A `regrow` campaign's jobs (04 §7.7) replay the batches into the campaign's own
 `building`, after removing a run that a cancelled regrow left. A replay adds only the chunks that no batch up to the
 active run's marker retires, so the run grows as if they had never been, and emits no event and no pending change.
 The last job switches the runs, files `created` for every concept of the new one and emits the `rebuild` event.
+
+A growth profile with `script_means` (04 §3.3, step 3c) grows each stored vector less the mean of its chunk's script
+(`ig_common.centring`), at unit length: the batch's rows and the members' rows of step 9 alike. The stored vectors stay
+as they were embedded.
 """
 
 import dataclasses
@@ -17,10 +21,12 @@ import logging
 import os
 import time
 from collections import Counter
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 import psycopg
+from ig_common.centring import ScriptMeans, centred
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
@@ -64,14 +70,16 @@ WHERE corpus_id = %(corpus)s AND state = 'active'
 ACTIVE = "SELECT applied_batch_seq FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'active'"
 LOGGED = "SELECT result FROM graph.growth_log WHERE growth_run = %(run)s AND batch_seq = %(seq)s"
 BATCH = """
-SELECT b.op, b.chunk_id, v.vector::real[] FROM ingestion_api.batch_chunks_v1 b
+SELECT b.op, b.chunk_id, v.vector::real[], ch.text
+FROM ingestion_api.batch_chunks_v1 b
 LEFT JOIN ingestion_api.chunk_vectors_v1 v
        ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, %(embedding)s)
+LEFT JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (b.corpus_id, b.chunk_id)
 WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s
   AND (%(current)s::bigint IS NULL OR b.op = 'add' AND NOT EXISTS (
       SELECT FROM ingestion_api.chunks_v1 c WHERE c.chunk_id = b.chunk_id AND c.retired_batch_seq <= %(current)s))
 ORDER BY b.position
-"""  # a replay (`current` set): the adds of the chunks still current at the active run's marker
+"""  # a replay (`current` set): the adds of the chunks still current at the active run's marker; texts for a centring
 ELSEWHERE = """
 SELECT EXISTS (SELECT FROM ingestion_api.chunk_vectors_v1 WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(missing)s))
 """
@@ -80,11 +88,14 @@ SELECT c.run_ordinal, m.multiplicity FROM graph.chunk_concepts m JOIN graph.conc
 WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id = ANY(%(retired)s::bigint[])
 """
 # Every membership of each chunk that has one in a touched concept: a weight's denominator is its chunk's activations.
+# ponytail: each member's text is read again for its script, which only a centred profile uses; a script stored with
+# the chunk if this read grows heavy at Stage 5's scale.
 TOUCHED = """
-SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[]
+SELECT m.chunk_id, c.run_ordinal, m.activation, m.multiplicity, v.vector::real[], ch.text
 FROM graph.chunk_concepts m JOIN graph.concepts c USING (concept_id)
 JOIN ingestion_api.chunk_vectors_v1 v
   ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (m.corpus_id, m.chunk_id, %(embedding)s)
+LEFT JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (m.corpus_id, m.chunk_id)
 WHERE m.corpus_id = %(corpus)s AND c.growth_run = %(run)s AND m.chunk_id <> ALL(%(retired)s::bigint[])
   AND m.chunk_id IN (SELECT t.chunk_id FROM graph.chunk_concepts t JOIN graph.concepts k USING (concept_id)
                      WHERE t.corpus_id = %(corpus)s AND k.growth_run = %(run)s
@@ -193,7 +204,7 @@ def _grow(task: Task) -> None:
     params = {"corpus": job["corpus_id"], "seq": job["input"]["batch_seq"], "profile": job["profile_id"]}
     params |= {"campaign": job.get("campaign_id"), "current": None}
     switch = job["input"].get("switch", False)
-    config = _config(conn, job["profile_id"])
+    config, script_means = _config(conn, job["profile_id"])
     if params["campaign"] is None:
         conn.execute(FIRST_RUN, params)
     else:  # a replay grows the chunks still current at the active run's marker, which stays until the switch
@@ -217,7 +228,7 @@ def _grow(task: Task) -> None:
             return
     if params["seq"] > applied + 1:
         raise JobFailed("conflict", f"batch {params['seq']} does not follow the applied batch {applied}", False)
-    grown = _compute(conn, config, params)
+    grown = _compute(conn, config, script_means, params)
     events = [(GROWN, subject, grown.result)] if switch or not params["campaign"] else []  # a replay: none
     then = SWITCH if switch else () if params["campaign"] else (PENDING,)  # a replay files no change
     with task.finish(events):
@@ -229,30 +240,44 @@ def _grow(task: Task) -> None:
             conn.execute(query, writes)
 
 
-def _config(conn: psycopg.Connection[Any], profile: str) -> engine.EngineConfig:
-    """The growth profile's engine settings; this worker applies the exact modes only (04 §3.1)."""
+def _config(conn: psycopg.Connection[Any], profile: str) -> tuple[engine.EngineConfig, ScriptMeans | None]:
+    """The growth profile's engine settings and its script means; this worker applies the exact modes only
+    (04 §3.1)."""
     [(config,)] = conn.execute(CONFIG, (profile,)).fetchall()
     if {mode: config.get(mode) for mode in EXACT} != EXACT:
         raise JobFailed("profile_mismatch", "the growth profile asks for a scale mode this worker lacks", False)
-    return engine.EngineConfig(**{f.name: config[f.name] for f in dataclasses.fields(engine.EngineConfig)})
+    fields = {f.name: config[f.name] for f in dataclasses.fields(engine.EngineConfig)}
+    return engine.EngineConfig(**fields), config.get("script_means")
 
 
-def _compute(conn: psycopg.Connection[Any], config: engine.EngineConfig, params: dict[str, Any]) -> _Grown:
+def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMeans | None) -> np.ndarray:
+    """The engine's rows of stored `vectors`: as stored, or each less the mean of its text's script, at unit length
+    (04 §3.3, step 3c)."""
+    x = np.array(vectors, dtype=np.float32)
+    if script_means is not None and len(x) and {len(mean) for mean in script_means.values()} != {x.shape[1]}:
+        raise JobFailed("profile_mismatch", "the growth profile's script means do not fit the vectors", False)
+    return centred(x, texts, script_means).astype(np.float32, copy=False)
+
+
+def _compute(
+    conn: psycopg.Connection[Any], config: engine.EngineConfig, script_means: ScriptMeans | None, params: dict[str, Any]
+) -> _Grown:
     """Steps 2 to 9 on a read of the batch and the run."""
     started, seq = time.perf_counter(), params["seq"]
     batch = conn.execute(BATCH, params, binary=True).fetchall()
-    added = [(chunk, vector) for op, chunk, vector in batch if op == "add"]
-    if missing := [chunk for chunk, vector in added if vector is None]:  # 04 §8: the sealing contract is broken
+    added = [(chunk, vector, text) for op, chunk, vector, text in batch if op == "add"]
+    if missing := [chunk for chunk, vector, _ in added if vector is None]:  # 04 §8: the sealing contract is broken
         [(elsewhere,)] = conn.execute(ELSEWHERE, params | {"missing": missing}).fetchall()
         message = f"{len(missing)} chunks of the batch have no vector under the run's embedding profile"
         raise JobFailed("profile_mismatch" if elsewhere else "not_found", message, False)
-    params = params | {"retired": [chunk for op, chunk, _ in batch if op == "retire"]}
+    params = params | {"retired": [chunk for op, chunk, *_ in batch if op == "retire"]}
     concepts = store.load(conn, params["run"])
     before = concepts.chunk_counts.copy()
     for ordinal, multiplicity in conn.execute(RETIRED, params).fetchall():  # 04 §7.4: centroids are not moved back
         concepts.chunk_counts[ordinal] -= multiplicity
         concepts.last_updated_batch[ordinal] = seq
-    ids, x = [chunk for chunk, _ in added], np.array([vector for _, vector in added], dtype=np.float32)
+    ids = [chunk for chunk, *_ in added]
+    x = _rows([vector for _, vector, _ in added], [text for *_, text in added], script_means)
     # a document emptied by its new version or deleted makes a batch of retirements only; the engine takes no rows
     acts, stats = engine.run_batch(concepts, x, ids, config, seq) if ids else ([], {"rows": 0, "threshold": None})
     edges = engine.calculate_knn_topology(concepts.embeddings, config)
@@ -266,7 +291,8 @@ def _compute(conn: psycopg.Connection[Any], config: engine.EngineConfig, params:
         )
     ]
     old = conn.execute(TOUCHED, params | {"touched": touched.tolist()}, binary=True).fetchall()
-    members = [*old, *new]
+    held = _rows([row[4] for row in old], [row[5] for row in old], script_means)
+    members = [(*row[:4], vector) for row, vector in zip(old, held, strict=True)] + new
     result = {
         "batch_seq": seq,
         "cause": "rebuild" if params["campaign"] else "batch",

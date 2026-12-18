@@ -5,7 +5,8 @@ import random
 
 import numpy as np
 import pytest
-from ig_common.forms import word_grams
+from ig_common.forms import word_grams, words
+from ig_common.profiles import profile_set
 from ig_description.passport import (
     LONGEST,
     kept,
@@ -43,6 +44,23 @@ def test_terms_are_the_grams_of_the_word_list_line_by_line_without_those_that_ho
     assert term_counts(text, frozenset(), (2, 2))["the flow"] == 1
     for sample in (text, "Alpha beta\ngamma delta"):  # the grams entity and navigation take, never across a line
         assert set(term_counts(sample, frozenset())) == word_grams(sample, 2)
+
+
+def test_a_stop_word_in_any_case_form_is_not_counted_and_a_content_word_with_its_lemma_is() -> None:
+    [passport, _] = profile_set("ig_description")
+    stop = stop_words(passport["config"]["terms"], None)  # the default profile's union of its three lists
+    for text, content in (
+        ("The quens of their velto, and its quen", "quens velto quen"),
+        (
+            "Його квени та їхніми вельтами з нього, а не з цих квенів, дуже часто для будь-якого",
+            "квени вельтами квенів часто",
+        ),
+        ("С ним, о нем и для неё еще раз: вельты его квенов из-за того", "вельты квенов"),
+    ):
+        assert set(" ".join(term_counts(text, stop)).split()) == set(words(content).split()), text
+    assert term_counts("тому томів", stop) == {"том": 1}  # a listed form is not counted; one that is not listed is,
+    assert term_counts("кілька разів", stop) == {"кілька": 1}  # though it shares a listed form's lemma; a counting word
+    assert term_counts("ради", stop) == {words("ради"): 1}  # a content word of one language is no stop word of another
 
 
 def test_a_gram_that_holds_a_word_of_too_few_letters_or_a_markup_command_is_not_counted() -> None:

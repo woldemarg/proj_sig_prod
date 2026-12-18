@@ -2,6 +2,7 @@ import ast
 import hashlib
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -106,6 +107,27 @@ def test_a_copy_that_fails_takes_the_previous_manifests_marker_with_it(
     assert model_store.lay_out(manifest, source, store) == 6
 
 
+def test_a_remote_model_s_files_are_neither_asked_for_nor_laid_out(
+    manifest: dict[str, Any], source: Path, tmp_path: Path
+) -> None:
+    for m, process in zip(manifest["models"], ("embeddings", "entity"), strict=True):
+        m["process"] = process
+    assert model_store.served(manifest, "local", "local") == manifest
+    remote = model_store.served(manifest, "local", "remote")
+    assert [m["repository"] for m in remote["models"]] == ["org-a/plain-model"]
+    assert [m["repository"] for m in model_store.served(manifest, "remote", "local")["models"]] == ["org-b/hub-model"]
+    for name in FILES:  # the extractor's folder is not there at all
+        (source / "hub-model" / name).unlink()
+    store = tmp_path / "store"
+    assert model_store.lay_out(remote, source, store) == 3
+    assert sorted(p.name for p in store.iterdir()) == [".complete", "plain-model"]
+    with pytest.raises(SystemExit, match="hub-model/config.json is missing"):  # back to local, the files are asked for
+        model_store.lay_out(model_store.served(manifest, "local", "local"), source, store)
+    shutil.rmtree(source)  # both on servers: no file is asked for, and the store keeps none of the earlier manifest
+    assert model_store.lay_out(model_store.served(manifest, "remote", "remote"), source, store) == 0
+    assert [p.name for p in store.iterdir()] == [".complete"]
+
+
 def test_a_new_manifests_copy_leaves_no_file_of_the_earlier_one(
     manifest: dict[str, Any], source: Path, tmp_path: Path
 ) -> None:
@@ -156,14 +178,17 @@ def test_the_module_imports_no_network_client() -> None:
 def test_the_committed_manifest_holds_the_extractor_profiles_revisions() -> None:
     root = Path(__file__).parents[3]
     manifest = json.loads((root / "deploy/compose/models.json").read_text(encoding="utf-8"))
-    pinned = next(
+    pinned = [
         p["config"]["models"]["default"]
         for p in json.loads((root / "services/entity/src/ig_entity/profiles.json").read_text(encoding="utf-8"))
-        if p["kind"] == "extractor" and p["name"] == "parity"
-    )
+        if p["kind"] == "extractor" and p["name"] != "stub"
+    ]
     revisions = {m["repository"]: (m["layout"], m["revision"]) for m in manifest["models"]}
-    assert revisions.pop(pinned["name"]) == ("hub", pinned["revision"])
-    assert revisions.pop(pinned["labels_encoder"]["name"]) == ("hub", pinned["labels_encoder"]["revision"])
+    assert len(pinned) == 2  # parity's and the multilingual one, each with the encoder its library reads at `main`
+    for model in pinned:
+        assert revisions.pop(model["name"]) == ("hub", model["revision"])
+        encoder = model.get("labels_encoder") or model["encoder"]
+        assert revisions.pop(encoder["name"]) == ("hub", encoder["revision"])
     assert [(name, layout, len(revision)) for name, (layout, revision) in revisions.items()] == [
         ("Qwen/Qwen3-Embedding-0.6B", "plain", 40)
     ]

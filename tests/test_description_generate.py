@@ -12,6 +12,7 @@ profile names a language other than the passages' or the passages are tied (D-2)
 
 import datetime as dt
 import random
+import re
 import time
 from collections.abc import Callable
 from typing import Any
@@ -48,6 +49,8 @@ from ig_description import communities, concepts, generate, passport, summaries
 from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
+
+RATIO = CONFIG["context"]["chars_per_token"]  # the default summary profile's
 
 
 @pytest.mark.parametrize(
@@ -117,27 +120,43 @@ def test_the_passages_are_cut_to_an_equal_share_so_that_the_request_stays_within
     prompt = CONFIG["prompt"]
     fields = {"terms": "a, b", "entities": "c", "parts": "none", "neighbours": "1. d"}
     for passages in ([letter * 50_000] * 6, [letter * 10, letter * 90_000, letter * 300]):
-        messages = generate.composed(prompt, fields, passages, 2000)
-        assert sum(generate.tokens(m["content"]) for m in messages) <= 2000
+        messages = generate.composed(prompt, fields, passages, 2000, RATIO)
+        assert sum(generate.tokens(m["content"], RATIO) for m in messages) <= 2000
         user = messages[1]["content"]
         assert all(f"[{n}] {letter}" in user for n in range(1, len(passages) + 1))  # every passage keeps a share
     short = ["one passage", "another"]
-    user = generate.composed(prompt, fields, short, 2000)[1]["content"]
+    user = generate.composed(prompt, fields, short, 2000, RATIO)[1]["content"]
     assert "[1] one passage\n\n[2] another" in user  # within the bound, nothing is cut
+
+
+def test_a_cyrillic_and_a_latin_text_of_one_length_are_estimated_and_cut_alike() -> None:
+    assert RATIO == 2.2 and generate.tokens("ж" * 23, RATIO) == generate.tokens("a" * 23, RATIO) == 11  # rounded up
+    assert generate.tokens("a" * 23, 1.0) == 23  # the ratio given
+    assert generate.tokens("ж" * 10_285, RATIO) >= 4_595  # not below the route's count of Ukrainian passages (PL-114)
+    fields = {"terms": "a, b", "entities": "c", "parts": "none", "neighbours": "1. d"}
+    empty = sum(
+        generate.tokens(m["content"], RATIO) for m in generate.composed(CONFIG["prompt"], fields, [""], 10**6, RATIO)
+    )
+    for length, count, bound in ((50_000, 6, 2000), (200, 1, empty + 50)):  # one bound: Cyrillic passages keep as
+        kept = {}  # many characters as Latin ones, long or short
+        for letter in ("a", "ж"):
+            user = generate.composed(CONFIG["prompt"], fields, [letter * length] * count, bound, RATIO)[1]["content"]
+            kept[letter] = [len(run) for run in re.findall(rf"\[\d\] ({letter}+)", user)]
+        assert kept["a"] == kept["ж"] and len(kept["a"]) == count and 0 < min(kept["a"]) < length
 
 
 def test_once_the_passages_are_spent_the_fields_are_cut_from_their_ends_for_the_request_and_its_repair() -> None:
     prompt = CONFIG["prompt"]
     repair = prompt | {"user": prompt["user"] + "\n\n{repair}"}
-    fields = {  # the profile's caps: terms and names of 100 characters, 6 part and 16 neighbour labels of 100 bytes
+    fields = {  # the profile's caps: terms, names and the 6 part and 16 neighbour labels of 100 characters each
         "terms": ", ".join(["語" * 100] * 8),
         "entities": ", ".join(["語" * 100] * 5),
-        "parts": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 7)),
-        "neighbours": "\n".join(f"{n}. {'語' * 33}" for n in range(1, 17)),
+        "parts": "\n".join(f"{n}. {'語' * 100}" for n in range(1, 7)),
+        "neighbours": "\n".join(f"{n}. {'語' * 100}" for n in range(1, 17)),
     }
     for template, more in ((prompt, {}), (repair, {"repair": "It has no `Title:` line with a title."})):
-        messages = generate.composed(template, fields | more, ["語" * 5000] * 3, 2000)
-        assert sum(generate.tokens(m["content"]) for m in messages) <= 2000
+        messages = generate.composed(template, fields | more, ["語" * 5000] * 3, 800, RATIO)  # below what the caps hold
+        assert sum(generate.tokens(m["content"], RATIO) for m in messages) <= 800
         user = messages[1]["content"]
         assert fields["terms"] not in user and f"Terms: {'語' * 100}, 語" in user  # the longest is cut from its end
         assert all(user.count(text) == 1 for text in more.values())  # a field within the share stays whole
@@ -193,7 +212,7 @@ def test_a_valid_answer_is_stored_fresh_with_its_links_as_the_node_references_of
     texts = rows(url, "SELECT text FROM ingestion_api.chunks_v1 WHERE chunk_id = ANY(%s)", chunks)
     assert len(texts) == len(chunks) and all(f"] {t[:40]}" in user for (t,) in texts)
     assert f"Terms: {', '.join(t['term'] for t in terms)}\n" in user
-    assert generate.tokens(system) + generate.tokens(user) <= CONFIG["context"]["max_input_tokens"]
+    assert generate.tokens(system, RATIO) + generate.tokens(user, RATIO) <= CONFIG["context"]["max_input_tokens"]
     stored = row(url, node)
     assert {
         k: stored[k]
@@ -313,8 +332,12 @@ def test_the_store_waits_for_a_passport_writer_and_reads_what_it_wrote(url: str,
 
 
 @needs_database
-def test_a_repair_s_request_is_fitted_to_the_input_bound_as_the_first_one_is(url: str, growth: str) -> None:
-    node, profile, token = prepared(url)
+@pytest.mark.parametrize("ratio", [RATIO, 1.0, None])  # the profile's ratio, whatever it is; None: one before PL-114
+def test_a_repair_s_request_is_fitted_to_the_input_bound_as_the_first_one_is(
+    url: str, growth: str, ratio: float
+) -> None:
+    given = CONFIG["context"] | {"chars_per_token": ratio}
+    node, profile, token = prepared(url, CONFIG | {"context": {k: v for k, v in given.items() if v is not None}})
     [(medoids,)] = rows(url, "SELECT medoid_chunks FROM description.passports WHERE node_ref = %s", node)
     with connect(url) as admin:  # passages long enough to be cut
         admin.execute(
@@ -324,7 +347,8 @@ def test_a_repair_s_request_is_fitted_to_the_input_bound_as_the_first_one_is(url
     chat = Chat(("Short.\nTitle: T\nLinks:", "stop"), (ANSWER, "stop"))
     assert generated(url, node, profile, token, asked(chat)) == "fresh"
     bound = CONFIG["context"]["max_input_tokens"]
-    first, repair = (sum(generate.tokens(m["content"]) for m in body["messages"]) for body in chat.bodies)
+    by_hand = ratio or 3  # an older profile's context: its bytes over three, as Latin text's characters
+    first, repair = (sum(len(m["content"]) for m in body["messages"]) / by_hand for body in chat.bodies)
     assert 0.9 * bound < first <= bound and 0.9 * bound < repair <= bound  # cut, not emptied
     assert "6 characters" in chat.bodies[1]["messages"][1]["content"]
 

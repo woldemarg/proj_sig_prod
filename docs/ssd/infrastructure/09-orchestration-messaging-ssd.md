@@ -127,7 +127,7 @@ of section 7.1 holds regardless.
 | Method and path | Purpose |
 |---|---|
 | `POST /v1/profiles` | (`admin`) register a profile; body `{kind, name, config}`; returns `profile_id` |
-| `PUT /v1/corpora/{corpus_id}` | (`admin`) create a corpus or change its bound profiles; body: `{title, profiles: {kind: profile_id}}`; the changes it refuses are in section 6. [Proposed, PL-98] `profiles` may be left out: a corpus the request creates then binds the deployment's default profiles (below), and a corpus that exists keeps its bindings |
+| `PUT /v1/corpora/{corpus_id}` | (`admin`) create a corpus or change its bound profiles; body: `{title, profiles: {kind: profile_id}}`; the changes it refuses are in section 6. [Proposed, PL-98] `profiles` may be left out: a corpus the request creates then binds the deployment's default profiles (below), and a corpus that exists keeps its bindings. [Proposed, PL-118] `invalid_request` for a `chunking` profile whose `chunk_size` exceeds the `max_chunk_chars` of the `extractor` profile bound with it, naming both profiles and both numbers (`details`: `chunking`, `chunk_size`, `extractor`, `max_chunk_chars`); an extractor profile without the field is not checked, nor a pair the corpus already binds, and the default profiles are held to it as well |
 | `PUT /v1/aliases/{alias}` | (`admin`) point a corpus alias at a corpus (section 8, `rebuild_corpus`); `conflict` if the name is a `corpus_id`, and `PUT /v1/corpora/{corpus_id}` refuses a name that is an alias ([10 §2](10-contracts-and-data-models.md#2-core-identifiers)) |
 | `GET /v1/corpora`, `GET /v1/corpora/{corpus_id}` | corpus registry with progress summary: last sealed batch, last epoch, last run, read from the payloads of the corpus's newest `ingestion.batch.sealed.v1`, `graph.epoch.published.v1` and `analytics.run.completed.v1`. [Proposed, PL-98] Role `reader`: access is by corpus for every reader in this version (C-1), so the list tells a reader nothing the status endpoint would not, and the page lists the corpora with a reader's token |
 | `GET /v1/corpora/{corpus_id}/progress` | per batch and stage: job state, attempts, durations |
@@ -153,7 +153,11 @@ creates a corpus binds, for each pair, the profile of that kind and name registe
 yet (a service registers its sets at its start, the entity process only once its model has loaded) it answers
 `conflict`, naming the kind, and binds nothing. On a corpus that exists the request leaves the bindings as they are,
 so a repeated request is harmless. The Compose project's base file names the stub stack's set, the model override
-the live one, and `summary=default` only when the chat provider's key is set
+the live one with the embedding profile of the embedder `IG_EMBEDDER` names (`gemini` unless set; PL-109) and its
+growth profile for corpora of several languages, `<embedder>-multilingual`, with the `multilingual` analytics profile
+(PL-121),
+the extractor `IG_EXTRACTOR` names (`multilingual` unless set; PL-117) with the chunking profile of the same name, whose
+chunks it reads whole (PL-118), and `summary=default` only when the chat provider's key is set
 ([11 §2.1](11-deployment-operations-ssd.md#21-reference-packaging)). A request with `profiles` behaves as before.
 
 ### 3.3 Read contracts
@@ -287,7 +291,7 @@ layout is built under the new one.
 | fan-out | one event, several jobs | `ingestion.batch.sealed.v1` → `entity.extract`, `graph.grow_latent` |
 | join | several events, one job; the rule fires when its last input is seen. The inputs match on a key (the same `batch_seq`) or on a bound (an epoch at or beyond another) | `graph.latent.grown.v1` and `graph.structural.built.v1` with the same `batch_seq` → `graph.publish_epoch`; `analytics.run.completed.v1` and a concept `description.passports.updated.v1` at or beyond the run's epoch → `description.refresh_communities` |
 | coalesced | a newer trigger raises the key's queued job to its epoch instead of adding a job (the raise, below); a trigger at or below the key's highest sequence over all its jobs, in any state, changes nothing (PL-51) | `graph.epoch.published.v1` → `analytics.detect_communities` |
-| conditional | the rule has a predicate over the corpus's configuration or state | `description.prewarm` only if a `summary` profile is bound; analytics only if the run policy is met |
+| conditional | the rule has a predicate over the corpus's configuration or state | `description.prewarm` only if a `summary` profile is bound and the corpus is settled (below); analytics only if the run policy is met |
 | timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence. [Proposed] Timers fire from Stage 5 (PL-27) | `entity.consolidate`, `graph.consolidate_concepts` |
 
 [Proposed] A job that a rule derives from an event of a campaign carries the same campaign, up to the campaign's
@@ -307,6 +311,24 @@ epoch's job then works through the newest epoch, so one retry covers everything 
 refused for an ordered job (section 3.2; PL-49): a cancelled job keeps its key and its sequence, and its epoch could
 never be asked for again.
 
+[Proposed, PL-107] **The pre-warm waits for a settled corpus.** With a run on every epoch (section 6.2), a
+pre-warm after every run's community passports would pay for every intermediate map. `description.prewarm` is asked
+for a run only when the corpus is settled: the epoch the run is based on has a `through_batch_seq` at or beyond the
+corpus's newest sealed batch, and no job of `ingestion.process_document` or `ingestion.load_articles` of the corpus
+is `queued` or `running`. The epoch's bound is read from its `graph.epoch.published.v1`, a campaign's closing epoch
+included, though the rules' other lookups leave a campaign's events out; an epoch whose event is not found is not
+settled. The newest sealed batch is read from the newest `ingestion.batch.sealed.v1` event and the jobs from
+`pipeline.jobs`: all are in this schema, and the rules gain that one read of the jobs. Two events ask:
+`description.passports.updated.v1` with `scope = communities`, for its run, and `ingestion.load.completed.v1`, for
+the newest run whose community passports are in the log. A load's end and its last run's passports may come in either
+order, and whichever comes second finds the corpus settled; the job's idempotency key, which names the run (10 §5),
+keeps a second request for the same run to one job. Documents registered without a load (the page's files) are
+pre-warmed by the passports of the run that follows their last seal; a selection whose uploads pause for longer than
+its documents' processing, an epoch and a run is pre-warmed at the pause as well. A corpus whose last change asks for
+neither, such as a submission whose last document failed after the last seal, is pre-warmed at its next run, and a
+reader's request generates a summary meanwhile ([06 §7.4](../services/06-description-reconciliation-ssd.md#74-pre-warming-descriptionprewarm)).
+The layout does not wait: it follows every run's community passports.
+
 ### 6.2 Analytics run policy
 
 A new run is requested when any of the following holds: no succeeded run exists; the number of epochs since the basis
@@ -316,14 +338,12 @@ are configuration, set from measured run time. [Proposed] Until run time is meas
 `analytics.min_epochs_between_runs = 1`: a run follows every epoch, coalesced (section 6.1). While that holds,
 `analytics.changed_fraction` is not evaluated, since every epoch already asks for a run (PL-51).
 
-[Proposed, PL-100] **A run waits for the newest sealed batch.** No run is asked for on an epoch of cause `batch` whose
-`through_batch_seq` is below the newest sealed batch of the corpus, read from the corpus's newest
-`ingestion.batch.sealed.v1` event, as the rules read everything else; an open batch has no such event and holds
-nothing back. A load whose batches are sealed together is then one run, one layout and one pre-warm, with every
-container up. An epoch of another cause, a campaign's included, is judged as before, and an operator's run
-(below) runs at once. A layer job that died stops the epochs, as before, and then no run comes until an operator
-retries it or asks for a run. Under uploads that never pause a run would wait for ever; in this version nothing seals
-without an operator or a load (IM-28), and the bound on the wait arrives with automatic sealing in Stage 5.
+[Proposed, PL-106] **A run on every epoch.** PL-100's wait for the newest sealed batch is lifted. With automatic
+sealing ([02 §7.3](../services/02-ingestion-ssd.md#73-sealing)) a load's batches are sealed while its documents are
+processed, and the wait would hold the map back until the load's last batch. Every epoch asks for a run, and the
+coalescing of section 6.1 keeps one run running and one queued, raised to the newest epoch: the first run follows
+the first epoch, and the map may skip epochs. A layer job that died stops the epochs, as before, and with them the
+runs, until an operator retries it.
 
 [Proposed, PL-51] **An operator's run.** `POST /v1/corpora/{corpus_id}/analytics:run` takes the scheduler's hold on
 the corpus (the per-corpus lock of section 6), asks for a run on the newest epoch through the same coalescing, and

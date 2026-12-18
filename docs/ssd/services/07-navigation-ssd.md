@@ -154,11 +154,14 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
-| `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, document, section, concepts[], entities[], retired}`, `basis` |
+| `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, ordinal, char_start, char_end, document, section, concepts[], entities[], retired}`, `basis` |
 | `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
+| `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` |
+| `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` |
+| `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -168,6 +171,30 @@ children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the he
 `served`, since it reads the served run and no run is served before the first layout (section 7.1). The summary
 arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which WP9.4 serves; `/subgraph` walks
 every relation when the request names none (PL-80, PL-81).
+
+[Proposed, PL-108] The last three operations were contracted before they were built, so that the page of L2 and L4 is
+built against their examples; L4 serves a node's documents and L2 the other two
+([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
+made of: a document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks
+in the node over that sum for all the node's current chunks, a community's weights summed over its concepts in the
+served run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the
+document's weights in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads
+them (section 7.3). Each document names its chunk of highest weight in the node, its weights summed as the share sums
+them, which opens its text. The list stops once the shares reach `coverage` (0.8 by default) or at `limit`; `total`
+counts every document with a share. A node whose current chunks weigh nothing lists no document, nor does a community
+outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its children
+do. ponytail: a node's documents add its memberships up on each request, a cost that grows with a community, and a
+listed document's `document_share` joins the corpus's memberships (about 5 ms at 25,000); a table of shares per run once
+either grows too large. A chunk's text in its document is `GET /chunks/{chunk_id}` with `context = section`: the
+section's text, the whole version's normalised text while a version has one section ([02
+§7.2](02-ingestion-ssd.md#72-ingestionprocess_document)). Its `Chunk` carries the chunk's `ordinal` and its offsets in
+that text, which count Unicode code points, the end excluded ([02
+§5](02-ingestion-ssd.md#5-data-model-and-persistence)): a page highlights the chunk without joining chunks, and converts
+the offsets where its strings count UTF-16 units. The epochs read `graph_api.epochs_v1`, `ingestion_api.batches_v1` and
+`analytics_api.runs_v1`, newest first, each with the run the map serves on it, else a running one, else the latest
+finished; the cursor names the last listed epoch, so an epoch published meanwhile does not shift the pages. The entity
+types are the `labels` of the bound `extractor` profile. Every path sits under a segment the proxy already sends to this
+service (`nodes`, `chunks`, `status`), so the proxy does not change.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -368,7 +395,9 @@ and the build under the `navigation` role (section 9; PL-59).
    the corpus's `resolution` profile; 6 in the parity profile), looked up in `entity_api.forms_v1` (the prototype's
    `named_in`). The question is normalised by the same word function that produced `forms_v1.form_words`
    ([03 §5](03-entity-ssd.md#5-data-model-and-persistence)). [Proposed] `navigation` and `entity` import that
-   function from the shared library, so neither holds a copy (PL-29).
+   function from the shared library, so neither holds a copy (PL-29). [Proposed, PL-113] With the Cyrillic rules of
+   [03 §3.2](03-entity-ssd.md#32-resolution-profiles) in that function, a question's case forms of a name meet its
+   form; the call does not change.
 4. **Bridges**: chunks that share with a seed a name-layer entity (`link_type = name`, `name_status = bridging`) that
    is not among the asked names (the prototype's `EntityGraph.bridges`). [Proposed] Current chunks only: a chunk that
    a seal retired keeps its links until its batch is resolved (PL-45).
@@ -513,7 +542,11 @@ that its restart policy starts it again (PL-78).
 Web application. [Proposed] Static files in `web/`: a page, a stylesheet and ES modules, drawn on Canvas 2D, with no
 build step and no dependency (N-2 for this version; PL-61). [Proposed, PL-83] The page asked for the corpus with the
 token, since listing corpora was the operator's, until M-run let a reader list them (PL-98) and the page opened on
-the corpora (PL-101, below). A community drawn at least 120 pixels across shows its children; every
+the corpora (PL-101, below). A community drawn at least 120 pixels across shows its children. [Proposed] A top-level
+community with fewer than ten memberships (`SMALL` in `map.mjs`) is drawn as a faint ring without a label, until it is
+drawn wide enough to show its children, unless the whole top level is that small, and still opens its panel when
+clicked: on the uncalibrated profile most of the top level is such communities (73 of 83 on the
+150-article corpus). Every
 map answer holds the circles that meet the window it was asked for, so it is asked again for a window it does not
 contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
 status names another served run, layout profile or map state, or an answer names another run than the map holds
@@ -539,6 +572,20 @@ times, and moves its window to the `position` of a node reached in another branc
 and leaves the map where it is. It shows progress by polling `GET /status`; the coordinator's `events:stream` arrives
 with Stage 10.
 
+[Proposed, PL-108] **A node's place and sources (L4).** A topic's or a community's panel names its level beside its
+reference (a domain is a level-2 community, a community a level-1 one, a topic a concept) and lists its parents above
+its name, each with its level, asked for at most twice, each a step up. A community lists its first ten children with
+their names from `GET /map` with `parent`, as the map draws them, and how many more there are; a topic's children are
+chunks and are not listed. The panel lists the node's documents with `limit=10`, reordered by the node's share of each document,
+highest first: each with that share as a bar out of the whole document, its share of the node, and its chunks, under a
+line that says what the two shares are, and how many documents are left (`total` less those listed). Its representative chunks, three at most, show
+their text. A document or a chunk opens the document's view: the text of the chunk's section from `getChunk` with
+`context = section`, the chunk marked and scrolled to, cut at its offsets counted as code points (`sources.mjs`, two
+text nodes and a `mark` holding the chunk, nothing parsed as markup); a chunk's panel opens it too. From a topic to its
+marked chunk is two clicks; from a domain, four. The parts of a panel are asked for at once, and one that fails is left
+out. Every panel opened from another, a node's, an entity's, a chunk's, a document's or search results, has a step back,
+through the last twenty; a new map or the list starts afresh.
+
 [Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
@@ -548,25 +595,49 @@ demonstration load as its empty state, with one button, which needs the administ
 deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
 ([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
-polled as the status is; a load whose job died shows a retry. The page holds a
+polled as the status is, its failed documents in red and its skipped titles in grey when there are any; a load
+whose job died shows a retry. The page holds a
 token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
+**A corpus from the page (L2).** Above the table, the start view creates a corpus with the deployment's default
+profiles (the administrator; an id the list holds already opens that corpus rather than renaming it). The table
+shows each corpus's id, its documents and their size (the totals of the ingestion API's document list), and its
+title opens its map, `Documents` beside it its documents. The top bar holds the way back to the list; under it, a
+corpus's view names its title and id, with the map and the documents as two tabs, `#<corpus>` and
+`#<corpus>/documents`, and the status; a row below lists, as labels, the entity types its extractor looks for
+(`GET /status/entity-types`). The documents are the newest 500 the ingestion API lists, each with its state
+and its current version's size, polled as the status is (PL-119). A choice of text files there opens one submission declaring their number, then
+registers each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name as the `external_id`,
+so a changed file added again is the document's next version, and each answer, or the refusal, beside its file. Each
+request carries an idempotency key of the choice and the file's place in it; a choice with a refusal keeps its keys
+until another is chosen, so sending it again repeats the same requests, and the same content is never registered
+twice in any case (ING-1). While the submission's counts name documents `registered` or `processing`, the page asks
+again every three seconds, for at most twenty minutes; then it seals until nothing is pending (`204`). The worker
+seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
+operator; a lesser token's refusal is shown in the choice's state. Beside the documents, the epoch strip lists the
+corpus's newest 50 epochs (`GET /status/epochs`), each with the batch it added, or its cause, its time and its run,
+the run the map shows marked (as pruned when analytics pruned it). Its head, and the map's status line, say which epoch the map is on, of the newest ("map
+at epoch N of M", or "map pruned" when analytics pruned the served run, whose map draws nothing), and how many
+sealed batches no epoch holds yet; both are polled with the status, and a failed read of the epochs, or of the status
+beside the documents, keeps the last strip without stopping the map's or the documents' poll.
 The page takes the design of the owner's visual reference (its tokens, type scale, components and layout, as the
 plan lists them) and none of its identity: no icon, mark or name of the reference or its makers, and not its own
 typefaces. The typefaces are IBM Plex Sans and IBM Plex Mono, files of the page with their
 open licence, so the content security policy allows fonts from the page's own origin
 ([11 §6](../infrastructure/11-deployment-operations-ssd.md#6-security)). The map's drawing takes its colours from the
 page's custom properties, read once, and the canvas is drawn again once the page's fonts have loaded: a concept is
-a dark disc, a community a tint of the pane that deepens with each level, outlines and bridges are hairlines, the
-accent marks the selected circle, and labels are in the page's sans-serif face. The reference has no graph screen,
+a dark disc, a community a tint of the pane that deepens with each level, outlines are hairlines, the
+accent marks the selected circle, and only a selected topic's bridges are drawn, faint in the accent, with the topics
+they reach outlined as faintly, and labels are in the page's sans-serif face. The reference has no graph screen,
 so the drawing takes these from its tokens. It marks no search hit, since a search answers with chunks and a chunk
 has no circle of its own, so the results are listed in the details' pane; and it marks no state of a node, whose
 summary's state its panel shows. Only what the page has is
 drawn: no screen, tab or dialog is built because the reference shows one. Every colour is a custom property of the
 style sheet, and its node tests hold every text colour to a contrast of 4.5 on every surface, the inverse text held on
 its own fills (the reference's third text step is nudged up to pass on the raised surface), every property read to
-its definition, and the markup and the modules to no image, icon element or inline style. The top bar holds the
+its definition, and the markup and the modules to no image, icon element or inline style but the details' width, a
+custom property the sheet defines. The top bar holds the
 product's name, the open corpus as the way back to the list, the status line and sign-out; the map's pane holds search, its mode as a segmented control, and the canvas; the details
-are the right pane, 340 pixels wide.
+are the right pane, 340 pixels wide at first, its left edge a grip dragged, or moved by the arrows, to make it wider or narrower.
 
 ---
 

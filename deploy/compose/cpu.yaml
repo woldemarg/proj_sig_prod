@@ -1,0 +1,21 @@
+# The real models on the processor, over models.yaml, on a host without an NVIDIA GPU:
+#
+#     docker compose -f deploy/compose/compose.yaml -f deploy/compose/models.yaml -f deploy/compose/cpu.yaml up --wait --build
+#
+# Slower than the GPU and outside the parity numbers' platform.
+services:
+  embeddings:
+    environment:
+      IG_EMBEDDER_DEVICE: cpu
+      OMP_NUM_THREADS: 8  # the image's single BLAS thread is for graph; one thread misses the route's read time-out
+    gpus: !reset []
+
+  entity:
+    environment:
+      IG_ENTITY_DEVICE: cpu
+      OMP_NUM_THREADS: 4
+    gpus: !reset []
+
+  ingestion:
+    environment:
+      IG_INGESTION_EMBED_REQUEST_TEXTS: 8  # a request well inside the route's read time-out on the processor

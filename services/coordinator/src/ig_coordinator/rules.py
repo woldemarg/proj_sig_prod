@@ -16,7 +16,7 @@ Payload = dict[str, Any]
 SEALED, EXTRACTED, RESOLVED = "ingestion.batch.sealed.v1", "entity.batch.extracted.v1", "entity.batch.resolved.v1"
 GROWN, BUILT, EPOCH = "graph.latent.grown.v1", "graph.structural.built.v1", "graph.epoch.published.v1"
 RUN, PASSPORTS = "analytics.run.completed.v1", "description.passports.updated.v1"
-CAMPAIGN = "pipeline.campaign.completed.v1"
+CAMPAIGN, LOADED = "pipeline.campaign.completed.v1", "ingestion.load.completed.v1"
 
 # Job type: its profile kind, and the job type whose ordering key it runs under, or None when unordered (10 §5.1).
 JOB_TYPES: dict[str, tuple[str, str | None]] = {
@@ -71,6 +71,12 @@ class Lookups(Protocol):
         """The payload of the newest event of this type, outside campaigns, whose payload has these fields."""
 
     def key(self, ordering_key: str) -> Key: ...
+
+    def through(self, epoch: int) -> int | None:
+        """The `through_batch_seq` of the epoch's published event, a campaign's included; None if none is logged."""
+
+    def processing(self) -> bool:
+        """Whether a document or a load job of the corpus is queued or running."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -149,11 +155,7 @@ def _per_epoch(p: Payload, q: Lookups) -> Want:
 
 
 def _run_if_due(p: Payload, q: Lookups) -> Want | None:
-    """09 §6.2: no run on a batch's epoch behind the corpus's newest sealed batch (PL-100), so that batches sealed
-    together are one run. ponytail: under uploads that never pause a run would wait for ever; nothing seals without
-    an operator or a load yet (IM-28), and the bound on the wait comes with automatic sealing (Stage 5)."""
-    if p["cause"] == "batch" and (newest := q.latest(SEALED)) and p["through_batch_seq"] < newest["batch_seq"]:
-        return None
+    """09 §6.2: every due epoch asks for a run (PL-106); the coalescing keeps one running and one queued."""
     return _per_epoch(p, q) if run_due(p["epoch"], q.latest(RUN)) else None
 
 
@@ -181,6 +183,26 @@ def _after_community_passports(p: Payload, q: Lookups) -> Want | None:
     return _per_run(p["basis"]["run_id"], p["basis"]["epoch"]) if p["scope"] == "communities" else None
 
 
+def _settled(basis: Payload, q: Lookups) -> Want | None:
+    """09 §6.1 (PL-107): the run's pre-warm only once its epoch covers the newest sealed batch and no document or load
+    job is open, so a load pays for one pre-warm, not one a run. An epoch whose event is not logged is not settled."""
+    through, newest = q.through(basis["epoch"]), q.latest(SEALED)
+    if through is None or through < (newest["batch_seq"] if newest else 0) or q.processing():
+        return None
+    return _per_run(basis["run_id"], basis["epoch"])
+
+
+def _prewarm_after_passports(p: Payload, q: Lookups) -> Want | None:
+    return _settled(p["basis"], q) if p["scope"] == "communities" else None
+
+
+def _prewarm_after_load(p: Payload, q: Lookups) -> Want | None:
+    """A load's end and its last run's passports come in either order; the second asks, for the newest run with
+    community passports, and the run's key keeps a repeat to one job."""
+    passports = q.latest(PASSPORTS, scope="communities")
+    return _settled(passports["basis"], q) if passports else None
+
+
 RULES: dict[str, tuple[tuple[str, Rule], ...]] = {
     SEALED: (("entity.extract", _per_batch), ("graph.grow_latent", _per_batch)),
     EXTRACTED: (("entity.resolve", _per_batch),),
@@ -192,8 +214,9 @@ RULES: dict[str, tuple[tuple[str, Rule], ...]] = {
     PASSPORTS: (
         ("description.refresh_communities", _communities_after_passports),
         ("navigation.build_layout", _after_community_passports),
-        ("description.prewarm", _after_community_passports),
+        ("description.prewarm", _prewarm_after_passports),
     ),
+    LOADED: (("description.prewarm", _prewarm_after_load),),
 }
 
 

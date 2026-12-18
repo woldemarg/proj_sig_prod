@@ -10,14 +10,17 @@ import pytest
     ("routes", "key"),
     [
         ("gateway.json", "IG_EMBEDDING_STUB_KEY"),
-        ("gateway.models.json", "None"),
-        ("gateway.models-chat.json", "IG_ANTHROPIC_API_KEY"),
+        ("gateway.gemini.json", "None"),
+        ("gateway.gemini-chat.json", "IG_ANTHROPIC_API_KEY"),
+        ("gateway.qwen3.json", "None"),
+        ("gateway.qwen3-chat.json", "IG_ANTHROPIC_API_KEY"),
     ],
 )
 def test_model_mode_knows_the_providers_summary_route_from_the_stubs(
     routes: str, key: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    exec(demo.PROVIDER.replace("/config/gateway.json", str(demo.ROOT / "deploy" / "compose" / routes)))
+    path = (demo.ROOT / "deploy" / "compose" / routes).as_posix()  # into a string literal: no backslash escapes
+    exec(demo.PROVIDER.replace("/config/gateway.json", path))
     assert capsys.readouterr().out.strip() == key
 
 

@@ -22,6 +22,7 @@ from ig_graph.__main__ import HANDLERS
 from ingestiontest import OPERATOR, add, seal, supersede
 from pgtest import connect, role_url, rows
 from pipelinetest import GROW, PUBLISH, Crash
+from psycopg.types.json import Jsonb
 
 PARITY = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))[0]  # growth, first
 CONFIG = engine.EngineConfig(**{f.name: PARITY["config"][f.name] for f in dataclasses.fields(engine.EngineConfig)})
@@ -54,6 +55,7 @@ FIRST, SECOND, *LATER = [x for x, config in batches() if config == CONFIG]  # la
 BRIDGE = FIRST[6] + FIRST[12]  # between two clusters: the second batch gives this row two concepts
 ROWS = [FIRST, np.vstack([SECOND, BRIDGE / np.linalg.norm(BRIDGE)]).astype(np.float32), *LATER]
 CENTRES = np.random.default_rng(1).normal(size=(3, 32))
+MEAN = np.random.default_rng(2).normal(0, 0.02, 32)  # a script's mean, shorter than a row as a real one is
 ABSOLUTE = next(p["config"] for p in profile_set("ig_graph") if p["kind"] == "structural")
 REQUEUE = "UPDATE pipeline.jobs SET status = 'queued', available_at = now(), result = NULL WHERE job_type = %s"
 SET_VECTOR = "UPDATE ingestion.chunk_vectors SET vector = %s WHERE corpus_id = 'c' AND chunk_id = %s"
@@ -87,6 +89,25 @@ def write(
                 conn.execute(SET_VECTOR, (str(row.tolist()), chunk))
             chunks += ids
     return chunks
+
+
+def rebind(url: str, growth: str, name: str, **changes: Any) -> str:
+    """The corpus binds instead another growth profile, `name`: the settings of `growth` with `changes`. Its id."""
+    with connect(url, "coordinator") as conn:
+        [(config,)] = conn.execute("SELECT config FROM pipeline.profiles WHERE profile_id = %s", (growth,)).fetchall()
+        register = "SELECT pipeline.register_profile('growth', %s, %s)"
+        [(other,)] = conn.execute(register, (name, Jsonb(config | changes))).fetchall()
+        conn.execute("UPDATE pipeline.corpus_profiles SET profile_id = %s WHERE kind = 'growth'", (other,))
+    return str(other)
+
+
+SCRIPT_MEANS = {"LATIN": MEAN.tolist(), "CYRILLIC": (-MEAN).tolist()}  # a growth profile's (04 §3.3, step 3c)
+
+
+def latin(vectors: np.ndarray) -> np.ndarray:
+    """Rows of Latin texts as a growth under `SCRIPT_MEANS` reads them: less the Latin mean, at unit length."""
+    y = np.asarray(vectors, dtype=np.float64) - MEAN
+    return y / np.linalg.norm(y, axis=-1, keepdims=True)
 
 
 def schedule(url: str) -> None:

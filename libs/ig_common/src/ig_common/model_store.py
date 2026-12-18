@@ -8,7 +8,9 @@ the `refs/main` reference that names the revision. Every file is checked against
 is copied and against its SHA-256 as it is copied; a copy first clears the store, so no file of an earlier manifest
 stays. The marker `<store>/.complete`, the manifest's digest, is written last, after every file and every name is on
 the disk: a store that holds it is not copied again, and a copy that was cut short has none and is done again.
-Nothing here downloads.
+Each model names the process that reads it, `embeddings` or `entity`; where that process's model runs on a remote
+server (`IG_MODEL_EMBEDDER=remote`, `IG_MODEL_EXTRACTOR=remote`; PL-122), its models are neither asked for nor laid
+out. Nothing here downloads.
 """
 
 import hashlib
@@ -17,7 +19,7 @@ import logging
 import os
 import shutil
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Literal
 
 from ig_common import logs, settings
 
@@ -29,6 +31,14 @@ class Settings(settings.Settings):
     model_source: str  # the user's directory of plain model folders, mounted read-only
     model_store: str  # the `models` volume
     model_manifest: str  # deploy/compose/models.json
+    model_embedder: Literal["local", "remote"] = "local"  # where each model runs: `remote` reads no model file here
+    model_extractor: Literal["local", "remote"] = "local"
+
+
+def served(manifest: dict[str, Any], embedder: str, extractor: str) -> dict[str, Any]:
+    """The manifest of the models this deployment reads: without those of a model that runs on a remote server."""
+    where = {"embeddings": embedder, "entity": extractor}
+    return manifest | {"models": [m for m in manifest["models"] if where[m["process"]] == "local"]}
 
 
 def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
@@ -63,7 +73,7 @@ def lay_out(manifest: dict[str, Any], source: Path, store: Path) -> int:
         ]
     )
     for m in manifest["models"]:
-        if m["layout"] == "hub":  # the extractor reads its label encoder at `main`, never at a revision
+        if m["layout"] == "hub":  # the extractor's library reads an encoder at `main`, never at a revision
             (ref := _folder(m, store) / "refs" / "main").parent.mkdir(exist_ok=True)
             _write(ref, m["revision"])
     _sync_names(*(folder for folder, _, _ in os.walk(store, topdown=False)))  # every file's name before the marker's
@@ -130,6 +140,7 @@ def main() -> None:
     config = settings.load(Settings)
     logs.configure("model-init")
     manifest = json.loads(Path(config.model_manifest).read_text(encoding="utf-8"))
+    manifest = served(manifest, config.model_embedder, config.model_extractor)
     copied = lay_out(manifest, Path(config.model_source), Path(config.model_store))
     log.info("copied %d model files; the store holds the manifest's files", copied)
 

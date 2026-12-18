@@ -131,7 +131,9 @@ paths:
     get:
       tags: [documents]
       operationId: listDocuments
-      description: (`reader`) The documents of the corpus, filtered by the state of their current version and by submission.
+      description: >
+        (`reader`) The documents of the corpus, filtered by the state of their current version and by submission, the
+        newest registered first, with the number and the bytes of all the filters match.
       security:
         - userId: []
           userRoles: []
@@ -526,7 +528,7 @@ components:
     Document:
       type: object
       required: [document_id, corpus_id, external_id, title, media_type, metadata, current_version, state,
-                 duplicate_of, submission_id, registered_at]
+                 duplicate_of, submission_id, registered_at, byte_size]
       properties:
         document_id: { type: string, format: uuid }
         corpus_id: { type: string }
@@ -540,6 +542,9 @@ components:
         duplicate_of: { type: [string, 'null'], format: uuid }
         submission_id: { type: [string, 'null'], format: uuid }
         registered_at: { type: string, format: date-time }
+        byte_size:
+          type: [integer, 'null']
+          description: The current version's bytes.
     DocumentDetail:
       allOf:
         - $ref: '#/components/schemas/Document'
@@ -552,13 +557,19 @@ components:
                 $ref: '#/components/schemas/Version'
     DocumentList:
       type: object
-      required: [items, next_cursor]
+      required: [items, next_cursor, total, total_bytes]
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Document'
         next_cursor: { type: [string, 'null'] }
+        total:
+          type: integer
+          description: The documents the filters match, whatever the page.
+        total_bytes:
+          type: integer
+          description: The bytes of their current versions.
     SubmissionRequest:
       type: object
       required: [label]

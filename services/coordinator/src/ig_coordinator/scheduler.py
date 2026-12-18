@@ -92,6 +92,23 @@ class Store:
         [(highest, queued, running)] = self.cur.execute(query, (ordering_key,)).fetchall()
         return Key(highest, queued, running)
 
+    def through(self, epoch: int) -> int | None:
+        """A campaign's closing epoch included, which `latest` leaves out (09 §6.1, PL-107)."""
+        query = (
+            "SELECT (payload->>'through_batch_seq')::bigint FROM pipeline.events WHERE corpus_id = %s"
+            " AND event_type = %s AND payload @> %s ORDER BY event_seq DESC LIMIT 1"
+        )
+        row = self.cur.execute(query, (self.corpus_id, EPOCH, Jsonb({"epoch": epoch}))).fetchone()
+        return row[0] if row else None
+
+    def processing(self) -> bool:
+        query = (
+            "SELECT EXISTS (SELECT 1 FROM pipeline.jobs WHERE corpus_id = %s AND status IN ('queued', 'running')"
+            " AND job_type IN ('ingestion.process_document', 'ingestion.load_articles'))"
+        )
+        [(found,)] = self.cur.execute(query, (self.corpus_id,)).fetchall()
+        return bool(found)
+
 
 def apply(cur: Cursor, action: Action) -> None:
     """Enqueues the job, or raises the key's queued one; a raise that finds it claimed meanwhile enqueues."""

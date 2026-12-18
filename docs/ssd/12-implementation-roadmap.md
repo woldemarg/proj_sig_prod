@@ -55,6 +55,9 @@ flowchart LR
 | **M6 Production readiness** | 10 | the deployment criteria of [11 §10](infrastructure/11-deployment-operations-ssd.md#10-testing-and-acceptance-criteria) | — |
 | **M-demo Upload to map** (after M2; owner, 2026-12-07) | 6, 7, 9 and 8, in that order, on top of M1 and M2; Stage 5 skipped; communities from the uncalibrated demo profile of [05 §3.1](services/05-analytics-ssd.md#31-analytics-profile), whose default the owner picked from the Stage 6 gate's grid (level-2 resolution 0.5, PL-77); summaries from a hosted chat model (L-2 and L-5 decided for chat, PL-62) | the whole path, upload to map, on the reference corpus from its recorded vectors and mentions; one live upload of the same articles, or of 100 to 200 articles through the loader of [02 §6.5](services/02-ingestion-ssd.md#65-corpus-loader-tool), embedded and extracted on the host, in two parts, reported and gating nothing | no scale gate is claimed; the proposal's Phase 3 and Phase 4 gates are measured and reported, and claimed with Stage 5 (PL-65) |
 | **M-run Clone to map** (after M-demo; owner, 2026-12-10) | no roadmap stage: the repository and the Compose configuration cleaned of what finished stages needed; the embedding model and the extractor inside the Compose project from model files fetched beforehand (PL-96); a load started from the page (PL-99); the page in the design the owner chose (PL-101); the summary prompt's version 2 (PL-102) | a person clones the repository, runs the README's commands and reaches a map: the page lists the corpora, and with none offers a demonstration load of the project's list of article titles, processed whole by live models | — |
+| **Demo kick-off** (after M-run; owner, 2026-12-15) | no roadmap stage: the first milestone on the road to a live end-to-end demonstration; automatic sealing (PL-105), a run on every epoch (PL-106), the pre-warm on a settled corpus (PL-107), and the navigation contract the next milestones build against (PL-108) | a load on the stack with models reaches a map after its first epoch, and the map grows as its batches are sealed | — |
+| **Demo L4 + L2** (beside the kick-off; owner, 2026-12-15) | no roadmap stage: from a domain to a highlighted fragment of a source document on the page (L4: a node's documents by share, a chunk's place in its document, the node's panel, faint small communities on the top level); the corpus seen and filled from the page (L2) | the map leads to the documents behind it, and a corpus is created, filled and watched growing from the page | — |
+| **Demo L3 Multilingual entities** (after the kick-off; owner, 2026-12-15) | no roadmap stage: the extractor's model and window for three languages (L3.1a), how a mixed corpus groups and the chunk's size (L3.1b) and normalisation (L3.2) measured first; then one multilingual extractor profile, the case forms of a name as one entity, Russian stop words, and a chunking profile bound only within the extractor's window | forty texts in three languages reach a map on the stack with models with no truncated chunk, and the case forms of a name are one entity | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -73,7 +76,30 @@ person can clone and run with real models. Its plan:
 [`docs/plans/mrun-clone-to-map.md`](../plans/mrun-clone-to-map.md). Its gate passed on 2026-12-11:
 [`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map.md).
 
-**Status on 2026-12-11.**
+The demo kick-off follows M-run (owner, 2026-12-15): the first milestone on the road to a live end-to-end
+demonstration on a mixed corpus, it adds no stage. Its plan:
+[`docs/plans/demo-kickoff.md`](../plans/demo-kickoff.md). Its gate passed on 2026-12-15:
+[`docs/reports/demo-kickoff.md`](../reports/demo-kickoff.md).
+
+Demo L4 + L2 runs beside the kick-off, on its navigation contract (owner, 2026-12-15): it adds no stage and is done.
+L4 is done on 2026-12-15: on the stack with models a domain leads to a highlighted fragment of a source document in
+four clicks, and a hub's panel lists at most ten documents with how many are left. L2 is done on 2026-12-16: on the
+stack with models a corpus was created from the page, showed its extractor's entity types, took six files and then
+four more of another theme, and its epoch strip showed two epochs, each with its batch and its run, the map following
+to "map at epoch 2 of 2" while its one domain grew from 36 chunks to 60. Its plan:
+[`docs/plans/demo-l4-l2.md`](../plans/demo-l4-l2.md).
+
+Demo L3 follows the kick-off (owner, 2026-12-15): it adds no stage. Its first probe measured the
+multilingual extractor, which the owner adopted below the registered margin; the second found the mixed corpus grouped partly by
+language under the default embedder, with topics holding at 960 characters a chunk; under the third the owner adopted
+lemmas for Ukrainian and Russian keys ([report](../reports/demo-l3-probes.md)). Its gate ran on 2026-12-16
+([report](../reports/demo-l3.md)). The forty texts reached a map on the stack with models with no truncated chunk.
+Extraction and the entity counts stand within the plan's margins, and the case forms of a name are one entity. Topic
+purity of the map's communities fell by more than its margin, because the entity layer joins topics: mainly the
+multilingual extractor's denser layer, with a share from L3.4's lemma forms. The owner accepted the gate as it stands
+on 2026-12-16. Its plan: [`docs/plans/demo-l3.md`](../plans/demo-l3.md).
+
+**Status on 2026-12-16.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -92,7 +118,13 @@ person can clone and run with real models. Its plan:
 Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; its gate passed on 2026-12-11: a
 fresh clone reached a served map with summaries by the README's commands alone
-([report](../reports/mrun-clone-to-map.md)).
+([report](../reports/mrun-clone-to-map.md)). The demo kick-off adds no stage either; its gate passed on 2026-12-15:
+on the stack with models, a load of 60 titles had its first map after 3 minutes, while the load still ran, and the
+map grew with its batches ([report](../reports/demo-kickoff.md)). Demo L3 adds no stage; the owner accepted its gate
+on 2026-12-16 with topic purity below its margin: on the stack with models, forty texts in three languages reached a
+map, and the case forms of a name are one entity ([report](../reports/demo-l3.md)). Demo L4 + L2 adds no stage; its
+gates passed on 2026-12-15 (L4) and 2026-12-16 (L2): the map leads to the documents behind it, and a corpus is
+created, filled and watched growing from the page.
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
@@ -185,13 +217,13 @@ itself is needed only as a regression reference. The gate's run and its result:
 | | |
 |---|---|
 | **Objectives** | Remove every cost that grows with the corpus per batch; adopt the proposal's Phase 2 mechanisms one at a time, each validated against the parity profile. |
-| **Components** | `ingestion` (document parsers, adaptive chunker, the per-corpus vector index and partitions, created at run time: PL-30), `entity` (extractor optimisations, language routing, `normalised` and `blocked` resolution, automaton projection), `graph` (`ann` and `sampled` modes, corpus-relative caps). [Proposed] Also what M2 defers (PL-27 to PL-29): `merge` changes, `entity.consolidate`, timer firing, `redirects` and `cooccurrence`; the running limits of `claim_job`; the extractor's GPU image ([Proposed, PL-96] which M-run brings forward); the `lexical` retro-projection mode; `reextract`, `rebuild_corpus` and per-batch `reresolve` jobs with kept staging |
+| **Components** | `ingestion` (document parsers, adaptive chunker, the per-corpus vector index and partitions, created at run time: PL-30), `entity` (extractor optimisations, language routing, `normalised` and `blocked` resolution, automaton projection), `graph` (`ann` and `sampled` modes, corpus-relative caps). [Proposed] Also what M2 defers (PL-27 to PL-29): `merge` changes, `entity.consolidate`, timer firing, `redirects` and `cooccurrence`; the running limits of `claim_job`; the extractor's GPU image ([Proposed, PL-96] which M-run brings forward); the `lexical` retro-projection mode; `reextract`, `rebuild_corpus` and per-batch `reresolve` jobs with kept staging. [Proposed, PL-110] The calibration of a growth profile for an embedding model ([04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model); harness `tools/topology`) |
 | **Prerequisites** | M2; **a scale corpus** (P-1 in [11 §11](infrastructure/11-deployment-operations-ssd.md#11-open-questions-and-prerequisites)); GPU capacity for a full extraction |
 | **Required contracts** | none new; new profiles of existing kinds |
 | **Implementation dependencies** | benchmarks of Stages 1–4 on the reference corpus as the baseline |
-| **Expected outputs** | measured curves for every benchmark of [11 §8](infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks); calibrated cap parameters; a decision per mechanism: adopt, adjust or drop |
+| **Expected outputs** | measured curves for every benchmark of [11 §8](infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks); calibrated cap parameters; a decision per mechanism: adopt, adjust or drop; [Proposed, PL-110] for each embedding model in use, a calibrated growth profile, or the count-fitted factor kept and named as the fallback |
 | **Integration requirements** | each new profile is introduced by the campaign that the change requires, rehearsed on the reference corpus |
-| **Validation** | the proposal's Phase 2 gates, quoted: extractor throughput of 150–300 chunks per second on one GPU; more than 95% of evidence completeness kept as the corpus grows past a million chunks; delta projection under 2 seconds for a 5,000-chunk batch. Plus: batch duration does not grow linearly with corpus size (Phase 1 gate); the retrieval gate of Stage 4 still holds on the evaluation set with the scale profiles. |
+| **Validation** | the proposal's Phase 2 gates, quoted: extractor throughput of 150–300 chunks per second on one GPU; more than 95% of evidence completeness kept as the corpus grows past a million chunks; delta projection under 2 seconds for a 5,000-chunk batch. Plus: batch duration does not grow linearly with corpus size (Phase 1 gate); the retrieval gate of Stage 4 still holds on the evaluation set with the scale profiles. [Proposed, PL-110] A growth profile is adopted by the gate and the hold-out of [04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model). |
 | **Main risks** | approximate search changes concept membership in ways counts do not show; corpus-relative caps have ranges, not values; alias merging can harm precision. Each is adopted only on evidence from the retrieval suite. The proposal's sizing of one database node is an estimate until this stage measures it. |
 
 ### Stage 6. Communities
@@ -300,7 +332,7 @@ itself is needed only as a regression reference. The gate's run and its result:
 | Stage 2 | ADRs 0005, 0007 (accepted 2026-12-04) | owner |
 | Stage 3 | ADR 0004 (accepted 2026-12-04); the models that may run (decided 2026-12-06: the extractor's model and the evaluation's embedding model, locally; M2 calls no LLM) | owner |
 | Stage 4 | ADR 0010 (accepted 2026-12-04); the gate's measures, decided 2026-12-06: the Wikipedia measure is expansion parity on the reference corpus (IM-40), and "zero regression" on MuSiQue is no significant regression ([Stage 4](#stage-4-read-path-v0-and-the-retrieval-gate)); a BM25 score in SQL or a BM25 extension (O-3), decided 2026-12-07 after the lexical spike: a BM25 score in SQL (PL-42); identity provider for any shared environment (O-5; M2 has none, and its proxy carries fixed development identities); document-level access (C-1), decided 2026-12-06: corpus-level access only in this version (PL-37) | owner, operator |
-| Stage 5 | a scale corpus (P-1); GPU inventory (P-4) | owner, operator |
+| Stage 5 | a scale corpus (P-1); GPU inventory (P-4); [Proposed, PL-110] the growth calibration's corpus and its reference baseline, where a frozen transform of the vectors lives (G-8) and the absolute health bounds (G-9) ([04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)) | owner, operator |
 | Stage 6 | ADR 0006 (accepted 2026-12-04; the library check remains); in M-demo the demo profile's default, picked from the Stage 6 gate's grid (PL-54): decided 2026-12-08, level-2 resolution 0.5 (PL-77); wanted level sizes for the calibrated profile (Stage 5) | owner |
 | Stage 7 | ADR 0009 (the meaning of "Model Relationship and Reconciliation"), accepted 2026-12-07: reading C, the description service (PL-50) | owner |
 | Stage 8 | chat model and L-5 for chat, decided 2026-12-07: Claude Haiku through the Anthropic API, so summary contexts go to a hosted provider, and a corpus whose text may not leave binds no `summary` profile (PL-62); the provider's key | owner, operator |

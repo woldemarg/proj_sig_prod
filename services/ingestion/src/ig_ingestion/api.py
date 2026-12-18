@@ -85,6 +85,7 @@ class Document(BaseModel):
     duplicate_of: uuid.UUID | None
     submission_id: uuid.UUID | None
     registered_at: datetime
+    byte_size: int | None  # the current version's
 
 
 class DocumentDetail(Document):
@@ -94,6 +95,8 @@ class DocumentDetail(Document):
 class DocumentList(BaseModel):
     items: list[Document]
     next_cursor: str | None
+    total: int  # the documents the filters match, on every page
+    total_bytes: int  # their current versions' bytes
 
 
 Label = Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")]
@@ -391,14 +394,21 @@ def list_documents(
     cursor: Annotated[uuid.UUID | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
     limit: Limit = 100,
 ) -> DocumentList:
-    query = DOCUMENTS + sql.SQL(
+    matched = DOCUMENTS + sql.SQL(
         " AND (%(state)s::text IS NULL OR state = %(state)s)"
         " AND (%(submission)s::uuid IS NULL OR submission_id = %(submission)s)"
-        " AND (%(after)s::uuid IS NULL OR document_id > %(after)s) ORDER BY document_id LIMIT %(limit)s"
     )
+    page = sql.SQL(  # the newest first; the cursor is the last document shown
+        " AND (%(after)s::uuid IS NULL OR (registered_at, document_id) < (SELECT registered_at, document_id"
+        " FROM ingestion.documents WHERE document_id = %(after)s))"
+        " ORDER BY registered_at DESC, document_id DESC LIMIT %(limit)s"
+    )
+    totals = sql.SQL("SELECT count(*) AS total, coalesce(sum(byte_size), 0) AS total_bytes FROM ({}) d").format(matched)
     params = {"corpus": http.corpus(conn, corpus_id), "state": state, "submission": submission_id, "after": cursor}
-    items = [Document(**row) for row in conn.execute(query, params | {"limit": limit})]
-    return DocumentList(items=items, next_cursor=str(items[-1].document_id) if len(items) == limit else None)
+    items = [Document(**row) for row in conn.execute(matched + page, params | {"limit": limit})]
+    [summed] = conn.execute(totals, params)
+    after = str(items[-1].document_id) if len(items) == limit else None
+    return DocumentList(items=items, next_cursor=after, **summed)
 
 
 @router.get("/documents/{document_id}", tags=["documents"], responses=http.errors(400, 401, 403, 404))

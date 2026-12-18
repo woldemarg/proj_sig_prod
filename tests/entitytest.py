@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 from contracts import validate
-from ig_common.forms import canon, word_grams
+from ig_common.forms import word_grams
 from ig_common.profiles import register
 from ig_common.worker import Worker
 from ig_coordinator import scheduler
@@ -170,7 +170,8 @@ def projection(url: str, corpus: str = "c", longest: int = 6) -> set[Link]:
     keys = dict(rows(url, "SELECT canonical_key, entity_id FROM entity.entities WHERE corpus_id = %s", corpus))
     expected: set[Link] = set()
     for chunk, text, spans in rows(url, CURRENT, corpus):
-        expected |= {(chunk, keys[canon(s["surface"])], "mention") for s in spans or [] if canon(s["surface"])}
+        found = (resolve.key(s["surface"], s["label"]) for s in spans or [])
+        expected |= {(chunk, keys[key], "mention") for key in found if key}
         expected |= {
             (chunk, entity, "name") for form in word_grams(text, longest) & forms.keys() for entity in forms[form]
         }

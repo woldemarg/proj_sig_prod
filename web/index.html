@@ -18,16 +18,34 @@
   <div id="app" hidden>
     <header class="topbar">
       <span class="product">InsightGraph</span>
-      <button id="corpus" class="button small outline" type="button" title="Back to the corpora" hidden></button>
-      <output id="status"></output>
+      <button id="corpus" class="button small outline" type="button" hidden>← Corpora</button>
       <button id="sign-out" class="button small" type="button">Sign out</button>
     </header>
+    <div class="subbar">
+      <span id="where" class="where" hidden><span id="corpus-title"></span><code id="corpus-id"></code></span>
+      <nav id="tabs" class="segmented tabs" aria-label="Views of the corpus" hidden>
+        <a id="tab-map">Map</a><a id="tab-files">Documents</a>
+      </nav>
+      <output id="status"></output>
+    </div>
+    <div id="typebar" class="typebar" hidden>
+      <span class="label">Entity types</span><span id="types" class="types"></span>
+    </div>
     <main id="start" hidden>
       <section class="pane wide">
+        <form id="create" class="create">
+          <label><span class="label">New corpus</span>
+            <input class="input" name="id" required pattern="[a-z][a-z0-9\-]{0,39}" maxlength="40"
+              placeholder="ID, e.g. field-notes" aria-label="Corpus ID"></label>
+          <label><span class="label">Title</span>
+            <input class="input" name="title" maxlength="200" placeholder="Any text; can change later" aria-label="Corpus title"></label>
+          <button class="button primary">Create</button>
+          <p id="created" role="alert"></p>
+        </form>
         <div class="pane-head"><h2>Corpora</h2></div>
         <div class="scroll">
           <table id="corpora" hidden>
-            <thead><tr><th>Corpus</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
+            <thead><tr><th>Corpus</th><th><span class="hidden">Open</span></th><th>ID</th><th>Documents</th><th>Size</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
             <tbody></tbody>
           </table>
           <div id="offer" class="offer" hidden>
@@ -41,6 +59,32 @@
           </div>
         </div>
       </section>
+    </main>
+    <main id="files" hidden>
+      <section class="pane wide">
+        <div class="pane-head">
+          <h2>Documents</h2>
+          <form id="add" class="add">
+            <input class="input" name="files" type="file" multiple required
+              accept=".txt,.md,.markdown,text/plain,text/markdown" aria-label="Files to add">
+            <button class="button primary">Add files</button>
+          </form>
+        </div>
+        <div class="scroll">
+          <div id="selection" hidden>
+            <p id="selection-state" class="meta" aria-live="polite"></p>
+            <ul id="selected"></ul>
+          </div>
+          <table id="documents">
+            <thead><tr><th>Document</th><th>State</th><th>Size</th><th>Registered</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+      <aside class="pane side">
+        <div class="pane-head"><h2>Epochs</h2><p id="on-epoch" class="meta"></p></div>
+        <div class="scroll"><ol id="epochs" class="strip"></ol></div>
+      </aside>
     </main>
     <main id="mapped" hidden>
       <section class="pane map">
@@ -61,6 +105,7 @@
         </div>
       </section>
       <aside class="pane side">
+        <div id="grip" class="grip" role="separator" aria-orientation="vertical" aria-label="Details width: drag, or the arrows" tabindex="0"></div>
         <div class="pane-head"><h2>Details</h2></div>
         <div id="panel" aria-live="polite"><p>Click a circle, or search.</p></div>
       </aside>

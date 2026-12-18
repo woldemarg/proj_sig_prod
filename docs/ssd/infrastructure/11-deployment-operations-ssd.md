@@ -158,36 +158,76 @@ one override file, `deploy/compose/models.yaml`:
 
 - **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
   repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
-  model, the extractor's model, its label encoder), each at the revision the manifest pins. The README gives the
+  model, and each extractor's model with the encoder its library reads: [Proposed, PL-117] the multilingual one, the
+  default, and `parity`'s), each at the revision the manifest pins. The README gives the
   model hub client's commands; a copy from another machine is as good, since the manifest decides. Nothing in the
   repository downloads a model, and nothing does while an image is built, the project is deployed or a container
   starts.
 - **`model-init`** (`python -m ig_common.model_store`, a one-shot service) copies the files into the named volume
-  `models`, each where its loader reads it: the embedding model as a plain folder; the extractor's model and label
-  encoder as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
+  `models`, each where its loader reads it: the embedding model as a plain folder; the extractors' models and encoders
+  as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
   checks every file against the committed manifest `deploy/compose/models.json` (the repository, the place in the
   volume, the size and the SHA-256), copies only when the volume does not already verify, and writes a marker holding
   the manifest's hash last, so an interrupted copy is done again. A missing or different file ends it with the file's
   name, and no model service starts. A new revision is a new manifest, and for the extractor a new profile.
-- **One model image** runs both model processes: the gateway's and the entity service's packages with their model
-  extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every other image
-  stays without `torch`. The build downloads wheels from the lock, never a model.
+  [Proposed, PL-120, PL-122] The manifest names the process that reads each model (`embeddings` or `entity`); where a
+  model runs on a remote server, `model-init` is told so (`IG_MODEL_EMBEDDER=remote`, `IG_MODEL_EXTRACTOR=remote`)
+  and neither asks for nor lays out that model's files, whose folders the user then need not fetch; with both on
+  servers it lays out none, and `models/` may be empty.
+- [Proposed, PL-120, PL-122] **Where each open model runs** is its address, by the file `models.yaml` includes for
+  it. Empty, the model is in the stack: `embedder.yaml` holds the embeddings server and `extractor.yaml` the entity
+  process described below, on the GPU from the model image. With an address it is on that server:
+  `embedder.remote.yaml` (`IG_EMBEDDER_URL`, an OpenAI-compatible server of the same model, which the gateway's Qwen3
+  route then calls) runs no `embeddings` service and leaves only its name, under a profile never enabled, for an
+  override such as `cpu.yaml` to merge into; `extractor.remote.yaml` (`IG_EXTRACTOR_URL`, the route of a GLiNER
+  server) runs the entity process from the base file's image, without the `model` extra, `torch` or a model file
+  ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)). The two are independent, and with both
+  addresses no model image is built. The sample leaves both empty, because a server that checks no caller makes its
+  address the key to it; a model's texts then leave the deployment for its server.
+- **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
+  their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
+  other image stays without `torch`. The build downloads wheels from the lock, never a model.
 - **The model services** mount the volume read-only (the extractor's `HF_HUB_CACHE` names it), set `HF_HUB_OFFLINE`
   and `TRANSFORMERS_OFFLINE`, keep `HOME` and `HF_HOME` on the container's temporary file system, and take the
   host's GPU. The embeddings server is on the
   internal `models` network only, which has no route out; the entity process stays on its database's network.
-- **The gateway** mounts `gateway.models.json`, or `gateway.models-chat.json` when the chat provider's key is set
-  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution in the
-  form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves the key's
-  line empty. The same substitution adds `summary=default` to the deployment's default profiles
+- **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.gemini.json` (Vertex AI, the
+  default) or `gateway.qwen3.json`, or the file's `-chat` twin when the chat provider's key is set
+  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution, the
+  key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves
+  the key's line empty. The same substitutions name the embedder's embedding and growth profiles and add
+  `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+  [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
+  `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
+  to the other one is served after the variable is changed and the project brought up again. A batch it received
+  while the other extractor ran keeps a `dead` `entity.extract` job (`profile_mismatch` is not retryable, 09 §4), and
+  the corpus's epoch stops at it; after the switch each such job is retried (`POST /v1/jobs/{job_id}:retry`, 09
+  §3.2), so a deployment whose corpora are bound to `parity` sets the variable before it upgrades. [Proposed, PL-118]
+  The variable names the default `chunking` too, the profile of the same name, whose chunks that extractor reads
+  whole (960 or 1,024 characters).
+  [Proposed, PL-109] It also mounts the host's Google credentials file that `IG_VERTEX_CREDENTIALS` names, read-only,
+  at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
+  read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
+  does while `IG_EMBEDDER_URL` is empty, and the Qwen3 server keeps serving under either, for the corpora bound to
+  Qwen3. [Proposed, PL-122] The
+  routes files take the `embeddings` backend's `base_url` from `IG_EMBEDDER_URL`, which the model override sets to
+  the stack's server, `http://embeddings:8090/v1`, when the variable is empty.
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
-  process after `model-init`. Both model services have a start period long enough for a cold volume. Every service
-  but the one-shots has the restart policy `unless-stopped`; after a host restart containers come back in any order,
+  process after `model-init` ([Proposed, PL-120] with a remote extractor, after the database's credentials only).
+  [Proposed, PL-122] With Qwen3 on a server the gateway waits for no model service; its probe finds the server.
+  Both model services have a start period long enough for a cold volume. Every service but the one-shots has the
+  restart policy `unless-stopped`; after a host restart containers come back in any order,
   and the stack recovers by itself: the gateway probes a failed route
   again and ingestion claims nothing while it is not ready
   ([08 §7](../services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions),
   [02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)).
+
+[Proposed, PL-104] **The models on the processor.** A host without an NVIDIA GPU adds a third file,
+`deploy/compose/cpu.yaml`, over `models.yaml`: both model services take no GPU and set their device to `cpu`, and
+the processor's speed sets three values that keep an embedding request inside the route's 60 s read time-out: the
+model services' `OMP_NUM_THREADS` (8 for the embeddings server, 4 for the extractor, over the image's one) and
+ingestion's `IG_INGESTION_EMBED_REQUEST_TEXTS` (8, not 32). The parity numbers stay pinned to x86-64.
 
 `gate.yaml` stays the retrieval gate's, and replays recorded vectors; its live check runs on `models.yaml`, whose
 routes file sends the gate corpus's route to the embeddings server.
@@ -219,7 +259,8 @@ profile pins the model's revision, and its files are read offline from a local c
 [Proposed, PL-62] Chat in `dev` and `ci` is the gateway stub's; no test calls a provider. A run with the hosted chat
 provider uses the model override with the provider's key set (section 2.1). The provider's block is environment variables, as in
 the reference project: `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` (default `claude-haiku-5-5`) and
-`IG_ANTHROPIC_BASE_URL`. They are kept in a `.env` file that is never committed, reach Compose through `--env-file`,
+`IG_ANTHROPIC_BASE_URL`; Vertex AI's are `IG_VERTEX_PROJECT`, `IG_VERTEX_LOCATION` and `IG_VERTEX_CREDENTIALS`
+(PL-109). They are kept in a `.env` file that is never committed, reach Compose through `--env-file`,
 and are named in the gateway's `environment` by the override file, since an environment file alone only feeds
 Compose's substitution. They reach the gateway and no other container; the gateway's diagnostics leave the key out,
 as every secret (section 4), and no tool prints it. `env.sample`, at the repository's root, documents every variable
@@ -271,7 +312,8 @@ Conventions:
   the files only have to be the ones the manifest names. The model hub's own variables (`HF_HUB_CACHE`,
   `HF_HUB_OFFLINE`, `TRANSFORMERS_OFFLINE`) are set by the model override, not by a deployment, and so are
   `model-init`'s own: `IG_MODEL_SOURCE` (the mounted directory), `IG_MODEL_STORE` (the volume) and
-  `IG_MODEL_MANIFEST`.
+  `IG_MODEL_MANIFEST`, and [Proposed, PL-120, PL-122] `IG_MODEL_EMBEDDER` and `IG_MODEL_EXTRACTOR` (`remote` where
+  `IG_EMBEDDER_URL` or `IG_EXTRACTOR_URL` has an address, section 2.1; blank, `local`).
 - [Existing] The prototype reads a root `.env` with `V4_*` and engine keys (lac: `v4_entity_bridges/settings.py`). Those
   keys become profile parameters, not environment variables: they decide the content of the graph.
 
@@ -306,10 +348,11 @@ would change it).
 
 ### 5.4 Model files
 
-[Proposed, PL-96] On the single node the model files live in the named volume `models`, filled by `model-init` from
-the user's `models/` directory (section 2.1) and mounted read-only by the two model services. The volume is
-recomputable from that directory and holds no corpus data; removing it costs one copy at the next start. The
-directory is the deployment's input, not the repository's, and is never committed or copied into an image.
+[Proposed, PL-96] On the single node the model files live in the named volume `models`, filled by `model-init` from the
+user's `models/` directory (section 2.1) and mounted read-only by the model services ([Proposed, PL-120, PL-122] the
+files of the models that run in the stack only, and none with both on remote servers). The volume is recomputable
+from that directory and holds no corpus data; removing it costs one copy at the next start. The directory is the
+deployment's input, not the repository's, and is never committed or copied into an image.
 
 ---
 
@@ -322,9 +365,9 @@ directory is the deployment's input, not the repository's, and is never committe
 | Document-level access | not in this version: the owner decided on 2026-12-06 for corpus-level access only, so a role holds for a whole corpus (C-1 in [10 §12](10-contracts-and-data-models.md#12-open-questions); PL-37). If a later version needs it, every read contract that returns chunk content gains a filter, and communities and summaries that mix documents of different readers need a policy of their own. This is the largest unpriced requirement in the design. |
 | Service to service | `Authorization: Bearer <service token>` with `X-Caller`; tokens are per service and per environment. Mutual TLS between services is the later hardening step on a cluster. |
 | Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. [Proposed] The read-only role, `navigation_reader`, arrives with the first table of that schema (Stage 9), with `EXECUTE` on the search functions navigation calls; until then `navigation-api` uses the `navigation` role, which owns no table (PL-34, PL-59). Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
-| Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address |
+| Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address. [Proposed, PL-120, PL-122] With an extractor address (`IG_EXTRACTOR_URL`) the entity process reaches that GLiNER server, another outbound address and not behind the gateway until L5; with an embedder address (`IG_EMBEDDER_URL`) the gateway reaches that Qwen3 server, as it reaches Vertex AI (section 2.1) |
 | Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses. It must not appear in logs, metrics, traces, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
-| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider; embeddings and entity extraction stay local. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model |
+| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider; embeddings and entity extraction stay local. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat key keeps every text inside |
 | Untrusted content | uploaded files are parsed in the worker with size and type limits; parsed text is data, never instructions: it is delimited in prompts ([06 §4](../services/06-description-reconciliation-ssd.md#4-non-functional-requirements)) and rendered as plain text by the web application, under a content security policy without inline script (PL-61). |
 | Supply chain | pinned dependencies and base images; images scanned in CI; containers run as non-root with a read-only root file system where the process allows it. |
 | Audit | the event log records every pipeline action with its correlation id; operator actions through the operations API are recorded with the acting identity. |
@@ -446,7 +489,11 @@ since that driver reports none per process: both models resident and idle hold 3
 by the drop when it restarted, and the extractor 0.8); the embeddings server reached its share, 3.0 GiB, while a
 load's documents were embedded in the route's batches of 64, and the extractor peaked at 2.6 GiB over a load's seven
 batches of up to 397 chunks, with hybrid searches embedded meanwhile; the card's peak was 5.3 GiB of 8, the
-desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. The embeddings
+desktop's 0.4 GiB included, and both processes went back to their idle figures after the load. [Proposed, PL-117]
+The multilingual extractor, measured the same way on the same card beside the resident embeddings server (L3.3), holds
+1.26 GiB idle and peaked at 3.0 GiB over a load of 2,278 chunks of at most 960 characters in seven batches of up to
+387 texts, then went back to its idle figure; the card's peak was 5.7 GiB of 8, the desktop's 0.4 GiB included. Its
+share, and so the free memory its start-up asks for, stay as they are. The embeddings
 server has no room left in its share: the allocator's expandable segments, set for the extractor only, are its
 first remedy too, and a smaller batch of the route the next, both measured before they are relied on.
 Each process checks the free memory before it loads and refuses with the numbers, and both release the
@@ -488,7 +535,7 @@ proven on the latter and scale on the former; neither replaces the other.
 | Restore | a restore to a moment in the middle of a run completes the run after restart |
 | Observability | one trace links an upload to its epoch; no log line of a full run contains fixture text |
 | Security | unauthenticated requests are refused at every API; a `reader` cannot register a document; a service token of one service is refused for another's routes |
-| First run | [Proposed, PL-98 to PL-100] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty; a corpus created without profiles binds the deployment's defaults; a load of a few titles, followed through the list, the newest submission and the status, ends in a served map with one analytics run, on the epoch of its last batch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
+| First run | [Proposed, PL-98, PL-99, PL-106, PL-107] on a new deployment of the stub stack, with a stand-in article source and a batch of one chunk, the start page's walk through the API (`tools/compose/first_run.py`): the corpora's list is empty; a corpus created without profiles binds the deployment's defaults; a load of a few titles, followed through the list, the newest submission and the status, ends in a served map on the epoch of its last batch, its runs coalesced onto the newest epoch, and one pre-warm for its batches; every container restarted at once, the stack comes back by itself, the corpus is listed and no job is added |
 
 Acceptance criteria for the deployment as a whole:
 

@@ -24,12 +24,13 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+untyped_calls_exclude = ["google.auth", "google.oauth2"]  # the Vertex AI backend's credentials: untyped
 files = ["libs/ig_common/src", "services/analytics/src", "services/coordinator/src", "services/description/src", "services/entity/src", "services/graph/src", "services/ingestion/src", "services/llm_gateway/src", "services/navigation/src", "scripts", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["libs", "services", "tests", "tools"]
 addopts = "--import-mode=importlib -p no:cacheprovider -m 'not parity'"
-pythonpath = ["tools/parity", "tools/retrieval", "tools/compose", "tests"]
+pythonpath = ["tools/parity", "tools/retrieval", "tools/compose", "tools/topology", "tests"]
 markers = ["parity: grows the reference corpus through the service path; the parity workflow runs it (-m parity)"]
 
 [[tool.mypy.overrides]]
@@ -38,4 +39,8 @@ ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = ["igraph", "leidenalg"]  # untyped; the analytics service's community detection
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["pymorphy3"]  # untyped; the Cyrillic lemmas of the shared word forms
 ignore_missing_imports = true

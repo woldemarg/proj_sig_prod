@@ -20,6 +20,26 @@
   },
   {
     "kind": "extractor",
+    "name": "multilingual",
+    "config": {
+      "models": {
+        "default": {
+          "name": "urchade/gliner_multi-v2.1",
+          "revision": "443d26d654e0324125a96bebd8e796c14ff2efe6",
+          "encoder": {"name": "microsoft/mdeberta-v3-base", "revision": "a0484667b22365f84929a935b5e50a51f71f159d"}
+        }
+      },
+      "routing": {},
+      "library": {"name": "gliner", "version": "0.2.29"},
+      "labels": ["person", "organization", "location", "event", "creative work", "product", "date"],
+      "threshold": 0.5,
+      "max_tokens": 384,
+      "max_chunk_chars": 960,
+      "failure_ratio": 0.1
+    }
+  },
+  {
+    "kind": "extractor",
     "name": "stub",
     "config": {
       "models": {"default": {"name": "stub"}},

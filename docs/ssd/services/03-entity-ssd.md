@@ -87,11 +87,12 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 
 | Parameter | Prototype value |
 |---|---|
-| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches) |
+| `models` | one model for all texts: `knowledgator/gliner-bi-base-v2.0`; the multilingual `urchade/gliner_multi-v2.1` was used for the Ukrainian evaluation. [Proposed, PL-28] Each model is pinned to a revision of its files, and the extractor library to a version (0.2.29, the one that wrote the prototype's caches). [Proposed, PL-111] Measured on the demonstration's three languages against an agent's annotation ([probes report](../../reports/demo-l3-probes.md)): `urchade/gliner_multi-v2.1` is ahead of the current model by strict F1 on each, on Ukrainian by less than the registered margin, and behind it on Cyrillic by form alone; the owner adopted it as an exception (2026-12-16). [Proposed, PL-117] It is the extractor profile `multilingual`, the model stack's default: `urchade/gliner_multi-v2.1` (Apache-2.0) at its revision, and `microsoft/mdeberta-v3-base` (MIT), the encoder its library reads beside it, pinned as `encoder`, as the current model's label encoder is pinned as `labels_encoder`; `parity` stays for the parity run and for the corpora bound to it |
 | `routing` | language → model |
 | `labels` | person, organization, location, event, creative work, product, date |
 | `threshold` | 0.5 |
-| `max_tokens` | the model's window; longer texts are truncated and counted |
+| `max_tokens` | the model's window; longer texts are truncated and counted. [Proposed, PL-111] The window is the model's `max_len` in words by the library's word splitter (2,048 for the current model, 384 for `multilingual`), punctuation counted as words; the candidate's encoder has no hard token bound (relative positions, trained on 512). On the probe's forty texts every Cyrillic chunk of at most 960 characters stays within 0.9 of the candidate's window (`max_chunk_chars`), and one of 1,024 does not; denser text can still pass it, and truncated texts are still counted |
+| `max_chunk_chars` | — (new). [Proposed, PL-117] The longest chunk in characters the model reads whole on the probe's texts, 960 under `multilingual` (above); `parity` has none. [Proposed, PL-118] The binding of profiles to a corpus refuses a chunking profile whose `chunk_size` is larger, naming both profiles and both numbers ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)); the model stack binds the chunking profile `multilingual`, 960 / 128, with this extractor |
 | `failure_ratio` | — (new); applies to a batch of at least 20 texts; below that the job fails only when every text failed (section 7.2) |
 
 Execution parameters (deployment configuration, not part of the profile): batch size (prototype: 16), numeric
@@ -122,6 +123,61 @@ characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro
 [Proposed, PL-27] Until Stage 5 every resolution profile keys entities as `exact` does and merges nothing; `normalised`
 and `blocked`, `merge` changes, `entity.consolidate`, `redirects` and `cooccurrence` arrive with the first profile that
 merges.
+
+[Proposed, PL-113, amending PL-27] The demonstration's Cyrillic rules, measured by L3.2
+([report](../../reports/demo-l3-probes.md), «Normalisation»), were adopted by the owner on that report's PR, under a
+false-merge bar of 15 % that the owner set in place of the registered 5 % (Russian: 3 of 30 sampled joins). Under them,
+`exact` normalises a key with a Cyrillic letter without a new profile type:
+
+- `canon` takes, in each whitespace-separated token with a Cyrillic letter, one Unicode form (NFC) and one apostrophe
+  for its variants (’ ʼ ‘ ′ \`) before it strips the surrounding punctuation, so that a decomposed letter keeps its
+  mark; in a key with a Cyrillic letter each quote « » „ “ ” " is then a space, so that a quote between two words
+  keeps them apart ([Proposed, PL-115]).
+- The key of a label other than `date` and `product` has every Cyrillic word replaced by its lemma. The lemma is the
+  normal form of the word's first parse, followed until a form repeats: it is the chain's fixed point or, when the
+  chain cycles, the cycle's smallest form. The dictionary is `pymorphy3`'s Ukrainian one when the word holds і, ї, є
+  or ґ, the Russian one when it holds ы, э, ъ or ё, else the one that alone knows the word, else the Ukrainian. A word
+  of one letter is left as it is.
+- `words` applies the same rules to each such token before it splits the text into words, then lemmatises every
+  Cyrillic word, whatever the label. So an entity's form, `words(key)`, meets a chunk's grams, a question and a
+  passport's terms in any case and with any apostrophe.
+- An entity with a Cyrillic key has as its canonical form the surface of the span its first mention link carries
+  (section 7.3), since a key of lemmas can lose a name's agreement.
+
+A key without a Cyrillic letter, its form and its canonical form are unchanged byte for byte; a Cyrillic letter is one
+of the block's letters, not its signs and marks. The profile keeps its id, since no corpus in Cyrillic existed before.
+[Proposed, PL-115] The rules live in `ig_common.forms` (`tokens`, `lemma`, `lemmas`), which `words` and the resolver
+share and which knows no label; the key by label is the resolver's `key`. The lemmatiser and its dictionaries are the
+packages `pymorphy3` (MIT), `pymorphy3-dicts-uk` and `pymorphy3-dicts-ru` (data under CC BY-SA 3.0; the Ukrainian
+package's metadata also names GPLv3), pinned in the lock and installed with an image; loading a dictionary reads its
+files and writes nothing. Keys rest on their versions, so another version is a new resolution profile, as a new runtime
+is a new extractor profile (section 3.1). A `reresolve` replay keys mentions anew but creates no entity, so on a corpus
+keyed before these rules it fails with `conflict`; none exists. A corpus built before these rules that does hold
+Cyrillic text is loaded again into a new corpus (`rebuild_corpus` comes with Stage 5): a new batch would key its
+names anew beside its earlier keys. The examples use common words and invented names. They
+are the agreement between the resolver and its readers: bridge search ([07 §7.3](07-navigation-ssd.md#73-search)) and
+passport terms ([06 §3.1](06-description-reconciliation-ssd.md#31-passport-profile)); the resolver's tests read the
+table.
+
+| Surface (label) | `canon` | Key | Form, `words(key)` | `words` of the surface |
+|---|---|---|---|---|
+| Остапа Вербицького (person) | остапа вербицького | остап вербицький | остап вербицький | остап вербицький |
+| Остапом Вербицким (person) | остапом вербицким | остап вербицкий | остап вербицкий | остап вербицкий |
+| Зеленому Яру (location) | зеленому яру | зелений яр | зелений яр | зелений яр |
+| «Північної мануфактури» (organization) | північної мануфактури | північний мануфактура | північний мануфактура | північний мануфактура |
+| Северной мануфактурой (organization) | северной мануфактурой | северный мануфактура | северный мануфактура | северный мануфактура |
+| Об’єднання майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| Об‘єднання майстрів (organization) | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів | об'єднання майстрів |
+| Осіннього ярмарку (event) | осіннього ярмарку | осінній ярмарок | осінній ярмарок | осінній ярмарок |
+| березні 1990 року (date) | березні 1990 року | березні 1990 року | березна 1990 рок | березна 1990 рок |
+| березня 1990 року (date) | березня 1990 року | березня 1990 року | березень 1990 рок | березень 1990 рок |
+| смартфона «Ліра 5» (product) | смартфона ліра 5 | смартфона ліра 5 | смартфон лір 5 | смартфон лір 5 |
+| Зошита «Світанок» (creative work) | зошита світанок | зошит світанок | зошит світанок | зошит світанок |
+| компанії D’Arvelle (organization) | компанії d’arvelle | компанія d’arvelle | компанія d’arvelle | компанія d’arvelle |
+| the Example Society's (organization) | example society's | example society's | example society | the example society |
+
+The table shows the limits as well: one name in two languages stays two entities, and a date keeps one key per case.
+The dictionary can give a word of a date or a product another word's lemma, so only forms that share a lemma meet.
 
 ---
 
@@ -167,11 +223,11 @@ Notes:
   model only (section 7.2); `stub` is bound by the corpora that import none. The text-free fixture of the reference
   corpus holds, per chunk, form ordinals with label and score, imported under the chunk's placeholder text with
   placeholder surfaces.
-- `forms.form_words` is the word normal form shared by forms, texts and questions: lower-case words, possessives and
-  the punctuation between words dropped ([Existing] `mentions.py`, `words`). An entity has one name form,
-  `words(canonical form)`. Under the `exact` profile several entities may share one `form_words` (the prototype's
-  `by_words` maps a form to several anchor columns): a name match then links the chunk to every entity that has the
-  form (PL-25). Under the other profiles a form belongs to one entity.
+- `forms.form_words` is the word normal form shared by forms, texts and questions: lower-case words, possessives and the
+  punctuation between words dropped ([Existing] `mentions.py`, `words`). An entity has one name form, `words(canonical
+  form)` (`words(key)` for a Cyrillic key under PL-113, section 3.2). Under the `exact` profile several entities may
+  share one `form_words` (the prototype's `by_words` maps a form to several anchor columns): a name match then links the
+  chunk to every entity that has the form (PL-25). Under the other profiles a form belongs to one entity.
 - A form stays projectable after the last chunk that mentioned it retires: the registry outlives chunks (PL-25).
 - A chunk has at most one link per entity and link type (the key of `links`): two spans of one chunk that resolve to
   one entity give one `mention` link, with the higher score (PL-23).
@@ -264,7 +320,9 @@ it has a text to extract (PL-28). Its model serves a profile whose models, routi
 of the profile it was loaded for; labels and threshold are read per job. A batch whose texts all have mention rows
 completes on a worker whose model does not serve the profile, and a batch with a missing text fails there with
 `profile_mismatch`. A corpus whose mentions were imported therefore runs on a worker with the `stub` model only.
-Model files are read from a local cache, offline; a worker never downloads them.
+Model files are read from a local cache, offline; a worker never downloads them. [Proposed, PL-120] Or the profile's
+model is served by a remote GLiNER server, which the worker asks text by text (section 9): a server out of reach gives
+the job back unspent and holds the worker's claims until it answers, while any other refusal is the text's failure.
 
 ### 7.3 Resolution
 
@@ -277,10 +335,12 @@ appends the same feed (PL-25).
    `conflict` (retryable). The claim rule of
    [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service) makes this
    rare; the check makes it safe.
-1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each
-   surface under the profile; look up or create the entity; register its name form, `words(canonical form)`, in
-   `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key. A new entity takes the label and the
-   `change_seq` (as `created_change_seq`) of its first mention link in the batch.
+1. **Mentions to entities.** For each added chunk, read the spans of its text; compute the canonical key of each surface
+   under the profile (under `exact`, with section 3.2's Cyrillic rules, PL-113); look up or create the entity; register
+   its name form, `words(canonical form)`, in `forms`. [Proposed, PL-25] Under `exact` the canonical form is the key.
+   [Proposed, PL-113] Under section 3.2's Cyrillic rules, an entity with a Cyrillic key takes as its canonical form
+   the surface of the span its first mention link carries, and its name form is `words(key)`. A new entity takes the label and the `change_seq`
+   (as `created_change_seq`) of its first mention link in the batch.
 2. **Mention links.** Append `add` changes of type `mention` for (chunk, entity), one per pair, with the best score of
    the chunk's spans that resolve to the entity and that span's label; of equal scores the earlier span is kept.
 3. **Name links for new chunks.** Find the projectable forms among the word-normalised lines of each added chunk. A
@@ -404,7 +464,7 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 | Replicas | one per GPU | one or more; the ordering key guarantees one active job per corpus |
 | Configuration | `IG_ENTITY_DEVICE` (`cuda` or `cpu`), `IG_ENTITY_BATCH_SIZE`, `IG_ENTITY_PRECISION`, `IG_ENTITY_RUNTIME`, `IG_ENTITY_MODEL_CACHE` ([Proposed, PL-96] the last gives way to the model hub's own cache variable, below) | none beyond the database; the retro-projection bound is in the profile, the consolidation schedule in `pipeline.timers` |
 | Secrets | database credential (role `entity`); a model hub token only where the cache is filled at start-up | database credential |
-| External dependencies | PostgreSQL; the model files | PostgreSQL |
+| External dependencies | PostgreSQL; the model files ([Proposed, PL-120] or the remote GLiNER server, whose route `IG_ENTITY_EXTRACTOR_URL` is a secret: the server checks no caller) | PostgreSQL |
 | Health | `/ready` after the model is loaded and a one-sentence inference succeeds | `/ready` when the database is reachable |
 
 [Proposed, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
@@ -412,8 +472,9 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 the model files from a local cache, offline. Its configuration is `IG_ENTITY_MODEL` (an extractor profile of the set,
 by its name or its model's name; `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16)
 and `IG_ENTITY_POLL_SECONDS`; precision and runtime are the library's defaults, and the cache is the model hub
-library's own. The extractor library reads a bi-encoder's label encoder at the cache's `main`, without a revision: the
-start-up checks that `main` is the pinned revision. `/ready` follows the start-up, which runs one sentence through the
+library's own. The extractor library reads a bi-encoder's label encoder, or a model's own encoder, at the cache's
+`main`, without a revision: the start-up checks that `main` is the revision the profile pins (`labels_encoder`,
+`encoder`). `/ready` follows the start-up, which runs one sentence through the
 model before the workers start.
 
 [Proposed, PL-64; replaced by PL-96] For M-demo's live corpus, extraction was a host run while the stack's entity
@@ -433,11 +494,31 @@ they ran, so one model held the GPU at a time. The GPU image and the extractor i
 above once its replacement was proven. The `entity` container runs from the project's model image, which installs
 this package with its `model` extra beside the gateway's embeddings server
 ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), with `IG_ENTITY_MODEL=parity`
-and `IG_ENTITY_DEVICE=cuda`. It reads the model and its label encoder offline from the read-only `models` volume,
+and `IG_ENTITY_DEVICE=cuda` ([Proposed, PL-117] `IG_ENTITY_MODEL` is the profile `IG_EXTRACTOR` names, `multilingual`
+by default, the same the coordinator binds to a new corpus; `parity` for the corpora bound to it; the multilingual
+encoder's SentencePiece tokenizer is converted with `protobuf` (BSD-3-Clause), in the `model` extra). It reads the
+model and its encoder offline from the read-only `models` volume,
 laid out as the model hub's cache by `model-init` with the `main` reference the start-up checks (the variables are in
 11 §2.1). The process releases the allocator's cache after each job, and checks the device's free memory before it
 loads, refusing with the numbers when it is below its share of the card (11 §8). The locked library versions are not
 the host run's: the fresh-extraction comparison was repeated in the image (R2.4) before the host run was removed.
+
+[Proposed, PL-120] **A remote extractor.** Where `IG_ENTITY_EXTRACTOR_URL` names the route of a GLiNER server
+(`gliner.serve`, from the library's `serve` extra), the process holds the profile's model as that server's and loads
+none: it runs from the service's plain image, without the `model` extra, `torch` or a model file, and needs no GPU
+(11 §2.1: `IG_EXTRACTOR_URL`, PL-122). The start-up asks the server's readiness (`<route>/v1/ready`) and refuses a
+server that names another model than the profile's `models.default`; the revision the profile pins is the server's to
+serve, which no answer of the server shows, so the server is started from that revision. Each text is one request,
+`{text, labels, threshold}` to `{entities}`, with `IG_ENTITY_BATCH_SIZE` requests in flight, which the server batches
+with the library's defaults (`flat_ner`, no `multi_label`), as the local model reads them; `truncated` is counted
+here, against the profile's window, as before. A server out of reach (no connection, a time-out, or its proxy's 502,
+503 or 504) is no text's failure: the job goes back to the queue unspent, and the extract worker claims none until the
+server's readiness names the model again, as ingestion waits for the embeddings route (02 §7.2); any other refusal is
+the text's. The server is `gliner.serve` of `gliner` 0.2.30 or later, the first with that API, while the local model
+pins 0.2.29: like the revision, the library is the server's to keep, and the readiness names the server's `--model-id`,
+which defaults to its `--model`, so a server started from a folder is given the model's name. The `stub` profile runs in
+the process whatever the setting. The route is a `Secret`: the server checks no caller, so its address is the key to it,
+and the chunks' texts leave the deployment for it. The extractor behind the LLM gateway stays the later design (L5).
 
 [Existing] The model is about 750 MB and needs roughly 5 GB of GPU memory at batch size 16
 (lac: `docs/v4-entity-bridges/configuration.md`). [Proposed, PL-96] Superseded on the single node by the budget of
@@ -453,7 +534,7 @@ tolerance of section 10.
 
 | Level | Expectation |
 |---|---|
-| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
+| Unit | `canon` and `words` behave as the prototype's (the prototype's own cases in `v4_entity_bridges/tests/test_entities.py` are ported) on text without Cyrillic, and as section 3.2's examples on Cyrillic text (PL-113); projection matching; link-change generation for add and retire (merge from Stage 5, PL-27) |
 | Integration | repeated and concurrent extraction of one batch leaves one mention row per text; resolver crash rolls back the batch; `change_seq` is gapless; the importer of the prototype's cache format, on generated texts; a cache of another configuration is refused |
 | Contract | events, job results and the three read contracts |
 | Equivalence | incremental projection (steps 3 and 4 over a sequence of batches) equals the projection of the registry's projectable forms onto the current chunks (section 7.3), on the reference corpus (locally, with its texts) and on a generated corpus with planted forms, including a form whose only mention retires and returns (in CI) |
@@ -477,12 +558,12 @@ Acceptance criteria:
 
 | Topic | Note |
 |---|---|
-| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Proposed, PL-29] The word functions live once in the shared library (`ig_common`), which `entity` and `navigation` import: a question is normalised by the same function as a text |
+| Reusable as is | `canon`, `words`, `word_grams`, the patterns (`EDGE_PUNCT`, `WORD`, `POSSESSIVE`, `NUMBER`, `ARTICLE`) of `v4_entity_bridges/mentions.py`; the best-span-per-form rule of `extract`. [Proposed, PL-29] The word functions live once in the shared library (`ig_common`), which `entity`, `navigation` and `description` import: a question is normalised by the same function as a text. [Proposed, PL-113, PL-115] On text with a Cyrillic letter they take section 3.2's rules and lemmas; on other text they are the prototype's |
 | Replaced | the single-file cache (`read_cache`, `refresh`) by the `mentions` table; the n-gram set intersection by a multi-pattern automaton with word-boundary checks (Stage 5; Stages 3 and 4 keep the intersection and `scan`, PL-29); first-appearance ids by registry ids |
 | New | language routing; the registry; redirects; the change feed; retro-projection; consolidation |
 | Extraction speed-ups named by the proposal | precomputed label embeddings for the bi-encoder model; length-sorted batches; half precision; an exported runtime. Each is an execution change validated by the model test above. |
 | Risk | the candidate generator of retro-projection (`lexical` mode) must return a superset of the true matches; a BM25 tokeniser that splits words differently from `words` could miss a chunk. The equivalence test is the guard; `scan` mode is the fallback. |
-| Risk | lemmatisation quality for inflected languages decides whether the `normalised` profile helps or harms; measure on the evaluation corpus before adopting it |
+| Risk | lemmatisation quality for inflected languages decides whether the `normalised` profile helps or harms; measure on the evaluation corpus before adopting it. [Proposed, PL-113] Measured for the demonstration's Cyrillic rules by L3.2 ([report](../../reports/demo-l3-probes.md), «Normalisation») |
 | Risk | merges are hard to undo. A wrong merge is corrected by splitting the redirect and regenerating links for the affected entities; the redirect's `evidence` is kept for that purpose. |
 
 ---
@@ -492,8 +573,8 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | E-1 | Extraction and resolution in one service, with graph persistence elsewhere. | Accepted (2026-12-04): [ADR 0004](../adr/0004-entity-service-boundary.md) |
-| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain |
+| E-2 | Which resolution profile is the first production profile: `exact` (validated) or `normalised` (intended)? | Open; `exact` until the evaluation suite shows a gain. [Proposed, PL-113] For the demonstration, `exact` carries section 3.2's Cyrillic rules, as the owner adopted them (L3.2); `normalised` stays intended |
 | E-3 | Is the title read by the extractor? The confirmed retrieval result read title and text; the product reads text only (K6); the proposal restates text only. | Kept as text only; the residual difference (0.002–0.004 recall@5 on the development splits: lac `docs/v4-entity-bridges/query.md`) is accepted unless the owner decides otherwise |
 | E-4 | Storage of full incidence for forms above the hard cap. | Proposed: not stored; revisit if corpus-relative caps make former hubs bridging again |
 | E-5 | Extending the label set with domain types. The proposal notes the bi-encoder's speed is nearly independent of the number of labels. | Open; a new label set is a new extractor profile and a re-extraction campaign |
-| E-6 | Multilingual model choice and the token limit that goes with it. | Open; proposal names candidates |
+| E-6 | Multilingual model choice and the token limit that goes with it. | Measured (PL-111, [probes report](../../reports/demo-l3-probes.md), against an agent's annotation): the candidate is ahead by strict F1 on three languages but misses the registered margin on Ukrainian; its window is 384 words, 960 characters of Cyrillic text on the probe's texts. The owner adopted it as an exception (2026-12-16) |

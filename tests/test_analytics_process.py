@@ -49,7 +49,7 @@ def test_the_process_registers_its_profiles_the_same_twice_and_is_ready_on_a_mig
     analytics.main()
     analytics.main()
     assert served == [{"host": "127.0.0.1", "port": 8085, "log_config": None}] * 2
-    registered = "SELECT kind, name FROM pipeline_api.profiles_v1 WHERE kind = 'analytics'"
-    assert rows(db_url, registered) == [("analytics", "demo")]
+    registered = "SELECT kind, name FROM pipeline_api.profiles_v1 WHERE kind = 'analytics' ORDER BY name"
+    assert rows(db_url, registered) == [("analytics", "demo"), ("analytics", "multilingual")]  # both sets
     with TestClient(analytics.create(role_url(db_url, "analytics"))) as client:
         assert client.get("/ready").status_code == 200

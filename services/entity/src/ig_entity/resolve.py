@@ -4,7 +4,8 @@ one transaction under the corpus's lock, ending with the `applied` marker.
 0. A job whose key is applied completes again with its stored mark and the counts its batch's rows give; otherwise the
    preceding batch must be applied.
 1. Each span of an added chunk's text, under the corpus's extractor profile, resolves to the entity of its canonical
-   key (`exact`: `canon`), created when new, with its name form `words(key)` registered in `forms`.
+   key (`exact`: `key`, by the span's label), created when new, with its name form `words(key)` registered in `forms`;
+   a new entity with a Cyrillic key shows its first mention's surface (03 §3.2, PL-113).
 2. One `mention` link per chunk and entity, with the best score of the chunk's spans that resolve to it.
 3. `name` links of each added chunk: the projectable forms among its lines' word n-grams, to every entity of the form.
 4. `name` links of the forms this batch made projectable, onto the corpus's earlier current chunks (`scan`).
@@ -29,7 +30,7 @@ a `mention` link in the net change, or a registered form the replay never met fa
 from typing import Any
 
 import psycopg
-from ig_common.forms import NUMBER, canon, word_grams, words
+from ig_common.forms import CYRILLIC, NUMBER, canon, lemmas, word_grams, words
 from ig_common.worker import JobFailed, Task
 
 JOB, RESOLVED = "entity.resolve", "entity.batch.resolved.v1"
@@ -69,8 +70,9 @@ WHERE e.corpus_id = %(corpus)s AND e.canonical_key = ANY(%(keys)s)
 HIGH = "SELECT coalesce(max(change_seq), 0) FROM entity.link_changes WHERE corpus_id = %(corpus)s"
 CREATE = """
 INSERT INTO entity.entities (corpus_id, canonical_key, canonical_form, label, resolution_profile, created_change_seq)
-SELECT %(corpus)s, k, k, l, %(profile)s, s
-FROM unnest(%(keys)s::text[], %(labels)s::text[], %(seqs)s::bigint[]) WITH ORDINALITY AS u (k, l, s, o)
+SELECT %(corpus)s, k, f, l, %(profile)s, s
+FROM unnest(%(keys)s::text[], %(shown)s::text[], %(labels)s::text[], %(seqs)s::bigint[])
+    WITH ORDINALITY AS u (k, f, l, s, o)
 ORDER BY o
 RETURNING canonical_key, entity_id
 """
@@ -135,6 +137,22 @@ VALUES (%(key)s, %(corpus)s, 'resolve', %(seq)s, %(campaign)s, %(through)s)
 """
 
 
+UNLEMMATISED = {"date", "product"}  # labels whose key keeps its case forms: their words' lemmas join wrongly (L3.2)
+
+
+def key(surface: str, label: str) -> str:
+    """A mention's canonical key under `exact` (03 §3.2, PL-113): `canon`, its Cyrillic words as their lemmas unless the
+    label is in `UNLEMMATISED`."""
+    form = canon(surface)
+    return form if label in UNLEMMATISED else lemmas(form)
+
+
+def display(surface: str, k: str) -> str:
+    """What an entity of key `k` shows (03 §3.2): the surface of its first mention when the key has a Cyrillic letter,
+    else the key, as the prototype showed it."""
+    return surface if CYRILLIC.search(k) else k
+
+
 def projectable(form: str, config: dict[str, Any]) -> bool:
     """Whether a name form is matched in texts: long enough, short enough in words, and not a number unless allowed."""
     return (
@@ -188,7 +206,7 @@ def _batch(
     mentions, new, created = _entities(conn, params, config, added, high, tables)
     changes = mentions + _named(conn, params, config, added, tables) + _retro(conn, params, config, created)
     linked = conn.execute(LINKED.format(**tables), params | {"retired": retired})
-    return changes + [("remove", *link, None, None) for link in linked], new
+    return changes + [("remove", c, e, t, None, None) for c, e, t in linked], new
 
 
 def _reresolve(conn: psycopg.Connection, params: dict[str, Any], config: dict[str, Any]) -> list[Change]:
@@ -201,8 +219,8 @@ def _reresolve(conn: psycopg.Connection, params: dict[str, Any], config: dict[st
         if created:  # each entity exists, unless a stored mention changed since its batch was resolved
             raise JobFailed("conflict", f"batch {seq} replays a key that the corpus's registry lacks", False)
         _apply(conn, params, replayed, COPIES)
-    changes: list[Change] = [("remove", *link, None, None) for link in conn.execute(GONE, params)]
-    changes += [("add", *link, None, None) for link in conn.execute(NEW, params)]
+    changes: list[Change] = [("remove", c, e, t, None, None) for c, e, t in conn.execute(GONE, params)]
+    changes += [("add", c, e, t, None, None) for c, e, t in conn.execute(NEW, params)]
     if any(link_type == "mention" for _, _, _, link_type, _, _ in changes):
         raise JobFailed("conflict", "the replay changes a `mention` link: a stored mention changed", False)
     _apply(conn, params, changes, LIVE)
@@ -223,20 +241,27 @@ def _entities(
 ) -> tuple[list[Change], int, list[tuple[str, int]]]:
     """Steps 1 and 2: the batch's `mention` changes, numbered from `high`; how many entities it created, and the
     projectable forms it registered."""
-    best: dict[tuple[int, str], tuple[float, str]] = {}  # (chunk, key) -> (score, label), the first best kept
+    # (chunk, key) -> the first best span's score, label and surface
+    best: dict[tuple[int, str], tuple[float, str, str]] = {}
     for chunk, _, spans in added:
         for span in spans:
-            key = canon(span["surface"])
-            if key and ((chunk, key) not in best or span["score"] > best[chunk, key][0]):
-                best[chunk, key] = (span["score"], span["label"])
-    first: dict[str, tuple[int, str]] = {}  # a key's first `mention` change in the batch and that span's label
-    for seq, ((_, key), (_, label)) in enumerate(best.items(), start=high + 1):
-        first.setdefault(key, (seq, label))
+            k = key(span["surface"], span["label"])
+            if k and ((chunk, k) not in best or span["score"] > best[chunk, k][0]):
+                best[chunk, k] = (span["score"], span["label"], span["surface"])
+    first: dict[str, tuple[int, str, str]] = {}  # a key's first `mention` change in the batch: seq, label, surface
+    for seq, ((_, k), (_, label, surface)) in enumerate(best.items(), start=high + 1):
+        first.setdefault(k, (seq, label, surface))
     known = conn.execute(KNOWN.format(**tables), params | {"keys": list(first)}).fetchall()
     ids = {key: entity for key, entity, _ in known}
     registered = {key for key, _, form in known if form}
     new = [key for key in first if key not in ids]  # in a replay, none
-    rows = {"keys": new, "labels": [first[k][1] for k in new], "seqs": [first[k][0] for k in new]}
+    made = [(k, *first[k]) for k in new]
+    rows = {
+        "keys": new,
+        "shown": [display(surface, k) for k, _, _, surface in made],
+        "labels": [label for _, _, label, _ in made],
+        "seqs": [seq for _, seq, _, _ in made],
+    }
     ids |= dict(conn.execute(CREATE, params | rows).fetchall())
     keys = [key for key in first if key not in registered]
     forms = [words(key) for key in keys]
@@ -244,7 +269,7 @@ def _entities(
     rows = {"forms": forms, "ids": [ids[k] for k in keys], "projectable": flags}
     conn.execute(FORMS.format(**tables), params | rows)
     mentions: list[Change] = [
-        ("add", chunk, ids[key], "mention", label, score) for (chunk, key), (score, label) in best.items()
+        ("add", chunk, ids[key], "mention", label, score) for (chunk, key), (score, label, _) in best.items()
     ]
     return mentions, len(new), [(form, ids[key]) for form, key, flag in zip(forms, keys, flags, strict=True) if flag]
 
@@ -272,8 +297,9 @@ def _retro(
     `retro_max` chunks a form; a new entity whose form was known already reaches that form's chunks too."""
     if not created:
         return []
-    # ponytail: every earlier chunk is tokenised again for a batch's new forms, linear in the corpus; the automaton
-    # and the `lexical` mode arrive with Stage 5's scale gate (PL-29)
+    # ponytail: every earlier chunk is tokenised again for a batch's new forms, and its Cyrillic words lemmatised past
+    # what `forms.lemma`'s cache of 65,536 words holds, linear in the corpus; the automaton and the `lexical` mode
+    # arrive with Stage 5's scale gate (PL-29)
     forms = {form for form, _ in created}
     found: dict[str, list[int]] = {}
     for chunk, text in conn.execute(EARLIER, params):

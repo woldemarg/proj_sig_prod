@@ -1,6 +1,7 @@
-"""The graph service's default profile sets (10 §3; 04 §3.1, §3.2): the growth parity profile is the reference run's
-engine; the structural `absolute` profile has the prototype's caps; the live set's `qwen3` growth profile is the parity
-profile at the factor its sweep chose."""
+"""The graph service's default profile sets (10 §3; 04 §3.1, §3.2, §3.3): the growth parity profile is the reference
+run's engine; the structural `absolute` profile has the prototype's caps; the live set's `qwen3` growth profile is the
+parity profile at the factor its sweep chose, and so is the `gemini` one; each `-multilingual` one centres by script,
+with a mean of its embedder's width for each script of the study."""
 
 import dataclasses
 import json
@@ -40,8 +41,26 @@ def test_the_structural_absolute_profile_has_the_prototype_s_caps() -> None:
     assert absolute["config"] == {"mode": "absolute"} | caps
 
 
-def test_the_qwen3_growth_profile_is_the_parity_profile_at_the_sweep_s_factor() -> None:  # 04 §3; stage 9's report
-    [qwen3] = LIVE
+def test_each_live_growth_profile_is_the_parity_profile_at_its_sweep_s_factor() -> None:  # 04 §3.1; the reports
     parity = PROFILES[0]["config"]
-    assert (qwen3["kind"], qwen3["name"]) == ("growth", "qwen3")
-    assert qwen3["config"] == parity | {name: round(1 - 0.9 * (1 - parity[name]), 6) for name in COSINE}
+    factors = {"qwen3": 0.9, "gemini": 0.33}  # stage 9's report; docs/reports/gemini-growth-profile.md
+    peers = {"qwen3": {}, "gemini": {"related_to_peer_count": 21}}  # the related pairs' own fit, the same report
+    names = [*factors, *(f"{name}-multilingual" for name in factors)]
+    assert [(profile["kind"], profile["name"]) for profile in LIVE] == [("growth", name) for name in names]
+    for profile in LIVE[: len(factors)]:
+        factor = factors[profile["name"]]
+        scaled = {name: round(1 - factor * (1 - parity[name]), 6) for name in COSINE}
+        assert profile["config"] == parity | scaled | peers[profile["name"]]
+
+
+def test_each_multilingual_growth_profile_centres_by_script_with_means_of_its_embedder_s_width() -> None:
+    """04 §3.3, step 3c; docs/reports/multilingual-topology-experiments.md: the engine's fields and exact modes, the
+    peers and the cap rule the study confirmed, and a mean for each of the study's scripts."""
+    widths = {"qwen3": 1024, "gemini": 768}  # the embedding profiles' `dimensions` (ingestion's live.json)
+    for profile in LIVE[len(widths) :]:
+        config = dict(profile["config"])
+        script_means = config.pop("script_means")
+        assert set(config) == set(PROFILES[0]["config"]) and config["related_to_peer_count"] == 25
+        assert config["dictionary_k_step"] == round(config["max_concept_count"] / 10)  # the cap rule's step
+        width = widths[profile["name"].removesuffix("-multilingual")]
+        assert set(script_means) == {"LATIN", "CYRILLIC"} and {len(m) for m in script_means.values()} == {width}

@@ -1,19 +1,25 @@
 """`entity.extract` (03 §7.2, §10; PL-28; plan WP3.4) on generated corpora: the `stub` model, imported mentions, the
-failure guard and its floor, portions, repeats and concurrent jobs of one batch; the real model's loading, faked."""
+failure guard and its floor, portions, repeats and concurrent jobs of one batch; the real model's loading, faked;
+a remote server's client against a stand-in (PL-120)."""
 
+import json
+import logging
 import os
 import sys
 import threading
+import traceback
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from contracts import validate
 from entitytest import CONFIGS, STUB, bound, corpus, holding
 from graphtest import REQUEUE
-from ig_common.worker import Worker
+from ig_common.worker import Released, Worker
 from ig_coordinator import scheduler
 from ig_entity import extract, mentions
 from ingestiontest import add, seal, supersede
@@ -23,7 +29,7 @@ from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 
-PARITY = CONFIGS["parity"]
+PARITY, MULTILINGUAL = CONFIGS["parity"], CONFIGS["multilingual"]
 STATES = "SELECT status, error->>'code', error->>'retryable' FROM pipeline.jobs WHERE job_type = 'entity.extract'"
 JOBS = """
 SELECT (input->>'batch_seq')::int, status, result, error->>'code', error->>'retryable' FROM pipeline.jobs
@@ -158,12 +164,21 @@ def test_a_worker_s_model_serves_a_profile_with_the_same_models_routing_and_libr
         {**PARITY, "library": {**PARITY["library"], "version": "0.0.1"}},
         {**PARITY, "models": {"default": {**PARITY["models"]["default"], "labels_encoder": encoder}}},
     ]
-    assert all(extract.key(other) != extract.key(PARITY) for other in others)
+    backbone = {**MULTILINGUAL["models"]["default"]["encoder"], "revision": "other"}
+    others += [
+        MULTILINGUAL,
+        {**MULTILINGUAL, "models": {"default": {**MULTILINGUAL["models"]["default"], "encoder": backbone}}},
+    ]
+    assert all(extract.key(other) != extract.key(PARITY) for other in others[:-1])
+    assert extract.key(others[-1]) != extract.key(MULTILINGUAL)
     assert extract.key({**PARITY, "threshold": 0.9, "labels": ["x"]}) == extract.key(PARITY)  # read per call
 
 
-def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    model, encoder = PARITY["models"]["default"], PARITY["models"]["default"]["labels_encoder"]
+@pytest.mark.parametrize(("config", "part"), [(PARITY, "labels_encoder"), (MULTILINGUAL, "encoder")])
+def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], part: str
+) -> None:
+    model, encoder = config["models"]["default"], config["models"]["default"][part]  # the label encoder or the backbone
     state: dict[str, Any] = {"versions": [], "revision": "other", "max_len": 512, "free": 4 * 2**30}
     calls: dict[str, Any] = {}
 
@@ -186,7 +201,9 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
     modules = {
         "torch": SimpleNamespace(cuda=SimpleNamespace(mem_get_info=mem_get_info)),
         "gliner": SimpleNamespace(GLiNER=SimpleNamespace(from_pretrained=pretrained)),
-        "huggingface_hub": SimpleNamespace(snapshot_download=lambda name, local_files_only: f"s/{state['revision']}"),
+        "huggingface_hub": SimpleNamespace(  # the pinned revision only under the encoder's own name
+            snapshot_download=lambda name, local_files_only: f"s/{state['revision'] if name == encoder['name'] else 0}"
+        ),
     }
     distributions = SimpleNamespace(distributions=lambda name: [SimpleNamespace(version=v) for v in state["versions"]])
     monkeypatch.setattr(
@@ -201,25 +218,104 @@ def test_a_real_model_loads_offline_only_at_the_pinned_versions_and_window(monke
     ]:
         state.update(versions=versions, revision=revision, max_len=max_len)
         with pytest.raises(RuntimeError, match=refusal):
-            extract.load(PARITY, "cuda", 8)
-    state["max_len"] = PARITY["max_tokens"]
+            extract.load(config, "cuda", 8)
+    state["max_len"] = config["max_tokens"]
     for free, said in [(3 * 2**30, 3072), (extract.FREE - 1, 3583)]:  # a byte short still reads as short
         state["free"] = free
         calls.clear()
         with pytest.raises(RuntimeError, match=f"{said} MiB of cuda's memory free, 3584 MiB needed"):
-            extract.load(PARITY, "cuda", 8)
+            extract.load(config, "cuda", 8)
         assert calls == {"mem_get_info": "cuda"}  # refused before the model is read (11 §8)
     calls.clear()
-    extract.load(PARITY, "cpu", 8)
+    extract.load(config, "cpu", 8)
     assert "mem_get_info" not in calls  # the processor's memory is not the card's
     state["free"] = 4 * 2**30
-    predict = extract.load(PARITY, "cuda", 8)
+    predict = extract.load(config, "cuda", 8)
     assert os.environ["HF_HUB_OFFLINE"] == "1"
     assert calls["from_pretrained"] == (
         model["name"],
         {"revision": model["revision"], "local_files_only": True, "map_location": "cuda"},
     )
     assert predict(["a text"], ["person"], 0.5) == [[]] and calls["inference"] == (["a text"], ["person"], 0.5, 8)
+
+
+ROUTE = "http://extractor.test/gliner"  # a remote GLiNER server's route (gliner.serve)
+
+
+def server(
+    model: str,
+    refuse: Callable[[str], int | None] = lambda text: None,
+    seen: list[Any] | None = None,
+    down: Callable[[], bool] = lambda: False,
+) -> httpx.MockTransport:
+    """A GLiNER server's stand-in: its readiness names `model`; a text gets the stub's spans, or the status `refuse`
+    gives it; while `down`, its proxy answers 503 to everything."""
+    seen = [] if seen is None else seen
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if down():
+            return httpx.Response(503, text="no healthy upstream")
+        if request.method == "GET":
+            assert request.url.path == "/gliner/v1/ready"
+            return httpx.Response(200, json={"status": "ok", "model": model})
+        body = json.loads(request.content)
+        seen.append(body)
+        if status := refuse(body["text"]):
+            return httpx.Response(status, text="refused")
+        [spans] = extract.stub([body["text"]], body["labels"], body["threshold"])
+        return httpx.Response(200, json={"entities": spans})
+
+    return httpx.MockTransport(answer)
+
+
+def test_a_remote_extractor_sends_each_text_with_the_profile_s_labels_and_threshold_and_keeps_their_order() -> None:
+    seen: list[Any] = []
+    predict = extract.Remote(MULTILINGUAL, ROUTE, 4, server(MULTILINGUAL["models"]["default"]["name"], seen=seen))
+    texts = [f"Ab Cd and Ef {n}." for n in range(9)] + ["no names here."]
+    assert predict(texts, ["person"], 0.7) == extract.stub(texts, ["person"], 0.7)
+    assert sorted(body["text"] for body in seen) == sorted(texts)  # one request a text
+    assert {(tuple(body["labels"]), body["threshold"]) for body in seen} == {(("person",), 0.7)}
+
+
+def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
+    with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
+        extract.Remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))
+
+
+def test_a_remote_extractor_s_route_reaches_no_log_and_no_error(caplog: pytest.LogCaptureFixture) -> None:
+    def mismatch(request: httpx.Request) -> httpx.Response:  # the TLS check's words name the host it asked for
+        raise httpx.ConnectError("certificate is not valid for 'extractor.test'", request=request)
+
+    with caplog.at_level(logging.INFO):  # the route is the server's key: it checks no caller
+        predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, server("stub", lambda text: 404))
+        with pytest.raises(httpx.HTTPStatusError) as refused:
+            predict(["Ab Cd."], ["person"], 0.5)
+        with pytest.raises(Released) as away:  # at start-up, logged with its traceback
+            extract.Remote(CONFIGS["stub"], ROUTE, 4, httpx.MockTransport(mismatch))
+    traces = "".join(line for error in (refused.value, away.value) for line in traceback.format_exception(error))
+    assert "extractor.test" not in traces + caplog.text
+
+
+def test_a_remote_server_away_gives_the_job_back_unspent_until_it_answers_and_a_text_it_refuses_fails_alone(
+    url: str,
+) -> None:
+    corpus(url, [["Ab Cd.", "Ef Gh."]])
+    down = [False]
+    refuse = server("stub", lambda text: 500 if "Ef" in text else None, down=lambda: down[0])
+    predict = extract.Remote(CONFIGS["stub"], ROUTE, 4, refuse)
+    down[0] = True  # its proxy answers for it while it restarts
+    for _ in range(4):  # more than the job's attempts
+        with worker(url, holding(predict), 16) as w:
+            assert w.run_once()
+        assert not predict.ready()  # the worker claims nothing meanwhile (02 §7.2)
+    attempts = "SELECT status, attempt FROM pipeline.jobs WHERE job_type = 'entity.extract'"
+    assert rows(url, attempts) == [("queued", 0)]  # given back unspent each time
+    assert rows(url, "SELECT text_hash FROM entity.extraction_failures") == []
+    down[0] = False
+    assert predict.ready()
+    assert run(url, holding(predict)) == 1
+    assert [status for status, _, _ in rows(url, STATES)] == ["succeeded"]  # one of two texts failed: under the floor
+    assert rows(url, "SELECT error->>'message' FROM entity.extraction_failures") == [("HTTPStatusError",)]
 
 
 def test_the_best_span_of_each_canonical_form_is_kept_in_order_of_first_appearance() -> None:

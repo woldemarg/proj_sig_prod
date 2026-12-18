@@ -4,7 +4,8 @@
 #
 # A stand-in of the article source, on the proxy's image, answers every title with a short synthetic article in the
 # source's own shape, so that a load needs no route out of the Compose host; ingestion's loads ask it. A batch holds
-# one chunk, so that a load of a few articles seals several batches together, which the run policy turns into one run.
+# one chunk, so that each article of a load is sealed as its own batch when it is ready, and the run policy coalesces
+# their runs.
 services:
   ingestion:
     environment:

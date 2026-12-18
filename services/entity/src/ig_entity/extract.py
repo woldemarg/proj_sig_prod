@@ -11,36 +11,43 @@
 5. A portion that makes the model fail is tried text by text; a text that still fails gets a failure row, and the job
    goes on. The job fails with `content_rejected` when the failed texts exceed `failure_ratio` of a batch of at least
    `FLOOR` distinct texts, those extracted before included, or, in a smaller batch, when every text failed. A text
-   without spans gets a row with none. A fault of the device is no text's failure: the job is retried.
+   without spans gets a row with none. A fault of the device is no text's failure: the job is retried; a remote
+   server away gives it back unspent.
 
 A worker holds the one model its settings name, loaded at start-up once the device has the extractor's share free;
 it loads no other, and gives the allocator's cache back after every job (03 §9). A batch whose texts all have
 rows completes on any worker; one with a text to extract fails with `profile_mismatch` on a worker whose model does
 not match the profile's models, routing and library. A batch that is missing or not sealed fails with `not_found`
 (03 §8). The `stub` model marks every run of capitalised words, with the profile's first label and a fixed score. A
-real model is read from the local cache, offline, with the `model` extra installed.
+real model is read from the local cache, offline, with the `model` extra installed, or served by a remote GLiNER
+server (`Remote`, PL-120), which needs neither the extra nor the files.
 """
 
+import contextlib
 import importlib
 import importlib.metadata
 import json
+import logging
 import os
 import re
 import sys
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import httpx
 import psycopg
 from ig_common.forms import canon
-from ig_common.worker import JobFailed, Task
+from ig_common.worker import JobFailed, Released, Task
 from psycopg.types.json import Jsonb
 
 JOB, EXTRACTED = "entity.extract", "entity.batch.extracted.v1"
 FLOOR = 20  # the guard's floor: a smaller batch fails only when every text failed
 FREE = 7 * 2**29  # 3.5 GiB: the extractor's share of one 8 GB card beside the embeddings server (11 §8)
-DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError"}  # faults of the device, not of a text: a retry
+DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError", "Released"}  # no text's fault: a retry, or unspent
 # ponytail: device faults known by class name; any other fault fails the texts it met for good
+UNAVAILABLE = {502, 503, 504}  # a remote server's proxy while the server is down or starting: no answer about a text
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
 Predict = Callable[[list[str], list[str], float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
 Models = dict[str, Predict]  # by the `key` of the profile configuration they serve
@@ -88,8 +95,9 @@ def key(config: dict[str, Any]) -> str:
 
 def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
     """The model an extractor profile's `models.default` names, from the local cache only: `stub`, or a model of the
-    library the profile pins, at the pinned revisions of the model and its label encoder, with the profile's window,
-    read only when a card has the extractor's share free."""
+    library the profile pins, at the pinned revisions of the model and of the encoder the library reads beside it (a
+    label encoder, `labels_encoder`, or the model's own, `encoder`), with the profile's window, read only when a card
+    has the extractor's share free."""
     model, library = config["models"]["default"], config.get("library")
     if model["name"] == "stub":
         return stub
@@ -97,10 +105,11 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
     if library is None or library["version"] not in versions:
         raise RuntimeError(f"the profile pins {library}; the model extra installs {versions or 'none'}")
     os.environ["HF_HUB_OFFLINE"] = "1"  # never a download (03 §7.2)
-    if encoder := model.get("labels_encoder"):  # the library reads it at the cache's `main`, never at a revision
-        cached = importlib.import_module("huggingface_hub").snapshot_download(encoder["name"], local_files_only=True)
-        if Path(cached).name != encoder["revision"]:
-            raise RuntimeError(f"the cache's `main` of the label encoder {encoder['name']} is not the pinned revision")
+    for part in ("labels_encoder", "encoder"):  # the library reads it at the cache's `main`, never at a revision
+        if encoder := model.get(part):
+            hub = importlib.import_module("huggingface_hub")
+            if Path(hub.snapshot_download(encoder["name"], local_files_only=True)).name != encoder["revision"]:
+                raise RuntimeError(f"the cache's `main` of {encoder['name']}, the {part}, is not the pinned revision")
     if device.startswith("cuda") and (free := importlib.import_module("torch").cuda.mem_get_info(device)[0]) < FREE:
         raise RuntimeError(f"{free // 2**20} MiB of {device}'s memory free, {FREE // 2**20} MiB needed (11 §8)")
     gliner = importlib.import_module(library["name"]).GLiNER.from_pretrained(
@@ -116,6 +125,63 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
         return found
 
     return predict
+
+
+class Remote:
+    """The model an extractor profile's `models.default` names, served by the GLiNER server (`gliner.serve`) whose route
+    is `url`: the server's readiness must name that model, at the revision the profile pins, which no answer of the
+    server shows. A text is a request, `{text, labels, threshold}` to `{entities}`, `in_flight` at a time, which the
+    server batches with the library's defaults, as `load`'s model reads them. It is also the extract worker's readiness
+    (`ready`), as the embeddings route is ingestion's (02 §7.2): a job that finds the server out of reach (no answer,
+    or its proxy's 502, 503 or 504) goes back to the queue unspent (`Released`), and no job is claimed until the server
+    answers again; any other refusal is the text's. The route is the server's key, since it checks no caller: it
+    reaches no log and no error."""
+
+    def __init__(
+        self, config: dict[str, Any], url: str, in_flight: int, transport: httpx.BaseTransport | None = None
+    ) -> None:
+        for name in ("httpx", "httpcore"):  # their request and connection logs name the route
+            logging.getLogger(name).setLevel(logging.WARNING)
+        self.client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), transport=transport)
+        self.url, self.in_flight, self.model, self.up = url, in_flight, config["models"]["default"]["name"], True
+        if (served := self._served()) != self.model:
+            raise RuntimeError(f"the remote extractor serves {served}; the profile names {self.model}")
+
+    def __call__(self, texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+        with ThreadPoolExecutor(self.in_flight) as pool:
+            return list(pool.map(lambda text: self._one(text, labels, threshold), texts))
+
+    def ready(self) -> bool:
+        """Whether the worker may claim: once a job found the server away, until its readiness names the model."""
+        if not self.up:
+            with contextlib.suppress(Released, httpx.HTTPError, ValueError):
+                self.up = self._served() == self.model
+        # ponytail: a text whose request outlasts the read time-out gives its job back each time, as a document's
+        # does (02 §7.2); a cap on a job's releases once that is seen
+        return self.up
+
+    def _served(self) -> Any:
+        return self._send("GET", f"{self.url}/v1/ready").json().get("model")
+
+    def _one(self, text: str, labels: list[str], threshold: float) -> list[Entity]:
+        answer = self._send("POST", self.url, json={"text": text, "labels": labels, "threshold": threshold})
+        found: list[Entity] = answer.json()["entities"]
+        return found
+
+    def _send(self, method: str, url: str, **request: Any) -> httpx.Response:
+        """The server's answer; `Released` when there is none, and an error without the route for any other refusal
+        (`raise_for_status` and httpx's own messages name it, so no error is chained)."""
+        try:
+            answer = self.client.request(method, url, **request)
+        except httpx.TransportError as error:
+            self.up = False
+            raise Released(type(error).__name__) from None
+        if answer.status_code in UNAVAILABLE:
+            self.up = False
+            raise Released(f"HTTP {answer.status_code}")
+        if answer.is_error:
+            raise httpx.HTTPStatusError(f"HTTP {answer.status_code}", request=answer.request, response=answer)
+        return answer
 
 
 def release() -> None:

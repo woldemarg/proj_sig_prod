@@ -352,10 +352,11 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         if conn.execute("SELECT FROM pipeline.corpus_aliases WHERE alias = %s", (corpus_id,)).fetchone() is not None:
             raise http.ApiError("conflict", f"{corpus_id} is a corpus alias")
         profiles = body.profiles  # left out: a new corpus binds the defaults, one that exists keeps its own (PL-98)
-        if profiles is not None:
-            _bindable(conn, corpus_id, profiles)
-        elif conn.execute("SELECT FROM pipeline.corpora WHERE corpus_id = %s", (corpus_id,)).fetchone() is None:
+        new = conn.execute("SELECT FROM pipeline.corpora WHERE corpus_id = %s", (corpus_id,)).fetchone() is None
+        if profiles is None and new:
             profiles = _defaults(conn, request.app.state.defaults)  # registered profiles, of a corpus with no history
+        if profiles is not None:  # the defaults too, whose chunks must fit the extractor (PL-118)
+            _bindable(conn, corpus_id, profiles)
         conn.execute(
             "INSERT INTO pipeline.corpora (corpus_id, title) VALUES (%s, %s)"
             " ON CONFLICT (corpus_id) DO UPDATE SET title = excluded.title",
@@ -388,12 +389,13 @@ def _defaults(conn: Conn, defaults: dict[ProfileKind, str]) -> dict[ProfileKind,
 
 
 def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> None:
-    """Refuses a binding of unknown profiles, or one that changes what the corpus's history has fixed (09 §6, §8)."""
+    """Refuses a binding of unknown profiles, one that changes what the corpus's history has fixed (09 §6, §8), or,
+    once the history allows it, a new pair of chunks longer than the extractor reads whole."""
     known = conn.execute(
-        "SELECT profile_id, kind FROM pipeline.profiles WHERE profile_id = ANY(%s)", (list(profiles.values()),)
+        "SELECT profile_id, kind, config FROM pipeline.profiles WHERE profile_id = ANY(%s)", (list(profiles.values()),)
     )
-    kind_of = {row["profile_id"]: row["kind"] for row in known}
-    if wrong := sorted(kind for kind, profile in profiles.items() if kind_of.get(profile) != kind):
+    found = {row["profile_id"]: row for row in known}
+    if wrong := sorted(kind for kind, profile in profiles.items() if found.get(profile, {}).get("kind") != kind):
         raise http.ApiError("invalid_request", "a profile is unknown or of another kind", {"kinds": wrong})
     rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus_id,))
     bound = {row["kind"]: row["profile_id"] for row in rows}
@@ -404,6 +406,18 @@ def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> N
         changed = sorted(kind for kind in fixed if bound.get(kind) != profiles.get(kind))
         if changed and conn.execute(query, (corpus_id, argument)).fetchone() is not None:
             raise http.ApiError("conflict", message, {"kinds": changed})
+    pair: tuple[ProfileKind, ...] = ("chunking", "extractor")  # one already bound passes, so other kinds can change
+    configs: list[dict[str, Any]] = [found[profiles[k]]["config"] if k in profiles else {} for k in pair]
+    chunking, extractor = configs
+    new = any(profiles.get(k) != bound.get(k) for k in pair)
+    if new and (size := chunking.get("chunk_size", 0)) > (limit := extractor.get("max_chunk_chars", size)):  # PL-118
+        details = {"chunking": profiles["chunking"], "chunk_size": size}
+        details |= {"extractor": profiles["extractor"], "max_chunk_chars": limit}
+        message = (
+            f"chunking profile {profiles['chunking']} cuts chunks of up to {size} characters; extractor profile"
+            f" {profiles['extractor']} reads {limit} whole (its max_chunk_chars, 03 §3.1)"
+        )
+        raise http.ApiError("invalid_request", message, details)
 
 
 @router.get("/corpora/{corpus_id}/progress", tags=["registry"], responses=http.errors(400, 401, 403, 404))

@@ -14,7 +14,8 @@ info:
     The map, communities, a node's parent and position, `PART_OF` and `BRIDGES` are those of the served run, which a
     layout build switches (07 §7.1); without a served run, or with one that analytics has pruned, the map is empty, a
     community is `not_found` and those relations reach nothing (PL-59, PL-80, PL-81). Operations marked
-    `x-implemented-in` arrive with that stage.
+    `x-implemented-in` arrive with that stage or milestone: `L2` and `L4` are milestones on the road to the end-to-end
+    demonstration (docs/plans/demo-kickoff.md), whose pages build on these operations' examples (PL-108).
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -313,8 +314,10 @@ paths:
       tags: [graph]
       operationId: getChunk
       description: >
-        (`reader`) A chunk's text, its document, its concepts and entities; with `context = section`, its section's
-        text too. A retired chunk is returned with `retired`.
+        (`reader`) A chunk's text, its place in its document (`ordinal`, and `char_start` and `char_end` in its
+        section's text), its document, its concepts and entities; with `context = section`, its section's text too,
+        the whole version's normalised text while a version has one section. A retired chunk is returned with
+        `retired`.
       security:
         - userId: []
           userRoles: []
@@ -462,6 +465,147 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthReport'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/nodes/{node_ref}/documents:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/NodeRef'
+    get:
+      tags: [graph]
+      operationId: getNodeDocuments
+      description: >
+        (`reader`) The documents a concept or a community is made of, by share (07 §6.1, PL-108). A document's
+        `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1.weight`) of its current chunks in
+        the node over the same sum for all the node's current chunks; a community's weights are those in its concepts
+        of the served run, summed, a level-2 community's concepts being those of its level-1 communities.
+        `document_share` is the document's sum in the node over its current chunks' weights in every concept: how much
+        of the document the node takes, 0 when that sum is 0. A current chunk is sealed and not retired, as search
+        reads it (07 §7.3). Each document names its current chunk of highest weight in the node, its weights in the
+        node's concepts summed as `share` sums them, ties by `chunk_id`; `getChunk` with `context = section` opens the
+        document's text there. Documents come by `share`, highest first, ties by `document_id`, until their shares
+        reach `coverage` or `limit` documents are listed; `truncated` says that `limit` stopped the list first, and
+        `total` counts the node's documents with a share above 0, however many are listed. A panel asks for about ten
+        (`limit=10`); without `limit` the shared default applies. A node whose current chunks' weights sum to 0 lists
+        no document. A chunk or an entity is `invalid_request`. A concept lists the documents of its chunks whatever
+        its status, as its children do; a community outside the served run lists none, and the node's details carry
+        its redirect (NAV-10).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - name: coverage
+          in: query
+          description: The share of the node the listed documents cover together.
+          schema: { type: number, exclusiveMinimum: 0, maximum: 1, default: 0.8 }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/IfNoneMatch'
+      responses:
+        '200':
+          description: The node's documents.
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+            Cache-Control: { $ref: '#/components/headers/CacheControl' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDocuments'
+              example:
+                node_ref: 'concept:12'
+                items:
+                  - document: { document_id: 00000000-0000-4000-8000-000000000001, external_id: doc-a.txt, title: Document A, source_uri: null }
+                    share: 0.62
+                    document_share: 0.35
+                    chunks: 5
+                    chunk_id: 307
+                  - document: { document_id: 00000000-0000-4000-8000-000000000002, external_id: doc-b.txt, title: Document B, source_uri: null }
+                    share: 0.21
+                    document_share: 0.08
+                    chunks: 2
+                    chunk_id: 311
+                truncated: false
+                total: 7
+                basis: { epoch: 7, run_id: 00000000-0000-4000-8000-0000000000aa }
+        '304':
+          description: Unchanged since the `ETag` the request named.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/status/epochs:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [operations]
+      operationId: getEpochs
+      description: >
+        (`reader`) The corpus's epochs, newest first, each with the batch it added and its run (07 §6.1, PL-108): from
+        `graph_api.epochs_v1`, `ingestion_api.batches_v1` and `analytics_api.runs_v1`. An epoch's run is, of the runs
+        whose `based_on_epoch` it is, the one the map serves, else a running one, else the latest by `finished_at`,
+        ties by `run_id`; a run not yet exported is on no epoch. An epoch of a cause other than `batch` adds no batch,
+        and its `batch` is null; an epoch without a run has a null `run`. `next_cursor` names the last listed epoch, and
+        the next page holds the epochs below it, so an epoch published meanwhile does not shift the pages. A corpus
+        without an epoch answers an empty page.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - name: cursor
+          in: query
+          description: Opaque; the `next_cursor` of the previous page.
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of epochs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EpochHistory'
+              example:
+                items:
+                  - epoch: 7
+                    cause: batch
+                    published_at: '2026-01-01T10:07:00Z'
+                    through_batch_seq: 7
+                    batch: { batch_seq: 7, sealed_at: '2026-01-01T10:05:50Z', chunks_added: 398, chunks_retired: 0 }
+                    run: { run_id: 00000000-0000-4000-8000-0000000000aa, status: succeeded, finished_at: '2026-01-01T10:08:10Z', served: true }
+                  - epoch: 6
+                    cause: batch
+                    published_at: '2026-01-01T10:06:30Z'
+                    through_batch_seq: 6
+                    batch: { batch_seq: 6, sealed_at: '2026-01-01T10:05:20Z', chunks_added: 401, chunks_retired: 0 }
+                    run: null
+                next_cursor: null
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/status/entity-types:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [operations]
+      operationId: getEntityTypes
+      description: >
+        (`reader`) The entity types the corpus's extractor looks for: the `labels` of its bound `extractor` profile,
+        in the profile's order (07 §6.1, PL-108). A corpus without an `extractor` profile answers a null profile and no
+        labels.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The labels.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EntityTypes'
+              example:
+                extractor_profile: 'extractor:example@000000000000'
+                labels: [person, organization, location]
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -717,10 +861,21 @@ components:
         score: { type: [number, 'null'] }
     Chunk:
       type: object
-      required: [chunk_id, text, document, section, concepts, entities, retired, basis]
+      required: [chunk_id, text, ordinal, char_start, char_end, document, section, concepts, entities, retired, basis]
       properties:
         chunk_id: { type: integer }
         text: { type: string }
+        ordinal: { type: integer, minimum: 0 }
+        char_start:
+          type: integer
+          minimum: 0
+          description: >
+            Where the chunk begins in its section's text, in Unicode code points; a page that counts UTF-16 units
+            converts it.
+        char_end:
+          type: integer
+          minimum: 0
+          description: Where the chunk ends in its section's text, in Unicode code points, the end excluded.
         document:
           $ref: '#/components/schemas/ChunkDocument'
         section:
@@ -872,3 +1027,96 @@ components:
               layer: { type: string }
               marker: { type: string }
               value: { type: [number, 'null'] }
+    NodeDocument:
+      type: object
+      required: [document, share, document_share, chunks, chunk_id]
+      properties:
+        document:
+          $ref: '#/components/schemas/ChunkDocument'
+        share:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: The document's part of the node.
+        document_share:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: The node's part of the document.
+        chunks:
+          type: integer
+          minimum: 1
+          description: The document's current chunks with a membership in the node.
+        chunk_id:
+          type: integer
+          description: >
+            The document's current chunk of highest weight in the node, its weights in the node's concepts summed;
+            `getChunk` with `context = section` opens the document's text there.
+    NodeDocuments:
+      type: object
+      required: [node_ref, items, truncated, total, basis]
+      properties:
+        node_ref:
+          $ref: '#/components/schemas/NodeRef'
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/NodeDocument'
+        truncated: { type: boolean }
+        total:
+          type: integer
+          minimum: 0
+          description: The node's documents with a share above 0, listed or not.
+        basis:
+          $ref: '#/components/schemas/Basis'
+    EpochBatch:
+      type: object
+      required: [batch_seq, sealed_at, chunks_added, chunks_retired]
+      properties:
+        batch_seq: { type: integer, minimum: 1 }
+        sealed_at: { type: string, format: date-time }
+        chunks_added: { type: integer, minimum: 0 }
+        chunks_retired: { type: integer, minimum: 0 }
+    EpochRun:
+      type: object
+      required: [run_id, status, finished_at, served]
+      properties:
+        run_id: { type: string, format: uuid }
+        status: { type: string, description: 'The run''s status in `analytics_api.runs_v1`.' }
+        finished_at: { type: [string, 'null'], format: date-time }
+        served: { type: boolean, description: Whether the map shows this run. }
+    Epoch:
+      type: object
+      required: [epoch, cause, published_at, through_batch_seq, batch, run]
+      properties:
+        epoch: { type: integer, minimum: 0 }
+        cause: { type: string, description: 'The epoch''s cause in `graph_api.epochs_v1`.' }
+        published_at: { type: string, format: date-time }
+        through_batch_seq: { type: integer, minimum: 0 }
+        batch:
+          description: The batch the epoch added; null for an epoch of another cause than `batch`.
+          anyOf:
+            - $ref: '#/components/schemas/EpochBatch'
+            - type: 'null'
+        run:
+          description: The epoch's run, as the operation chooses it; null without one.
+          anyOf:
+            - $ref: '#/components/schemas/EpochRun'
+            - type: 'null'
+    EpochHistory:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Epoch'
+        next_cursor: { type: [string, 'null'] }
+    EntityTypes:
+      type: object
+      required: [extractor_profile, labels]
+      properties:
+        extractor_profile: { type: [string, 'null'] }
+        labels:
+          type: array
+          items: { type: string }

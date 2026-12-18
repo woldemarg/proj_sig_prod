@@ -3,7 +3,9 @@
 
 export const OPEN = 120; // a community at least this many pixels across shows its children
 export const LABEL = 16; // the smallest radius, in pixels, that carries a label
+export const SMALL = 10; // a top-level community with fewer memberships is drawn faint and unlabelled
 const CHAR = 7; // the width of a label's character, in pixels, near enough
+const LINKED = 0.35; // the opacity of a selected circle's links and of the circles they reach
 const LEAST = 0.25; // the smallest scale, as a share of the one that fits the unit circle
 const MOST = 1e7; // the largest scale
 
@@ -48,6 +50,8 @@ export function meets(view, circle) {
 export function opened(view, nodes) {
   return nodes.filter((n) => n.node_ref.startsWith("community:") && 2 * n.r * view.scale >= OPEN && meets(view, n));
 }
+
+export const faint = (node) => node.size < SMALL;
 
 // The innermost circle under the frame's point (x, y), or null. A sole child lies on its parent's circle and is drawn
 // after it: of equal circles the later one is innermost.
@@ -108,17 +112,23 @@ export function palette(read) {
 }
 
 // Draws the top level and every opened community's children in `colours` (as `palette` gives them); returns the
-// circles drawn, for `hit`.
+// circles drawn, for `hit`. Only a selected topic's edges are drawn, faintly, and the topics they reach outlined.
 export function draw(ctx, view, tree, selected, colours) {
   ctx.clearRect(0, 0, view.width, view.height);
   const drawn = [];
+  const mute = !tree.get("top")?.nodes.every(faint); // a top level of small ones only is drawn whole
+  const topic = selected?.startsWith("concept:");
+  const touches = (edge) => topic && (edge.source === selected || edge.target === selected);
+  const linked = new Set([...tree.values()].flatMap((e) => e.edges.filter(touches)).flatMap((e) => [e.source, e.target]));
+  linked.delete(selected);
   const layer = (key) => {
     const entry = tree.get(key);
     if (!entry) return;
     const at = new Map(entry.nodes.map((n) => [n.node_ref, n]));
     ctx.lineWidth = 1;
-    ctx.strokeStyle = colours.edge;
-    for (const edge of entry.edges) {
+    ctx.strokeStyle = colours.selected;
+    ctx.globalAlpha = LINKED;
+    for (const edge of entry.edges.filter(touches)) {
       const [a, b] = [at.get(edge.source), at.get(edge.target)];
       if (!a || !b) continue;
       ctx.beginPath();
@@ -126,21 +136,28 @@ export function draw(ctx, view, tree, selected, colours) {
       ctx.lineTo(...screen(view, b.x, b.y));
       ctx.stroke();
     }
+    ctx.globalAlpha = 1;
     for (const node of entry.nodes) {
       if (!meets(view, node)) continue;
       const [px, py] = screen(view, node.x, node.y);
       const pr = node.r * view.scale;
       const open = node.node_ref.startsWith("community:") && 2 * pr >= OPEN;
+      const quiet = key === "top" && mute && !open && faint(node);
       ctx.beginPath();
       ctx.arc(px, py, pr, 0, 2 * Math.PI);
-      ctx.fillStyle = colours[FILL[node.level]];
-      ctx.fill();
+      if (!quiet) {
+        ctx.fillStyle = colours[FILL[node.level]];
+        ctx.fill();
+      }
+      const near = linked.has(node.node_ref);
       ctx.lineWidth = node.node_ref === selected ? 2 : 1;
-      ctx.strokeStyle = node.node_ref === selected ? colours.selected : colours.line;
+      ctx.strokeStyle = node.node_ref === selected || near ? colours.selected : quiet ? colours.edge : colours.line;
+      if (near) ctx.globalAlpha = LINKED;
       ctx.stroke();
+      ctx.globalAlpha = 1;
       drawn.push(node);
       if (open) layer(node.node_ref);
-      const text = open && lends(node, tree.get(node.node_ref)) ? "" : caption(node, pr);
+      const text = quiet || (open && lends(node, tree.get(node.node_ref))) ? "" : caption(node, pr);
       if (text) {
         ctx.fillStyle = colours.label;
         ctx.font = `12px ${colours.font}`;

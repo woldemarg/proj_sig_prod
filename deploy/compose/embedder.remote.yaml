@@ -1,0 +1,9 @@
+# The Qwen3 embeddings on a remote server (IG_EMBEDDER_URL, an OpenAI-compatible server of the same model, such as
+# text-embeddings-inference), which models.yaml includes: the gateway's Qwen3 route sends its requests there, and the
+# stack builds no model image and reads no Qwen3 file for it (08 §9, PL-122). The server must serve the model at the
+# revision `models.json` pins, in float32 with last-token pooling, as the stack's server does; the gateway's probe
+# checks only the vectors' size. The texts leave the deployment for that server; if it checks no caller, its address
+# stays in the variables' file, never in the repository.
+services:
+  embeddings:  # not in the stack: only a name for an override such as cpu.yaml to merge into; its profile is never on
+    profiles: [on-a-server]

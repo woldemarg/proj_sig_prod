@@ -101,10 +101,12 @@ New parameters [Proposed]:
 | `threshold_estimate` | `exact` or `sampled` (with `threshold_sample_size`) |
 | `weight_refresh_epsilon` | a membership weight is refreshed when its concept's centroid has moved by more than this since the last refresh; `0` refreshes every touched concept |
 | `consolidation.*` | merge and split criteria (section 7.6) |
+| `script_means` | optional (PL-121): a script's name → its mean, as wide as the embedding profile's vectors; the growth reads each stored vector less the mean of its chunk's script, at unit length (section 3.3, step 3c). Absent, the vectors are read as stored; means of another width fail the job as `profile_mismatch` |
 
 The parity profile is `neighbor_search = exact`, `threshold_estimate = exact`, `weight_refresh_epsilon = 0`,
-consolidation off (no `consolidation` keys), with the reference run's values of the prototype's parameters. It is the
-graph service's default profile set: a file shipped with the service and registered at its start-up (09 §3.1).
+consolidation off (no `consolidation` keys), no `script_means`, with the reference run's values of the prototype's
+parameters. It is the graph service's default profile set: a file shipped with the service and registered at its
+start-up (09 §3.1).
 
 [Proposed, PL-64] M-demo's live corpus, embedded by Qwen3 without centring
 ([02 §3.2](02-ingestion-ssd.md#32-embedding-profile)), binds a growth profile `qwen3` fitted by a sweep on one axis:
@@ -121,6 +123,27 @@ registered at start-up with it, so a deployment can name it for a new corpus wit
 sweep's result at the fitted factor 0.9 ([report](../../reports/stage9-live-profile.md)); the id does not change. Every
 `profiles.json` stays as it is, as the tests and tools that read it expect.
 
+[Proposed, PL-109] `live.json` holds a second growth profile, `gemini`, for corpora embedded by the `gemini` embedding
+profile ([02 §3.2](02-ingestion-ssd.md#32-embedding-profile)), fitted by the same sweep: the same public texts
+embedded by both models, the Qwen3 corpus grown under `qwen3` as the target, the Gemini corpus at a grid of factors.
+Gemini's vectors share a larger component (mean pairwise cosine 0.66 against Qwen3's 0.20), so the factor is lower:
+0.33 ([report](../../reports/gemini-growth-profile.md)). Its related pairs are fitted apart: Gemini's concepts share
+their nearest neighbours among a few, so at seven peers the corpus keeps a quarter of Qwen3's pairs whatever the floor,
+and `related_to_peer_count` 21 gives the count nearest Qwen3's. Peers and floor are read only where the related pairs
+are drawn, after growth, so this fit moves no concept. A corpus keeps the growth profile it was bound with; the fit is
+not a calibration either.
+
+[Proposed, PL-121] `live.json` holds a calibrated growth profile per embedder for corpora of several languages,
+`qwen3-multilingual` and `gemini-multilingual`, the model stack's default
+([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
+Each is section 3.3's steps 3a and 3c on a labelled set of three languages
+([report](../../reports/multilingual-topology-experiments.md)): its vectors centred by script (`script_means`,
+step 3c), its cosine-scale values transferred from the reference space to the centred one (step 3a),
+`related_to_peer_count` 25, and `max_concept_count` and `dictionary_k_step` by the cap rule (step 3c) at the batch
+the model stack seals. Centred, the two models' transferred values nearly coincide (the mixture, tolerance and
+activation values to the third digit; the assignment bounds 0.21–0.37 against 0.23–0.40), so the transfer, not a
+sweep, is what remains per model.
+
 ### 3.2 Structural profile
 
 | Parameter | `absolute` mode | `corpus_relative` mode |
@@ -135,6 +158,139 @@ sweep's result at the fitted factor 0.9 ([report](../../reports/stage9-live-prof
 `bridge_degree`, so both are parameters to calibrate, not decisions (section 12, G-3).
 
 `N` is the number of current chunks of the corpus at the batch being applied.
+
+### 3.3 Calibrating a growth profile for an embedding model
+
+[Proposed, PL-110] A growth profile belongs to the geometry of the vectors it grows (section 3.1). The count-fitted
+factor of PL-64 and PL-109 keeps a map's size near a target, not its shape. On the same texts, Gemini's vectors under
+the fitted `gemini` profile grow a map with more than twice as many isolated concepts as Qwen3's, and ten concepts
+hold nine tenths of its memberships ([report](../../reports/gemini-growth-profile.md)). From Stage 5 on, a growth
+profile for a new embedding model is calibrated by the pipeline below. The harness is `tools/topology`, and the
+experiments that test the pipeline on Gemini's vectors are pre-registered in the
+[topology experiments' plan](../../plans/gemini-topology-experiments.md).
+
+1. **Reference baseline.** It has two roles, and neither keeps texts or vectors.
+   - **The calibration distributions:** the reference space's quantiles of random-pair cosines and of
+     nearest-neighbour cosines, and its mean cosine. They need no row alignment, so they still serve after a change of
+     chunker or chunk size, although chunk size moves them too.
+   - **The control's panel:** the network markers of the reference corpus grown under its own profile, on three
+     seeds, with its growth curve. It is a fair gate only while the calibration corpus and its chunking are the
+     baseline's.
+2. **Geometry card.** The card of the new space, computed in seconds without growth: the mean pairwise cosine, the two
+   quantile sets, the variance share of the leading directions and the hubness. It also gives the cone ratio
+   `ρ = (1 − mean cosine of the new vectors) / (1 − mean cosine of the reference's)`.
+3. **The cheapest intervention first.**
+   - **3a. Growth values only.**
+     - The cosine-scale values of section 3.1 go through the quantile map from the reference's random-pair cosines
+       to the new space's; `soft_merge_low` goes through the nearest-neighbour quantiles.
+     - `reconstruction_error_tolerance` and `dead_concept_penalty` are multiplied by `ρ`, and `max_centroid_step` by
+       `√ρ`.
+     - `mixture_ratio` becomes `1 − ρ · (1 − mixture_ratio)`.
+     - The peers are fitted to the reference's related-pair count.
+
+     The embedding profile and search do not change, and a corpus moves by `regrow` (section 7.7).
+   - **3b. A frozen transform of the vectors**, only when 3a is not adoptable: the vectors minus a frozen mean, never a
+     running one (ING-6), and optionally minus the leading directions. Where the transform lives is G-8 (below).
+   - **3c. Multilingual corpora.** [Proposed, PL-119, PL-121] A multilingual model places each script's texts around
+     a mean of their own, so a corpus of several languages grows a map that groups by script and language before
+     topic. Its calibration also reads, on a labelled set, each level's agreement with the topics and with the
+     languages ([plan](../../plans/multilingual-topology-experiments.md),
+     [report](../../reports/multilingual-topology-experiments.md)).
+     - **Centring by script.** A growth profile's `script_means` maps a script to its mean. The growth reads each
+       stored vector less the mean of its chunk's script, at unit length: the script most of the chunk's letters are
+       written in, by their Unicode names (`ig_common.centring`); a script without a mean, or a text without letters,
+       takes the average of the means. The means are constants of the model, fitted once on a sample of its vectors
+       grouped by script, with no label; they live in the growth profile (G-8, placement B). On the labelled set the
+       stored vectors of neither model gave a ready map, nor did a frozen or a global mean; centred by script both
+       did, at three seeds (Gemini's script arm post-hoc, its pre-registered choice being the per-language means):
+       level 1's agreement with the topics 0.73–0.79 against 0.01 with the languages. On four topics held out,
+       Qwen3's profile held at three seeds; Gemini's kept the grouping and missed the ten largest concepts' floor
+       (0.35) at two, by 0.001 and 0.013, the second also below the concept guard (155 against 160).
+     - **The cap rule.** The first batch's dictionary sweep ends at the cap, so the cap is the first batch's concept
+       count: `max_concept_count` = min(500, round(200·√(B/400))) for a batch of `B` rows, and `dictionary_k_step` =
+       round(`max_concept_count`/10); at 400 rows it is the parity profile's 200.
+     - **The batch.** The model stack seals 1,000 chunks a batch
+       ([02 §7.3](02-ingestion-ssd.md#73-sealing)), and the multilingual profiles take the cap rule's 316 there. On
+       the labelled set both models were ready at 400 and at 1,000 rows and neither at 2,000 or 4,000, where level 2
+       merged. Only 400 rows kept the first batch within the experiments' 90 seconds (64–73 s alone, against 94–148 s
+       at 1,000 rows), but its choices concentrated the held-out topics' map at every seed (the ten largest concepts
+       held 0.44–0.51 of the memberships) and merged level 2 on one language. At 1,000 rows the held-out maps were
+       less concentrated (Qwen3's held, Gemini's as above), and the first batch's time, once per corpus, is the
+       owner's to accept. As a job in the image the 1,000-row first batch took 177 s from start to completion on a
+       stack still loading the corpus (167 s on a quiet one), so `graph.grow_latent`'s lease is 360 s: twice it,
+       rounded up to the minute (migration 0037, in place of the 240 s measured at the reference corpus's 382 rows).
+     - **The supergraph.** The entity term and a name-layer term merged level 2 across topics and moved no grouping
+       by language once the vectors were centred, so the multilingual analytics profile weighs neither
+       ([05 §3.1](05-analytics-ssd.md#31-analytics-profile)); the hub caps then move no community (G-3).
+4. **Gate and hold-out.** An arm is adoptable only when it is *no worse than the control* and passes the hold-out.
+   Among adoptable arms the cheapest family wins (growth values, then a stored transform, then a model request), a tie
+   going to the higher agreement with the documents. If no arm is adoptable, no growth profile is calibrated and the
+   count-fitted factor stays the fallback, still not a calibration.
+   - **No worse than the control.** Every bound is one-sided, so a graph healthier than the control always holds. At
+     each of three seeds:
+     - the latent and the supergraph isolated shares, the single-member share and the ten largest concepts' share
+       are at most the control's worst seed plus its seed range;
+     - the supergraph's giant-component share is at least the control's worst seed minus its seed range;
+     - the level-2 community count lies between a readable floor and the control's highest seed plus its range;
+     - a range is never narrower than a fixed `ε`;
+     - the concept count is within 40 % of the target;
+     - the agreement of the level-1 communities with the documents (adjusted mutual information) is not below the
+       control's lowest seed by more than a margin.
+   - **Hold-out.** Every quantity taken from the data comes from the first half of the batches: the mean, the leading
+     directions, `ρ`, the quantile maps, and a fitted factor and peers, the latter fitted against the control's counts
+     after the same batches. The graph then grows on all batches at three seeds and is judged by the same bounds.
+
+**Roll-out.**
+
+- **Compatibility.** A growth profile names the vector space it was calibrated for by the fields that decide a stored
+  passage vector: model, dimensions, unit length, passage prefix, centring and the transform's hash. The coordinator
+  refuses a binding that differs in any of them. A change of route, batch size or timeouts changes the embedding
+  profile's id, but not this key.
+- **Moving a corpus.** `regrow` for a new growth profile; `rebuild_corpus` for a new embedding profile
+  ([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)); then `reanalyse` and
+  `repassport`.
+- **Order.** The growth calibration comes before the analytics calibration
+  ([05 §12](05-analytics-ssd.md#12-open-questions-and-decisions), A-2), since the level sizes depend on the topology.
+- **Scale modes.** Growth profiles in the `ann` and `sampled` modes are calibrated by the same pipeline.
+
+**Where a frozen transform lives (G-8).** The source of the mean decides which placements are possible:
+
+| Source of the mean | Placement it allows | Why |
+|---|---|---|
+| a constant of the model, kept in the profile | A or B | known before any document is embedded |
+| the corpus's own first batches | B only | ingestion stores a document's vectors before those batches are sealed, so the mean is not yet known; it would live with the growth run |
+
+The two placements compare as follows:
+
+| Placement | Vectors | Code touched | Moving a corpus | Search and the map |
+|---|---|---|---|---|
+| A: a new embedding profile that stores transformed vectors | one space everywhere | the ingestion worker, which refuses such a profile today ([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document)); the query path of navigation, which falls back to lexical search under it ([07 §8](07-navigation-ssd.md#8-integration-requirements)) | `rebuild_corpus` (Stage 5, not built) | one space; search changes and needs the retrieval gate |
+| B: the growth profile transforms on read | stored raw; the graph lives in the transformed space | the latent growth's reads of the vectors; description, which must apply the same transform when it picks medoids | `regrow` (section 7.7) | two spaces: the map groups by the transformed cosine, search ranks by the raw one |
+
+B is possible only if description applies the transform and one of these holds:
+
+1. the query path re-ranks its candidates in the transformed space, which changes search and needs the retrieval
+   gate;
+2. dense search is off for the corpus;
+3. the card's neighbour overlap (the share of each row's ten nearest neighbours a transform keeps) shows that the two
+   spaces rank alike, and the owner accepts the two-space design on that number.
+
+**Absolute health bounds (G-9).** The control's panel needs an old model on the same corpus, so it cannot gate a
+corpus with other chunking or a model with no predecessor. Absolute bounds of a healthy grown graph would. The
+markers and their healthy directions are fixed here; their values are not. The experiments score these candidates
+for every arm and both controls:
+
+- a giant component of at least 0.70 of the supergraph;
+- a supergraph isolated share of at most 0.18;
+- a ten-largest share of at most 0.30;
+- a single-member share of at most 0.15;
+- a recruiting share of at least 0.45: the concepts that gain members after the batch that minted them;
+- 10 to 100 level-2 communities;
+- a level-1 to level-2 ratio of at least 1.5;
+- agreement with the documents above that of a random grouping.
+
+The report proposes values from these scores. Once validated, they replace the control's panel as the gate wherever
+the chunking differs from the baseline's.
 
 ---
 
@@ -550,8 +706,10 @@ Acceptance criteria:
 |---|---|---|
 | G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Accepted (2026-12-04): [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
 | G-2 | Consolidation thresholds (`merge_cosine`, `merge_anchor_overlap`, `split_size`) and schedule. | Open; no validated values exist. Needed: an experiment on the evaluation corpora. |
-| G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. |
+| G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. [Proposed, PL-119] The multilingual experiments measure one scaling, `max_degree` = ⌊√N⌋ and `bridge_degree` = 2⌊√N⌋, against the `absolute` caps ([plan](../../plans/multilingual-topology-experiments.md)). [Proposed, PL-121] Their choice weighs no entity, so the caps moved no community and the scaling stays open for a profile that weighs entities ([report](../../reports/multilingual-topology-experiments.md)). |
 | G-4 | When to regrow after retirements. | Open; the metric is defined, the threshold is not. |
 | G-5 | An epoch is a lower bound, not a snapshot. Exact snapshots would need versioned rows in the largest tables. No consumer needs exactness: every derived structure is replaced by the next run and names its basis. | Proposed; revisit if a consumer must reproduce a past state |
 | G-6 | Does the latent layer keep the prototype's vector space (centred, 384 dimensions) or move to the uncentred space of the validated retrieval result? Decided with O-2 in [01 §16](../01-target-architecture.md#16-open-questions); either way it is one `embedding` profile per growth run. | Open |
 | G-7 | Whether `RELATED_TO` in `ann` mode must be exactly mutual k-nearest or may be approximate. | Open; decided by the scale-mode test |
+| G-8 | [Proposed, PL-110] Where a frozen transform of the vectors lives, when growth values alone calibrate no profile (section 3.3, step 3b): a new embedding profile that stores transformed vectors, or a growth profile that transforms them on read. The source of the mean limits the choice, and the second placement leaves search and the map in two spaces. | Open; a transform is needed: on the demonstration's corpus no growth profile alone is no worse than the control, while every centred arm but one is no worse than the control and passes its hold-out, the agreement with the documents measured on a fresh load. The rule adopts `centred`, whose mean is the whole corpus's, a source step 3b does not allow; among the arms whose mean the table above allows it adopts `centred-frozen`. The report proposes `centred-frozen-transfer` (the same mean, values that need no search) for the owner's decision ([report](../../reports/gemini-topology-experiments.md)); decided at Stage 5. [Proposed, PL-121] For a corpus of several languages the mean is a constant of the model per script, and placement B is taken (section 3.3, step 3c): the growth reads the transform, description applies it where it picks representative chunks ([06 §3](06-description-reconciliation-ssd.md#3-functional-requirements)), and search ranks by the stored vectors, as the retrieval gate measured it. Nothing else compares a stored vector with a centroid: search compares the query with stored chunk vectors, analytics compares centroids with centroids. The card's neighbour overlap on the labelled set is 0.87 for Qwen3 and 0.78 for Gemini, the neighbours the transform drops being mostly of the chunk's own script ([report](../../reports/multilingual-topology-experiments.md)); the owner's acceptance of the two spaces on these numbers (condition 3) is open |
+| G-9 | [Proposed, PL-110] Absolute health bounds of a grown graph, which would gate a corpus that no control covers (section 3.3). The markers and their directions are fixed; the values are not, and the Qwen3 control itself misses three of the candidates. | Open; the [experiments' report](../../reports/gemini-topology-experiments.md) proposes the candidates' values as they stand, the ratio read under the corpus's own analytics values; validated at Stage 5 |
