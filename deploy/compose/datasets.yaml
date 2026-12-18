@@ -18,6 +18,9 @@ services:
       IG_DATASETS_API_URL: http://proxy:8080
       IG_DATASETS_DIR: /var/lib/insightgraph/datasets
       IG_DATASETS_HTTP_HOST: 0.0.0.0
+      IG_DATASETS_VLM_MODEL: ${IG_DATASETS_VLM_MODEL:-}  # empty: OCR reads the scanned pages
+      IG_DATASETS_OLLAMA_URL: http://host.docker.internal:11434  # Ollama on the host, beside the stack
+    extra_hosts: ["host.docker.internal:host-gateway"]  # the host's name on Linux too, as Docker Desktop gives it
     volumes:
       - ${IG_DATASETS_DIR:?the folder that keeps the datasets}:/var/lib/insightgraph/datasets
       - ~/.cache/docling/models:/home/app/.cache/docling/models:ro

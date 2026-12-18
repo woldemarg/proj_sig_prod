@@ -37,6 +37,8 @@ IG_API_TOKEN=<the operator's token> IG_DATASETS_DIR=<a folder outside the reposi
 | `IG_DATASETS_HTTP_HOST` | `127.0.0.1` | a container sets `0.0.0.0`, behind the proxy |
 | `IG_DATASETS_HTTP_PORT` | `8087` | |
 | `IG_DATASETS_MAX_FILE_BYTES` | 200 MiB | the largest file taken |
+| `IG_DATASETS_VLM_MODEL` | none | a vision model of Ollama's, as `ollama list` names it: see below |
+| `IG_DATASETS_OLLAMA_URL` | this machine's | Ollama's address; the stack's override file names the host's |
 
 | Request | Role | |
 |---|---|---|
@@ -49,6 +51,23 @@ IG_API_TOKEN=<the operator's token> IG_DATASETS_DIR=<a folder outside the reposi
 
 The identity comes in `X-User-Id` and `X-User-Roles`, which the stack's proxy sets: nothing but the proxy, or this
 machine, should reach the service.
+
+## A vision model through Ollama
+
+Without one, OCR reads a scanned page as plain text. With `IG_DATASETS_VLM_MODEL` naming a vision model that Ollama on
+this machine serves, the library has it read each scanned page whole, its tables and pictures included, and describe
+every picture of a PDF with a text layer, and of a DOCX or PPTX; the descriptions go into the text, and so into the
+graph. Nothing leaves the machine, but each picture is a request of the model, of tens of seconds on a laptop: a PDF
+with many pictures takes much longer. The library's notes recommend `qwen3.5:4b` (as a GGUF,
+`hf.co/unsloth/Qwen3.5-4B-GGUF:Q8_0`).
+
+```sh
+ollama pull hf.co/unsloth/Qwen3.5-4B-GGUF:Q8_0
+```
+
+Keep Ollama running while a dataset is processed. A file it cannot serve fails with the library's reason, which names
+the setting as the library's own command line does, `OLLAMA_MODEL`: Ollama away, the model not pulled, or a model that
+reads no images. Process the failed files again once it can.
 
 ## In the stack
 

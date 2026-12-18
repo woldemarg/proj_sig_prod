@@ -6,6 +6,8 @@ IG_DATASETS_API_URL         the stack's proxy, http://127.0.0.1:8080
 IG_DATASETS_HTTP_HOST       127.0.0.1
 IG_DATASETS_HTTP_PORT       8087
 IG_DATASETS_MAX_FILE_BYTES  209715200 (200 MiB)
+IG_DATASETS_VLM_MODEL       a vision model of Ollama's, as `ollama list` names it; none: OCR reads the scanned pages
+IG_DATASETS_OLLAMA_URL      Ollama's address, this machine's own when it is not set
 """
 
 import functools
@@ -22,7 +24,7 @@ import httpx
 import uvicorn
 from pydantic import BaseModel, Field, PositiveInt, ValidationError
 
-from ig_datasets import api, sending, worker
+from ig_datasets import api, parsing, sending, worker
 from ig_datasets.store import Datasets
 
 
@@ -35,6 +37,8 @@ class Settings(BaseModel):
     datasets_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     datasets_http_port: Annotated[int, Field(ge=1, le=65535)] = 8087
     datasets_max_file_bytes: PositiveInt = 200 * 2**20
+    datasets_vlm_model: str | None = None
+    datasets_ollama_url: str | None = None
 
 
 def load() -> Settings:
@@ -76,8 +80,10 @@ def main() -> None:
     stack = httpx.Client(
         base_url=settings.datasets_api_url, headers={"Authorization": f"Bearer {settings.api_token}"}, timeout=60
     )
+    model, url = settings.datasets_vlm_model, settings.datasets_ollama_url
+    parse = functools.partial(parsing.parse, vlm=parsing.Vlm(model, url) if model else None)
     stop = threading.Event()
-    for step in (functools.partial(worker.step, datasets), functools.partial(sending.step, datasets, stack)):
+    for step in (functools.partial(worker.step, datasets, parse), functools.partial(sending.step, datasets, stack)):
         threading.Thread(target=worker.run, args=(step, stop), daemon=True).start()
     app = api.create(datasets, settings.datasets_max_file_bytes)
     try:

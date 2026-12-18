@@ -1,9 +1,11 @@
 """One file of a dataset made text: a text file is its own, any other is parsed by the knowledge-extraction library.
 
 The library runs in a process of its own for each file (`isolated`): it gives back the memory a long document took, and
-a document that kills it fails alone.
+a document that kills it fails alone. With a vision model (`Vlm`), served by Ollama on this machine, the library has it
+read the scanned pages whole and describe the pictures; without one, OCR reads the scanned pages.
 """
 
+import functools
 import logging
 import multiprocessing
 import os
@@ -24,6 +26,14 @@ class Outcome(NamedTuple):
     reason: str | None = None
 
 
+class Vlm(NamedTuple):
+    """A vision model as `ollama list` names it, and the Ollama server's address; None is the library's own,
+    this machine's."""
+
+    model: str
+    base_url: str | None = None
+
+
 Parse = Callable[[Path, str], Outcome]  # a dataset's folder and a file's name
 
 
@@ -34,9 +44,13 @@ def text_path(folder: Path, name: str) -> Path:
     return folder / "bundles" / folder.name / name / "doc.md"
 
 
-def parse(folder: Path, name: str) -> Outcome:
-    """The file's text made ready, and whether it is one a corpus can take."""
-    outcome = Outcome("ready") if Path(name).suffix.lower() in TEXT else isolated(extract, folder, name)
+def parse(folder: Path, name: str, vlm: Vlm | None = None) -> Outcome:
+    """The file's text made ready, and whether it is one a corpus can take; `vlm`, the model that reads its pictures
+    and scanned pages, if any."""
+    if Path(name).suffix.lower() in TEXT:
+        outcome = Outcome("ready")
+    else:
+        outcome = isolated(functools.partial(extract, vlm=vlm), folder, name)
     if outcome.state == "failed":
         return outcome
     try:
@@ -48,13 +62,16 @@ def parse(folder: Path, name: str) -> Outcome:
     return outcome
 
 
-def extract(folder: Path, name: str) -> Outcome:
-    """The file's bundle, written by the library under `bundles`; no model reads its pages, so nothing leaves the
-    machine."""
+def extract(folder: Path, name: str, vlm: Vlm | None = None) -> Outcome:
+    """The file's bundle, written by the library under `bundles`, its pages read on this machine: by `vlm` through
+    Ollama, or by OCR. An Ollama that is away, or a model it lacks or that reads no images, fails the file, and the
+    reason says which."""
     from data_layer.knowledge_extraction import api  # it loads torch, which only the file's own process should hold
 
+    source, bundles = api.LocalStore(folder / "source"), api.LocalStore(folder / "bundles")
     try:
-        result = api.parse(api.LocalStore(folder / "source"), name, api.LocalStore(folder / "bundles"), folder.name)
+        config = api.OllamaConfig(model=vlm.model, base_url=vlm.base_url) if vlm else None
+        result = api.parse(source, name, bundles, folder.name, vlm=config)
     except api.UnsupportedInput as refused:
         return Outcome("failed", str(refused))
     except Exception as error:

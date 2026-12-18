@@ -1,5 +1,6 @@
 """The queue and the parsing of its files; the parser is the real library, on files that need no model."""
 
+import functools
 import io
 import multiprocessing
 import os
@@ -8,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
 from docx import Document
 
 from ig_datasets import parsing, worker
@@ -134,3 +136,26 @@ def test_a_parser_ends_with_a_service_that_is_killed(tmp_path: Path) -> None:
     service.kill()
     service.join()
     assert within(10, lambda: not alive(parser))
+
+
+@pytest.mark.parametrize(
+    ("vlm", "reason"),
+    [
+        (parsing.Vlm("any-model", "http://127.0.0.1:9"), "Ollama"),  # no server there
+        (parsing.Vlm("any-model", "not an address"), "base_url"),
+    ],
+)
+def test_a_vision_model_reaches_the_parser_and_a_server_it_cannot_use_fails_the_file(
+    tmp_path: Path, vlm: parsing.Vlm, reason: str
+) -> None:
+    datasets, dataset_id = queued(tmp_path, a_docx=document(sentences=10), b_txt=b"a text of its own")
+    parse = functools.partial(parsing.parse, vlm=vlm)
+    first, second = drained(datasets, dataset_id, parse).files
+    assert first.state == "failed" and reason in str(first.reason)
+    assert second.state == "ready"  # a text file needs no model
+
+
+def test_a_document_is_read_as_before_without_a_vision_model(tmp_path: Path) -> None:
+    datasets, dataset_id = queued(tmp_path, a_docx=document(sentences=10))
+    [file] = drained(datasets, dataset_id, functools.partial(parsing.parse, vlm=None)).files
+    assert file.state == "ready"
