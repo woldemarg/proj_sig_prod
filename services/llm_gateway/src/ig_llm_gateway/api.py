@@ -100,7 +100,7 @@ class ChatRoute(Strict):
     callers: list[Caller]
 
     @model_validator(mode="after")
-    def _thinking_off_up_to_high(self) -> "ChatRoute":
+    def _thinking_off_up_to_high(self) -> ChatRoute:
         if self.thinking == "disabled" and self.effort in ("xhigh", "max"):
             raise ValueError("thinking can be disabled up to effort high")  # the provider refuses the pair
         return self
@@ -117,7 +117,7 @@ class Config(Strict):
     routes: dict[RouteKey, Route]
 
     @model_validator(mode="after")
-    def _references_exist(self) -> "Config":
+    def _references_exist(self) -> Config:
         for key, route in self.routes.items():
             # the anthropic type serves chat only, and an openai chat adapter arrives with a self-hosted chat server
             kinds = ("anthropic",) if isinstance(route, ChatRoute) else ("openai", "vertex")
@@ -373,7 +373,7 @@ class Gateway:
             response = await self.client.post(
                 url, json=body, headers=auth | headers, timeout=httpx.Timeout(**route.timeouts.model_dump())
             )
-        except (httpx.ConnectError, httpx.ConnectTimeout):  # away, not failing: a probe finds it back (08 §6)
+        except httpx.ConnectError, httpx.ConnectTimeout:  # away, not failing: a probe finds it back (08 §6)
             raise ApiError("dependency_unavailable", f"backend {route.backend} could not be reached") from None
         except httpx.TimeoutException:
             raise ApiError("upstream_timeout", f"backend {route.backend} did not answer in time") from None
@@ -396,7 +396,7 @@ class Gateway:
                     prompt_tokens=usage.get("prompt_tokens", 0), total_tokens=usage.get("total_tokens", 0)
                 )
                 model = str(answer.get("model") or route.model)
-        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):  # a ValidationError is a ValueError
+        except ValueError, KeyError, TypeError, AttributeError, OverflowError:  # a ValidationError is a ValueError
             raise ApiError("upstream_error", f"backend {route.backend} answered in another shape") from None
         if indices != list(range(len(texts))) or any(
             len(vector) != route.dimensions or not all(map(math.isfinite, vector)) for vector in vectors
@@ -607,12 +607,12 @@ class Gateway:
             usage=ChatUsage(**answer.usage),
         )
 
-    async def stream(self, body: ChatRequest, record: Record) -> AsyncGenerator[str, None]:
+    async def stream(self, body: ChatRequest, record: Record) -> AsyncGenerator[str]:
         """The completion as server-sent events (08 §6): chunks of the OpenAI shape, the first once the provider's first
         text is there, so a failure before it is raised as a plain error and the route's next backend may answer; the
         usage in the last chunk, then `[DONE]`. A failure after the first chunk is an `error` event, which ends the
         stream. `record` is written when the generator ends, also when its caller left."""
-        current: AsyncGenerator[chat.Piece, None] | None = None  # the backend's stream being read
+        current: AsyncGenerator[chat.Piece] | None = None  # the backend's stream being read
         sent = False
         try:
             route, attempts = self.prepared(body, record.caller)
@@ -657,7 +657,7 @@ class Gateway:
                 raise
             self.failed(record.provider, error)  # only the provider's stream fails after the first chunk
             yield http.event(json.dumps(http.error_body(error, record.correlation_id)), "error")
-        except (asyncio.CancelledError, GeneratorExit):
+        except asyncio.CancelledError, GeneratorExit:
             if record.outcome == "internal_error":  # nothing came of it yet: the caller left
                 record.outcome = "cancelled"
             raise
@@ -708,7 +708,7 @@ def create(
             gone.cancel()
             gateway.recorded(record)
 
-    async def opened(request: Request, chunks: AsyncGenerator[str, None]) -> Response:
+    async def opened(request: Request, chunks: AsyncGenerator[str]) -> Response:
         """The event stream of `chunks` once its first chunk is there: until then a failure is a plain error, and a
         caller that leaves ends the stream's generator (rule 5 of 08 §7), as it does later on."""
         first = asyncio.ensure_future(anext(chunks))

@@ -176,7 +176,7 @@ class Worker:
         self.stopping = threading.Event()
         self.claiming = threading.Lock()  # `release` waits for a claim in flight, so it sees the job claimed
 
-    def __enter__(self) -> "Worker":
+    def __enter__(self) -> Worker:
         return self
 
     def __exit__(self, *exc: object) -> None:

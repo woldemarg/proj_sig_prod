@@ -2,7 +2,7 @@
 name = "ig-coordinator"
 version = "0.1.0"
 description = "The coordinator: the trigger table and the scheduler of the pipeline"
-requires-python = "==3.12.*"
+requires-python = "==3.15.*"
 dependencies = [
     "ig-common",
     "uvicorn>=0.55.0",

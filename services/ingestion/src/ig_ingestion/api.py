@@ -281,7 +281,7 @@ def _metadata(conn: Conn, raw: str | None) -> str:
     query = "SELECT jsonb_typeof(%s::jsonb) = 'object' AS ok"
     try:
         ok = len(raw.encode()) <= METADATA_BYTES and conn.execute(query, (raw,)).fetchall() == [{"ok": True}]
-    except (psycopg.DataError, psycopg.errors.StatementTooComplex):
+    except psycopg.DataError, psycopg.errors.StatementTooComplex:
         ok = False
     if not ok:
         message = f"metadata is not a JSON object of at most {METADATA_BYTES} bytes"

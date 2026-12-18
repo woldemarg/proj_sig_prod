@@ -117,7 +117,7 @@ def handler(
     client: httpx.Client,
     texts_per_request: int,
     deadline_seconds: float,
-    routes: "RoutesReady",
+    routes: RoutesReady,
     max_chunks: int,
 ) -> Callable[[Task], None]:
     """`ingestion.process_document` with sources in `blobs` and the gateway behind `client`: at most
@@ -326,7 +326,7 @@ class RoutesReady:
             call("GET", "/ready")
             for profile in profiles:
                 gateway.check_route(call, profile)
-        except (JobFailed, ValidationError):
+        except JobFailed, ValidationError:
             return False
         self.passed = bool(profiles)
         return True
