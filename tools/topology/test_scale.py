@@ -98,6 +98,16 @@ def cells(**by: dict[str, float]) -> list[list[dict[str, Any]]]:
     return [[point(**c, **by.get(name, {})) for name, c in keyed.items()]] * 3
 
 
+def test_a_stage_reads_only_the_points_at_its_decided_values() -> None:
+    right = cells(**{"p1-root": {"ami_topic_l2": 0.69, "communities_l2": 15}})
+    stale = [[p | {"k0": None} for p in grid] for grid in cells()]  # a run without `--where k0=` came first
+    fresh = [[p | {"k0": 466} for p in grid] for grid in right]
+    grids = {s: [old + new for old, new in zip(stale, fresh, strict=True)] for s in RULE["grain"]["selection"]}
+    assert not scale.grain(DESIGN, 0.02, grids)["replaces"]  # read blind, the stale points decide
+    assert scale.grain(DESIGN, 0.02, scale.holding(grids, {"k0": 466}))["pick"] == {"grain": 1, "share_rule": "root"}
+    assert scale.holding({"cal": [[point()], [point(k0=1)]]}, {"k0": 1}) == {}  # a seed without one: still needed
+
+
 def test_stage_2_reads_level_1_then_level_2_and_replaces_today_s_only_on_a_clear_rise() -> None:
     rule, tolerance = RULE["grain"], 0.02
     finer = {"ami_topic_l2": 0.66, "communities_l2": 14}

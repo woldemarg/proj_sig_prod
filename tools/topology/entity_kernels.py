@@ -73,13 +73,14 @@ def smoothed(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float],
     concepts, columns, values = (np.array(side) for side in zip(*entries, strict=True))
     t = sparse.csr_matrix((values, (concepts, columns)), shape=(len(members), len(column)))
     norms = np.asarray(t.multiply(t).sum(axis=1)).ravel()
-    if not (norms > 0).any():
-        return []
-    tau2 = float(np.median(norms[norms > 0]))
     gram = sparse.triu(t @ t.T, k=1).tocoo()
-    weight = gram.data / np.sqrt((norms[gram.row] + tau2) * (norms[gram.col] + tau2))
-    found = sorted(zip(gram.row.tolist(), gram.col.tolist(), weight.tolist(), strict=True))
-    return [(int(lo), int(hi), w) for lo, hi, w in found if w > 0]
+    held = gram.data > 0  # the pairs the term links, and so the concepts it reaches, on which tau is read
+    lo, hi, dot = gram.row[held], gram.col[held], gram.data[held]
+    if not held.any():
+        return []
+    tau2 = float(np.median(norms[np.union1d(lo, hi)]))
+    weight = dot / np.sqrt((norms[lo] + tau2) * (norms[hi] + tau2))
+    return [(int(u), int(v), w) for u, v, w in sorted(zip(lo.tolist(), hi.tolist(), weight.tolist(), strict=True))]
 
 
 def mutual(found: Pairs, size: int, peers: int) -> Pairs:

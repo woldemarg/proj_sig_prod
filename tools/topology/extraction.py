@@ -126,7 +126,7 @@ def leak(
     without `label` (`reduced`); a text the route refused either way is left out. `returned`: the share of the label's
     spans that another span of the reduced request overlaps; `changed`: the other spans the reduced request lacks or
     adds, apart from those over a former span of the label, over the other spans. Dropping the label `passed` when
-    both are under their `bounds`."""
+    both are under their `bounds`, on at least one span of the label."""
 
     def overlaps(start: int, end: int, spans: Iterable[tuple[int, ...]]) -> bool:
         return any(start < span[1] and span[0] < end for span in spans)
@@ -143,7 +143,8 @@ def leak(
         changed += len(kept - given) + sum(not overlaps(start, end, dated) for start, end, _ in given - kept)
     found = {"texts": texts, "spans": spans, "returned": round(returned / spans, 4) if spans else 0.0}
     found |= {"others": others, "changed": round(changed / others, 4) if others else 0.0}
-    return found | {"passed": found["returned"] < bounds["returned"] and found["changed"] < bounds["changed"]}
+    under = found["returned"] < bounds["returned"] and found["changed"] < bounds["changed"]
+    return found | {"passed": spans > 0 and under}  # no span of the label asked again is no evidence
 
 
 def ask(

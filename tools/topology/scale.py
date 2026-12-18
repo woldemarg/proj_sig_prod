@@ -405,28 +405,50 @@ def quarters(design: dict[str, Any], directory: Path, arm: str, chosen: str) -> 
     return [f"{chosen}@b{b}" for b in curve[:-1] if b >= first]
 
 
+def holding(grids: Grids, values: dict[str, Any]) -> Grids:
+    """Each set's grids at `values` only: a grid file keeps every point it was given, so a point of another `k0` or
+    detection may stand first. A set left without a point at some seed is left out, so a stage lists it as needed."""
+    found = {
+        name: [[p for p in grid if all(p.get(key) == value for key, value in values.items())] for grid in seeds]
+        for name, seeds in grids.items()
+    }
+    return {name: seeds for name, seeds in found.items() if all(seeds)}
+
+
+def decided(directory: Path, name: str) -> dict[str, Any]:
+    """A stage's decision, which a later stage reads only once it lacks nothing."""
+    found: dict[str, Any] = read(directory, name)
+    if found.get("need"):
+        raise SystemExit(f"{name}.json still needs {found['need']}")
+    return found
+
+
 def run(command: str, design: dict[str, Any], directory: Path, name: str | None) -> dict[str, Any]:
+    """A stage on the saved grids. Stage 2 reads only points at stage 1's `k0`; stage 3 only points at stage 2's
+    detection: its pick where it replaced today's and was confirmed, else today's (where `k0` changes nothing)."""
     rule = design["rule"]
     if command == "grow":
         listed = [arm["name"] for arm in design["arms"] if arm.get("stage") == "S1"]
         return grow(design, joint.grids_of(design, directory, rule["grow"]["grid"], listed))
-    graphs: dict[str, str] = read(directory, "grow")["graphs"]
+    grown = decided(directory, "grow")
+    graphs: dict[str, str] = grown["graphs"]
 
-    def stage(grid: str, names: list[str]) -> tuple[Grids, list[str]]:
-        found = stage_grids(design, directory, grid, graphs, names)
-        return found, [f"{n}:{grid}" for n in names if n not in found]
+    def stage(grid: str, names: list[str], values: dict[str, Any]) -> tuple[Grids, list[str]]:
+        found = holding(stage_grids(design, directory, grid, graphs, names), values)
+        return found, [f"{n}:{grid} at {values}" for n in names if n not in found]
 
-    if command == "noise":
-        assert name is not None
-        chosen = rule["noise"][name]
-        found, need = stage(chosen["grid"], [*chosen["gain"], *chosen["fall"]])
+    def noise(chosen: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+        found, need = stage(chosen["grid"], [*chosen["gain"], *chosen["fall"]], values)
         if need:
             return {"need": need}
-        noise = joint.noise(chosen, {s: found[s] for s in chosen["gain"]}, {s: found[s] for s in chosen["fall"]})
-        return noise | {"tolerance": max(chosen.get("floor_fall", 0.0), *noise["fall"].values())}
+        nulls = joint.noise(chosen, {s: found[s] for s in chosen["gain"]}, {s: found[s] for s in chosen["fall"]})
+        return nulls | {"tolerance": max(chosen.get("floor_fall", 0.0), *nulls["fall"].values())}
+
+    if command == "noise" and name == "grain":
+        return noise(rule["noise"]["grain"], {})
     if command == "grain":
-        tolerance = read(directory, "noise-grain")["tolerance"]
-        found, need = stage(rule["grain"]["grid"], rule["grain"]["selection"])
+        tolerance, at = read(directory, "noise-grain")["tolerance"], {"k0": grown["k0"]}
+        found, need = stage(rule["grain"]["grid"], rule["grain"]["selection"], at)
         if need:
             return {"need": need}
         picked = grain(design, tolerance, found)
@@ -434,34 +456,38 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
             return picked
         names = [*rule["grain"]["confirm"]]
         names += [q for s in rule["grain"]["quarters"] for q in quarters(design, directory, graphs[s], s)]
-        found, need = stage(rule["grain"]["check"], names)
+        found, need = stage(rule["grain"]["check"], names, at)
         if need:
             return picked | {"need": need}
         return picked | {"check": grain_check(design, tolerance, picked["pick"], picked["won"], found)}
     if command == "screen":
         sets = rule["screen"]
-        found, need = stage(
-            sets["grid"], sorted({*sets["reach_sets"], *sets["precision_sets"], sets["wide"], sets["narrow"]})
-        )
+        names = sorted({*sets["reach_sets"], *sets["precision_sets"], sets["wide"], sets["narrow"]})
+        found, need = stage(sets["grid"], names, {})
         return {"need": need} if need else screen(design, found)
-    noise = read(directory, "noise-weight")
+    detection = decided(directory, "grain")
+    replaced = detection["replaces"] and detection["check"]["confirmed"]
+    at = detection["pick"] | {"k0": grown["k0"]} if replaced else dict(TODAY)
+    if command == "noise":
+        return noise(rule["noise"]["weight"], at) | {"detection": at}
+    errors = decided(directory, "noise-weight")
     if command == "weight":
         chosen = rule["joint"]["pick"]
-        found, need = stage(rule["joint"]["grid"], [*chosen["selection"], *chosen["twins"]])
-        return {"need": need} if need else weight(design, noise, found, read(directory, "screen")["shortlist"])
-    picked = read(directory, "weight")["pick"]
-    if picked is None:
+        found, need = stage(rule["joint"]["grid"], [*chosen["selection"], *chosen["twins"]], at)
+        shortlist = decided(directory, "screen")["shortlist"]
+        return {"need": need} if need else weight(design, errors, found, shortlist) | {"detection": at}
+    picked = decided(directory, "weight")
+    if picked["pick"] is None:
         return {"pick": None, "propose": False}
-    transfer_rule = rule["transfer"]
-    names = [*transfer_rule["gain"], *transfer_rule["sets"], *transfer_rule["guard"]]
-    names += [q for s in transfer_rule["quarters"] for q in quarters(design, directory, graphs[s], s)]
-    found, need = stage(transfer_rule["grid"], names)
-    applied = [n for n in names if n not in transfer_rule["guard"] and n != transfer_rule["raw_from"]]
-    raws, more = stage(transfer_rule["raw"], applied)
+    sets = rule["transfer"]
+    names = [*sets["gain"], *sets["sets"], *sets["guard"]]
+    names += [q for s in sets["quarters"] for q in quarters(design, directory, graphs[s], s)]
+    found, need = stage(sets["grid"], names, at)
+    raws, more = stage(sets["raw"], [n for n in names if n not in sets["guard"] and n != sets["raw_from"]], at)
     if need or more:
         return {"need": need + more}
     merged = {n: [g + r for g, r in zip(found[n], raws[n], strict=True)] if n in raws else found[n] for n in found}
-    return transfer(design, noise, picked, read(directory, "weight")["raw"], merged)
+    return transfer(design, errors, picked["pick"], picked["raw"], merged) | {"detection": at}
 
 
 def main() -> int:

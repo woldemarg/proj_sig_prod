@@ -277,7 +277,9 @@ The working directory `<dir>` holds the exports and every result, outside the re
 one pushed commit with the tree unmodified: `provenance` records both, and `shape` refuses to add points to a grid
 file of another design or commit. A grid is `topology.py shape design-scale.json <dir> <arm> --seed S [--batch B]
 --grid NAME [--where KEY=V1,V2 ...]`, once per seed (42, 7, 1234); `--where` replaces or adds a grid's lists, each
-value JSON (a string quoted: `cell='"lift-mutual"'`). A point the file holds is not computed again. Every command
+value JSON (a string quoted: `cell='"lift-mutual"'`). A point the file holds is not computed again, and a stage
+reads only the points at the values decided before it (`scale.holding`): stage 2 those at stage 1's `k0`, stage 3
+those at stage 2's detection, so a grid run with other values is listed as still needed, not read. Every command
 runs with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`.
 
 1. Copy into `<dir>` #278's exports (`l36-qwen3.npz` with its texts, `s360b-qwen3.npz`, `s360b-gemini.npz`), the two
@@ -295,7 +297,7 @@ runs with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`.
    When it replaces today's, grid `grain-check --where k0=<k0>` on what its `need` lists, the quarters with
    `--batch`; `grain` again.
 6. **Stage 3a.** With `IG_EXTRACTOR_URL` set in the environment (never written out): `extraction.py leak
-   design-scale.json <dir>/l36-qwen3 <dir>/leak.json`.
+   design-scale.json <dir>/l36-qwen3.npz <dir>/leak.json`.
 7. **Stage 3b.** Grid `screen` on the decided `dev`, `dev-cyr`, `cal` and `w24` graphs; `scale.py screen`.
 8. **Stage 3c.** Grid `noise3 --where cell=<the shortlist>` on `cal`, `dev` and `dev-cyr`, then `scale.py noise
    design-scale.json <dir> weight`; grid `weight --where cell=<the shortlist>` on `cal`, `dev`, `cal-cyr` and
@@ -324,7 +326,8 @@ runs with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`.
   between two runs (`ig_analytics.lineage`), so the live check of each adopted item reads it there.
 - **Precisions** fixed with the code: stage 1's concept guard is one-sided; an order whose fall is under the premise
   asks no recovery; the worst order is the lowest recovered share of its fall; a refit's quarters before its fit are
-  left out; the stage 3c fall tolerance is per set, since at `eta` 0 the map does not read the kernel.
+  left out; the stage 3c fall tolerance is per set, since at `eta` 0 the map does not read the kernel; `tau` is read
+  on the concepts the term links; the leak check does not pass without a date span asked again.
 
 ## Not covered
 

@@ -60,6 +60,20 @@ def test_a_lone_chance_entity_scores_below_ten_shared_ones_once_the_norm_is_smoo
         assert found[0, 1] < found[2, 3] < 1, kernel  # unsmoothed, the lone entity would score 1
 
 
+def test_the_smoothing_mass_is_read_on_the_concepts_the_term_reaches() -> None:
+    pair = [(4, {1: 2, 2: 1}), (3, {1: 1, 2: 2}), (6, {})]  # with chunks of no entity, so both lift entities 1-2
+    alone = [(5, {7: 2}), (6, {8: 3})]  # each holds an entity no other concept holds: the term never reaches them
+    for kernel in ("cosine", "lift"):
+        weights = []
+        for concepts in (pair, pair + alone):
+            grown, links = built(concepts)
+            rows = sum(members for members, _ in concepts)
+            weights.append(term(grown, links, dict.fromkeys(range(1, 9), 1.0), rows, f"{kernel}-dense", 25))
+        assert weights[0] and [(u, v) for u, v, _ in weights[1]] == [(0, 1)], kernel
+        if kernel == "cosine":  # lift's weight reads q(a) = d_a / N, which the extra rows move
+            assert [w for *_, w in weights[1]] == pytest.approx([w for *_, w in weights[0]]), kernel
+
+
 def test_the_profile_kernels_do_not_move_when_every_chunk_is_duplicated() -> None:
     grown, links = built([(4, {1: 2, 2: 1}), (3, {1: 1, 3: 2}), (5, {2: 3, 3: 1}), (2, {2: 1, 4: 2})])
     anchors = {1: 1.1, 2: 0.4, 3: 0.9, 4: 1.7}  # a fixed entity set: the status rule's bounds are tested apart
