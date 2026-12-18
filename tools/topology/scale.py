@@ -31,11 +31,12 @@ from pathlib import Path
 from typing import Any
 
 import entity_kernels
+import entity_layer
 import joint
 import numpy as np
 import topology
 import verdict
-from entity_layer import entity_edges, layers, without
+from entity_layer import layers, without
 from ig_graph.snapshot import GraphSnapshot
 
 Grids = joint.Grids
@@ -47,6 +48,11 @@ PARTS = ("holds", "floors", "grouping", "guards")
 def arm_of(rule: str, order: str, chosen: str) -> str:
     """Stage 1's arm of a growth rule, an order and a set."""
     return f"s1-{rule}-{order}-{chosen}"
+
+
+def read(directory: Path, name: str) -> Any:
+    """`<directory>/<name>.json`: a result, a decision or a grid's points."""
+    return json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
 
 
 def points(grids: Grids, name: str, values: dict[str, Any]) -> list[dict[str, Any]]:
@@ -81,18 +87,6 @@ def topical(mine: list[dict[str, Any]], bases: list[dict[str, Any]], tolerance: 
     return all(verdict.moved(pairs, f"ami_topic_{level}") >= -tolerance for level in LEVELS)
 
 
-class Needs:
-    """The arms a stage still lacks, in the order it asks for them."""
-
-    def __init__(self, grids: Grids) -> None:
-        self.grids, self.listed = grids, list[str]()
-
-    def have(self, *names: str) -> bool:
-        missing = [name for name in names if name not in self.grids]
-        self.listed += [name for name in missing if name not in self.listed]
-        return not missing
-
-
 def grow(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
     """Stage 1. On `lead`, each order: `own`'s fall of the largest level-2 share (bound off) against today's means;
     a candidate leads when it recovers `recover` of every fall of at least `premise`. A leading candidate passes when,
@@ -102,8 +96,12 @@ def grow(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
     `confirm` (interleaved), on `worst` in its worst order and on the `guard`, by the same rules (on
     `share_not_above`, with no rise); unconfirmed, today's is decided. The decided rule's interleaved graphs of
     `grown` serve the later stages, and `k0` is the median concepts of its `cal` graphs."""
-    rule, needs = design["rule"]["grow"], Needs(grids)
+    rule, need = design["rule"]["grow"], list[str]()
     on, off, orders, lead = rule["on"], rule["off"], rule["orders"], rule["lead"]
+
+    def have(*names: str) -> bool:  # notes the arms still lacking, in the order they are asked for
+        need.extend(name for name in names if name not in grids and name not in need)
+        return all(name in grids for name in names)
 
     def largest(name: str) -> float:
         return median(points(grids, name, off), "l2_largest_share")
@@ -117,8 +115,8 @@ def grow(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
             "ready": ready(mine, own, design, chosen, one_sided=True),
         }
 
-    if not needs.have(*[arm_of(r, o, lead) for r in ["profile", "own", *rule["candidates"]] for o in orders]):
-        return {"need": needs.listed}
+    if not have(*[arm_of(r, o, lead) for r in ["profile", "own", *rule["candidates"]] for o in orders]):
+        return {"need": need}
     falls = {o: round(largest(arm_of("profile", o, lead)) - largest(arm_of("own", o, lead)), 4) for o in orders}
     premise = any(fall >= rule["premise"] for fall in falls.values())
     found: dict[str, dict[str, Any]] = {}
@@ -128,11 +126,11 @@ def grow(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
         found[r] = {"recovered": back, "lead": led, "harm": {}}
         for o in orders if led else []:
             for s in rule["harm"]:
-                if needs.have(arm_of(r, o, s), arm_of("profile", o, s)):
+                if have(arm_of(r, o, s), arm_of("profile", o, s)):
                     found[r]["harm"][f"{o}/{s}"] = harmless(r, o, s, rule["rise"])
     result: dict[str, Any] = {"falls": falls, "premise": premise, "rules": found}
-    if needs.listed:
-        return result | {"need": needs.listed}
+    if need:
+        return result | {"need": need}
     for f in found.values():
         f["passes"] = f["lead"] and all(all(parts.values()) for parts in f["harm"].values())
     pick = next((r for r in rule["candidates"] if found[r]["passes"]), None)
@@ -146,17 +144,17 @@ def grow(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
         confirm = {
             f"{o}/{s}": harmless(pick, o, s, 0.0 if s in rule["share_not_above"] else rule["rise"])
             for o, s in listed
-            if needs.have(arm_of(pick, o, s), arm_of("profile", o, s))
+            if have(arm_of(pick, o, s), arm_of("profile", o, s))
         }
         result |= {"worst": worst, "confirm": confirm}
-        if needs.listed:
-            return result | {"need": needs.listed}
+        if need:
+            return result | {"need": need}
         result["confirmed"] = all(all(parts.values()) for parts in confirm.values())
     decided = pick if pick and result["confirmed"] else "profile"
     graphs = {s: arm_of(decided, "interleaved", s) for s in rule["grown"]}
     result["decided"] = decided
-    if not needs.have(*graphs.values()):
-        return result | {"need": needs.listed}
+    if not have(*graphs.values()):
+        return result | {"need": need}
     return result | {"k0": median(points(grids, graphs["cal"], on), "concepts"), "graphs": graphs, "need": []}
 
 
@@ -224,22 +222,24 @@ def screen(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
     of the `precision_sets`, and today's beside them."""
     rule = design["rule"]["screen"]
 
-    def read(chosen: str, cell: str, key: str) -> float:
+    def valued(chosen: str, cell: str, key: str) -> float:
         found = [joint.at(grid, {"cell": cell, "drop": rule["drop"]})[key] for grid in grids[chosen]]
         return float(statistics.median(-1.0 if value is None else value for value in found))
 
     excluded = {}
     for cell in rule["cells"]:
         why = []
-        if any(read(s, cell, "reach") < rule["reach"] * read(s, rule["control"], "reach") for s in rule["reach_sets"]):
+        if any(
+            valued(s, cell, "reach") < rule["reach"] * valued(s, rule["control"], "reach") for s in rule["reach_sets"]
+        ):
             why.append("reach")
-        if read(rule["wide"], cell, "edges_per_concept") > rule["cost"] * read(
+        if valued(rule["wide"], cell, "edges_per_concept") > rule["cost"] * valued(
             rule["narrow"], cell, "edges_per_concept"
         ):
             why.append("cost")
         if why:
             excluded[cell] = why
-    precision = {c: min(read(s, c, "precision") for s in rule["precision_sets"]) for c in rule["cells"]}
+    precision = {c: min(valued(s, c, "precision") for s in rule["precision_sets"]) for c in rule["cells"]}
     kept = sorted((c for c in rule["cells"] if c not in excluded and c != rule["control"]), key=lambda c: -precision[c])
     return {"excluded": excluded, "precision": precision, "shortlist": [*kept[: rule["others"]], rule["control"]]}
 
@@ -288,7 +288,7 @@ def transfer(
 
     passed = {name: judged(name, picked) for name in grids}
     raws = {
-        name: float(statistics.median(p["lambda_ent"] for p in points(grids, name, picked)))
+        name: median(points(grids, name, picked), "lambda_ent")
         for name in grids
         if arms[name]["set"] not in rule["guard"]
     }
@@ -314,12 +314,8 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
     date-labelled mention links and the names left without a mention."""
     given, found = design["controls"], dict[str, Any]()
 
-    def read(name: str) -> dict[str, Any]:
-        loaded: dict[str, Any] = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
-        return loaded
-
     def finals(name: str) -> list[dict[str, Any]]:
-        return [run["curve"][max(run["curve"], key=int)] for run in read(name)["runs"]]
+        return [run["curve"][max(run["curve"], key=int)] for run in read(directory, name)["runs"]]
 
     found["exports"] = all(
         hashlib.sha256((directory / f"{name}.npz").read_bytes()).hexdigest() == sha
@@ -328,34 +324,28 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
     found["reproduce"] = {new: finals(new) == finals(old) for new, old in given["reproduce"].items()}
     graph, prefix = given["graph"], given["prefix"]
     stems = [verdict.stem(design, graph, seed) for seed in design["seeds"]]
-    last = max(read(graph)["runs"][0]["curve"], key=int)
+    last = max(read(directory, graph)["runs"][0]["curve"], key=int)
     found["last_quarter"] = all(
         same(directory / f"{s}.snapshot.npz", directory / f"{s}.b{last}.snapshot.npz") for s in stems
     )
-    early = [run["curve"][str(prefix["batch"])] for run in read(prefix["of"])["runs"]]
+    early = [run["curve"][str(prefix["batch"])] for run in read(directory, prefix["of"])["runs"]]
     found["prefix"] = early == finals(prefix["arm"]) and all(
-        json.loads(
-            (directory / f"{verdict.stem(design, prefix['of'], seed)}.b{prefix['batch']}.s1.shape.json").read_text(
-                encoding="utf-8"
-            )
-        )
-        == json.loads(
-            (directory / f"{verdict.stem(design, prefix['arm'], seed)}.s1.shape.json").read_text(encoding="utf-8")
-        )
+        read(directory, f"{verdict.stem(design, prefix['of'], seed)}.b{prefix['batch']}.s1.shape")
+        == read(directory, f"{verdict.stem(design, prefix['arm'], seed)}.s1.shape")
         for seed in design["seeds"]
     )
-    result = read(graph)
+    result = read(directory, graph)
     data = topology.prepare(topology.load(directory, topology.vectors_of(design, result["arm"])), result["arm"], design)
     with np.load(directory / f"{stems[0]}.snapshot.npz") as saved:
         grown = GraphSnapshot(*(saved[key] for key in topology.SAVED), *([np.empty(0)] * 3))
     links, anchors = layers(data, topology.STACK_CAPS)["mention"]
-    own = [(lo, hi, w) for lo, hi, _, _, w in entity_edges(grown, links, anchors)]
+    own = entity_layer.term(grown, links, anchors)  # the product's supergraph against its copy written out
     found["kernel"] = entity_kernels.term(grown, links, anchors, len(data["x"]), "today-dense", 25) == own
     found["factor"] = (
         all(  # the `factor` grid, one detection at the profile's seed at a factor of 1, is the run's panel
             all(point[key] == panel[key] for key in set(point) & set(panel) - {"caps"})
             for point, panel in zip(
-                (json.loads((directory / f"{s}.factor.shape.json").read_text(encoding="utf-8"))[0] for s in stems),
+                (read(directory, f"{s}.factor.shape")[0] for s in stems),
                 finals(graph),
                 strict=True,
             )
@@ -404,7 +394,7 @@ def settled(scripts: np.ndarray, ends: np.ndarray, rows: int | None) -> int:
 
 def quarters(design: dict[str, Any], directory: Path, arm: str, chosen: str) -> list[str]:
     """`<set>@b<batch>` of an arm's earlier quarters, from its result's curve, from the batch its rule is `settled`."""
-    result = json.loads((directory / f"{arm}.json").read_text(encoding="utf-8"))
+    result = read(directory, arm)
     curve, rows = sorted(int(b) for b in result["runs"][0]["curve"]), (result["arm"].get("refit") or {}).get("rows")
     first = 1
     if rows:
@@ -420,16 +410,11 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
     if command == "grow":
         listed = [arm["name"] for arm in design["arms"] if arm.get("stage") == "S1"]
         return grow(design, joint.grids_of(design, directory, rule["grow"]["grid"], listed))
-    decided = json.loads((directory / "grow.json").read_text(encoding="utf-8"))
-    graphs: dict[str, str] = decided["graphs"]
+    graphs: dict[str, str] = read(directory, "grow")["graphs"]
 
     def stage(grid: str, names: list[str]) -> tuple[Grids, list[str]]:
         found = stage_grids(design, directory, grid, graphs, names)
         return found, [f"{n}:{grid}" for n in names if n not in found]
-
-    def stored(file: str) -> dict[str, Any]:
-        loaded: dict[str, Any] = json.loads((directory / f"{file}.json").read_text(encoding="utf-8"))
-        return loaded
 
     if command == "noise":
         assert name is not None
@@ -440,7 +425,7 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
         noise = joint.noise(chosen, {s: found[s] for s in chosen["gain"]}, {s: found[s] for s in chosen["fall"]})
         return noise | {"tolerance": max(chosen.get("floor_fall", 0.0), *noise["fall"].values())}
     if command == "grain":
-        tolerance = stored("noise-grain")["tolerance"]
+        tolerance = read(directory, "noise-grain")["tolerance"]
         found, need = stage(rule["grain"]["grid"], rule["grain"]["selection"])
         if need:
             return {"need": need}
@@ -454,17 +439,17 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
             return picked | {"need": need}
         return picked | {"check": grain_check(design, tolerance, picked["pick"], picked["won"], found)}
     if command == "screen":
-        read = rule["screen"]
+        sets = rule["screen"]
         found, need = stage(
-            read["grid"], sorted({*read["reach_sets"], *read["precision_sets"], read["wide"], read["narrow"]})
+            sets["grid"], sorted({*sets["reach_sets"], *sets["precision_sets"], sets["wide"], sets["narrow"]})
         )
         return {"need": need} if need else screen(design, found)
-    noise = stored("noise-weight")
+    noise = read(directory, "noise-weight")
     if command == "weight":
         chosen = rule["joint"]["pick"]
         found, need = stage(rule["joint"]["grid"], [*chosen["selection"], *chosen["twins"]])
-        return {"need": need} if need else weight(design, noise, found, stored("screen")["shortlist"])
-    picked = stored("weight")["pick"]
+        return {"need": need} if need else weight(design, noise, found, read(directory, "screen")["shortlist"])
+    picked = read(directory, "weight")["pick"]
     if picked is None:
         return {"pick": None, "propose": False}
     transfer_rule = rule["transfer"]
@@ -476,7 +461,7 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
     if need or more:
         return {"need": need + more}
     merged = {n: [g + r for g, r in zip(found[n], raws[n], strict=True)] if n in raws else found[n] for n in found}
-    return transfer(design, noise, picked, stored("weight")["raw"], merged)
+    return transfer(design, noise, picked, read(directory, "weight")["raw"], merged)
 
 
 def main() -> int:
@@ -490,12 +475,7 @@ def main() -> int:
     if args.command == "controls":
         found = controls(design, args.dir)
     else:
-        checked = (
-            json.loads((args.dir / "controls.json").read_text(encoding="utf-8"))
-            if (args.dir / "controls.json").exists()
-            else {}
-        )
-        if checked.get("passed") is not True:
+        if not (args.dir / "controls.json").exists() or read(args.dir, "controls").get("passed") is not True:
             raise SystemExit("no stage: the controls have not passed (scale.py controls)")
         found = run(args.command, design, args.dir, args.name)
     found["provenance"] = topology.provenance(args.design)

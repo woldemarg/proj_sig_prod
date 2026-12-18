@@ -56,4 +56,5 @@ def test_a_label_left_out_leaks_where_its_spans_return_under_another_and_moves_t
     found = leak(full, without, "date", {"returned": 0.5, "changed": 0.5})
     assert found == {"texts": 2, "spans": 3, "returned": 0.3333, "others": 2, "changed": 1.5, "passed": False}
     assert leak(full, [None, without[1]], "date", {"returned": 0.5, "changed": 2})["texts"] == 1  # a refusal
+    assert leak([None, full[1]], without, "date", {"returned": 0.5, "changed": 2})["texts"] == 1  # either way
     assert leak(full[:1], [[span(10, 14, "person", 0.8)]], "date", {"returned": 0.05, "changed": 0.02})["passed"]

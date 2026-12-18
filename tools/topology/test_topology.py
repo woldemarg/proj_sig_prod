@@ -574,6 +574,8 @@ def test_the_panel_holds_the_entity_share_and_the_held_out_cohesion() -> None:
     assert all(-0.5 <= found[f"{n}_{level}"] <= 1 for found in (zero, half) for n in names for level in ("l1", "l2"))
     held = held_out(grown, *layers(data, STACK_CAPS)["mention"])
     assert panel(grown, cfg, data, ANALYTICS, held=held) == half  # the halves computed once give the same panel
+    empty = panel(grown, cfg, data, ANALYTICS.model_copy(update={"lambda_ent": 0.5}), entity=[])
+    assert empty["entity_share"] == 0 and empty["ami_topic_l1"] == zero["ami_topic_l1"]  # a kernel that links nothing
 
 
 def test_a_run_keeps_every_seed_s_graph_and_shape_reads_the_one_named(

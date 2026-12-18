@@ -32,7 +32,7 @@ import os
 import random
 import sys
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -117,30 +117,30 @@ def same(
 
 
 def leak(
-    full: Sequence[list[dict[str, Any]]],
+    full: Sequence[list[dict[str, Any]] | None],
     reduced: Sequence[list[dict[str, Any]] | None],
     label: str,
     bounds: dict[str, float],
 ) -> dict[str, Any]:
     """Stage 3a's check (`docs/plans/scale-rehearsal-experiments.md`): texts asked with every label (`full`) and
-    without `label` (`reduced`, none where the route refused). `returned`: the share of the label's spans that another
-    span of the reduced request overlaps; `changed`: the other spans the reduced request lacks or adds, apart from
-    those over a former span of the label, over the other spans. Dropping the label `passed` when both are under
-    their `bounds`."""
+    without `label` (`reduced`); a text the route refused either way is left out. `returned`: the share of the label's
+    spans that another span of the reduced request overlaps; `changed`: the other spans the reduced request lacks or
+    adds, apart from those over a former span of the label, over the other spans. Dropping the label `passed` when
+    both are under their `bounds`."""
+
+    def overlaps(start: int, end: int, spans: Iterable[tuple[int, ...]]) -> bool:
+        return any(start < span[1] and span[0] < end for span in spans)
+
     texts = spans = returned = others = changed = 0
     for mine, theirs in zip(full, reduced, strict=True):
-        if theirs is None:
+        if mine is None or theirs is None:
             continue
         dated = [(e["start"], e["end"]) for e in mine if e["label"] == label]
         kept = {(e["start"], e["end"], e["label"]) for e in mine if e["label"] != label}
         given = {(e["start"], e["end"], e["label"]) for e in theirs}
-
-        def over(start: int, end: int, dated: list[tuple[int, int]] = dated) -> bool:
-            return any(start < b and a < end for a, b in dated)
-
         texts, spans, others = texts + 1, spans + len(dated), others + len(kept)
-        returned += sum(any(start < b and a < end for start, end, _ in given) for a, b in dated)
-        changed += len(kept - given) + sum(not over(start, end) for start, end, _ in given - kept)
+        returned += sum(overlaps(a, b, given) for a, b in dated)
+        changed += len(kept - given) + sum(not overlaps(start, end, dated) for start, end, _ in given - kept)
     found = {"texts": texts, "spans": spans, "returned": round(returned / spans, 4) if spans else 0.0}
     found |= {"others": others, "changed": round(changed / others, 4) if others else 0.0}
     return found | {"passed": found["returned"] < bounds["returned"] and found["changed"] < bounds["changed"]}
@@ -213,8 +213,7 @@ def main() -> int:
         full, refused = ask(chosen, dates["threshold"])
         named = topology.profiles("ig_entity", "multilingual")["labels"]
         reduced = ask(chosen, dates["threshold"], [name for name in named if name != dates["label"]])[0]
-        both = [(mine, theirs) for mine, theirs in zip(full, reduced, strict=True) if mine is not None]
-        leaked_at = leak([mine for mine, _ in both], [theirs for _, theirs in both], dates["label"], dates)
+        leaked_at = leak(full, reduced, dates["label"], dates)
         leaked_at |= {"chunks_with_the_label": len(rows), "refused_full": refused}
         args.out.write_text(json.dumps(leaked_at, indent=1), encoding="utf-8")
         print(json.dumps(leaked_at, indent=1))

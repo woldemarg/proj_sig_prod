@@ -428,8 +428,8 @@ def panel(
         for kind, (links, anchors) in entity_layers.items()
     }
     found = exports["mention"]
-    mentions = supergraph.edges(found, analytics.lambda_sem, 0.0 if entity else analytics.lambda_ent)
-    if entity and (weight := analytics.lambda_ent):
+    mentions = supergraph.edges(found, analytics.lambda_sem, 0.0 if entity is not None else analytics.lambda_ent)
+    if entity is not None and (weight := analytics.lambda_ent):
         mentions = merged(mentions, [(lo, hi, weight * s, 0.0, weight * s) for lo, hi, s in entity])
     names = supergraph.edges(exports["name"], 0.0, name_weight) if name_weight and "name" in exports else []
     edges = merged(mentions, names) if names else mentions

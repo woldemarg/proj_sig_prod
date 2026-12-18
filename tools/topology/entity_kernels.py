@@ -25,7 +25,7 @@ from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
-from entity_layer import Term, entity_edges, holdings, incident, major, share
+from entity_layer import Term, holdings, incident, major, share
 from ig_graph.snapshot import GraphSnapshot
 from scipy import sparse
 
@@ -101,8 +101,8 @@ def term(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float], row
     """A cell's entity term at weight 1, `(lo, hi, weight)` per pair, over the links `(row, entity)` of the layer's
     bridging `anchors` among `rows` chunks."""
     kernel, frame = cell.split("-")
-    if kernel == "today":
-        found = [(lo, hi, w) for lo, hi, _, _, w in entity_edges(grown, links, anchors)]
+    if kernel == "today":  # the supergraph's sum written out, held to it bit for bit (`scale.controls`, the tests)
+        found = shared(holdings(grown, links), anchors)
     elif kernel == "relative":
         members = np.bincount(grown.act_concept, minlength=len(grown.centroids))
         found = shared(((u, a, f / members[u]) for u, a, f in holdings(grown, links)), anchors)
@@ -119,15 +119,15 @@ def edges(cell: str, rows: int, peers: int) -> Term:
     ]
 
 
-def rho(semantic: Pairs, entity: Pairs, size: int, lambda_sem: float, reach: float = REACH) -> float:
+def rho(semantic: Pairs, entity: Pairs, size: int, lambda_sem: float) -> float:
     """The scale that puts the entity term against the semantic one: the semantic weight a concept, over the entity
-    weight a concept the term reaches, faded by the share of concepts it reaches where that is under `reach`."""
+    weight a concept the term reaches, faded by the share of concepts it reaches where that is under `REACH`."""
     reached = {u for lo, hi, _ in entity for u in (lo, hi)}
     if not reached:
         return 0.0
     per_semantic = lambda_sem * sum(c for _, _, c in semantic) / size
     per_entity = sum(s for _, _, s in entity) / len(reached)
-    return per_semantic / per_entity * min(1.0, len(reached) / size / reach)
+    return per_semantic / per_entity * min(1.0, len(reached) / size / REACH)
 
 
 def screened(
@@ -158,15 +158,11 @@ def screened(
 def medians(panels: list[dict[str, Any]]) -> dict[str, Any]:
     """Panels of one map detected at several seeds as one: each number the median of its values, anything else the
     first panel's."""
-    if len(panels) == 1:
-        return panels[0]
 
-    def numbers(key: str) -> list[float] | None:
-        found = [p.get(key) for p in panels]
-        ok = all(isinstance(v, int | float) and not isinstance(v, bool) for v in found)
-        return [float(v) for v in found if isinstance(v, int | float)] if ok else None
+    def number(value: Any) -> bool:
+        return isinstance(value, int | float) and not isinstance(value, bool)
 
     return {
-        key: (statistics.median(seen) if (seen := numbers(key)) is not None else value)
+        key: statistics.median(p[key] for p in panels) if all(number(p.get(key)) for p in panels) else value
         for key, value in panels[0].items()
     }

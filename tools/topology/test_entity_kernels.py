@@ -100,10 +100,10 @@ def test_the_mutual_frame_is_the_engine_s_neighbour_rule() -> None:
 
 def test_the_weight_s_scale_fades_only_when_the_term_reaches_under_half_the_concepts() -> None:
     semantic = [(0, 1, 0.5), (2, 3, 0.5)]  # 1.0 over four concepts: 0.25 a concept
-    assert rho(semantic, [(0, 1, 0.4), (2, 3, 0.6)], 4, 1.0, 0.5) == pytest.approx(0.25 / 0.25)
-    assert rho(semantic, [(0, 1, 1.0)], 4, 1.0, 0.5) == pytest.approx(0.25 / 0.5)  # half the concepts: no fade
-    assert rho(semantic, [(0, 1, 1.0)], 8, 1.0, 0.5) == pytest.approx(0.125 / 0.5 * 0.5)  # a quarter: halved
-    assert rho(semantic, [], 4, 1.0, 0.5) == 0.0
+    assert rho(semantic, [(0, 1, 0.4), (2, 3, 0.6)], 4, 1.0) == pytest.approx(0.25 / 0.25)
+    assert rho(semantic, [(0, 1, 1.0)], 4, 1.0) == pytest.approx(0.25 / 0.5)  # half the concepts: no fade
+    assert rho(semantic, [(0, 1, 1.0)], 8, 1.0) == pytest.approx(0.125 / 0.5 * 0.5)  # a quarter: halved
+    assert rho(semantic, [], 4, 1.0) == 0.0
 
 
 def test_detections_of_one_map_give_each_number_s_median_and_the_first_of_anything_else() -> None:
@@ -111,7 +111,7 @@ def test_detections_of_one_map_give_each_number_s_median_and_the_first_of_anythi
         {"n": n, "share": s, "card": {"k": n}, "flag": True, "none": None} for n, s in ((3, 0.4), (5, 0.1), (4, 0.9))
     ]
     assert medians(panels) == {"n": 4, "share": 0.4, "card": {"k": 3}, "flag": True, "none": None}
-    assert medians(panels[:1]) is panels[0]
+    assert medians(panels[:1]) == panels[0]
     assert medians([{"m": 1}, {"m": None}]) == {"m": 1}  # a number some detection lacks is not a median
 
 
