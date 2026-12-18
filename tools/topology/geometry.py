@@ -39,7 +39,7 @@ LANGUAGES = ("en", "uk", "ru")
 
 def unit(x: np.ndarray) -> np.ndarray:
     norms = np.linalg.norm(x, axis=1, keepdims=True)
-    return (x / np.where(norms == 0, 1, norms)).astype(np.float32)
+    return np.asarray(x / np.where(norms == 0, 1, norms), dtype=np.float32)
 
 
 def group(text: str) -> str:
@@ -117,7 +117,8 @@ def pair_cosines(x: np.ndarray, pairs: int = PAIRS, seed: int = 0) -> np.ndarray
     rng = np.random.default_rng(seed)
     a = rng.integers(0, len(x), pairs)
     b = (a + rng.integers(1, len(x), pairs)) % len(x)  # never the row itself
-    return np.sort(np.einsum("ij,ij->i", x[a].astype(np.float64), x[b].astype(np.float64)))
+    cosines: np.ndarray = np.einsum("ij,ij->i", x[a].astype(np.float64), x[b].astype(np.float64))
+    return np.sort(cosines)
 
 
 def neighbours(x: np.ndarray, k: int = NEIGHBOURS) -> tuple[np.ndarray, np.ndarray]:

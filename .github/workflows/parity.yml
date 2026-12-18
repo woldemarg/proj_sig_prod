@@ -22,7 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: docker build --build-arg PACKAGE=ig-graph -t ig-graph .
-      - run: docker run --rm --read-only -v "$PWD:/repo:ro" -w /repo ig-graph python tools/parity/parity.py replay
+      - run: grep -m1 'model name' /proc/cpuinfo; grep -o 'avx512[a-z_]*' /proc/cpuinfo | sort -u | tr '\n' ' '
+      - run: docker run --rm --read-only -e PYTHONFAULTHANDLER=1 -v "$PWD:/repo:ro" -w /repo ig-graph python tools/parity/parity.py replay
 
   service:  # layer (a): the service path equals the engine in memory, batch by batch (tests/test_latent_parity.py);
     # the reference corpus's communities in two levels (tests/test_analytics_levels.py)
@@ -30,7 +31,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg17-bookworm
+        image: pgvector/pgvector:1.0.0-pg17-bookworm
         env:
           POSTGRES_PASSWORD: postgres
         ports:

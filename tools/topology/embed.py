@@ -103,7 +103,8 @@ def main() -> int:
             return dict(answer.json())
 
         x = embed(texts, args.task, route["dimensions"], route["max_batch"], post)
-    np.savez_compressed(args.out, **(source | {"x": x}))
+    source["x"] = x
+    np.savez_compressed(args.out, **source)
     return 0
 
 

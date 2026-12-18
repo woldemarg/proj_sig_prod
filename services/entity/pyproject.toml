@@ -2,7 +2,7 @@
 name = "ig-entity"
 version = "0.1.0"
 description = "The entity service: mentions, the entity registry and the link-change feed"
-requires-python = "==3.12.*"
+requires-python = "==3.15.*"
 dependencies = ["ig-common", "uvicorn>=0.55.0"]
 
 [project.optional-dependencies]
@@ -13,5 +13,5 @@ model = ["gliner==0.2.29", "protobuf==7.37.0"]
 ig-common = { workspace = true }
 
 [build-system]
-requires = ["uv_build>=0.13,<0.14"]
+requires = ["uv_build>=0.13.15,<0.14"]
 build-backend = "uv_build"

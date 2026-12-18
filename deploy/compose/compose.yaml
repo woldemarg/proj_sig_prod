@@ -14,7 +14,7 @@ x-probe: &probe
 
 services:
   postgres:
-    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    image: pgvector/pgvector:1.0.0-pg17-bookworm
     environment:
       POSTGRES_DB: insightgraph
       POSTGRES_PASSWORD: ${IG_POSTGRES_PASSWORD:-postgres}
@@ -40,7 +40,7 @@ services:
       postgres: { condition: service_healthy }
 
   credentials:  # gives the runtime roles their passwords, then exits; a platform's secret store does this (11 §4)
-    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    image: pgvector/pgvector:1.0.0-pg17-bookworm
     command: ["psql", "-v", "ON_ERROR_STOP=1", "-v", "coordinator=${IG_COORDINATOR_DB_PASSWORD:-coordinator}",
               "-v", "ingestion=${IG_INGESTION_DB_PASSWORD:-ingestion}", "-v", "graph=${IG_GRAPH_DB_PASSWORD:-graph}",
               "-v", "entity=${IG_ENTITY_DB_PASSWORD:-entity}", "-v", "analytics=${IG_ANALYTICS_DB_PASSWORD:-analytics}",
@@ -179,7 +179,7 @@ services:
 
   proxy:  # the edge (11 §6, PL-36): a token per role names a fixed identity; routes to the three APIs and diagnostics
     <<: *hardened
-    image: caddy:2.11.4-alpine
+    image: caddy:2.11.9-alpine
     user: "65534:65534"  # nobody: the image names no user of its own
     cap_add: [NET_BIND_SERVICE]  # held by the image's binary, without which it does not start; it listens on 8080
     environment:

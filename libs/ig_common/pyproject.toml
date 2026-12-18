@@ -2,11 +2,11 @@
 name = "ig-common"
 version = "0.1.0"
 description = "Code shared by the InsightGraph services"
-requires-python = "==3.12.*"
+requires-python = "==3.15.*"
 dependencies = [
     "fastapi>=0.165.1",
     "httpx>=0.29.0",
-    "psycopg[binary]>=3.3.9",
+    "psycopg[binary]>=3.3.10",
     "psycopg-pool>=3.3.3",
     # the Cyrillic lemmas of `forms` (03 §3.2): pinned, since a key rests on them; another version is a new resolution
     # profile. pymorphy3 is MIT; the dictionaries' data is CC BY-SA 3.0, and the Ukrainian package also names GPLv3
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-vectors = ["numpy==2.4.6"]  # `centring`, for the services that read the latent layer's vectors
+vectors = ["numpy==2.6.0rc1"]  # `centring`, for the services that read the latent layer's vectors
 
 [build-system]
 requires = ["uv_build>=0.13,<0.14"]

@@ -131,7 +131,7 @@ def _failure(response: httpx.Response, method: str, path: str) -> JobFailed:
     try:
         error = response.json()["error"]
         code, retryable = str(error["code"]), bool(error["retryable"])
-    except (ValueError, KeyError, TypeError):
+    except ValueError, KeyError, TypeError:
         code, retryable = "upstream_error", response.status_code >= 500
     return JobFailed(code, f"the gateway answered {response.status_code} to {method} {path}", retryable)
 
@@ -204,7 +204,7 @@ def _streamed(
     except httpx.HTTPError as failure:
         message = f"the gateway's stream failed: {type(failure).__name__}"
         raise JobFailed("dependency_unavailable", message, retryable=True) from None
-    except (ValueError, KeyError, TypeError, AttributeError):  # a chunk that is not one, as `_failure` reads a body
+    except ValueError, KeyError, TypeError, AttributeError:  # a chunk that is not one, as `_failure` reads a body
         raise JobFailed("upstream_error", "the gateway's stream held an unreadable chunk", retryable=True) from None
     if finish is None or usage is None:
         raise JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True)

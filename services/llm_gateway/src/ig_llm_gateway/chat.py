@@ -167,11 +167,11 @@ async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
         return answered(await sdk.messages.create(**call.arguments()), backend)
     except anthropic.APIError as error:
         raise failure(error, backend) from None
-    except (ValueError, AttributeError, TypeError):  # invalid JSON, a text body, or a message without its fields
+    except ValueError, AttributeError, TypeError:  # invalid JSON, a text body, or a message without its fields
         raise shapeless(backend) from None
 
 
-async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> AsyncGenerator[Piece, None]:
+async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> AsyncGenerator[Piece]:
     """One streamed attempt at `call` on `backend`: each text delta as it comes, then the closing `Answer` with the
     finish and the usage, its text empty. It fails as `complete` does, also after text came: an error event, a broken,
     shapeless or unfinished stream, a refusal. Closing it closes the provider's stream."""
@@ -192,7 +192,7 @@ async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
                     yield Piece(begun.id, begun.model, event.delta.text)
     except anthropic.APIError as error:
         raise failure(error, backend) from None
-    except (ValueError, AttributeError, TypeError):
+    except ValueError, AttributeError, TypeError:
         raise shapeless(backend) from None
     if begun is None or stopped is None:
         raise ApiError("upstream_error", f"the stream of backend {backend} ended before its message did")
