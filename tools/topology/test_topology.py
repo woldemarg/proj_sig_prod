@@ -791,7 +791,8 @@ def test_script_means_fitted_on_a_set_s_first_rows_and_drawn_towards_the_profile
 
 
 def test_a_static_arm_may_refit_its_profile_s_means_on_its_own_rows(tmp_path: Path) -> None:
-    data = labelled() | {"scripts": np.where(np.arange(120) % 3 == 0, "CYRILLIC", "LATIN")}
+    data = labelled()
+    data["scripts"] = np.where(np.arange(120) % 3 == 0, "CYRILLIC", "LATIN")
     np.savez(tmp_path / "s360-toy.npz", **data)
     arm = {"means": "profile:qwen3-multilingual", "embedder": "toy", "set": "all", "order": "interleaved"}
     found = topology.means_of(multi(), arm | {"refit": {"rows": 30, "shrink": 0}}, tmp_path)
@@ -853,7 +854,7 @@ def test_a_grid_point_reads_its_map_at_each_detection_seed_its_grain_its_cell_an
     assert "date" in dated["card"]["labels"] and "date" not in undated["card"]["labels"]
     (screen,) = shape(design, tmp_path, "toy", None, base | {"cell": ["cosine-dense"], "screen": [True]})
     assert 0 < screen["reach"] <= 1 and "communities_l1" not in screen  # read without detection
-    pinned = base | {"cell": ["lift-dense"], "caps": [[10, 20]], "screen": [True]}
+    pinned: dict[str, list[Any]] = base | {"cell": ["lift-dense"], "caps": [[10, 20]], "screen": [True]}
     assert shape(design, tmp_path, "toy", None, pinned)[0]["caps"] == [10, 20]  # a cap named over the kernel's
     (unset,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "grain": [1], "k0": [None]})
     assert unset == plain | {"grain": 1, "k0": None}  # a k0 not filled in yet: no factor
