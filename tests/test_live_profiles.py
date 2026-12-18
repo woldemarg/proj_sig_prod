@@ -75,6 +75,16 @@ def test_the_live_chunking_is_parity_s_cut_at_what_the_multilingual_extractor_re
     assert live == parity | {"name": "multilingual", "config": parity["config"] | size}
 
 
+def test_the_multilingual_extractor_names_the_reference_s_labels_but_date_and_parity_keeps_all_seven() -> None:
+    """PL-127: dates link unrelated topics most, so the live extractor leaves `date` out; `parity`'s labels are the
+    header of the recorded mentions, the reference fixture's."""
+    labels = {p["name"]: p["config"]["labels"] for p in profile_set("ig_entity") if p["kind"] == "extractor"}
+    recorded = json.loads((ROOT / "fixtures/reference/mentions.json").read_text(encoding="utf-8"))
+    header = recorded["cache"]["header"]["config"]["labels"]
+    assert labels["parity"] == header and len(header) == 7 and "date" in header
+    assert labels["multilingual"] == [label for label in header if label != "date"]
+
+
 @needs_database
 def test_a_registered_qwen3_profile_that_no_corpus_binds_holds_ingestion_back_only_once_bound(url: str) -> None:
     started(url)
