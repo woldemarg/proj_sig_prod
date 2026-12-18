@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:  # the database tests create their own database on it and drop it
-        image: pgvector/pgvector:0.8.7-pg17-bookworm
+        image: pgvector/pgvector:1.0.0-pg17-bookworm
         env:
           POSTGRES_PASSWORD: postgres
         ports:
