@@ -2,21 +2,27 @@
 
 Question ([plan](../plans/scale-mechanisms.md), S1.4a): may a growth run learn each script's mean over its first `N`
 rows, freeze it and move the concepts it has grown with it, where today every batch is centred on the profile's
-means? Every arm and rule number was fixed in `tools/topology/design-centring.json` before the first online arm was
-grown. Every result carries one commit (`5700429`), one design hash (`cfe239ea…`) and an unmodified tree, under
-numpy 2.6.0rc1, scipy 1.18.1, scikit-learn 1.9.1, igraph 1.0.0 and leidenalg 0.12.0. No new load, no paid call, no
-GPU. Numbers marked **read-out** decide nothing.
+means? Every rule number was fixed in `tools/topology/design-centring.json` on 2026-12-18, before the first arm of
+this run was grown, and its arms the same day, before the first online arm. The decision, the 42 online arms (one
+grown twice) and the reproduce control's regrowth carry one commit (`5700429`), one design hash (`cfe239ea…`) and an
+unmodified tree, under numpy 2.6.0rc1, scipy 1.18.1, scikit-learn 1.9.1, igraph 1.0.0 and leidenalg 0.12.0. The 14
+baselines reused from #282 (`profile`, `own` and `refit-2000`) carry #282's commit and design, under numpy 2.4.6,
+scipy 1.18.0 and scikit-learn 1.9.0. Of the four `profile` arms grown here, one (and several `profile` grain grids)
+ran at `5700429`'s tree before a rebase, and three at the branch's first commit, two of them from a modified tree and
+one under that commit's design; one of the two, `cal` blocked, the baseline of a deciding miss, regrown at the
+results' commit, gives the same panels at every quarter and seed, the same graph and the same means. No new load, no
+paid call, no GPU. Numbers marked **read-out** decide nothing; every rule's numbers on every form, set, order and seed
+are in the decision file `scale.py centring` writes, which the tables below summarise.
 
 ## Answer
 
 **Online centring leaves S1: the growth keeps the profile's means.** Two forms passed rules 1–3 on `dev` in all three
 arrival orders, `online-2000-raw` and `online-6000-scaled`. Each then missed rule 1 on `cal`, a harm set, in one or
-two arrival orders and at one growth seed each: a part of the readiness check that today's map passes there failed
-at that seed. No form passed rules
-1–3 everywhere, so the plan's decision is `leave` (`scale.py centring`): S1.4b is not built, and the live gate runs
+two arrival orders, and `online-2000-raw` also on the thin set `l36-cyr`, each at one growth seed: a part of the
+readiness check that today's map passes there failed at that seed. No form passed rules 1–3 everywhere, so the plan's decision is `leave` (`scale.py centring`): S1.4b is not built, and the live gate runs
 without it.
 
-- **The misses are narrow.** Of the readiness parts the two forms failed on the harm sets:
+- **The misses are narrow.** Of the readiness parts the two forms failed on the sets that decide:
   - level 1 over level 2 at 1.43, under the floor of 1.5 that today's map meets exactly at every seed (one more level-2
     community: 10 over 7);
   - the ten largest concepts at 0.294 of the memberships, above today's bound of 0.287;
@@ -34,12 +40,12 @@ arms; four `profile` arms #282 lacked were grown here (`blocked` and `topics` on
 
 | Set | Rows | Latin | Cyrillic | Other | Role |
 |---|---:|---:|---:|---|---|
-| `dev` | 7,129 | 3,185 | 3,941 | 3 | stage A, three orders |
+| `dev` | 7,129 | 3,185 | 3,941 | 3 without letters | stage A, three orders |
 | `cal` | 6,883 | 3,355 | 3,525 | 3 without letters | harm, three orders |
-| `dev-cyr` | 4,038 | 95 | 3,941 | – | harm, three orders |
+| `dev-cyr` | 4,038 | 95 | 3,941 | 2 without letters | harm, three orders |
 | `l36` | 23,204 | 10,434 | 12,757 | 11 without letters, 2 CJK | wide (rule 7) |
-| `l36-cyr` | 13,121 | 357 | 12,757 | – | thin (rule 5) |
-| `g-val` | 2,578 | 1,265 | 1,308 | 5 | guard (Gemini, keyed by language group) |
+| `l36-cyr` | 13,121 | 357 | 12,757 | 5 without letters, 2 CJK | thin (rule 5) |
+| `g-val` | 2,578 | 1,270 | 1,308 | – | guard (Gemini, keyed by language group: 5 texts without letters count as Latin) |
 
 `N` 6,000 is reached in both scripts only on `l36`; `N` 2,000 on `cal`, `dev` and `l36`. On `l36-cyr` the Latin rows
 stay under a quarter of either `N`, as rule 5 asks.
@@ -71,8 +77,9 @@ hold in every order. Rules 4 and 6 are read here too, and decide only at the pic
 ## Stage B: the harm sets, the wide, the thin and the guard
 
 The two forms that went on, on `cal` and `dev-cyr` in three orders, then `l36`, `l36-cyr` and `g-val` interleaved.
-Each cell gives the rules that failed, then the medians over the growth seeds against `profile`'s: level 1's and level
-2's topic agreement (Δ), and the largest level-2 share.
+Each cell gives the rules that failed, then level 1's and level 2's topic agreement as the difference between the
+form's median over the growth seeds and `profile`'s (Δ; rule 2 reads the median of the seed-by-seed changes, so on
+`cal` interleaved and blocked the two signs differ at level 1), and the largest level-2 share's median.
 
 | Cell | `online-2000-raw` | `online-6000-scaled` | `profile`'s share |
 |---|---|---|---:|
@@ -103,6 +110,10 @@ and its members' mean under the final means fell below today's by more than the 
 least 0.01); the median angle is 36.9° for each, against today's 34.9°. On `dev` interleaved it failed for
 `online-2000-raw` (38.5° against 37.4°).
 
+**Rule 5 (one script only)** held for both forms on `l36-cyr`: level-2 language purity rose by 0.000 for each, against
+a tolerance of 0.02, and level 2's topic agreement less its language agreement changed by +0.001 (`online-2000-raw`)
+and +0.032 (`online-6000-scaled`), against 0.02.
+
 ## Read-outs, deciding nothing
 
 - **Rule 7, read although neither form reached it** (`l36`, interleaved, grain on, median seed):
@@ -125,7 +136,7 @@ least 0.01); the median angle is 36.9° for each, against today's 34.9°. On `de
   0.825 interleaved, 0.426 against 0.358 blocked, 0.510 against 0.542 by topics; `online-6000-scaled` 0.727, 0.507
   and 0.415.
 
-## Deviations from the plan
+## Deviations from #295
 
 - **Four shifts, not three.** The plan's form list gained `resultant` in #302's review, so stage A read eight forms.
 - **The `none` control.** #295 asked that a `none` arm at an `N` no set reaches equal `profile`. At a finite `N` a
@@ -137,6 +148,6 @@ least 0.01); the median angle is 36.9° for each, against today's 34.9°. On `de
 - **PL-130 records the exit:** the growth keeps the profile's means; S1.4b (#299) is not built; 04 G-8 says so.
 - **The live gate (S1.5)** runs without online centring: its arms are `base`, `grain` and `all` at the `eta` values,
   `all` without the means.
-- **Issue #280 stays open for the owner** with this finding. The misses are of one seed each on the harm sets, and a
-  rule that reads them with more growth seeds, or a refit of a frozen mean at regrow, needs a pre-registration of
-  its own.
+- **Issue #280 (the growth rule)**, closed on 2026-12-18, gets this finding as a comment; reopening it is the
+  owner's call. The misses are of one seed each on the sets that decide, and a rule that reads them with more growth
+  seeds, or a refit of a frozen mean at regrow, needs a pre-registration of its own.
