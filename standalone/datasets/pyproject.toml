@@ -1,4 +1,4 @@
-# The datasets service: its own project, outside the workspace, whose packages run on Python 3.12; the parser needs 3.14.
+# The datasets service: its own project, outside the workspace, whose packages run on Python 3.15; the parser needs 3.14.
 [project]
 name = "ig-datasets"
 version = "0.1.0"

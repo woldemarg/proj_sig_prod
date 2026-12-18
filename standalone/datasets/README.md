@@ -8,7 +8,7 @@ A processed dataset is sent to a corpus of its own through the stack's ingestion
 what the library wrote, or the text file itself) becomes a document, the corpus is sealed, and the stack builds the
 graph. The rest of what the library wrote stays in the folder.
 
-It is a project of its own, outside the workspace: the library needs Python 3.14, the stack's services run on 3.12.
+It is a project of its own, outside the workspace: the library needs Python 3.14, the stack's services run on 3.15.
 The library's repository is private, so this machine needs access to it.
 
 ## Once a machine
