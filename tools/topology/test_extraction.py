@@ -1,5 +1,5 @@
 import pytest
-from extraction import gold, leak, measure, same
+from extraction import gold, leak, measure, requested, same
 
 TAGS = ["O", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC"]
 
@@ -59,3 +59,9 @@ def test_a_label_left_out_leaks_where_its_spans_return_under_another_and_moves_t
     assert leak([None, full[1]], without, "date", {"returned": 0.5, "changed": 2})["texts"] == 1  # either way
     assert leak(full[:1], [[span(10, 14, "person", 0.8)]], "date", {"returned": 0.05, "changed": 0.02})["passed"]
     assert not leak([[]], [[]], "date", {"returned": 0.05, "changed": 0.02})["passed"]  # nothing asked again
+
+
+def test_stage_3a_asks_the_label_last_and_without_it_whether_the_profile_names_it_or_not() -> None:
+    seven = ["person", "organization", "location", "event", "creative work", "product", "date"]  # the reference's
+    six = seven[:-1]  # PL-127's profile: #282's two requests are asked again
+    assert requested(seven, "date") == requested(six, "date") == (seven, six)
