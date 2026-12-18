@@ -16,6 +16,7 @@ from geometry import (
     transform,
     unit,
 )
+from ig_common.centring import script
 from ig_graph import latent
 
 ENDS = np.array([40, 80, 120])
@@ -135,13 +136,18 @@ def test_the_language_group_reads_the_letters_alone() -> None:
 
 def test_the_growth_worker_s_centred_rows_are_the_static_script_transform_s_bit_for_bit() -> None:
     """The product's rows (`ig_graph.latent`, `ig_common.centring`) are the experiments' `static` transform by script
-    wherever a text has letters, under the means the profile ships."""
-    x, texts = cone(), ["abc", "ааа і", "ааа ы", "ааа"] * 30
+    under the means the profile ships: every row, keyed by the scripts an export records (a text without letters, or
+    of a script without a mean, takes the means' average); without them, every row whose text has letters of its
+    own script, keyed by its language group."""
+    x, texts = cone(), ["abc", "ааа і", "ааа ы", "ааа", "1948–1952", "αβγ"] * 20
     groups = np.array([group(text) for text in texts])
     means = static_means(x, groups)
     script_means = {"LATIN": means["latin"].tolist(), "CYRILLIC": means["cyrillic"].tolist()}
-    static = transform(x, ENDS, {"centre": "static", "by": "script"}, groups=groups, means=means)
-    np.testing.assert_array_equal(latent._rows(x.tolist(), texts, script_means), static)
+    product = latent._rows(x.tolist(), texts, script_means)
+    arm, scripts = {"centre": "static", "by": "script"}, np.array([script(text) for text in texts])
+    np.testing.assert_array_equal(transform(x, ENDS, arm, groups=groups, means=means, scripts=scripts), product)
+    lettered = np.isin(scripts, ["LATIN", "CYRILLIC"])
+    np.testing.assert_array_equal(transform(x, ENDS, arm, groups=groups, means=means)[lettered], product[lettered])
 
 
 def two_languages(seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -172,6 +178,15 @@ def test_language_means_lift_the_cross_language_index_and_a_global_mean_does_not
     assert raw is not None and low is not None and high is not None and topic is not None
     assert raw < 0.2 and low < 0.2 < 0.8 < high
     assert topic > 0.9 and lifted["e_cross"] == pytest.approx(20 / 35, abs=1e-4)  # 20 of a topic's other 35 rows
+
+
+def test_a_script_with_no_rows_ships_no_mean_and_its_rows_take_the_mean_of_all() -> None:
+    x = np.array([[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    means = static_means(x, np.array(["uk", "ru", "uk"]))
+    assert "latin" not in means and np.isfinite(means["cyrillic"]).all()
+    row = np.array([[2.0, 0.0]])  # a row of no letters, or of more Latin than Cyrillic ones, in a Cyrillic sample
+    found = transform(row, np.array([1]), {"centre": "static", "by": "script"}, groups=np.array(["en"]), means=means)
+    assert np.allclose(found, unit(row - means["global"]))
 
 
 def test_a_static_transform_takes_the_given_means_never_the_rows_own() -> None:

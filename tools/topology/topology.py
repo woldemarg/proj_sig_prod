@@ -22,13 +22,18 @@ top level: `docs/plans/domain-balance-experiments.md` and `design-domains.json`)
                                                    each seed's final graph, `<dir>/<arm>.snapshot.npz` for the
                                                    first seed and `<dir>/<arm>.<seed>.snapshot.npz` for the others;
                                                    neither --holdout nor --alone writes them
-    topology.py shape <design> <dir> <arm> [--seed SEED]
+    topology.py shape <design> <dir> <arm> [--seed SEED] [--grid NAME [--where KEY=VALUES ..]]
                                                    the arm's graph of its first seed, or of SEED, without regrowing,
                                                    under the design's grid of related peers and floors and analytics
                                                    profile values; a grid in two steps (#260) varies peers, the entity
                                                    weight, the hub caps and the name layer's weight first, then the
                                                    resolutions on step 1's best points; `<dir>/<arm>.shape.json`, or
-                                                   `<dir>/<arm>.<seed>.shape.json`, its provenance beside it
+                                                   `<dir>/<arm>.<seed>.shape.json`, its provenance beside it. With
+                                                   --grid, the design's grid of that name (`grids`), which may vary the
+                                                   extractor's `threshold`, its lists replaced by --where's (`KEY=` a
+                                                   comma-separated list of JSON values), into
+                                                   `<dir>/<arm>[.<seed>].<name>.shape.json`: a point already there is
+                                                   kept, so a run adds only the missing ones, from one design and commit
 
 An arm changes the vectors, the growth profile, the batches or the supergraph's values, never the engine. Each growth
 runs the graph service's engine and the analytics service's supergraph, detection (cold, without a previous run) and
@@ -61,9 +66,11 @@ import geometry
 import networkx as nx
 import numpy as np
 import verdict
+from entity_layer import LINKED, Held, card, cohesion, held_out, holdings, kept, layer, layers, major, merged
 from ig_analytics import detect, health, supergraph
 from ig_analytics.export import Export
 from ig_analytics.profile import Profile
+from ig_common.centring import script
 from ig_graph import engine
 from ig_graph.snapshot import GraphSnapshot
 from sklearn.metrics import adjusted_mutual_info_score
@@ -110,12 +117,14 @@ SELECT entity_id, specificity FROM graph_api.entity_nodes_v1
 WHERE corpus_id = %(corpus)s AND anchor_status = 'bridging' ORDER BY entity_id
 """
 LINKS = """
-SELECT row - 1, e.entity_id, (e.link_type = 'name')::int FROM (
+SELECT row - 1, e.entity_id, (e.link_type = 'name')::int, e.score, coalesce(n.label, '') FROM (
     SELECT chunk_id, row_number() OVER (ORDER BY batch_seq, position) AS row
     FROM ingestion_api.batch_chunks_v1 WHERE corpus_id = %(corpus)s AND op = 'add') b
 JOIN graph_api.chunk_entities_v1 e ON (e.corpus_id, e.chunk_id) = (%(corpus)s, b.chunk_id)
+LEFT JOIN entity_api.entities_v1 n ON (n.corpus_id, n.entity_id) = (e.corpus_id, e.entity_id)
 ORDER BY 3, 1, 2
-"""  # every link of either layer (0 `mention`, 1 `name`), whatever its entity's status: the layers are recounted
+"""  # every link of either layer (0 `mention`, 1 `name`), whatever its entity's status: the layers are recounted;
+# a mention's extractor score (a name link has none) and its entity's label
 
 
 def export(url: str, corpus: str, path: Path, texts: bool) -> None:
@@ -126,7 +135,7 @@ def export(url: str, corpus: str, path: Path, texts: bool) -> None:
         rows = conn.execute(VECTORS, named, binary=True).fetchall()
         mentions = np.array(conn.execute(MENTIONS, named).fetchall(), dtype=np.int64).reshape(-1, 2)
         anchors = np.array(conn.execute(ANCHORS, named).fetchall(), dtype=np.float64).reshape(-1, 2)
-        links = np.array(conn.execute(LINKS, named).fetchall(), dtype=np.int64).reshape(-1, 3)
+        linked = conn.execute(LINKS, named).fetchall()
     seqs = np.array([row[0] for row in rows])
     number = {document: i for i, document in enumerate(dict.fromkeys(row[1] for row in rows))}
     titles = dict(zip((row[1] for row in rows), (row[5] for row in rows), strict=True))
@@ -138,9 +147,12 @@ def export(url: str, corpus: str, path: Path, texts: bool) -> None:
         titles=np.array([titles[document] for document in number]),
         hashes=np.array([row[2] for row in rows]),
         groups=np.array([geometry.group(row[3]) for row in rows]),
+        scripts=np.array([script(row[3]) for row in rows]),
         mentions=mentions,
         anchors=anchors,
-        links=links,
+        links=np.array([row[:3] for row in linked], dtype=np.int64).reshape(-1, 3),
+        link_scores=np.array([np.nan if row[3] is None else row[3] for row in linked], dtype=np.float64),
+        link_labels=np.array([row[4] for row in linked], dtype=str),
     )
     if texts:
         Path(f"{path}.texts.json").write_text(json.dumps([row[3] for row in rows]), encoding="utf-8")
@@ -163,7 +175,8 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
     """The arm's rows: with a `set`, its documents of the set's topics and languages; in its `order` (`stack`, as
     exported; `interleaved`, the k-th document of each topic and language in turn; `blocked`, by language, then
     topic); cut into batches of `batch_size` rows. The rows gain their topic and language (the design's `labels`
-    pattern on the titles); the links follow the rows. Without any of the three keys the data is returned as it is.
+    pattern on the titles); the links, their scores and labels follow the rows. Without any of the three keys the data
+    is returned as it is.
     The batch ends are the stack's for a whole corpus in its own order, else there are none without a batch size."""
     if not {"set", "order", "batch_size"} & set(arm):
         return data
@@ -189,28 +202,21 @@ def prepare(data: dict[str, np.ndarray], arm: dict[str, Any], design: dict[str, 
         keyed.append((key, document, start, end))
     rows = np.concatenate([np.arange(start, end) for _, _, start, end in sorted(keyed)])
     found: dict[str, np.ndarray] = {
-        key: data[key][rows] for key in ("x", "documents", "groups", "hashes") if key in data
+        key: data[key][rows] for key in ("x", "documents", "groups", "scripts", "hashes") if key in data
     }
     found |= {"topics": topics[rows], "languages": languages[rows], "titles": data["titles"]}
     if "links" in data:
         new = np.full(len(documents), -1)
         new[rows] = np.arange(len(rows))
-        links = data["links"][new[data["links"][:, 0]] >= 0]
+        held = new[data["links"][:, 0]] >= 0
+        links = data["links"][held]
         found["links"] = np.column_stack([new[links[:, 0]], links[:, 1:]])
-    if "batch_size" in arm:
+        found |= {key: data[key][held] for key in LINKED[1:] if key in data}
+    if arm.get("batch_size"):  # none: the stack's batches, as the next branch keeps them
         found["ends"] = cut(found["documents"], arm["batch_size"])
     elif wanted is None and tongues is None and arm.get("order", "stack") == "stack":
         found["ends"] = data["ends"]
     return found
-
-
-def layer(links: np.ndarray, rows: int, cap: int) -> tuple[np.ndarray, dict[int, float]]:
-    """One entity layer recounted over `rows` chunks (04 §7.3's status rule, migration 0021's specificity): the
-    links `(row, entity)` of its bridging entities, those in 2 to `cap` chunks, and each one's `ln(1 + N / d)`."""
-    degree = Counter(links[:, 1].tolist())
-    bridging = {entity: math.log(1 + rows / d) for entity, d in degree.items() if 2 <= d <= cap}
-    keep = np.fromiter((entity in bridging for entity in links[:, 1].tolist()), dtype=bool, count=len(links))
-    return links[keep], bridging
 
 
 def same_as_stack(data: dict[str, np.ndarray]) -> None:
@@ -224,23 +230,12 @@ def same_as_stack(data: dict[str, np.ndarray]) -> None:
 
 
 def caps_of(spec: Any, rows: int) -> tuple[int, int]:
-    """The (`max_degree`, `bridge_degree`) pair a grid names: as given, or `sqrt`, (⌊√N⌋, 2⌊√N⌋) over N rows."""
-    if spec == "sqrt":
-        root = math.isqrt(rows)
+    """The (`max_degree`, `bridge_degree`) pair a grid names: as given, or `sqrt`, (⌊√N⌋, 2⌊√N⌋) over N rows, or
+    `2sqrt`, twice that (04 §3.2's `corpus_relative` caps, whose floor of 50 the sets here are above)."""
+    if spec in ("sqrt", "2sqrt"):
+        root = math.isqrt(rows) * (2 if spec == "2sqrt" else 1)
         return root, 2 * root
     return int(spec[0]), int(spec[1])
-
-
-def layers(data: dict[str, np.ndarray], caps: tuple[int, int]) -> dict[str, tuple[np.ndarray, dict[int, float]]]:
-    """Both entity layers of the rows: recounted from every link at `caps` where the export holds them; else the
-    stack's bridging mentions as exported, and no name layer."""
-    if "links" not in data:
-        return {"mention": (data["mentions"], {int(a): float(s) for a, s in data["anchors"].tolist()})}
-    links, rows = data["links"], len(data["x"])
-    return {
-        kind: layer(links[links[:, 2] == flag][:, :2], rows, cap)
-        for kind, flag, cap in (("mention", 0, caps[0]), ("name", 1, caps[1]))
-    }
 
 
 def sublinear(batch: int) -> dict[str, int]:
@@ -353,29 +348,6 @@ def strongest(grown: GraphSnapshot) -> tuple[np.ndarray, np.ndarray]:
     return chunks, grown.act_concept[order][first]
 
 
-def holdings(grown: GraphSnapshot, links: np.ndarray) -> list[tuple[int, int, int]]:
-    """`f(u, a)`: the member chunks of each concept that hold each entity, by the links `(row, entity)`."""
-    held: defaultdict[int, list[int]] = defaultdict(list)
-    for row, entity in links[:, :2].tolist():
-        held[row].append(entity)
-    found = Counter(
-        (concept, a)
-        for row, concept in zip(grown.act_chunk.tolist(), grown.act_concept.tolist(), strict=True)
-        for a in held[row]
-    )
-    return [(u, a, f) for (u, a), f in sorted(found.items())]
-
-
-def merged(edges: list[supergraph.Edge], names: list[supergraph.Edge]) -> list[supergraph.Edge]:
-    """The supergraph's edges with the name layer's term added to the entity term, pair by pair:
-    `w = λ_sem·w_sem + λ_ent·w_mention + γ_name·w_name`."""
-    total = {(lo, hi): [w, s, e] for lo, hi, w, s, e in edges}
-    for lo, hi, w, _, e in names:
-        cell = total.setdefault((lo, hi), [0.0, 0.0, 0.0])
-        cell[0], cell[2] = cell[0] + w, cell[2] + e
-    return [(lo, hi, w, s, e) for (lo, hi), (w, s, e) in sorted(total.items())]
-
-
 def agreement(assigned: list[int], truth: np.ndarray) -> tuple[float, float]:
     """An assignment's adjusted mutual information with a labelling, and its purity: the rows of each group's
     majority label over all rows (L3.1b's `AMI` and `T` or `L`)."""
@@ -384,14 +356,6 @@ def agreement(assigned: list[int], truth: np.ndarray) -> tuple[float, float]:
         best[group] = max(best[group], count)
     ami = float(adjusted_mutual_info_score(truth, assigned))
     return round(ami, 4), round(sum(best.values()) / len(assigned), 4)
-
-
-def languages(grown: GraphSnapshot, data: dict[str, np.ndarray]) -> dict[int, tuple[str, float]]:
-    """Each concept with members: its members' majority language and that language's share."""
-    counts: defaultdict[int, Counter[str]] = defaultdict(Counter)
-    for row, concept in zip(grown.act_chunk.tolist(), grown.act_concept.tolist(), strict=True):
-        counts[concept][str(data["languages"][row])] += 1
-    return {c: (seen.most_common(1)[0][0], seen.most_common(1)[0][1] / seen.total()) for c, seen in counts.items()}
 
 
 def crossed(edges: list[supergraph.Edge], major: dict[int, tuple[str, float]], column: int) -> float | None:
@@ -413,6 +377,7 @@ def panel(
     pairs: list[tuple[int, int, float]] | None = None,
     entity_layers: dict[str, tuple[np.ndarray, dict[int, float]]] | None = None,
     held: Held | None = None,
+    reach: bool = True,
 ) -> dict[str, Any]:
     """The marker panel of a grown graph: its members' spread, the latent layer, the supergraph's health and
     reach, the entity terms' share of its weight, the map's two levels and the agreement with the documents; where the
@@ -420,7 +385,8 @@ def panel(
     language mixing inside the concepts and the map's held-out entity cohesion. The supergraph, the levels and the
     health markers are the analytics service's own; the entity layers are the stack's at `caps`, and the name layer
     adds its term at `name_weight`. `pairs`, `entity_layers` and the mention layer's halves `held` may come computed
-    (a `shape` grid reuses them)."""
+    (a `shape` grid reuses them). Without `reach`, the reach markers no rule reads (efficiency, mean path,
+    clustering) are left out. The held-out halves are detected at the level-2 resolution the map kept."""
     members = np.bincount(grown.act_concept, minlength=len(grown.centroids))
     pairs = related(grown.centroids, cfg) if pairs is None else pairs
     entity_layers = layers(data, caps) if entity_layers is None else entity_layers
@@ -469,10 +435,7 @@ def panel(
         "isolated_share": round(int(markers["isolated_concepts"] or 0) / n, 4),
         "components": markers["components"],
         "giant_share": round(giant.number_of_nodes() / n, 4),
-        "efficiency": round(nx.global_efficiency(graph), 4),
-        "mean_path": round(nx.average_shortest_path_length(giant), 3) if giant.number_of_nodes() > 1 else None,
         "degree_max_share": round(max(dict(graph.degree).values()) / max(1, n - 1), 4),
-        "clustering": round(nx.average_clustering(graph), 4),
         "edges_entity": markers["edges_entity"],
         "entity_share": round(sum(edge[4] for edge in edges) / weight, 4) if weight else 0.0,
         "communities_l1": markers["communities_l1"],
@@ -487,6 +450,12 @@ def panel(
         if documents is None
         else round(float(adjusted_mutual_info_score(documents[chunks], [level1[c] for c in concepts.tolist()])), 4),
     }
+    if reach:
+        markers |= {
+            "efficiency": round(nx.global_efficiency(graph), 4),
+            "mean_path": round(nx.average_shortest_path_length(giant), 3) if giant.number_of_nodes() > 1 else None,
+            "clustering": round(nx.average_clustering(graph), 4),
+        }
     if "topics" not in data:
         return markers
     held = held_out(grown, *entity_layers["mention"]) if held is None else held
@@ -494,7 +463,7 @@ def panel(
     return (
         markers
         | labelled(grown, data, (level1, level2), terms)
-        | cohesion(found.concepts, terms, (level1, level2), analytics, held)
+        | cohesion(found.concepts, terms, (level1, level2), analytics, held, kept_at)
     )
 
 
@@ -513,103 +482,14 @@ def labelled(
         groups = [assigned[c] for c in concepts.tolist()]
         for name, key in (("topic", "topics"), ("language", "languages")):
             found[f"ami_{name}_{level}"], found[f"{name}_purity_{level}"] = agreement(groups, data[key][chunks])
-    major = languages(grown, data)
+    language = major(grown, data["languages"])
     mentions, names = terms
     return found | {
-        "cross_semantic": crossed(mentions, major, 3),
-        "cross_mention": crossed(mentions, major, 4),
-        "cross_name": crossed(names, major, 4),
-        "language_mixing": round(1 - float(np.mean([share for _, share in major.values()])), 4),
+        "cross_semantic": crossed(mentions, language, 3),
+        "cross_mention": crossed(mentions, language, 4),
+        "cross_name": crossed(names, language, 4),
+        "language_mixing": round(1 - float(np.mean([share for _, share in language.values()])), 4),
     }
-
-
-@dataclasses.dataclass(frozen=True)
-class Held:
-    """A graph's mention layer in two halves (`halves`): each half's entity term at weight 1, and the graphs of every
-    concept a partition is scored on, each half's term and its cross-chunk term (`apart`)."""
-
-    terms: tuple[list[supergraph.Edge], list[supergraph.Edge]]
-    scored: tuple[nx.Graph, nx.Graph]
-    apart: tuple[nx.Graph, nx.Graph]
-
-
-def halves(links: np.ndarray, anchors: dict[int, float]) -> list[tuple[np.ndarray, dict[int, float]]]:
-    """The layer's bridging entities in two halves, dealt in turn in order of their chunk count (ties by a hash of the
-    identifier), so that rare and common entities split evenly: each half's links and anchors."""
-    degree = Counter(links[:, 1].tolist())
-    order = sorted(anchors, key=lambda a: (degree[a], hashlib.blake2b(str(a).encode(), digest_size=8).digest()))
-    found = []
-    for half in (set(order[0::2]), set(order[1::2])):
-        keep = np.fromiter((entity in half for entity in links[:, 1].tolist()), dtype=bool, count=len(links))
-        found.append((links[keep], {a: anchors[a] for a in sorted(half)}))
-    return found
-
-
-def apart(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float]) -> list[tuple[int, int, float]]:
-    """The entity term at weight 1 counted only through chunks that are not members of both concepts: per anchor,
-    `idf(a) · min(|S_u − S_v|, |S_v − S_u|)` over each concept's member chunks `S` that hold it, divided as the
-    supergraph divides, by `sqrt(|A(u)| · |A(v)|)`."""
-    held: defaultdict[int, list[int]] = defaultdict(list)
-    for row, entity in links[:, :2].tolist():
-        held[row].append(entity)
-    chunks: defaultdict[int, defaultdict[int, set[int]]] = defaultdict(lambda: defaultdict(set))
-    for row, concept in zip(grown.act_chunk.tolist(), grown.act_concept.tolist(), strict=True):
-        for a in held[row]:
-            chunks[a][concept].add(row)
-    count = Counter(concept for holders in chunks.values() for concept in holders)  # |A(u)|
-    shared: defaultdict[tuple[int, int], float] = defaultdict(float)
-    for a in sorted(chunks):
-        for (u, s_u), (v, s_v) in itertools.combinations(sorted(chunks[a].items()), 2):
-            if f := min(len(s_u - s_v), len(s_v - s_u)):
-                shared[u, v] += anchors[a] * f
-    return [(u, v, s / math.sqrt(count[u] * count[v])) for (u, v), s in sorted(shared.items())]
-
-
-def held_out(grown: GraphSnapshot, links: np.ndarray, anchors: dict[int, float]) -> Held:
-    """The halves of a graph's mention layer, their terms and their scoring graphs, built once per graph."""
-    nodes = range(len(grown.centroids))
-    terms, scored, cross = [], [], []
-    for part, kept in halves(links, anchors):
-        found = Export(
-            epoch=0, growth_run=0, concepts={}, related=[], anchors=kept, holdings=holdings(grown, part), comention=[]
-        )
-        terms.append(supergraph.edges(found, 0.0, 1.0))
-        scored.append(health.graph(nodes, ((lo, hi, w) for lo, hi, w, _, _ in terms[-1])))
-        cross.append(health.graph(nodes, apart(grown, part, kept)))
-    return Held((terms[0], terms[1]), (scored[0], scored[1]), (cross[0], cross[1]))
-
-
-def modularity(graph: nx.Graph, level: dict[int, int]) -> float:
-    """A level's modularity on a weighted graph of every concept; 0 on a graph without weight."""
-    if not graph.size(weight="weight"):
-        return 0.0
-    return float(nx.community.modularity(graph, detect.groups(level).values(), weight="weight"))
-
-
-def cohesion(
-    concepts: dict[int, int],
-    terms: tuple[list[supergraph.Edge], list[supergraph.Edge]],
-    levels: detect.Levels,
-    analytics: Profile,
-    held: Held,
-) -> dict[str, float]:
-    """The map's held-out entity cohesion (`docs/plans/entity-weight-experiments.md`): for each half, the two levels
-    detected with the mention term read from that half only, at the same weight, scored by modularity on the other
-    half's term (`entity_cohesion`) and on its cross-chunk term (`cross_chunk_cohesion`); the mean over the halves.
-    Weight 0 reads no entity, so both halves' levels are the map's own `levels`. `terms` are the supergraph's mention
-    edges and the name layer's."""
-    mentions, names = terms
-    semantic = [(lo, hi, s, s, 0.0) for lo, hi, _, s, _ in mentions if s > 0]
-    scores: defaultdict[str, list[float]] = defaultdict(list)
-    for k, term in enumerate(held.terms):
-        own = levels
-        if analytics.lambda_ent:
-            scaled = [(lo, hi, analytics.lambda_ent * w, 0.0, analytics.lambda_ent * w) for lo, hi, w, _, _ in term]
-            own = detect.levels(concepts, merged(semantic, names + scaled), analytics, ({}, {}), {})
-        for name, graphs in (("entity_cohesion", held.scored), ("cross_chunk_cohesion", held.apart)):
-            for tag, level in zip(("l1", "l2"), own, strict=True):
-                scores[f"{name}_{tag}"].append(modularity(graphs[1 - k], level))
-    return {key: round(float(np.mean(found)), 4) for key, found in scores.items()}
 
 
 def fit_peers(centroids: np.ndarray, cfg: engine.EngineConfig, target: int) -> int:
@@ -712,7 +592,7 @@ def run_arm(
         )
     batches = holdout_batches if holdout else len(ends)
     upto, reference_upto = int(ends[batches - 1]), int(reference["ends"][batches - 1])
-    x = geometry.transform(data["x"], ends, arm, upto, data.get("groups"), means)
+    x = geometry.transform(data["x"], ends, arm, upto, data.get("groups"), means, data.get("scripts"))
     reference_x = reference["x"][:reference_upto]
     frozen = arm.get("frozen")
     reference_profile = profiles("ig_graph", design["reference"]["profile"])
@@ -798,12 +678,21 @@ def ranked(points: list[dict[str, Any]], rule: dict[str, Any]) -> list[dict[str,
     return sorted(kept, key=lambda p: p["ami_language_l1"] - p["ami_topic_l1"])[: rule["count"]]
 
 
-def shape(design: dict[str, Any], directory: Path, name: str, seed: int | None = None) -> list[dict[str, Any]]:
+def shape(
+    design: dict[str, Any],
+    directory: Path,
+    name: str,
+    seed: int | None = None,
+    grid: dict[str, list[Any]] | None = None,
+    done: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """The design's `shape` grid on an arm's saved graph of its first seed, or of `seed`, without regrowing: related
     peers, a shift of the related floor, the entity caps, the name weight and the analytics values. A grid in two
     steps varies the supergraph's values first (`step1`), then the resolutions on its `best` points (`step2`, level 2
     below level 1). The related pairs are computed once per peer count, and the entity layers and their halves once
-    per caps."""
+    per caps and extractor threshold. A named `grid` may vary the `threshold` the links are kept at (`kept`) and
+    the one the held-out halves are read at (`held_threshold`, else the point's own); its points carry the entity
+    term's card and leave the reach markers out, and the points `done` are kept, not computed again."""
     result = json.loads((directory / f"{name}.json").read_text(encoding="utf-8"))
     with np.load(directory / f"{verdict.stem(design, name, seed)}.snapshot.npz") as saved:
         grown = GraphSnapshot(*(saved[key] for key in SAVED), *([np.empty(0)] * 3))
@@ -811,8 +700,16 @@ def shape(design: dict[str, Any], directory: Path, name: str, seed: int | None =
     data = prepare(load(directory, vectors_of(design, arm)), arm, design)
     cfg, analytics = engine.EngineConfig(**result["config"]), analytics_of(design, arm)
     pairs: dict[tuple[int, float], list[tuple[int, int, float]]] = {}
-    entity: dict[tuple[int, int], dict[str, tuple[np.ndarray, dict[int, float]]]] = {}
-    held: dict[tuple[int, int], Held] = {}
+    entity: dict[tuple[float | None, tuple[int, int]], dict[str, tuple[np.ndarray, dict[int, float]]]] = {}
+    held: dict[tuple[float | None, tuple[int, int]], Held] = {}
+    cards: dict[tuple[float | None, tuple[int, int], tuple[int, float]], dict[str, Any]] = {}
+    named = grid is not None
+
+    def layers_at(threshold: float | None, caps: tuple[int, int]) -> dict[str, tuple[np.ndarray, dict[int, float]]]:
+        if (threshold, caps) not in entity:
+            entity[threshold, caps] = layers(kept(data, threshold), caps)
+            held[threshold, caps] = held_out(grown, *entity[threshold, caps]["mention"])
+        return entity[threshold, caps]
 
     def point(values: dict[str, Any]) -> dict[str, Any]:
         floor = round(cfg.related_to_min_weight + values.get("floor_shift", 0.0), 6)
@@ -822,28 +719,56 @@ def shape(design: dict[str, Any], directory: Path, name: str, seed: int | None =
         caps = caps_of(values.get("caps", arm.get("caps", STACK_CAPS)), len(data["x"]))
         key = (moved.related_to_peer_count, floor)
         pairs[key] = pairs[key] if key in pairs else related(grown.centroids, moved)
-        if caps not in entity:
-            entity[caps] = layers(data, caps)
-            held[caps] = held_out(grown, *entity[caps]["mention"])
+        threshold = values.get("threshold")
+        own, scored_at = layers_at(threshold, caps), values.get("held_threshold", threshold)
+        layers_at(scored_at, caps)
         chosen = analytics.model_copy(update={k: v for k, v in values.items() if k in Profile.model_fields})
         weight = values.get("name_weight", arm.get("name_weight", 0.0))
-        found = panel(grown, moved, data, chosen, caps, weight, pairs[key], entity[caps], held[caps])
+        found = panel(grown, moved, data, chosen, caps, weight, pairs[key], own, held[scored_at, caps], not named)
+        if named and "topics" in data:
+            if (threshold, caps, key) not in cards:
+                cards[threshold, caps, key] = card(grown, kept(data, threshold), own["mention"][1], pairs[key], caps[0])
+            found["card"] = cards[threshold, caps, key]
         return values | {"caps": list(caps)} | found
 
-    grid = design["shape"]
-    if "step1" not in grid:
-        return [point(dict(zip(grid, v, strict=True))) for v in itertools.product(*grid.values())]
+    if grid is not None:
+        combos = [dict(zip(grid, v, strict=True)) for v in itertools.product(*grid.values())]
+        combos = [c | {"caps": list(caps_of(c["caps"], len(data["x"])))} if "caps" in c else c for c in combos]
+        there = [{k: p.get(k) for k in grid} for p in done or []]
+        return (done or []) + [point(values) for values in combos if values not in there]
+    steps: dict[str, Any] = design["shape"]
+    if "step1" not in steps:
+        return [point(dict(zip(steps, v, strict=True))) for v in itertools.product(*steps.values())]
     first = [
-        point(dict(zip(grid["step1"], v, strict=True))) | {"step": 1}
-        for v in itertools.product(*grid["step1"].values())
+        point(dict(zip(steps["step1"], v, strict=True))) | {"step": 1}
+        for v in itertools.product(*steps["step1"].values())
     ]
-    levels = [(r1, r2) for r1 in grid["step2"]["resolution_l1"] for r2 in grid["step2"]["resolution_l2"] if r2 < r1]
+    r1s, r2s = steps["step2"]["resolution_l1"], steps["step2"]["resolution_l2"]
     second = [
-        point({k: best[k] for k in grid["step1"]} | {"resolution_l1": r1, "resolution_l2": r2}) | {"step": 2}
-        for best in ranked(first, grid["best"])
-        for r1, r2 in levels
+        point({k: best[k] for k in steps["step1"]} | {"resolution_l1": r1, "resolution_l2": r2}) | {"step": 2}
+        for best in ranked(first, steps["best"])
+        for r1 in r1s
+        for r2 in r2s
+        if r2 < r1
     ]
     return first + second
+
+
+def means_of(design: dict[str, Any], arm: dict[str, Any], directory: Path) -> dict[str, np.ndarray]:
+    """A static arm's means, shipped with its profile: a growth profile's stored script means (`profile:<name>`, and
+    their average as `global`); else those of another set's rows, of its first `mean_rows` rows in the arm's order
+    where the arm names them. A row takes its mean as the stack does where the export records its script
+    (`geometry.transform`); in an export without them, a text with no letters takes the Latin mean."""
+    if arm["means"].startswith("profile:"):
+        stored = profiles("ig_graph", arm["means"].removeprefix("profile:"))["script_means"]
+        found = {name.lower(): np.array(mean, dtype=np.float64) for name, mean in stored.items()}
+        return found | {"global": np.mean(list(found.values()), axis=0)}
+    source = {"set": arm["means"], "embedder": arm["embedder"]}
+    if "mean_rows" in arm:
+        source["order"] = arm.get("order", "stack")
+    rows = prepare(load(directory, vectors_of(design, source)), source, design)
+    n = arm.get("mean_rows", len(rows["x"]))
+    return geometry.static_means(rows["x"][:n], rows["groups"][:n])
 
 
 def load(directory: Path, name: str) -> dict[str, np.ndarray]:
@@ -883,6 +808,8 @@ def main() -> int:
     shown.add_argument("dir", type=Path)
     shown.add_argument("arm")
     shown.add_argument("--seed", type=int)
+    shown.add_argument("--grid")
+    shown.add_argument("--where", nargs="*", default=[], metavar="KEY=VALUES")
     args = parser.parse_args()
     if args.command == "export":
         export(os.environ["IG_ADMIN_DATABASE_URL"], args.corpus, args.file, args.texts)
@@ -891,11 +818,21 @@ def main() -> int:
         parser.error(f"the graph image's numeric settings are required: {' '.join(unset)}")
     design = json.loads(args.design.read_text(encoding="utf-8"))
     if args.command == "shape":
-        found = shape(design, args.dir, args.arm, args.seed)
-        stem = verdict.stem(design, args.arm, args.seed)
-        (args.dir / f"{stem}.shape.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
-        made = json.dumps(provenance(args.design), indent=1)  # the grid is a bare list, which the verdicts read
-        (args.dir / f"{stem}.shape.provenance.json").write_text(made, encoding="utf-8")
+        stem = verdict.stem(design, args.arm, args.seed) + (f".{args.grid}" if args.grid else "")
+        path, made = args.dir / f"{stem}.shape.json", provenance(args.design)
+        grid, done = None, None
+        if args.grid:
+            where = dict(item.split("=", 1) for item in args.where)
+            grid = design["grids"][args.grid] | {key: json.loads(f"[{values}]") for key, values in where.items()}
+            done = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+            before = json.loads(path.with_suffix(".provenance.json").read_text(encoding="utf-8")) if done else made
+            if any(before[key] != made[key] for key in ("design_sha256", "commit")):
+                raise SystemExit(f"{path.name} holds points of another design or commit")
+            made["modified"] = made["modified"] or before["modified"]  # a point from a modified tree keeps its mark
+        found = shape(design, args.dir, args.arm, args.seed, grid, done)
+        path.write_text(json.dumps(found, indent=1), encoding="utf-8")
+        # the grid is a bare list, which the verdicts read
+        path.with_suffix(".provenance.json").write_text(json.dumps(made, indent=1), encoding="utf-8")
         return 0
     arms = {arm["name"]: arm for arm in design["arms"]}
     if unknown := set(args.arms) - set(arms):
@@ -911,10 +848,8 @@ def main() -> int:
             at = own["runs"][0]["curve"][str(design["rule"]["holdout_batches"])]
             holdout = {"concepts": at["concepts"], "related_pairs": at["related_pairs"]}
         means = None
-        if arm.get("centre") == "static":  # the means of another set's rows, shipped with the profile
-            source = {"set": arm["means"], "embedder": arm["embedder"]}
-            rows = prepare(load(args.dir, vectors_of(design, source)), source, design)
-            means = geometry.static_means(rows["x"], rows["groups"])
+        if arm.get("centre") == "static":
+            means = means_of(design, arm, args.dir)
             stored: dict[str, Any] = dict(means)
             np.savez_compressed(args.dir / f"{arm['name']}.means.npz", **stored)
         stop, targets = None, None
