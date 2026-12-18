@@ -96,7 +96,11 @@ def message(body: dict[str, Any]) -> dict[str, Any] | Response:
 
 def events(answer: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """`answer` as the provider streams it: `(event name, data)` in order."""
-    begun = answer | {"content": [], "stop_reason": None, "usage": answer["usage"] | {"output_tokens": 1}}
+    begun: dict[str, Any] = answer | {
+        "content": [],
+        "stop_reason": None,
+        "usage": answer["usage"] | {"output_tokens": 1},
+    }
     out: list[tuple[str, dict[str, Any]]] = [("message_start", {"type": "message_start", "message": begun})]
     for index, block in enumerate(answer["content"]):
         if block["type"] == "thinking":

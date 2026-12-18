@@ -206,7 +206,7 @@ def _batch(
     mentions, new, created = _entities(conn, params, config, added, high, tables)
     changes = mentions + _named(conn, params, config, added, tables) + _retro(conn, params, config, created)
     linked = conn.execute(LINKED.format(**tables), params | {"retired": retired})
-    return changes + [("remove", *link, None, None) for link in linked], new
+    return changes + [("remove", c, e, t, None, None) for c, e, t in linked], new
 
 
 def _reresolve(conn: psycopg.Connection, params: dict[str, Any], config: dict[str, Any]) -> list[Change]:
@@ -219,8 +219,8 @@ def _reresolve(conn: psycopg.Connection, params: dict[str, Any], config: dict[st
         if created:  # each entity exists, unless a stored mention changed since its batch was resolved
             raise JobFailed("conflict", f"batch {seq} replays a key that the corpus's registry lacks", False)
         _apply(conn, params, replayed, COPIES)
-    changes: list[Change] = [("remove", *link, None, None) for link in conn.execute(GONE, params)]
-    changes += [("add", *link, None, None) for link in conn.execute(NEW, params)]
+    changes: list[Change] = [("remove", c, e, t, None, None) for c, e, t in conn.execute(GONE, params)]
+    changes += [("add", c, e, t, None, None) for c, e, t in conn.execute(NEW, params)]
     if any(link_type == "mention" for _, _, _, link_type, _, _ in changes):
         raise JobFailed("conflict", "the replay changes a `mention` link: a stored mention changed", False)
     _apply(conn, params, changes, LIVE)
