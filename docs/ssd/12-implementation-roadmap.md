@@ -102,8 +102,9 @@ on 2026-12-16. Its plan: [`docs/plans/demo-l3.md`](../plans/demo-l3.md).
 
 S1 Scale mechanisms follows the scale rehearsal (owner, 2026-12-18): it adds no stage. The rehearsal's rules kept
 today's value at every stage ([report](../reports/scale-rehearsal-experiments.md)); the owner decided to take its four
-mechanisms into the product all the same (PL-127 to PL-130). The online rule for the script means is tested in the
-harness before any product code, and a live gate fixes the entity weight. Its plan:
+mechanisms into the product all the same (PL-127 to PL-130). The online rule for the script means was tested in the
+harness before any product code and did not pass its rules, so the growth keeps the profile's means
+([report](../reports/scale-mechanisms-centring.md)); a live gate fixes the entity weight. Its plan:
 [`docs/plans/scale-mechanisms.md`](../plans/scale-mechanisms.md).
 
 **Status on 2026-12-16.**
