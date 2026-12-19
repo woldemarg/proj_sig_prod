@@ -1,4 +1,3 @@
-import dataclasses
 from typing import Any
 
 import geometry
@@ -7,8 +6,9 @@ import online
 import pytest
 import topology
 from geometry import unit
+from ig_common import centring
 from ig_graph import engine
-from test_topology import PARITY, labelled, multi, quiet, scored, toy
+from test_topology import PARITY, labelled, multi, quiet, scored
 from topology import config, grow, run_arm
 
 NONE: dict[str, Any] = {"rho": None, "values": {}}
@@ -227,85 +227,9 @@ def test_an_online_arm_grows_on_its_batches_rows_and_records_its_means() -> None
     assert curves(again) == curves(result)  # the means depend on the rows alone, so the growth repeats
 
 
-# S2 (`docs/plans/adaptive-centring.md`): means that follow the current rows, a deadband, centroids from an anchor.
+# S2 (`docs/plans/adaptive-centring.md`): the rule is `ig_common.centring`'s, tested there; here, the harness's rows.
 NAMES = ["cyrillic", "latin"]
 SORTED = np.stack([PRIOR["cyrillic"], PRIOR["latin"]])  # the prior's means in the scripts' sorted order
-
-
-def counted() -> tuple[online.Frame, np.ndarray, np.ndarray]:
-    data = rows()
-    keys, x = online.keys_of(data, NAMES), data["x"].astype(np.float64)
-    return online.Frame.start(SORTED).counted(x, keys), x, keys
-
-
-def test_the_frame_counts_the_current_rows_by_script_and_a_retired_row_leaves_it_as_if_never_added() -> None:
-    frame, x, keys = counted()
-    assert frame.count.tolist() == [4.0, 12.0] and keys.tolist().count(2) == 2  # a row of none is counted nowhere
-    np.testing.assert_allclose(frame.total[1], x[keys == 1].sum(axis=0))
-    back, never = frame.counted(x[12:], keys[12:], -1), online.Frame.start(SORTED).counted(x[:12], keys[:12])
-    assert back.count.tolist() == never.count.tolist()
-    np.testing.assert_allclose(back.total, never.total, rtol=1e-9, atol=1e-12)
-    np.testing.assert_allclose(frame.target(3.0)[1], (3 * SORTED[1] + x[keys == 1].sum(axis=0)) / 15)
-    assert np.array_equal(online.Frame.start(SORTED).target(3.0), SORTED)  # no row: the prior
-
-
-def test_the_radius_is_unit_rows_rms_distance_from_the_active_mean_and_needs_no_row() -> None:
-    frame, x, keys = counted()
-    held = x[keys == 1]
-    assert frame.radii(0.0)[1] == pytest.approx(float(np.sqrt(np.mean(np.sum((held - SORTED[1]) ** 2, axis=1)))))
-    empty = online.Frame.start(SORTED)
-    np.testing.assert_allclose(empty.radii(1500.0), np.sqrt(1 - np.sum(SORTED**2, axis=1)))
-    moved = dataclasses.replace(empty, active=SORTED[::-1].copy())  # a mean moved while the script has no row
-    expected = np.sqrt(1 - 2 * np.sum(SORTED * SORTED[::-1], axis=1) + np.sum(SORTED**2, axis=1))
-    np.testing.assert_allclose(moved.radii(1500.0), expected)
-    assert np.all(np.isfinite(dataclasses.replace(empty, active=2 * SORTED).radii(0.0)))
-
-
-def anchored(seed: int = 3, count: int = 12) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    rng = np.random.default_rng(seed)
-    centroids = unit(rng.normal(size=(count, 4)))
-    shares = rng.dirichlet([1.0, 1.0], size=count).astype(np.float32)
-    return centroids, shares, rng.uniform(0.5, 1.0, count)
-
-
-def test_many_moves_equal_one_direct_move_because_each_keeps_the_concepts_anchor() -> None:
-    centroids, shares, scales = anchored()
-    steps = np.random.default_rng(4).normal(scale=0.01, size=(25, 2, 4))
-    means = np.cumsum(np.vstack([SORTED[None], steps]), axis=0)  # 26 means, 25 moves
-    carried, k = centroids, scales
-    for old, new in zip(means[:-1], means[1:], strict=True):
-        carried, k = online.move(carried, shares, k, old, new)
-    direct, kd = online.move(centroids, shares, scales, means[0], means[-1])
-    assert np.abs(carried - direct).max() <= 25e-6 and np.allclose(k, kd, rtol=1e-5)
-    anchor = scales[:, None] * centroids + shares @ means[0]
-    np.testing.assert_allclose(k[:, None] * carried + shares @ means[-1], anchor, atol=25e-6)
-
-
-def test_a_concept_whose_anchor_meets_the_new_mean_keeps_its_centroid() -> None:
-    centroid, shares, scale = (
-        unit(np.array([[1.0, 0, 0, 0]])),
-        np.array([[1.0, 0.0]], dtype=np.float32),
-        np.array([0.1]),
-    )
-    new = SORTED + np.array([[0.1, 0, 0, 0], [0, 0, 0, 0]])  # v = k·c + (old - new) = 0
-    moved, k = online.move(centroid, shares, scale, SORTED, new)
-    assert np.array_equal(moved, centroid) and k[0] == online.TINY
-
-
-def test_below_eps_nothing_moves_at_eps_every_concept_moves_once_and_a_replay_never_moves() -> None:
-    frame, x, keys = counted()
-    drift = float(np.linalg.norm(frame.target(10.0) - frame.active, axis=1).max())
-    centroids, shares, scales = anchored(count=3)
-    still = online.before(frame, centroids, shares, scales, 10.0, np.nextafter(drift, np.inf))
-    assert still[0] is frame and still[1] is centroids and still[2] is scales and not still[3]
-    moved = online.before(frame, centroids, shares, scales, 10.0, drift)
-    assert moved[3] and moved[0].shifts == 1 and np.array_equal(moved[0].active, frame.target(10.0))
-    expected = online.move(centroids, shares, scales, frame.active, frame.target(10.0))
-    assert np.array_equal(moved[1], expected[0]) and np.array_equal(moved[2], expected[1])
-    assert not online.before(frame, centroids, shares, scales, 10.0, drift, replay=True)[3]
-    anew = online.before(frame, centroids, shares, scales, 10.0, drift, anew=True)  # `step`: k from the radii
-    radii = shares.astype(np.float64) @ frame.radii(10.0)
-    assert np.array_equal(anew[1], online.move(centroids, shares, radii, frame.active, frame.target(10.0))[0])
 
 
 def test_rows_are_centred_on_the_active_means_as_a_static_arm_on_those_means() -> None:
@@ -313,83 +237,4 @@ def test_rows_are_centred_on_the_active_means_as_a_static_arm_on_those_means() -
     keys = online.keys_of(data, NAMES)
     named = {"cyrillic": SORTED[0], "latin": SORTED[1], "global": np.zeros(4)}
     static = geometry.transform(data["x"], data["ends"], STATIC, None, data["groups"], named, data["scripts"])
-    assert np.array_equal(online.centre(data["x"], keys, SORTED), static)
-
-
-@pytest.mark.parametrize("members", [0, 1, 3, 24, 40])
-def test_one_pull_moves_a_concepts_shares_at_the_engines_own_rate(members: int) -> None:
-    store = engine.ConceptStore()
-    store.append_concepts(np.array([[1.0, 0, 0, 0]], dtype=np.float32), np.array([members]), 0)
-    store.update_concept_centroid(0, np.array([0, 1.0, 0, 0], dtype=np.float32), 0.05, 1)
-    frame = online.Frame.start(SORTED)
-    shares, _ = online.after(
-        frame,
-        10.0,
-        np.array([[1.0, 0.0]], dtype=np.float32),
-        np.ones(1),
-        1,
-        [(0, 1)],
-        [],
-        0.05,
-        np.array([members]),
-        np.ones(1),
-        1,
-    )
-    assert shares[0, 1] / shares[0, 0] == pytest.approx(store.embeddings[0, 1] / store.embeddings[0, 0], rel=1e-5)
-    assert shares.sum() == pytest.approx(1.0)
-
-
-def test_a_minted_concepts_shares_follow_its_weights_evenly_where_they_sum_to_zero_and_set_its_scale() -> None:
-    frame, _, _ = counted()
-    minted = [(0, 1, 0.5), (0, 0, 0.25), (1, 2, 0.0), (1, 1, 0.0)]  # (concept, script key, weight); key 2: none
-    shares, scales = online.after(
-        frame,
-        10.0,
-        np.empty((0, 2), np.float32),
-        np.empty(0),
-        0,
-        [],
-        minted,
-        0.05,
-        np.empty(0, np.int64),
-        np.empty(0),
-        2,
-    )
-    np.testing.assert_allclose(shares, [[1 / 3, 2 / 3], [0.25, 0.75]], rtol=1e-6)
-    np.testing.assert_allclose(scales, shares.astype(np.float64) @ frame.radii(10.0))
-
-
-def test_a_cut_step_cuts_the_shares_and_an_untouched_concept_keeps_its_own() -> None:
-    frame, _, _ = counted()
-    start = np.array([[1.0, 0.0], [0.5, 0.5]], dtype=np.float32)
-    whole, _ = online.after(frame, 10.0, start, np.ones(2), 2, [(0, 1)], [], 0.05, np.array([0, 4]), np.ones(2), 2)
-    cut, scales = online.after(
-        frame, 10.0, start, np.full(2, 0.7), 2, [(0, 1)], [], 0.05, np.array([0, 4]), np.array([0.25, 1.0]), 2
-    )
-    np.testing.assert_allclose(cut[0], start[0] + 0.25 * (whole[0] - start[0]), rtol=1e-6)
-    assert np.array_equal(cut[1], start[1]) and scales[1] == 0.7  # not pulled, not minted: untouched
-
-
-def test_the_pulls_replayed_through_the_engine_give_its_centroids_and_its_cut() -> None:
-    """A growth whose trust region cuts: each batch's pulls (the acts on concepts the batch found), replayed on a copy
-    of its starting store, give the store's centroids bit for bit, and `t` is the cut."""
-    data = toy()
-    cfg = dataclasses.replace(config(PARITY, {}, 1.0, 3, 42, NONE), max_centroid_step=0.02)
-    store, start, cut = engine.ConceptStore(), 0, 0
-    for batch, end in enumerate(data["ends"].tolist()):
-        size, centroids, counts = len(store.chunk_counts), store.embeddings.copy(), store.chunk_counts.copy()
-        acts, stats = engine.run_batch(store, data["x"][start:end], list(range(start, end)), cfg, batch)
-        pulls = [(a["concept_id"], data["x"][a["chunk_id"]]) for a in acts if a["concept_id"] < size]
-        t, replayed = online.trust(cfg, centroids, counts, pulls, batch)
-        assert not size or np.array_equal(replayed, store.embeddings[:size])  # an empty store has no width
-        assert np.count_nonzero(t < 1) == stats.get("clamped", 0)
-        free = engine.ConceptStore()  # the same pulls without the trust region: a cut step is the region's radius
-        free.embeddings, free.chunk_counts = centroids.copy(), counts.copy()
-        free.last_updated_batch = np.zeros(size, dtype=np.int64)
-        for concept, row in pulls:
-            free.update_concept_centroid(concept, row, cfg.centroid_alpha, batch)
-        steps = np.linalg.norm(free.embeddings.astype(np.float64) - centroids, axis=1) if size else np.zeros(0)
-        np.testing.assert_allclose((t * steps)[t < 1], cfg.max_centroid_step, rtol=1e-9)
-        cut += stats.get("clamped", 0)
-        start = end
-    assert cut > 0
+    assert np.array_equal(centring.centre(data["x"], keys, SORTED), static)

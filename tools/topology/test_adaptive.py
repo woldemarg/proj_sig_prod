@@ -11,10 +11,10 @@ from typing import Any
 import adaptive
 import geometry
 import numpy as np
-import online
 import pytest
 import topology
 from geometry import unit
+from ig_common import centring
 from ig_graph.snapshot import GraphSnapshot
 from test_topology import NONE, PARITY
 
@@ -124,7 +124,7 @@ def test_a_retirement_leaves_the_rows_memberships_and_the_concepts_shares_and_th
     keys = stream.keys[stream.current("w3r")]
     assert np.array_equal(state(directory, "adaptive-50-0.05@mg.42.w3r")["count"], np.bincount(keys, minlength=2))
     assert all(m["recount"] and m["tracking"] for m in found["marks"].values())
-    counted = online.Frame.start(stream.prior).counted(stream.data["x"], stream.keys)  # the retired rows still in it
+    counted = centring.Frame.start(stream.prior).counted(stream.data["x"], stream.keys)  # the retired rows still in it
     assert not adaptive.recounted(counted, stream, stream.current("w3r"), design["rule"])
     assert found["marks"]["w3"]["shifts"] > 0 and all(c["holds"] and c["moves"] for c in found["carry"].values())
 
@@ -160,7 +160,7 @@ def test_own_and_regrown_grow_the_current_rows_on_their_own_means_or_the_target(
             saved["active"], adaptive.own_means(stream.data["x"], stream.keys, held, stream.prior)
         )
         assert np.isin(saved["act_chunk"], held).all()
-    target = online.Frame.start(stream.prior).counted(stream.data["x"], stream.keys).target(50.0)
+    target = centring.Frame.start(stream.prior).counted(stream.data["x"], stream.keys).target(50.0)
     np.testing.assert_allclose(state(directory, "regrown-50@mg.42.w3")["active"], target)
 
 
