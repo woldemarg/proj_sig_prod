@@ -1,7 +1,8 @@
 """The analytics export (05 §7.2 step 2; PL-54, PL-68) on a corpus grown by the real handlers of both layers: epoch 1
 is published, the latent layer has applied batch 2, and batch 3, sealed and not applied, retires batch 1's chunks.
 The export of epoch 1 equals a naive computation over the tables, leaves out what batch 2 made, still counts the
-chunks batch 3 retires, reads one snapshot under its statement timeout, and its statements use indexes."""
+chunks batch 3 retires, reads one snapshot under its statement timeout, and its statements use indexes. With the
+entity term it holds the hub anchors too, each anchor's chunks, the corpus's and each concept's."""
 
 import re
 from collections import Counter
@@ -63,9 +64,9 @@ def grown(url: str) -> None:
     sealed(url)
 
 
-def naive(url: str) -> Export:
+def naive(url: str, term: bool = False) -> Export:
     """The export by the bound's words (05 §7.2), from whole tables read as the administrator, while no layer has
-    applied a batch after the epoch's that retires a chunk."""
+    applied a batch after the epoch's that retires a chunk; with the entity `term`, over the hub anchors too."""
     [(epoch, through, growth_run)] = rows(url, "SELECT epoch, through_batch_seq, growth_run FROM graph.epochs")
     concepts = {
         concept: count
@@ -88,10 +89,13 @@ def naive(url: str) -> Export:
     anchors = dict(
         rows(url, "SELECT entity_id, specificity FROM graph_api.entity_nodes_v1 WHERE anchor_status = 'bridging'")
     )
+    nodes = rows(url, "SELECT entity_id, mention_degree, anchor_status FROM graph.entity_nodes ORDER BY 1")
+    degrees = {a: d for a, d, status in nodes if status == "bridging" or term and status == "hub"}
     mentions = rows(url, "SELECT chunk_id, entity_id FROM graph.chunk_entities WHERE link_type = 'mention'")
     held = Counter(
-        (concept, entity) for chunk, concept in members for c, entity in mentions if c == chunk and entity in anchors
+        (concept, entity) for chunk, concept in members for c, entity in mentions if c == chunk and entity in degrees
     )
+    [(chunks,)] = rows(url, "SELECT current_chunks FROM graph.structural_state")
     related = rows(url, "SELECT concept_lo, concept_hi, weight FROM graph.concept_related ORDER BY 1, 2")
     pairs = rows(url, "SELECT entity_lo, entity_hi FROM graph.entity_comention ORDER BY 1, 2")
     redirects: dict[int, list[int]] = {}
@@ -108,11 +112,20 @@ def naive(url: str) -> Export:
         holdings=[(concept, entity, f) for (concept, entity), f in sorted(held.items())],
         comention=[(lo, hi) for lo, hi in pairs if lo in anchors and hi in anchors],
         redirects=redirects,
+        degrees=degrees if term else {},
+        chunks=chunks if term else 0,
+        members=dict(sorted(Counter(concept for _, concept in members).items())) if term else {},
     )
 
 
-def read(url: str, after_epoch: Callable[[psycopg.Connection], Any] = lambda conn: None, timeout: float = 30) -> Export:
-    """The export as role `analytics`; `after_epoch` runs once the export's snapshot is taken and its epoch read."""
+def read(
+    url: str,
+    after_epoch: Callable[[psycopg.Connection], Any] = lambda conn: None,
+    timeout: float = 30,
+    term: bool = False,
+) -> Export:
+    """The export as role `analytics`, with the entity `term`'s inputs or without; `after_epoch` runs once the
+    export's snapshot is taken and its epoch read."""
     with connect(url, "analytics") as conn:
         execute = conn.execute
 
@@ -123,7 +136,7 @@ def read(url: str, after_epoch: Callable[[psycopg.Connection], Any] = lambda con
             return result
 
         conn.execute = interleaved  # type: ignore[method-assign]
-        found = export.read(conn, "c", timeout)
+        found = export.read(conn, "c", timeout, term)
     assert found is not None
     return found
 
@@ -148,6 +161,10 @@ def test_the_export_of_an_epoch_is_the_naive_one_bounded_by_its_batch_and_one_sn
     assert first.related == [(*sorted((one, kept)), 0.9)]  # not the pairs that end at the dormant or at batch 2's
     assert hub not in first.anchors and all(hub not in pair for pair in first.comention) and first.comention
     assert all(hub != anchor for _, anchor, _ in first.holdings)
+    wide = read(url, term=True)  # the term's: the hub's holdings, each anchor's chunks, the corpus's and a concept's
+    assert wide == naive(url, term=True) and wide.anchors == first.anchors and hub in wide.degrees
+    assert {(u, a) for u, a, _ in wide.holdings} - {(u, a) for u, a, _ in first.holdings} == {(kept, hub)}
+    assert all(f <= wide.members[u] for u, _, f in wide.holdings) and wide.chunks > max(wide.degrees.values())
     joined = "SELECT count(*) FROM graph.chunk_concepts m JOIN graph.chunk_entities USING (corpus_id, chunk_id)"
     assert rows(url, joined + " WHERE m.assigned_batch_seq = 2 AND m.concept_id = ANY(%s)", list(first.concepts))[0][0]
     retired = "SELECT DISTINCT retired_batch_seq FROM ingestion.chunks c JOIN ingestion.documents d USING (document_id)"
@@ -177,7 +194,7 @@ def test_a_corpus_without_an_epoch_has_no_export(url: str) -> None:
 
 def test_the_export_s_statements_use_indexes(url: str, growth: str) -> None:
     grown(url)
-    named = {"corpus": "c", "through": 1}
+    named = {"corpus": "c", "through": 1, "held": ["bridging", "hub"]}
     with connect(url, "analytics") as conn:
         conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
         for statement in export.STATEMENTS:

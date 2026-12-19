@@ -1,11 +1,14 @@
 import dataclasses
 import math
+from collections import Counter
 from typing import Any
 
 import numpy as np
 import pytest
 from entity_kernels import cap, edges, medians, mutual, rho, screened, shared, term
 from entity_layer import entity_edges, holdings
+from ig_analytics import supergraph
+from ig_analytics.export import Export
 from ig_graph import engine
 from ig_graph.snapshot import GraphSnapshot
 from sklearn.metrics.pairwise import cosine_similarity
@@ -89,6 +92,22 @@ def test_lift_gives_nothing_to_an_entity_as_frequent_in_a_concept_as_in_the_corp
     grown, links = built([(4, {1: 1}), (4, {1: 1}), (4, {1: 1, 2: 4}), (4, {1: 1, 2: 4})])
     found = term(grown, links, {1: 1.0, 2: 1.0}, 16, "lift-dense", 25)
     assert [(u, v) for u, v, _ in found] == [(2, 3)]
+
+
+def test_the_analytics_service_s_term_is_lift_in_the_mutual_frame_bit_for_bit_at_any_block() -> None:
+    # concept 0 shares an anchor with each of 1-3 alike: three equal neighbours, room for two, the higher two taken
+    concepts = [(6, {1: 2, 2: 2, 3: 2}), (4, {1: 2}), (4, {2: 2}), (4, {3: 2}), (4, {4: 2, 5: 1}), (3, {4: 1, 5: 2})]
+    grown, links = built(concepts)
+    rows, degree = sum(members for members, _ in concepts), Counter(links[:, 1].tolist())
+    related = [(0, 1, 0.5), (2, 4, 0.3), (3, 5, 0.6)]
+    expected = term(grown, links, dict.fromkeys(degree, 1.0), rows, "lift-mutual", 2)
+    members = dict(enumerate(np.bincount(grown.act_concept).tolist()))
+    export = Export(0, 0, members, related, {}, holdings(grown, links), [], {}, dict(degree), rows, members)
+    dense = {(u, v) for u, v, _ in term(grown, links, dict.fromkeys(degree, 1.0), rows, "lift-dense", 2)}
+    assert (0, 1) in dense and [(u, v) for u, v, _ in expected] == [(0, 2), (0, 3), (4, 5)]
+    for cells in (1, 5, 36):
+        found = supergraph.entity_term(export, 1.0, 2, cells)
+        assert found.pairs == expected and found.rho == rho(related, expected, 6, 1.0)  # equal, not approximately
 
 
 def test_the_status_rule_s_bound_of_each_kernel() -> None:

@@ -492,7 +492,7 @@ DOMAINS: dict[str, Any] = json.loads((Path(__file__).parent / "design-domains.js
 # the keys of the `multilingual` analytics profile the entity experiment ran under
 RAN_UNDER = {"lambda_sem", "lambda_ent", "method", "hierarchy", "resolution_l1", "resolution_l2", "warm_start", "seed"}
 RAN_UNDER |= {"lineage"}
-PINNED = ("max_share_l2", "reference_concepts", "max_factor_l2")  # the keys the profile gained after the run
+PINNED = ("max_share_l2", "reference_concepts", "max_factor_l2", "entity_term")  # the keys gained after the run
 RIGHT = {0: 0, 1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 1, 7: 1}  # the two entity-bound groups of `bound`
 MIXED = {0: 0, 1: 0, 2: 1, 3: 1, 4: 0, 5: 0, 6: 1, 7: 1}
 

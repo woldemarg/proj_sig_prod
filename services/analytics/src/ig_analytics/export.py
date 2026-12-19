@@ -2,9 +2,14 @@
 read, under a statement timeout, bounded by that epoch's batch `B`. A concept created after `B` and a membership
 assigned after `B` are left out, and so is a pair with an end outside the exported concepts. A chunk retired at or
 before `B` has no membership left, since the latent layer has applied `B`, so the membership bound is the chunk's
-test too. Values the graph changes in place (statuses, member counts, weights, specificities) are the newest."""
+test too. Values the graph changes in place (statuses, member counts, weights, specificities) are the newest.
+
+With the profile's entity term (05 AN-2; PL-129) the holdings take the hub anchors too, and the export holds what
+the term's weight reads besides: each held anchor's chunks `d_a`, the corpus's chunks `N`, recovered as the integer
+`expm1(specificity) · d_a`, since a specificity is `ln(1 + N / d_a)`, and each concept's chunks `M_u`."""
 
 import dataclasses
+import math
 
 import psycopg
 
@@ -26,16 +31,24 @@ WHERE corpus_id = %(corpus)s AND anchor_status = 'bridging' ORDER BY entity_id
 HOLDINGS = """
 SELECT m.concept_id, e.entity_id, count(*) FROM graph_api.chunk_concepts_v1 m
 JOIN graph_api.chunk_entities_v1 e ON e.corpus_id = m.corpus_id AND e.chunk_id = m.chunk_id AND e.link_type = 'mention'
-JOIN graph_api.entity_nodes_v1 n ON n.entity_id = e.entity_id AND n.anchor_status = 'bridging'
+JOIN graph_api.entity_nodes_v1 n ON n.entity_id = e.entity_id AND n.anchor_status = ANY(%(held)s)
 WHERE m.corpus_id = %(corpus)s AND m.assigned_batch_seq <= %(through)s GROUP BY 1, 2 ORDER BY 1, 2
-"""  # f(u, a): the chunks of a concept that mention a bridging anchor
+"""  # f(u, a): the chunks of a concept that mention an anchor held: a bridging one, or a hub too under the term
 COMENTION = """
 SELECT entity_lo, entity_hi FROM graph_api.entity_comention_v1 WHERE corpus_id = %(corpus)s ORDER BY 1, 2
 """
 REDIRECTS = """
 SELECT from_concept_id, to_concept_id FROM graph_api.concept_redirects_v1 WHERE corpus_id = %(corpus)s ORDER BY 1, 2
 """  # the previous run's concepts to their successors (05 §7.2 step 4, §7.3)
-STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION, REDIRECTS)
+DEGREES = """
+SELECT entity_id, mention_degree, specificity FROM graph_api.entity_nodes_v1
+WHERE corpus_id = %(corpus)s AND anchor_status = ANY(%(held)s) ORDER BY entity_id
+"""
+MEMBERS = """
+SELECT concept_id, count(*) FROM graph_api.chunk_concepts_v1
+WHERE corpus_id = %(corpus)s AND assigned_batch_seq <= %(through)s GROUP BY 1 ORDER BY 1
+"""  # M_u: a concept's chunks, each once by the key
+STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION, REDIRECTS, DEGREES, MEMBERS)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -45,17 +58,21 @@ class Export:
     concepts: dict[int, int]  # the active concepts and their member counts
     related: list[tuple[int, int, float]]  # related pairs and their cosine
     anchors: dict[int, float]  # the bridging anchors, isolated ones included, and their specificity, `idf(a)`
-    holdings: list[tuple[int, int, int]]  # concept, anchor, `f(u, a)`
+    holdings: list[tuple[int, int, int]]  # concept, anchor, `f(u, a)`, of the hub anchors too under the term
     comention: list[tuple[int, int]]  # the co-mention pairs between bridging anchors (05 §7.4)
     redirects: dict[int, list[int]] = dataclasses.field(default_factory=dict)  # a concept to its successors
+    degrees: dict[int, int] = dataclasses.field(default_factory=dict)  # the term's: a held anchor's chunks, `d_a`
+    chunks: int = 0  # the term's: the corpus's chunks, `N`
+    members: dict[int, int] = dataclasses.field(default_factory=dict)  # the term's: a concept's chunks, `M_u`
 
 
-def read(conn: psycopg.Connection, corpus: str, timeout: float) -> Export | None:
-    """The export of the corpus's newest epoch, each statement at most `timeout` seconds; None without an epoch."""
+def read(conn: psycopg.Connection, corpus: str, timeout: float, term: bool = False) -> Export | None:
+    """The export of the corpus's newest epoch, each statement at most `timeout` seconds, with the entity `term`'s
+    inputs or without; None without an epoch."""
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         conn.execute("SELECT set_config('statement_timeout', %s, true)", (str(max(1, round(timeout * 1000))),))
-        named = {"corpus": corpus}
+        named: dict[str, object] = {"corpus": corpus, "held": ["bridging", "hub"] if term else ["bridging"]}
         epoch = conn.execute(EPOCH, named).fetchone()
         if epoch is None:
             return None
@@ -68,4 +85,8 @@ def read(conn: psycopg.Connection, corpus: str, timeout: float) -> Export | None
         redirects: dict[int, list[int]] = {}
         for concept, successor in conn.execute(REDIRECTS, named):
             redirects.setdefault(concept, []).append(successor)
-    return Export(epoch[0], epoch[2], concepts, related, anchors, holdings, pairs, redirects)
+        nodes = conn.execute(DEGREES, named).fetchall() if term else []
+        members = {u: m for u, m in conn.execute(MEMBERS, named) if u in concepts} if term else {}
+    degrees = {a: d for a, d, _ in nodes}
+    chunks = round(math.expm1(nodes[0][2]) * nodes[0][1]) if nodes else 0
+    return Export(epoch[0], epoch[2], concepts, related, anchors, holdings, pairs, redirects, degrees, chunks, members)

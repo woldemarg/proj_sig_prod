@@ -7,7 +7,7 @@ import pytest
 from ig_analytics.detect import Grain
 from ig_analytics.export import Export
 from ig_analytics.health import report
-from ig_analytics.supergraph import Edge
+from ig_analytics.supergraph import Edge, Term
 
 # concepts 1-6, 6 of four members, a related path 1-2-3; anchors 10-16, a co-mention triangle 10-11-12 with a tail
 # 12-13-14-15, 16 alone
@@ -81,6 +81,17 @@ def test_the_markers_of_the_three_layers() -> None:
     }
     assert supergraph["modularity_l1"] == pytest.approx(modularity(EDGES, LEVELS[0]))
     assert supergraph["modularity_l2"] == pytest.approx(modularity(EDGES, LEVELS[1]))
+
+
+def test_the_entity_term_s_scale_reach_and_share_of_the_weight() -> None:
+    term = Term([(1, 3, 0.4), (4, 5, 0.9)], 1.5, 4 / 6)  # as the term gave them; the share is the edges' own
+    found = report(EXPORT, EDGES, LEVELS, PLAIN, term)["supergraph"]
+    named = {"entity_rho": 1.5, "entity_reach": 4 / 6, "entity_share": pytest.approx((0.3 + 0.2 + 0.5) / 2.7)}
+    assert {name: found[name] for name in named} == named
+    assert not named.keys() & report(EXPORT, EDGES, LEVELS, PLAIN)["supergraph"].keys()  # no term, no marker
+    for seed in range(5):
+        shuffled = random.Random(seed).sample(EDGES, len(EDGES))
+        assert report(EXPORT, shuffled, LEVELS, PLAIN, term) == report(EXPORT, EDGES, LEVELS, PLAIN, term)
 
 
 def test_the_markers_do_not_depend_on_the_order_of_the_export_s_rows() -> None:

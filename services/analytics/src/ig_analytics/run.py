@@ -104,16 +104,21 @@ def handler(timeout: float, keep: int) -> Handler:
                 with task.finish([completed(existing[0], existing[1], profile_id, existing[2])]) as tx:
                     tx.execute("DELETE FROM analytics.runs WHERE run_id = %s", (run_id,))
                 return
-            found = timed("export", export.read, conn, corpus, timeout)  # a newer epoch meanwhile is the export's
+            entity = profile.weighted_term
+            # a newer epoch meanwhile is the export's
+            found = timed("export", export.read, conn, corpus, timeout, entity is not None)
             if found is None:
                 raise JobFailed("not_found", f"corpus {corpus} has no epoch", retryable=False)
             [current] = conn.execute(CURRENT, (corpus,)).fetchone() or [None]
             members = conn.execute(PREVIOUS, (current,)).fetchall()
             before = ({c: l1 for c, l1, _ in members}, {c: l2 for c, _, l2 in members})
-            edges = timed("supergraph", supergraph.edges, found, profile.lambda_sem, profile.lambda_ent)
+            term: supergraph.Term | None = None
+            if entity is not None:
+                term = timed("entity", supergraph.entity_term, found, profile.lambda_sem, entity.peers)
+            edges = timed("supergraph", supergraph.edges, found, profile.lambda_sem, profile.lambda_ent, term)
             levels, grain = timed("detect", detect.detected, found.concepts, edges, profile, before, found.redirects)
             events = timed("lineage", matched, levels, before, found.redirects, profile)
-            markers = timed("health", health.report, found, edges, levels, grain)
+            markers = timed("health", health.report, found, edges, levels, grain, term)
             kept, _ = lineage.outcome(events[0])
             ends = lineage.resolver(found.redirects)
             stayed = sum(  # a previous concept whose ends are all in its community's continuation

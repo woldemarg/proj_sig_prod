@@ -30,6 +30,7 @@ pytestmark = needs_database
 [_DEMO] = profile_set("ig_analytics")
 CONFIG = _DEMO["config"] | {"resolution_l2": 0.25}  # at which level 2 joins two of the three documents
 DEMO = Profile.model_validate(CONFIG)
+TERM = {"entity_term": {"kernel": "lift", "peers": 25}}
 JOBS = "SELECT job_id::text, status, error->>'code', result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 LEVELS = """
 SELECT m.concept_id, m.community_id, c.parent_id FROM analytics_api.community_members_v1 m
@@ -75,23 +76,25 @@ def parts(level: Mapping[int, int]) -> set[frozenset[int]]:
     return {frozenset(part) for part in detect.groups(level).values()}
 
 
-def checked(url: str, run_id: Any) -> None:
-    """The run's rows, as the consumers read them, are the pure steps' result on the newest epoch's export, started
-    from the run's predecessor."""
+def checked(url: str, run_id: Any, profile: Profile = DEMO) -> None:
+    """The run's rows, as the consumers read them, are the pure steps' result under `profile` on the newest epoch's
+    export, started from the run's predecessor."""
+    term = profile.weighted_term
     with connect(url, "analytics") as conn:
-        found = export.read(conn, "c", 30)
+        found = export.read(conn, "c", 30, term is not None)
     [(epoch, previous, status, growth_run)] = rows(
         url, "SELECT based_on_epoch, previous_run_id, status, growth_run FROM analytics.runs WHERE run_id = %s", run_id
     )
     assert found is not None and (epoch, status, growth_run) == (found.epoch, "succeeded", found.growth_run)
     before = levels_of(url, previous) if previous else ({}, {})
-    edges = supergraph.edges(found, DEMO.lambda_sem, DEMO.lambda_ent)
-    pure, grain = detect.detected(found.concepts, edges, DEMO, before, found.redirects)
+    scaled = None if term is None else supergraph.entity_term(found, profile.lambda_sem, term.peers)
+    edges = supergraph.edges(found, profile.lambda_sem, profile.lambda_ent, scaled)
+    pure, grain = detect.detected(found.concepts, edges, profile, before, found.redirects)
     stored = levels_of(url, run_id)
     assert stored[0].keys() == found.concepts.keys()  # criterion 1
     assert [parts(level) for level in stored] == [parts(level) for level in pure]
     ids = [{level[c]: by[c] for c in level} for level, by in zip(pure, stored, strict=True)]  # labels to identifiers
-    events = analytics.matched(pure, before, found.redirects, DEMO)
+    events = analytics.matched(pure, before, found.redirects, profile)
     expected = [
         (level, e.event, list(e.from_ids), [ids[level - 1][c] for c in e.to], e.jaccard)
         for level, found_events in enumerate(events, 1)
@@ -124,7 +127,7 @@ def checked(url: str, run_id: Any) -> None:
             communities.append((*row, run_id if community in born else born_run[community]))
     columns = "community_id, level, parent_id, size, memberships, status, last_run, born_run"
     assert read(columns, "communities_v1", "2, 1") == sorted(communities, key=lambda row: (row[1], row[0]))
-    report = health.report(found, edges, pure, grain)
+    report = health.report(found, edges, pure, grain, scaled)
     markers = [(layer, marker, value) for layer, values in report.items() for marker, value in values.items()]
     assert read("layer, marker, value", "health_reports_v1", "1, 2") == sorted(markers, key=lambda row: row[:2])
 
@@ -135,9 +138,10 @@ def test_a_run_writes_what_the_pure_steps_compute_and_becomes_the_current_run(
     profile = grown(url)
     read, timeouts = export.read, []
 
-    def recorded(conn: Any, corpus: str, timeout: float) -> Any:
+    def recorded(conn: Any, corpus: str, timeout: float, term: bool) -> Any:
         timeouts.append(timeout)
-        return read(conn, corpus, timeout)
+        assert not term  # the profile has no entity term: the export holds no hub
+        return read(conn, corpus, timeout, term)
 
     monkeypatch.setattr(export, "read", recorded)
     assert detected(url, analytics.handler(12.5, 3))
@@ -170,6 +174,30 @@ def test_a_run_writes_what_the_pure_steps_compute_and_becomes_the_current_run(
     assert f'ig_analytics_run_communities_by_level_1{{corpus_id="c"}} {one}\n' in text
     assert f'ig_analytics_run_lineage_birth{{corpus_id="c"}} {one + two}\n' in text
     assert "ig_analytics_run_changed" not in text  # null before a second run
+
+
+def test_a_run_under_the_entity_term_writes_its_edges_and_its_markers(url: str, growth: str) -> None:
+    grown(url, CONFIG | TERM)
+    assert detected(url)
+    [(run_id, metrics)] = rows(url, "SELECT run_id, metrics FROM analytics.runs")
+    checked(url, run_id, Profile.model_validate(CONFIG | TERM))
+    assert "entity" in metrics["seconds"] and metrics["entity_reach"] > 0 and metrics["entity_share"] > 0
+
+
+def test_a_run_at_entity_weight_0_computes_no_term_and_writes_no_entity_marker(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(*_: object) -> supergraph.Term:
+        raise AssertionError("the entity term computed at weight 0")
+
+    monkeypatch.setattr(supergraph, "entity_term", refused)
+    config = CONFIG | TERM | {"lambda_ent": 0}
+    grown(url, config)
+    assert detected(url)
+    [(run_id, metrics)] = rows(url, "SELECT run_id, metrics FROM analytics.runs")
+    checked(url, run_id, Profile.model_validate(config))
+    assert "entity" not in metrics["seconds"]
+    assert not {"entity_rho", "entity_reach", "entity_share"} & metrics.keys()
 
 
 def test_a_run_on_an_unchanged_graph_continues_every_community_and_supersedes_the_previous_run(

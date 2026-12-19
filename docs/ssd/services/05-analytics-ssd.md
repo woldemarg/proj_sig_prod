@@ -63,7 +63,7 @@ operational database is never asked to run a graph algorithm.
 | # | Requirement | Tag |
 |---|---|---|
 | AN-1 | Build the supergraph over the active concepts of the newest epoch from one consistent read, bounded by that epoch's batch (section 7.2; PL-54). | Intended (proposal §4) |
-| AN-2 | Edge weight: `w(u,v) = λ_sem · m(u,v) · cos(c_u, c_v) + λ_ent · Σ_{a ∈ A(u) ∩ A(v)} idf(a) · min(f_{u,a}, f_{v,a}) / sqrt(|A(u)| · |A(v)|)`. | Intended (proposal §4) |
+| AN-2 | Edge weight: `w(u,v) = λ_sem · m(u,v) · cos(c_u, c_v) + λ_ent · Σ_{a ∈ A(u) ∩ A(v)} idf(a) · min(f_{u,a}, f_{v,a}) / sqrt(|A(u)| · |A(v)|)`. [Proposed, PL-129] Under a profile's `entity_term` the sum is replaced by `rho · s(u,v)`, the term below the terms' table. | Intended (proposal §4) |
 | AN-3 | Detect communities with a method that guarantees connected communities and accepts a resolution parameter. | Intended (proposal §4: Leiden) |
 | AN-4 | Produce a hierarchy of at least two levels above concepts. | Intended (proposal §4) |
 | AN-5 | Start from the previous run's partition when one exists. | Intended (proposal §4, "warm start") |
@@ -87,6 +87,32 @@ Terms of AN-2:
 [Proposed, PL-54] A pair of concepts is an edge of the supergraph when its combined weight `w(u,v)` is positive; a pair
 of weight 0 is no edge. The two terms are kept apart on the edge (`w_semantic`, `w_entity`).
 
+[Proposed, PL-129] **The entity term under `entity_term`.** The kernel `lift` reads every anchor of two chunks or more,
+bridging and hub alike, with no upper bound on its chunks: its weight leaves an anchor as frequent in a concept as in
+the corpus at 0 by itself. In the frame of `peers` mutual neighbours it keeps a pair when each concept is among the
+other's `peers` strongest, as the growth engine keeps its related pairs:
+
+```
+t(u,a) = f~ · max(0, ln(f~ · N / d_a))                      f~ = f_{u,a} / M_u
+s(u,v) = <t_u, t_v> / sqrt((|t_u|² + τ²)(|t_v|² + τ²))      u ≠ v, kept in the mutual frame
+w(u,v) = λ_sem · m(u,v) · cos(c_u, c_v) + λ_ent · rho · s(u,v)
+rho    = (μ_sem / μ_ent) · min(1, reach / 0.5)
+```
+
+| Symbol | Definition | Over |
+|---|---|---|
+| `M_u` | the chunks of `u` at the epoch, each once | `chunk_concepts_v1`, bounded as the frequency table is |
+| `N`, `d_a` | the corpus's current chunks; the chunks that mention `a` (`mention_degree`); `N` is the integer `expm1(idf(a)) · d_a`, since `idf(a) = ln(1 + N / d_a)` | `entity_nodes_v1` |
+| `τ²` | the median `|t_u|²` | the concepts that share an anchor of positive weight with another, before the frame |
+| `μ_ent`, `reach` | the kept weight a concept; the share of the exported concepts that keep a pair | the concepts that keep a pair, after the frame |
+| `μ_sem` | `λ_sem` times the semantic weight a concept, `Σ cos / K` | all `K` exported concepts |
+
+Of equal weights the higher concept is taken. `rho` puts the term at about the share `λ_ent / (1 + λ_ent)` of a
+concept's weight while it reaches half the concepts or more, and fades below that; a term that keeps no pair has `rho`
+0, and the edges are the semantic ones. `rho` is 0 too, so the term gives no edge at any `λ_ent`, where `μ_sem` is 0:
+with `λ_sem` 0 or no related pair. With `λ_ent` 0 a run does not compute the term, which would add no edge, and writes
+none of its markers (section 7.4).
+
 ### 3.1 Analytics profile
 
 | Parameter | Meaning | Value |
@@ -98,6 +124,7 @@ of weight 0 is no edge. The two terms are kept apart on the edge (`w_semantic`, 
 | `resolution_l1`, `resolution_l2` | resolution per level | Open; to calibrate against the level sizes wanted for the map |
 | `max_share_l2` | the largest share of the memberships (a community's concepts' member counts summed) one level-2 community may hold: over it, level 2 is detected again at higher resolutions (section 7.2, step 5) | [Proposed, PL-124] in (0, 1], and may be left out: level 2 is then one detection at `resolution_l2`, as it is when `resolution_l2` is 1 or more, where no higher resolution is tried |
 | `reference_concepts`, `max_factor_l2` | the map's width, in exported concepts, that the resolutions are set for, and the most level 2's resolution may be multiplied on a wider map: on K concepts level 1 is detected at `resolution_l1` times `max(1, K / reference_concepts)`, level 2 at `resolution_l2` times that factor capped at `max_factor_l2`, and `max_share_l2` is divided by the square root of level 2's factor (section 7.2, steps 4 and 5) | [Proposed, PL-128] a positive count and at least 1; either may be left out: without `reference_concepts` both levels are detected at their resolutions and held to `max_share_l2`, and without `max_factor_l2` level 2's factor is level 1's |
+| `entity_term` | the entity term's kernel, `lift`, and its frame, `peers` mutual neighbours, in place of AN-2's sum; `lambda_ent` is then the weight on the scale `rho` (section 3) | [Proposed, PL-129] an object of the two, `peers` a positive count; may be left out: the entity term is AN-2's sum over the bridging anchors |
 | `warm_start` | start from the previous partition | true |
 | `seed` | random seed | fixed per profile; an integer from 0 below 2^63, the library's range (PL-69) |
 | `lineage.theta` | Jaccard threshold for a continuation | Intended: in 0.4–0.5 (proposal §4) |
@@ -161,6 +188,12 @@ topics (470–512 concepts, factors 1.9–2.1) level 2 holds 9–11 communities,
 level 2's factor at about 2,500 concepts, which bounds level 2's resolution, not its count: at a fixed resolution the
 count keeps growing with the map, and past the map's 200 nodes the map shows the 200 largest. Nothing was measured
 past 512 concepts (PL-128's caveats).
+[Proposed, PL-129] It also sets `entity_term` `lift` with 25 peers, at `lambda_ent` 0: no edge changes, and a run
+computes nothing of the term while its weight is 0 (section 3); the milestone's live gate sets the weight. On the
+rehearsal's graphs AN-2's sum was less topical and denser than the semantic term, and its
+edges grew with the map, from 33 a concept on `cal` to 75 on `w24`; `lift` in the mutual frame came nearest the
+round's rules, at about 8 edges a concept at every width and depth
+([plan](../../plans/scale-mechanisms.md), [rehearsal](../../reports/scale-rehearsal-experiments.md)).
 With `lambda_ent` 0 every component of the related-pairs
 graph is at least one community; on the set the largest held 99–100 % of the concepts. The demo profile stays the
 reference corpus's and the stub stack's.
@@ -294,8 +327,8 @@ epochs.
 | Step | Action |
 |---|---|
 | 1. Open | Create the run row (`running`) for the job's `job_id`, or reopen the job's existing row. |
-| 2. Export | First the newest epoch and a succeeded run on it under the job's profile: if one exists, a `READ COMMITTED` transaction deletes this row and completes the job with that run (`complete_job` appends events, which needs a snapshot newer than its lock, [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)). Otherwise, in one `REPEATABLE READ` transaction: the newest epoch again, recorded as the run's `based_on_epoch` (an epoch published since the check is the export's, PL-71); active concepts with member counts (PL-68); `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities; the co-mention pairs of the structural health markers (PL-56). Every statement is bounded by the epoch's batch, as stated below the table (PL-54). |
-| 3. Supergraph | Semantic term for related pairs. Entity term for every pair of concepts that share at least one bridging anchor: computed anchor by anchor, so the cost per anchor is bounded by the square of the number of concepts holding it, and that number is bounded by the anchor cap. Combine; a pair of positive combined weight is an edge. Nothing is sparsified: a profile that sets sparsification is refused (section 3.1; PL-54). |
+| 2. Export | First the newest epoch and a succeeded run on it under the job's profile: if one exists, a `READ COMMITTED` transaction deletes this row and completes the job with that run (`complete_job` appends events, which needs a snapshot newer than its lock, [09 §3.1](../infrastructure/09-orchestration-messaging-ssd.md#31-database-functions-used-by-every-service)). Otherwise, in one `REPEATABLE READ` transaction: the newest epoch again, recorded as the run's `based_on_epoch` (an epoch published since the check is the export's, PL-71); active concepts with member counts (PL-68); `RELATED_TO` pairs with weights; the concept–anchor frequency table `(concept_id, entity_id, f)`, aggregated in the database; anchor specificities; the co-mention pairs of the structural health markers (PL-56). [Proposed, PL-129] Under the profile's `entity_term` above `lambda_ent` 0, the frequency table holds the hub anchors too, with every held anchor's `mention_degree`, and each concept's chunks are counted. Every statement is bounded by the epoch's batch, as stated below the table (PL-54). |
+| 3. Supergraph | Semantic term for related pairs. Entity term for every pair of concepts that share at least one bridging anchor: computed anchor by anchor, so the cost per anchor is bounded by the square of the number of concepts holding it, and that number is bounded by the anchor cap. [Proposed, PL-129] Under `entity_term` above `lambda_ent` 0, the term of section 3 instead: the profiles are a sparse matrix of concepts by anchors, whose product with itself is taken a block of concepts at a time, each block keeping its concepts' `peers` strongest before the next is computed, so the memory holds the positive holdings (about 50 bytes each, with their matrix) and a block by the concepts, never the concepts squared; its time follows the pairs that share an anchor, near the concepts squared where hub anchors reach most of them. Combine; a pair of positive combined weight is an edge. Nothing is sparsified: a profile that sets sparsification is refused (section 3.1; PL-54). |
 | 4. Level 1 | Detect communities on the supergraph at `resolution_l1`, [Proposed, PL-128] times the map's factor where the profile sets `reference_concepts` (section 3.1). With `warm_start`, the initial partition is defined on concepts (PL-55): a concept starts in the level-1 community it had in the previous run, the successor of a redirected concept in its predecessor's (`concept_redirects_v1`), and a new concept alone. A concept that several redirected concepts end at, and that had no community of its own, starts in the one that held the most of them, a tie to the lower `community_id` (PL-69). |
 | 5. Level 2 | Aggregate the supergraph by level-1 community (`community_edges`, level 1) and detect again at `resolution_l2` (`hierarchy = aggregate`; PL-54), [Proposed, PL-128] times level 2's factor where the profile sets `reference_concepts`. With `warm_start`, a level-1 community starts in the previous run's level-2 community that held the most of its concepts (a tie to the lower `community_id`), and alone when none of its concepts had one; this start is defined on concepts too, so level 2 needs no lineage (PL-55). [Proposed, PL-124] Under `max_share_l2` (over the square root of level 2's factor, PL-128), while the largest level-2 community holds more than that share of the memberships, level 2 is detected again at every 0.05 above `resolution_l2` up to 1, in the profile's units and each times the factor, each detection from the same start; the first within the share is level 2. When none is, as where one level-1 community holds over the share alone, level 2 is the first of those whose largest community holds the least. The search ends at 1 in the profile's units, level 2's factor in the library's: at factor 1, two communities stay joined there only where the weight between them is above what chance gives them. From a search's result as the start, a lower resolution can be within the share; so with `warm_start` a search that went past `resolution_l2` is repeated from its result until a result comes again; of the rounds since it came first, the one whose largest community holds the least, then at the lowest resolution, is kept, and the next run on an unchanged graph, which starts there, keeps it too (section 10, stability). The resolution kept, in the profile's units, is the health report's `resolution_l2`, beside the two factors and the bound (section 7.4). Aggregate once more for `community_edges`, level 2. |
 | 6. Lineage | Section 7.3, for each level. |
@@ -395,6 +428,7 @@ component counts an isolated node as one of its own.
 | `supergraph` | `share_max_l1`, `share_max_l2` | share, 0 to 1 | the memberships of the level's community that holds the most of them, over all memberships; `share_bound_l2` bounds the second (`max_share_l2`, narrowed by level 2's factor; PL-124, PL-128), and a second above it, where the profile sets it, means that no resolution up to 1 in the profile's units brought level 2 within it | — |
 | `supergraph` | `resolution_l2` | resolution | the resolution level 2 was detected at, in the profile's units: the profile's `resolution_l2`, or the higher one the share bound kept (section 7.2, step 5; PL-124) | — |
 | `supergraph` | `resolution_factor_l1`, `resolution_factor_l2`, `share_bound_l2` | factor; share, 0 to 1 | [Proposed, PL-128] what each level's resolution was multiplied by (1 without `reference_concepts`), and the share level 2 was held to (none without `max_share_l2`) (section 3.1) | — |
+| `supergraph` | `entity_rho`, `entity_reach`, `entity_share` | scale; share, 0 to 1; share, 0 to 1 | [Proposed, PL-129] under `entity_term` above `lambda_ent` 0 only: the scale `rho` the term's weight takes, the share of the exported concepts its pairs link, and the entity term's share of the edges' combined weight (section 3) | — |
 | `supergraph` | `modularity_l1`, `modularity_l2` | score, −0.5 to 1 | the weighted modularity at resolution 1 of the level's partition, level 2 taken by its concepts | — |
 
 [Proposed, PL-56] **The reference.** `tools/parity` captures the structural markers from the prototype's structural
