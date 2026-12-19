@@ -329,9 +329,10 @@ S1.4a left online centring out of S1, so the gate has no `means` arm and no arm 
 - Query centring in search: not in the system today.
 - The peers rule and the structural caps: unchanged.
 - A width-ordered load. The gate's waves deepen a map that is at full width from the first (each wave holds every
-  topic), so no load or arm takes a map across `reference_concepts` under warm start. A synthetic probe in #309's
-  review (400 to 2,000 concepts, +10 % a step, each run warm-started from the one before) found no extra churn from
-  the moving factor.
+  topic), so no load or arm takes a map across `reference_concepts` under warm start. The synthetic probe of #305's
+  review (400 to 2,000 concepts, +10 % a step, each run warm-started from the one before) found the moving factor adding
+  about one point of churn a step at most: 0.088 to 0.095 of the previous run's concepts left their level-2 community a
+  step with the grain, 0.119 to 0.128 without.
 
 ## Working rules for every PR
 
@@ -372,7 +373,7 @@ S1.4a left online centring out of S1, so the gate has no `means` arm and no arm 
   2,460 concepts on), so each run made 32 level-2 detections where it had made one, and the whole map was detected at
   the rung that shaved that group. At width the bound means no level-2 community over about 16 % of the memberships; a
   floor under it would be one profile key.
-- The grain's factor moves as a corpus widens, which no load of S1 exercised under warm start (left out above):
-  #309's review's synthetic probe found no extra churn, and nothing measures it on a corpus.
+- The grain's factor moves as a corpus widens, which no load of S1 exercised under warm start (left out above): the
+  probe of #305's review found little churn from it, and nothing measures it on a corpus.
 - Means nearer the corpus's own may grow more concepts (#282: the corpus's own grew about 50 % more than the
   profile's), which raises the grain factor; S1.4a's rule 6 reads the two together.
