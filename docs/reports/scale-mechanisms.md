@@ -170,8 +170,10 @@ means at the freeze.
 
 ## What follows
 
-- `multilingual` keeps `lambda_ent` 0 with `entity_term` set, so every run reports the term's `rho`, reach and share
-  ([05 §7.4](../ssd/services/05-analytics-ssd.md#74-health-reports)), and a weight is one profile value away.
+- `multilingual` keeps `lambda_ent` 0 with `entity_term` set, and a weight is one profile value away. Since #306's
+  review a run computes the term only above weight 0, so a run of this default writes no `rho`, reach or entity share
+  ([05 §7.4](../ssd/services/05-analytics-ssd.md#74-health-reports)). The load above ran at `a4c5405`, before that
+  change, which is why its runs report them and control 3 could read them.
 - At every weight the term merges level 2 on the widest graph and on the Gemini guard, while its cohesion gain is one
   to two noise units. A further round would have to change what the term does to level 2, not its weight. That is a
   decision for the owner, outside S1.
