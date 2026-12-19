@@ -6,8 +6,9 @@ interleaves topics and editions, with `manifest.json` beside them. Where the spe
 (at its level or a topic's, the topic's first), the edition's independent articles are taken until the edition's
 articles in the topic reach that many chunks, as the stack's `multilingual` chunking profile splits them, and the files
 are numbered in three digits; `linked` may then be 0, which asks for no language link. A spec with `"rendered": true`
-reads each page as the source renders it (`action=parse`), its header, licence, navigation, contents and notes' marks
-left out (`Rendered`): for a source whose plain extract leaves its works out (text in blocks, or transcluded scans).
+reads each page as the source renders it (`action=parse`), its header, notices, licence, navigation, contents and
+notes' marks left out (`Rendered`): for a source whose plain extract leaves its works out (text in blocks, or
+transcluded scans).
 
     corpus.py <spec> <out> [--user-agent AGENT]
 
@@ -117,7 +118,7 @@ class Rendered(HTMLParser):
     """A rendered page's text, a paragraph a block, without scripts, styles and the elements whose class `SKIP` names.
     The source's markup closes every element it opens, which the depth of a left-out element counts on."""
 
-    SKIP = {"ws-noexport", "noprint", "headertemplate", "licenseContainer", "navbox", "toc", "reference"}
+    SKIP = {"ws-noexport", "noprint", "headertemplate", "metadata", "licenseContainer", "navbox", "toc", "reference"}
     VOID = {"area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
     BLOCK = {"p", "div", "br", "li", "tr", "table", "blockquote", "pre", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"}
 

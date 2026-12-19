@@ -26,10 +26,11 @@ def body(title: str) -> str:
 
 
 def rendered(title: str) -> str:
-    """A page as the source renders it: a header, the work with a note's mark, a licence."""
+    """A page as the source renders it: a header, a notice, the work with a note's mark, a licence."""
     return (
         f'<div class="mw-parser-output"><style>.a {{}}</style><table class="headertemplate ws-noexport"><tr><td>'
-        f"<b>{title}</b> {'header ' * 10}<br>{'header ' * 10}</td></tr></table><p>{title} \n{body(title)}"
+        f'<b>{title}</b> {"header " * 10}<br>{"header " * 10}</td></tr></table><table class="metadata ambox"><tr><td>'
+        f"{'notice ' * 20}</td></tr></table><p>{title} \n{body(title)}"
         f'<sup class="reference"><a href="#n">[1]</a></sup></p>{title}<br>again<div class="licenseContainer">'
         f'<img src="x"/>{"licence " * 20}</div></div>'
     )
