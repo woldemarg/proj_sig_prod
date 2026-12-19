@@ -1,12 +1,13 @@
 """The extractor's server against public labelled text and against itself (#278:
 `docs/plans/joint-calibration-experiments.md`, stage 2 and control 3; #282: `docs/plans/scale-rehearsal-experiments.md`,
 stage 3a), through the product's own client
-(`ig_entity.extract.Remote`) under the `multilingual` extractor profile, whose seven labels every request names.
+(`ig_entity.extract.Remote`) under the `multilingual` extractor profile, whose labels a request names unless `--labels`
+names others.
 
     extraction.py fetch <out> [--dataset NAME] [--rows N] [--languages L ..]
                                           the first N sentences of each language's test part of a public labelled set
                                           (WikiANN by default) as tokens and tags, from the dataset server
-    extraction.py check <design> <sentences> <out>
+    extraction.py check <design> <sentences> <out> [--labels L ..]
                                           per language and threshold of the design's shortlist stage, the precision,
                                           recall and F1 on person, organisation and location (exact character spans),
                                           from one request a sentence at the lowest threshold
@@ -17,8 +18,9 @@ stage 3a), through the product's own client
                                           boundary
     extraction.py leak <design> <vectors> <out>
                                           #282's stage 3a: the design's `dates.sample` of the export's chunks with a
-                                          link of `dates.label`, asked with every label and without it, against
-                                          `dates`' bounds (`leak`); the texts from `<vectors>.texts.json`
+                                          link of `dates.label`, asked with the profile's labels and it, last, and
+                                          without it, against `dates`' bounds (`leak`); the texts from
+                                          `<vectors>.texts.json`
 
 The server's route is `IG_EXTRACTOR_URL`, read from the environment and never written out. A request the route
 refuses (an error that is not the server's absence) is counted and its sentence left out. Public data; no cost.
@@ -147,6 +149,12 @@ def leak(
     return found | {"passed": spans > 0 and under}  # no span of the label asked again is no evidence
 
 
+def requested(named: list[str], label: str) -> tuple[list[str], list[str]]:
+    """Stage 3a's two requests: `named` with `label` last, and without it, whether or not `named` holds it."""
+    without = [name for name in named if name != label]
+    return [*without, label], without
+
+
 def ask(
     texts: list[str], threshold: float, labels: list[str] | None = None
 ) -> tuple[list[list[dict[str, Any]] | None], int]:
@@ -195,6 +203,7 @@ def main() -> int:
         command.add_argument("input", type=Path)
         command.add_argument("out", type=Path)
     controlled.add_argument("--seed", type=int, default=0)
+    checked.add_argument("--labels", nargs="+")  # the profile's when not given
     leaked = commands.add_parser("leak")
     for name in ("design", "vectors", "out"):
         leaked.add_argument(name, type=Path)
@@ -211,9 +220,9 @@ def main() -> int:
         rows = sorted(set(links[dated, 0].tolist()))
         texts = json.loads(Path(f"{args.vectors}.texts.json").read_text(encoding="utf-8"))
         chosen = [texts[row] for row in sorted(random.Random(dates["seed"]).sample(rows, dates["sample"]))]
-        full, refused = ask(chosen, dates["threshold"])
-        named = topology.profiles("ig_entity", "multilingual")["labels"]
-        reduced = ask(chosen, dates["threshold"], [name for name in named if name != dates["label"]])[0]
+        every, without = requested(topology.profiles("ig_entity", "multilingual")["labels"], dates["label"])
+        full, refused = ask(chosen, dates["threshold"], every)
+        reduced = ask(chosen, dates["threshold"], without)[0]
         leaked_at = leak(full, reduced, dates["label"], dates)
         leaked_at |= {"chunks_with_the_label": len(rows), "refused_full": refused}
         args.out.write_text(json.dumps(leaked_at, indent=1), encoding="utf-8")
@@ -226,7 +235,7 @@ def main() -> int:
         result: dict[str, Any] = {"dataset": given["dataset"], "f1": {}, "scores": {}, "sentences": {}, "refused": {}}
         for language, sentences in given["sentences"].items():
             pairs = [gold(s["tokens"], s["tags"]) for s in sentences]
-            answers, refused = ask([text for text, _ in pairs], min(thresholds))
+            answers, refused = ask([text for text, _ in pairs], min(thresholds), args.labels)
             truth = [spans for (_, spans), answer in zip(pairs, answers, strict=True) if answer is not None]
             scores = measure(truth, [answer for answer in answers if answer is not None], thresholds)
             result["scores"][language], result["sentences"][language] = scores, len(truth)

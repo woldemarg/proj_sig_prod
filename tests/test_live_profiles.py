@@ -31,6 +31,7 @@ IDS = {  # the ids under which the live tools registered these profiles (M-demo'
     "ig_graph": ["growth:qwen3@10e7da0c3853", "growth:gemini@37ae42aaede1", *MULTILINGUAL[:2]],
     "ig_analytics": MULTILINGUAL[2:],
 }
+EXTRACTORS = ["extractor:parity@f06b608d3e49", "extractor:multilingual@eb3f8d76eff5"]  # PL-127: without `date`
 
 
 def started(url: str) -> dict[str, list[str]]:
@@ -73,6 +74,22 @@ def test_the_live_chunking_is_parity_s_cut_at_what_the_multilingual_extractor_re
     [extractor] = [p["config"] for p in profile_set("ig_entity") if p["name"] == "multilingual"]
     size = {"chunk_size": extractor["max_chunk_chars"]}  # 960, with parity's overlap and separators (L3.1b)
     assert live == parity | {"name": "multilingual", "config": parity["config"] | size}
+
+
+def test_the_multilingual_extractor_names_the_reference_s_labels_but_date_and_parity_keeps_all_seven() -> None:
+    """PL-127: dates link unrelated topics most, so the live extractor leaves `date` out; `parity`'s labels are the
+    header of the recorded mentions, the reference fixture's."""
+    labels = {p["name"]: p["config"]["labels"] for p in profile_set("ig_entity") if p["kind"] == "extractor"}
+    recorded = json.loads((ROOT / "fixtures/reference/mentions.json").read_text(encoding="utf-8"))
+    header = recorded["cache"]["header"]["config"]["labels"]
+    assert labels["parity"] == header and len(header) == 7 and "date" in header
+    assert labels["multilingual"] == [label for label in header if label != "date"]
+
+
+@needs_database
+def test_the_extractors_register_under_the_ids_pinned_for_their_labels(url: str) -> None:
+    with connect(url, "entity") as conn:
+        assert register(conn, "ig_entity")[:2] == EXTRACTORS
 
 
 @needs_database

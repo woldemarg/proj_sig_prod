@@ -31,7 +31,7 @@
       },
       "routing": {},
       "library": {"name": "gliner", "version": "0.2.29"},
-      "labels": ["person", "organization", "location", "event", "creative work", "product", "date"],
+      "labels": ["person", "organization", "location", "event", "creative work", "product"],
       "threshold": 0.5,
       "max_tokens": 384,
       "max_chunk_chars": 960,
