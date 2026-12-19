@@ -2,7 +2,9 @@
 levels, by layer and name, each a row of `health_reports`. The structural layer's are computed as the prototype
 computes them, so that they compare with its reference (`fixtures/reference/health.json`): the co-mention graph
 unweighted, networkx's average clustering, and the modularity of networkx's Louvain partition at its default
-resolution with seed 42. A ratio that a graph without nodes or edges does not define is None."""
+resolution with seed 42. A ratio that a graph without nodes or edges does not define is None. Under adaptive centring
+the latent layer adds its run's frame (04 §3.3, step 3c): `centring_prior_weight` and `centring_pending_drift`, each the
+largest over the scripts, and `centring_shift_count`."""
 
 import math
 from collections.abc import Iterable, Mapping
@@ -80,5 +82,9 @@ def report(
         weight = math.fsum(w for _, _, w, _, _ in edges)  # exactly rounded, so in any order
         share = math.fsum(w_ent for *_, w_ent in edges) / weight if weight else 0.0
         markers |= {"entity_rho": term.rho, "entity_reach": term.reach, "entity_share": share}
-    latent = {"concepts": related.number_of_nodes(), "related_edges": related.number_of_edges()}
+    latent: dict[str, Value] = {"concepts": related.number_of_nodes(), "related_edges": related.number_of_edges()}
+    if export.centring is not None:
+        frame = export.centring
+        latent |= {"centring_prior_weight": frame["prior_weight"], "centring_pending_drift": frame["pending_drift"]}
+        latent["centring_shift_count"] = int(frame["shifts"])
     return {"latent": latent | shape(related, "isolated_concepts"), "structural": structural, "supergraph": markers}

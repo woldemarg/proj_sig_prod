@@ -6,7 +6,10 @@ test too. Values the graph changes in place (statuses, member counts, weights, s
 
 With the profile's entity term (05 AN-2; PL-129) the holdings take the hub anchors too, and the export holds what
 the term's weight reads besides: each held anchor's chunks `d_a`, the corpus's chunks `N`, recovered as the integer
-`expm1(specificity) · d_a`, since a specificity is `ln(1 + N / d_a)`, and each concept's chunks `M_u`."""
+`expm1(specificity) · d_a`, since a specificity is `ln(1 + N / d_a)`, and each concept's chunks `M_u`.
+
+Under adaptive centring (04 §3.3, step 3c) it holds the frame of the epoch's growth run as `graph_api.growth_runs_v1`
+publishes it, in the same snapshot: none after a regrow's switch, whose run is no longer the active one."""
 
 import dataclasses
 import math
@@ -48,7 +51,8 @@ MEMBERS = """
 SELECT concept_id, count(*) FROM graph_api.chunk_concepts_v1
 WHERE corpus_id = %(corpus)s AND assigned_batch_seq <= %(through)s GROUP BY 1 ORDER BY 1
 """  # M_u: a concept's chunks, each once by the key
-STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION, REDIRECTS, DEGREES, MEMBERS)
+CENTRING = "SELECT shifts, centring FROM graph_api.growth_runs_v1 WHERE growth_run = %(run)s AND centring IS NOT NULL"
+STATEMENTS = (EPOCH, CONCEPTS, RELATED, ANCHORS, HOLDINGS, COMENTION, REDIRECTS, DEGREES, MEMBERS, CENTRING)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -64,6 +68,7 @@ class Export:
     degrees: dict[int, int] = dataclasses.field(default_factory=dict)  # the term's: a held anchor's chunks, `d_a`
     chunks: int = 0  # the term's: the corpus's chunks, `N`
     members: dict[int, int] = dataclasses.field(default_factory=dict)  # the term's: a concept's chunks, `M_u`
+    centring: dict[str, float] | None = None  # the run's frame: `shifts`, `prior_weight`, `pending_drift`
 
 
 def read(conn: psycopg.Connection, corpus: str, timeout: float, term: bool = False) -> Export | None:
@@ -76,7 +81,7 @@ def read(conn: psycopg.Connection, corpus: str, timeout: float, term: bool = Fal
         epoch = conn.execute(EPOCH, named).fetchone()
         if epoch is None:
             return None
-        named["through"] = epoch[1]
+        named["through"], named["run"] = epoch[1], epoch[2]
         concepts: dict[int, int] = dict(conn.execute(CONCEPTS, named).fetchall())
         anchors: dict[int, float] = dict(conn.execute(ANCHORS, named).fetchall())
         related = [(lo, hi, w) for lo, hi, w in conn.execute(RELATED, named) if lo in concepts and hi in concepts]
@@ -87,6 +92,10 @@ def read(conn: psycopg.Connection, corpus: str, timeout: float, term: bool = Fal
             redirects.setdefault(concept, []).append(successor)
         nodes = conn.execute(DEGREES, named).fetchall() if term else []
         members = {u: m for u, m in conn.execute(MEMBERS, named) if u in concepts} if term else {}
+        frame = conn.execute(CENTRING, named).fetchone()
     degrees = {a: d for a, d, _ in nodes}
     chunks = round(math.expm1(nodes[0][2]) * nodes[0][1]) if nodes else 0
-    return Export(epoch[0], epoch[2], concepts, related, anchors, holdings, pairs, redirects, degrees, chunks, members)
+    centring = None if frame is None else {"shifts": frame[0]} | frame[1]
+    return Export(
+        epoch[0], epoch[2], concepts, related, anchors, holdings, pairs, redirects, degrees, chunks, members, centring
+    )

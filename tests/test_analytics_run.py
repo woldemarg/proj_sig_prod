@@ -3,7 +3,8 @@ of both layers. A run writes what the pure steps compute on its export, started 
 current run; a run on an unchanged graph continues every community (05 §10, stability); a job that finds a run on its
 epoch and profile completes with it, so no `community_id` changes (criterion 3); a failed run leaves the previous run
 current and nothing of its own visible; a crash at any step, then the retry, ends in the rows of a run without one;
-the rows of runs beyond the kept ones are pruned while every `community_id` ever published resolves (criterion 4)."""
+the rows of runs beyond the kept ones are pruned while every `community_id` ever published resolves (criterion 4).
+Under adaptive centring a run writes its growth run's frame as latent markers, and none after a regrow's switch."""
 
 import contextlib
 import logging
@@ -18,7 +19,7 @@ import pytest
 from descriptiontest import detected, planted, scattered
 from entitytest import bound, settle
 from fastapi.testclient import TestClient
-from graphtest import ABSOLUTE, run, schedule, sealed, write
+from graphtest import ABSOLUTE, ADAPTIVE, rebind, run, schedule, sealed, switched, write
 from ig_analytics import detect, export, health, lineage, supergraph
 from ig_analytics import run as analytics
 from ig_analytics.profile import Profile
@@ -39,6 +40,7 @@ SELECT m.concept_id, m.community_id, c.parent_id FROM analytics_api.community_me
 JOIN analytics_api.communities_v1 c USING (run_id, community_id) WHERE m.run_id = %s
 """
 STATE = ("communities", "lineage", "current_run", *analytics.PER_RUN)  # every table but `runs`
+CENTRING = "SELECT marker, value FROM analytics.health_reports WHERE marker LIKE 'centring%%' ORDER BY 1"
 
 
 def texts(key: str, other: str = "") -> list[str]:
@@ -176,6 +178,26 @@ def test_a_run_writes_what_the_pure_steps_compute_and_becomes_the_current_run(
     assert f'ig_analytics_run_communities_by_level_1{{corpus_id="c"}} {one}\n' in text
     assert f'ig_analytics_run_lineage_birth{{corpus_id="c"}} {one + two}\n' in text
     assert "ig_analytics_run_changed" not in text  # null before a second run
+    assert rows(url, CENTRING) == []  # a run without adaptive centring has no frame
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_under_adaptive_centring_a_run_writes_its_frame_as_markers_and_none_after_a_regrow_s_switch(
+    url: str, growth: str, switch: bool
+) -> None:
+    """The latent layer's markers take the frame of the run's epoch's growth run (04 §3.3, step 3c; 05 §7.4); after a
+    regrow's switch, before its epoch, that run is no longer the active one and has no frame."""
+    rebind(url, growth, "adaptive", **ADAPTIVE)
+    grown(url)
+    [(shifts, centring)] = rows(url, "SELECT shifts, centring FROM graph_api.growth_runs_v1")
+    if switch:
+        switched(url)
+    assert detected(url)
+    [(run_id,)] = rows(url, "SELECT run_id FROM analytics.runs WHERE status = 'succeeded'")
+    checked(url, run_id)
+    assert shifts == 1, "premise: the first batch moved the means"
+    frame = [("centring_pending_drift", centring["pending_drift"]), ("centring_prior_weight", centring["prior_weight"])]
+    assert rows(url, CENTRING) == ([] if switch else [*frame, ("centring_shift_count", shifts)])
 
 
 def test_a_run_under_the_entity_term_writes_its_edges_and_its_markers(url: str, growth: str) -> None:

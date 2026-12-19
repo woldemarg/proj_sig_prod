@@ -16,8 +16,10 @@ and term counts, and its summary is closed. The job completes with `applied` at 
 `description.passports.updated.v1`.
 
 The representative chunks are nearest a centroid the growth made, so they are picked among the members' vectors as the
-growth read them: less their scripts' means where the corpus's growth profile has them (04 §3.3, step 3c;
-`script_means`)."""
+growth read them: less their scripts' means where the growth has them (04 §3.3, step 3c), the run's own under adaptive
+centring, else its profile's. `frame` reads them with the centroids in one statement, on E's growth run, so a node never
+mixes a centroid and means of two frames; after a regrow's switch E's run has no frame, and its nodes are left to the
+job of the switch's epoch."""
 
 from collections import Counter
 from collections.abc import Mapping
@@ -33,7 +35,9 @@ from ig_description import passport
 
 JOB, UPDATED = "description.refresh_concepts", "description.passports.updated.v1"
 PROFILE = "SELECT kind, config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
-EPOCH = "SELECT epoch, through_batch_seq FROM graph_api.epochs_v1 WHERE corpus_id = %s ORDER BY epoch DESC LIMIT 1"
+EPOCH = """
+SELECT epoch, through_batch_seq, growth_run FROM graph_api.epochs_v1 WHERE corpus_id = %s ORDER BY epoch DESC LIMIT 1
+"""
 APPLIED = "SELECT epoch FROM description.applied WHERE corpus_id = %s AND stream = 'concepts'"
 ACTIVE = """
 SELECT concept_id FROM graph_api.concepts_v1
@@ -57,14 +61,18 @@ WHERE corpus_id = %(corpus)s AND node_ref LIKE 'concept:%%'
   AND node_ref NOT IN (SELECT 'concept:' || concept_id FROM ({ACTIVE}) a)
 ORDER BY 1
 """  # the changed concepts, then the repair's: active without a passport, a passport without an active concept
-SCRIPT_MEANS = """
-SELECT p.config->'script_means' FROM pipeline_api.corpus_profiles_v1 b
-JOIN pipeline_api.profiles_v1 p USING (profile_id)
-WHERE (b.corpus_id, b.kind) = (%s, 'growth')
+# The centroids of `concepts` on the growth run `run` if it is the active one (with `through`, only the active ones
+# within that batch) and, on the first row, the means its growth read the vectors on: its own, else its profile's. No
+# row: the run is no longer active.
+FRAME = """
+SELECT c.concept_id, c.centroid::real[], CASE WHEN row_number() OVER (ORDER BY c.concept_id) = 1
+                                              THEN coalesce(r.script_means, p.config->'script_means') END
+FROM graph_api.growth_runs_v1 r JOIN pipeline_api.profiles_v1 p ON p.profile_id = r.growth_profile
+LEFT JOIN graph_api.concepts_v1 c ON c.corpus_id = r.corpus_id AND c.concept_id = ANY(%(concepts)s::bigint[])
+  AND (%(through)s::bigint IS NULL OR c.status = 'active' AND c.created_batch_seq <= %(through)s)
+WHERE r.growth_run = %(run)s
+ORDER BY c.concept_id
 """
-CENTROID = (
-    f"SELECT centroid::real[] FROM graph_api.concepts_v1 WHERE concept_id = %(concept)s AND concept_id IN ({ACTIVE})"
-)
 MEMBERS = """
 SELECT c.chunk_id, c.text, c.lang, v.vector::real[] FROM graph_api.chunk_concepts_v1 m
 JOIN ingestion_api.chunks_v1 c ON (c.corpus_id, c.chunk_id) = (m.corpus_id, m.chunk_id)
@@ -135,16 +143,16 @@ def configured(conn: psycopg.Connection, profile_id: str) -> Any:
 def refresh_concepts(task: Task) -> None:
     job, conn = task.job, task.conn
     corpus, profile_id = job["corpus_id"], job["profile_id"]
-    config, means = configured(conn, profile_id), script_means(conn, corpus)
+    config = configured(conn, profile_id)
     newest = conn.execute(EPOCH, (corpus,)).fetchone()
     if newest is None:
         raise JobFailed("not_found", f"corpus {corpus} has no epoch", retryable=False)
     [applied] = conn.execute(APPLIED, (corpus,)).fetchone() or [0]
-    named = {"corpus": corpus, "applied": applied, "epoch": newest[0], "through": newest[1]}
+    named = {"corpus": corpus, "applied": applied, "epoch": newest[0], "through": newest[1], "run": newest[2]}
     updated = staled = 0
     for (concept,) in conn.execute(NODES, named).fetchall():
         task.check()  # a lost lease stops the job between nodes (09 §4)
-        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, config, means)
+        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, config)
         updated, staled = updated + changed, staled + turned
     payload = {"scope": "concepts", "basis": {"epoch": newest[0]}, "nodes_updated": updated}
     payload |= {"summaries_staled": staled, "passport_profile": profile_id}
@@ -152,23 +160,30 @@ def refresh_concepts(task: Task) -> None:
         tx.execute(APPLY, (corpus, newest[0]))
 
 
-def script_means(conn: psycopg.Connection, corpus: str) -> ScriptMeans | None:
-    """The script means of the corpus's growth profile (04 §3.3, step 3c), under which the growth read the vectors its
-    centroids came from; none for a profile without them."""
-    found = conn.execute(SCRIPT_MEANS, (corpus,)).fetchone()
-    return found[0] if found else None
+def frame(
+    conn: psycopg.Connection, run: int, concepts: list[int], through: int | None = None
+) -> tuple[dict[int, list[float]], ScriptMeans | None] | None:
+    """The centroids of `concepts` on growth run `run` (with `through`, only the active ones within that batch) and the
+    script means under which its growth read the vectors they came from (04 §3.3, step 3c), in one read; None when the
+    run is no longer the corpus's active one."""
+    found = conn.execute(FRAME, {"run": run, "concepts": concepts, "through": through}).fetchall()
+    if not found:
+        return None
+    return {concept: centroid for concept, centroid, _ in found if concept is not None}, found[0][2]
 
 
-def refreshed(
-    conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any, means: ScriptMeans | None
-) -> tuple[bool, bool]:
-    """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned stale;
-    `means`, the corpus's script means (`script_means`)."""
-    corpus, node = named["corpus"], f"concept:{named['concept']}"
-    centroid = conn.execute(CENTROID, named).fetchone()
-    if centroid is None:  # not active, or a concept of a batch beyond the epoch's
+def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
+    """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned
+    stale. A concept of a run a regrow switched out changes nothing: the switch's epoch refreshes it."""
+    corpus, node, concept = named["corpus"], f"concept:{named['concept']}", named["concept"]
+    read = frame(conn, named["run"], [concept], named["through"])
+    if read is None:
+        return False, False
+    centroids, means = read
+    if concept not in centroids:  # not active, or a concept of a batch beyond the epoch's
         with conn.transaction():
             return not ahead(conn, {**named, "node": node}) and removed(conn, corpus, node), False
+    centroid = centroids[concept]
     members = conn.execute(MEMBERS, named).fetchall()
     terms = config["terms"]
     counts: Counter[str] = Counter()
@@ -179,17 +194,20 @@ def refreshed(
     ids = [chunk for chunk, *_ in members]
     rows = conn.execute(ENTITIES, (corpus, ids)).fetchall()
     medoids = config["medoids"]
-    vectors = np.array([vector for *_, vector in members], dtype=np.float64).reshape(len(members), len(centroid[0]))
+    vectors = np.array([vector for *_, vector in members], dtype=np.float64).reshape(len(members), len(centroid))
     vectors = centred(vectors, [text for _, text, *_ in members], means)
     chosen = passport.medoids(
-        ids, vectors, np.array(centroid[0]), medoids["candidates"], medoids["count"], medoids["diversity"]
+        ids, vectors, np.array(centroid), medoids["candidates"], medoids["count"], medoids["diversity"]
     )
     size = config["sketch"]["size"]
     sketch = passport.sketch(ids, size)
     kept = passport.kept(counts, terms["kept_per_node"])
-    with conn.transaction():
-        if ahead(conn, {**named, "node": node}) or conn.execute(CENTROID, named).fetchone() is None:
-            return False, False  # written by a later attempt, or no longer active and perhaps removed by one
+    with (
+        conn.transaction()
+    ):  # under the lock: written by a later attempt, or no longer active and perhaps removed by one
+        again = None if ahead(conn, {**named, "node": node}) else frame(conn, named["run"], [concept], named["through"])
+        if again is None or concept not in again[0]:
+            return False, False
         f, a = stored(conn, corpus, node, kept, keeps=True)
         top = passport.top_terms(kept, f, a, terms["count"])
         entities = passport.top_entities(rows, config["entities"]["count"])

@@ -8,7 +8,9 @@ concept refresh takes, for the run's communities that are still `active`: a comm
 its member concepts' stored counts, its entities and representative chunks are chosen among its members' own, its
 sketch is over its member concepts, and the level's `term_totals` and `level_stats` are computed over those
 communities, empty for a current run without any. A level whose communities are all on the run's basis is skipped. A
-member concept without a passport is left out of the sums and counted. Then, in one transaction under the same lock,
+member concept without a passport is left out of the sums and counted. The centroids and the means the growth read the
+vectors on are one frame of the basis epoch's growth run (`concepts.frame`); after a regrow's switch that run has none,
+and no level is written. Then, in one transaction under the same lock,
 the lineage: a continuation's `fresh` summary turns `stale` when its members shifted beyond its profile's
 `stale_shift`, and an expansion's or a contraction's `fresh` summary turns `stale` unless it was made from this run's
 passport; and, set-based, every community that is not `active` loses its passport and term counts, and its summary is
@@ -21,7 +23,7 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.centring import ScriptMeans, centred
+from ig_common.centring import centred
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
@@ -29,8 +31,9 @@ from ig_description import concepts, passport
 
 JOB = "description.refresh_communities"
 RUN = """
-SELECT based_on_epoch, current FROM analytics_api.runs_v1
-WHERE run_id = %s AND corpus_id = %s AND status IN ('succeeded', 'superseded')
+SELECT r.based_on_epoch, r.current, e.growth_run FROM analytics_api.runs_v1 r
+JOIN graph_api.epochs_v1 e ON (e.corpus_id, e.epoch) = (r.corpus_id, r.based_on_epoch)
+WHERE r.run_id = %s AND r.corpus_id = %s AND r.status IN ('succeeded', 'superseded')
 """
 MEMBERS = """
 SELECT m.concept_id, m.community_id, c.status = 'active', c.parent_id, p.status = 'active'
@@ -43,7 +46,6 @@ STORED = """
 SELECT substr(node_ref, 9)::bigint, member_count, top_entities, medoid_chunks FROM description.passports
 WHERE corpus_id = %s AND node_ref = ANY(%s)
 """
-CENTROIDS = "SELECT concept_id, centroid::real[] FROM graph_api.concepts_v1 WHERE concept_id = ANY(%s)"
 TERMS = """
 SELECT substr(node_ref, 9)::bigint, term, tf FROM description.node_terms WHERE corpus_id = %s AND node_ref = ANY(%s)
 """
@@ -99,11 +101,11 @@ ON CONFLICT (corpus_id, stream) DO UPDATE SET run_id = excluded.run_id
 def refresh_communities(task: Task) -> None:
     job, conn = task.job, task.conn
     corpus, profile_id, run_id = job["corpus_id"], job["profile_id"], job["scope"]["id"]
-    config, means = concepts.configured(conn, profile_id), concepts.script_means(conn, corpus)
+    config = concepts.configured(conn, profile_id)
     found = conn.execute(RUN, (run_id, corpus)).fetchone()
     if found is None:
         raise JobFailed("not_found", f"corpus {corpus} has no completed run {run_id}", retryable=False)
-    epoch, current = found
+    epoch, current, growth_run = found
     [applied] = conn.execute(concepts.APPLIED, (corpus,)).fetchone() or [0]
     if applied < epoch:  # the join guarantees it; a retry or a manual job may not (06 §7.3)
         raise JobFailed("conflict", f"the concept passports are at epoch {applied}, the run at {epoch}", retryable=True)
@@ -119,7 +121,7 @@ def refresh_communities(task: Task) -> None:
         for concept, first, first_active, second, second_active in members:
             if (first_active, second_active)[level - 1]:
                 groups[(first, second)[level - 1]].append(concept)
-        written, left_out = levelled(task, level, groups, basis, config, means)
+        written, left_out = levelled(task, level, groups, basis, config, growth_run)
         updated, missing = updated + written, missing + left_out
     staled = 0
     task.check()
@@ -156,18 +158,23 @@ def done(conn: psycopg.Connection, corpus: str, refs: list[str], run_id: str) ->
 
 
 def levelled(
-    task: Task, level: int, groups: dict[int, list[int]], basis: dict[str, Any], config: Any, means: ScriptMeans | None
+    task: Task, level: int, groups: dict[int, list[int]], basis: dict[str, Any], config: Any, growth_run: int
 ) -> tuple[int, int]:
     """A level's passports in one transaction, unless all are on the basis, before the lock or under it; how many it
     wrote, and how many members without stored parts it left out. A level without communities, on the current run, has
-    empty counts. `means`: the corpus's script means (`concepts.script_means`)."""
+    empty counts. The members' centroids and the means their growth read the vectors on are one frame of the basis
+    epoch's `growth_run` (`concepts.frame`); a run a regrow switched out has none, and the level is left to the run of
+    the switch's epoch."""
     conn, corpus, profile_id = task.conn, task.job["corpus_id"], task.job["profile_id"]
     refs = [f"community:{community}" for community in sorted(groups)]
     if done(conn, corpus, refs, basis["run_id"]):  # a repeat (06 §7.6)
         return 0, 0
     held = sorted({concept for concepts_ in groups.values() for concept in concepts_})
     stored = {row[0]: row[1:] for row in conn.execute(STORED, (corpus, [f"concept:{c}" for c in held])).fetchall()}
-    centroids: dict[int, list[float]] = dict(conn.execute(CENTROIDS, (list(stored),)).fetchall())
+    framed = concepts.frame(conn, growth_run, list(stored))
+    if framed is None:
+        return 0, 0
+    centroids, means = framed
     terms: dict[int, Counter[str]] = defaultdict(Counter)
     for concept, term, tf in conn.execute(TERMS, (corpus, [f"concept:{c}" for c in stored])).fetchall():
         terms[concept][term] = tf

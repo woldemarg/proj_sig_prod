@@ -194,7 +194,7 @@ def test_a_corpus_without_an_epoch_has_no_export(url: str) -> None:
 
 def test_the_export_s_statements_use_indexes(url: str, growth: str) -> None:
     grown(url)
-    named = {"corpus": "c", "through": 1, "held": ["bridging", "hub"]}
+    named = {"corpus": "c", "through": 1, "held": ["bridging", "hub"], "run": 1}
     with connect(url, "analytics") as conn:
         conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
         for statement in export.STATEMENTS:
