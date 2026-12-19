@@ -1,12 +1,14 @@
 """The multilingual set's build against a fake MediaWiki source of two editions."""
 
 import json
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 from corpus import build
+from ig_ingestion import splitter
 
 EDITIONS = {"en": "https://en.test/api", "uk": "https://uk.test/api"}
 CATEGORIES = {  # (edition, category) → (articles, subcategories)
@@ -16,7 +18,7 @@ CATEGORIES = {  # (edition, category) → (articles, subcategories)
     ("uk", "Категорія:T"): (["Б1", "Б2", "Б3", "Б4", "Б5", "Б6"], []),
 }
 LINKS = {("A1", "uk"): "Б1", ("A2", "uk"): "Б2", ("A3", "uk"): "Б3", ("A6", "uk"): "Б6"}
-SHORT, AMBIGUOUS = {"A2", "Б4"}, {"A5"}
+SHORT, AMBIGUOUS, LONG = {"A2", "Б4"}, {"A5"}, {"Б6"}
 
 
 def source(requests: list[dict[str, str]]) -> httpx.Client:
@@ -44,7 +46,10 @@ def source(requests: list[dict[str, str]]) -> httpx.Client:
             ]
             return httpx.Response(200, json={"query": {"pages": linked}})
         [title] = titles
-        page: dict[str, Any] = {"title": title, "extract": f"{title} " * (2 if title in SHORT else 9)}
+        page: dict[str, Any] = {
+            "title": title,
+            "extract": f"{title} " * (2 if title in SHORT else 900 if title in LONG else 9),
+        }
         return httpx.Response(
             200, json={"query": {"pages": [page | ({"pageprops": {}} if title in AMBIGUOUS else {})]}}
         )
@@ -96,3 +101,36 @@ def test_a_topic_without_subcategories_reads_its_categories_own_articles_and_dra
     again["topics"] = {"t00": again["topics"]["t01"], "t01": direct["topics"]["t01"]}
     both = build(again, tmp_path / "two", source([]), sleep=lambda _: None)
     assert [m for m in both if m["topic"] == "t01"] == manifest  # t00 drawn first changes nothing of t01
+
+
+def chunks(text: bytes) -> int:
+    """A text's rows as the stack's `multilingual` chunking profile splits it."""
+    [profile] = [
+        p["config"]
+        for p in json.loads(files("ig_ingestion").joinpath("live.json").read_text(encoding="utf-8"))
+        if p["kind"] == "chunking" and p["name"] == "multilingual"
+    ]
+    return len(splitter.split(text.decode(), profile["chunk_size"], profile["chunk_overlap"], profile["separators"]))
+
+
+def test_rows_take_each_editions_articles_until_their_chunks_reach_its_count_and_link_nothing(tmp_path: Path) -> None:
+    requests: list[dict[str, str]] = []
+    counted = spec(linked=0) | {"rows": {"en": 2, "uk": 5}}
+    manifest = build(counted, tmp_path, source(requests), sleep=lambda _: None)
+    assert not any(r.get("prop") == "langlinks" for r in requests)  # nothing linked: no link is asked for
+    assert {m["kind"] for m in manifest} == {"independent"}
+    for edition, need in counted["rows"].items():
+        held = [chunks((tmp_path / m["file"]).read_bytes()) for m in manifest if m["edition"] == edition]
+        assert sum(held) >= need > sum(held[:-1])  # every article was needed, the last one reached the count
+    assert any(chunks((tmp_path / m["file"]).read_bytes()) > 1 for m in manifest)  # a long article counts its rows
+    assert sorted(p.name for p in tmp_path.glob("*.txt"))[:2] == ["001-t01-en.txt", "001-t01-uk.txt"]
+
+
+def test_a_topics_rows_override_the_specs_and_a_topic_short_of_rows_stops_the_build(tmp_path: Path) -> None:
+    counted: dict[str, Any] = spec(linked=0) | {"rows": {"en": 1, "uk": 1}}
+    counted["topics"]["t01"]["rows"] = {"uk": 3}
+    manifest = build(counted, tmp_path, source([]), sleep=lambda _: None)
+    held = [chunks((tmp_path / m["file"]).read_bytes()) for m in manifest if m["edition"] == "uk"]
+    assert sum(held) >= 3 > sum(held[:-1]) and sum(m["edition"] == "en" for m in manifest) == 1
+    with pytest.raises(SystemExit, match="t01: too few rows in en"):
+        build(spec(linked=0) | {"rows": {"en": 4, "uk": 1}}, tmp_path / "short", source([]), sleep=lambda _: None)
