@@ -745,7 +745,7 @@ local = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = "==2.18.0" },
-    { name = "google-auth", extras = ["requests"], specifier = ">=2.63.6" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.63.7" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "ig-common", editable = "libs/ig_common" },
     { name = "sentence-transformers", marker = "extra == 'local'", specifier = "==6.3.0" },
