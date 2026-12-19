@@ -19,10 +19,11 @@ broke #278's rules on 10 to 13 of the 19 graphs (the selection sets, the hold-ou
 quarters).
 
 - **The grain passes every rule.** Against today's detection on the same graphs, the factor with the narrowing share
-  bound (S1.2) is ready on every graph and quarter and loses no topic agreement beyond the tolerance (at most 0.009,
-  on `g-cal`'s level 1). It puts `l36`'s level 2 at 8, 10 and
-  10 communities (today's detection: 5, 7, 5) and its topic agreement at 0.40–0.41 (0.30–0.33). It was already the
-  default, so nothing changes.
+  bound (S1.2) is ready wherever today's detection is, on every graph and quarter, and loses no topic agreement beyond
+  the tolerance (at most 0.009, on `g-cal`'s level 1). It puts `l36`'s level 2 at 8, 10 and 10 communities (today's
+  detection: 5, 7, 5) and its topic agreement at 0.40–0.41 (0.30–0.33). Readiness is read against today's detection
+  (plan, step 5): on `w24h` and `l36-cyr` both leave level 2 under its range, the grain at 4, 5, 4 and 7, 4, 4
+  ([PL-128](../ssd/traceability-matrix.md)). It was already the default, so nothing changes.
 - **The term merges level 2.** Against the grain's 8, 10, 10, `l36` keeps 7, 7, 9 communities at 0.05 and 7, 7, 6 at
   0.20. The Gemini guard `g-val` keeps 3 at every seed and weight, against the grain's 3, 4, 5.
 - **Its gain is real but small.** The median gain in entity cohesion is positive on `cal` at every weight (+0.014 to
