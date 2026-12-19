@@ -104,7 +104,7 @@ def handler(timeout: float, keep: int) -> Handler:
                 with task.finish([completed(existing[0], existing[1], profile_id, existing[2])]) as tx:
                     tx.execute("DELETE FROM analytics.runs WHERE run_id = %s", (run_id,))
                 return
-            entity = profile.entity_term
+            entity = profile.weighted_term
             # a newer epoch meanwhile is the export's
             found = timed("export", export.read, conn, corpus, timeout, entity is not None)
             if found is None:

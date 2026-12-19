@@ -130,6 +130,13 @@ def test_a_term_that_reaches_nothing_gives_the_semantic_edges() -> None:
     assert entity_term(held({1: (4, {})}, 4), 1, 25) == Term([], 0.0, 0.0)
 
 
+def test_without_semantic_weight_the_term_gives_no_edge_at_any_weight() -> None:
+    concepts = {1: (4, {10: 2, 20: 2}), 2: (4, {10: 2}), 3: (4, {20: 2})}
+    for export, lambda_sem in ((held(concepts, 12, [(1, 2, 0.8)]), 0), (held(concepts, 12), 1)):  # `μ_sem` 0
+        term = entity_term(export, lambda_sem, 25)
+        assert term.pairs and term.rho == 0 and not any(w_ent for *_, w_ent in edges(export, lambda_sem, 5, term))
+
+
 def test_the_term_does_not_depend_on_the_order_of_the_export_s_rows() -> None:
     base = wide(11)
     expected = entity_term(base, 1, 3), edges(base, 1, 0.5, entity_term(base, 1, 3))
@@ -156,3 +163,12 @@ def test_the_profile_s_entity_term_is_lift_with_its_peers() -> None:
     for wrong in ({"kernel": "cosine", "peers": 25}, {"kernel": "lift", "peers": 0}, term | {"cap": 50}, {}):
         with pytest.raises(pydantic.ValidationError):
             Profile.model_validate(demo["config"] | {"entity_term": wrong})
+
+
+def test_a_run_computes_the_term_only_above_weight_0() -> None:
+    [demo] = profile_set("ig_analytics")
+    term = {"kernel": "lift", "peers": 25}
+    weighted = Profile.model_validate(demo["config"] | {"entity_term": term, "lambda_ent": 0.05})
+    assert weighted.weighted_term is not None and weighted.weighted_term == weighted.entity_term
+    assert Profile.model_validate(demo["config"] | {"entity_term": term, "lambda_ent": 0}).weighted_term is None
+    assert Profile.model_validate(demo["config"] | {"lambda_ent": 0.05}).weighted_term is None  # AN-2's sum

@@ -7,6 +7,7 @@ anchors, summed anchor by anchor, in anchor order. With it, `e = rho · s`: `s` 
 strongest, and `rho` the scale that puts the term against the semantic one. Either way the result does not depend on
 the order of the export's rows (AN-11)."""
 
+import array
 import itertools
 import math
 from collections import Counter, defaultdict
@@ -42,24 +43,26 @@ def entity_term(export: Export, lambda_sem: float, peers: int, cells: int = CELL
     concepts = sorted(export.concepts)
     index = {u: i for i, u in enumerate(concepts)}
     column = {a: j for j, a in enumerate(sorted(export.degrees))}
-    entries: list[tuple[int, int, float]] = []
+    at_row, at_column, at_value = array.array("q"), array.array("q"), array.array("d")  # 24 bytes a holding
     for concept, anchor, f in export.holdings:  # in any order: the matrix sorts its entries
         part = f / export.members[concept]
         value = part * math.log(part * export.chunks / export.degrees[anchor])
         if value > 0:  # `max(0, ·)`: a profile stores its positive values only
-            entries.append((index[concept], column[anchor], value))
-    rows, columns = (np.array([entry[side] for entry in entries], dtype=np.int64) for side in (0, 1))
+            at_row.append(index[concept])
+            at_column.append(column[anchor])
+            at_value.append(value)
+    rows, columns = np.frombuffer(at_row, dtype=np.int64), np.frombuffer(at_column, dtype=np.int64)
     holders = np.bincount(columns, minlength=len(column))  # the concepts that hold an anchor at positive weight
     linked = np.unique(rows[holders[columns] > 1])
     if not linked.size:
         return Term([], 0.0, 0.0)
     size = len(concepts)
-    t = sparse.csr_matrix(([value for *_, value in entries], (rows, columns)), shape=(size, len(column)))
+    t = sparse.csr_matrix((np.frombuffer(at_value), (rows, columns)), shape=(size, len(column)))
     norms = np.asarray(t.multiply(t).sum(axis=1)).ravel()
     tau2 = float(np.median(norms[linked]))
     kept = []
-    # ponytail: memory is one block, but time follows the pairs that share an anchor, near K² where hubs reach most
-    # concepts (about 5 minutes for 20,000 such concepts on one core); prune a hub's holders first if a map needs it
+    # ponytail: memory is one block plus the holdings, but time follows the pairs that share an anchor, near K² where
+    # hubs reach most concepts (minutes for 20,000 such concepts on one core); prune a hub's holders first if needed
     step, transposed = max(1, cells // size), t.T.tocsr()
     for start in range(0, size, step):
         block = (t[start : start + step] @ transposed).tocoo()

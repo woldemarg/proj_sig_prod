@@ -79,7 +79,7 @@ def parts(level: Mapping[int, int]) -> set[frozenset[int]]:
 def checked(url: str, run_id: Any, profile: Profile = DEMO) -> None:
     """The run's rows, as the consumers read them, are the pure steps' result under `profile` on the newest epoch's
     export, started from the run's predecessor."""
-    term = profile.entity_term
+    term = profile.weighted_term
     with connect(url, "analytics") as conn:
         found = export.read(conn, "c", 30, term is not None)
     [(epoch, previous, status, growth_run)] = rows(
@@ -182,6 +182,22 @@ def test_a_run_under_the_entity_term_writes_its_edges_and_its_markers(url: str, 
     [(run_id, metrics)] = rows(url, "SELECT run_id, metrics FROM analytics.runs")
     checked(url, run_id, Profile.model_validate(CONFIG | TERM))
     assert "entity" in metrics["seconds"] and metrics["entity_reach"] > 0 and metrics["entity_share"] > 0
+
+
+def test_a_run_at_entity_weight_0_computes_no_term_and_writes_no_entity_marker(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(*_: object) -> supergraph.Term:
+        raise AssertionError("the entity term computed at weight 0")
+
+    monkeypatch.setattr(supergraph, "entity_term", refused)
+    config = CONFIG | TERM | {"lambda_ent": 0}
+    grown(url, config)
+    assert detected(url)
+    [(run_id, metrics)] = rows(url, "SELECT run_id, metrics FROM analytics.runs")
+    checked(url, run_id, Profile.model_validate(config))
+    assert "entity" not in metrics["seconds"]
+    assert not {"entity_rho", "entity_reach", "entity_share"} & metrics.keys()
 
 
 def test_a_run_on_an_unchanged_graph_continues_every_community_and_supersedes_the_previous_run(
