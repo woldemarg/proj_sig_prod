@@ -107,7 +107,7 @@ harness before any product code and did not pass its rules, so the growth keeps 
 ([report](../reports/scale-mechanisms-centring.md)); a live gate fixes the entity weight. Its plan:
 [`docs/plans/scale-mechanisms.md`](../plans/scale-mechanisms.md).
 
-**Status on 2026-12-16.**
+**Status on 2026-12-19.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -132,7 +132,9 @@ map grew with its batches ([report](../reports/demo-kickoff.md)). Demo L3 adds n
 on 2026-12-16 with topic purity below its margin: on the stack with models, forty texts in three languages reached a
 map, and the case forms of a name are one entity ([report](../reports/demo-l3.md)). Demo L4 + L2 adds no stage; its
 gates passed on 2026-12-15 (L4) and 2026-12-16 (L2): the map leads to the documents behind it, and a corpus is
-created, filled and watched growing from the page.
+created, filled and watched growing from the page. S1 Scale mechanisms adds no stage; its live gate ran on 2026-12-19:
+the 36-topic corpus, loaded through the stack in four waves, was served at every wave with the extractor without
+`date` and the grain, and no entity weight held, so the weight stays 0 ([report](../reports/scale-mechanisms.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
