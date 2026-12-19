@@ -69,7 +69,8 @@ def test_the_radius_is_unit_rows_rms_distance_from_the_active_mean_and_finite_wi
     moved = dataclasses.replace(frame, active=frame.target(0.0))  # then every row of the script retired
     gone = moved.counted(x[k == 1], k[k == 1], -1)
     assert gone.count[1] == 0 and np.all(np.isfinite(gone.radii(0.0)))
-    assert np.all(np.isfinite(dataclasses.replace(empty, active=2 * PRIOR).radii(0.0)))  # a squared radius below 0
+    far = Frame.start(2 * np.eye(2, 4))  # a prior longer than a row: `1 - 2<prior, prior> + |prior|²` is -3
+    assert np.array_equal(far.radii(0.0), np.full(2, np.sqrt(TINY)))  # the least squared radius, not its size
 
 
 def anchored(seed: int = 3, count: int = 12) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

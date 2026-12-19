@@ -34,6 +34,22 @@ def test_one_pull_from_a_pure_state_moves_a_concepts_shares_as_the_engine_moves_
     assert shares.sum() == pytest.approx(1.0)
 
 
+def test_each_pull_takes_the_rate_of_the_memberships_its_concept_has_by_then_as_the_engine_counts_them() -> None:
+    """Two pulls in one batch: the second at the rate of one membership more, as the engine counts each pull."""
+    store = engine.ConceptStore()
+    store.append_concepts(np.array([[1.0, 0, 0, 0]], dtype=np.float32), np.array([3]), 0)
+    store.update_concept_centroid(0, np.array([0, 1.0, 0, 0], dtype=np.float32), CONFIG.centroid_alpha, 1)
+    assert store.chunk_counts.tolist() == [4], "premise: the engine counts a pull before the next"
+    pure, one, frame = np.array([[1.0, 0.0]], dtype=np.float32), np.ones(1), Frame.start(PRIOR)
+
+    def pulled(shares: np.ndarray, counts: list[int], pulls: int) -> np.ndarray:
+        rate = CONFIG.centroid_alpha
+        found, _ = after(frame, 0.0, shares, one, 1, [(0, 1)] * pulls, [], rate, np.array(counts), one, 1)
+        return found
+
+    np.testing.assert_allclose(pulled(pure, [3], 2), pulled(pulled(pure, [3], 1), [4], 1), rtol=1e-6)  # float4 between
+
+
 def stream() -> list[tuple[np.ndarray, engine.EngineConfig]]:
     """Batches around one direction whose trust region cuts; then, under a threshold no row reaches, orphans whose
     atoms an existing concept absorbs, and a lone orphan that joins its nearest concept."""
@@ -57,7 +73,7 @@ def test_the_pulls_replayed_through_the_engine_give_its_centroids_and_its_cut() 
         start += len(x)
         t, replayed = trust(cfg, centroids, counts, pulls, batch)
         assert not size or np.array_equal(replayed, store.embeddings[:size])  # an empty store has no width
-        assert np.count_nonzero(t < 1) == stats.get("clamped", 0)
+        assert np.count_nonzero(t < 1) == stats.get("clamped", 0) and np.all(t <= 1)  # an uncut concept's `t` is 1
         free = engine.ConceptStore()  # the same pulls without the trust region: a cut step is the region's radius
         free.embeddings, free.chunk_counts = centroids.copy(), counts.copy()
         free.last_updated_batch = np.zeros(size, dtype=np.int64)
