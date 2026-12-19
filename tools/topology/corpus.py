@@ -5,7 +5,9 @@ edition) and `independent` members of the same category, fetched as the corpus l
 interleaves topics and editions, with `manifest.json` beside them. Where the spec gives an edition's `rows` a topic
 (at its level or a topic's, the topic's first), the edition's independent articles are taken until the edition's
 articles in the topic reach that many chunks, as the stack's `multilingual` chunking profile splits them, and the files
-are numbered in three digits; `linked` may then be 0, which asks for no language link.
+are numbered in three digits; `linked` may then be 0, which asks for no language link. A spec with `"rendered": true`
+reads each page as the source renders it (`action=parse`), its header, licence, navigation, contents and notes' marks
+left out (`Rendered`): for a source whose plain extract leaves its works out (text in blocks, or transcluded scans).
 
     corpus.py <spec> <out> [--user-agent AGENT]
 
@@ -31,13 +33,14 @@ import random
 import sys
 import time
 from collections.abc import Iterator
+from html.parser import HTMLParser
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import httpx
 from ig_ingestion import splitter
-from ig_ingestion.loader import DELAY, USER_AGENT, WAIT, Sleep, _asked, fetch
+from ig_ingestion.loader import DELAY, USER_AGENT, WAIT, Document, Sleep, _asked, fetch
 
 BASE = {"action": "query", "format": "json", "formatversion": "2"}
 BATCH = 50  # titles a MediaWiki query takes at once
@@ -54,18 +57,23 @@ def chunks(text: bytes) -> int:
     return len(splitter.split(text.decode(), size, overlap, separators))
 
 
+def get(source: httpx.Client, url: str, params: dict[str, str], sleep: Sleep) -> Any:
+    """One request's answer, after a pause of `DELAY` seconds; a 429 is waited as the loader waits it (`Retry-After`,
+    within `WAIT` seconds a request)."""
+    sleep(DELAY)
+    waited, response = 0.0, source.get(url, params=params)
+    while response.status_code == 429 and waited + (asked := _asked(response)) <= WAIT:
+        sleep(asked)
+        waited += asked
+        response = source.get(url, params=params)
+    return response.raise_for_status().json()
+
+
 def query(source: httpx.Client, url: str, params: dict[str, str], sleep: Sleep) -> Iterator[dict[str, Any]]:
-    """Every part of a query's answer, its continuation followed, each request after a pause of `DELAY` seconds; a 429
-    is waited as the loader waits it (`Retry-After`, within `WAIT` seconds a request)."""
+    """Every part of a query's answer, its continuation followed (`get`)."""
     more: dict[str, str] = {}
     while True:
-        sleep(DELAY)
-        waited, response = 0.0, source.get(url, params=BASE | params | more)
-        while response.status_code == 429 and waited + (asked := _asked(response)) <= WAIT:
-            sleep(asked)
-            waited += asked
-            response = source.get(url, params=BASE | params | more)
-        answer = response.raise_for_status().json()
+        answer = get(source, url, BASE | params | more, sleep)
         yield answer.get("query", {})
         if "continue" not in answer:
             return
@@ -105,6 +113,54 @@ def links(source: httpx.Client, url: str, titles: list[str], edition: str, sleep
     return found
 
 
+class Rendered(HTMLParser):
+    """A rendered page's text, a paragraph a block, without scripts, styles and the elements whose class `SKIP` names.
+    The source's markup closes every element it opens, which the depth of a left-out element counts on."""
+
+    SKIP = {"ws-noexport", "noprint", "headertemplate", "licenseContainer", "navbox", "toc", "reference"}
+    VOID = {"area", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    BLOCK = {"p", "div", "br", "li", "tr", "table", "blockquote", "pre", "dd", "dt", "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.skipped = 0  # the open elements of a left-out one
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        classes = set((dict(attrs).get("class") or "").split())
+        if tag not in self.VOID and (self.skipped or tag in ("script", "style") or classes & self.SKIP):
+            self.skipped += 1
+        elif tag in self.BLOCK and not self.skipped:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.skipped and tag not in self.VOID:
+            self.skipped -= 1
+        elif tag in self.BLOCK:
+            self.parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self.skipped:
+            self.parts.append(data.replace("\n", " "))  # a line break in the markup is a space
+
+    def text(self) -> str:
+        lines = (" ".join(line.split()) for line in "".join(self.parts).split("\n"))
+        return "\n\n".join(line for line in lines if line)
+
+
+def rendered(source: httpx.Client, title: str, sleep: Sleep, url: str) -> Document | Exception:
+    """The page of `title` as the source at `url` renders it, as text (`Rendered`), under the title the source gives it;
+    a failure is returned, as `fetch` returns one."""
+    params = {"action": "parse", "page": title, "prop": "text", "redirects": "1", "disableeditsection": "1"}
+    try:
+        page = get(source, url, {"format": "json", "formatversion": "2"} | params, sleep)["parse"]
+    except (httpx.HTTPError, ValueError, KeyError) as error:
+        return error
+    reader = Rendered()
+    reader.feed(page["text"])
+    return page["title"], page["title"], reader.text().encode(), "text/plain"
+
+
 Chosen = tuple[dict[str, str], dict[str, bytes], str]  # a title per edition, the texts, the kind
 
 
@@ -121,10 +177,11 @@ def take(
     `rows`, as many as it takes for their chunks to reach that many (none for fewer than one)."""
     taken: list[Chosen] = []
     held = 0
+    read = rendered if spec.get("rendered") else fetch
     for candidate in candidates:
         if (len(taken) if rows is None else held) >= (count if rows is None else rows):
             break
-        fetched = [fetch(source, title, sleep, url=spec["editions"][e]) for e, title in candidate.items()]
+        fetched = [read(source, title, sleep, url=spec["editions"][e]) for e, title in candidate.items()]
         texts = [t[2] for t in fetched if not isinstance(t, Exception) and len(t[2].decode()) >= spec["min_length"]]
         if len(texts) == len(candidate):
             taken.append((candidate, dict(zip(candidate, texts, strict=True)), kind))

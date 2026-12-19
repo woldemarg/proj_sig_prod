@@ -21,6 +21,20 @@ LINKS = {("A1", "uk"): "Б1", ("A2", "uk"): "Б2", ("A3", "uk"): "Б3", ("A6", "
 SHORT, AMBIGUOUS, LONG = {"A2", "Б4"}, {"A5"}, {"Б6"}
 
 
+def body(title: str) -> str:
+    return f"{title} " * (2 if title in SHORT else 900 if title in LONG else 9)
+
+
+def rendered(title: str) -> str:
+    """A page as the source renders it: a header, the work with a note's mark, a licence."""
+    return (
+        f'<div class="mw-parser-output"><style>.a {{}}</style><table class="headertemplate ws-noexport"><tr><td>'
+        f"<b>{title}</b> {'header ' * 10}<br>{'header ' * 10}</td></tr></table><p>{title} \n{body(title)}"
+        f'<sup class="reference"><a href="#n">[1]</a></sup></p>{title}<br>again<div class="licenseContainer">'
+        f'<img src="x"/>{"licence " * 20}</div></div>'
+    )
+
+
 def source(requests: list[dict[str, str]]) -> httpx.Client:
     """The fake source: category members in two parts (a continuation), language links, articles."""
 
@@ -28,6 +42,8 @@ def source(requests: list[dict[str, str]]) -> httpx.Client:
         edition = request.url.host.split(".")[0]
         params = dict(request.url.params)
         requests.append(params)
+        if params.get("action") == "parse":
+            return httpx.Response(200, json={"parse": {"title": params["page"], "text": rendered(params["page"])}})
         if params.get("list") == "categorymembers":
             if len(requests) == 1:  # the source's first answer asks to wait
                 return httpx.Response(429, headers={"Retry-After": "7"})
@@ -46,10 +62,7 @@ def source(requests: list[dict[str, str]]) -> httpx.Client:
             ]
             return httpx.Response(200, json={"query": {"pages": linked}})
         [title] = titles
-        page: dict[str, Any] = {
-            "title": title,
-            "extract": f"{title} " * (2 if title in SHORT else 900 if title in LONG else 9),
-        }
+        page: dict[str, Any] = {"title": title, "extract": body(title)}
         return httpx.Response(
             200, json={"query": {"pages": [page | ({"pageprops": {}} if title in AMBIGUOUS else {})]}}
         )
@@ -134,3 +147,16 @@ def test_a_topics_rows_override_the_specs_and_a_topic_short_of_rows_stops_the_bu
     assert sum(held) >= 3 > sum(held[:-1]) and sum(m["edition"] == "en" for m in manifest) == 1
     with pytest.raises(SystemExit, match="t01: too few rows in en"):
         build(spec(linked=0) | {"rows": {"en": 4, "uk": 1}}, tmp_path / "short", source([]), sleep=lambda _: None)
+
+
+def test_a_rendered_spec_reads_each_pages_work_without_its_header_licence_and_notes(tmp_path: Path) -> None:
+    """For a source whose plain extract leaves its works out: the rendered page, its furniture left out before the
+    length is counted, so a short work with a long header is passed over."""
+    requests: list[dict[str, str]] = []
+    counted = spec(linked=0, min_length=30) | {"rows": {"en": 2, "uk": 5}, "rendered": True}
+    manifest = build(counted, tmp_path, source(requests), sleep=lambda _: None)
+    assert any(r.get("action") == "parse" for r in requests) and not any("explaintext" in r for r in requests)
+    assert manifest and not {m["title"] for m in manifest} & SHORT
+    for m in manifest:
+        text = (tmp_path / m["file"]).read_text(encoding="utf-8")
+        assert text == f"{m['title']} {body(m['title']).strip()}\n\n{m['title']}\n\nagain", m["title"]
