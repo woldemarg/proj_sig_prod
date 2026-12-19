@@ -198,8 +198,9 @@ arm is grown:
 
 - on `mg` in waves every form of the grid moves six times at least, and once at least in every wave;
 - a walk at `eps` 0.002 moves 20 times at least after the first wave (rule 4a's), or at every batch after it where
-  fewer batches follow: a move is a batch's at most, and `mg`'s own batches give 17 after the first wave to wave 3
-  and 18 to the retirement's tail;
+  fewer batches follow (amended on 2026-12-20 in S2.1, after Stage 0's first run had moved at every one of them and
+  before any arm on `mg` was grown: a move is a batch's at most, and `mg`'s own batches give 17 after the first wave
+  to wave 3 and 18 to the retirement's tail; put to the owner with the verdict);
 - every script holds 4,000 rows in every genre, within a tenth;
 - over the current rows at every wave, and after the retirement, `AMI(topic, language)` and `AMI(topic, script)`
   are under 0.05, so an uneven share of two languages cannot pass for a topic.

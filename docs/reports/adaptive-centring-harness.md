@@ -1,14 +1,19 @@
 # Adaptive centring, the harness: results (issue #315)
 
-Question ([plan](../plans/adaptive-centring.md), S2.1): should a growth run centre on means that follow the corpus's
-current rows, and with which prior strength `N0` and deadband `eps`? Every rule number was fixed in
-`tools/topology/design-adaptive.json` before any arm was grown. The controls and Stage A were grown at `c579bc2`
-while `mg` was still being built: Stage 0's demands bind only the `mg` streams, and Stage A reads nothing of them.
-The `mg` export's hash was then added (`c6f6ec7`), and Stage 0's carry demand bounded by the batches that follow the
-first wave (`f5a5fd4`, below); stages B1 and B2 were grown at `f5a5fd4`. Neither change touches a growth or a rule.
-Every arm records an unmodified tree, one BLAS thread, numpy 2.6.0rc1, scipy 1.18.1, scikit-learn 1.9.1, networkx
-3.7, igraph 1.0.0 and leidenalg 0.12.0. `adaptive.py decide` writes the controls, the cascade and the verdict; every
-number below comes from its output and the arms' result files. Numbers marked **read-out** decide nothing.
+2026-12-20. Question ([plan](../plans/adaptive-centring.md), S2.1): should a growth run centre on means that follow
+the corpus's current rows, and with which prior strength `N0` and deadband `eps`? Every rule number was fixed in
+`tools/topology/design-adaptive.json`, committed on 2026-12-19 (`a67150c`) before any arm was grown; the arms were
+grown from that evening to the early hours of 2026-12-20. The controls and Stage A were grown at `c579bc2` while `mg`
+was still being built, before Stage 0 had run, against the plan's order: Stage 0's demands bind only the `mg`
+streams, and Stage A reads nothing of them. The `mg` export's hash was then added (`c6f6ec7`), and Stage 0's carry
+demand bounded by the batches that follow the first wave (`f5a5fd4`, below); stages B1 and B2 were grown at
+`f5a5fd4`. Neither change touches a growth or rules 1–7; the second amends one of Stage 0's demands, which goes to
+the owner with the `review` stop. Every arm records an unmodified tree, one BLAS thread, numpy 2.6.0rc1, scipy
+1.18.1, scikit-learn 1.9.1, networkx 3.7, igraph 1.0.0 and leidenalg 0.12.0. `adaptive.py stage0` and
+`adaptive.py decide` write Stage 0, the controls, the cascade and the verdict with their provenance; their last run,
+at `9c978e3`, added each cell's differences and tolerances and changed no verdict. Those numbers come from their
+output and the arms' result files; the stream's build counts come from the merge's and the loads' own records, and
+the wall times from the run's logs. Numbers marked **read-out** decide nothing.
 
 ## Answer
 
@@ -24,16 +29,19 @@ main streams gain.
   largest level-2 share falls by 0.057 and 0.096. `profile` grows 415 concepts on `mg` (median), the finalist 793 and
   `own` 768: the profile's script means sit 0.27–0.39 from each genre's own means, and centring on them merges what
   the corpus's own frame keeps apart (PL-130).
-- **The miss sits mostly in the frame, not in the moves.** `own`, which never moves, is also below `profile` on rule
-  4b: by 0.021 at `mg`'s last wave and 0.020 after the retirement. At `mg`'s last wave the finalist is 0.036 below
-  `profile`. `regrown`, the current rows on the rule's target, held, with no move, reads 0.797 against the
-  finalist's 0.794 at seed 42 (**read-out**). After the retirement the finalist is 0.055 below `profile`, where
-  `own` is 0.020 below it; no `regrown` arm reads that mark.
+- **At `mg`'s last wave most of the miss is the frame; after the retirement most is not.** `own`, the current rows
+  on their own means with no move, is also below `profile` on rule 4b on `mg`: by 0.021 at the last wave, of the
+  finalist's 0.036, and by 0.020 after the retirement, of its 0.055. At the last wave, at seed 42 (**read-out**),
+  `regrown`, the rule's target over the current rows, held with no move, reads 0.797 against the finalist's 0.794.
+  No `regrown` arm reads the mark after the retirement, and on `w24h` and `l36-cyr` no `own` arm separates the frame
+  from the moves.
 - **The re-projection is exact.** Rule 4a: the first wave's concepts, carried through 17 and 18 moves at `eps` 0.002
   with no pull, equal their direct projection within 6e-8 at every seed, against a bound of 1e-6 a move. The path
   pair at `eps` 0.015 (22 moves) reads alike with the anchor and with scales taken anew at every move (**read-out**).
 
-What `review` leaves to the owner: build S2.2 with this pair, accepting the rule 4b cells below, or leave.
+What `review` left to the owner: build S2.2 with this pair, accepting the rule 4b cells below, or leave; and
+whether the amended Stage 0 demand and Stage A's place before Stage 0 stand. **The owner decided on 2026-12-20 to
+build S2.2 with `N0` 1,500 and `eps` 0.015.**
 
 ## The stream `mg`
 
@@ -128,7 +136,24 @@ Medians over the seeds (the range in brackets), at each cell's mark:
 | `mgf` | `w3r` | `profile` | 5 | 631 (619–672) | 0.330 (0.316–0.332) | 0.291 (0.270–0.292) | 0.333 (0.304–0.422) | 0.730 (0.723–0.734) | 0 |
 | | | finalist | 5 | 744 (740–770) | 0.378 (0.367–0.385) | 0.332 (0.318–0.337) | 0.252 (0.206–0.270) | 0.748 (0.735–0.756) | 23 |
 
-At `w1` and `w2`, where rules 1–3 and 6 are read, the finalist holds them on both streams.
+**The finalist's cells:** each rule's median difference from `profile` and its tolerance, as `decide.json` records
+them, over five seeds on `mg` and `mgf` and three elsewhere. The largest share and the purity must not rise beyond
+their tolerance; the rest must not fall beyond theirs. Rule 1, readiness, holds in every part and rule 6's recount at
+every mark, in every cell.
+
+| Cell | Topic l1 | Topic l2 | Largest l2 share | Rule 4b | Purity l2 | Topic less language l2 | Missed |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `cal` blocked | +0.002 / 0.020 | +0.011 / 0.020 | −0.022 / 0.050 | +0.002 / 0.010 | | | — |
+| `w24h` interleaved | +0.038 / 0.020 | +0.033 / 0.020 | −0.102 / 0.050 | −0.020 / 0.010 | | | 4b |
+| `w24h` by topics | +0.004 / 0.020 | +0.028 / 0.020 | −0.044 / 0.050 | −0.010 / 0.010 | | | — |
+| `l36-cyr` | +0.022 / 0.020 | +0.027 / 0.020 | −0.100 / 0.050 | −0.015 / 0.010 | +0.000 / 0.020 | +0.028 / 0.020 | 4b |
+| `mg` `w1` | +0.034 / 0.020 | +0.046 / 0.020 | −0.038 / 0.050 | | | | — |
+| `mg` `w2` | +0.043 / 0.020 | +0.051 / 0.027 | −0.316 / 0.050 | | | | — |
+| `mg` `w3` | +0.052 / 0.020 | +0.023 / 0.020 | −0.057 / 0.050 | −0.036 / 0.010 | | | 4b |
+| `mg` `w3r` | +0.067 / 0.020 | +0.032 / 0.020 | −0.059 / 0.050 | −0.055 / 0.010 | | | 4b |
+| `mgf` `w1` | +0.002 / 0.020 | +0.010 / 0.020 | −0.020 / 0.050 | | | | — |
+| `mgf` `w2` | +0.014 / 0.020 | +0.019 / 0.020 | −0.140 / 0.050 | | | | — |
+| `mgf` `w3r` | +0.052 / 0.020 | +0.045 / 0.020 | −0.096 / 0.050 | +0.014 / 0.010 | | | — |
 
 **Rule 7, five seeds** (gain and ceiling: median differences from `profile`; tolerance 0.02 at every level):
 
@@ -157,14 +182,14 @@ every cell):
 | `mg` `w3r` | −0.055 | −0.020 | misses |
 | `mgf` `w3r` | +0.014 | +0.052 | holds |
 
-- **Where `own` is grown, it misses rule 4b too.** The profile's means leave a common component in every row, and a
-  centroid and its members' mean share it, so `profile`'s cosines start higher. Under the foreign prior `profile`'s
-  means are the first genre's own, and there the finalist and `own` are both above it.
-- **What the moves add.** At `mg`'s last wave: `own` 0.804, `regrown` 0.797, the finalist 0.794 at seed 42
-  (**read-out**). `regrown` keeps the prior's weight of about a tenth and makes no move, so at that mark the moves
-  and the memberships made under earlier means cost about 0.003. After the retirement the finalist is 0.055 below
-  `profile` and `own` 0.020, a larger cost: half of the first genre's rows leave, their concepts keep centroids those
-  rows pulled (04 §7.4), and the move after it re-projects the rest.
+- **On `mg`, `own` misses rule 4b too.** The likely reason: the profile's means leave a common component in every
+  row, and a centroid and its members' mean share it, so `profile`'s cosines start higher. Under the foreign prior
+  `profile`'s means are the first genre's own, and there the finalist and `own` are both above it.
+- **What the moves add.** At `mg`'s last wave, at seed 42 (**read-out**), against `profile`'s 0.829: `own` 0.804,
+  `regrown` 0.797, the finalist 0.794. `regrown` keeps the prior's weight of about a tenth and makes no move, so at
+  that mark the prior's weight costs about 0.008, and the moves with the memberships made under earlier means about
+  0.003. After the retirement the finalist is 0.055 below `profile` and `own` 0.020; no read-out at that mark splits
+  the rest between the frame, the moves and the retirement.
 - **`regrown` beside the finalist** (seed 42, `mg` `w3`, **read-out**): 790 concepts, topic agreement 0.4068 and
   0.3367, the largest level-2 share 0.236, against the finalist's 723, 0.3725, 0.3335, 0.263 and `own`'s 758, 0.4081,
   0.3407, 0.258. A regrow reaches the ceiling's topic agreement.
@@ -178,7 +203,8 @@ every cell):
 
 About 7 core-hours over 86 arm seeds, under an hour and a half of wall time at six processes: the controls 6
 minutes, Stage A 36, Stage B1 22, Stage B2 14. An `mg` arm took 4–6 minutes, `own` 8–12. The plan had estimated about
-32 core-hours from S1.4a's rate; S1's saved `profile` graphs on `cal`, `w24h` and `l36-cyr` were read, not grown.
+32 core-hours from S1.4a's rate; S1's saved `profile` graphs on `cal` blocked, `w24h` interleaved and `l36-cyr`
+were read, not grown.
 
 ## Limits
 
