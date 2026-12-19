@@ -33,6 +33,27 @@ without it.
 - **Online forms grow more concepts:** on `dev`, 323 to 752 against today's 273 to 492, near the corpus's own means
   (419 to 760). With the grain on, `l36` holds 575 to 644 concepts against 470 to 512.
 
+**How firm the exit is.** At three growth seeds the run is inconclusive rather than evidence of harm. The owner
+accepted `leave` on these facts on 2026-12-19 (#303's review):
+
+1. **The deciding floor does not separate the forms from today's map.** On `cal` blocked today's map holds 9/6, 9/6
+   and 12/8 communities at levels 1 and 2, exactly 1.5 at every seed; the forms miss with 10/7 at one seed. In
+   `cal`'s `topics` order today's map is under the floor at two seeds of three (1.375 and 1.222), so rule 1 excuses
+   the forms there. Rules 2–4 take a tolerance from today's seed spread; rule 1's absolute floors take none.
+2. **On `cal`, `online-6000-scaled` is today's growth.** The profile's means were fitted on `cal`, and the form never
+   freezes there (3,355 Latin and 3,525 Cyrillic rows, under 6,000); its final residual is 0.0053 and 0.0046, the
+   corpus's own. Its two misses on `cal` measure how far the readiness read moves between seeds, not the form.
+3. **With the grain on (rule 6), the misses are gone.** Under the detection every new corpus gets from S1.2,
+   `online-2000-raw` holds rules 1–3 on every Qwen3 set and order, `l36-cyr` included, and `online-6000-scaled` on
+   all but `cal` interleaved; on `cal` blocked level 1 over level 2 is 2.3 to 3.3 for today's map and both forms.
+   Rules 1–5 are judged with the grain off, as pre-registered.
+4. **It cuts the other way too.** Rule 3 reads the difference of the seeds' medians (`scale.py centring`), where the
+   plan says "on the same set, order and seed". Seed by seed both forms fail it on `dev` blocked in stage A (+0.079
+   and +0.097 at one seed, against a tolerance of 0.057): `leave` one stage earlier, for another reason.
+
+With `leave`, a growing corpus keeps the profile's means, which leave 0.19–0.21 on other topics (PL-130), and grows
+the fewer concepts the last bullet gives. Nothing in S1 follows a corpus's scripts as it grows.
+
 ## Data and controls
 
 #282's saved run (the 36-topic corpus's Qwen3 export, #260's Gemini export) and its `profile`, `own` and `refit-2000`
@@ -149,5 +170,6 @@ and +0.032 (`online-6000-scaled`), against 0.02.
 - **The live gate (S1.5)** runs without online centring: its arms are `base`, `grain` and `all` at the `eta` values,
   `all` without the means.
 - **Issue #280 (the growth rule)**, closed on 2026-12-18, gets this finding as a comment; reopening it is the
-  owner's call. The misses are of one seed each on the sets that decide, and a rule that reads them with more growth
-  seeds, or a refit of a frozen mean at regrow, needs a pre-registration of its own.
+  owner's call. The misses are of one seed each on the sets that decide; a second read (more growth seeds, rule 1
+  under the grain-on detection, a harm set whose prior is not its own mean), or a refit of a frozen mean at regrow,
+  needs a pre-registration of its own.
