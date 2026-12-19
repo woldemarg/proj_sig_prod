@@ -182,9 +182,12 @@ share     = max_share_l2 / sqrt(factor_l2)     unset max_share_l2: no bound and 
 - Markers `resolution_factor_l1`, `resolution_factor_l2` and the bound applied (key-value, no migration). 05 §3.1,
   §7.2, §7.4 and A-2 with it.
 - `live.json`: `multilingual` gets `"reference_concepts": 246, "max_factor_l2": 10`.
-- **Why 10:** level 2 holds about 10 communities at factor 2.1. If it kept growing with the factor it would pass the
-  map's 200 nodes near factor 40; a cap at 10 (about 2,500 concepts) leaves it near 50. The cap is the identity on
-  every measured graph: a safeguard no run has exercised. Level 1 is not capped.
+- **Why 10:** level 2 holds about 10 communities at factor 2.1. A cap at 10 (about 2,500 concepts) stops level 2's
+  resolution there, so past it level 2 grows more slowly than level 1. It bounds the resolution, not the count: at a
+  fixed resolution the count keeps growing with the map (in the synthetic probe of #305's review, 68, 116, 197 and 333
+  level-2 communities at 2,460, 5,000, 10,000 and 20,000 concepts), and past the map's 200 nodes the map shows the 200
+  largest. Nothing was measured past 512 concepts; the cap is the identity on every measured graph, a safeguard no run
+  has exercised. Level 1 is not capped.
 - **Tests first:** the factor is never under 1; both levels are multiplied; the cap binds only level 2 and stops the
   bound with it; `reference_concepts` without `max_share_l2` runs one detection and no search; unset gives today's
   partition; the product equals the harness's wrapper at `p` 1 with `root`.
@@ -331,6 +334,16 @@ whether every `eta` is judged at one cohesion tolerance: #282 judged `lift`-mutu
 - A passport's medoid and a stored activation of an untouched concept are stale until that concept is touched.
 - A mean frozen before a corpus's topics change stays; no regrow in S1 refits it, since a replay meets the same first
   rows first.
-- The level-2 cap is a safeguard no run has exercised.
+- The level-2 cap bounds level 2's resolution, not its count, and no run has exercised it. At a fixed resolution the
+  count keeps growing with the map, and past the map's 200 nodes the map shows the 200 largest communities: in the
+  synthetic probe of #305's review level 2 held 197 communities at 10,000 concepts and 333 at 20,000, inside the chunks
+  the milestone is for. Where a real corpus crosses 200 is not known; a bound on the count, or a third level (05 A-5),
+  is the owner's decision.
+- The grain assumes groups of similar size, as the 36-topic corpus has. In the same probe the factor cut a cohesive
+  group of 0.40 of the concepts into 28 level-2 communities at 2,460 concepts and 68 at 10,000 (7 and 9 at today's
+  resolutions), siblings with nothing above them; a group of 0.40 of the memberships met the narrowed bound (0.158 from
+  2,460 concepts on), so each run made 32 level-2 detections where it had made one, and the whole map was detected at
+  the rung that shaved that group. At width the bound means no level-2 community over about 16 % of the memberships; a
+  floor under it would be one profile key.
 - Means nearer the corpus's own may grow more concepts (#282: the corpus's own grew about 50 % more than the
   profile's), which raises the grain factor; S1.4a's rule 6 reads the two together.

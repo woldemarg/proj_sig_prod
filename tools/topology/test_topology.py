@@ -492,6 +492,7 @@ DOMAINS: dict[str, Any] = json.loads((Path(__file__).parent / "design-domains.js
 # the keys of the `multilingual` analytics profile the entity experiment ran under
 RAN_UNDER = {"lambda_sem", "lambda_ent", "method", "hierarchy", "resolution_l1", "resolution_l2", "warm_start", "seed"}
 RAN_UNDER |= {"lineage"}
+PINNED = ("max_share_l2", "reference_concepts", "max_factor_l2")  # the keys the profile gained after the run
 RIGHT = {0: 0, 1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 1, 7: 1}  # the two entity-bound groups of `bound`
 MIXED = {0: 0, 1: 0, 2: 1, 3: 1, 4: 0, 5: 0, 6: 1, 7: 1}
 
@@ -621,7 +622,7 @@ def test_the_entity_design_is_fixed_before_its_run() -> None:
     ran = topology.analytics_of(ENTITY, {})
     assert ran.model_dump(include=set(verdict.KEYS)) == rule["base"]  # the base is the product's profile
     # less PL-124's share bound, which came after the run; a key the profile gains is pinned in the design or named here
-    assert ran.max_share_l2 is None and ENTITY["analytics"] == {"max_share_l2": None}
+    assert ran.max_share_l2 is None and ENTITY["analytics"] == dict.fromkeys(PINNED, None)
     assert set(profiles("ig_analytics", ENTITY["analytics_profile"])) - set(ENTITY["analytics"]) == RAN_UNDER
     assert all(rule["base"][key] in grid[key] for key in verdict.KEYS)
     sources = {arm["name"]: arm for arm in MULTI["arms"]}

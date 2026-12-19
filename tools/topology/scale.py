@@ -13,6 +13,8 @@ communities' grain and the entity term, decided in turn over the saved graphs' n
     scale.py screen <design> <dir>       stage 3b on the `screen` grids; `<dir>/screen.json`
     scale.py weight <design> <dir>       stage 3c on the `weight` grids; `<dir>/weight.json`
     scale.py transfer <design> <dir>     stage 3d on the `check3` and `raw` grids; `<dir>/transfer.json`
+    scale.py product <design> <dir>      S1.2, the grain in the product's detection (PL-128), on the `product` grids
+                                         against stage 2's points and confirmation; `<dir>/product.json`
     scale.py centring <design> <dir>     S1.4a, online centring (`docs/plans/scale-mechanisms.md`), on the `s1`
                                          and `grain` grids once its own controls pass; `<dir>/centring.json`
 
@@ -205,22 +207,52 @@ def grain(design: dict[str, Any], tolerance: float, grids: Grids) -> dict[str, A
 
 
 def grain_check(
-    design: dict[str, Any], tolerance: float, pick: dict[str, Any], won: str, grids: Grids
+    design: dict[str, Any],
+    tolerance: float,
+    pick: dict[str, Any],
+    won: str,
+    grids: Grids,
+    today: dict[str, Any] = TODAY,
 ) -> dict[str, Any]:
-    """Stage 2's pick against today's detection on `confirm` (ready, and topic agreement not below by more than
-    `tolerance`) and at every earlier quarter of `quarters` (`<set>@b<batch>`: ready), and on `wide` its median
+    """Stage 2's pick against today's detection (`today`) on `confirm` (ready, and topic agreement not below by more
+    than `tolerance`) and at every earlier quarter of `quarters` (`<set>@b<batch>`: ready), and on `wide` its median
     topic agreement at the level it won on above today's by more than `tolerance`."""
     rule = design["rule"]["grain"]
     passed = {}
     for name in grids:
         chosen = name.split("@")[0]
-        mine, own = points(grids, name, pick), points(grids, name, TODAY)
+        mine, own = points(grids, name, pick), points(grids, name, today)
         passed[name] = ready(mine, own, design, chosen) and ("@" in name or topical(mine, own, tolerance))
     wide = rule["wide"]
     rise = median(points(grids, wide, pick), f"ami_topic_{won}") - median(
-        points(grids, wide, TODAY), f"ami_topic_{won}"
+        points(grids, wide, today), f"ami_topic_{won}"
     )
     return {"passed": passed, "rise": round(rise, 4), "confirmed": all(passed.values()) and rise > tolerance}
+
+
+def product(design: dict[str, Any], tolerance: float, k0: float, found: Grids, grains: Grids) -> dict[str, Any]:
+    """S1.2 (PL-128): the product's detection at `reference_concepts` k0 against today's, both on `found`, its
+    `product` grids. It gives stage 2's points at `grain` 1 and `share_rule` `root` (`grains`) at every seed, the
+    markers equal (`same`), and passes stage 2's confirmation on every set, quarter and guard it was read on; level
+    2's rise on the widest graph is reported, deciding nothing; without a reference width it gives stage 2's points of
+    today. A set that fails is a stop for the owner."""
+    rule, grids = design["rule"]["grain"], design["grids"]
+    pick, rooted = {"reference_concepts": round(k0)}, {"grain": 1, "share_rule": "root", "k0": k0}
+    pairs = ((pick, rooted), ({"reference_concepts": None}, TODAY))
+
+    def markers(point: dict[str, Any], grid: str) -> dict[str, Any]:
+        return {key: value for key, value in point.items() if key not in grids[grid]}
+
+    same = {
+        name: all(
+            markers(joint.at(mine, ours), rule["product"]["grid"]) == markers(joint.at(theirs, round_s), rule["grid"])
+            for mine, theirs in zip(found[name], grains[name], strict=True)
+            for ours, round_s in pairs
+        )
+        for name in grains
+    }
+    check = grain_check(design, tolerance, pick, "l2", found, {"reference_concepts": None})
+    return {"same": same, "check": check, "passed": all(same.values()) and all(check["passed"].values())}
 
 
 def screen(design: dict[str, Any], grids: Grids) -> dict[str, Any]:
@@ -648,6 +680,17 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
         if need:
             return picked | {"need": need}
         return picked | {"check": grain_check(design, tolerance, picked["pick"], picked["won"], found)}
+    if command == "product":
+        chosen, at = rule["grain"], {"k0": grown["k0"]}
+        names = [*chosen["selection"], *chosen["confirm"], *chosen["product"]["guard"]]
+        names += [q for s in chosen["quarters"] for q in quarters(design, directory, graphs[s], s)]
+        found, need = stage(chosen["product"]["grid"], names, {})
+        grains, more = stage(chosen["grid"], chosen["selection"], at)
+        checked, rest = stage(chosen["check"], chosen["confirm"], at)
+        if need or more or rest:
+            return {"need": need + more + rest}
+        tolerance = read(directory, "noise-grain")["tolerance"]
+        return product(design, tolerance, grown["k0"], found, grains | checked)
     if command == "screen":
         sets = rule["screen"]
         names = sorted({*sets["reach_sets"], *sets["precision_sets"], sets["wide"], sets["narrow"]})
@@ -680,7 +723,7 @@ def run(command: str, design: dict[str, Any], directory: Path, name: str | None)
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    commands = ("controls", "grow", "noise", "grain", "screen", "weight", "transfer", "centring")
+    commands = ("controls", "grow", "noise", "grain", "product", "screen", "weight", "transfer", "centring")
     parser.add_argument("command", choices=commands)
     parser.add_argument("design", type=Path)
     parser.add_argument("dir", type=Path)

@@ -2,11 +2,12 @@
 the shape is refused, so a profile that sets sparsification (`min_edge_weight`, `max_edges_per_concept`) is refused
 until a measured edge count asks for it. `max_share_l2` is the largest share of the memberships (its concepts'
 member counts summed) one level-2 community may hold (PL-124); it may be left out, and level 2 is then one detection
-at `resolution_l2`."""
+at `resolution_l2`. `reference_concepts` is the width the resolutions are set for: a map of more concepts is detected
+finer, level 2 at most `max_factor_l2` times, and its share bound narrows with it (PL-128)."""
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveFloat, PositiveInt
 
 
 class Lineage(BaseModel):
@@ -25,6 +26,8 @@ class Profile(BaseModel):
     resolution_l1: PositiveFloat
     resolution_l2: PositiveFloat
     max_share_l2: float | None = Field(default=None, gt=0, le=1)  # unset: one detection at `resolution_l2`
+    reference_concepts: PositiveInt | None = None  # unset: the resolutions whatever the map's width
+    max_factor_l2: float | None = Field(default=None, ge=1)  # unset: level 2's factor is level 1's
     warm_start: bool
     seed: int = Field(ge=0, lt=2**63)  # the library takes a 64-bit seed
     lineage: Lineage

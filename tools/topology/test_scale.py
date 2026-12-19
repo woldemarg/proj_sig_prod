@@ -10,7 +10,9 @@ import pytest
 import scale
 import topology
 import verdict
+from ig_analytics import detect
 from ig_analytics.profile import Profile
+from ig_analytics.supergraph import Edge
 from scale import arm_of
 from test_online import PRIOR_16, scripted
 from test_topology import multi, quiet
@@ -437,3 +439,62 @@ def test_rule_4_reads_each_graph_under_its_own_final_means(tmp_path: Path) -> No
         np.savez(tmp_path / f"{name}.snapshot.npz", **arrays)
         [found] = scale.alignment(design, tmp_path, name)
         assert found["cosine"] == 1.0 and found["angle"] < 0.1
+
+
+NO: tuple[Any, ...] = (({}, {}), {})  # no previous run, no redirects
+
+
+def test_the_product_s_grain_detects_as_the_rehearsal_s_factor_at_p_1_with_the_root_share() -> None:
+    """PL-128: a profile's `reference_concepts` K0 gives the levels #282's wrapper gave at `grain` 1 and `share_rule`
+    `root` (`topology.shape`): every resolution times `max(1, K / K0)`, the share times `min(1, sqrt(K0 / K))`."""
+    rng = np.random.default_rng(3)
+    blocks = np.repeat(np.arange(12), 10)  # 120 concepts in twelve blocks, of weak ties between them
+    found: list[Edge] = []
+    for u in range(120):
+        for v in range(u + 1, 120):
+            if rng.random() < (0.3 if blocks[u] == blocks[v] else 0.02):
+                weight = float(rng.uniform(0.5, 1.5))
+                found.append((u, v, weight, weight, 0.0))
+    concepts = dict.fromkeys(range(120), 1)
+    base = topology.analytics_of(DESIGN, {"analytics": {"lambda_ent": 0}})  # the live profile, no reference width
+    for k0 in (40, 60, 200):
+        product = detect.detected(concepts, found, base.model_copy(update={"reference_concepts": k0}), *NO)
+        share = round(0.5 * min(1.0, (k0 / 120) ** 0.5), 4)
+        with topology.finer(max(1.0, 120 / k0)):
+            harness = detect.detected(concepts, found, base.model_copy(update={"max_share_l2": share}), *NO)
+        assert (product[0], product[1].resolution_l2) == (harness[0], harness[1].resolution_l2)
+
+
+def test_the_earlier_rounds_designs_detect_without_a_reference_width() -> None:
+    """The live profile sets `reference_concepts` (PL-128); the rounds before it pin it off, so they replay as run."""
+    for path in Path(__file__).parent.glob("design*.json"):
+        design = json.loads(path.read_text(encoding="utf-8"))
+        ran = topology.analytics_of(design, {})
+        assert (ran.reference_concepts, ran.max_factor_l2) == (None, None), path.name
+
+
+def test_s1_2_s_grain_must_give_the_rehearsal_s_points_and_be_ready_wherever_today_s_is() -> None:
+    """S1.2 on the saved graphs: the product's detection at `reference_concepts` k0 gives stage 2's points at `grain`
+    1 and `share_rule` `root`, and passes stage 2's confirmation against today's on every set, quarter and guard."""
+    rule = RULE["grain"]
+    rooted = {"grain": 1, "share_rule": "root", "k0": 246.0}
+    finer = {"ami_topic_l2": 0.69, "communities_l2": 15}
+
+    def product(**changes: Any) -> list[list[dict[str, Any]]]:
+        today, chosen = {"reference_concepts": None}, {"reference_concepts": 246}
+        return [[point(**today, max_factor_l2=10), point(**chosen, max_factor_l2=10, **finer | changes)]] * 3
+
+    names = [*rule["selection"], *rule["confirm"], *rule["product"]["guard"], "l36@b6", "w24@b5"]
+    found = {name: product() for name in names}
+    rounds = [[point(**rooted, **finer), point(**scale.TODAY, k0=246.0)]] * 3
+    grains = {name: rounds for name in [*rule["selection"], *rule["confirm"]]}
+    held = scale.product(DESIGN, 0.02, 246.0, found, grains)
+    assert held["passed"] and held["check"]["rise"] == pytest.approx(0.09)  # reported, deciding nothing
+    moved_today = [[point(reference_concepts=None, ami_topic_l2=0.5), product()[0][1]]] * 3
+    for moved in (product(communities_l2=16), moved_today):
+        unlike = scale.product(DESIGN, 0.02, 246.0, found | {"l36": moved}, grains)  # the round's or today's
+        assert not unlike["same"]["l36"] and not unlike["passed"]
+    late = scale.product(DESIGN, 0.02, 246.0, found | {"l36@b6": product(communities_l2=3)}, grains)
+    assert late["same"]["l36"] and not late["passed"]  # a quarter under the widest set's range: a stop
+    harmed = scale.product(DESIGN, 0.02, 246.0, found | {"g-val": product(ami_topic_l1=0.6)}, grains)
+    assert not harmed["check"]["passed"]["g-val"] and not harmed["passed"]

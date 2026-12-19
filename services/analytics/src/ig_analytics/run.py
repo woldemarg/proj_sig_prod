@@ -111,9 +111,9 @@ def handler(timeout: float, keep: int) -> Handler:
             members = conn.execute(PREVIOUS, (current,)).fetchall()
             before = ({c: l1 for c, l1, _ in members}, {c: l2 for c, _, l2 in members})
             edges = timed("supergraph", supergraph.edges, found, profile.lambda_sem, profile.lambda_ent)
-            levels, kept_at = timed("detect", detect.detected, found.concepts, edges, profile, before, found.redirects)
+            levels, grain = timed("detect", detect.detected, found.concepts, edges, profile, before, found.redirects)
             events = timed("lineage", matched, levels, before, found.redirects, profile)
-            markers = timed("health", health.report, found, edges, levels, kept_at)
+            markers = timed("health", health.report, found, edges, levels, grain)
             kept, _ = lineage.outcome(events[0])
             ends = lineage.resolver(found.redirects)
             stayed = sum(  # a previous concept whose ends are all in its community's continuation
