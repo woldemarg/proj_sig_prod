@@ -340,6 +340,12 @@ def test_stage_0_counts_the_moves_and_the_rows_and_writes_the_retirement(
     assert mg["rows"]["w1/LATIN/en"] == 40 and set(mg["ami"]) == {"w1", "w2", "w3", "w3r", "r"}
     strict = design | {"stage0": design["stage0"] | {"rows": 400}}
     assert any("holds 40" in failure for failure in adaptive.stage0(strict, directory)["failed"])
+    # the carry's demand asks no more moves than the batches after the first wave: met by a move at every one
+    many = design | {"stage0": design["stage0"] | {"carry_moves": 1000}}
+    assert adaptive.stage0(many, directory)["ok"]
+    still = design | {"rule": design["rule"] | {"carry": design["rule"]["carry"] | {"eps": 10.0}}}
+    failed = adaptive.stage0(still, directory)["failed"]
+    assert sum("moves after the first wave" in failure for failure in failed) == 4  # two N0, each to two finals
 
 
 def test_the_cascade_asks_for_its_arms_stage_by_stage_and_ends_in_one_verdict(

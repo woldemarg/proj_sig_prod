@@ -523,7 +523,8 @@ def demands(
     stream: Stream, walked: dict[str, dict[str, Any]], gridded: bool, carrying: bool, demand: dict[str, Any], label: str
 ) -> list[str]:
     """Stage 0's moves: a grid form moves `moves` times on every path and `per_wave` in every wave (the retirement
-    counted in the wave after it); the carry's `eps` moves `carry_moves` times after the first wave."""
+    counted in the wave after it); the carry's `eps` moves `carry_moves` times after the first wave, or at every batch
+    after it where fewer batches follow (a move is a batch's at most)."""
     failed = []
     for final in stream.finals:
         chain = stream.chain(final)
@@ -532,8 +533,9 @@ def demands(
             per[-1] += walked[RETIRED]["moves"]
         if gridded and (sum(per) < demand["moves"] or min(per) < demand["per_wave"]):
             failed.append(f"{label}: {per} moves by wave to {final}")
-        if carrying and sum(walked[s.mark]["moves"] for s in chain[1:]) < demand["carry_moves"]:
-            failed.append(f"{label}: fewer than {demand['carry_moves']} moves after the first wave to {final}")
+        after = min(demand["carry_moves"], sum(len(s.events) for s in chain[1:]))
+        if carrying and sum(walked[s.mark]["moves"] for s in chain[1:]) < after:
+            failed.append(f"{label}: fewer than {after} moves after the first wave to {final}")
     return failed
 
 
