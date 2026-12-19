@@ -502,6 +502,8 @@ laid out as the model hub's cache by `model-init` with the `main` reference the 
 11 §2.1). The process releases the allocator's cache after each job, and checks the device's free memory before it
 loads, refusing with the numbers when it is below its share of the card (11 §8). The locked library versions are not
 the host run's: the fresh-extraction comparison was repeated in the image (R2.4) before the host run was removed.
+The lock's `gliner` is the version the real extractor profiles pin, and a test holds the two together; Dependabot
+leaves the library alone, since a new version is a new extractor profile.
 
 [Proposed, PL-120] **A remote extractor.** Where `IG_ENTITY_EXTRACTOR_URL` names the route of a GLiNER server
 (`gliner.serve`, from the library's `serve` extra), the process holds the profile's model as that server's and loads
