@@ -214,17 +214,18 @@ Three sets of concepts, as `tools/topology/entity_kernels.py` has them:
 
 - `profile.py`: optional `entity_term: {"kernel": "lift", "peers": 25}`, `peers` at least 1. Unset is AN-2's sum over
   bridging anchors at a raw `lambda_ent`, bit for bit as today. With it, `lambda_ent` is `eta`.
-- `export.py`, with the term only: holdings and specificities include hub anchors, and one more count per concept,
-  `M_u`: the concept's chunks in `graph_api.chunk_concepts_v1` that are current at the epoch's `through_batch_seq`,
-  each chunk once, so `f~ <= 1`. `anchors` stays the bridging set that health and today's kernel read.
-- `supergraph.py`: `T` is a sparse concepts-by-anchors matrix. `T · Tᵀ` is taken a block of rows at a time; each
-  block drops its diagonal, then keeps its `peers` strongest per row, before the next is computed. Peak memory is one
-  block by `K`, never `K × K`. Of equal weights the higher concept is taken, as the engine does. When no concept keeps
-  a mutual pair, `rho` is 0 and the edges are the semantic ones. numpy and scipy enter
+- `export.py`, with the term only (since #306's review, only above `lambda_ent` 0): holdings and specificities include
+  hub anchors, and one more count per concept, `M_u`: the concept's chunks in `graph_api.chunk_concepts_v1` that are
+  current at the epoch's `through_batch_seq`, each chunk once, so `f~ <= 1`. `anchors` stays the bridging set that
+  health and today's kernel read.
+- `supergraph.py`: `T` is a sparse concepts-by-anchors matrix. `T · Tᵀ` is taken a block of rows at a time; each block
+  drops its diagonal, then keeps its `peers` strongest per row, before the next is computed. Peak memory is the positive
+  holdings and one block by `K`, never `K × K`. Of equal weights the higher concept is taken, as the engine does. When
+  no concept keeps a mutual pair, `rho` is 0 and the edges are the semantic ones. numpy and scipy enter
   `services/analytics/pyproject.toml` at the workspace's pins.
 - Markers `entity_rho`, `entity_reach`, `entity_share`. 05 AN-2 and §3.1 with it.
 - `live.json`: `multilingual` gets `entity_term` at `lambda_ent` 0, so every run of the gate's load writes `rho` and
-  reach; the weight comes in S1.5b.
+  reach; the weight comes in S1.5b. Since #306's review a run at weight 0 computes no term and writes neither.
 - **Tests first:** `lift` is zero for an entity as frequent in a concept as in the corpus; one shared chance entity
   scores below ten shared; `f~ <= 1`; no concept is its own peer; every chunk duplicated changes nothing; the frame is
   symmetric, bounded by `peers`, equal to `entity_kernels` on a toy graph with ties, and the same for any block size;
