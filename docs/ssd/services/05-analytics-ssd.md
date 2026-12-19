@@ -157,8 +157,10 @@ this detection gives the rehearsal's points at `p` 1 with the narrowing bound at
 today's is: on the hold-out sets, at every earlier quarter of the two widest growths and on the Gemini sets. On 36
 topics (470–512 concepts, factors 1.9–2.1) level 2 holds 9–11 communities, its agreement with the topics rises from
 0.322 to 0.419 and its largest share falls from 0.45 to 0.26 (medians; [plan](../../plans/scale-mechanisms.md),
-[rehearsal](../../reports/scale-rehearsal-experiments.md)). The cap is the identity on every measured graph: it stops
-level 2's factor at about 2,500 concepts, where level 2 would hold about 50 communities, under the map's 200 nodes.
+[rehearsal](../../reports/scale-rehearsal-experiments.md)). The cap is the identity on every measured graph. It stops
+level 2's factor at about 2,500 concepts, which bounds level 2's resolution, not its count: at a fixed resolution the
+count keeps growing with the map, and past the map's 200 nodes the map shows the 200 largest. Nothing was measured
+past 512 concepts (PL-128's caveats).
 With `lambda_ent` 0 every component of the related-pairs
 graph is at least one community; on the set the largest held 99–100 % of the concepts. The demo profile stays the
 reference corpus's and the stub stack's.
