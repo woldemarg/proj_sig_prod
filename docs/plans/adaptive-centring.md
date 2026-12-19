@@ -3,7 +3,7 @@
 ## Context
 
 S1 left centring where it was: a growth run centres every batch on its profile's script means, fitted once on eight
-encyclopedic topics. On other topics of the same source those means leave a common vector of 0.19–0.21, and the run
+topics of one source. On other topics of the same source those means leave a common vector of 0.19–0.21, and the run
 grows about a third fewer concepts (PL-130). S1.4a tried a mean learned over a script's first `N` rows and then
 frozen; at three growth seeds, with the grain off in the deciding rules, it ended `leave`, inconclusive rather than
 harmful ([report](../reports/scale-mechanisms-centring.md)).
@@ -42,7 +42,7 @@ The plan was approved after three reviews by the owner, each read against the co
 | 100 small moves equal one direct move | true between two touches of a concept. A touch re-anchors from the centroid, which carries the error of earlier moves; the pulls then replace it at 1 % a pull | the same update rule |
 | Force a `RELATED_TO` update on a move | nothing to build | the growth job recomputes every pair on every batch, one of retirements only included |
 | `r_s` stored beside the active means | derived from the statistics each batch | one decision in one place |
-| Chunks without letters split `1/|S|` between scripts | in the shares only. The statistics count rows of the prior's scripts; such a row is centred on the average of the active means | `ig_common.centring.centred` |
+| Chunks without letters split `1/\|S\|` between scripts | in the shares only. The statistics count rows of the prior's scripts; such a row is centred on the average of the active means | `ig_common.centring.centred` |
 | 7–9 growth seeds; `N0` in {2,000, 4,000} | a cascade (the owner's): three seeds to pick a form, five for the finalist; `N0` in {1,500, 3,000}. The tolerance is the null of the rule's own statistic («Tolerance») | S1.4a's tolerance, the seed range, grows with more seeds |
 | Regrow starts at the exact target | so it does: the target over every current chunk, held through the replay. The harness's `own` arm is its limit without a prior; an arm `regrown` reads the product's own case | 04 §7.7; the replay's predicate in `ig_graph.latent` |
 | Anchor against stepwise after 15–20 moves | a pair of arms at the `eps` that gives 20 moves on `mg`, at one seed, beside the candidates | the grid's own forms move 7–17 times |
@@ -53,7 +53,7 @@ A run under a profile with the keys keeps, per script `s` of the profile's `scri
 in sorted order:
 
 ```
-n_s, S_s, Q_s   its rows of the script: count, sum of stored vectors, sum of squared lengths (float64)
+n_s, S_s        its rows of the script: their count and the sum of their stored vectors (float64)
 active_s        the mean every row is centred on now;   shifts: how many times the means moved
 ```
 
@@ -70,14 +70,15 @@ Every batch, one of retirements only included:
             then active <- target (every script), shifts += 1
 4. grow     the batch's rows centred on active, then the engine, as today; no rows, no engine call
 5. touch    every concept the batch pulled or minted:  p_u (below);  k_u <- sum_s p_us · r_s
-              q_s = (N0 + Q_s) / (N0 + n_s)
-              r_s = sqrt(max(tiny, q_s - 2<target_s, active_s> + |active_s|²))
+              r_s = sqrt(max(tiny, 1 - 2<target_s, active_s> + |active_s|²))
 ```
 
 - **Radius.** `r_s` is the root mean square distance from `active_s` of the script's rows and of the prior's `N0`
-  rows together, each prior row at unit length around `prior_s` (stored vectors are unit length, 02 §3.1). A
-  script without rows reads `sqrt(1 - |prior_s|²)`; nothing divides by `n_s`. It is `r` without the members'
-  resultant length: in S1.4a `scaled` passed where `resultant` failed.
+  rows together, each prior row at unit length around `prior_s`. Stored vectors are unit length (02 §3.2), so the
+  rows' mean squared length is 1 and the rule keeps no sum of squares. A script without rows reads
+  `sqrt(1 - 2<prior_s, active_s> + |active_s|²)`, which is `sqrt(1 - |prior_s|²)` while its mean has not moved;
+  nothing divides by `n_s`. It is `r` without the members' resultant length: in S1.4a `scaled` passed where
+  `resultant` failed.
 - **Anchor.** `a_u = k_u · c_u + Σ_s p_us · active_s` is the centroid taken back to the raw space, to first order.
   Step 3 is `c_u <- unit(a_u - Σ p_us · target_s)` and leaves `a_u` as it was, so between two touches a
   re-projection does not depend on how many moves there were.
@@ -138,15 +139,19 @@ word after `review`.
   - this milestone's growth loop: the engine's batch between the rule's two calls, a retirement as a batch of its
     own, applied as the growth job applies it, and a copy of the state where a stream forks. A seed's last state
     (the statistics, the means, `shifts`, the shares and scales) is saved beside its graph, for S2.3;
-  - the current rows' view of a graph for `topology.panel`, so retired rows leave the panels;
-  - Stage 0's print, the tolerance, the rules and the verdict, reusing `scale.ready`, `scale.topical` and
-    `scale.stage_grids`.
+  - the current rows' view of a graph for `topology.panel`, so retired rows leave the panels; each point keeps the
+    panel of every detection beside their median;
+  - Stage 0's print, the tolerance, the rules and the verdict, reusing `verdict`'s bounds, absolute floors and
+    grouping.
+- `tools/topology/corpus.py`: a spec may give an edition's rows a topic (`rows`, at the spec's level or a topic's),
+  counted as the `multilingual` chunking profile splits the texts; the edition then takes articles until its rows
+  reach the count, and `linked` may be 0. One spec a genre then holds 1:1 by script with uneven languages.
 - `tools/topology/design-adaptive.json`: the arms and every rule number, committed before any arm is grown.
 - The report: `docs/reports/adaptive-centring-harness.md`, aggregates and topic and genre codes only.
 
-**The stream `mg`.** Three genres, by code `g1`, `g2` and `g3`, in Ukrainian, Russian and English, built by the
-existing `corpus.py` from public MediaWiki projects of three genres, one spec a genre. The specs live outside the
-repository and name topics by code.
+**The stream `mg`.** Three genres, by code `g1`, `g2` and `g3`, in Ukrainian, Russian and English, built by
+`corpus.py` from public MediaWiki projects of three genres, one spec a genre. The specs live outside the repository
+and name topics by code.
 
 - **The load:** a scratch Compose project with only the database, the coordinator, the gateway (the Qwen3
   embeddings on the owner's server, no paid call), the proxy and ingestion. No extraction, graph or passport runs:
@@ -154,10 +159,9 @@ repository and name topics by code.
   load, so a wave ends on a batch bound, and the export keeps the stack's own batches; `mg` in waves is grown on
   those batches, as the live stack will grow them.
 - **Balance:** 1:1 by script. A genre holds 4,000 Latin rows (English) and 4,000 Cyrillic (Ukrainian and Russian,
-  as even as the projects allow: the Ukrainian projects of two genres hold about 1,200 and 2,000 pages). About
-  24,000 rows.
+  as even as the projects allow: one language's projects are small in two genres). About 24,000 rows.
 - **Topics:** eight a genre, 24 in all, each with rows in both scripts and with its genre's mix of languages.
-- **Length:** a spec's own `min_length`: 3,000 characters as before, 1,000 for the genre of short texts.
+- **Length:** a spec's own `min_length`: 3,000 characters as before, 1,000 for `g3`, whose texts are short.
 - **The retirement:** after wave 2, half the documents of each topic of the first genre, drawn by seed within the
   topic and the language. Every topic stays active, so `AMI_t` is read over the same topics.
 
@@ -169,13 +173,14 @@ topic.
 | `cal` | 6,883 | blocked | stage A; harm. `profile` is its own oracle here: its means were fitted on `cal` |
 | `w24h` | 13,743 | interleaved, topics | stage A; hold-out; harm |
 | `mg` | about 24,000 | waves, forked after wave 2: wave 3; the retirement, then wave 3 | main evidence (wave 3); rule 6 (the retirement's tail) |
-| `mg`, foreign prior | the same rows | waves with the retirement; the prior fitted on the first genre | main evidence; rule 6; stress |
+| `mg`, foreign prior | the same rows | waves with the retirement; the prior fitted on `g1`'s rows, and `profile` centred on it, static: the product as it would ship with means fitted on the first genre | main evidence; rule 6; stress |
 | `l36-cyr` | 13,121 | interleaved | one script thin; the finalist only |
 
 **Arms.** `adaptive` at `N0` in {1,500, 3,000} by `eps` in {0.015, 0.025}. Five detection seeds a point, as the
 earlier designs have them. Controls:
 
-- `profile`: the static means, the floor. Its S1 graphs are reused where saved (`cal` blocked, `w24h`
+- `profile`: the static means, the floor: the product profile's, and under the foreign prior that prior's. Its S1
+  graphs are reused where saved (`cal` blocked, `w24h`
   interleaved, `l36-cyr`); one seed regrown through the new loop must equal the saved graph bit for bit;
 - `own`: the current rows' own means, grown in one space, at `mg`'s two final states (wave 3; the retirement,
   then wave 3). It does not depend on the prior, so both `mg` streams share it. The ceiling;
@@ -184,7 +189,7 @@ earlier designs have them. Controls:
     regrow, and beside `adaptive` it reads what the memberships made under earlier means cost (04 G-4);
   - the path pair, `adaptive` and `step` (the same rule with `k_u` taken anew from the radii at every move, which
     is S1.4a's `scaled`), at `N0` 1,500 and the largest `eps` of 0.015, 0.01, 0.005 at which Stage 0 counts 20
-    moves on `mg` in waves.
+    moves on `mg` in waves, else 0.002 (Stage 0 demands 20 moves there).
 
 **Stage 0, no growth.** The means depend on the rows and the retirements alone, so for every set, order and form
 it prints: rows by script, language and wave, the genre means' distances by script, the prior's weight, the
@@ -203,16 +208,19 @@ printed distances.
 **Tolerance.** A rule reads the median of the seed-by-seed differences between a form and `profile` on the same
 set, order and wave. Its tolerance is the null of that statistic: over every pairing of `profile`'s own seeds
 with one another that pairs no seed with itself (44 pairings at five seeds, 2 at three), the 0.95 quantile of the
-median difference's absolute value; at least the floor of S1.4a's design (0.02 for a topic agreement, 0.05 for
-the largest share, 0.01 for rule 4b). Enumerated, so no draw is random. At three seeds it is coarse and the floor
-carries it. Unpaired differences overstate a paired one where a seed carries over, so it leans to the careful
-side.
+median difference's absolute value, interpolated linearly between the ordered values (numpy's default); at least
+the floor of S1.4a's design (0.02 for a topic agreement, 0.05 for the largest share, 0.01 for rule 4b, 0.02 for
+rule 5's purity and balance). Enumerated, so no draw is random. At three seeds it is coarse and the floor carries
+it. Unpaired differences overstate a paired one where a seed carries over: that is careful for rule 7, whose gain
+must be larger, and lenient for rules 2, 3, 4b and 5, which let a form lose as much before it misses. The
+construction is the owner's (the third review).
 
 **Rules,** each against `profile` on the same set, order and growth seed, under the product's analytics profile
 (`max_share_l2` 0.5 and the grain on).
 
-1. **ready** (`scale.ready`, one-sided in the concept guard): in every part of readiness that `profile`'s median
-   passes, the form's median passes, and every seed but one at most.
+1. **ready** (the parts of `verdict.ready`, one-sided in the concept guard, read seed by seed): in every part of
+   readiness that `profile` passes at most of its seeds, the form passes at every seed but one at most, so with an
+   odd number of seeds its median passes too. This reading replaces `scale.ready`'s, which asks every seed.
    - A primary marker holds within the loosest of three: `profile`'s one-sided bound; `own`'s on the same stream
      and wave, where an `own` arm is grown; a healthy level, `single_member_share` 0.15, `isolated_share` 0.15,
      `top10_share` 0.35. So a form is not charged for concepts that a wrong prior had merged (in S1.4a the guard's
@@ -242,8 +250,9 @@ side.
    - A stream on which no level judges shows neither a gain nor a miss.
 
 **The core:** what no verdict trades. Wherever a form is grown: readiness's absolute floors and its grouping (by
-topic and not by language at both levels, level 2's topic floor and range), in every part `profile` passes; rule
-4a; rule 6's recount.
+topic and not by language at both levels, level 2's topic floor and range), in every part `profile` passes, read
+as rule 1 reads them; rule 4a; rule 6's recount. On `cal`, where `profile` is its own oracle, a break of the core
+is a cell for the owner and not an exit: no failure on `cal` ends the work without the owner (epic #313).
 
 **Controls,** before any rule is read: the exports' hashes; a saved `profile` graph regrown through the new loop; a
 repeat; a fork's two tails share every batch up to wave 2; the tracking bound
@@ -252,16 +261,23 @@ repeat; a fork's two tails share every batch up to wave 2; the tracking bound
 **The cascade.** Every choice below is fixed here, before any arm is grown.
 
 - **Stage A,** three seeds (42, 7, 1234): the four forms on `cal` blocked and on `w24h` in its two orders. A form
-  that breaks the core there is out. A miss of rules 1–3 is a cell for the verdict, and on `cal` it is a miss
-  against an oracle. **At most two** forms go on:
+  that breaks the core on `w24h` is out. A miss of rules 1–3, or of the core on `cal`, is a cell for the verdict,
+  and on `cal` it is a miss against an oracle. **At most two** forms go on:
   - the first: the fewest missed cells; ties to the larger `eps`, then the larger `N0` (the careful end);
   - the second, among the rest: the fewest missed cells; ties to the smaller `N0`, then the smaller `eps` (the
     adaptive end). So four forms that stage A cannot tell apart send the grid's two ends to `mg`.
-  - No form holds the core: `leave`.
+  - No form holds the core on `w24h`: `leave`.
 - **Stage B1,** the same three seeds: those forms and `profile` on `mg` (the fork) and under the foreign prior,
-  and `own` at its two states. The **finalist:** the fewest missed cells; then the larger share of the ceiling
-  recovered on the main stream where it is least; within one tolerance there, the larger `eps`, then the larger
-  `N0`.
+  and `own` at its two states. A form that breaks the core on either `mg` stream is out; none left: `leave`. The
+  **finalist:**
+  - the fewest missed cells over stages A and B1;
+  - then the larger share of the ceiling recovered on its weakest main stream. On a main stream the share is
+    `gain / ceiling` at the judging level where it is larger (a level judges only where `ceiling` is 1.5
+    tolerances at least, so the share is defined); a stream where no level judges is left out, and the weakest
+    stream is the one with the smaller share. Two forms whose shares differ by at most the tolerance over the
+    ceiling, both of the stream and level the smaller share was read on, are tied, as are two forms without a
+    judging stream;
+  - ties to the larger `eps`, then the larger `N0`.
 - **Stage B2:** two new seeds (0, 1) for the finalist, `profile` and `own` on both main streams; the finalist on
   `l36-cyr` at the three seeds; `regrown` and the path pair at seed 42.
 
@@ -270,13 +286,19 @@ set, order and wave.
 
 - **`build`:** it holds rules 1–6 in every cell and gains by rule 7 on every main stream that judges, one at
   least. S2.2 is built with its pair.
-- **`review`,** a stop for the owner with the table of trade-offs: it holds the core everywhere and gains on a
-  main stream, but misses elsewhere: a relative part of rule 1, rules 2, 3, 4b or 5, rules 1–3 after the
-  retirement, or rule 7 on the other stream. The table gives each missed cell against its tolerance, the
-  ceilings, `regrown` beside the form and the other form's three-seed readings. Also `review`: no level of either
-  main stream judges, so the streams cannot show a gain.
-- **`leave`:** it breaks the core, or a main stream judges and it gains on none. PL-131 records it with the
-  numbers.
+- **`review`,** a stop for the owner with the table of trade-offs: it holds the core outside `cal`, and either
+  - gains on a main stream but misses elsewhere: a part of rule 1 (the core on `cal` included), rules 2, 3, 4b or
+    5, rules 1–3 after the retirement, or rule 7 on the other stream; or
+  - no level of either main stream judges, so the streams cannot show a gain.
+
+  The table gives each missed cell against its tolerance, the ceilings, `regrown` beside the form and the other
+  form's three-seed readings.
+- **`leave`:** it breaks the core outside `cal`, or a main stream judges and it gains on none. PL-131 records it
+  with the numbers.
+
+The three are exclusive and cover every case: without the core outside `cal`, `leave`; with it, `build` when
+every cell holds and some main stream judges and every judging one gains, `leave` when a stream judges and none
+gains, else `review`.
 
 The report also gives the finalist's rule 7 on the two new seeds alone: the pick was made on the other three.
 
@@ -300,12 +322,12 @@ Built with the pair S2.1 decided. Nothing touches `engine.py`.
   Without them a run centres on the profile's means as today.
 - **`libs/ig_common/src/ig_common/centring.py`:** the rule moved from `online.py`, which then imports it.
 - **Migration** `0038_graph_adaptive_centring.sql`:
-  - `graph.growth_runs`: `script_stats jsonb` (per script `n`, `S`, `Q`; the batch's drift and prior weight),
+  - `graph.growth_runs`: `script_stats jsonb` (per script `n` and `S`; the batch's drift and prior weight),
     `script_means jsonb` (the active means; null: the profile's) and `shifts integer`;
   - `graph.concepts`: `anchor_scale double precision` and `script_shares real[]`, null on other runs. The array's
     order is `sorted(script_means)` of the run's profile, defined once in `centring.py` and stated in 04;
   - view `graph_api.growth_runs_v1 (corpus_id, growth_run, growth_profile, applied_batch_seq, shifts,
-    script_means, centring)` over the active run, as every graph read view is; 10 §8 names `description` and
+    script_means, centring)` over the active run, as the concept views are; 10 §8 names `description` and
     `analytics` as its consumers.
 - **`ig_graph.store`:** a concept's scale and shares are read and saved beside its centroid. A new write stores the
   centroid and the scale of every **unstamped** concept after a move, in pages, without touching
@@ -375,7 +397,8 @@ No arm is grown again: the stack's seed is 42, so its run is S2.1's seed-42 arm,
 3. **Control,** on the live export against S2.1's:
    - the rows, the batch bounds and the vectors' hashes are equal: the stack must equal S2.1's saved seed-42
      graph and state at every wave and after the retirement: concepts, both levels, the largest share, both
-     factors, and bit for bit the statistics, the active means and the number of moves. Nothing is grown;
+     factors, read at the analytics profile's own detection seed (42) and not at the median of five, and bit for
+     bit the statistics, the active means and the number of moves. Nothing is grown;
    - a seal cut a batch elsewhere (a seal takes the versions ready at that moment), or the server's vectors differ
      in their last bits: the live export is replayed once through the harness. The replay must equal the stack in
      the same way, and its readings at the last wave must lie within the tolerance of the finalist's seed range
@@ -425,6 +448,6 @@ No arm is grown again: the stack's seed is 42, so its run is S2.1's seed-42 arm,
 - Memberships made under earlier means stay, and an untouched concept's weights and medoids are in the frame of its
   last touch; `regrown` at one seed reads what that costs, and 04 G-4 stays open.
 - A move rewrites every centroid of the run in one transaction: the write grows with the map until Stage 5's modes.
-- The embeddings server's firewall has refused texts that look like code: refused documents are counted, and the
-  genre at risk is drawn from prose pages if the loss passes 5 %.
+- The embeddings server's firewall has refused some texts: refused documents are counted, and a genre that loses
+  more than 5 % is drawn again from other pages of its projects.
 - Three seeds pick the finalist; its gain on the two new seeds alone is reported beside the five.
