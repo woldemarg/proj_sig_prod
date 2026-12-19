@@ -59,6 +59,7 @@ flowchart LR
 | **Demo L4 + L2** (beside the kick-off; owner, 2026-12-15) | no roadmap stage: from a domain to a highlighted fragment of a source document on the page (L4: a node's documents by share, a chunk's place in its document, the node's panel, faint small communities on the top level); the corpus seen and filled from the page (L2) | the map leads to the documents behind it, and a corpus is created, filled and watched growing from the page | — |
 | **Demo L3 Multilingual entities** (after the kick-off; owner, 2026-12-15) | no roadmap stage: the extractor's model and window for three languages (L3.1a), how a mixed corpus groups and the chunk's size (L3.1b) and normalisation (L3.2) measured first; then one multilingual extractor profile, the case forms of a name as one entity, Russian stop words, and a chunking profile bound only within the extractor's window | forty texts in three languages reach a map on the stack with models with no truncated chunk, and the case forms of a name are one entity | — |
 | **S1 Scale mechanisms** (after the scale rehearsal; owner, 2026-12-18) | no roadmap stage: four mechanisms of the scale rehearsal (issue #282) taken into the product, each a profile parameter: the multilingual extractor without `date`, a community grain that follows the map's width, an entity term that scales, and script means a growth run learns as it grows, built only if its harness test passes | new corpora take them by default and existing ones behave as today; a live gate on the 36-topic corpus fixes the entity weight | proposal Phase 2 (part) |
+| **S2 Lifelong adaptive centring** (after S1; owner, 2026-12-19) | no roadmap stage: script means that follow a corpus's current chunks for its whole life (statistics with retired rows subtracted, a prior that fades, a deadband, centroids re-projected from an anchor), behind two optional growth-profile keys, built only if its harness verdict is `build` | a corpus under the keys centres on its own running means and an existing one behaves as today; a live gate in waves with a retirement equals the harness | proposal Phase 2 (part) |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -106,6 +107,11 @@ mechanisms into the product all the same (PL-127 to PL-130). The online rule for
 harness before any product code and did not pass its rules, so the growth keeps the profile's means
 ([report](../reports/scale-mechanisms-centring.md)); a live gate fixes the entity weight. Its plan:
 [`docs/plans/scale-mechanisms.md`](../plans/scale-mechanisms.md).
+
+S2 Lifelong adaptive centring follows S1 (owner, 2026-12-19): it adds no stage. A corpus that keeps growing, in any
+order and with its subjects and genres changing, is centred on means that follow its current chunks, retired ones
+subtracted (PL-131). A harness verdict on a stream of three genres with a retirement decides whether it is built,
+and a live gate confirms it. Its plan: [`docs/plans/adaptive-centring.md`](../plans/adaptive-centring.md).
 
 **Status on 2026-12-19.**
 
