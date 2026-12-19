@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 from graphtest import (
+    ADAPTIVE,
     CENTRES,
     CONFIG,
     MEAN,
@@ -302,6 +303,9 @@ def test_a_batch_under_another_growth_profile_than_its_run_was_grown_under_fails
         ("another profile's vector", "profile_mismatch"),
         ("a scale mode", "profile_mismatch"),
         ("one key of adaptive centring", "profile_mismatch"),
+        ("adaptive means of another width", "profile_mismatch"),
+        ("adaptive means of unequal widths", "profile_mismatch"),
+        ("an adaptive key that is no number", "profile_mismatch"),
     ],
 )
 def test_a_batch_the_run_cannot_take_fails_for_good_with_its_code_and_grows_nothing(
@@ -324,6 +328,13 @@ def test_a_batch_the_run_cannot_take_fails_for_good_with_its_code_and_grows_noth
             rebind(url, growth, "ann", neighbor_search="ann")
         if case == "one key of adaptive centring":
             rebind(url, growth, "half", script_means=SCRIPT_MEANS, prior_strength_rows=4)
+        wide, short = [*MEAN.tolist(), 0.0], MEAN.tolist()[:-1]
+        if case == "adaptive means of another width":
+            rebind(url, growth, "wide", **ADAPTIVE | {"script_means": {"LATIN": wide, "CYRILLIC": wide}})
+        if case == "adaptive means of unequal widths":
+            rebind(url, growth, "uneven", **ADAPTIVE | {"script_means": {"LATIN": MEAN.tolist(), "CYRILLIC": short}})
+        if case == "an adaptive key that is no number":
+            rebind(url, growth, "word", **ADAPTIVE | {"prior_strength_rows": "many"})
         sealed(url)
     assert run(url)
     assert jobs(url)[-1] == ("dead", 1, code)

@@ -7,12 +7,13 @@ The operations API starts and cancels it, the scheduler runs it, and graph worke
 events run its jobs."""
 
 import dataclasses
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from graphtest import (
+    ADAPTIVE,
     CONFIG,
     PARITY,
     REQUEUE,
@@ -28,9 +29,10 @@ from graphtest import (
     write,
 )
 from ig_common.centring import Frame, keys
+from ig_common.worker import Task
 from ig_coordinator import api
 from ig_coordinator.rules import GROWN
-from ig_graph import engine, epochs, latent, store
+from ig_graph import adaptive, engine, epochs, latent, store
 from ig_graph.__main__ import create
 from ingestiontest import OPERATOR
 from pgtest import connect, needs_database, role_url, rows
@@ -289,3 +291,26 @@ def test_an_adaptive_regrow_reads_its_target_in_pages_never_moves_over_the_repla
     assert [stats["count"][name] for name in names] == grew.count.tolist()
     assert np.array([stats["total"][name] for name in names]).tobytes() == grew.total.tobytes()
     assert stats["pending_drift"] < 1e-12  # the deadband finds no drift from the replay
+
+
+def test_a_regrows_target_leaves_out_a_batch_sealed_past_the_active_runs_marker(url: str, growth: str) -> None:
+    rebind(url, growth, "adaptive", **ADAPTIVE)
+    texts = [["abc def"] * len(ROWS[0]), ["абв где"] * len(ROWS[1])]
+    published(url, ("a", ROWS[0], texts[0]))
+    write(url, ("b", ROWS[1], texts[1]))
+    assert sealed(url) == 2  # sealed and queued, not grown: the active run's marker stays at 1
+
+    @dataclasses.dataclass
+    class Reading:
+        conn: Any
+
+        def check(self) -> None:
+            pass
+
+    centring = adaptive.centring_of(ADAPTIVE)
+    assert centring is not None
+    with connect(url, "graph") as conn:
+        frame = latent._target(cast(Task, Reading(conn)), centring, {"corpus": "c"})
+    names = sorted(SCRIPT_MEANS)
+    first = Frame.start(np.array([SCRIPT_MEANS[name] for name in names])).counted(ROWS[0], keys(texts[0], names))
+    assert (frame.count.tolist(), frame.total.tobytes()) == (first.count.tolist(), first.total.tobytes())

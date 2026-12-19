@@ -50,13 +50,15 @@ class Centring:
 
 
 def centring_of(config: Mapping[str, Any]) -> Centring | None:
-    """A growth profile's adaptive centring; none without its keys. One key alone, the keys without `script_means`, a
-    negative `N0` or an `eps` not above 0 fail the job as `profile_mismatch`."""
+    """A growth profile's adaptive centring; none without its keys. One key alone, a key that is no number, a negative
+    `N0`, an `eps` not above 0, or the keys without `script_means` of one width fail the job as `profile_mismatch`."""
     if not any(key in config for key in KEYS):
         return None
     n0, eps = (config.get(key, -1) for key in KEYS)  # a key left out: below its bound
-    if not config.get("script_means") or not (n0 >= 0 and eps > 0):
-        message = "adaptive centring takes both of its keys, N0 from 0 and eps above 0, with the profile's script means"
+    numbers = all(isinstance(value, int | float) and not isinstance(value, bool) for value in (n0, eps))
+    widths = {len(mean) for mean in (config.get("script_means") or {}).values()}
+    if not (numbers and n0 >= 0 and eps > 0 and len(widths) == 1):
+        message = "adaptive centring takes both of its keys, N0 from 0 and eps above 0, with script means of one width"
         raise JobFailed("profile_mismatch", message, False)
     names = sorted(config["script_means"])
     prior = np.array([config["script_means"][name] for name in names], dtype=np.float64)

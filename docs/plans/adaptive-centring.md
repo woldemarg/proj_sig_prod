@@ -323,7 +323,9 @@ Built with the pair S2.1 decided. Nothing touches `engine.py`.
 
 - **Profile keys** `prior_strength_rows` and `centring_shift_threshold`, both or neither, with `script_means`.
   Without them a run centres on the profile's means as today.
-- **`libs/ig_common/src/ig_common/centring.py`:** the rule moved from `online.py`, which then imports it.
+- **`libs/ig_common/src/ig_common/centring.py`:** the rule moved from `online.py` (the frame, the move, the shares
+  and scales), which the harness then imports. The trust region's cut imports the engine, so it moves to
+  `ig_graph.adaptive`.
 - **Migration** `0038_graph_adaptive_centring.sql`:
   - `graph.growth_runs`: `script_stats jsonb` (per script `n` and `S`; the batch's drift and prior weight),
     `script_means jsonb` (the active means; null: the profile's) and `shifts integer`;

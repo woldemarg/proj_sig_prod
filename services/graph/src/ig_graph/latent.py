@@ -76,19 +76,20 @@ WHERE corpus_id = %(corpus)s AND state = 'active'
 """,
 )
 ACTIVE = "SELECT applied_batch_seq FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'active'"
-# A regrow's target (04 §7.7): the chunks a replay grows, every batch up to the active run's marker, a page by key.
+# A regrow's target (04 §7.7): the chunks a replay grows, every batch up to the active run's marker, a page by the
+# chunks' key, so a page reads its own rows only. A chunk's `batch_seq` is the batch that added it (`sealing`).
 CURRENT = """
-SELECT b.chunk_id, v.vector::real[], ch.text
-FROM (SELECT corpus_id, embedding_profile, applied_batch_seq FROM graph.growth_runs
-      WHERE corpus_id = %(corpus)s AND state = 'active') AS r (corpus_id, embedding, marker)
-JOIN ingestion_api.batch_chunks_v1 b ON b.corpus_id = r.corpus_id AND b.op = 'add' AND b.batch_seq <= r.marker
+SELECT ch.chunk_id, v.vector::real[], ch.text
+FROM (SELECT embedding_profile, applied_batch_seq FROM graph.growth_runs
+      WHERE corpus_id = %(corpus)s AND state = 'active') AS r (embedding, marker)
+JOIN ingestion_api.chunks_v1 ch ON ch.corpus_id = %(corpus)s AND ch.batch_seq <= r.marker
 JOIN ingestion_api.chunk_vectors_v1 v
-  ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, r.embedding)
-JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (b.corpus_id, b.chunk_id)
-WHERE b.chunk_id > %(after)s AND (ch.retired_batch_seq IS NULL OR ch.retired_batch_seq > r.marker)
-ORDER BY b.chunk_id LIMIT %(page)s
+  ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (ch.corpus_id, ch.chunk_id, r.embedding)
+WHERE ch.chunk_id > %(after)s AND (ch.retired_batch_seq IS NULL OR ch.retired_batch_seq > r.marker)
+ORDER BY ch.chunk_id LIMIT %(page)s
 """
 PAGE = 10_000  # chunks a page of a regrow's target
+MISFIT = "the growth profile's script means do not fit the vectors"
 LOGGED = "SELECT result FROM graph.growth_log WHERE growth_run = %(run)s AND batch_seq = %(seq)s"
 BATCH = """
 SELECT b.op, b.chunk_id, v.vector::real[], ch.text
@@ -307,7 +308,7 @@ def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMean
     (04 §3.3, step 3c)."""
     x = np.array(vectors, dtype=np.float32)
     if script_means is not None and len(x) and {len(mean) for mean in script_means.values()} != {x.shape[1]}:
-        raise JobFailed("profile_mismatch", "the growth profile's script means do not fit the vectors", False)
+        raise JobFailed("profile_mismatch", MISFIT, False)
     return centred(x, texts, script_means).astype(np.float32, copy=False)
 
 
@@ -344,8 +345,9 @@ def _compute(
 
     ids = [chunk for chunk, *_ in added]
     x = read([vector for _, vector, _ in added], [text for *_, text in added])
-    start = engine.ConceptStore()  # the store as the engine finds it, for step 5's replay of its pulls
-    start.embeddings, start.chunk_counts = concepts.embeddings.copy(), concepts.chunk_counts.copy()
+    start = engine.ConceptStore()  # under adaptive centring, the store as the engine finds it, for step 5's replay
+    if anchored is not None:
+        start.embeddings, start.chunk_counts = concepts.embeddings.copy(), concepts.chunk_counts.copy()
     # a document emptied by its new version or deleted makes a batch of retirements only; the engine takes no rows
     acts, stats = engine.run_batch(concepts, x, ids, config, seq) if ids else ([], {"rows": 0, "threshold": None})
     if anchored is not None and centring is not None and ids:
@@ -413,6 +415,8 @@ def _moved(
     regrow's replay, every concept moved onto the target in `concepts`."""
     shares, scales = store.anchors(conn, params["run"], len(centring.names))
     frame, width = centring.frame(*params["frame"]), centring.prior.shape[1]
+    if any(len(vector) != width for rows in (added, retiring) for _, vector, _ in rows):
+        raise JobFailed("profile_mismatch", MISFIT, False)
     for rows, sign in ((added, 1), (retiring, -1)):
         x = np.array([vector for _, vector, _ in rows], dtype=np.float32).reshape(len(rows), width)
         frame = frame.counted(x, keys([text for *_, text in rows], centring.names), sign)
