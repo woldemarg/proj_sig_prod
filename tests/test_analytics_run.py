@@ -7,10 +7,12 @@ the rows of runs beyond the kept ones are pruned while every `community_id` ever
 
 import contextlib
 import logging
+import math
 from collections.abc import Mapping
 from types import ModuleType
 from typing import Any
 
+import gate
 import ig_analytics.__main__ as process
 import pytest
 from descriptiontest import detected, planted, scattered
@@ -198,6 +200,32 @@ def test_a_run_at_entity_weight_0_computes_no_term_and_writes_no_entity_marker(
     checked(url, run_id, Profile.model_validate(config))
     assert "entity" not in metrics["seconds"]
     assert not {"entity_rho", "entity_reach", "entity_share"} & metrics.keys()
+    replay = gate.stack(url, str(run_id))["replay"]  # S1.5's replay takes the run's steps: no term at weight 0
+    assert all(replay[key] is None for key in gate.STORED)
+
+
+def test_s1_5_s_gate_replays_a_named_run_cold_at_its_profile(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grown(url, CONFIG | TERM)
+    assert detected(url)
+    real, asked = detect.detected, []
+    monkeypatch.setattr(detect, "detected", lambda *args: asked.append(args[2:4]) or real(*args))
+    [(run_id, epoch)] = rows(url, "SELECT run_id, based_on_epoch FROM analytics.runs")
+    found = gate.stack(url, str(run_id))  # on a first run, cold is the run itself
+    assert asked == [(Profile.model_validate(CONFIG | TERM), ({}, {}))]  # its profile and seed, no previous levels
+    report = {(row["layer"], row["marker"]): row["value"] for row in found["report"]}
+    assert found["run"]["run_id"] == str(run_id) and found["run"]["corpus"] == "c"
+    assert found["run"]["epoch"] == found["epoch"] == epoch
+    assert found["run"]["seed"] == CONFIG["seed"] and all(math.isfinite(v) for v in found["replay"].values())
+    assert found["replay"] == {key: report["supergraph", key] for key in gate.RUN}
+    assert found["graph"]["concepts"] == report["latent", "concepts"] and found["graph"]["memberships"] > 0
+    stored = {key: found["run"]["metrics"][key] for key in ("concepts", *gate.STORED)}
+    assert stored == {key: (found["graph"] | found["replay"])[key] for key in stored}  # the edges' markers, stored
+    assert planted(url, {}) == 2
+    assert detected(url)
+    later = gate.stack(url, str(run_id))  # the run named, not the newer current one
+    assert later["run"]["run_id"] == str(run_id) and later["run"]["epoch"] == epoch != later["epoch"]
 
 
 def test_a_run_on_an_unchanged_graph_continues_every_community_and_supersedes_the_previous_run(

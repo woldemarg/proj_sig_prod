@@ -268,35 +268,58 @@ Built with the form and `N` that S1.4a decided.
 
 ## S1.5 The gate
 
-**S1.5a, before any load:** the gate's design file, its decision command in `tools/topology/scale.py`, the wave
-loader and tests of each rule on fabricated results. The design fixes how many detection seeds the rules read and
-whether every `eta` is judged at one cohesion tolerance: #282 judged `lift`-mutual at its own, five times wider than
-`today`-mutual's, and its report proposes more detection seeds.
+**S1.5a, before any load:** the gate's design (`tools/topology/design-gate.json`), its commands in
+`tools/topology/gate.py` (`scale.py` holds #282's stages), the wave loader (`tools/compose/waves.py`) and tests of
+each rule on fabricated results. The design fixes the two open choices:
+
+- **Ten detection seeds.** Each grid point is the median of ten detections, as #282's report proposed against
+  `lift`'s held-out cohesion noise; the tolerances come from 50 detection seeds at `eta` 0, in disjoint blocks of ten
+  (`joint.noise`), so they are the noise of a ten-seed median.
+- **Each `eta` at its own cell's cohesion tolerance,** against the term at 0 on the same points. The same judgement
+  at `today`-mutual's tolerance is a read-out, as in #282.
+
+Every grid but the stack's own drops `date`: #282's Gemini graphs, the guard, come from a load with seven labels and
+are judged on the product's six, as #282 judged them. Topic agreement against `base` is read at the larger of #278's
+0.02 and this run's uncapped falls on `cal` and `dev`, as #282's grain stage read it; #278's rules keep their falls
+capped at 0.02.
+
+S1.4a left online centring out of S1, so the gate has no `means` arm and no arm with one fitted script.
 
 **S1.5b, the run:**
 
 1. A scratch Compose project from the gate's branch, `IG_EMBEDDER=qwen3`, both model servers remote (no paid call,
-   no local GPU). The 36-topic corpus goes in four waves, a quarter each, through the normal flow. After a wave its
-   last batch is sealed and the load waits until the served run is based on the wave's last epoch; the map is read;
-   then the next wave. One uninterrupted load would let the coalescing skip a quarter's epoch (PL-106). No campaign is
-   started: centring adapts as the batches arrive.
+   no local GPU). The 36-topic corpus goes in four waves through the normal flow (`waves.py`: its files in path
+   order, four contiguous quarters). After a wave its last batch is sealed and the load waits until the served run is
+   based on the wave's last epoch; the map is read; then the next wave. One uninterrupted load would let the
+   coalescing skip a quarter's epoch (PL-106). A re-run after a stop resumes at the first wave without its file. No
+   campaign is started.
 2. The stack's vectors and six-label links exported to the harness.
-3. **Controls:** the stack's last run equals the harness on the same graph and seed (concepts, both levels, largest
-   share, both factors, the means at the freeze, `rho`, reach); the share of links that differ from #282's filtered
-   layer is reported.
-4. **Arms** on the export, three growth seeds, five detection seeds, cohesion at 25: `base` (today's on the new
-   layer), `grain`, `means`, and `all` at `eta` 0, 0.05, 0.10, 0.15, 0.20. Sets and quarters as in #282. One more arm
-   fits one script and leaves the other on the profile's mean.
+3. **Controls:** the run served after the last wave, named by its id, equals the harness on the same graph and seed
+   (concepts, both levels, largest share, level 2's resolution, `rho`, reach, the entity share at the harness's four
+   decimals; the factors follow from the concepts). The run starts from its predecessor, so `gate.py stack` replays
+   it cold through the product's own steps, as the harness detects; what the edges alone decide (the entity share,
+   `rho`, reach) and the concept count equal the run's stored metrics. The harness's regrowth in the stack's batches
+   gives the graph, and its point at the run's profile and seed the run. The share of links that differ from #282's
+   layer, both kept at 0.5 and less `date`, is reported.
+4. **Arms** on the export, three growth seeds, ten detection seeds, cohesion at 25: `base` (today's on the new
+   layer), `grain`, and `all` (the grain with the term) at `eta` 0, 0.05, 0.10, 0.15, 0.20. Sets and quarters as in
+   #282, and #282's Gemini graphs as the guard.
 5. **Rules,** each against `base` on the same set, with tolerances from this run's noise and #278's floors: ready at
-   every seed, set and quarter; topic agreement at both levels not below `base`; `l36`'s level 2 within 8–70 at every
-   seed; an `eta` holds by #278's rules on every selection set, hold-out and quarter.
+   every seed, set and quarter in every part of readiness that `base` passes (`scale.ready`, as #282's stages read it:
+   where `base` leaves level 2 under its range, the range judges no arm, and the counts are recorded in PL-128); topic
+   agreement at both levels not below `base`; `l36`'s level 2 within 8–70 at every seed; an `eta` holds by #278's rules,
+   against `all` at 0, on every selection set, hold-out, quarter and the guard. Every detection the rules read is cold,
+   the harness's arms and the product's replay of the stack's run alike, as in #278 and #282; the maps the stack served
+   wave by wave (warm-started, the share search repeated) are read-outs. That is enough for a default fixed by comparing
+   arms on one graph and seed, where a cold detection puts every arm on equal terms; warm start and the search's rounds
+   are the product's own, tested in the analytics service, and the gate changes neither.
 6. **`eta`:** a candidate is above 0, holds everywhere, and has a median gain of at least 0 on `cal` and on `dev`.
    Candidates are ranked by the smaller of those two gains; within the tolerance, the smaller `eta`. With no
    candidate the default keeps weight 0, and the result is a stop for the owner with every failed rule named.
 7. **The final default, live:** `live.json` takes the chosen `eta`; the analytics image is rebuilt; a second corpus,
-   which binds the new default, takes the whole corpus in one load; control 3 is repeated on it, entity share
-   included, and its map is read. The first corpus cannot serve here: its analytics profile is fixed.
-8. A rule failed by `grain` or `means` alone changes no default by itself: a stop for the owner, with its numbers.
+   which binds the new default, takes the whole corpus in one load; control 3 is repeated on it at the chosen
+   `eta`, and its map is read. The first corpus cannot serve here: its analytics profile is fixed.
+8. A rule failed by `grain` alone changes no default by itself: a stop for the owner, with its numbers.
 9. `docs/reports/scale-mechanisms.md`, 12 §2, the README where the demonstration changes; the stack removed by name.
 
 ## Left out of S1 on purpose
@@ -306,6 +329,11 @@ whether every `eta` is judged at one cohesion tolerance: #282 judged `lift`-mutu
 - Campaigns that would re-extract or re-analyse an existing corpus.
 - Query centring in search: not in the system today.
 - The peers rule and the structural caps: unchanged.
+- A width-ordered load. The gate's waves deepen a map that is at full width from the first (each wave holds every
+  topic), so no load or arm takes a map across `reference_concepts` under warm start. The synthetic probe of #305's
+  review (400 to 2,000 concepts, +10 % a step, each run warm-started from the one before) found the moving factor adding
+  about one point of churn a step at most: 0.088 to 0.095 of the previous run's concepts left their level-2 community a
+  step with the grain, 0.119 to 0.128 without.
 
 ## Working rules for every PR
 
@@ -346,5 +374,7 @@ whether every `eta` is judged at one cohesion tolerance: #282 judged `lift`-mutu
   2,460 concepts on), so each run made 32 level-2 detections where it had made one, and the whole map was detected at
   the rung that shaved that group. At width the bound means no level-2 community over about 16 % of the memberships; a
   floor under it would be one profile key.
+- The grain's factor moves as a corpus widens, which no load of S1 exercised under warm start (left out above): the
+  probe of #305's review found little churn from it, and nothing measures it on a corpus.
 - Means nearer the corpus's own may grow more concepts (#282: the corpus's own grew about 50 % more than the
   profile's), which raises the grain factor; S1.4a's rule 6 reads the two together.

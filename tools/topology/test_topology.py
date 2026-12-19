@@ -849,7 +849,7 @@ def test_a_grid_point_reads_its_map_at_each_detection_seed_its_grain_its_cell_an
     assert cell["rho"] > 0 and cell["lambda_ent"] == pytest.approx(0.5 * cell["rho"]) and cell["entity_share"] > 0
     assert cell["caps"] == [120, 240]  # lift's: no cap within the rows
     (today,) = shape(design, tmp_path, "toy", None, base | {"seed": [7], "cell": ["today-dense"], "eta": [0]})
-    unchanged = {k: v for k, v in today.items() if k not in ("cell", "eta", "rho", "lambda_ent")}
+    unchanged = {k: v for k, v in today.items() if k not in ("cell", "eta", "rho", "reach", "lambda_ent")}
     assert unchanged | {"lambda_ent": 0} == plain and today["lambda_ent"] == 0  # the product's path at weight 0
     dated, undated = shape(design, tmp_path, "toy", None, base | {"seed": [7], "drop": [[], ["date"]]})
     assert "date" in dated["card"]["labels"] and "date" not in undated["card"]["labels"]
