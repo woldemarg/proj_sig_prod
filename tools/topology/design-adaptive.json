@@ -57,7 +57,7 @@
     "carry": {"eps": 0.002, "per_move": 1e-06}
   },
   "controls": {
-    "exports": {"l36-qwen3": "39a3738e44c6c291a51956e410d76033ddec4770afba1a836b0a0b785cd96fc5"},
+    "exports": {"l36-qwen3": "39a3738e44c6c291a51956e410d76033ddec4770afba1a836b0a0b785cd96fc5", "mg-qwen3": "4f181f1262266a21af80da0f790b3770325f1fc552916c466076d083d80aba3e"},
     "regrow": {"ctl.profile@cal-blocked": "s1-profile-blocked-cal"},
     "repeat": {"rep.adaptive-1500-0.025@cal-blocked": "adaptive-1500-0.025@cal-blocked"}
   }
