@@ -13,7 +13,12 @@ The last job switches the runs, files `created` for every concept of the new one
 
 A growth profile with `script_means` (04 §3.3, step 3c) grows each stored vector less the mean of its chunk's script
 (`ig_common.centring`), at unit length: the batch's rows and the members' rows of step 9 alike. The stored vectors stay
-as they were embedded.
+as they were embedded. With `prior_strength_rows` and `centring_shift_threshold` too (adaptive centring,
+`ig_graph.adaptive`), the means are the run's own: step 1 counts the batch's added rows, then subtracts its retired
+ones in the order they were added; where the target drifts `eps` from the means, every concept moves before the engine
+(never in a regrow's replay); step 5 updates the touched concepts' shares and scales; step 10 writes the run's frame
+behind its check and, after a move, every concept the batch did not stamp. A regrow's first job reads the target over
+the current chunks, in pages outside any transaction, and creates its run on it.
 """
 
 import dataclasses
@@ -26,11 +31,12 @@ from typing import Any
 
 import numpy as np
 import psycopg
-from ig_common.centring import ScriptMeans, centred
+from ig_common import centring as rule
+from ig_common.centring import ScriptMeans, centred, keys
 from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.types.json import Jsonb
 
-from ig_graph import engine, store
+from ig_graph import adaptive, engine, store
 from ig_graph.snapshot import GraphSnapshot, concept_weights
 
 JOB, GROWN = "graph.grow_latent", "graph.latent.grown.v1"
@@ -48,7 +54,9 @@ WHERE corpus_id = %(corpus)s AND kind = 'embedding'
 ON CONFLICT (corpus_id) WHERE state = 'active' DO NOTHING
 """
 RUN = """
-SELECT growth_run, growth_profile, embedding_profile, applied_batch_seq, state_version FROM graph.growth_runs
+SELECT growth_run, growth_profile, embedding_profile, applied_batch_seq, state_version, script_stats, script_means,
+       shifts
+FROM graph.growth_runs
 WHERE corpus_id = %(corpus)s AND (campaign_id = %(campaign)s::uuid OR %(campaign)s::uuid IS NULL AND state = 'active')
 """  # a campaign's job grows its campaign's run, any other job the active one
 BUILDING = "SELECT growth_run FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'building'"
@@ -62,12 +70,25 @@ REPLACE = (
     f"DELETE FROM graph.concepts WHERE growth_run IN ({BUILDING})",
     "DELETE FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'building'",
     """
-INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state, campaign_id)
-SELECT corpus_id, %(profile)s, embedding_profile, 'building', %(campaign)s FROM graph.growth_runs
+INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state, campaign_id, script_means)
+SELECT corpus_id, %(profile)s, embedding_profile, 'building', %(campaign)s, %(means)s FROM graph.growth_runs
 WHERE corpus_id = %(corpus)s AND state = 'active'
 """,
 )
 ACTIVE = "SELECT applied_batch_seq FROM graph.growth_runs WHERE corpus_id = %(corpus)s AND state = 'active'"
+# A regrow's target (04 §7.7): the chunks a replay grows, every batch up to the active run's marker, a page by key.
+CURRENT = """
+SELECT b.chunk_id, v.vector::real[], ch.text
+FROM (SELECT corpus_id, embedding_profile, applied_batch_seq FROM graph.growth_runs
+      WHERE corpus_id = %(corpus)s AND state = 'active') AS r (corpus_id, embedding, marker)
+JOIN ingestion_api.batch_chunks_v1 b ON b.corpus_id = r.corpus_id AND b.op = 'add' AND b.batch_seq <= r.marker
+JOIN ingestion_api.chunk_vectors_v1 v
+  ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, r.embedding)
+JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (b.corpus_id, b.chunk_id)
+WHERE b.chunk_id > %(after)s AND (ch.retired_batch_seq IS NULL OR ch.retired_batch_seq > r.marker)
+ORDER BY b.chunk_id LIMIT %(page)s
+"""
+PAGE = 10_000  # chunks a page of a regrow's target
 LOGGED = "SELECT result FROM graph.growth_log WHERE growth_run = %(run)s AND batch_seq = %(seq)s"
 BATCH = """
 SELECT b.op, b.chunk_id, v.vector::real[], ch.text
@@ -75,11 +96,14 @@ FROM ingestion_api.batch_chunks_v1 b
 LEFT JOIN ingestion_api.chunk_vectors_v1 v
        ON (v.corpus_id, v.chunk_id, v.embedding_profile) = (b.corpus_id, b.chunk_id, %(embedding)s)
 LEFT JOIN ingestion_api.chunks_v1 ch ON (ch.corpus_id, ch.chunk_id) = (b.corpus_id, b.chunk_id)
+LEFT JOIN ingestion_api.batch_chunks_v1 a
+       ON b.op = 'retire' AND (a.corpus_id, a.batch_seq, a.chunk_id) = (ch.corpus_id, ch.batch_seq, ch.chunk_id)
 WHERE b.corpus_id = %(corpus)s AND b.batch_seq = %(seq)s
   AND (%(current)s::bigint IS NULL OR b.op = 'add' AND NOT EXISTS (
       SELECT FROM ingestion_api.chunks_v1 c WHERE c.chunk_id = b.chunk_id AND c.retired_batch_seq <= %(current)s))
-ORDER BY b.position
-"""  # a replay (`current` set): the adds of the chunks still current at the active run's marker; texts for a centring
+ORDER BY b.position, ch.batch_seq, a.position
+"""  # a replay (`current` set): the adds of the chunks still current at the active run's marker; texts for a centring;
+# the retired chunks last, in the order they were added (their batch, their position), as a frame subtracts them
 ELSEWHERE = """
 SELECT EXISTS (SELECT FROM ingestion_api.chunk_vectors_v1 WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(missing)s))
 """
@@ -104,7 +128,8 @@ ORDER BY m.chunk_id, c.run_ordinal
 """
 # Step 10 opens with it: the row lock, and the re-check of the run as `RUN` read it.
 ADVANCE = """
-UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1
+UPDATE graph.growth_runs SET applied_batch_seq = %(seq)s, state_version = state_version + 1,
+    script_stats = %(stats)s, script_means = %(means)s, shifts = %(shifts)s
 WHERE growth_run = %(run)s AND (applied_batch_seq, state_version) = (%(applied)s, %(version)s)
 """
 # Step 10 after the touched concepts are saved, in this order, with the job's parameters and `_Grown.writes()`; then
@@ -165,6 +190,7 @@ class _Grown:
     columns of the rows step 10 writes."""
 
     concepts: engine.ConceptStore
+    anchored: adaptive.Anchored | None  # under adaptive centring: the frame, the shares and scales, the move
     result: dict[str, Any]
     retired: list[int]  # the batch's retired chunks
     chunks: list[int]  # a membership a position, old and new: its chunk, concept, activation, multiplicity, weight
@@ -182,7 +208,9 @@ class _Grown:
 
     def writes(self) -> dict[str, Any]:
         """The parameters of `WRITES` beside the job's."""
-        columns = {f.name: getattr(self, f.name) for f in dataclasses.fields(self) if f.name != "concepts"}
+        columns = {
+            f.name: getattr(self, f.name) for f in dataclasses.fields(self) if f.name not in ("concepts", "anchored")
+        }
         return columns | {"statistics": Jsonb(self.statistics), "result": Jsonb(self.result)}
 
 
@@ -204,10 +232,13 @@ def _grow(task: Task) -> None:
     params = {"corpus": job["corpus_id"], "seq": job["input"]["batch_seq"], "profile": job["profile_id"]}
     params |= {"campaign": job.get("campaign_id"), "current": None}
     switch = job["input"].get("switch", False)
-    config, script_means = _config(conn, job["profile_id"])
+    config, script_means, centring = _config(conn, job["profile_id"])
     if params["campaign"] is None:
         conn.execute(FIRST_RUN, params)
     else:  # a replay grows the chunks still current at the active run's marker, which stays until the switch
+        params["means"] = None
+        if centring is not None and conn.execute(RUN, params).fetchone() is None:  # the run's frame, its target
+            params["means"] = centring.columns(_target(task, centring, params))["means"]
         with conn.transaction():
             if conn.execute(RUN, params).fetchone() is None:
                 # still the job's owner, its row locked: a job of a cancelled campaign removes and makes no run
@@ -217,10 +248,10 @@ def _grow(task: Task) -> None:
                 for query in REPLACE:
                     conn.execute(query, params)
         [(params["current"],)] = conn.execute(ACTIVE, params).fetchall()
-    [(run, growth, embedding, applied, version)] = conn.execute(RUN, params).fetchall()
+    [(run, growth, embedding, applied, version, *frame)] = conn.execute(RUN, params).fetchall()
     if growth != job["profile_id"]:  # another growth profile grows a new run: a regrow (04 §7.7)
         raise JobFailed("profile_mismatch", "the corpus's run was grown under another growth profile", False)
-    params |= {"run": run, "embedding": embedding, "applied": applied, "version": version}
+    params |= {"run": run, "embedding": embedding, "applied": applied, "version": version, "frame": frame}
     subject = f"batch:{params['seq']}"
     if params["seq"] <= applied:  # applied already (04 §7.8): the same completion again, a replay's without an event
         [(result,)] = conn.execute(LOGGED, params).fetchall()
@@ -228,26 +259,47 @@ def _grow(task: Task) -> None:
             return
     if params["seq"] > applied + 1:
         raise JobFailed("conflict", f"batch {params['seq']} does not follow the applied batch {applied}", False)
-    grown = _compute(conn, config, script_means, params)
+    grown = _compute(conn, config, script_means, centring, params)
     events = [(GROWN, subject, grown.result)] if switch or not params["campaign"] else []  # a replay: none
     then = SWITCH if switch else () if params["campaign"] else (PENDING,)  # a replay files no change
+    anchored, columns = grown.anchored, {"stats": None, "means": None, "shifts": 0}
+    if anchored is not None and centring is not None:
+        columns = centring.columns(anchored.frame)
     with task.finish(events):
-        if conn.execute(ADVANCE, params).rowcount != 1:
+        if conn.execute(ADVANCE, params | columns).rowcount != 1:
             raise _Stale
-        store.save(conn, run, grown.concepts, params["seq"])
+        if anchored is None:
+            store.save(conn, run, grown.concepts, params["seq"])
+        else:
+            if anchored.moved:
+                store.moved(conn, run, grown.concepts, anchored.scales, params["seq"])
+            store.save(conn, run, grown.concepts, params["seq"], anchored.shares, anchored.scales)
         writes = params | {"key": job["idempotency_key"]} | grown.writes()
         for query in WRITES + then:
             conn.execute(query, writes)
 
 
-def _config(conn: psycopg.Connection[Any], profile: str) -> tuple[engine.EngineConfig, ScriptMeans | None]:
-    """The growth profile's engine settings and its script means; this worker applies the exact modes only
-    (04 §3.1)."""
+def _config(
+    conn: psycopg.Connection[Any], profile: str
+) -> tuple[engine.EngineConfig, ScriptMeans | None, adaptive.Centring | None]:
+    """The growth profile's engine settings, its script means and its adaptive centring; this worker applies the exact
+    modes only (04 §3.1)."""
     [(config,)] = conn.execute(CONFIG, (profile,)).fetchall()
     if {mode: config.get(mode) for mode in EXACT} != EXACT:
         raise JobFailed("profile_mismatch", "the growth profile asks for a scale mode this worker lacks", False)
     fields = {f.name: config[f.name] for f in dataclasses.fields(engine.EngineConfig)}
-    return engine.EngineConfig(**fields), config.get("script_means")
+    return engine.EngineConfig(**fields), config.get("script_means"), adaptive.centring_of(config)
+
+
+def _target(task: Task, centring: adaptive.Centring, params: dict[str, Any]) -> rule.Frame:
+    """A regrow's frame (04 §7.7): the current chunks of every batch up to the active run's marker, counted in pages by
+    key outside any transaction, the lease checked between pages; its means moved onto their target."""
+    frame, after = rule.Frame.start(centring.prior), 0
+    while rows := task.conn.execute(CURRENT, params | {"after": after, "page": PAGE}, binary=True).fetchall():
+        task.check()
+        x = np.array([vector for _, vector, _ in rows], dtype=np.float32)
+        frame, after = frame.counted(x, keys([text for *_, text in rows], centring.names)), rows[-1][0]
+    return rule.Frame(frame.prior, frame.count, frame.total, frame.target(centring.n0))
 
 
 def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMeans | None) -> np.ndarray:
@@ -260,9 +312,13 @@ def _rows(vectors: Sequence[Any], texts: Sequence[str], script_means: ScriptMean
 
 
 def _compute(
-    conn: psycopg.Connection[Any], config: engine.EngineConfig, script_means: ScriptMeans | None, params: dict[str, Any]
+    conn: psycopg.Connection[Any],
+    config: engine.EngineConfig,
+    script_means: ScriptMeans | None,
+    centring: adaptive.Centring | None,
+    params: dict[str, Any],
 ) -> _Grown:
-    """Steps 2 to 9 on a read of the batch and the run."""
+    """Steps 1 to 9 on a read of the batch and the run."""
     started, seq = time.perf_counter(), params["seq"]
     batch = conn.execute(BATCH, params, binary=True).fetchall()
     added = [(chunk, vector, text) for op, chunk, vector, text in batch if op == "add"]
@@ -270,16 +326,32 @@ def _compute(
         [(elsewhere,)] = conn.execute(ELSEWHERE, params | {"missing": missing}).fetchall()
         message = f"{len(missing)} chunks of the batch have no vector under the run's embedding profile"
         raise JobFailed("profile_mismatch" if elsewhere else "not_found", message, False)
-    params = params | {"retired": [chunk for op, chunk, *_ in batch if op == "retire"]}
+    retiring = [(chunk, vector, text) for op, chunk, vector, text in batch if op == "retire"]
+    params = params | {"retired": [chunk for chunk, *_ in retiring]}
     concepts = store.load(conn, params["run"])
+    anchored = None if centring is None else _moved(conn, centring, params, concepts, added, retiring)
     before = concepts.chunk_counts.copy()
     for ordinal, multiplicity in conn.execute(RETIRED, params).fetchall():  # 04 §7.4: centroids are not moved back
         concepts.chunk_counts[ordinal] -= multiplicity
         concepts.last_updated_batch[ordinal] = seq
+
+    def read(vectors: Sequence[Any], texts: Sequence[str]) -> np.ndarray:
+        """Rows as the growth reads them: on the run's own means under adaptive centring, else on the profile's."""
+        if anchored is None or centring is None:
+            return _rows(vectors, texts, script_means)
+        x = np.array(vectors, dtype=np.float32).reshape(len(vectors), centring.prior.shape[1])
+        return rule.centre(x, keys(texts, centring.names), anchored.frame.active)
+
     ids = [chunk for chunk, *_ in added]
-    x = _rows([vector for _, vector, _ in added], [text for *_, text in added], script_means)
+    x = read([vector for _, vector, _ in added], [text for *_, text in added])
+    start = engine.ConceptStore()  # the store as the engine finds it, for step 5's replay of its pulls
+    start.embeddings, start.chunk_counts = concepts.embeddings.copy(), concepts.chunk_counts.copy()
     # a document emptied by its new version or deleted makes a batch of retirements only; the engine takes no rows
     acts, stats = engine.run_batch(concepts, x, ids, config, seq) if ids else ([], {"rows": 0, "threshold": None})
+    if anchored is not None and centring is not None and ids:
+        texts = [text for *_, text in added]
+        total = len(concepts.chunk_counts)
+        anchored = anchored.touched(centring, config, start, acts, x, keys(texts, centring.names), ids, total, seq)
     edges = engine.calculate_knn_topology(concepts.embeddings, config)
     grown = GraphSnapshot.from_state(concepts.embeddings, acts, edges)  # the batch's memberships, one row a pair
     touched = np.flatnonzero(concepts.last_updated_batch == seq)
@@ -291,7 +363,7 @@ def _compute(
         )
     ]
     old = conn.execute(TOUCHED, params | {"touched": touched.tolist()}, binary=True).fetchall()
-    held = _rows([row[4] for row in old], [row[5] for row in old], script_means)
+    held = read([row[4] for row in old], [row[5] for row in old])
     members = [(*row[:4], vector) for row, vector in zip(old, held, strict=True)] + new
     result = {
         "batch_seq": seq,
@@ -306,8 +378,11 @@ def _compute(
     numeric = {name: os.environ.get(name) for name in NUMERIC}
     counts = {"concepts": len(concepts.chunk_counts), "related_to_edges": len(edges)}  # and the memberships, in SQL
     statistics = stats | {"seconds": round(time.perf_counter() - started, 3), "numeric": numeric, "counts": counts}
+    if anchored is not None:  # the drift the batch found and whether the means moved (04 §3.3, step 3c)
+        statistics["centring"] = {"drift": anchored.drift, "moved": anchored.moved}
     return _Grown(
         concepts=concepts,
+        anchored=anchored,
         result=result,
         retired=params["retired"],
         chunks=[member[0] for member in members],
@@ -323,6 +398,31 @@ def _compute(
         threshold=stats["threshold"],
         statistics=statistics,
     )
+
+
+def _moved(
+    conn: psycopg.Connection[Any],
+    centring: adaptive.Centring,
+    params: dict[str, Any],
+    concepts: engine.ConceptStore,
+    added: list[tuple[Any, ...]],
+    retiring: list[tuple[Any, ...]],
+) -> adaptive.Anchored:
+    """Steps 1 to 3 of adaptive centring on the run's frame and its concepts' shares and scales: the batch's added rows
+    counted, its retired ones subtracted, then, where the target drifts `eps` or more from the means and the job is no
+    regrow's replay, every concept moved onto the target in `concepts`."""
+    shares, scales = store.anchors(conn, params["run"], len(centring.names))
+    frame, width = centring.frame(*params["frame"]), centring.prior.shape[1]
+    for rows, sign in ((added, 1), (retiring, -1)):
+        x = np.array([vector for _, vector, _ in rows], dtype=np.float32).reshape(len(rows), width)
+        frame = frame.counted(x, keys([text for *_, text in rows], centring.names), sign)
+    drift, size = frame.drift(centring.n0), len(concepts.chunk_counts)
+    centroids = concepts.embeddings if size else np.empty((0, width), dtype=np.float32)
+    replay = params["campaign"] is not None
+    frame, centroids, scales, moved = rule.before(frame, centroids, shares, scales, centring.n0, centring.eps, replay)
+    if moved and size:
+        concepts.embeddings = centroids
+    return adaptive.Anchored(frame, shares, scales, drift, moved)
 
 
 def _weights(members: list[tuple[Any, ...]], centroids: np.ndarray) -> list[float]:
