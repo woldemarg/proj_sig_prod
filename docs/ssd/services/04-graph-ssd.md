@@ -222,7 +222,12 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
        means' average; a script without a prior never gets a mean of its own. `ig_common.centring` holds the rule,
        `ig_graph.adaptive` its use of the engine. Limits: memberships made before a move stay; the weights,
        activations and representative chunks of untouched concepts stay in the frame of their last touch; the shares
-       are a linear average of the pulls; a move rewrites every centroid of the run in the batch's transaction.
+       are a linear average of the pulls; a move rewrites every centroid of the run in the batch's transaction. The
+       harness's pair is `N0` 1,500 and `eps` 0.015: on a stream of three genres in three languages with a
+       retirement, at five growth seeds, it raised level 1's agreement with the topics by 0.052 over the profile's
+       means, about 60 % of what the corpus's own means reach, and left a centroid's cosine with its members' mean
+       0.015 to 0.055 below the profile's in four of seven cells
+       ([report](../../reports/adaptive-centring-harness.md)). No live profile carries the keys yet.
      - **The cap rule.** The first batch's dictionary sweep ends at the cap, so the cap is the first batch's concept
        count: `max_concept_count` = min(500, round(200·√(B/400))) for a batch of `B` rows, and `dictionary_k_step` =
        round(`max_concept_count`/10); at 400 rows it is the parity profile's 200.
