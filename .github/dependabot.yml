@@ -7,6 +7,10 @@ updates:
     schedule: { interval: weekly }
     groups:
       python: { patterns: ["*"] }
+    ignore:
+      # the extractor profiles pin gliner's version in their bodies and ids (03 §9): a new version is a new extractor
+      # profile, not a bump, and `tests/test_live_profiles.py` holds the lock to the pin
+      - dependency-name: gliner
 
   - package-ecosystem: github-actions
     directory: /
