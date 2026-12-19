@@ -250,6 +250,14 @@ def test_a_cell_holds_each_rule_on_its_own_side_within_its_tolerance() -> None:
         ({"ami_language_l2": 0.13}, ["balance"]),
     ):
         assert [rule for rule, ok in cell(**changes)["rules"].items() if not ok] == missed, changes
+    for changes, read, number in (  # each rule's median paired difference and its tolerance, kept beside the rule
+        ({"ami_topic_l2": 0.47, "ami_language_l2": 0.07}, "topic_l2", (-0.03, 0.02)),
+        ({"l2_largest_share": 0.36}, "share", (0.06, 0.05)),
+        ({"alignment": 0.885}, "aligned", (-0.015, 0.01)),
+        ({"language_purity_l2": 0.53}, "purity", (0.03, 0.02)),
+        ({"ami_language_l2": 0.13}, "balance", (-0.03, 0.02)),
+    ):
+        assert cell(**changes)["reads"][read] == pytest.approx(number), changes
     assert not cell(recount=False)["core"] and not cell(communities_l2=20)["core"]  # level 2's range: [2, 12]
     cells = {
         "cal/final": {"core": False, "rules": {"topic": False}},
@@ -344,8 +352,25 @@ def test_stage_0_counts_the_moves_and_the_rows_and_writes_the_retirement(
     many = design | {"stage0": design["stage0"] | {"carry_moves": 1000}}
     assert adaptive.stage0(many, directory)["ok"]
     still = design | {"rule": design["rule"] | {"carry": design["rule"]["carry"] | {"eps": 10.0}}}
-    failed = adaptive.stage0(still, directory)["failed"]
-    assert sum("moves after the first wave" in failure for failure in failed) == 4  # two N0, each to two finals
+    failed = adaptive.stage0(still | {"stage0": many["stage0"]}, directory)["failed"]
+    carried = sorted(f.split(": ", 1)[1] for f in failed if "moves after the first wave" in f)
+    # two batches each in w2 and w3, and the retirement's: 4 to w3 and 5 to w3r, for each of the two N0
+    assert carried == [
+        f"fewer than {n} moves after the first wave to {final}"
+        for n, final in ((4, "w3"), (5, "w3r"))
+        for _ in range(2)
+    ]
+
+
+def test_stage_0_and_the_decision_record_their_provenance(
+    toy: tuple[dict[str, Any], Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, path, directory = toy
+    for command in ("stage0", "decide"):
+        monkeypatch.setattr("sys.argv", ["adaptive.py", command, str(path), str(directory)])
+        assert adaptive.main() == 0
+        written = json.loads((directory / f"{command}.json").read_text(encoding="utf-8"))
+        assert written["provenance"]["design_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest(), command
 
 
 def test_the_cascade_asks_for_its_arms_stage_by_stage_and_ends_in_one_verdict(

@@ -41,7 +41,7 @@ from typing import Any
 
 import httpx
 from ig_ingestion import splitter
-from ig_ingestion.loader import DELAY, USER_AGENT, WAIT, Document, Sleep, _asked, fetch
+from ig_ingestion.loader import DELAY, RETRIES, USER_AGENT, WAIT, Document, Sleep, _asked, fetch
 
 BASE = {"action": "query", "format": "json", "formatversion": "2"}
 BATCH = 50  # titles a MediaWiki query takes at once
@@ -58,10 +58,10 @@ def chunks(text: bytes) -> int:
     return len(splitter.split(text.decode(), size, overlap, separators))
 
 
-def get(source: httpx.Client, url: str, params: dict[str, str], sleep: Sleep) -> Any:
-    """One request's answer, after a pause of `DELAY` seconds; a 429 is waited as the loader waits it (`Retry-After`,
+def get(source: httpx.Client, url: str, params: dict[str, str], sleep: Sleep, pause: float = DELAY) -> Any:
+    """One request's answer, after a pause of `pause` seconds; a 429 is waited as the loader waits it (`Retry-After`,
     within `WAIT` seconds a request)."""
-    sleep(DELAY)
+    sleep(pause)
     waited, response = 0.0, source.get(url, params=params)
     while response.status_code == 429 and waited + (asked := _asked(response)) <= WAIT:
         sleep(asked)
@@ -150,16 +150,22 @@ class Rendered(HTMLParser):
 
 
 def rendered(source: httpx.Client, title: str, sleep: Sleep, url: str) -> Document | Exception:
-    """The page of `title` as the source at `url` renders it, as text (`Rendered`), under the title the source gives it;
-    a failure is returned, as `fetch` returns one."""
-    params = {"action": "parse", "page": title, "prop": "text", "redirects": "1", "disableeditsection": "1"}
-    try:
-        page = get(source, url, {"format": "json", "formatversion": "2"} | params, sleep)["parse"]
-    except (httpx.HTTPError, ValueError, KeyError) as error:
-        return error
-    reader = Rendered()
-    reader.feed(page["text"])
-    return page["title"], page["title"], reader.text().encode(), "text/plain"
+    """The page of `title` as the source at `url` renders it, as text (`Rendered`), under the title the source gives it,
+    or the last failure of its `RETRIES` tries (an error, no page, a disambiguation page), as `fetch` tries a title."""
+    params = BASE | {"action": "parse", "page": title, "prop": "text|properties", "redirects": "1"}
+    failure: Exception = Exception("no try")
+    for attempt in range(RETRIES):
+        try:
+            page = get(source, url, params | {"disableeditsection": "1"}, sleep, DELAY * 2**attempt)["parse"]
+            if "disambiguation" in page.get("properties", {}):
+                raise LookupError("a disambiguation page")
+        except (httpx.HTTPError, ValueError, KeyError, LookupError) as error:
+            failure = error
+        else:
+            reader = Rendered()
+            reader.feed(page["text"])
+            return page["title"], page["title"], reader.text().encode(), "text/plain"
+    return failure
 
 
 Chosen = tuple[dict[str, str], dict[str, bytes], str]  # a title per edition, the texts, the kind

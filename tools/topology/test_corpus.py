@@ -5,6 +5,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+import corpus
 import httpx
 import pytest
 from corpus import build
@@ -37,14 +38,21 @@ def rendered(title: str) -> str:
 
 
 def source(requests: list[dict[str, str]]) -> httpx.Client:
-    """The fake source: category members in two parts (a continuation), language links, articles."""
+    """The fake source: category members in two parts (a continuation), language links, articles; a rendered page's
+    first request fails, and a disambiguation page says so among its properties when they are asked for."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         edition = request.url.host.split(".")[0]
         params = dict(request.url.params)
         requests.append(params)
         if params.get("action") == "parse":
-            return httpx.Response(200, json={"parse": {"title": params["page"], "text": rendered(params["page"])}})
+            if sum(r.get("page") == params["page"] for r in requests) == 1:
+                return httpx.Response(503)
+            title, asked = params["page"], params["prop"].split("|")
+            parsed: dict[str, Any] = {"title": title, "text": rendered(title)}
+            if "properties" in asked:
+                parsed["properties"] = {"disambiguation": ""} if title in AMBIGUOUS else {}
+            return httpx.Response(200, json={"parse": parsed})
         if params.get("list") == "categorymembers":
             if len(requests) == 1:  # the source's first answer asks to wait
                 return httpx.Response(429, headers={"Retry-After": "7"})
@@ -161,3 +169,8 @@ def test_a_rendered_spec_reads_each_pages_work_without_its_header_licence_and_no
     for m in manifest:
         text = (tmp_path / m["file"]).read_text(encoding="utf-8")
         assert text == f"{m['title']} {body(m['title']).strip()}\n\n{m['title']}\n\nagain", m["title"]
+    waits: list[float] = []
+    page = corpus.rendered(source([]), "A1", waits.append, EDITIONS["en"])
+    assert not isinstance(page, Exception) and waits == [1.5, 3.0]  # a failed request tried again, the pause doubled
+    passed = corpus.rendered(source([]), next(iter(AMBIGUOUS)), lambda _: None, EDITIONS["en"])
+    assert isinstance(passed, LookupError)  # a disambiguation page, by its properties

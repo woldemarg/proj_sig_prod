@@ -662,23 +662,25 @@ def cell(design: dict[str, Any], found: Found, arm: str, mark: str, seeds: list[
         return float(verdict.moved(pairs, key, less))
 
     one = ready(mine, bases, owns, rule, spec["set"])
-    rules = {
-        "ready": one["ready"],
-        "topic": all(moved(f"ami_topic_{level}") >= -tol(f"ami_topic_{level}", "topic") for level in LEVELS),
-        "share": moved(SHARE) <= tol(SHARE, "share"),
-    }
+    reads = {f"topic_{level}": (moved(f"ami_topic_{level}"), tol(f"ami_topic_{level}", "topic")) for level in LEVELS}
+    reads["share"] = moved(SHARE), tol(SHARE, "share")
     if mark in first["finals"]:
-        rules["aligned"] = moved("alignment") >= -tol("alignment", "alignment")
+        reads["aligned"] = moved("alignment"), tol("alignment", "alignment")
     if chosen == design["cascade"]["thin"]:
         purity, balance = "language_purity_l2", ("ami_topic_l2", "ami_language_l2")
-        rules["purity"] = moved(purity) <= tol(purity, "purity")
-        rules["balance"] = moved(*balance) >= -tol(balance[0], "balance", balance[1])
+        reads["purity"] = moved(purity), tol(purity, "purity")
+        reads["balance"] = moved(*balance), tol(balance[0], "balance", balance[1])
+    agreement = [reads.pop(f"topic_{level}") for level in LEVELS]
+    rules = {"ready": one["ready"], "topic": all(d >= -t for d, t in agreement)}
+    # the share and the purity must not rise beyond their tolerance; the rest must not fall beyond theirs
+    rules |= {key: d <= t if key in ("share", "purity") else d >= -t for key, (d, t) in reads.items()}
+    reads |= {f"topic_{level}": read for level, read in zip(LEVELS, agreement, strict=True)}
     if form_of(arm.partition("@")[0].removeprefix("ctl.").removeprefix("rep.")).learns:
         rules["recount"] = all(found[arm][s]["marks"][mark]["recount"] for s in seeds)
         if mark in first["finals"]:
             rules["carry"] = all(found[arm][s]["carry"][mark]["holds"] for s in seeds)
     core = one["core"] and rules.get("recount", True) and rules.get("carry", True)
-    return {"rules": rules, "core": core, "parts": one["parts"]}
+    return {"rules": rules, "core": core, "parts": one["parts"], "reads": reads}
 
 
 def gain(design: dict[str, Any], found: Found, arm: str, mark: str, seeds: list[int]) -> dict[str, Any]:
@@ -874,7 +876,7 @@ def main() -> int:
     if args.command == "grow":
         grow(design, args.design, args.dir, args.arm, args.seed)
     elif args.command == "stage0":
-        found = stage0(design, args.dir)
+        found = stage0(design, args.dir) | {"provenance": topology.provenance(args.design)}
         (args.dir / "stage0.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
         print(json.dumps({"ok": found["ok"], "failed": found["failed"], "path_eps": found["path_eps"]}))
     else:
@@ -882,6 +884,7 @@ def main() -> int:
         if args.command == "need":
             print("\n".join(f"{arm} {seed}" for arm, seed in found["need"]))
         else:
+            found["provenance"] = topology.provenance(args.design)
             (args.dir / "decide.json").write_text(json.dumps(found, indent=1), encoding="utf-8")
             print(json.dumps({k: found.get(k) for k in ("stage", "outcome", "finalist", "need")}))
     return 0
