@@ -115,6 +115,14 @@ k_us  = 1 (raw), r_s (scaled), r_s · max(0.1, L_u) (resultant); `none` moves no
   `ig_common.centring`, and the harness imports it from there.
 - `tools/topology/design-centring.json` holds the arms and every rule number, committed before any arm is grown.
   The decision is a command of `scale.py`. Report: `docs/reports/scale-mechanisms-centring.md`.
+- **Controls,** before any rule is read:
+  - the exports are #282's;
+  - #282's `profile` arm on `dev`, regrown from this design, gives its panels and `s1` grid at every seed, so #282's
+    baselines are reused;
+  - one online arm grown twice gives the same panels and grid.
+
+  A `none` arm equals `profile` exactly only while no mean moves, since at any finite `N` a script's mean moves from
+  its first row. The tests pin that case.
 
 **Arms:** `N` in {2,000, 6,000} by shift in {`none`, `raw`, `scaled`, `resultant`}, against #282's `profile`, `own` and
 `refit-2000`. The sets' rows by script are printed first; a value of `N` that no saved set reaches in both scripts
@@ -134,15 +142,17 @@ throughout, the grain off in rules 1–5 and on in rules 6–7. A read without t
    final means is not below `profile`'s, which grew in one space, by more than its seed range (floor 0.01); the
    median angle is reported beside it;
 5. **one script only:** on `l36-cyr`, whose 357 Latin rows are under a quarter of either `N`, `language_purity_l2`
-   not above and `ami_topic_l2 − ami_language_l2` not below;
+   not above and `ami_topic_l2 − ami_language_l2` not below. The floors are the topic floor's 0.02 and #278's
+   balance floor, 0.02;
 6. **with the grain on** (`p` 1, `root`): rules 1–3 hold, and the concept count is reported beside `profile`'s and
    `own`'s;
 7. **gain,** on `l36` with the grain on, at the median seed: `ami_topic_l2` higher beyond the tolerance; where it is
    within the tolerance, the largest level-2 share lower beyond its own.
 
-**Decision:** among forms that pass rules 1–6 everywhere, ranked by rule 7's `ami_topic_l2`; within the tolerance by
-the lower largest level-2 share; then the simpler form (`none`, `raw`, `scaled`, `resultant`); then the larger `N`.
-`none` winning means S1.4b needs no per-concept state and no shift; the decided form is PL-130's.
+**Decision:** among the forms that pass rules 1–6 everywhere, those that also pass rule 7 when any do, ranked by
+rule 7's `ami_topic_l2`; within the tolerance by the lower largest level-2 share; then the simpler form (`none`,
+`raw`, `scaled`, `resultant`); then the larger `N`. `none` winning means S1.4b needs no per-concept state and no
+shift; the decided form is PL-130's.
 
 - passes 1–7: S1.4b is built;
 - passes 1–6 with no gain, or a form passes 1–3 everywhere and none passes 1–6: a stop for the owner, with the

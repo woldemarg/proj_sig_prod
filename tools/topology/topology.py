@@ -67,6 +67,7 @@ import entity_kernels
 import geometry
 import networkx as nx
 import numpy as np
+import online
 import verdict
 from entity_layer import (
     LINKED,
@@ -89,6 +90,7 @@ from ig_analytics.profile import Profile
 from ig_common.centring import script
 from ig_graph import engine
 from ig_graph.snapshot import GraphSnapshot
+from online import Walk
 from sklearn.metrics import adjusted_mutual_info_score
 
 COSINE = (  # the growth profile's values on the cosine scale (04 §3.1; tests of the graph service's profiles)
@@ -98,8 +100,7 @@ COSINE = (  # the growth profile's values on the cosine scale (04 §3.1; tests o
     "min_activation_alignment",
     "related_to_min_weight",
 )
-COARSE = [round(1.5 - step / 10, 2) for step in range(15)]  # 1.5 down to 0.1: centred vectors may need values below
-# the parity profile's
+COARSE = [round(1.5 - step / 10, 2) for step in range(15)]  # 1.5 to 0.1: centred vectors may go below the parity's
 PEERS = range(1, 61)
 MODES = ("neighbor_search", "threshold_estimate", "weight_refresh_epsilon")  # the worker's, not the engine's
 NUMERIC = {"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1"}  # the graph image's, and MKL
@@ -308,11 +309,16 @@ class Growth:
     seconds: list[float] = dataclasses.field(default_factory=list)  # the engine's wall time per batch
 
 
-def grow(x: np.ndarray, ends: np.ndarray, cfg: engine.EngineConfig, curve: Iterable[int] = ()) -> Growth:
-    """The engine over the batches, as `engine.replay`, with a snapshot only where the curve asks for one."""
-    store, acts, start, wanted = engine.ConceptStore(), [], 0, set(curve)
+def grow(
+    x: np.ndarray, ends: np.ndarray, cfg: engine.EngineConfig, curve: Iterable[int] = (), walk: Walk | None = None
+) -> Growth:
+    """The engine over the batches, as `engine.replay`, with a snapshot only where the curve asks for one; an online
+    arm's `walk` moves the concepts before each batch (`Walk.move`)."""
+    store, acts, start, wanted = engine.ConceptStore(), list[engine.Activation](), 0, set(curve)
     found = Growth(GraphSnapshot.from_state(np.empty((0, 0)), [], []), {}, [], [])
     for batch, end in enumerate(ends.tolist()):
+        if walk is not None:
+            walk.move(store, batch, acts)
         started = time.perf_counter()
         new, stats = engine.run_batch(store, x[start:end], list(range(start, end)), cfg, batch)
         found.seconds.append(round(time.perf_counter() - started, 2))
@@ -562,8 +568,7 @@ def vectors_of(design: dict[str, Any], arm: dict[str, Any]) -> str:
 
 
 def reference_of(design: dict[str, Any], arm: dict[str, Any]) -> tuple[str, str]:
-    """The reference's vectors of the arm's rows, and the reference arm the rule compares it with: one per set, none
-    (an empty name) for a set the rule does not judge."""
+    """The reference's vectors of the arm's rows, and the arm the rule compares it with: one per set, "" for none."""
     if "set" not in arm:
         return design["reference"]["vectors"], design["reference"]["arm"]
     vectors = vectors_of(design, arm | {"embedder": design["reference"]["embedder"]})
@@ -571,8 +576,7 @@ def reference_of(design: dict[str, Any], arm: dict[str, Any]) -> tuple[str, str]
 
 
 def resolved(arm: dict[str, Any], arms: dict[str, dict[str, Any]], directory: Path) -> dict[str, Any]:
-    """An arm `like` a calibration arm: that arm's keys, its own on top, and the calibration result's engine values
-    `frozen` (a hold-out fits nothing)."""
+    """An arm `like` a calibration arm: its keys, the arm's own on top, the calibration's engine values `frozen`."""
     if "like" not in arm:
         return arm
     calibrated = json.loads((directory / f"{arm['like']}.json").read_text(encoding="utf-8"))
@@ -581,8 +585,7 @@ def resolved(arm: dict[str, Any], arms: dict[str, dict[str, Any]], directory: Pa
 
 
 def curve_of(design: dict[str, Any], ends: np.ndarray) -> list[int]:
-    """The batches the panel is read after: the design's list, or `quarters`, the first batch to reach each quarter
-    of the rows (counted from 1)."""
+    """The panel's batches (from 1): the design's list, or `quarters`, the first to reach each quarter of the rows."""
     if design["curve"] != "quarters":
         return list(design["curve"])
     return sorted({int(np.searchsorted(ends, q * int(ends[-1]) / 4)) + 1 for q in (1, 2, 3, 4)})
@@ -619,7 +622,9 @@ def run_arm(
         )
     batches = holdout_batches if holdout else len(ends)
     upto, reference_upto = int(ends[batches - 1]), int(reference["ends"][batches - 1])
-    x = geometry.transform(data["x"], ends, arm, upto, data.get("groups"), means, data.get("scripts"))
+    walk = online.walk(data, ends, arm, means) if "online" in arm else None  # S1.4a: the means as it grows
+    groups, scripts = data.get("groups"), data.get("scripts")
+    x = walk.rows if walk else geometry.transform(data["x"], ends, arm, upto, groups, means, scripts)
     reference_x = reference["x"][:reference_upto]
     frozen = arm.get("frozen")
     reference_profile = profiles("ig_graph", design["reference"]["profile"])
@@ -630,7 +635,7 @@ def run_arm(
 
     def count(factor: float) -> dict[str, Any]:
         cfg = config(parity, arm, factor, base, seeds[0], derived)
-        started, grown = time.perf_counter(), grow(x, ends[:batches], cfg).final
+        started, grown = time.perf_counter(), grow(x, ends[:batches], cfg, walk=walk).final
         point = {
             "factor": factor,
             "concepts": len(grown.centroids),
@@ -652,7 +657,7 @@ def run_arm(
         else:
             assert targets is not None, f"{arm['name']}: fitted peers need a target"
             cfg = config(parity, arm, factor, base, seeds[0], derived)
-            peers = fit_peers(grow(x, ends[:batches], cfg).final.centroids, cfg, targets["related_pairs"])
+            peers = fit_peers(grow(x, ends[:batches], cfg, walk=walk).final.centroids, cfg, targets["related_pairs"])
     result: dict[str, Any] = {
         "arm": arm,
         "holdout": bool(holdout),
@@ -662,6 +667,7 @@ def run_arm(
         "peers": peers,
         "caps": list(caps),
         "rows": len(x),
+        "online": walk.summary if walk else None,
         "config": dataclasses.asdict(config(parity, arm, factor, peers, seeds[0], derived)),
         "grid": grid,
         "runs": [],
@@ -680,7 +686,7 @@ def run_arm(
     finals: dict[int, Growth] = {}
     for seed in seeds:
         cfg = config(parity, arm, factor, peers, seed, derived)
-        growth = grow(x, ends, cfg, curve)
+        growth = grow(x, ends, cfg, curve, walk)
         weight = arm.get("name_weight", 0.0)
         shown = {
             str(b): panel(shot, cfg, grown_so_far[b], analytics, caps_so_far[b], weight, None, layers_so_far[b])
