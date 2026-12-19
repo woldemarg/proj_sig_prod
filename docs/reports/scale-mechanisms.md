@@ -1,14 +1,14 @@
 # Scale mechanisms, the live gate: results (issue #301)
 
-Question ([plan](../plans/scale-mechanisms.md), S1.5b): on the 36-topic corpus loaded through the product, which
-entity weight `eta` holds everywhere with a median gain of at least 0 on `cal` and on `dev`? Every rule number was
-fixed in `tools/topology/design-gate.json` at S1.5a's head (`a4c5405`, design hash `f1539e51…`) before the load.
-The controls, the noise and the decision carry that commit, that hash and an unmodified tree, under numpy 2.6.0rc1,
-scipy 1.18.1, scikit-learn 1.9.1, networkx 3.7, igraph 1.0.0 and leidenalg 0.12.0, with one BLAS thread. The load ran
-on a scratch Compose project of the gate's branch, with the Qwen3 embeddings and the extractor on their servers: no
-paid call, no local GPU. Numbers marked **read-out** decide nothing. Every graph's point at every seed and weight is
-in the grid files `topology.py` writes; `gate.py` writes the controls, the noise and the decision (each failed rule by
-name, and the gains). The tables below summarise them.
+Question ([plan](../plans/scale-mechanisms.md), S1.5b): on the 36-topic corpus loaded through the product, which entity
+weight `eta` holds everywhere with a median gain of at least 0 on `cal` and on `dev`? Every rule number was fixed in
+`tools/topology/design-gate.json` at S1.5a's head of the time (`a4c5405`, design hash `f1539e51…`) before the load; the
+chain's later rebases left that file as it was. The controls, the noise and the decision carry that commit, that hash
+and an unmodified tree, under numpy 2.6.0rc1, scipy 1.18.1, scikit-learn 1.9.1, networkx 3.7, igraph 1.0.0 and leidenalg
+0.12.0, with one BLAS thread. The load ran on a scratch Compose project of the gate's branch, with the Qwen3 embeddings
+and the extractor on their servers: no paid call, no local GPU. Numbers marked **read-out** decide nothing. Every
+graph's point at every seed and weight is in the grid files `topology.py` writes; `gate.py` writes the controls, the
+noise and the decision (each failed rule by name, and the gains). The tables below summarise them.
 
 ## Answer
 
