@@ -128,7 +128,12 @@ by maximal marginal relevance: the next chunk is the candidate with the highest
 first choice the maximum over the chosen is 0, so for a diversity below 1 the first chunk is the nearest; a node with
 fewer candidates than `medoids.count` shows them all. [Proposed, PL-121] The cosines are taken in the space the growth
 made the centroids in: under a growth profile with `script_means`, each chunk's vector less the mean of its script, at
-unit length ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model), step 3c).
+unit length ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model), step 3c). [Proposed,
+PL-131] Under adaptive centring the means are the growth run's own, which move with its rows: one statement reads the
+centroids with the means of the basis epoch's growth run (`graph_api.growth_runs_v1`, its own means, else its
+profile's), so a node never takes a centroid of one frame and means of another. After a regrow's switch that run is no
+longer the active one and has no frame; nothing is written for it, and the job of the switch's epoch refreshes the
+nodes. A node the batch did not touch keeps the representative chunks of its last refresh, in that refresh's frame.
 
 ### 3.1 Passport profile
 
@@ -395,7 +400,8 @@ answers in the summary's shape, so the stack shows summaries without a provider.
 | emits | `description.summaries.generated.v1` | `origin`, `count`, `summary_profile`; `node_refs` when there are at most 100 |
 | calls | `llm-gateway` `POST /v1/chat/completions`, route `summary` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | reads | `graph_api.epoch_changes_v1`, `concepts_v1`, `chunk_concepts_v1`, `chunk_entities_v1`, `entity_nodes_v1`, `concept_redirects_v1`, `concept_related_v1` | |
-| reads | `graph_api.epochs_v1` | the batch an epoch reaches, which bounds the concept refresh (section 7.2, PL-58) |
+| reads | `graph_api.epochs_v1` | the batch an epoch reaches, which bounds the concept refresh (section 7.2, PL-58), and its growth run |
+| reads | `graph_api.growth_runs_v1` | the active growth run's means, read with the centroids (section 3; PL-131) |
 | reads | `analytics_api.runs_v1`, `communities_v1`, `community_members_v1`, `community_edges_v1`, `lineage_v1` | |
 | reads | `ingestion_api.chunks_v1`, `chunk_vectors_v1`; `entity_api.entities_v1` | |
 | reads | `pipeline_api.profiles_v1`, `pipeline_api.corpus_profiles_v1` | the bound profiles, and the `summary` profile a summary row names (`stale_shift`, PL-58) |
