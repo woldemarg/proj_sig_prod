@@ -52,7 +52,8 @@ accepted `leave` on these facts on 2026-12-19 (#303's review):
    and +0.097 at one seed, against a tolerance of 0.057): `leave` one stage earlier, for another reason.
 
 With `leave`, a growing corpus keeps the profile's means, which leave 0.19–0.21 on other topics (PL-130), and grows
-the fewer concepts the last bullet gives. Nothing in S1 follows a corpus's scripts as it grows.
+fewer concepts: on `dev`, 273 to 492 where the corpus's own means grow 419 to 760. Nothing in S1 follows a corpus's
+scripts as it grows.
 
 ## Data and controls
 
