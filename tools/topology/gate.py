@@ -69,10 +69,10 @@ def stack(url: str, run: str, timeout: float = 600.0) -> dict[str, Any]:
         [(corpus, epoch, metrics, config)] = conn.execute(NAMED, {"run": run}).fetchall()
         report = conn.execute(HEALTH, {"run": run}).fetchall()
         profile = Profile.model_validate(config)
-        found = export.read(conn, corpus, timeout, profile.entity_term is not None)
+        entity = profile.weighted_term  # as the run: no term at weight 0
+        found = export.read(conn, corpus, timeout, entity is not None)
     if found is None:
         raise SystemExit(f"corpus {corpus} has no epoch")
-    entity = profile.entity_term
     term = None if entity is None else supergraph.entity_term(found, profile.lambda_sem, entity.peers)
     edges = supergraph.edges(found, profile.lambda_sem, profile.lambda_ent, term)
     levels, grain = detect.detected(found.concepts, edges, profile, ({}, {}), found.redirects)
@@ -118,14 +118,15 @@ def controls(design: dict[str, Any], directory: Path) -> dict[str, Any]:
     """Control 3 on `stack.json`: the replay is on the run's epoch, and what the edges alone decide (`STORED`) and the
     concept count are the run's stored metrics; the harness's regrowth of the export in the stack's batches
     (`stack.arm`, at the design's first seed) holds the export's latent graph; its `gate-stack` point, one detection at
-    the run's profile and seed, is the replay. The share of links that differ from the round's layer, both kept at
-    `base`'s threshold and less `drop`, is read out."""
+    the run's profile and seed, is the replay, the term's legs only where the run has a term (above weight 0). The
+    share of links that differ from the round's layer, both kept at `base`'s threshold and less `drop`, is read out."""
     rule = design["rule"]["gate"]["stack"]
     found = scale.read(directory, "stack")
     final = scale.finals(directory, rule["arm"])[0]
     [point] = scale.read(directory, f"{rule['arm']}.{rule['grid']}.shape")
     graph = {key: [found["graph"][key], final[key]] for key in GRAPH}
-    run = {key: [found["replay"][key], point.get(theirs)] for key, theirs in RUN.items()}
+    held = {key: theirs for key, theirs in RUN.items() if key not in STORED or found["replay"][key] is not None}
+    run = {key: [found["replay"][key], point.get(theirs)] for key, theirs in held.items()}  # no term at weight 0
     stored, replay = found["run"]["metrics"], found["graph"] | found["replay"]
     checks = {
         "epoch": found["epoch"] == found["run"]["epoch"],

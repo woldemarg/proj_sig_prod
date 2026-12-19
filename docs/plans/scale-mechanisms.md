@@ -307,6 +307,11 @@ S1.4a left online centring out of S1, so the gate has no `means` arm and no arm 
 5. **Rules,** each against `base` on the same set, with tolerances from this run's noise and #278's floors: ready at
    every seed, set and quarter; topic agreement at both levels not below `base`; `l36`'s level 2 within 8–70 at every
    seed; an `eta` holds by #278's rules, against `all` at 0, on every selection set, hold-out, quarter and the guard.
+   Every detection the rules read is cold, the harness's arms and the product's replay of the stack's run alike, as
+   in #278 and #282; the maps the stack served wave by wave (warm-started, the share search repeated) are read-outs.
+   That is enough for a default fixed by comparing arms on one graph and seed, where a cold detection puts every arm
+   on equal terms; warm start and the search's rounds are the product's own, tested in the analytics service, and the
+   gate changes neither.
 6. **`eta`:** a candidate is above 0, holds everywhere, and has a median gain of at least 0 on `cal` and on `dev`.
    Candidates are ranked by the smaller of those two gains; within the tolerance, the smaller `eta`. With no
    candidate the default keeps weight 0, and the result is a stop for the owner with every failed rule named.
@@ -323,6 +328,10 @@ S1.4a left online centring out of S1, so the gate has no `means` arm and no arm 
 - Campaigns that would re-extract or re-analyse an existing corpus.
 - Query centring in search: not in the system today.
 - The peers rule and the structural caps: unchanged.
+- A width-ordered load. The gate's waves deepen a map that is at full width from the first (each wave holds every
+  topic), so no load or arm takes a map across `reference_concepts` under warm start. A synthetic probe in #309's
+  review (400 to 2,000 concepts, +10 % a step, each run warm-started from the one before) found no extra churn from
+  the moving factor.
 
 ## Working rules for every PR
 
@@ -363,5 +372,7 @@ S1.4a left online centring out of S1, so the gate has no `means` arm and no arm 
   2,460 concepts on), so each run made 32 level-2 detections where it had made one, and the whole map was detected at
   the rung that shaved that group. At width the bound means no level-2 community over about 16 % of the memberships; a
   floor under it would be one profile key.
+- The grain's factor moves as a corpus widens, which no load of S1 exercised under warm start (left out above):
+  #309's review's synthetic probe found no extra churn, and nothing measures it on a corpus.
 - Means nearer the corpus's own may grow more concepts (#282: the corpus's own grew about 50 % more than the
   profile's), which raises the grain factor; S1.4a's rule 6 reads the two together.

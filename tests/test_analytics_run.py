@@ -200,6 +200,8 @@ def test_a_run_at_entity_weight_0_computes_no_term_and_writes_no_entity_marker(
     checked(url, run_id, Profile.model_validate(config))
     assert "entity" not in metrics["seconds"]
     assert not {"entity_rho", "entity_reach", "entity_share"} & metrics.keys()
+    replay = gate.stack(url, str(run_id))["replay"]  # S1.5's replay takes the run's steps: no term at weight 0
+    assert all(replay[key] is None for key in gate.STORED)
 
 
 def test_s1_5_s_gate_replays_a_named_run_cold_at_its_profile(

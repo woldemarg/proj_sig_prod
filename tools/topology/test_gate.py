@@ -118,6 +118,12 @@ def test_level_2_must_stay_in_the_wide_set_s_range_where_today_s_does_not() -> N
     assert gate.decide(GATE, NOISE, grids(w24h=graph(marks={"base": below, "grain": below})))["grain"] == []
 
 
+def test_a_half_level_2_count_of_ten_detections_is_compared_as_it_is() -> None:
+    half = graph(marks={"grain": {"communities_l2": 7.5}} | {e: {"communities_l2": 7} for e in RULE["etas"]})
+    found = gate.decide(GATE, NOISE, grids(val=half))  # the term at 0 holds 7.5: an eta at 7 is under it
+    assert all("holds:val" in e["failed"] for e in found["etas"])
+
+
 def test_an_eta_fails_on_a_hold_out_a_quarter_or_the_guard_by_each_rule() -> None:
     fall = {0.1: {"ami_topic_l2": 0.57}}  # 0.03 under today's and the grain's, over the tolerance of 0.02
     loose = {0.15: {"entity_cohesion_l2": 0.12}}  # 0.08 under the term at 0, over the cell's 0.05
@@ -205,6 +211,12 @@ def test_the_controls_pass_only_where_the_replay_is_the_harness_s_point_on_the_s
     ):
         (tmp_path / "stack.json").write_text(json.dumps(found | {key: value}), encoding="utf-8")
         assert gate.controls(GATE, tmp_path)["checks"][check] is False, (check, value)
+
+
+def test_a_run_at_entity_weight_0_is_controlled_on_its_detection_alone(tmp_path: Path) -> None:
+    stacked(tmp_path, entity_rho=None, entity_reach=None, entity_share=None)  # no term at weight 0 (PL-129)
+    found = gate.controls(GATE, tmp_path)
+    assert found["passed"] and set(found["run"]) == set(gate.RUN) - set(gate.STORED)
 
 
 def saved(directory: Path, name: str, grid: str, points: list[dict[str, Any]], batch: int | None = None) -> None:
