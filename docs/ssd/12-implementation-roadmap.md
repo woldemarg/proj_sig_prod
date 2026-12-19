@@ -58,6 +58,7 @@ flowchart LR
 | **Demo kick-off** (after M-run; owner, 2026-12-15) | no roadmap stage: the first milestone on the road to a live end-to-end demonstration; automatic sealing (PL-105), a run on every epoch (PL-106), the pre-warm on a settled corpus (PL-107), and the navigation contract the next milestones build against (PL-108) | a load on the stack with models reaches a map after its first epoch, and the map grows as its batches are sealed | — |
 | **Demo L4 + L2** (beside the kick-off; owner, 2026-12-15) | no roadmap stage: from a domain to a highlighted fragment of a source document on the page (L4: a node's documents by share, a chunk's place in its document, the node's panel, faint small communities on the top level); the corpus seen and filled from the page (L2) | the map leads to the documents behind it, and a corpus is created, filled and watched growing from the page | — |
 | **Demo L3 Multilingual entities** (after the kick-off; owner, 2026-12-15) | no roadmap stage: the extractor's model and window for three languages (L3.1a), how a mixed corpus groups and the chunk's size (L3.1b) and normalisation (L3.2) measured first; then one multilingual extractor profile, the case forms of a name as one entity, Russian stop words, and a chunking profile bound only within the extractor's window | forty texts in three languages reach a map on the stack with models with no truncated chunk, and the case forms of a name are one entity | — |
+| **S1 Scale mechanisms** (after the scale rehearsal; owner, 2026-12-18) | no roadmap stage: four mechanisms of the scale rehearsal (issue #282) taken into the product, each a profile parameter: the multilingual extractor without `date`, a community grain that follows the map's width, an entity term that scales, and script means a growth run learns as it grows, built only if its harness test passes | new corpora take them by default and existing ones behave as today; a live gate on the 36-topic corpus fixes the entity weight | proposal Phase 2 (part) |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -98,6 +99,12 @@ Extraction and the entity counts stand within the plan's margins, and the case f
 purity of the map's communities fell by more than its margin, because the entity layer joins topics: mainly the
 multilingual extractor's denser layer, with a share from L3.4's lemma forms. The owner accepted the gate as it stands
 on 2026-12-16. Its plan: [`docs/plans/demo-l3.md`](../plans/demo-l3.md).
+
+S1 Scale mechanisms follows the scale rehearsal (owner, 2026-12-18): it adds no stage. The rehearsal's rules kept
+today's value at every stage ([report](../reports/scale-rehearsal-experiments.md)); the owner decided to take its four
+mechanisms into the product all the same (PL-127 to PL-130). The online rule for the script means is tested in the
+harness before any product code, and a live gate fixes the entity weight. Its plan:
+[`docs/plans/scale-mechanisms.md`](../plans/scale-mechanisms.md).
 
 **Status on 2026-12-16.**
 
