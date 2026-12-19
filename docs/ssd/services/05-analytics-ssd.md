@@ -184,17 +184,18 @@ this detection gives the rehearsal's points at `p` 1 with the narrowing bound at
 today's is: on the hold-out sets, at every earlier quarter of the two widest growths and on the Gemini sets. On 36
 topics (470–512 concepts, factors 1.9–2.1) level 2 holds 9–11 communities, its agreement with the topics rises from
 0.322 to 0.419 and its largest share falls from 0.45 to 0.26 (medians; [plan](../../plans/scale-mechanisms.md),
-[rehearsal](../../reports/scale-rehearsal-experiments.md)). The cap is the identity on every measured graph. It stops
-level 2's factor at about 2,500 concepts, which bounds level 2's resolution, not its count: at a fixed resolution the
-count keeps growing with the map, and past the map's 200 nodes the map shows the 200 largest. Nothing was measured
-past 512 concepts (PL-128's caveats).
-[Proposed, PL-129] It also sets `entity_term` `lift` with 25 peers, at `lambda_ent` 0: no edge changes, and a run
-computes nothing of the term while its weight is 0 (section 3). The milestone's live gate found no weight above 0
-that holds: on the 36-topic corpus every weight from 0.05 to 0.20 merged level 2 under its range at one growth seed
-or more, so the weight stays 0 ([report](../../reports/scale-mechanisms.md)). On the rehearsal's graphs AN-2's sum
-was less topical and denser than the semantic term, and its
-edges grew with the map, from 33 a concept on `cal` to 75 on `w24`; `lift` in the mutual frame came nearest the
-round's rules, at about 8 edges a concept at every width and depth
+[rehearsal](../../reports/scale-rehearsal-experiments.md)). On the live gate's graphs of the same corpus level 2 holds
+8–10 communities, and on 24 held-out topics and on the 36 topics' Cyrillic texts it stays under its range, as with
+today's detection ([report](../../reports/scale-mechanisms.md)). The cap is the identity on every measured graph. It
+stops level 2's factor at about 2,500 concepts, which bounds level 2's resolution, not its count: at a fixed resolution
+the count keeps growing with the map, and past the map's 200 nodes the map shows the 200 largest. Nothing was measured
+past 512 concepts (PL-128's caveats). [Proposed, PL-129] It also sets `entity_term` `lift` with 25 peers, at
+`lambda_ent` 0: no edge changes, and a run computes nothing of the term while its weight is 0 (section 3). The
+milestone's live gate found no weight above 0 that holds: on the 36-topic corpus every weight from 0.05 to 0.20 merged
+level 2 under its range at one growth seed or more, so the weight stays 0 ([report](../../reports/scale-mechanisms.md)).
+On the rehearsal's graphs AN-2's sum was less topical and denser than the semantic term, and its edges grew with the
+map, from 33 a concept on `cal` to 75 on `w24`; `lift` in the mutual frame came nearest the round's rules, at about 8
+edges a concept at every width and depth
 ([plan](../../plans/scale-mechanisms.md), [rehearsal](../../reports/scale-rehearsal-experiments.md)).
 With `lambda_ent` 0 every component of the related-pairs
 graph is at least one community; on the set the largest held 99–100 % of the concepts. The demo profile stays the
