@@ -372,11 +372,11 @@ def read(
     return {
         "panels": panels,
         "median": medians(panels),
-        "alignment": round(alignment(shown, online.centre(stream.data["x"], stream.keys, frame.active)), 6),
+        "alignment": alignment(shown, online.centre(stream.data["x"], stream.keys, frame.active)),
         "recount": recounted(frame, stream, held, design["rule"]),
         "tracking": tracking(frame, form) if form.learns else None,
         "shifts": frame.shifts,
-        "moved": [move["batch"] for move in state.moves],
+        "moved": state.moves,  # each move's batch and drift
         "pending": round(drift_of(frame, form.n0), 6),
         "prior_weight": round(float(weight.max(initial=0.0)), 4),
         "rows": int(held.sum()),
@@ -508,13 +508,15 @@ def stage0(design: dict[str, Any], directory: Path) -> dict[str, Any]:
         report[name] = {"forms": shown}
         if stream.waves:
             report[name] |= waves_of(stream, design, demand, failed)
-    mg = stream_of(design, directory, path["stream"])
-    plain = [s.mark for s in mg.chain(mg.finals[0])]
-    moving = [e for e in path["eps"] if sum(walk(mg, path["n0"], e)[m]["moves"] for m in plain) >= path["moves"]]
+        if name == path["stream"]:
+            mg = stream
+    plain, walked = [s.mark for s in mg.chain(mg.finals[0])], report[path["stream"]]["forms"]
+    moves = {e: sum(walked[f"{path['n0']:g}-{e:g}"][m]["moves"] for m in plain) for e in path["eps"]}
     rows = np.flatnonzero(mg.current(RETIRED) != mg.current(mg.chain(RETIRED)[-2].mark))
     titles = sorted(set(mg.data["titles"][mg.data["documents"][rows]].tolist()))
     (directory / "retired.json").write_text(json.dumps(titles, ensure_ascii=False, indent=1), encoding="utf-8")
-    return {"ok": not failed, "failed": failed, "path_eps": max(moving, default=path["fallback"]), "streams": report}
+    path_eps = max((e for e, n in moves.items() if n >= path["moves"]), default=path["fallback"])
+    return {"ok": not failed, "failed": failed, "path_eps": path_eps, "streams": report}
 
 
 def demands(
@@ -698,12 +700,8 @@ def gain(design: dict[str, Any], found: Found, arm: str, mark: str, seeds: list[
         g, c = statistics.median(diffs), statistics.median(o[key] - b[key] for o, b in zip(owns, bases, strict=True))
         judges = c >= rule["judge"] * t
         gains = judges and (g >= t or (g >= rule["half"] * c and sum(d <= 0 for d in diffs) <= 1))
-        levels[level] = {"gain": round(g, 4), "ceiling": round(c, 4), "tolerance": round(t, 4), "judges": judges}
-        levels[level] |= {
-            "gains": gains,
-            "share": round(g / c, 4) if judges else None,
-            "slack": t / c if judges else None,
-        }
+        levels[level] = {"gain": g, "ceiling": c, "tolerance": t, "judges": judges, "gains": gains}
+        levels[level] |= {"share": g / c if judges else None, "slack": t / c if judges else None}
     fall = statistics.median(m[SHARE] - b[SHARE] for m, b in zip(mine, bases, strict=True))
     lower = fall <= -tolerance([b[SHARE] for b in bases], floors["share"], q)
     judging = [level for level in LEVELS if levels[level]["judges"]]
@@ -711,7 +709,7 @@ def gain(design: dict[str, Any], found: Found, arm: str, mark: str, seeds: list[
     gains = (any(levels[level]["gains"] for level in judging) or (holding and lower)) if judging else None
     best = max(judging, key=lambda level: levels[level]["share"], default=None)
     weakest = None if best is None else {"share": levels[best]["share"], "slack": levels[best]["slack"]}
-    return {"levels": levels, "share_fall": round(fall, 4), "gains": gains, "weakest": weakest}
+    return {"levels": levels, "share_fall": fall, "gains": gains, "weakest": weakest}
 
 
 def outcome(core: bool, holds: bool, gains: list[bool | None]) -> str:
@@ -762,7 +760,7 @@ def controls(design: dict[str, Any], directory: Path, found: Found) -> dict[str,
     """The exports' hashes; a reused graph grown again; an arm grown twice; every fork's tails from one state; the
     tracking bound at every mark."""
     given, seed = design["controls"], design["seeds"][0]
-    checks: dict[str, Any] = {"exports": exported(given, directory)}
+    checks: dict[str, Any] = {"exports": exported(design, directory)}
 
     def same(left: str, right: str, keys: tuple[str, ...]) -> bool:
         with np.load(directory / left) as one, np.load(directory / right) as other:
@@ -782,11 +780,12 @@ def controls(design: dict[str, Any], directory: Path, found: Found) -> dict[str,
     return checks
 
 
-def exported(given: dict[str, Any], directory: Path) -> bool:
-    return all(
-        hashlib.sha256((directory / f"{name}.npz").read_bytes()).hexdigest() == sha
-        for name, sha in given["exports"].items()
-    )
+def exported(design: dict[str, Any], directory: Path) -> bool:
+    """Every set's export has a hash in the design, and each export its hash."""
+    given = design["controls"]["exports"]
+    names = {f"{spec['corpus']}-{design['embedder']}" for spec in design["sets"].values()}
+    sums = {name: hashlib.sha256((directory / f"{name}.npz").read_bytes()).hexdigest() for name in given}
+    return names <= set(given) and sums == given
 
 
 def decide(design: dict[str, Any], directory: Path) -> dict[str, Any]:

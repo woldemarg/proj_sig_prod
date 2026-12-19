@@ -331,7 +331,9 @@ def test_stage_0_counts_the_moves_and_the_rows_and_writes_the_retirement(
     design, _, directory = toy
     found = adaptive.stage0(design, directory)
     assert found["ok"], found["failed"]
-    assert found["path_eps"] in design["cascade"]["path"]["eps"] + [design["cascade"]["path"]["fallback"]]
+    mg, path = adaptive.stream_of(design, directory, "mg"), design["cascade"]["path"]
+    moves = {e: sum(adaptive.walk(mg, path["n0"], e)[m]["moves"] for m in ("w1", "w2", "w3")) for e in path["eps"]}
+    assert min(moves.values()) >= path["moves"] and found["path_eps"] == max(path["eps"])  # both move: the larger
     titles = json.loads((directory / "retired.json").read_text(encoding="utf-8"))
     assert len(titles) == 4 and {t[4:7] for t in titles} == {"t01", "t02"}  # one of two documents a topic and language
     mg = found["streams"]["mg"]
@@ -373,3 +375,6 @@ def test_the_cascade_asks_for_its_arms_stage_by_stage_and_ends_in_one_verdict(
     cells = found["verdict"]["cells"]
     assert {"purity", "balance", "carry", "recount", "aligned"} <= set(cells["two-interleaved/final"]["rules"])
     assert set(cells) == {"two-interleaved/final", "mg/w1", "mg/w2", "mg/w3", "mg/w3r", "mgf/w1", "mgf/w2", "mgf/w3r"}
+    for exports in ({"toy-qwen3": "0" * 64}, {}):  # a hash that differs; a set without one
+        design["controls"] = design["controls"] | {"exports": exports}
+        assert adaptive.decide(design, directory)["stage"] == "controls"
