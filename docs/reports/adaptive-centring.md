@@ -5,24 +5,28 @@ the harness's stream in waves and a retirement, grow what S2.1's harness grows u
 and `eps` 0.015, and do its frame, its markers and its passports hold while the means move? Every rule was fixed in
 `tools/topology/adaptive_gate.py` and the gate section of `tools/topology/design-adaptive.json` at `24fb6b7`, before
 the load. One check was loosened at `8a56d87`, after the first wave and before the control ran (below,
-«Deviations»). The control and the live reads carry that commit, the design hash `958b75cb…` and an unmodified tree,
-under numpy 2.6.0rc1, scipy 1.18.1, scikit-learn 1.9.1, networkx 3.7, igraph 1.0.0 and leidenalg 0.12.0, with one
-BLAS thread. `adaptive_gate.py snapshot` wrote each step's reading from the database, and `adaptive_gate.py control`
-wrote the checks and the decision. The numbers below come from their files. Numbers marked **read-out** decide
-nothing.
+«Deviations»); the replay was grown there. The review then tightened the control (`fe40582`): with a replay it also
+requires the live export's rows and the stack's retirement to be the harness's, and it records how far the vectors
+lie apart. The control was run again there on the same replay. Both commits carry the design hash `958b75cb…` and
+an unmodified tree, under numpy 2.6.0rc1, scipy 1.18.1, scikit-learn 1.9.1, networkx 3.7, igraph 1.0.0 and
+leidenalg 0.12.0, with one BLAS thread. `adaptive_gate.py snapshot` wrote each step's reading from the database, and
+the second run of `adaptive_gate.py control` wrote the checks and the decision. The numbers below come from their
+files. Numbers marked **read-out** decide nothing.
 
 ## Answer
 
 **The gate holds: `qwen3-multilingual` carries the pair.** The stack's vectors differ from S2.1's in their last
 bits, so by the plan's second branch the live export was replayed once through the harness. At every step (each
-wave, and the batch of retirements after the second) the served run equals that replay in its frame, its centroids,
-its shares, its memberships, its latent graph, its detection and its resolution factors. The scales agree to within
-1e-9 relative, the rest bit for bit. The replay's readings at the last step lie within the finalist's range over
-S2.1's five growth seeds, widened by the tolerance. Every live read holds:
+wave, and the batch of retirements after the second) the served run equals that replay: its frame, centroids, shares
+and memberships bit for bit, its latent graph's counts and its detection's communities exactly, and its largest
+level-2 share, level-2 resolution, resolution factors and anchors' scales within 1e-9 relative. The replay's readings
+at the last step lie within the finalist's range over S2.1's five growth seeds, widened by the tolerance. Every live
+read holds:
 
 - no concept's stamp moved without a pull, a mint or a lost member;
 - the three markers equal the frame's values in every served report;
-- 1,503 passports, written across 24 moves, hold representative chunks of one frame.
+- the 1,503 passports of the four steps' epochs hold the representative chunks the run's frame gives, 443 of them
+  written after the batch of retirements moved the means.
 
 So S2.1's verdict and the owner's decision to build stand for the product: `services/graph/src/ig_graph/live.json`
 gives `qwen3-multilingual` the keys `prior_strength_rows` 1,500 and `centring_shift_threshold` 0.015, and
@@ -72,11 +76,11 @@ compares (the served run starts from its predecessor's levels):
 
 ## The control
 
-**The exports.** The live export (`adaptive_gate.py export`) holds S2.1's 25,186 rows of 2,128 documents, its 28
-batch ends of added rows, its documents, titles and text hashes, all equal. The stack's retired rows are the
+**The exports.** The live export (`adaptive_gate.py export`) holds S2.1's 25,186 rows of 2,128 documents: its 28
+batch ends of added rows, its documents, titles and text hashes are all equal. The stack's retired rows are the
 harness's draw: 3,746 rows of 162 documents, all retired in batch 21, between the second wave's last batch and the
-third's first. The vectors are bit-identical in 18,988 rows. The rest differ by at most 3.4e-4 (cosine 0.999998 at
-least): the embedding server is not deterministic across loads. By the plan's second branch the finalist was
+third's first. The vectors are bit-identical in 18,988 rows, and the rest differ by at most 3.4e-4: the embedding
+server is not deterministic across loads. By the plan's second branch the finalist was
 therefore grown once on the live export through the harness, at seed 42, the product profile's (`adaptive-1500-0.015`
 on the live stream, 243 s).
 
@@ -88,9 +92,9 @@ on the live stream, 243 s).
 | concepts | every centroid and chunk count, bit for bit | holds | holds | holds | holds |
 | anchors | the shares bit for bit; the scales within 1e-9 relative | holds | holds | holds | holds |
 | members | every membership with its activation weight, bit for bit | holds | holds | holds | holds |
-| graph | concepts, memberships and related pairs | holds | holds | holds | holds |
-| detection | the cold replay's communities at both levels, largest level-2 share and level-2 resolution, against the harness at detection seed 42 | holds | holds | holds | holds |
-| factors | the served run's resolution factors against those its concept count gives | holds | holds | holds | holds |
+| graph | concepts, memberships and related pairs, equal | holds | holds | holds | holds |
+| detection | the cold replay's communities at both levels, largest level-2 share and level-2 resolution, against the harness at the served run's detection seed (42), within 1e-9 relative | holds | holds | holds | holds |
+| factors | the served run's resolution factors against those its concept count gives, within 1e-9 relative | holds | holds | holds | holds |
 
 84, 84, 76 and 104 scales differ from the replay's, by at most 6.7e-16. A scale is a two-term sum, and the
 container's BLAS fuses it (one rounding) where the host's does not (two). The first wave proved this concept by
@@ -112,7 +116,7 @@ vectors' last bits alone move a growth run, which is why the plan replays rather
 
 ## Live reads
 
-- **Stamps.** Between two steps, 226, 540 and 426 concepts were restamped. Each one was pulled or minted into (it
+- **Stamps.** Between the four steps, 226, 540 and 426 concepts were restamped. Each one was pulled or minted into (it
   holds a membership assigned after the earlier step's batch) or lost a member. 365, 118 and 232 centroids moved
   with their stamp unchanged, all in steps where the means moved (8, 1 and 5 times). No restamp is unexplained.
   A move rewrites every centroid of the run without restamping it, so passports refresh only what a batch touched.
@@ -120,7 +124,7 @@ vectors' last bits alone move a growth run, which is why the plan replays rather
   equal the values the run's columns give.
 - **Passports.** At every step the snapshot recomputed, from the run's frame, the representative chunks of every
   passport written for the step's epoch, and compared them with the stored ones: 1,503 passports, none differs.
-  At the retirement step 443 passports were refreshed across that batch's move.
+  At the retirement step the 443 passports were refreshed after that batch moved the means.
 
 ## Deviations
 
