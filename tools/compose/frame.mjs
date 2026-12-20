@@ -5,9 +5,9 @@
 //   IG_API_TOKEN=<token> IG_BROWSER=<browser> node tools/compose/frame.mjs <page URL> <corpus_id> <epoch> <out.png>
 
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
@@ -15,6 +15,7 @@ export const QUIET = 2000; // ms without a request in flight
 const SIZE = { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false };
 const GAP = 1000; // ms between a look's two captures
 const WAIT = 120_000; // ms the page has to get ready
+const ANSWER = 30_000; // ms the browser has to answer a command
 
 // A look at the page: its status line, its fonts' state, the ms since its last request ended (0 while one is in
 // flight) and, when those hold, its capture. Settled: the line names `epoch` as the map's and the newest.
@@ -25,7 +26,8 @@ const settled = ({ status, fonts, quiet }, epoch) =>
 export const ready = (first, second, epoch) =>
   settled(first, epoch) && settled(second, epoch) && first.png === second.png;
 
-// The DevTools protocol over one socket: `send` a command (to a session when named), `listen` to the events.
+// The DevTools protocol over one socket: `send` a command (to a session when named), settled by its answer, by
+// `ANSWER` ms without one or by the socket's closing; `listen` to the events.
 async function devtools(url) {
   const socket = new WebSocket(url);
   await new Promise((open, fail) => {
@@ -35,31 +37,39 @@ async function devtools(url) {
   const waiting = new Map();
   const listeners = [];
   let last = 0;
+  const settle = (id, error, result) => {
+    const asked = waiting.get(id);
+    if (!asked) return false;
+    waiting.delete(id);
+    clearTimeout(asked.timer);
+    if (error) asked.reject(new Error(`${asked.method}: ${error.message ?? error}`));
+    else asked.resolve(result);
+    return true;
+  };
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
-    const asked = waiting.get(message.id);
-    if (!asked) return listeners.forEach((listen) => listen(message));
-    waiting.delete(message.id);
-    if (message.error) asked.reject(new Error(`${asked.method}: ${message.error.message}`));
-    else asked.resolve(message.result);
+    if (!settle(message.id, message.error, message.result)) listeners.forEach((listen) => listen(message));
   };
+  socket.onclose = () => [...waiting.keys()].forEach((id) => settle(id, "the browser closed the socket"));
   return {
     send: (method, params = {}, sessionId) =>
       new Promise((resolve, reject) => {
-        waiting.set(++last, { method, resolve, reject });
-        socket.send(JSON.stringify({ id: last, method, params, sessionId }));
+        const id = ++last;
+        const timer = setTimeout(() => settle(id, `no answer in ${ANSWER / 1000} s`), ANSWER);
+        waiting.set(id, { method, resolve, reject, timer });
+        try {
+          socket.send(JSON.stringify({ id, method, params, sessionId }));
+        } catch (error) {
+          settle(id, error);
+        }
       }),
     listen: (listener) => listeners.push(listener),
     close: () => socket.close(),
   };
 }
 
-// The browser, headless with its own profile folder; its DevTools address from the port file it writes there.
-async function browser(binary, profile) {
-  const flags = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run"];
-  const child = spawn(binary, [...flags, "--no-default-browser-check", "--hide-scrollbars", "about:blank"], {
-    stdio: "ignore",
-  });
+// The browser's DevTools address, from the port file it writes in its profile folder.
+async function address(child, profile) {
   const written = () => {
     try {
       return readFileSync(join(profile, "DevToolsActivePort"), "utf8");
@@ -67,19 +77,23 @@ async function browser(binary, profile) {
       return ""; // not yet
     }
   };
-  for (const end = Date.now() + 30_000; Date.now() < end; await sleep(200)) {
+  for (const end = Date.now() + 30_000; Date.now() < end && !child.failed && child.exitCode === null; ) {
     const [port, path] = written().split("\n");
-    if (path?.trim()) return { child, url: `ws://127.0.0.1:${port}${path.trim()}` };
+    if (path?.trim()) return `ws://127.0.0.1:${port}${path.trim()}`;
+    await sleep(200);
   }
-  child.kill();
-  throw new Error(`the browser wrote no DevTools port in 30 s: ${binary}`);
+  throw new Error(`the browser gave no DevTools port: ${child.failed?.message ?? `exit ${child.exitCode}`}`);
 }
 
 async function frame(page, corpus, epoch, out, token) {
   const profile = mkdtempSync(join(tmpdir(), "frame-"));
-  const { child, url } = await browser(process.env.IG_BROWSER, profile);
-  const cdp = await devtools(url);
+  const flags = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run"];
+  flags.push("--no-default-browser-check", "--hide-scrollbars", "about:blank");
+  let child, cdp;
   try {
+    child = spawn(process.env.IG_BROWSER, flags, { stdio: "ignore" });
+    child.once("error", (error) => (child.failed = error)); // a binary that does not start
+    cdp = await devtools(await address(child, profile));
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
     const send = (method, params) => cdp.send(method, params, sessionId);
@@ -118,15 +132,17 @@ async function frame(page, corpus, epoch, out, token) {
     }
     throw new Error(`not ready in ${WAIT / 1000} s; the page's line: "${second.status}"`);
   } finally {
-    await cdp.send("Browser.close").catch(() => {});
-    cdp.close();
-    if (child.exitCode === null) await Promise.race([new Promise((gone) => child.once("exit", gone)), sleep(10_000)]);
-    child.kill();
+    await cdp?.send("Browser.close").catch(() => {});
+    cdp?.close();
+    if (child && !child.failed && child.exitCode === null)
+      await Promise.race([new Promise((gone) => child.once("exit", gone)), sleep(10_000, null, { ref: false })]);
+    child?.kill();
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+// Run as a script, by any path to it (Node resolves its main module's real path).
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const [page, corpus, epoch, out] = process.argv.slice(2);
   const token = process.env.IG_API_TOKEN;
   if (!out || !/^\d+$/.test(epoch) || !token || !process.env.IG_BROWSER) {

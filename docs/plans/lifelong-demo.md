@@ -94,7 +94,7 @@ file and is taken again by the next run.
 
 | Keys | What | Read from |
 |---|---|---|
-| `act`, `epoch`, `batch`, `served_seconds` | the step; seconds from the batch's seal to the step | the epoch item |
+| `act`, `epoch`, `batch`, `seal_to_run_seconds` | the step; seconds from the batch's seal to its run's end | the epoch item |
 | `arrived.*`, `corpus.*` | documents, chunks and characters of the wave (negative for a retirement) and of the current corpus, by genre and language | the manifest less the retired |
 | `tokens` | the gateway's `ig_gateway_tokens_total` for the caller `ingestion`, as the counter stands | `demo.metrics` |
 | `counts.*` | the epoch's counts: concepts, memberships, anchors, `RELATED_TO` and co-mention pairs | `graph_api.epochs_v1` |

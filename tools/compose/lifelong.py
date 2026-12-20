@@ -37,7 +37,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, TypedDict
 
@@ -46,10 +46,11 @@ import httpx
 import numpy as np
 import psycopg
 import waves
-from ig_ingestion import loader, splitter
+from ig_ingestion import loader, worker
 
 sys.path.append(str(Path(__file__).resolve().parents[1] / "topology"))  # as pytest's `pythonpath` has it
 import topology  # noqa: E402
+from corpus import chunks as counted  # noqa: E402
 
 SCENARIO, FRAME = Path(__file__).with_name("lifelong.json"), Path(__file__).with_name("frame.mjs")
 NAME = re.compile(r"(?P<number>\d+)-(?P<topic>[^-]+)-(?P<language>[^-.]+)\.txt")
@@ -195,18 +196,6 @@ def ordered(texts: list[Text], act: Act) -> list[Text]:
     return [text for turn in itertools.zip_longest(*lanes) for text in turn if text is not None]
 
 
-def parse(data: bytes) -> str:
-    """A text as the ingestion worker reads it (`worker._parse`): UTF-8 without a byte-order mark, `\\n` breaks."""
-    return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
-
-
-def chunking() -> tuple[int, int, list[str]]:
-    """The `multilingual` chunking profile's size, overlap and separators, as ingestion registers it."""
-    profiles = json.loads(Path(loader.__file__).with_name("live.json").read_text(encoding="utf-8"))
-    [config] = [p["config"] for p in profiles if (p["kind"], p["name"]) == ("chunking", "multilingual")]
-    return config["chunk_size"], config["chunk_overlap"], config["separators"]
-
-
 def unique(rows: list[Row]) -> None:
     """Each repeated title told apart by its language, then also its topic, then also its id; only as far as needed."""
     forms: list[Callable[[Row], str]] = [
@@ -256,12 +245,11 @@ def assembled(acts: list[Act], texts: list[Text], titles: Mapping[str, str], cap
         raise SystemExit(f"two acts select: {', '.join(twice)}")
     if none := [f"{text.genre} {text.name}" for text in texts if text not in seen]:
         raise SystemExit(f"no act selects: {', '.join(none)}")
-    size, overlap, separators = chunking()
     found: dict[str, tuple[Row, bytes]] = {}
     held: set[str] = set()
     for act, text in sequence:
         saved = text.path.read_bytes()
-        content = parse(saved)
+        content = worker._parse(saved)  # as the ingestion worker reads it
         body = content.encode()
         if (digest := hashlib.sha256(body).hexdigest()) in held:
             continue
@@ -270,7 +258,7 @@ def assembled(acts: list[Act], texts: list[Text], titles: Mapping[str, str], cap
         title = titles.get(hashlib.sha256(saved).hexdigest(), text.path.stem)
         row = Row(id=id_, act=act.act, wave=0, genre=text.genre, topic=f"{text.genre}-{text.topic}",
                   language=text.language, title=title, sha256=digest, characters=len(content),
-                  chunks=len(splitter.split(content, size, overlap, separators)))  # fmt: skip
+                  chunks=counted(body))  # fmt: skip
         found[id_] = row, body
     rows = [row for row, _ in found.values()]
     unique(rows)
@@ -322,11 +310,6 @@ def composition(rows: list[Row], sign: int = 1) -> dict[str, Any]:
     return found
 
 
-def labelled(query: Query, corpus: str, run_id: str) -> list[tuple[Any, ...]]:
-    """`LABELS` for run `run_id`: (external id, level-1 community, its parent, chunks)."""
-    return query(LABELS, {"corpus": corpus, "run": run_id})
-
-
 def agreement(assigned: list[Any], truth: list[str]) -> tuple[float | None, float | None]:
     """`topology.agreement`, or no number for a labelling with fewer than two values."""
     return topology.agreement(assigned, np.array(truth)) if len(set(truth)) > 1 else (None, None)
@@ -358,7 +341,7 @@ def recorder(manifest: dict[str, Any], corpus: str, out: Path, reads: Reads) -> 
     labels = {row["id"]: {"topic": row["topic"], "genre": row["genre"], "language": row["language"]} for row in rows}
 
     def each(step: dict[str, Any]) -> dict[str, Any]:
-        epoch, seen = step["epoch"], datetime.now(UTC)
+        epoch = step["epoch"]
         frame = out / f"frame-{epoch['epoch']:03d}.png"
         reads.frame(epoch["epoch"], frame)
         if "wave" in step:
@@ -371,25 +354,28 @@ def recorder(manifest: dict[str, Any], corpus: str, out: Path, reads: Reads) -> 
         [(counts,)] = reads.query(COUNTS, {"corpus": corpus, "epoch": epoch["epoch"]})
         [(single, concepts, largest, members)] = reads.query(SHAPE, {"corpus": corpus})
         [(metrics,)] = reads.query(METRICS, {"run": run_id})
-        sealed = datetime.fromisoformat(epoch["batch"]["sealed_at"])
+        sealed, finished = (
+            datetime.fromisoformat(at) for at in (epoch["batch"]["sealed_at"], epoch["run"]["finished_at"])
+        )
         found: dict[str, Any] = {
             "act": act,
             "epoch": epoch["epoch"],
             "batch": epoch["through_batch_seq"],
-            "served_seconds": round((seen - sealed).total_seconds(), 1),
+            "seal_to_run_seconds": round((finished - sealed).total_seconds(), 1),
             "frame": frame.name if frame.exists() else None,
             "tokens": reads.tokens(),
             "shape.single": single / concepts if concepts else None,
             "shape.top10": largest / members if members else None,
         }
-        for name, part in (("arrived", composition(arrived, sign)), ("corpus", composition(current))):
+        parts = {"arrived": composition(arrived, sign), "corpus": composition(current)}
+        for name, part in parts.items():
             found |= {f"{name}.{kind}": part[kind] for kind in ("documents", "chunks", "characters")}
             found |= {f"{name}.{kind}.{v}": part[label][v][kind] for label in LABELLINGS[1:]
                       for v in part[label] for kind in ("documents", "chunks")}  # fmt: skip
         found |= flat("counts", counts or {}) | flat("run", metrics or {})
         found |= {f"{m['layer']}.{m['marker']}": m["value"] for m in step["health"]["markers"]}
-        found |= flat("labels", agreements(labelled(reads.query, corpus, run_id), labels))
-        return {"statistics": found, "arrived": composition(arrived, sign), "corpus": composition(current)}
+        found |= flat("labels", agreements(reads.query(LABELS, {"corpus": corpus, "run": run_id}), labels))
+        return {"statistics": found} | parts
 
     return each
 
@@ -410,8 +396,8 @@ def run(
     (out := folder / "runs" / name).mkdir(parents=True, exist_ok=True)
     if not (mark := out / "set.json").exists():  # with the gateway's counter as the run begins, for `table`
         mark.write_text(json.dumps({"manifest": digest, "corpus": corpus, "tokens": reads.tokens()}), encoding="utf-8")
-    elif json.loads(mark.read_text(encoding="utf-8"))["manifest"] != digest:
-        raise SystemExit(f"{out} holds the run of another set")
+    elif (held := json.loads(mark.read_text(encoding="utf-8")))["manifest"] != digest or held["corpus"] != corpus:
+        raise SystemExit(f"{out} holds the run of another set or corpus")
     api.put(f"/v1/corpora/{corpus}", json={"title": f"lifelong {folder.name}"}).raise_for_status()
     rows: list[Row] = manifest["documents"]
     parts: list[list[loader.Document]] = [[] for _ in range(max(row["wave"] for row in rows))]
@@ -523,10 +509,11 @@ def framer(page: str, corpus: str) -> Callable[[int, Path], None]:
     def frame(epoch: int, path: Path) -> None:
         if not os.environ.get("IG_BROWSER"):
             return
+        path.unlink(missing_ok=True)
         command = ["node", str(FRAME), page, corpus, str(epoch), str(path)]
         done = subprocess.run(command, capture_output=True, text=True, timeout=300)
-        if done.returncode:
-            raise SystemExit(f"the frame of epoch {epoch}: {done.stderr.strip()[-800:]}")
+        if done.returncode or not path.exists():
+            raise SystemExit(f"the frame of epoch {epoch}: {done.stderr.strip()[-800:] or 'none written'}")
 
     return frame
 

@@ -233,6 +233,7 @@ class Stand(Stack):
             body = answer.json()
             for item in body["items"]:
                 item["batch"] = {"batch_seq": item["through_batch_seq"], "sealed_at": "2026-12-20T10:00:00Z"}
+                item["run"] |= {"finished_at": "2026-12-20T10:00:42Z"}
             return httpx.Response(200, json=body)
         if path.endswith("/map"):
             node = {"node_ref": "community:1", "level": 2, "x": 0.1 * self.sealed, "y": 0.0, "r": 0.5}
@@ -272,10 +273,10 @@ class Live:
         path.write_bytes(b"png")
 
 
-def recorded(folder: Path, live: Live, stack: Stand | None = None) -> Stand:
+def recorded(folder: Path, live: Live, stack: Stand | None = None, corpus: str = "c") -> Stand:
     stack = stack or Stand()
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
-        lifelong.run(api, "c", folder, "r1", lifelong.Reads(live.query, live.tokens, live.frame), lambda _: None)
+        lifelong.run(api, corpus, folder, "r1", lifelong.Reads(live.query, live.tokens, live.frame), lambda _: None)
     return stack
 
 
@@ -300,7 +301,7 @@ def test_the_recorder_writes_each_epoch_s_statistics_and_frame_then_the_retireme
     assert first["run.changed"] == 0.25 and first["run.lineage.birth"] == 2 and first["run.seconds.detect"] == 0.1
     assert first["supergraph.communities_l2"] == 2.0 and first["latent.centring_shift_count"] == 1.0
     assert first["labels.chunks"] == 2 and first["labels.left_out"] == 1  # by chunk, not by document
-    assert first["served_seconds"] > 0
+    assert first["seal_to_run_seconds"] == 42.0  # the epoch's own clock: the same when a step is retaken
     assert steps[-1]["statistics"]["corpus.documents"] == len(rows) and steps[-1]["statistics"]["act"] == 4
     retired = found["retire"]["ids"]
     assert last["documents"] == {"deleted": len(retired)} == {"deleted": 1}
@@ -330,10 +331,35 @@ def test_a_step_whose_frame_fails_has_no_file_and_is_taken_again_the_steps_befor
 def test_a_run_folder_belongs_to_one_set(tmp_path: Path) -> None:
     folder = built(tmp_path)
     recorded(folder, Live())
+    with pytest.raises(SystemExit, match="another set or corpus"):
+        recorded(folder, Live(), corpus="c2")
     found = manifest(folder) | {"cap": 1}
     (folder / "manifest.json").write_text(json.dumps(found), encoding="utf-8")
     with pytest.raises(SystemExit, match="another set"):
         recorded(folder, Live())
+
+
+def test_a_frame_is_taken_only_with_a_browser_and_one_not_written_fails_the_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script, path = tmp_path / "frame.mjs", tmp_path / "frame-003.png"
+    monkeypatch.setattr(lifelong, "FRAME", script)
+    frame = lifelong.framer("http://page", "c")
+    monkeypatch.delenv("IG_BROWSER", raising=False)
+    frame(3, path)  # no browser: statistics only
+    assert not path.exists()
+    monkeypatch.setenv("IG_BROWSER", "a browser")
+    script.write_text(
+        "import { writeFileSync } from 'node:fs'; writeFileSync(process.argv[5], 'png');", encoding="utf-8"
+    )
+    frame(3, path)
+    assert path.read_bytes() == b"png"
+    script.write_text("", encoding="utf-8")  # exits 0 and writes nothing: the earlier file does not stand in
+    with pytest.raises(SystemExit, match="epoch 3: none written"):
+        frame(3, path)
+    script.write_text("console.error('not ready'); process.exit(1);", encoding="utf-8")
+    with pytest.raises(SystemExit, match="epoch 3: not ready"):
+        frame(3, path)
 
 
 def test_agreement_is_counted_by_chunk_against_each_label_and_none_for_a_label_with_one_value() -> None:
@@ -386,12 +412,12 @@ def test_the_labels_read_current_chunks_through_their_strongest_concept_in_the_s
 
         # a: a0 and a2 in m1, a1 in m2, so a document in two groups is two rows; b0 holds no concept, left out; b1 is
         # retired, u's chunk unsealed and o's of another corpus: none counted
-        assert lifelong.labelled(query, "c", run_id) == [
+        assert query(lifelong.LABELS, {"corpus": "c", "run": run_id}) == [
             ("a", ids["m1"], ids["t1"], 2),
             ("a", ids["m2"], ids["t2"], 1),
             ("b", None, None, 1),
         ]
-        assert lifelong.labelled(query, "c", other) == [
+        assert query(lifelong.LABELS, {"corpus": "c", "run": other}) == [
             ("a", more["m1"], more["t1"], 2),
             ("a", None, None, 1),
             ("b", None, None, 1),
