@@ -150,9 +150,9 @@ S2 Lifelong adaptive centring adds no stage; its live gate passed on 2026-12-20:
 genres, loaded through the stack in three waves with a retirement, was served at every step as the harness grows
 it, so new corpora on Qwen3 centre on their current rows ([report](../reports/adaptive-centring.md)). The lifelong
 demonstration adds no stage; its run was recorded on 2026-12-20: every saved text, 3,219 documents of four genres in
-three languages, loaded through the default stack in fifteen acts, one batch an epoch, with a retirement as the last,
-was served at each of its 63 epochs, a frame of the map and a statistics file each
-([report](../reports/lifelong-demo.md)).
+three languages (one refused by the remote embedding server), loaded through the default stack in fifteen acts, one
+batch an epoch, with a retirement as the last, was served at each of its 63 epochs, a frame of the map and a
+statistics file each ([report](../reports/lifelong-demo.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which

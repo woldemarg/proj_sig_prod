@@ -10,33 +10,37 @@ four genres (`g0` to `g3`), 60 topics, three languages, cut into 62 waves of at 
 [`tools/compose/lifelong.json`](../../tools/compose/lifelong.json), with a retirement of 170 documents as the last
 act. The stack is the default one (the Qwen3 embedder and the extractor on their remote servers, `qwen3-multilingual`
 growth, `multilingual` analytics), without a chat key, so the captions in the frames are top terms. The run was
-recorded by `lifelong.py run` one batch an epoch; the numbers below come from its step files through `lifelong.py
-table`, and the read-out marked so from the database at the last epoch. Texts, titles, frames and step files stay in
-the ignored `corpora/` folder: this report holds codes and aggregates.
+recorded by `lifelong.py run`, one batch an epoch. The numbers below come from its step files, most through
+`lifelong.py table`, the times from the files' own timestamps; the read-out marked so comes from the database at the
+last epoch; the stop's length, the other loads of the first wave and the embedder's probe come from the run's log.
+Texts, titles, frames and step files stay in the ignored `corpora/` folder: this report holds codes and aggregates.
 
 ## Answer
 
 - **The stack served every epoch.** 63 epochs, one batch each, 63 frames; 3,218 of 3,219 documents processed (one
   refused by the remote embedding server, below); every current chunk has a place in the served run at every step.
-- **The graph saturates, the map keeps its grain.** Concepts grew from 214 to 969 over the first genre's 18 topics,
-  then to 1,200 over the other 42 topics and three more genres. From act 8 the map holds 18 to 27 domains and 52 to 65
-  groups, whatever arrives.
+- **The graph saturates, the map keeps its grain.** Concepts grew from 214 to 969 over the first 18 of the first
+  genre's topics, then to 1,200 over the other 42 topics and three more genres. From act 8 the map held 18 to 27
+  domains and 52 to 65 groups through everything that arrived after it.
 - **A topic in a new language joins its island.** Act 4 (the first topic again, in two new languages) added no concept
   and no group, and the language split read 1.8 %. It stayed under 3 % through act 9 and rose to about 8 % when the
   second and third genres arrived in their other languages.
-- **Early topics keep islands of their own; late ones share.** At the end each of the first six topics is its own
-  domain's largest topic with 83 % of its chunks there; of the 18 topics of act 14, the last to arrive, 7 are a
-  group's largest, with about half of a topic's chunks in one group.
+- **Early topics lead domains; late ones share groups.** At the end each of the first six topics is the most frequent
+  topic of a domain, and 65 % of their chunks sit in a domain their own topic leads. Of the 18 topics of act 14, the
+  last to arrive, 7 lead a group and 2 a domain, with about half of a topic's chunks in one group.
 - **Forgetting subtracts.** The retirement took 4,659 chunks and 11,952 memberships; 7 concepts were left without a
-  chunk and went dormant, with the 16 pairs the active graph lost; the map kept its 63 groups.
-- **The pace grows with the corpus,** from a median of 25 s between a batch's seal and its served run under 10,000
-  chunks to 92 s between 40,000 and 50,000.
+  chunk and went dormant, and the active graph ended 16 pairs smaller. The map still has 63 groups.
+- **The pace grows with the corpus,** from a median of 25 s between a batch's seal and the end of its analytics run
+  under 10,000 current chunks to 93 s over 40,000.
 - **Islands change places.** In 23 of 62 steps the top-level communities present in both epochs moved by more than a
   fifth of the map's diameter (median): an animation of the frames will jump there.
+- **One run.** Four loads of the first wave grew 166 to 214 concepts from the same texts, so a difference of a few
+  concepts or groups between two acts is this run's observation, not a property.
 
 ## The acts
 
-`acts.md` as the run wrote it; one row an act, read at the act's last epoch.
+The numbers of `acts.md` as the run wrote them, one row an act, read at the act's last epoch; the first column is
+shortened here.
 
 | Act: what arrived | Documents · tokens read, millions | Concepts · `RELATED_TO` pairs | Domains · groups | Largest domain, % | Single-membership concepts, % | Topic purity of the groups, % | Language split, % · centring moves |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -58,88 +62,94 @@ the ignored `corpora/` folder: this report holds codes and aggregates.
 
 The columns are defined in the plan. Three of them need their neighbour to be read:
 
-- **Topic purity** falls as topics outnumber groups: 60 topics end in 63 groups. The chance-corrected agreement of
-  level 1 with topic (AMI, in `epochs.csv`) was 0.68 after act 5, 0.54 after act 6, 0.47 after act 7, and between 0.43
-  and 0.45 from act 9 to the end.
-- **Largest domain** is held under a bound that narrows as the map widens (`max_share_l2` 0.5 over the root of the
-  map's width against `reference_concepts`): 0.50 at act 1, 0.35 at acts 3 to 5, 0.25 at act 6, 0.227 at the end. No
-  epoch's largest domain is over its bound.
+- **Topic purity** falls as the groups a topic can have fall: 14 groups for 2 topics after act 2, 41 for 18 after act
+  6, 63 for 60 at the end. The chance-corrected agreement of level 1 with topic (AMI, in `epochs.csv`) was 0.68 after
+  act 5, 0.54 after act 6, 0.47 after act 7, and between 0.43 and 0.45 at the act ends from act 9 on.
+- **Largest domain** is under a bound that narrows as the map widens (`max_share_l2` 0.5 over the root of the map's
+  width against `reference_concepts`): 0.50 at act 1, 0.35 at acts 3 to 5, 0.25 by the end of act 6, 0.227 at the end.
+  While one domain holds more than the bound, level 2 is detected again at a higher resolution: that happened in 13
+  epochs (1 to 4, 41 to 48 and 51). No epoch's largest domain is over its bound.
 - **Tokens read** are the embedding model's own count, 197 a chunk on average, the overlap of neighbouring chunks
   counted in both.
 
 ## What each act did
 
-**I. Islands (acts 1 to 5, epochs 1 to 8).** One topic of ten documents is already laid out as 4 domains and 11
-groups: a map divides whatever it holds, so "one island" is not what a single topic looks like. The second topic added
-104 concepts, one domain and three groups, and the groups read 96 % pure by topic: it went beside the first, not into
-it. Four more topics at once gave 7 domains for 6 topics. Act 4 is the clearest step of the run: the first topic in
-two new languages, 592 chunks, added no concept (509 to 509), took one group away (20 to 19) and read a language split
-of 1.8 %. The other five topics in the new languages added 8 concepts and no domain; the split read 2.2 %.
+**I. Islands (acts 1 to 5, epochs 1 to 8).** One topic of ten documents is laid out as 4 domains and 11 groups, not as
+one island: one domain would hold more than the bound of 0.50, so level 2 was detected at resolution 0.7, where the
+profile's is 0.25. The second topic added 104 concepts, one domain and three groups, and the groups read 96 % pure by
+topic: it went beside the first, not into it. Four more topics at once gave 7 domains for 6 topics. Act 4 is the
+clearest step of the run: the first topic in two new languages, 592 chunks, added no concept (509 to 509), left one
+group fewer (20 to 19) and read a language split of 1.8 %. The other five topics in the new languages added 8 concepts
+and no domain; the split read 2.2 %.
 
 **II. The genre widens (act 6, epochs 9 to 17).** Twelve new topics, one at a time, 7,830 chunks: concepts 517 to 969,
 groups 20 to 41, domains 7 to 15; the detection recorded 37 births of communities and 9 deaths. New topics made new
 groups, and the purity of the groups fell from 91 % to 55 % (AMI 0.68 to 0.54): the groups no longer hold one topic
-each. At the end of the run 9 of these 12 topics are still a group's largest.
+each. At the end of the run 9 of these 12 topics lead a group.
 
 **III. One language, new genres (acts 7 to 9, epochs 18 to 32).** The second genre added 94 concepts, 10 groups and 3
-domains, the third 51, 3 and 1. The adaptive centring's frame moved four times in each of the two acts (nine times in
-the nine epochs of act 6): a new genre moves a script's mean as a new topic does. The 601 short documents of act 9
-added 29 concepts and no group; concepts with a single membership stayed at 3 %, so short texts did not crumble the
-graph. Level 1's agreement with genre (AMI) was 0.09 after act 7 and 0.20 after act 8: groups are not genres.
+domains, the third 51, 3 and 1. The adaptive centring's frame moved four times in each of the two acts; it had moved
+nine times in the nine epochs of act 6. The 601 short documents of act 9 added 29 concepts and no group, and the share
+of concepts with a single membership did not rise (3.9 % to 3.4 %): short texts did not crumble the graph. Level 1's
+agreement with genre (AMI) was 0.09 after act 7 and 0.20 after act 8: groups are not genres.
 
 **IV. Other languages on known ground (acts 10 to 12, epochs 33 to 48).** The second genre in its other languages
 added 33 concepts; the third added 4, the mixed short documents 6. The language split rose from 2.8 % to 7.6 % in act
-10 and stayed at about 8 %: these genres' translations share groups less than the first genre's do. From epoch 41 to
-48 the largest domain at the profile's resolution was over its bound (22.8 %), so level 2 was detected at higher
-resolutions (0.5 to 0.8, where the profile's is 0.25): 22 to 27 domains, against 18 to 20 in the eight epochs before
-and the eight after.
+10 and stayed at about 8 %. The figure is pooled over every topic held in more than one language, and no split was
+read by genre, so it says only that these genres' documents in other languages share groups less than the first
+genre's did. From epoch 41 to 48 the largest domain at the profile's resolution was over its bound (22.8 %), so level
+2 was detected at higher resolutions (0.5 to 0.8): 22 to 27 domains, against 18 to 20 in the eight epochs before and
+the eight after.
 
 **V. Focus and return (acts 13 and 14, epochs 49 to 62).** One topic alone, 964 chunks, added 2 concepts and no group;
 level 2 came back to the profile's resolution, so the domains fell from 23 to 19 though little had arrived. Act 14 is
 where the map did least of what its sentence says: 18 topics never seen, 10,462 chunks, added 12 concepts, 4 groups
 and 2 domains. The detection recorded 34 births and 28 deaths of communities, the purity fell from 34 % to 31 %, and
-at the end 7 of the 18 topics are a group's largest. The new topics are not scattered (a topic's largest group holds
-49 % of its chunks on average), but they share their groups with other topics.
+at the end 7 of the 18 topics lead a group. The new topics are not scattered (a topic's largest group holds 49 % of
+its chunks on average), but they share their groups with other topics.
 
 **VI. Forgetting (act 15, epoch 63).** 170 documents retired, 4,659 chunks: memberships fell from 123,492 to 111,540,
-7 concepts were left without a chunk and are dormant, and the active graph lost 16 pairs (8,982 to 8,966). The map
-kept 63 groups and went from 21 domains to 20; the frame moved once (40 to 41); the language split fell from 6.9 % to
-6.3 %. The run on the batch of retirements was served 82 s after its seal.
+7 concepts were left without a chunk and are dormant, and the active graph ended 16 pairs smaller (8,982 to 8,966).
+The map still has 63 groups, with 2 deaths and 1 split among its communities, and went from 21 domains to 20; the
+frame moved once (40 to 41); the language split fell from 6.9 % to 6.3 %. The analytics run on the batch of
+retirements ended 83 s after its seal.
 
 ## The last epoch against the labels (read-out)
 
 From the database at epoch 63, by the labels' rule of the plan: each current chunk in the group of its strongest
-concept. "Its own" means the group's most frequent topic is the chunk's.
+concept. A topic leads a group, or a domain, when it is the most frequent topic there.
 
-| Cohort | Chunks | Topics | Level 1: chunks in a group of their topic, % | Level 1: topics that are a group's largest | Level 1: a topic's share in its largest group, % | Level 2: topics that are a domain's largest | Level 2: a topic's share in its largest domain, % |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `g0`, topics 1–6 (acts 1 to 5) | 4,912 | 6 | 70.5 | 6 | 57 | 6 | 83 |
-| `g0`, topics 7–18 (act 6) | 7,830 | 12 | 32.8 | 9 | 42 | 5 | 60 |
-| `g0`, topics 19–36 (act 14) | 10,462 | 18 | 26.2 | 7 | 49 | 2 | 58 |
-| `g1` (half retired) | 4,454 | 8 | 26.1 | 6 | 30 | 2 | 44 |
-| `g2` | 8,515 | 8 | 25.7 | 4 | 61 | 1 | 81 |
-| `g3` | 7,893 | 8 | 24.6 | 6 | 35 | 3 | 42 |
+| Cohort | Chunks | Topics | Level 1: topics that lead a group | Level 1: chunks in a group their topic leads, % | Level 1: a topic's share in its largest group, % | Level 2: topics that lead a domain | Level 2: chunks in a domain their topic leads, % | Level 2: a topic's share in its largest domain, % |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `g0`, topics 1–6 (acts 1 to 5) | 4,912 | 6 | 6 | 70.5 | 57 | 6 | 65.2 | 83 |
+| `g0`, topics 7–18 (act 6) | 7,830 | 12 | 9 | 32.8 | 42 | 5 | 25.8 | 60 |
+| `g0`, topics 19–36 (act 14) | 10,462 | 18 | 7 | 26.2 | 49 | 2 | 11.9 | 58 |
+| `g1` (half retired) | 4,454 | 8 | 6 | 26.1 | 30 | 2 | 16.2 | 44 |
+| `g2` | 8,515 | 8 | 4 | 25.7 | 61 | 1 | 11.3 | 81 |
+| `g3` | 7,893 | 8 | 6 | 24.6 | 35 | 3 | 15.8 | 42 |
 
-The order of arrival shows: the topics that came while the map was small each hold a domain; a topic that came to a
-map of a thousand concepts is concentrated in one or two groups it shares. `g2` is the other pattern: its eight topics
-sit together (81 % of a topic in its largest domain, and one of the eight is a domain's largest), so the genre reads
-mostly as one domain and its topics do not separate at the top level. 35 of the 63 groups hold less than 80 % of one
-genre.
+With the order of arrival: the six topics that came while the map was small each lead a domain, six domains in all,
+and for five of them that domain is also the topic's largest. A topic of act 14, which came to a map of a thousand
+concepts, has about half its chunks in one group, which it shares: 7 of the 18 lead one. One run cannot separate the
+order of arrival from the topics themselves. `g2` is another pattern: a topic has 81 % of its chunks in its largest
+domain and only one of the eight leads a domain, so the genre reads mostly as one domain and its topics do not
+separate at the top level. 35 of the 63 groups hold less than 80 % of one genre.
 
 ## The pace
 
-Seconds from a batch's seal to its run being served, by the corpus's current chunks:
+Seconds from a batch's seal to the end of its analytics run (the layout's build and the switch to the served run come
+after, a few seconds), by the corpus's current chunks:
 
 | Current chunks | Steps | Median, s | Largest, s |
 |---|---:|---:|---:|
 | under 10,000 | 13 | 25 | 141 |
 | 10,000 to 20,000 | 13 | 41 | 46 |
 | 20,000 to 30,000 | 12 | 50 | 57 |
-| 30,000 to 40,000 | 13 | 68 | 88 |
-| 40,000 to 50,000 | 12 | 92 | 102 |
+| 30,000 to 40,000 | 14 | 69 | 88 |
+| over 40,000 | 11 | 93 | 102 |
 
-The two largest values under 10,000 chunks are the first and third epochs (139 s and 141 s). The whole recording took
-2 h 58 min from the first seal to the last served run, of which 23 minutes were the stop described below. The median
+The two largest values under 10,000 chunks are the first and third epochs (138 s and 141 s). The whole recording took
+2 h 58 min from the first seal to the last run's end, of which 23 minutes were the stop described below. The median
 time between two seals was 133 s: the documents' processing, the wait above (52 s at the median over the run), the
 step's statistics and its frame.
 
@@ -147,10 +157,12 @@ step's statistics and its frame.
 
 `moved` is the median distance the top-level communities present in two consecutive epochs travelled, as a share of
 the map's diameter. Over 62 steps its median is 0.046; it is over 0.05 in 30 steps, over 0.10 in 28 and over 0.20 in
-23, with a largest value of 0.60. The layout packs the top level again for every run, largest first, so an island
-changes place when the order of sizes changes. The frames are same-size captures of a fresh page each, so they line
-up; where an island sits in each is that run's layout. A layout that keeps an island's place between runs is a change
-in the navigation service, outside this work (issue #330).
+23, with a largest value of 0.60. The layout packs the top level again for every run, by area, largest first, so
+places follow the order of sizes and the set of islands. That order changed in 59 of the 62 steps, and the set in 34.
+Every one of the 23 steps over 0.20 came with a change among the six largest circles, but so did 21 of the 32 steps
+that moved 0.05 or less: a changed order is needed for a jump and does not always make one. The frames are same-size
+captures of a fresh page each, so they line up; where an island sits in each is that run's layout. A layout that keeps
+an island's place between runs is a change in the navigation service, outside this work (issue #330).
 
 ## The run's controls
 
@@ -162,8 +174,11 @@ in the navigation service, outside this work (issue #330).
   analytics run the active ones. The table's graph column reads the served run for that reason.
 - Step 49's file has an empty list of sealed batches: its batch had been sealed before the stop, and the step was
   taken again on the resume. Its epoch and batch are the 49th.
-- One document of 3,219 failed (0.03 %; the stop rule was 5 %): the gateway answered 502, not retryable, for its
-  embedding, the remote server's refusal of its text. The set's other texts went through.
+- One document of 3,219 failed (0.03 %; the issue's stop rule is 5 %): the gateway answered 502, not retryable, for
+  its embedding, the remote server's refusal of its text. The set's other texts went through.
+- The rehearsal before the recording (part I, eight epochs of an earlier load of the same set) held the plan's checks:
+  act 1's run was served within the deadline, the token counter rose with it, a second capture of the newest epoch
+  from a fresh page equalled its frame below the header's status line, and these controls held on its eight steps.
 
 ## What the run found in the tools
 
@@ -176,20 +191,22 @@ Both are fixed in the recorder's pull request (#329), with their tests.
 - **The graph column after a retirement.** It read the epoch's counts, which still hold the dormant concepts, and
   showed 1,200 concepts and 8,989 pairs for act 15. It now reads the served run: 1,193 and 8,966.
 
-## Not reproducible to the digit
+## A re-run gives other counts
 
-The procedure is reproducible; the numbers are not, to the digit. The remote embedder returns vectors that differ in
-their last digits between two calls on the same texts (largest difference 1.6e-4 in a coordinate, smallest cosine
-0.9999992 on one request sent twice). Four loads of the first wave, 662 chunks and 91,426 tokens each time, grew 166,
-170, 212 and 214 concepts. A re-run will follow the same acts and give a map of the same kind, not the same counts.
+The procedure is reproducible; the counts are not. Four loads of the first wave, 662 chunks and 91,426 tokens each
+time, grew 166, 170, 212 and 214 concepts, in 10 to 13 groups and 4 or 5 domains: a spread of 29 % of the smallest on
+the same texts. The likely cause, not tested on identical vectors, is the remote embedder: it returns vectors that
+differ in their last digits between two calls on the same texts (largest difference 1.6e-4 in a coordinate, smallest
+cosine 0.9999992 on one request sent twice). A re-run will follow the same acts; its counts, and every difference of a
+few concepts or groups this report quotes between two acts, will be its own.
 
 ## Left for the owner
 
 - **Islands' places.** A layout that keeps places would make the frames an animation without jumps; the numbers above
   are its measure (issue #330).
-- **Late topics share groups.** The grain was set on a map of 36 topics; with 60 topics and four genres the map still
-  holds about 20 domains and 60 groups. Whether a wider corpus should get a finer map is a calibration question this
-  run only shows.
+- **Late topics share groups.** The grain's reference width, 246 concepts, was set in the scale rehearsal on its
+  calibration graphs ([report](scale-rehearsal-experiments.md)); this map is five times as wide, with 60 topics and
+  four genres, and holds about 20 domains and 60 groups. Whether a wider corpus should get a finer map is a
+  calibration question this run only shows.
 - **An epoch's counts after a retirement** include the concepts the retirement emptied; the served run's do not.
-- **Summaries.** The recording ran without a chat key. After it, the scratch stack's gateway was given the key and the
-  corpus the `summary` profile, so the page there writes summaries on request; no frame shows one.
+- **Summaries.** The recording ran without a chat key, so no frame shows a summary.
