@@ -424,6 +424,7 @@ def test_the_labels_read_current_chunks_through_their_strongest_concept_in_the_s
         ]
         # the recorder's other reads, on the same tables: k1 (3 memberships) and k2 (1) active, k3 dormant
         assert query(lifelong.SHAPE, {"corpus": "c"}) == [(1, 2, 4, 4)]
+        json.dumps(query(lifelong.SHAPE, {"corpus": "c"}))  # numbers a step file can hold: no `Decimal` from a sum
         assert query(lifelong.COUNTS, {"corpus": "c", "epoch": 1}) == [({},)]
         assert query(lifelong.METRICS, {"run": run_id}) == [({},)]
 

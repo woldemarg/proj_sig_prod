@@ -60,14 +60,14 @@ TOKENS, CALLER = "ig_gateway_tokens_total", "ingestion"  # the gateway's counter
 Query = Callable[[str, dict[str, Any]], list[tuple[Any, ...]]]
 
 # An epoch's counts (graph_api.epochs_v1); the active concepts' memberships: one-membership concepts, concepts, the ten
-# largest's and all; a run's metrics (analytics_api.runs_v1).
+# largest's and all (a sum is `numeric`, cast: a step file holds no `Decimal`); a run's metrics (analytics_api.runs_v1).
 COUNTS = "SELECT counts FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s AND epoch = %(epoch)s"
 SHAPE = """
 SELECT count(*) FILTER (WHERE member_count = 1), count(*),
-       (SELECT coalesce(sum(member_count), 0) FROM (
+       (SELECT coalesce(sum(member_count), 0)::bigint FROM (
             SELECT member_count FROM graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND status = 'active'
             ORDER BY member_count DESC LIMIT 10) top),
-       coalesce(sum(member_count), 0)
+       coalesce(sum(member_count), 0)::bigint
 FROM graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND status = 'active'
 """
 METRICS = "SELECT metrics FROM analytics_api.runs_v1 WHERE run_id = %(run)s"
@@ -398,7 +398,7 @@ def run(
         mark.write_text(json.dumps({"manifest": digest, "corpus": corpus, "tokens": reads.tokens()}), encoding="utf-8")
     elif (held := json.loads(mark.read_text(encoding="utf-8")))["manifest"] != digest or held["corpus"] != corpus:
         raise SystemExit(f"{out} holds the run of another set or corpus")
-    api.put(f"/v1/corpora/{corpus}", json={"title": f"lifelong {folder.name}"}).raise_for_status()
+    api.put(f"/v1/corpora/{corpus}", json={"title": folder.name}).raise_for_status()
     rows: list[Row] = manifest["documents"]
     parts: list[list[loader.Document]] = [[] for _ in range(max(row["wave"] for row in rows))]
     for row in rows:
