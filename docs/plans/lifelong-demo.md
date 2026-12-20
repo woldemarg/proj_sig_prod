@@ -8,7 +8,8 @@ that keeps growing while the subject, the genre and the language of its document
 text the earlier experiment rounds saved, loaded from local files in fifteen named acts, one batch an epoch, with a
 frame of the map and a statistics file for every epoch, so the frames can later be joined into an animation.
 
-Issues: #327 (the set, the scenario and the recorder), #328 (the recorded run and its report).
+Issues: #327 (the set, the scenario and the recorder), #328 (the recorded run and its
+[report](../reports/lifelong-demo.md)).
 
 Nothing in it calls a public source. The texts, their titles, the frames and the step files carry topic words, so
 they stay in one git-ignored folder (`/corpora/`) and never enter the repository; the repository holds the tools,
