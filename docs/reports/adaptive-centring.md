@@ -24,9 +24,10 @@ at the last step lie within the finalist's range over S2.1's five growth seeds, 
 read holds:
 
 - no concept's stamp moved without a pull, a mint or a lost member;
-- the three markers equal the frame's values in every served report;
+- the three markers equal the frame's values in the four step-end reports;
 - the 1,503 passports of the four steps' epochs hold the representative chunks the run's frame gives, 443 of them
-  written after the batch of retirements moved the means.
+  written after the batch of retirements moved the means. A passport written while a move commits is held by S2.2's
+  database test, not by this gate.
 
 So S2.1's verdict and the owner's decision to build stand for the product: `services/graph/src/ig_graph/live.json`
 gives `qwen3-multilingual` the keys `prior_strength_rows` 1,500 and `centring_shift_threshold` 0.015, and
@@ -120,11 +121,13 @@ vectors' last bits alone move a growth run, which is why the plan replays rather
   holds a membership assigned after the earlier step's batch) or lost a member. 365, 118 and 232 centroids moved
   with their stamp unchanged, all in steps where the means moved (8, 1 and 5 times). No restamp is unexplained.
   A move rewrites every centroid of the run without restamping it, so passports refresh only what a batch touched.
-- **Markers.** In every served report, `centring_prior_weight`, `centring_pending_drift` and `centring_shift_count`
-  equal the values the run's columns give.
+- **Markers.** In the four step-end reports, `centring_prior_weight`, `centring_pending_drift` and
+  `centring_shift_count` equal the values the run's columns give.
 - **Passports.** At every step the snapshot recomputed, from the run's frame, the representative chunks of every
   passport written for the step's epoch, and compared them with the stored ones: 1,503 passports, none differs.
-  At the retirement step the 443 passports were refreshed after that batch moved the means.
+  At the retirement step the 443 passports were refreshed after that batch moved the means. Each snapshot was taken
+  at idle, after its step's last move. A passport refreshed while a move commits reads one frame by S2.2's database
+  test (`tests/test_description_concepts.py`), which this gate does not repeat.
 
 ## Deviations
 
@@ -136,11 +139,31 @@ vectors' last bits alone move a growth run, which is why the plan replays rather
 - **The first wave was restarted.** It was started without one wave a directory, so the loader would have cut the
   first genre into four waves. It was stopped after 83 of 334 documents were registered and before any seal, and
   rerun as one wave. The loader is idempotent per document and seals only at its end, so the wave is one load in
-  the same document order.
+  the same document order. `waves.py` now cuts every directory into `--waves` parts, one by default, so a step's
+  call no longer depends on how many directories it names.
 
 ## What this does not show
 
 The pair's gain over the profile's means is S2.1's, read on the harness at five growth seeds; the gate shows that the
 product grows what the harness grows, not a new gain. The limits S2.1 recorded stand: rule 4b's miss in four of
 seven cells ([harness report](adaptive-centring-harness.md)), the frame of untouched concepts' weights and
-representative chunks, and the stream's single order.
+representative chunks, and the stream's single order. Besides:
+
+- **Which deployments take it.** A corpus created without profiles binds `${IG_EMBEDDER}-multilingual`
+  (`deploy/compose/models.yaml`). Only a stack whose `IG_EMBEDDER` is `qwen3` binds the pair; Compose's default
+  embedder is Gemini, whose profile keeps its means.
+- **Taking it back.** A corpus created without profiles binds the newest registered profile of the name, and a
+  profile's id is its body's hash, registered once. Once a stack has registered `5799069d212a`, reverting
+  `live.json` registers nothing new. New corpora go back to the profile's means only by an explicit binding of the
+  old profile, or by a profile registered after it.
+- **Existing corpora.** A corpus bound earlier changes only by a `regrow` that rebinds its growth profile. No live run
+  regrew one; S2.2's database tests hold a regrow under the keys.
+- **The served map while the means move.** The means moved in 24 of the 29 batches (10 of 11, 8 of 9, 1 of 1, 5 of
+  8). The four step-end runs' `changed`, the share of the previous run's concepts that left their community's
+  continuation, reads 0.014, 0.000, 0.302 and 0.044; the 0.302 is the batch of retirements, which also moved the
+  means once, and nothing here separates the two causes. No stack under the profile's means was loaded beside it, so
+  how much more the served map changes under the pair is not measured.
+- **Scale.** The pair keeps more concepts on the same rows: in S2.1 793 against the profile's 415 on `mg` at `w3`,
+  880 against 538 on `w24h` by topics. Here 680 concepts hold 25,186 rows, one for about 37. Every bound that follows
+  the concept count (the engine's all-pairs steps in its exact modes, a move's rewrite) is reached at fewer
+  documents than under the profile's means; when Stage 5's approximate modes start is the owner's call.

@@ -2,17 +2,17 @@
 `docs/plans/adaptive-centring.md`):
 
     IG_API_TOKEN=<operator's token> uv run python tools/compose/waves.py <API URL> <corpus_id> <directory>... <out> \
-        [--waves 4] [--retire <titles.json> --after <n>]
+        [--waves <n>] [--retire <titles.json> --after <n>]
 
-One directory's text files, in path order, are cut into `--waves` contiguous parts; several directories are one wave
-each, in the order given. Each wave is loaded as `ig_ingestion.loader` loads a directory (one submission, then sealed
-until nothing is pending). The load then waits until the corpus's newest epoch covers its newest sealed batch and the
-run on that epoch is served. Only then does the next wave start, so the coalescing of runs (PL-106) skips no wave's
-epoch. After each wave it reads, as an operator, the corpus's status, the served run's health report and the map's
-top level, and writes them to `<out>/wave-<n>.json`. With `--retire`, a JSON list of document titles, the documents
-of those titles are deleted after wave `--after` and sealed as a batch of retirements only, which is waited for and
-read in the same way into `<out>/retirement.json`. A run not served within the deadline stops the load; a re-run
-resumes at the first step without its file.
+Each directory's text files, in path order, are cut into `--waves` contiguous parts (one by default), the directories in
+the order given: a directory a wave, or one directory in quarters with `--waves 4`. Each wave is loaded as
+`ig_ingestion.loader` loads a directory (one submission, then sealed until nothing is pending). The load then waits
+until the corpus's newest epoch covers its newest sealed batch and the run on that epoch is served. Only then does the
+next wave start, so the coalescing of runs (PL-106) skips no wave's epoch. After each wave it reads, as an operator, the
+corpus's status, the served run's health report and the map's top level, and writes them to `<out>/wave-<n>.json`. With
+`--retire`, a JSON list of document titles, the documents of those titles are deleted after wave `--after` and sealed as
+a batch of retirements only, which is waited for and read in the same way into `<out>/retirement.json`. A run not served
+within the deadline stops the load; a re-run resumes at the first step without its file.
 """
 
 import argparse
@@ -35,10 +35,8 @@ def parts(documents: list[Any], waves: int) -> list[list[Any]]:
 
 
 def waves_of(directories: list[Path], count: int) -> list[list[loader.Document]]:
-    """One directory cut into `count` waves, or several directories a wave each."""
-    if len(directories) == 1:
-        return parts(list(loader.directory(directories[0])), count)
-    return [list(loader.directory(directory)) for directory in directories]
+    """Each directory cut into `count` waves, in the order given."""
+    return [part for directory in directories for part in parts(list(loader.directory(directory)), count)]
 
 
 def read(api: httpx.Client, path: str, **params: Any) -> Any:
@@ -120,9 +118,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("api", help="the API's base URL: the edge proxy's")
     parser.add_argument("corpus_id")
-    parser.add_argument("directory", type=Path, nargs="+", help="one directory cut into waves, or a directory a wave")
+    parser.add_argument("directory", type=Path, nargs="+", help="the directories, each cut into `--waves` waves")
     parser.add_argument("out", type=Path)
-    parser.add_argument("--waves", type=int, default=4, help="one directory's waves")
+    parser.add_argument("--waves", type=int, default=1, help="each directory's waves")
     parser.add_argument("--retire", type=Path, help="a JSON list of the titles of the documents to retire")
     parser.add_argument("--after", type=int, help="the wave after which they retire")
     args = parser.parse_args()

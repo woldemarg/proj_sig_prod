@@ -16,15 +16,35 @@ def test_a_directory_is_cut_into_contiguous_parts_in_path_order() -> None:
     assert sum(waves.parts(list(range(37)), 4), []) == list(range(37))
 
 
-def test_one_directory_is_cut_into_its_waves_and_several_are_one_wave_each(tmp_path: Path) -> None:
+def test_every_directory_is_cut_into_its_waves_in_the_order_given(tmp_path: Path) -> None:
     for name, files in (("a", ["1", "2", "3"]), ("b", ["4"])):
         (tmp_path / name).mkdir()
         for file in files:
             (tmp_path / name / f"{file}.txt").write_text(file, encoding="utf-8")
-    titles = [[title for _, title, *_ in wave] for wave in waves.waves_of([tmp_path / "a"], 2)]
-    assert titles == [["1"], ["2", "3"]]
-    titles = [[title for _, title, *_ in wave] for wave in waves.waves_of([tmp_path / "a", tmp_path / "b"], 2)]
-    assert titles == [["1", "2", "3"], ["4"]]
+
+    def titles(directories: list[str], count: int) -> list[list[str]]:
+        found = waves.waves_of([tmp_path / name for name in directories], count)
+        return [[title for _, title, *_ in wave] for wave in found]
+
+    assert titles(["a"], 1) == [["1", "2", "3"]]
+    assert titles(["a"], 2) == [["1"], ["2", "3"]]
+    assert titles(["a", "b"], 1) == [["1", "2", "3"], ["4"]]  # a directory a wave, as a step's load names them
+    assert titles(["a", "b"], 2) == [["1"], ["2", "3"], [], ["4"]]  # whatever the number of directories
+
+
+def test_a_directory_is_one_wave_unless_waves_says_otherwise(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a").mkdir()
+    for file in ("1", "2"):
+        (tmp_path / "a" / f"{file}.txt").write_text(file, encoding="utf-8")
+    loaded: list[list[list[Any]]] = []
+    monkeypatch.setenv("IG_API_TOKEN", "token")
+    monkeypatch.setattr(waves, "load", lambda api, corpus, found, out, **_: loaded.append(found))
+    for more in ([], ["--waves", "2"]):
+        monkeypatch.setattr(
+            "sys.argv", ["waves.py", "http://stack", "c", str(tmp_path / "a"), str(tmp_path / "out"), *more]
+        )
+        waves.main()
+    assert [len(found) for found in loaded] == [1, 2]
 
 
 class Stack:
@@ -165,7 +185,7 @@ def test_a_retirement_without_its_wave_is_refused_before_anything_is_read(
 ) -> None:
     monkeypatch.setenv("IG_API_TOKEN", "token")
     argv = ["waves.py", "http://stack", "c", str(tmp_path), str(tmp_path / "out"), "--retire", str(tmp_path / "t.json")]
-    monkeypatch.setattr("sys.argv", argv + after)  # one directory in the default four waves
+    monkeypatch.setattr("sys.argv", argv + after)  # one directory, one wave by default
     with pytest.raises(SystemExit):
         waves.main()
     assert refusal in capsys.readouterr().err
