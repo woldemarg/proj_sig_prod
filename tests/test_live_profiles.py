@@ -3,6 +3,7 @@
 worker back."""
 
 import json
+import tomllib
 from pathlib import Path
 from typing import Any, cast
 
@@ -84,6 +85,15 @@ def test_the_multilingual_extractor_names_the_reference_s_labels_but_date_and_pa
     header = recorded["cache"]["header"]["config"]["labels"]
     assert labels["parity"] == header and len(header) == 7 and "date" in header
     assert labels["multilingual"] == [label for label in header if label != "date"]
+
+
+def test_the_lock_installs_the_gliner_every_real_extractor_pins() -> None:
+    """The library's version is part of an extractor profile and of its id (03 §9): the model image installs the
+    lock's, and `extract.load` refuses another, so the lock moves only with new extractor profiles."""
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    locked = {package["version"] for package in lock["package"] if package["name"] == "gliner"}
+    pinned = {p["config"]["library"]["version"] for p in profile_set("ig_entity") if "library" in p["config"]}
+    assert locked == pinned
 
 
 @needs_database
