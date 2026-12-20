@@ -344,7 +344,7 @@ HTTP responses wrap it as `{"error": {...}}`.
 | `content_rejected` | 422 | false | `llm-gateway`: a refusal, or an empty completion with no fallback left (a cut-off answer is `finish_reason = length`, PL-62); `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
 | `profile_mismatch` | 409 | false | a stored row or a model endpoint does not match the bound profile |
 | `lease_lost` | — (jobs only) | true | the worker lost its lease |
-| `internal_error` | 500 | true | anything else |
+| `internal_error` | 500 | true (false when a growth job's replay of a batch's pulls misses the engine's centroids, [04 §7.2](../services/04-graph-ssd.md#72-latent-growth)) | anything else |
 
 A job fails with `retryable = false` only when repeating the job with the same input cannot succeed.
 
@@ -383,6 +383,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `graph_api.chunk_entities_v1` | `graph` | `chunk_id`, `entity_id`, `link_type`, `corpus_id`, `score` | `analytics`, `description`, `navigation` |
 | `graph_api.entity_comention_v1` | `graph` | `entity_lo`, `entity_hi`, `corpus_id` | `analytics` (health report; PL-52), `navigation` |
 | `graph_api.epochs_v1` | `graph` | `epoch`, `corpus_id`, `cause`, `through_batch_seq`, `growth_run`, `structural_profile`, `published_at`, `counts`, `thresholds` | all downstream |
+| `graph_api.growth_runs_v1` | `graph` | `corpus_id`, `growth_run`, `growth_profile`, `applied_batch_seq`, `shifts` (the times its means moved), `script_means` (its own means under adaptive centring, 04 §3.3 step 3c; null: its profile's), `centring` (`prior_weight` and `pending_drift`, each the largest over the scripts; null without adaptive centring) (active growth run only) | `analytics`, `description` |
 | `graph_api.epoch_changes_v1` | `graph` | `corpus_id`, `epoch`, `node_ref`, `change` (`created`, `members_changed`, `merged`, `split`, `status_changed`) | `description` |
 | `analytics_api.runs_v1` | `analytics` | `run_id`, `corpus_id`, `based_on_epoch`, `status`, `current` (boolean), `analytics_profile`, `metrics`, `finished_at` | `description`, `navigation` |
 | `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size` (concepts), `memberships` (the sum of its concepts' member counts: a chunk in several of them counts in each; PL-52), `status`, `born_run`, `last_run` (`run_id`, `parent_id`, `size` and `memberships` are null for a community with no kept run) | `description`, `navigation` |

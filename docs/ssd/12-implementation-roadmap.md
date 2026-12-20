@@ -114,7 +114,8 @@ subtracted (PL-131). A harness verdict on a stream of three genres with a retire
 and a live gate confirms it. Its plan: [`docs/plans/adaptive-centring.md`](../plans/adaptive-centring.md). The
 harness returned `review` on 2026-12-20: the finalist gains on both main streams and holds the core, and misses the
 alignment of a centroid with its members' mean in four cells ([report](../reports/adaptive-centring-harness.md)); on
-2026-12-20 the owner decided to build the product with the finalist's pair, `N0` 1,500 and `eps` 0.015.
+2026-12-20 the owner decided to build the product with the finalist's pair, `N0` 1,500 and `eps` 0.015. S2.2 builds
+it behind the two keys (migration 0038); no live profile carries them until the live gate holds.
 
 **Status on 2026-12-20.**
 

@@ -4,7 +4,8 @@ passport of its current member chunks; each row of the change table does what 06
 `level_stats` equal the sums of `node_terms` after every job; a node no epoch touched keeps its passport; a crash
 between nodes, then the retry, ends in the rows of a job without one; two epochs coalesced into one job give the parts
 two jobs give; a concept of an unpublished batch gets no passport, and a chunk a sealed, unapplied batch retires still
-gives its terms."""
+gives its terms. Under adaptive centring a passport reads its centroid and its run's means in one frame, and after a
+regrow's switch the old run's epoch has none, so nothing is written."""
 
 import contextlib
 from collections import Counter, defaultdict
@@ -14,7 +15,23 @@ import numpy as np
 import pytest
 from descriptiontest import CONFIG, described, grown, key, planted, states, summary, texts
 from entitytest import bound, settle
-from graphtest import ABSOLUTE, SCRIPT_MEANS, around, latin, rebind, run, schedule, sealed, write
+from graphtest import (
+    ABSOLUTE,
+    ADAPTIVE,
+    MEAN,
+    SCRIPT_MEANS,
+    around,
+    latin,
+    moved,
+    read_on,
+    rebind,
+    run,
+    schedule,
+    sealed,
+    switched,
+    write,
+)
+from ig_common.worker import Task
 from ig_description import concepts, passport
 from ig_graph import epochs
 from pgtest import connect, needs_database, rows
@@ -59,7 +76,7 @@ def members(url: str, node: str) -> list[int]:
 def expected(url: str, centred: bool = False) -> dict[str, dict[str, Any]]:
     """Each passport's parts by 06 §3 and §7.2, from whole tables read as the administrator: the active concepts of
     the active run within the newest epoch's batch, over their current member chunks; `centred`, the representative
-    chunks among the members' rows as a growth under `SCRIPT_MEANS` read them (the texts are Latin)."""
+    chunks among the members' rows as the growth read them, on its run's Latin mean (the texts are Latin)."""
     [(epoch, through)] = rows(url, "SELECT epoch, through_batch_seq FROM graph.epochs ORDER BY epoch DESC LIMIT 1")
     active = dict(rows(url, ACTIVE, through))
     members: dict[int, list[tuple[int, str, list[float]]]] = defaultdict(list)
@@ -76,7 +93,7 @@ def expected(url: str, centred: bool = False) -> dict[str, dict[str, Any]]:
         counts = sum((passport.term_counts(text, STOP, *grams) for _, text, _ in held), Counter())
         chunks = Counter((entity, form, s) for chunk, _, _ in held for entity, form, s in mentions[chunk])
         vectors = np.array([v for *_, v in held], dtype=np.float64).reshape(len(held), len(centroid))
-        vectors = latin(vectors) if centred else vectors
+        vectors = latin(vectors, read_on(url)) if centred else vectors
         ids = [chunk for chunk, *_ in held]
         parts[f"concept:{concept}"] = {
             "terms": passport.kept(counts, CONFIG["terms"]["kept_per_node"]),
@@ -174,6 +191,44 @@ def test_every_active_concept_gets_the_passport_of_its_member_chunks(url: str, g
     assert rows(url, "SELECT stream, epoch FROM description_api.passports_v1, description.applied LIMIT 1") == [
         ("concepts", 1)
     ]
+
+
+def test_under_adaptive_centring_each_passport_reads_its_centroid_and_its_run_s_means_in_one_frame(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A move commits after the job began and before its first node is read: every passport reads the moved centroid
+    with the moved means, never one without the other (04 §3.3, step 3c)."""
+    rebind(url, growth, "adaptive", **ADAPTIVE)
+    grown(url)
+    check, done = Task.check, []
+
+    def moving(task: Task) -> None:
+        if not done:
+            done.append(moved(url))
+        check(task)
+
+    monkeypatch.setattr(Task, "check", moving)
+    assert described(url) and done
+    assert not np.allclose(read_on(url), MEAN), "premise: the run's means are not its profile's"
+    parts = expected(url, centred=True)
+    assert found(url) == parts and len(parts) > 3
+
+
+def test_after_a_regrow_s_switch_a_job_on_the_old_run_s_epoch_reads_no_frame_and_writes_nothing(
+    url: str, growth: str
+) -> None:
+    """The newest epoch, which changed every node, is the old run's: its nodes and the new run's are left to the
+    switch's epoch, the passports as they were (04 §7.7)."""
+    rebind(url, growth, "adaptive", **ADAPTIVE)
+    grown(url)
+    assert described(url)
+    before = [rows(url, query) for query in TABLES]
+    planted(url, dict.fromkeys(found(url), "members_changed"))
+    switched(url)
+    assert described(url)
+    assert [rows(url, query) for query in TABLES] == before
+    [*_, (_, status, result)] = rows(url, JOBS, concepts.JOB)
+    assert (status, result["nodes_updated"]) == ("succeeded", 0)
 
 
 def test_each_change_of_the_table_and_a_node_no_epoch_touched_keeps_its_passport(url: str, growth: str) -> None:
@@ -279,12 +334,12 @@ def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url:
     profile = grown(url)["passport"]
     planted(url, {})
     assert described(url)  # every passport on epoch 2
-    [(through,)] = rows(url, "SELECT through_batch_seq FROM graph.epochs WHERE epoch = 1")
+    [(through, run_id)] = rows(url, "SELECT through_batch_seq, growth_run FROM graph.epochs WHERE epoch = 1")
     before = [rows(url, query) for query in TABLES]
     concept = key(ordered(found(url))[0])
     named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG, None) == (False, False)
+        assert concepts.refreshed(conn, named | {"run": run_id}, profile, CONFIG) == (False, False)
     assert [rows(url, query) for query in TABLES] == before
 
 
@@ -298,7 +353,7 @@ def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed
     concept = key(ordered(found(url))[0])
     node = f"concept:{concept}"
     summary(url, node, [concept])
-    [(through,)] = rows(url, "SELECT through_batch_seq FROM graph.epochs WHERE epoch = 1")
+    [(through, run_id)] = rows(url, "SELECT through_batch_seq, growth_run FROM graph.epochs WHERE epoch = 1")
     original, after = concepts.ahead, []
 
     def late(conn: Any, named: Any) -> bool:
@@ -310,9 +365,9 @@ def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed
         return bool(original(conn, named))
 
     monkeypatch.setattr(concepts, "ahead", late)
-    named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept}
+    named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept, "run": run_id}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG, None) == (False, False)
+        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
     assert after and [rows(url, query) for query in TABLES] == after[0]
     assert node not in found(url) and states(url)[node] == "closed"
 

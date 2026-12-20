@@ -1,6 +1,7 @@
 """Adaptive centring's harness (S2.1, `docs/plans/adaptive-centring.md`): the rule of `online` (`Frame`, `before`,
-`centre`, `after`, `trust`) around the engine's batch, on streams that add and retire rows, against the product
-profile's static means (`profile`), the current rows' own means (`own`) and a regrow's held target (`regrown`).
+`centre`, and the product's step 5, `ig_graph.adaptive.touch`) around the engine's batch, on streams that add and
+retire rows, against the product profile's static means (`profile`), the current rows' own means (`own`) and a
+regrow's held target (`regrown`).
 
 - A stream (`stream_of`) is a set of an export in an order, as `topology.prepare` gives it, in segments that end at
   its marks: a set's first quarter (`q1`) and its end (`final`); or the waves of `mg`, a genre's topics each, forked
@@ -54,7 +55,9 @@ import verdict
 from entity_kernels import medians
 from entity_layer import held_out
 from ig_analytics.profile import Profile
+from ig_common import centring
 from ig_graph import engine
+from ig_graph.adaptive import touch
 from ig_graph.snapshot import GraphSnapshot
 from scipy import sparse
 from sklearn.metrics import adjusted_mutual_info_score
@@ -167,7 +170,7 @@ def own_means(
     stream_x: np.ndarray, keys: np.ndarray, rows: np.ndarray, prior: np.ndarray, n0: float = 0.0
 ) -> np.ndarray:
     """The rule's target over `rows` at `n0`: at 0, each script's mean of its rows, the prior's where it has none."""
-    return online.Frame.start(prior).counted(stream_x[rows], keys[rows]).target(n0)
+    return centring.Frame.start(prior).counted(stream_x[rows], keys[rows]).target(n0)
 
 
 def stream_of(design: dict[str, Any], directory: Path, name: str) -> Stream:
@@ -241,7 +244,7 @@ def plan(stream: Stream, form: Form, main: str) -> list[tuple[Segment, np.ndarra
 class State:
     store: engine.ConceptStore
     acts: list[engine.Activation]
-    frame: online.Frame
+    frame: centring.Frame
     shares: np.ndarray  # concepts × scripts
     scales: np.ndarray
     batch: int = 0
@@ -250,7 +253,7 @@ class State:
     @classmethod
     def start(cls, prior: np.ndarray) -> State:
         empty = np.zeros((0, len(prior)), dtype=np.float32)
-        return cls(engine.ConceptStore(), [], online.Frame.start(prior), empty, np.zeros(0))
+        return cls(engine.ConceptStore(), [], centring.Frame.start(prior), empty, np.zeros(0))
 
     def graph(self) -> GraphSnapshot:
         return GraphSnapshot.from_state(self.store.embeddings, self.acts, [])
@@ -261,18 +264,14 @@ class State:
         return hashlib.sha256(b"".join(np.ascontiguousarray(p).tobytes() for p in parts)).hexdigest()
 
 
-def drift_of(frame: online.Frame, n0: float) -> float:
-    return float(np.linalg.norm(frame.target(n0) - frame.active, axis=1).max(initial=0.0))
-
-
 def step(state: State, stream: Stream, form: Form, event: Event, cfg: engine.EngineConfig) -> None:
     """One batch of the stream on the state: steps 1 to 5 of the rule around the engine, or a retirement."""
     kind, rows = event
     x, keys = stream.data["x"][rows], stream.keys[rows]
     state.frame = state.frame.counted(x, keys, 1 if kind == "add" else -1)
-    size, drift = len(state.store.chunk_counts), drift_of(state.frame, form.n0)
+    size, drift = len(state.store.chunk_counts), state.frame.drift(form.n0)
     centroids = state.store.embeddings if size else np.empty((0, x.shape[1]), dtype=np.float32)
-    state.frame, centroids, state.scales, moved = online.before(
+    state.frame, centroids, state.scales, moved = centring.before(
         state.frame, centroids, state.shares, state.scales, form.n0, form.eps, anew=form.kind == "step"
     )
     if moved:
@@ -286,33 +285,20 @@ def step(state: State, stream: Stream, form: Form, event: Event, cfg: engine.Eng
         )
         state.acts = [a for a, g in zip(state.acts, gone, strict=True) if not g]
     else:
-        state.acts += grown(state, form, rows, keys, online.centre(x, keys, state.frame.active), cfg)
+        state.acts += grown(state, form, rows, keys, centring.centre(x, keys, state.frame.active), cfg)
     state.batch += 1
 
 
 def grown(
     state: State, form: Form, rows: np.ndarray, keys: np.ndarray, x: np.ndarray, cfg: engine.EngineConfig
 ) -> list[engine.Activation]:
-    """The engine's batch on the centred rows `x`; for a form that learns, the shares and scales after it. The pulls,
-    replayed through the engine's own update, must give its centroids: the acts on concepts the batch found are its
-    pulls, in its order."""
-    size = len(state.store.chunk_counts)
+    """The engine's batch on the centred rows `x`; for a form that learns, the shares and scales after it, by the
+    product's own step 5 (`ig_graph.adaptive.touch`, which stops the run when the replayed pulls miss the engine)."""
     found, counts = state.store.embeddings.copy(), state.store.chunk_counts.copy()
     acts, _ = engine.run_batch(state.store, x, rows.tolist(), cfg, state.batch)
-    if not form.learns:
-        return acts
-    at = {row: i for i, row in enumerate(rows.tolist())}
-    pulled = [(a["concept_id"], at[a["chunk_id"]]) for a in acts if a["concept_id"] < size]
-    t, replayed = online.trust(cfg, found, counts, [(c, x[i]) for c, i in pulled], state.batch)
-    if size and not np.array_equal(replayed, state.store.embeddings[:size]):
-        raise SystemExit(f"batch {state.batch}: the pulls replayed through the engine's update miss its centroids")
-    minted = [
-        (a["concept_id"], int(keys[at[a["chunk_id"]]]), float(a["weight"])) for a in acts if a["concept_id"] >= size
-    ]
-    pulls, n = [(c, int(keys[i])) for c, i in pulled], len(state.store.chunk_counts)
-    state.shares, state.scales = online.after(
-        state.frame, form.n0, state.shares, state.scales, size, pulls, minted, cfg.centroid_alpha, counts, t, n
-    )
+    if form.learns:
+        step5 = (state.frame, form.n0, state.shares, state.scales, cfg, found, counts, state.store, acts, x, keys)
+        state.shares, state.scales = touch(*step5, rows.tolist(), state.batch)
     return acts
 
 
@@ -338,15 +324,15 @@ def alignment(shown: GraphSnapshot, x: np.ndarray) -> float:
     return float(np.median(np.sum(geometry.unit(members @ x) * shown.centroids, axis=1)))
 
 
-def recounted(frame: online.Frame, stream: Stream, held: np.ndarray, rule: dict[str, Any]) -> bool:
+def recounted(frame: centring.Frame, stream: Stream, held: np.ndarray, rule: dict[str, Any]) -> bool:
     """Rule 6: the statistics equal a recount over the current rows, the sums within `recount` of their length."""
-    fresh = online.Frame.start(frame.prior).counted(stream.data["x"][held], stream.keys[held])
+    fresh = centring.Frame.start(frame.prior).counted(stream.data["x"][held], stream.keys[held])
     gaps = np.linalg.norm(frame.total - fresh.total, axis=1)
-    sizes = np.maximum(np.linalg.norm(fresh.total, axis=1), online.TINY)
+    sizes = np.maximum(np.linalg.norm(fresh.total, axis=1), centring.TINY)
     return bool(np.array_equal(frame.count, fresh.count) and np.all(gaps <= rule["recount"] * sizes))
 
 
-def tracking(frame: online.Frame, form: Form) -> bool:
+def tracking(frame: centring.Frame, form: Form) -> bool:
     """The rule's bound: `|own - active| <= N0/(N0 + n)·|own - prior| + eps` for every script with rows."""
     held = frame.count > 0
     own = frame.total[held] / frame.count[held, None]
@@ -372,12 +358,12 @@ def read(
     return {
         "panels": panels,
         "median": medians(panels),
-        "alignment": alignment(shown, online.centre(stream.data["x"], stream.keys, frame.active)),
+        "alignment": alignment(shown, centring.centre(stream.data["x"], stream.keys, frame.active)),
         "recount": recounted(frame, stream, held, design["rule"]),
         "tracking": tracking(frame, form) if form.learns else None,
         "shifts": frame.shifts,
         "moved": state.moves,  # each move's batch and drift
-        "pending": round(drift_of(frame, form.n0), 6),
+        "pending": round(frame.drift(form.n0), 6),
         "prior_weight": round(float(weight.max(initial=0.0)), 4),
         "rows": int(held.sum()),
         "topics": len(set(stream.data["topics"][held].tolist())),
@@ -394,11 +380,11 @@ def carry(state: State, stream: Stream, form: Form, rule: dict[str, Any]) -> dic
         frame, centroids, scales, moves = state.frame, state.store.embeddings, state.scales, 0
         for kind, rows in stream.after(first, final):
             frame = frame.counted(stream.data["x"][rows], stream.keys[rows], 1 if kind == "add" else -1)
-            frame, centroids, scales, moved = online.before(
+            frame, centroids, scales, moved = centring.before(
                 frame, centroids, state.shares, scales, form.n0, rule["carry"]["eps"]
             )
             moves += moved
-        direct, _ = online.move(state.store.embeddings, state.shares, state.scales, state.frame.active, frame.active)
+        direct, _ = centring.move(state.store.embeddings, state.shares, state.scales, state.frame.active, frame.active)
         gap = float(np.abs(centroids.astype(np.float64) - direct).max(initial=0.0))
         found[final] = {"moves": moves, "gap": gap, "holds": gap <= rule["carry"]["per_move"] * max(1, moves)}
     return found
@@ -470,15 +456,15 @@ def walk(stream: Stream, n0: float, eps: float) -> dict[str, dict[str, Any]]:
     none, shares = np.empty((0, x.shape[1]), np.float32), np.zeros((0, len(stream.prior)), np.float32)
     found: dict[str, dict[str, Any]] = {}
     for segment in stream.segments:
-        frame: online.Frame = found[segment.parent]["frame"] if segment.parent else online.Frame.start(stream.prior)
+        frame: centring.Frame = found[segment.parent]["frame"] if segment.parent else centring.Frame.start(stream.prior)
         moves, largest = 0, 0.0
         for kind, rows in segment.events:
             frame = frame.counted(stream.data["x"][rows], stream.keys[rows], 1 if kind == "add" else -1)
-            drift = drift_of(frame, n0)
-            frame, _, _, moved = online.before(frame, none, shares, np.zeros(0), n0, eps)
+            drift = frame.drift(n0)
+            frame, _, _, moved = centring.before(frame, none, shares, np.zeros(0), n0, eps)
             moves, largest = moves + moved, max(largest, drift if moved else 0.0)
         held = stream.current(segment.mark)
-        residual = geometry.residual(online.centre(x[held], stream.keys[held], frame.active), scripts[held])
+        residual = geometry.residual(centring.centre(x[held], stream.keys[held], frame.active), scripts[held])
         weight = [round(n0 / (n0 + n), 4) for n in frame.count.tolist()]
         found[segment.mark] = {"moves": moves, "largest": round(largest, 6), "prior_weight": weight, "frame": frame}
         found[segment.mark]["residual"] = residual

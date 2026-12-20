@@ -102,12 +102,54 @@ def rebind(url: str, growth: str, name: str, **changes: Any) -> str:
 
 
 SCRIPT_MEANS = {"LATIN": MEAN.tolist(), "CYRILLIC": (-MEAN).tolist()}  # a growth profile's (04 §3.3, step 3c)
+ADAPTIVE = {"script_means": SCRIPT_MEANS, "prior_strength_rows": 4.0, "centring_shift_threshold": 0.16}
 
 
-def latin(vectors: np.ndarray) -> np.ndarray:
+def latin(vectors: np.ndarray, mean: np.ndarray = MEAN) -> np.ndarray:
     """Rows of Latin texts as a growth under `SCRIPT_MEANS` reads them: less the Latin mean, at unit length."""
-    y = np.asarray(vectors, dtype=np.float64) - MEAN
+    y = np.asarray(vectors, dtype=np.float64) - mean
     return y / np.linalg.norm(y, axis=-1, keepdims=True)
+
+
+def read_on(url: str) -> np.ndarray:
+    """The Latin mean the active run's growth reads rows on: its own under adaptive centring, else its profile's."""
+    [(means,)] = rows(url, "SELECT script_means FROM graph.growth_runs WHERE state = 'active'")
+    return np.array(means["LATIN"]) if means else MEAN
+
+
+def moved(url: str) -> None:
+    """A move of the active run's frame as step 10 commits one (04 §3.3, step 3c): its means and every centroid."""
+    shift = np.random.default_rng(7).normal(0, 0.05, MEAN.shape)
+    with connect(url) as admin, admin.transaction():
+        [(run_id, means)] = admin.execute(
+            "SELECT growth_run, script_means FROM graph.growth_runs WHERE state = 'active'"
+        )
+        means = {name: (np.array(mean) + shift).tolist() for name, mean in means.items()}
+        admin.execute("UPDATE graph.growth_runs SET script_means = %s WHERE growth_run = %s", (Jsonb(means), run_id))
+        shifted = "UPDATE graph.concepts SET centroid = centroid + %s::public.vector WHERE growth_run = %s"
+        admin.execute(shifted, (str(shift.tolist()), run_id))
+
+
+def switched(url: str) -> None:
+    """A regrow's switch before its epoch is published (04 §7.7): the active run retired, and another one active with
+    a copy of its frame and its concepts."""
+    with connect(url) as admin, admin.transaction():
+        retire = "UPDATE graph.growth_runs SET state = 'retired' WHERE state = 'active' RETURNING growth_run"
+        [(old,)] = admin.execute(retire).fetchall()
+        copy = """
+        INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state, applied_batch_seq,
+                                       script_stats, script_means, shifts)
+        SELECT corpus_id, growth_profile, embedding_profile, 'active', applied_batch_seq, script_stats, script_means,
+               shifts
+        FROM graph.growth_runs WHERE growth_run = %s RETURNING growth_run
+        """
+        [(new,)] = admin.execute(copy, (old,)).fetchall()
+        admin.execute(
+            "INSERT INTO graph.concepts (corpus_id, growth_run, run_ordinal, centroid, member_count, created_batch_seq,"
+            " updated_batch_seq, status) SELECT corpus_id, %s, run_ordinal, centroid, member_count, created_batch_seq,"
+            " updated_batch_seq, status FROM graph.concepts WHERE growth_run = %s",
+            (new, old),
+        )
 
 
 def schedule(url: str) -> None:

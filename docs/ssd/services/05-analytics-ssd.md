@@ -289,7 +289,7 @@ The service has no HTTP API. An operator requests a run through the coordinator
 |---|---|---|
 | consumes job | `analytics.detect_communities` | scope: epoch; ordered and coalesced; input `{epoch}`; result = payload of `analytics.run.completed.v1` |
 | emits | `analytics.run.completed.v1` | `run_id`, `based_on_epoch`, `levels`, `communities_by_level`, `lineage` (counts per event), `analytics_profile` |
-| reads | `graph_api.epochs_v1`, `concepts_v1`, `concept_related_v1`, `chunk_concepts_v1`, `chunk_entities_v1`, `entity_nodes_v1`, `concept_redirects_v1`, `entity_comention_v1` | in one `REPEATABLE READ` transaction. `concept_redirects_v1` maps the previous run's concepts (section 7.2, step 4; section 7.3) and `entity_comention_v1` gives the structural health markers (section 7.4). Not `epoch_changes_v1`: a run reads the whole graph, not its changes (PL-52) |
+| reads | `graph_api.epochs_v1`, `concepts_v1`, `concept_related_v1`, `chunk_concepts_v1`, `chunk_entities_v1`, `entity_nodes_v1`, `concept_redirects_v1`, `entity_comention_v1`, `growth_runs_v1` | in one `REPEATABLE READ` transaction. `concept_redirects_v1` maps the previous run's concepts (section 7.2, step 4; section 7.3), `entity_comention_v1` gives the structural health markers and `growth_runs_v1` the latent layer's centring markers (section 7.4). Not `epoch_changes_v1`: a run reads the whole graph, not its changes (PL-52) |
 | publishes | `analytics_api.runs_v1`, `communities_v1`, `community_members_v1`, `community_edges_v1`, `supergraph_edges_v1`, `lineage_v1`, `health_reports_v1` | [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
 
 `based_on_epoch` is the newest epoch visible in the run's read transaction, which may be newer than the epoch in the
@@ -421,6 +421,7 @@ component counts an isolated node as one of its own.
 |---|---|---|---|---|
 | `latent` | `concepts`, `related_edges` | count | nodes, edges | — |
 | `latent` | `isolated_concepts`, `components`, `giant_component`, `degree_max` | count | nodes without an edge; connected components; nodes of the largest component; the largest degree | — |
+| `latent` | `centring_prior_weight`, `centring_pending_drift`, `centring_shift_count` | share, 0 to 1; distance; count | [Proposed, PL-131] under adaptive centring only ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model), step 3c): the largest weight the profile's mean keeps in a script's target, `N0 / (N0 + n)`; the largest distance of a target from its active mean that the last batch left below `eps`; how many times the run's means moved. Read from `graph_api.growth_runs_v1` for the run's epoch's growth run in the export's snapshot; none when that run is no longer the active one (a regrow switched it out) | — |
 | `structural` | `bridging_anchors`, `comention_edges` | count | nodes, edges | equal |
 | `structural` | `isolated_anchors`, `components`, `giant_component`, `degree_max` | count | as in `latent` | equal |
 | `structural` | `clustering` | coefficient, 0 to 1 | the mean local clustering coefficient over every node, a node of degree below 2 counting 0 (networkx `average_clustering`) | within 0.01 |
