@@ -1,6 +1,7 @@
 """The wave loader (`tools/compose/waves.py`) against a stand-in API, without a Compose project."""
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -15,13 +16,26 @@ def test_a_directory_is_cut_into_contiguous_parts_in_path_order() -> None:
     assert sum(waves.parts(list(range(37)), 4), []) == list(range(37))
 
 
+def test_one_directory_is_cut_into_its_waves_and_several_are_one_wave_each(tmp_path: Path) -> None:
+    for name, files in (("a", ["1", "2", "3"]), ("b", ["4"])):
+        (tmp_path / name).mkdir()
+        for file in files:
+            (tmp_path / name / f"{file}.txt").write_text(file, encoding="utf-8")
+    titles = [[title for _, title, *_ in wave] for wave in waves.waves_of([tmp_path / "a"], 2)]
+    assert titles == [["1"], ["2", "3"]]
+    titles = [[title for _, title, *_ in wave] for wave in waves.waves_of([tmp_path / "a", tmp_path / "b"], 2)]
+    assert titles == [["1", "2", "3"], ["4"]]
+
+
 class Stack:
-    """The ingestion and navigation APIs of corpus `c`: a load seals one batch more; then, a read of the epochs at a
-    time, the newest epoch reaches it, its run succeeds and, at the `serves_at`-th read, the run is served."""
+    """The ingestion and navigation APIs of corpus `c`: a load or a deletion seals one batch more; then, a read of the
+    epochs at a time, the newest epoch reaches it, its run succeeds and, at the `serves_at`-th read, the run is served.
+    The documents' list comes in pages of two, whatever the limit asked."""
 
     def __init__(self, serves_at: float = 4) -> None:
         self.pending, self.sealed, self.reads, self.serves_at = False, 0, 0, serves_at
         self.asked: list[str] = []
+        self.titles: dict[str, str] = {}  # each document's title by its id, in registration order
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/v1/corpora/c"), request.method
@@ -29,8 +43,18 @@ class Stack:
         if method == "POST" and path == "/submissions":
             return httpx.Response(201, json={"submission_id": "s"})
         if method == "POST" and path == "/documents":
+            self.pending, document = True, f"d{len(self.asked)}"
+            [self.titles[document]] = re.findall(rb'name="title"\r\n\r\n(.*?)\r\n', request.read())
+            return httpx.Response(201, json={"document_id": document, "state": "processed"})
+        if method == "GET" and path == "/documents":
+            ids, after = list(self.titles), request.url.params.get("cursor")
+            start = ids.index(after) + 1 if after else 0
+            page = [{"document_id": d, "title": self.titles[d].decode()} for d in ids[start : start + 2]]
+            more = page[-1]["document_id"] if start + 2 < len(ids) else None
+            return httpx.Response(200, json={"items": page, "next_cursor": more})
+        if method == "DELETE" and path.startswith("/documents/"):
             self.pending = True
-            return httpx.Response(201, json={"document_id": f"d{len(self.asked)}", "state": "processed"})
+            return httpx.Response(202)
         if path == "/batches:seal":
             if not self.pending:
                 return httpx.Response(204)
@@ -53,7 +77,7 @@ def test_each_wave_is_loaded_then_waits_for_the_served_run_on_its_newest_batch(t
     stack, slept = Stack(), []
     documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
-        waves.load(api, "c", documents, 2, tmp_path, slept.append)
+        waves.load(api, "c", waves.parts(documents, 2), tmp_path, slept.append)
     for n, count in ((1, 2), (2, 3)):
         found = json.loads((tmp_path / f"wave-{n}.json").read_text(encoding="utf-8"))
         assert found["wave"] == n and found["documents"] == {"processed": count} and found["sealed"] == [n]
@@ -71,7 +95,7 @@ def test_a_wave_whose_run_is_not_served_in_time_stops_the_load(tmp_path: Path) -
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
         pytest.raises(SystemExit, match="wave 1"),
     ):
-        waves.load(api, "c", [("a.txt", "a", b"text", "text/plain")], 1, tmp_path, lambda _: None, polls=2)
+        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, polls=2)
     assert not (tmp_path / "wave-1.json").exists()
 
 
@@ -80,10 +104,43 @@ def test_a_re_run_resumes_at_the_first_wave_without_its_file(tmp_path: Path) -> 
     stack = Stack()
     documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(4)]
     with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
-        waves.load(api, "c", documents, 2, tmp_path, lambda _: None)
+        waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None)
     assert (tmp_path / "wave-1.json").read_text(encoding="utf-8") == "{}"  # not overwritten by a later state
     assert json.loads((tmp_path / "wave-2.json").read_text(encoding="utf-8"))["documents"] == {"processed": 2}
     assert stack.asked.count("POST /submissions") == 1  # wave 1 is not loaded again
+
+
+def test_a_retirement_after_a_wave_deletes_its_titles_seals_them_as_one_batch_and_waits_for_its_served_run(
+    tmp_path: Path,
+) -> None:
+    stack = Stack()
+    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
+    with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
+        waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, retire=(1, ["01", "00"]))
+    found = json.loads((tmp_path / "retirement.json").read_text(encoding="utf-8"))
+    assert found["after"] == 1 and found["documents"] == {"deleted": 2} and found["sealed"] == [2]
+    assert found["epoch"]["through_batch_seq"] == 2 and found["epoch"]["run"]["served"]
+    deleted = [ask for ask in stack.asked if ask.startswith("DELETE")]
+    assert deleted == [f"DELETE /documents/{d}" for d in list(stack.titles)[1::-1]]  # in the titles' order
+    assert stack.asked.index(deleted[-1]) < stack.asked.index("POST /submissions", 1)  # before wave 2 is loaded
+    assert json.loads((tmp_path / "wave-2.json").read_text(encoding="utf-8"))["sealed"] == [3]
+    asked = len(stack.asked)
+    with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
+        waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, retire=(1, ["01", "00"]))
+    assert len(stack.asked) == asked  # a re-run with every file written loads, deletes and seals nothing
+
+
+def test_a_title_with_no_document_stops_the_retirement_before_any_deletion(tmp_path: Path) -> None:
+    stack = Stack()
+    with (
+        httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
+        pytest.raises(SystemExit, match="'zz'"),
+    ):
+        waves.load(
+            api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, retire=(1, ["a", "zz"])
+        )
+    assert not [ask for ask in stack.asked if ask.startswith("DELETE")]
+    assert not (tmp_path / "retirement.json").exists()
 
 
 def test_an_epoch_that_does_not_reach_the_newest_batch_is_not_the_wave_s() -> None:
