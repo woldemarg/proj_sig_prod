@@ -82,9 +82,12 @@ def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> 
         assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set(), places
 
 
+DEFAULT = "${IG_EMBEDDER:-qwen3}"  # unset: Qwen3 (PL-132)
+
+
 def routes_file(template: str, embedder: str, keyed: bool) -> str:
     """The routes file a mount's `template` names for IG_EMBEDDER `embedder`, with the chat provider's key or not."""
-    named = template.replace("${IG_EMBEDDER:-gemini}", embedder)  # unset: the cloud embedder
+    named = template.replace(DEFAULT, embedder)
     return named.replace("${IG_ANTHROPIC_API_KEY:+-chat}", "-chat" if keyed else "")  # unset or empty: no key
 
 
@@ -117,7 +120,7 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         "stub": (base["coordinator"]["environment"][variable], "stub", "gateway.json"),
     } | {
         embedder + " with a key" * keyed: (
-            listed.replace("${IG_EMBEDDER:-gemini}", embedder).replace(key, ",summary=default" if keyed else ""),
+            listed.replace(DEFAULT, embedder).replace(key, ",summary=default" if keyed else ""),
             extractor,
             routes_file(mount, embedder, keyed),
         )
@@ -153,7 +156,9 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         ("qwen3", "qwen3-multilingual"),
     ]
     beside = json.loads(COMPOSE.with_name("gateway.gemini.json").read_text(encoding="utf-8"))["routes"]
-    assert "embedding_qwen3" in beside  # a corpus bound to the local embedder keeps its route under the cloud one
+    assert "embedding_qwen3" in beside  # a corpus bound to Qwen3 keeps its route under Gemini
+    sample = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
+    assert "IG_EMBEDDER=qwen3" in sample  # the sample names the files' default (PL-132)
 
 
 def test_where_each_model_runs_is_its_address_and_a_remote_model_has_nothing_in_the_stack() -> None:
@@ -186,7 +191,7 @@ def test_where_each_model_runs_is_its_address_and_a_remote_model_has_nothing_in_
     assert remote["environment"]["IG_ENTITY_EXTRACTOR_URL"] == "${IG_EXTRACTOR_URL}"
     sample = (ROOT / "env.sample").read_text(encoding="utf-8").splitlines()
     addresses = [line for line in sample if line.startswith(("IG_EMBEDDER_URL=", "IG_EXTRACTOR_URL="))]
-    assert addresses == ["IG_EMBEDDER_URL=", "IG_EXTRACTOR_URL="]  # nobody's server: both in the stack
+    assert addresses == ["IG_EMBEDDER_URL=", "IG_EXTRACTOR_URL="]  # nobody's server: the operator sets both
     extractors = [p["config"] for p in mentions.PROFILES if p["kind"] == "extractor" and p["name"] != "stub"]
     models_of = [config["models"]["default"] for config in extractors]
     read = {part["name"] for m in models_of for part in (m, m.get("labels_encoder"), m.get("encoder")) if part}

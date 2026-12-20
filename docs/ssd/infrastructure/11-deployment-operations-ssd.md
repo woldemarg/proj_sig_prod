@@ -152,9 +152,10 @@ caught up, so that a part was one run and one layout, and one pre-warm where `su
 ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)).
 
 [Proposed, PL-96] **Local models in the Compose project (M-run).** The embedding model and the extractor run inside
-the project, and the host-run path above has left the repository, once the same corpus went through the stack's own
-models. The base file stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are
-one override file, `deploy/compose/models.yaml`:
+the project ([Proposed, PL-122, PL-132] or each on a remote server, the recommended placement, below), and the
+host-run path above has left the repository, once the same corpus went through the stack's own models. The base file
+stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are one override file,
+`deploy/compose/models.yaml`:
 
 - **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
   repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
@@ -182,8 +183,12 @@ one override file, `deploy/compose/models.yaml`:
   override such as `cpu.yaml` to merge into; `extractor.remote.yaml` (`IG_EXTRACTOR_URL`, the route of a GLiNER
   server) runs the entity process from the base file's image, without the `model` extra, `torch` or a model file
   ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)). The two are independent, and with both
-  addresses no model image is built. The sample leaves both empty, because a server that checks no caller makes its
-  address the key to it; a model's texts then leave the deployment for its server.
+  addresses no model image is built and no GPU is needed. [Proposed, PL-132] Both on servers is the recommended
+  placement, which the sample's comments ask the operator to set; the sample leaves both empty, because a server that
+  checks no caller makes its address the key to it. A model's texts then leave the deployment for its server. The
+  gateway sends the Qwen3 server `IG_EMBEDDER_KEY` as its bearer token (`local` when empty, which a server that checks
+  no caller ignores); the entity service's client sends no credential, so a GLiNER server is guarded only by the
+  network between it and the stack.
 - **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
   their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
   other image stays without `torch`. The build downloads wheels from the lock, never a model.
@@ -191,12 +196,12 @@ one override file, `deploy/compose/models.yaml`:
   and `TRANSFORMERS_OFFLINE`, keep `HOME` and `HF_HOME` on the container's temporary file system, and take the
   host's GPU. The embeddings server is on the
   internal `models` network only, which has no route out; the entity process stays on its database's network.
-- **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.gemini.json` (Vertex AI, the
-  default) or `gateway.qwen3.json`, or the file's `-chat` twin when the chat provider's key is set
-  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution, the
-  key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves
-  the key's line empty. The same substitutions name the embedder's embedding and growth profiles and add
-  `summary=default` to the deployment's default profiles
+- **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.qwen3.json` ([Proposed,
+  PL-132] the default) or `gateway.gemini.json` (Vertex AI), or the file's `-chat` twin when the chat provider's
+  key is set ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's
+  substitution, the key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a
+  copied sample leaves the key's line empty. The same substitutions name the embedder's embedding and growth profiles
+  and add `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
   [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
   `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
@@ -210,7 +215,11 @@ one override file, `deploy/compose/models.yaml`:
   at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
   does while `IG_EMBEDDER_URL` is empty, and the Qwen3 server keeps serving under either, for the corpora bound to
-  Qwen3. [Proposed, PL-122] The
+  Qwen3. [Proposed, PL-132] Under `qwen3` no Gemini route is served, so while a corpus is bound to `gemini` ingestion
+  claims nothing in any corpus and logs the route it misses
+  ([02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)). One binding reaches that state and none
+  leaves it, since a corpus's embedding profile does not change and no route removes a corpus, so a deployment with
+  such a corpus sets `gemini`. [Proposed, PL-122] The
   routes files take the `embeddings` backend's `base_url` from `IG_EMBEDDER_URL`, which the model override sets to
   the stack's server, `http://embeddings:8090/v1`, when the variable is empty.
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity
@@ -367,7 +376,7 @@ deployment's input, not the repository's, and is never committed or copied into 
 | Database | per-service roles as in section 5.1; no shared superuser at run time; `navigation-api` uses a read-only role (`SELECT` on its own schema and on `*_api`); `navigation-layout` is the writer of the `navigation` schema. [Proposed] The read-only role, `navigation_reader`, arrives with the first table of that schema (Stage 9), with `EXECUTE` on the search functions navigation calls; until then `navigation-api` uses the `navigation` role, which owns no table (PL-34, PL-59). Invariant 7 of [01 §15](../01-target-architecture.md#15-invariants) is enforced by grants, not by convention. |
 | Network | only the proxy is exposed; in the Compose project, for development, PostgreSQL is published on loopback too. Workers have no inbound ports except health and metrics. Only `llm-gateway` may reach model endpoints; only `entity-extractor` may reach the model cache ([Proposed, PL-96] amended below: the embeddings server too). No component needs general outbound internet access at run time; the gateway reaches a hosted chat provider's endpoint where L-5 allows one (PL-62). [Proposed, PL-96, PL-99] On the single node the model cache is the `models` volume, which the extractor and the embeddings server mount read-only; the embeddings server is on the internal `models` network with the gateway alone; the ingestion process reaches the article source of a load (`IG_INGESTION_SOURCE_URL`), the one other outbound address. [Proposed, PL-120, PL-122] With an extractor address (`IG_EXTRACTOR_URL`) the entity process reaches that GLiNER server, another outbound address and not behind the gateway until L5; with an embedder address (`IG_EMBEDDER_URL`) the gateway reaches that Qwen3 server, as it reaches Vertex AI (section 2.1) |
 | Data protection | corpus text appears in: `ingestion` tables, the blob store, `description` summaries, and API responses. It must not appear in logs, metrics, traces, job inputs, events or error messages ([10 §7](10-contracts-and-data-models.md#7-error-model)). Encryption at rest is the platform's. |
-| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider; embeddings and entity extraction stay local. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat key keeps every text inside |
+| Models | [Intended] the proposal assumes on-premises models. Whether a hosted provider may receive corpus text is the owner's decision (L-5 in [08 §12](../services/08-llm-gateway-ssd.md#12-open-questions-and-decisions)). Decided by the owner for chat on 2026-12-07 (L-2 and L-5; PL-62): summaries are generated by Claude Haiku through the Anthropic API, behind the gateway, so a summary's context, chunk text among it, leaves the deployment for the provider. For embeddings and entity extraction, [Proposed, PL-132] the owner decided on 2026-12-20 that the recommended placement sends their texts to the operator's own servers of the two open models (in the stack they stay local), and only `gemini` (PL-109) sends texts to a third party's embeddings. A corpus whose text may not leave binds no `summary` profile and keeps its passports. The provider's key is a secret of the gateway alone (section 3). Model weights are pulled once into a verified cache; workers do not download at run time. [Proposed, PL-96] On the single node the user fetches them before deployment and `model-init` verifies them against the manifest (section 2.1); without the key, no text leaves the deployment for a model. [Proposed, PL-120, PL-122] A model with an address sends its texts to that server: entity extraction with `IG_EXTRACTOR_URL`, Qwen3's embeddings with `IG_EMBEDDER_URL`; only both addresses empty with `IG_EMBEDDER=qwen3` and no chat key keeps every text inside |
 | Untrusted content | uploaded files are parsed in the worker with size and type limits; parsed text is data, never instructions: it is delimited in prompts ([06 §4](../services/06-description-reconciliation-ssd.md#4-non-functional-requirements)) and rendered as plain text by the web application, under a content security policy without inline script (PL-61). |
 | Supply chain | pinned dependencies and base images; images scanned in CI; containers run as non-root with a read-only root file system where the process allows it. |
 | Audit | the event log records every pipeline action with its correlation id; operator actions through the operations API are recorded with the acting identity. |
