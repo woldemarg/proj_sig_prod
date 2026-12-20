@@ -161,9 +161,10 @@ the retrieval gate's corpus keeps its own profiles with its tool.
 [Proposed, PL-109] `live.json` holds a third embedding profile, `gemini`: gemini-embedding-001 on Vertex AI through
 the gateway's `embedding_gemini` route, 768 dimensions (the model's 3,072 cut by the provider), unit length, since the
 cut vector is not, no prefixes, since the route sends the input type as the model's task type
-([08 §3.1](08-llm-gateway-ssd.md#31-route-configuration)), and no centring. The model stack binds it to a new corpus
-unless `IG_EMBEDDER` names `qwen3` ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging));
-`qwen3` stays registered and served for the corpora bound to it. A corpus bound to `gemini` sends its passages and
+([08 §3.1](08-llm-gateway-ssd.md#31-route-configuration)), and no centring. [Proposed, PL-132] The model stack binds
+it to a new corpus only where `IG_EMBEDDER` names `gemini`, and `qwen3` by default
+([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)); `qwen3` stays registered, and
+under `gemini` served for the corpora bound to it. A corpus bound to `gemini` sends its passages and
 its questions to Google Cloud. It binds its own growth profile, also `gemini`, fitted to these vectors
 ([04 §3.1](04-graph-ssd.md#31-growth-profile)).
 
@@ -674,7 +675,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | I-1 | **Parser** for PDF, DOCX and similar formats. The proposal requires one and names none. | Open; choose in Stage 5 by a comparison on sample documents |
-| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Decided for M-demo's live corpus (PL-64): Qwen3-Embedding-0.6B, 1,024 dimensions, no centring, with its own growth profile `qwen3` (section 3.2); [Proposed, PL-97] decided the same way for a new corpus of the single-node deployment, whose default profiles name them (the model stack's default is `gemini` since PL-109, section 3.2); open for production. [Proposed, PL-110] A new embedding model also needs its growth profile calibrated ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)). [Proposed, PL-112] On mixed texts of three languages the default `gemini` map groups mixed, the `qwen3` map by topic; topics shared across languages are not promised under the default ([report](../../reports/demo-l3-probes.md), «Grouping and chunk size») |
+| I-2 | **Embedding model and centring** (O-2; recommendation in section 3.2). | Decided for M-demo's live corpus (PL-64): Qwen3-Embedding-0.6B, 1,024 dimensions, no centring, with its own growth profile `qwen3` (section 3.2); [Proposed, PL-97] decided the same way for a new corpus of the single-node deployment, whose default profiles name them (the model stack's default, section 3.2; [Proposed, PL-132] `gemini`, PL-109, where `IG_EMBEDDER` names it); open for production. [Proposed, PL-110] A new embedding model also needs its growth profile calibrated ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)). [Proposed, PL-112] On mixed texts of three languages the `gemini` profiles' map, uncentred, groups mixed, the `qwen3` map by topic; topics shared across languages are not promised under them ([report](../../reports/demo-l3-probes.md), «Grouping and chunk size») |
 | I-3 | **BM25 scoring** (O-3) and whether it supports phrase queries. | Decided 2026-12-07: a BM25 score computed in SQL, no extension (PL-42); phrase matches are verified on the text (section 6.4) |
 | I-4 | **Vector index type and precision.** The proposal suggests a graph index in memory up to about 2 million chunks and a disk-based index above. | Open; decide from the Stage 5 benchmark |
 | I-5 | **Overlay mode**: the customer already holds chunks and vectors in a vector database [Intended, proposal §2]. `chunk_vectors_v1` and `dense_search_v1` would be backed by that store. | Deferred; not in the initial scope |

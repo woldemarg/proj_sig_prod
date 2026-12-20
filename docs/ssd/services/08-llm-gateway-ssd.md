@@ -137,10 +137,10 @@ where its variable's name belongs would otherwise reach the start-up error that 
 base file), `gateway.qwen3.json` (the stub's parity route and the stack's Qwen3 route), `gateway.gemini.json` (the
 same and the `embedding_gemini` route on Vertex AI), their `-chat` twins (the same and the provider's `summary` route)
 and `gateway.gate.json` (the retrieval gate's corpus). The model override mounts the file of the embedder
-`IG_EMBEDDER` names, `gemini` unless it is set, and its twin with the chat route only when the provider's key is set,
-so a deployment never names an unset variable it does not use
+`IG_EMBEDDER` names, `qwen3` unless it is set ([Proposed, PL-132]), and its twin with the chat route only when the
+provider's key is set, so a deployment never names an unset variable it does not use
 ([11 §2.1](../infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)). Under `gemini` the Qwen3 route
-stays, so a corpus bound to it keeps embedding.
+stays, so a corpus bound to it keeps embedding; under `qwen3` there is no Gemini route.
 
 Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, `anthropic`, the Anthropic
 Messages API, or `vertex`, Vertex AI's publisher models. A backend type is one adapter (section 4). The `anthropic`
@@ -446,7 +446,7 @@ Acceptance criteria:
 | # | Topic | Status |
 |---|---|---|
 | L-1 | One gateway for chat and embeddings, written for this system on the ADS pattern; entity extraction stays in-process. | Accepted (2026-12-04): [ADR 0008](../adr/0008-llm-gateway.md) |
-| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project or [Proposed, PL-122] by a remote server of the same model (section 9); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
+| L-2 | Which chat model and which embedding model are deployed, and on which servers. | Chat decided by the owner on 2026-12-07 (PL-62): Claude Haiku through the Anthropic API for the `summary` route (section 9), with `thinking` disabled (PL-102). [Proposed, PL-97] The embedding model of a new corpus of the single-node deployment is Qwen3-Embedding-0.6B, served by the package's embeddings server inside the Compose project or [Proposed, PL-122] by a remote server of the same model (section 9), [Proposed, PL-132] the recommended placement, unless `IG_EMBEDDER` names `gemini`, gemini-embedding-001 on Vertex AI (PL-109); which model a scaled deployment serves stays open, with O-2 of [01 §16](../01-target-architecture.md#16-open-questions) |
 | L-3 | A reference-vector probe to detect a changed embedding model. | Proposed for the first hosted deployment; unnecessary for a self-hosted model with pinned weights |
 | L-4 | Service tokens as static secrets, or short-lived tokens from the identity provider. | Open; follows O-5 |
 | L-5 | Hosted providers at all: may corpus text leave the deployment? | Decided for chat by the owner on 2026-12-07 (PL-62): chunk text in summary contexts goes to a hosted provider. A corpus whose text may not leave binds no `summary` profile and keeps its passports. Embeddings and entity extraction stay local; for them the question stays open, and the proposal assumes on-premises models. |

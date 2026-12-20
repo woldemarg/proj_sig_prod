@@ -152,9 +152,10 @@ caught up, so that a part was one run and one layout, and one pre-warm where `su
 ([09 §6.1](09-orchestration-messaging-ssd.md#61-trigger-rules)).
 
 [Proposed, PL-96] **Local models in the Compose project (M-run).** The embedding model and the extractor run inside
-the project, and the host-run path above has left the repository, once the same corpus went through the stack's own
-models. The base file stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are
-one override file, `deploy/compose/models.yaml`:
+the project ([Proposed, PL-122, PL-132] or each on a remote server, the recommended placement, below), and the
+host-run path above has left the repository, once the same corpus went through the stack's own models. The base file
+stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are one override file,
+`deploy/compose/models.yaml`:
 
 - **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
   repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
@@ -182,8 +183,9 @@ one override file, `deploy/compose/models.yaml`:
   override such as `cpu.yaml` to merge into; `extractor.remote.yaml` (`IG_EXTRACTOR_URL`, the route of a GLiNER
   server) runs the entity process from the base file's image, without the `model` extra, `torch` or a model file
   ([03 §9](../services/03-entity-ssd.md#9-deployment-and-configuration)). The two are independent, and with both
-  addresses no model image is built. The sample leaves both empty, because a server that checks no caller makes its
-  address the key to it; a model's texts then leave the deployment for its server.
+  addresses no model image is built and no GPU is needed. [Proposed, PL-132] Both on servers is the recommended
+  placement, which the sample's comments ask the operator to set; the sample leaves both empty, because a server that
+  checks no caller makes its address the key to it. A model's texts then leave the deployment for its server.
 - **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
   their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
   other image stays without `torch`. The build downloads wheels from the lock, never a model.
@@ -191,12 +193,12 @@ one override file, `deploy/compose/models.yaml`:
   and `TRANSFORMERS_OFFLINE`, keep `HOME` and `HF_HOME` on the container's temporary file system, and take the
   host's GPU. The embeddings server is on the
   internal `models` network only, which has no route out; the entity process stays on its database's network.
-- **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.gemini.json` (Vertex AI, the
-  default) or `gateway.qwen3.json`, or the file's `-chat` twin when the chat provider's key is set
-  ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's substitution, the
-  key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a copied sample leaves
-  the key's line empty. The same substitutions name the embedder's embedding and growth profiles and add
-  `summary=default` to the deployment's default profiles
+- **The gateway** mounts the routes file of the embedder `IG_EMBEDDER` names, `gateway.qwen3.json` ([Proposed,
+  PL-132] the default) or `gateway.gemini.json` (Vertex AI), or the file's `-chat` twin when the chat provider's
+  key is set ([08 §3.1](../services/08-llm-gateway-ssd.md#31-route-configuration)); the choice is Compose's
+  substitution, the key's in the form that reads an empty value as unset (`${IG_ANTHROPIC_API_KEY:+…}`), because a
+  copied sample leaves the key's line empty. The same substitutions name the embedder's embedding and growth profiles
+  and add `summary=default` to the deployment's default profiles
   ([09 §3.2](09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
   [Proposed, PL-117] One more, `IG_EXTRACTOR` (`multilingual` unless set, or `parity`), names both the default
   `extractor` and the model the entity process holds, so the stack binds only the extractor it runs; a corpus bound
@@ -210,7 +212,9 @@ one override file, `deploy/compose/models.yaml`:
   at the path its own `IG_VERTEX_CREDENTIALS` holds; unset, it mounts `/dev/null`, which only a `vertex` backend would
   read. Under `gemini` the passages and the questions leave the deployment for Google Cloud; under `qwen3` nothing
   does while `IG_EMBEDDER_URL` is empty, and the Qwen3 server keeps serving under either, for the corpora bound to
-  Qwen3. [Proposed, PL-122] The
+  Qwen3. [Proposed, PL-132] Under `qwen3` no Gemini route is served, so ingestion claims nothing while a corpus is
+  bound to `gemini` ([02 §9](../services/02-ingestion-ssd.md#9-deployment-and-configuration)), and a deployment with
+  such a corpus sets `gemini`. [Proposed, PL-122] The
   routes files take the `embeddings` backend's `base_url` from `IG_EMBEDDER_URL`, which the model override sets to
   the stack's server, `http://embeddings:8090/v1`, when the variable is empty.
 - **Start order.** `model-init` completed, then `embeddings` healthy, then the gateway, then ingestion; the entity

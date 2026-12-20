@@ -1,21 +1,22 @@
-# Real models in the stack (11 §2.1, §5.4; PL-96), over the base file, on a host with a GPU:
+# Real models (11 §2.1, §5.4; PL-96), over the base file:
 #
 #     docker compose -f deploy/compose/compose.yaml -f deploy/compose/models.yaml up --wait --build
 #
-# Two variables say what a new corpus binds: IG_EMBEDDER, `gemini` (the default: gemini-embedding-001 on Vertex AI,
-# `gateway.gemini.json`, with the Qwen3 route beside it for the corpora bound to it) or `qwen3` (the Qwen3 route alone,
-# `gateway.qwen3.json`, with no credentials); IG_EXTRACTOR, `multilingual` (the default) or `parity`, the earlier
-# English model, which the coordinator binds with the chunking profile of the same name, whose chunks it reads whole
-# (960 or 1,024 characters). With IG_ANTHROPIC_API_KEY set to a value, the gateway also gets the chat provider's
-# `summary` route (the routes file's `-chat` twin); unset or empty, it has none.
+# Two variables say what a new corpus binds: IG_EMBEDDER, `qwen3` (the default: Qwen3-Embedding-0.6B, the Qwen3 route
+# alone, `gateway.qwen3.json`, with no credentials) or `gemini` (gemini-embedding-001 on Vertex AI,
+# `gateway.gemini.json`, with the Qwen3 route beside it for the corpora bound to it); IG_EXTRACTOR, `multilingual` (the
+# default) or `parity`, the earlier English model, which the coordinator binds with the chunking profile of the same
+# name, whose chunks it reads whole (960 or 1,024 characters). With IG_ANTHROPIC_API_KEY set to a value, the gateway
+# also gets the chat provider's `summary` route (the routes file's `-chat` twin); unset or empty, it has none.
 #
-# Where each model runs is its address (PL-122), by the file this one includes for it: empty, in the stack
+# Where each model runs is its address (PL-122), by the file this one includes for it: with an address, on that server
+# (`embedder.remote.yaml`, `extractor.remote.yaml`), with no image, library, `torch` or file of that model here, the
+# recommended placement (PL-132), which with both addresses needs no GPU; empty, in the stack, on a host with a GPU
 # (`embedder.yaml`, the Qwen3 embeddings server; `extractor.yaml`, the extractor in the entity process), from the model
 # image and the files in `models/` at the repository's root (the README's section on them), which `model-init` lays out
-# in the volume `models` and checks against `models.json`; with an address, on that server (`embedder.remote.yaml`,
-# `extractor.remote.yaml`), with no image, library, `torch` or file of that model here. IG_EMBEDDER_URL is an
-# OpenAI-compatible server of Qwen3, such as `https://<host>/v1`; IG_EXTRACTOR_URL a GLiNER server's route, such as
-# `https://<host>/gliner`. Nothing is downloaded while an image is built or a container starts.
+# in the volume `models` and checks against `models.json`. IG_EMBEDDER_URL is an OpenAI-compatible server of Qwen3,
+# such as `https://<host>/v1`; IG_EXTRACTOR_URL a GLiNER server's route, such as `https://<host>/gliner`. Nothing is
+# downloaded while an image is built or a container starts.
 include:
   - embedder${IG_EMBEDDER_URL:+.remote}.yaml
   - extractor${IG_EXTRACTOR_URL:+.remote}.yaml
@@ -51,8 +52,8 @@ services:
     # script) and the multilingual analytics profile (#260), and summaries with a key
     environment:
       IG_COORDINATOR_DEFAULT_PROFILES: >-
-        chunking=${IG_EXTRACTOR:-multilingual},embedding=${IG_EMBEDDER:-gemini},extractor=${IG_EXTRACTOR:-multilingual},
-        resolution=exact,structural=absolute,growth=${IG_EMBEDDER:-gemini}-multilingual,analytics=multilingual,
+        chunking=${IG_EXTRACTOR:-multilingual},embedding=${IG_EMBEDDER:-qwen3},extractor=${IG_EXTRACTOR:-multilingual},
+        resolution=exact,structural=absolute,growth=${IG_EMBEDDER:-qwen3}-multilingual,analytics=multilingual,
         passport=default,layout=packed${IG_ANTHROPIC_API_KEY:+,summary=default}
 
   llm-gateway:
@@ -66,7 +67,7 @@ services:
       IG_ANTHROPIC_MODEL: ${IG_ANTHROPIC_MODEL:-claude-haiku-5-5}
       IG_ANTHROPIC_BASE_URL: ${IG_ANTHROPIC_BASE_URL:-https://api.anthropic.com}
     volumes:  # an empty key, as a copied env.sample leaves it, counts as none
-      - ./gateway.${IG_EMBEDDER:-gemini}${IG_ANTHROPIC_API_KEY:+-chat}.json:/config/gateway.json:ro
+      - ./gateway.${IG_EMBEDDER:-qwen3}${IG_ANTHROPIC_API_KEY:+-chat}.json:/config/gateway.json:ro
       - ${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro  # the host's credentials file; without one, nothing
     depends_on:  # its probe of the Qwen3 route passes at once (08 §7, rule 1); a server away is probed again
       embeddings: { condition: service_healthy, required: false }  # not in the stack with an address
