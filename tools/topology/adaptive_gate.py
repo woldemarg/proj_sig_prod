@@ -1,7 +1,10 @@
 """S2.3's live gate (`docs/plans/adaptive-centring.md`, «S2.3 The live gate»; its rules in `design-adaptive.json`'s
 `gate`, committed before the load): the stream `mg` loaded into the stack in waves, its first wave's draw retired
 after the second (`tools/compose/waves.py`), each step's state read from the database, and the stack held to the
-harness's seed-42 arm of the finalist, bit for bit.
+harness's seed-42 arm of the finalist (`matched`: bit for bit, but for the scales and the run's float markers, held
+within `gate.same`). `waves.py` is run once a step, with the directories up to that step's (and from the retirement
+on, `--retire <results>/retired.json --after 2`): it resumes at the first step without its file, and a step's
+`snapshot` is taken before the next step is loaded.
 
     python adaptive_gate.py retire <design> <results>
         the harness's draw as titles, `<results>/retired.json`, for `waves.py --retire`
@@ -18,6 +21,7 @@ harness's seed-42 arm of the finalist, bit for bit.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -34,7 +38,7 @@ from ig_common import centring
 
 MARKERS = ("communities_l1", "communities_l2", "share_max_l2", "resolution_l2")  # the cold replay's, as `gate.RUN`
 HEALTH = ("centring_prior_weight", "centring_pending_drift", "centring_shift_count")
-EXPORTED = ("x", "ends", "documents", "titles", "hashes")
+ROWS = ("ends", "documents", "titles", "hashes")  # an export's rows; its vectors are compared apart
 IDLE, POLLS = 15.0, 240  # seconds between two reads of the corpus's open jobs; reads before the snapshot gives up
 
 GROWTH = """
@@ -277,15 +281,14 @@ def healthy(step: dict[str, Any], n0: float) -> bool:
     return all(gate.same(latent.get(marker), wanted[marker]) for marker in HEALTH)
 
 
-def exports(design: dict[str, Any], directory: Path, results: Path) -> tuple[dict[str, bool], bool]:
-    """The live export against the harness's: equal (rows, batches, vectors, documents, titles, hashes, and the rows
-    the stack retired are the harness's draw), its retirement one batch between the retired wave's and the next, and
-    its retired documents the draw's titles."""
+def exports(design: dict[str, Any], directory: Path, results: Path) -> dict[str, Any]:
+    """The live export against the harness's: its rows (batch ends, documents, titles, text hashes) each equal; the
+    rows the stack retired the harness's draw, in one batch between the retired wave's and the next, its documents
+    the draw's titles; the rows whose vectors are equal and the largest difference of the rest; the export's hash.
+    `equal`: the rows and every vector, so the harness's own arm is the reference."""
     rule, design = design["gate"], live_of(design)
-    live, base = (
-        topology.load(directory, named(design, rule["live"])),
-        topology.load(results, named(design, rule["base"])),
-    )
+    name = named(design, rule["live"])
+    live, base = topology.load(directory, name), topology.load(results, named(design, rule["base"]))
     stream = adaptive.stream_of(design, directory, rule["live"])
     [gone] = [rows for segment in stream.segments for kind, rows in segment.events if kind == "retire"]
     with np.load(directory / f"{named(design, rule['live'])}.retiring.npz") as saved:
@@ -295,9 +298,14 @@ def exports(design: dict[str, Any], directory: Path, results: Path) -> tuple[dic
     placed = len(batches) == 1 and seqs[bound - 1] < min(batches) < seqs[bound]
     titles = {str(t) for t in stream.data["titles"][np.unique(stream.data["documents"][gone])]}
     drawn = set(json.loads((results / "retired.json").read_text(encoding="utf-8")))
-    same = all(k in live and k in base and np.array_equal(live[k], base[k]) for k in EXPORTED)
-    equal = same and np.array_equal(gone, adaptive.retired(stream.data, design))
-    return {"equal": bool(equal), "placed": bool(placed), "titles": titles == drawn}, bool(equal)
+    rows = {key: bool(key in live and key in base and np.array_equal(live[key], base[key])) for key in ROWS}
+    shaped = live["x"].shape == base["x"].shape
+    apart = np.abs(live["x"].astype(np.float64) - base["x"]).max(axis=1) if shaped else np.ones(1)
+    found = {"rows": rows, "draw": bool(np.array_equal(gone, adaptive.retired(stream.data, design)))}
+    found |= {"placed": bool(placed), "titles": titles == drawn}
+    found |= {"vectors": {"equal": int(np.sum(apart == 0)) if shaped else 0, "largest": float(apart.max())}}
+    found["sha256"] = hashlib.sha256((directory / f"{name}.npz").read_bytes()).hexdigest()
+    return found | {"equal": all(rows.values()) and shaped and not apart.any()}
 
 
 def readings(design: dict[str, Any], results: Path, mine: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -324,15 +332,18 @@ def readings(design: dict[str, Any], results: Path, mine: dict[str, Any]) -> dic
 def control(design: dict[str, Any], path: Path, directory: Path, results: Path) -> dict[str, Any]:
     """The gate's control and live reads (module docstring), each step's checks with their details."""
     rule, seed, design = design["gate"], design["gate"]["seed"], live_of(design)
-    checked, equal = exports(design, directory, results)
+    checked = exports(design, directory, results)
+    equal = checked["equal"]
     where, arm = (results, f"{rule['arm']}@{rule['base']}") if equal else (directory, f"{rule['arm']}@{rule['live']}")
-    if not (where / f"{arm}.{seed}.json").exists():
-        adaptive.grow(design, path, directory, arm, seed)
-    grown = json.loads((where / f"{arm}.{seed}.json").read_text(encoding="utf-8"))
-    index, n0 = design["detections"].index(seed), adaptive.form_of(rule["arm"]).n0
+    replay, exported = where / f"{arm}.{seed}.json", directory / f"{named(design, rule['live'])}.npz"
+    if not replay.exists() or (not equal and replay.stat().st_mtime < exported.stat().st_mtime):
+        adaptive.grow(design, path, directory, arm, seed)  # a replay older than the export is grown again
+    grown = json.loads(replay.read_text(encoding="utf-8"))
+    n0 = adaptive.form_of(rule["arm"]).n0
     steps, details, before = {}, {}, None
     for step, mark in rule["steps"].items():
         found = loaded(directory, step)
+        index = design["detections"].index(found["stack"]["run"]["seed"])  # the served run's detection seed
         with np.load(where / f"{arm}.{seed}.{mark}.state.npz") as saved:
             state: dict[str, Any] = dict(saved) | {"shifts": int(saved["shifts"])}
         stamps = stamped(before, found)
@@ -350,7 +361,8 @@ def control(design: dict[str, Any], path: Path, directory: Path, results: Path) 
         before = found
     last = list(rule["steps"].values())[-1]
     read = None if equal else readings(design, results, adaptive.point(adaptive.results(directory), arm, seed, last))
-    passed = checked["placed"] and checked["titles"] and all(all(c.values()) for c in steps.values())
+    passed = all(checked["rows"].values()) and checked["draw"] and checked["placed"] and checked["titles"]
+    passed = passed and all(all(c.values()) for c in steps.values())
     passed = passed and any(d["passports"]["checked"] for d in details.values())
     passed = passed and all(r["holds"] for r in (read or {}).values())
     return {

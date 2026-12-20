@@ -4,6 +4,7 @@ mark bit for bit, the live reads, and the replay's readings held to the finalist
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,7 @@ def companion(directory: Path, bound: int, gone: np.ndarray, seq: int | None = N
 
 
 def snapshot_of(
-    design: dict[str, Any], state: dict[str, np.ndarray], panel: dict[str, Any], prior: np.ndarray
+    design: dict[str, Any], state: dict[str, np.ndarray], panel: dict[str, Any], prior: np.ndarray, seed: int
 ) -> dict[str, Any]:
     """A step as the stack would read it, were it the harness's mark: its arrays and its served run's replay."""
     frame = centring.Frame(prior, state["count"], state["total"], state["active"], int(state["shifts"]))
@@ -60,6 +61,7 @@ def snapshot_of(
     ]
     replay = {key: panel[gate.RUN[key]] for key in adaptive_gate.MARKERS}
     stack = {"graph": {key: panel[key] for key in gate.GRAPH}, "replay": replay, "report": report}
+    stack["run"] = {"seed": seed}  # the served run's analytics seed
     return {
         "prior": prior,
         "count": frame.count,
@@ -78,11 +80,12 @@ def snapshot_of(
     }
 
 
-def written(directory: Path, design: dict[str, Any], arm: str) -> None:
-    """Each step's snapshot from the harness's states of `arm`, the stack equal to it; a step's batch is its number,
-    a membership is assigned at the step it first shows, and a concept is stamped at a step where it gains or loses
-    one, as the growth job stamps a pull, a mint and a retirement."""
+def written(directory: Path, design: dict[str, Any], arm: str, seed: int = SEED) -> None:
+    """Each step's snapshot from the harness's states of `arm`, the stack equal to it, detected at `seed`; a step's
+    batch is its number, a membership is assigned at the step it first shows, and a concept is stamped at a step where
+    it gains or loses one, as the growth job stamps a pull, a mint and a retirement."""
     grown = json.loads((directory / f"{arm}.{SEED}.json").read_text(encoding="utf-8"))
+    panel = design["detections"].index(seed)
     prior = adaptive.stream_of(design, directory, "mg").prior
     held: set[tuple[int, int]] = set()
     assigned: dict[tuple[int, int], int] = {}
@@ -95,7 +98,7 @@ def written(directory: Path, design: dict[str, Any], arm: str) -> None:
         touched = [concept for _, concept in held.symmetric_difference(pairs)]
         updated = np.r_[updated, np.zeros(len(state["chunk_counts"]) - len(updated), dtype=np.int64)]
         updated[touched] = applied
-        found = snapshot_of(design, state, grown["marks"][mark]["panels"][0], prior)
+        found = snapshot_of(design, state, grown["marks"][mark]["panels"][panel], prior, seed)
         found |= {"applied": applied, "updated": updated.copy(), "assigned": np.array([assigned[p] for p in pairs])}
         adaptive_gate.save(found, directory, step)
         held = set(pairs)
@@ -139,7 +142,9 @@ def test_the_draw_s_titles_are_its_documents(live: tuple[dict[str, Any], Path, P
 def test_a_stack_equal_to_the_harness_passes_without_a_replay(live: tuple[dict[str, Any], Path, Path]) -> None:
     design, path, directory = live
     found = adaptive_gate.control(design, path, directory, directory)
-    assert found["exports"] == {"equal": True, "placed": True, "titles": True}
+    exports = found["exports"]
+    assert exports["equal"] and exports["draw"] and exports["placed"] and exports["titles"]
+    assert all(exports["rows"].values()) and exports["vectors"]["largest"] == 0
     assert found["reference"] == f"{ARM}@mg" and found["readings"] is None
     assert all(all(checks.values()) for checks in found["steps"].values()) and found["passed"]
     assert not (directory / f"{ARM}@toylive.{SEED}.json").exists()
@@ -168,6 +173,13 @@ def test_one_bit_off_in_a_step_fails_its_check(
     result = adaptive_gate.control(design, path, directory, directory)
     assert not result["steps"][step][check] and not result["passed"]
     assert all(v for name, v in result["steps"][step].items() if name != check)
+
+
+def test_a_step_is_read_at_its_served_run_s_detection_seed(live: tuple[dict[str, Any], Path, Path]) -> None:
+    design, path, directory = live
+    written(directory, design, f"{ARM}@mg", seed=7)  # an analytics profile whose seed is not the growth's
+    found = adaptive_gate.control(design, path, directory, directory)
+    assert all(checks["detection"] for checks in found["steps"].values()) and found["passed"]
 
 
 def test_a_detection_or_a_factor_off_fails(live: tuple[dict[str, Any], Path, Path]) -> None:
@@ -201,6 +213,50 @@ def test_a_live_export_cut_elsewhere_is_replayed_once_and_held_to_the_finalists_
         assert low == high and read["holds"] == (low - read["tolerance"] <= read["value"] <= high + read["tolerance"])
     assert all(all(checks.values()) for checks in again["steps"].values())
     assert again["passed"] == all(read["holds"] for read in readings.values())
+    assert again["exports"]["vectors"] == {"equal": 0, "largest": pytest.approx(1e-7, rel=0.5)}
+    later = (directory / f"{ARM}@toylive.{SEED}.json").stat().st_mtime + 1
+    os.utime(directory / "toylive-qwen3.npz", (later, later))  # an export taken after the replay
+    adaptive_gate.control(design, path, directory, directory)
+    assert (directory / f"{ARM}@toylive.{SEED}.json").stat().st_mtime_ns != stamp  # grown again
+
+
+def replayed(design: dict[str, Any], path: Path, directory: Path, data: dict[str, Any]) -> dict[str, Any]:
+    """The control on the live export `data`, its vectors a step off the harness's so that it is replayed, read again
+    once the stack's steps are the replay's."""
+    adaptive.grow(design, path, directory, "profile@mg", SEED)  # the tolerance's base
+    np.savez(directory / "toylive-qwen3.npz", **data | {"x": data["x"] + np.float32(1e-7)})
+    adaptive_gate.control(design, path, directory, directory)
+    written(directory, design, f"{ARM}@toylive")
+    return adaptive_gate.control(design, path, directory, directory)
+
+
+def test_a_replayed_stack_on_rows_that_are_not_the_harness_s_does_not_pass(
+    live: tuple[dict[str, Any], Path, Path],
+) -> None:
+    design, path, directory = live
+    data: dict[str, Any] = topology.load(directory, "toylive-qwen3")
+    drawn_documents = set(np.unique(data["documents"][drawn(design, directory)[1]]).tolist())
+    a, b = [d for d in range(len(data["titles"])) if d not in drawn_documents][-2:]
+    titles = data["titles"].copy()
+    titles[[a, b]] = titles[[b, a]]  # two documents the draw leaves, their titles swapped
+    found = replayed(design, path, directory, data | {"titles": titles})
+    assert all(read["holds"] for read in found["readings"].values())
+    assert all(all(checks.values()) for checks in found["steps"].values())
+    assert found["exports"]["placed"] and found["exports"]["titles"] and not found["passed"]
+
+
+def test_a_replayed_stack_that_retired_other_rows_than_the_draw_does_not_pass(
+    live: tuple[dict[str, Any], Path, Path],
+) -> None:
+    design, path, directory = live
+    data: dict[str, Any] = topology.load(directory, "toylive-qwen3")
+    bound, gone = drawn(design, directory)
+    kept = next(row for row in gone if np.sum(data["documents"][gone] == data["documents"][row]) > 1)
+    companion(directory, bound, gone[gone != kept])  # one row of a drawn document left in
+    found = replayed(design, path, directory, data)
+    assert all(read["holds"] for read in found["readings"].values())
+    assert all(all(checks.values()) for checks in found["steps"].values())
+    assert found["exports"]["placed"] and found["exports"]["titles"] and not found["passed"]
 
 
 def test_a_retirement_placed_off_the_second_wave_fails_the_exports(live: tuple[dict[str, Any], Path, Path]) -> None:

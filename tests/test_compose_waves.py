@@ -35,7 +35,7 @@ class Stack:
     def __init__(self, serves_at: float = 4) -> None:
         self.pending, self.sealed, self.reads, self.serves_at = False, 0, 0, serves_at
         self.asked: list[str] = []
-        self.titles: dict[str, str] = {}  # each document's title by its id, in registration order
+        self.titles: dict[str, bytes] = {}  # each document's title by its id, in registration order
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, method = request.url.path.removeprefix("/v1/corpora/c"), request.method
@@ -157,15 +157,18 @@ def test_a_title_with_no_single_document_stops_the_retirement_before_any_deletio
     assert not (tmp_path / "retirement.json").exists()
 
 
-def test_retire_without_after_is_refused_before_anything_is_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("after", "refusal"), [([], "--retire and --after go together"), (["--after", "5"], "--after names no wave")]
+)
+def test_a_retirement_without_its_wave_is_refused_before_anything_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], after: list[str], refusal: str
 ) -> None:
     monkeypatch.setenv("IG_API_TOKEN", "token")
     argv = ["waves.py", "http://stack", "c", str(tmp_path), str(tmp_path / "out"), "--retire", str(tmp_path / "t.json")]
-    monkeypatch.setattr("sys.argv", argv)
+    monkeypatch.setattr("sys.argv", argv + after)  # one directory in the default four waves
     with pytest.raises(SystemExit):
         waves.main()
-    assert "--retire and --after go together" in capsys.readouterr().err
+    assert refusal in capsys.readouterr().err
 
 
 def test_an_epoch_that_does_not_reach_the_newest_batch_is_not_the_wave_s() -> None:

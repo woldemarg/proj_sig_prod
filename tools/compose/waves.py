@@ -132,6 +132,8 @@ def main() -> None:
         parser.error("IG_API_TOKEN is not set: the proxy's token of an operator")
     args.out.mkdir(parents=True, exist_ok=True)
     waves = waves_of(args.directory, args.waves)
+    if args.after is not None and not 1 <= args.after <= len(waves):
+        parser.error(f"--after names no wave of the {len(waves)}")
     retire = None if args.retire is None else (args.after, json.loads(args.retire.read_text(encoding="utf-8")))
     with httpx.Client(base_url=args.api, headers={"Authorization": f"Bearer {token}"}, timeout=60) as api:
         load(api, args.corpus_id, waves, args.out, retire=retire)
