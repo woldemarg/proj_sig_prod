@@ -1,0 +1,90 @@
+{
+  "seeds": [42, 7, 1234],
+  "analytics_profile": "multilingual",
+  "analytics": {"reference_concepts": null, "max_factor_l2": null},
+  "curve": "quarters",
+  "labels": {"l36": "^(?P<nn>\\d{2})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$", "s360b": "^(?P<nn>\\d{2})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$"},
+  "sets": {
+    "cal": {"corpus": "l36", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"]},
+    "dev": {"corpus": "l36", "topics": ["t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24"]},
+    "test": {"corpus": "l36", "topics": ["t25", "t26", "t27", "t28", "t29", "t30", "t31", "t32", "t33", "t34", "t35", "t36"]},
+    "val": {"corpus": "l36", "topics": ["t09", "t10", "t11", "t12"]},
+    "l36": {"corpus": "l36", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08", "t09", "t10", "t11", "t12", "t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24", "t25", "t26", "t27", "t28", "t29", "t30", "t31", "t32", "t33", "t34", "t35", "t36"]},
+    "cal-cyr": {"corpus": "l36", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"], "languages": ["uk", "ru"]},
+    "dev-cyr": {"corpus": "l36", "topics": ["t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24"], "languages": ["uk", "ru"]},
+    "test-cyr": {"corpus": "l36", "topics": ["t25", "t26", "t27", "t28", "t29", "t30", "t31", "t32", "t33", "t34", "t35", "t36"], "languages": ["uk", "ru"]},
+    "l36-cyr": {"corpus": "l36", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08", "t09", "t10", "t11", "t12", "t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24", "t25", "t26", "t27", "t28", "t29", "t30", "t31", "t32", "t33", "t34", "t35", "t36"], "languages": ["uk", "ru"]},
+    "l36-stack": {"corpus": "l36"},
+    "g-cal": {"corpus": "s360b", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"]},
+    "g-val": {"corpus": "s360b", "topics": ["t09", "t10", "t11", "t12"]}
+  },
+  "reference": {
+    "embedder": "qwen3",
+    "profile": "qwen3",
+    "arms": {}
+  },
+  "rule": {
+    "primary": {
+      "latent_isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "isolated_share": {"healthy": "lower", "epsilon": 0.03},
+      "single_member_share": {"healthy": "lower", "epsilon": 0.03},
+      "top10_share": {"healthy": "lower", "epsilon": 0.03},
+      "giant_share": {"healthy": "higher", "epsilon": 0.03}
+    },
+    "absolute": {"giant_share": ["min", 0.65], "isolated_share": ["max", 0.2], "top10_share": ["max", 0.35], "single_member_share": ["max", 0.2], "l1_l2_ratio": ["min", 1.5]},
+    "topic_margin": 0.05,
+    "concepts_band": 0.4,
+    "concepts_band_large": [0.4, 1.4],
+    "large_batch": 2000,
+    "grouping": {
+      "ratio": 2,
+      "l2_topic_floor": 0.25,
+      "l2_range": {"cal": [3, 25], "val": [2, 15], "l36": [8, 70], "dev": [4, 35], "test": [4, 35], "cal-cyr": [3, 25], "l36-cyr": [8, 70], "dev-cyr": [4, 35], "test-cyr": [4, 35], "g-cal": [3, 25], "g-val": [2, 15]}
+    },
+    "seed_gate": false,
+    "joint": {
+      "base": {"threshold": 0.5, "lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25},
+      "controls": {"cosine": 0.9999, "links_equal": 0.98, "boundary": 0.001, "sample": 200, "asked": [0.5, 0.7]},
+      "topic": 0.02,
+      "balance": 0.02,
+      "share": 0.5,
+      "noise": {"gain": ["j-qwen3-cal", "j-qwen3-dev"], "fall": ["j-qwen3-dev", "j-qwen3-dev-cyr"], "draws": 10000, "quantile": 0.95, "seed": 0, "floor_gain": 0.01, "floor_cohesion": 0.005, "cap_fall": 0.02},
+      "shortlist": {"thresholds": [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], "base": 0.5, "others": 2, "collapse": 0.75, "starved": 0.75, "languages": ["uk", "ru"], "arms": ["j-qwen3-dev", "j-qwen3-dev-cyr"]},
+      "pick": {"selection": ["j-qwen3-cal", "j-qwen3-dev"], "twins": ["j-qwen3-cal-cyr", "j-qwen3-dev-cyr"], "weights": [0, 0.035, 0.06, 0.1, 0.15, 0.25, 0.4], "share_reach": 0.6, "weight_cap": 6.4, "near": 0.75},
+      "refine": {"resolution_l1": [1.5, 2.5], "resolution_l2": [0.15, 0.35]},
+      "holdout": {"gain": ["j-qwen3-test"], "twins": ["j-qwen3-test-cyr"], "holds": ["j-qwen3-val"]},
+      "scale": {"arms": {"j-qwen3-l36": "j-qwen3-cal", "j-qwen3-l36-cyr": "j-qwen3-cal-cyr"}, "keep": 0.75},
+      "guard": ["j-gemini-cal", "j-gemini-val"],
+      "probe": {"arms": {"j-qwen3-dev": ["j-qwen3-dev-own", "j-qwen3-dev-first"], "j-qwen3-dev-cyr": ["j-qwen3-dev-cyr-own", "j-qwen3-dev-cyr-first"]}, "spread": "j-qwen3-cal", "fall": 0.05}
+    }
+  },
+  "grids": {
+    "noise": {"threshold": [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9], "lambda_ent": [0], "seed": [42, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]},
+    "joint": {"threshold": [0.5], "lambda_ent": [0, 0.035, 0.06, 0.1, 0.15, 0.25, 0.4], "resolution_l1": [2], "resolution_l2": [0.25]},
+    "check": {"threshold": [0.5], "lambda_ent": [0], "resolution_l1": [2], "resolution_l2": [0.25]},
+    "off": {"threshold": [0.5], "lambda_ent": [0], "max_share_l2": [null]},
+    "scaled": {"threshold": [0.5], "lambda_ent": [0], "caps": ["sqrt", "2sqrt"]},
+    "diagnostic": {"threshold": [0.5], "lambda_ent": [0], "held_threshold": [0.5]}
+  },
+  "arms": [
+    {"name": "b-qwen3-static-script-cap-shaped", "stage": "B1", "family": "static-script", "embedder": "qwen3", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "cap": "sublinear", "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25}},
+    {"name": "p-gemini-static-script-cap-common", "stage": "post", "family": "static-script", "embedder": "gemini", "set": "cal", "batch_size": 1000, "order": "interleaved", "centre": "static", "by": "script", "means": "cal", "transfer": true, "rules": ["tolerance", "step", "mixture"], "cap": "sublinear", "peers": 25, "caps": [50, 100], "name_weight": 0, "analytics": {"lambda_ent": 0, "resolution_l1": 2, "resolution_l2": 0.25}},
+    {"name": "j-qwen3-l36-check", "stage": "control", "like": "b-qwen3-static-script-cap-shaped", "set": "l36-stack", "order": "stack", "batch_size": null, "means": "profile:qwen3-multilingual",
+     "expect": {"concepts": 452, "related_pairs": 3665, "memberships": 58622, "isolated_concepts": 0, "components": 1, "edges_entity": 0}},
+    {"name": "j-qwen3-cal", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "cal", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-dev", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "dev", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-test", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "test", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-val", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "val", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-l36", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "l36", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-cal-cyr", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "cal-cyr", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-dev-cyr", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "dev-cyr", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-test-cyr", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "test-cyr", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-l36-cyr", "stage": "J", "like": "b-qwen3-static-script-cap-shaped", "set": "l36-cyr", "means": "profile:qwen3-multilingual"},
+    {"name": "j-qwen3-dev-own", "stage": "probe", "like": "b-qwen3-static-script-cap-shaped", "set": "dev", "means": "dev"},
+    {"name": "j-qwen3-dev-first", "stage": "probe", "like": "b-qwen3-static-script-cap-shaped", "set": "dev", "means": "dev", "mean_rows": 1000},
+    {"name": "j-qwen3-dev-cyr-own", "stage": "probe", "like": "b-qwen3-static-script-cap-shaped", "set": "dev-cyr", "means": "dev-cyr"},
+    {"name": "j-qwen3-dev-cyr-first", "stage": "probe", "like": "b-qwen3-static-script-cap-shaped", "set": "dev-cyr", "means": "dev-cyr", "mean_rows": 1000},
+    {"name": "j-gemini-cal", "stage": "guard", "like": "p-gemini-static-script-cap-common", "set": "g-cal", "means": "profile:gemini-multilingual", "expect": {"concepts": 328, "related_pairs": 2846, "memberships": 15671}},
+    {"name": "j-gemini-val", "stage": "guard", "like": "p-gemini-static-script-cap-common", "set": "g-val", "means": "profile:gemini-multilingual", "expect": {"concepts": 174, "related_pairs": 1471, "memberships": 6506}}
+  ]
+}

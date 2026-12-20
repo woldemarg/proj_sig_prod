@@ -1,0 +1,73 @@
+{
+  "growth_profile": "qwen3-multilingual",
+  "analytics_profile": "multilingual",
+  "embedder": "qwen3",
+  "seeds": [42, 7, 1234],
+  "new_seeds": [0, 1],
+  "detections": [42, 7, 1234, 0, 1],
+  "labels": {"l36": "^(?P<nn>\\d{2})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$", "mg": "^(?P<nn>\\d{3})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$"},
+  "sets": {
+    "cal": {"corpus": "l36", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"]},
+    "w24h": {"corpus": "l36", "topics": ["t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24", "t25", "t26", "t27", "t28", "t29", "t30", "t31", "t32", "t33", "t34", "t35", "t36"]},
+    "l36-cyr": {"corpus": "l36", "topics": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08", "t09", "t10", "t11", "t12", "t13", "t14", "t15", "t16", "t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24", "t25", "t26", "t27", "t28", "t29", "t30", "t31", "t32", "t33", "t34", "t35", "t36"], "languages": ["uk", "ru"]},
+    "mg": {"corpus": "mg"}
+  },
+  "streams": {
+    "cal-blocked": {"set": "cal", "order": "blocked", "batch_size": 1000},
+    "w24h-interleaved": {"set": "w24h", "order": "interleaved", "batch_size": 1000},
+    "w24h-topics": {"set": "w24h", "order": "topics", "batch_size": 1000},
+    "l36cyr-interleaved": {"set": "l36-cyr", "order": "interleaved", "batch_size": 1000},
+    "mg": {"set": "mg", "tails": ["plain", "retired"]},
+    "mgf": {"set": "mg", "tails": ["retired"], "prior": "w1"}
+  },
+  "waves": {"w1": ["t01", "t02", "t03", "t04", "t05", "t06", "t07", "t08"], "w2": ["t09", "t10", "t11", "t12", "t13", "t14", "t15", "t16"], "w3": ["t17", "t18", "t19", "t20", "t21", "t22", "t23", "t24"]},
+  "retire": {"after": "w2", "wave": "w1", "share": 0.5, "seed": 42},
+  "reuse": {
+    "profile@cal-blocked": "s1-profile-blocked-cal",
+    "profile@w24h-interleaved": "s1-profile-interleaved-w24h",
+    "profile@l36cyr-interleaved": "s1-profile-interleaved-l36-cyr"
+  },
+  "own": {"mg": "own@mg", "mgf": "own@mg"},
+  "cascade": {
+    "n0": [1500, 3000],
+    "eps": [0.015, 0.025],
+    "A": ["cal-blocked", "w24h-interleaved", "w24h-topics"],
+    "oracle": "cal-blocked",
+    "B": ["mg", "mgf"],
+    "main": {"mg": "w3", "mgf": "w3r"},
+    "thin": "l36cyr-interleaved",
+    "count_a": ["ready", "topic", "share", "carry", "recount"],
+    "count_b": ["ready", "topic", "share", "aligned", "carry", "recount"],
+    "path": {"stream": "mg", "n0": 1500, "eps": [0.015, 0.01, 0.005], "fallback": 0.002, "moves": 20},
+    "readout_seed": 42
+  },
+  "stage0": {"moves": 6, "per_wave": 1, "carry_moves": 20, "rows": 4000, "within": 0.1, "ami": 0.05},
+  "rule": {
+    "primary": {"latent_isolated_share": {"healthy": "lower", "epsilon": 0.03}, "isolated_share": {"healthy": "lower", "epsilon": 0.03}, "single_member_share": {"healthy": "lower", "epsilon": 0.03}, "top10_share": {"healthy": "lower", "epsilon": 0.03}, "giant_share": {"healthy": "higher", "epsilon": 0.03}},
+    "healthy": {"single_member_share": 0.15, "isolated_share": 0.15, "top10_share": 0.35},
+    "absolute": {"giant_share": ["min", 0.65], "isolated_share": ["max", 0.2], "top10_share": ["max", 0.35], "single_member_share": ["max", 0.2], "l1_l2_ratio": ["min", 1.5]},
+    "concepts_band": 0.4,
+    "topic_margin": 0.05,
+    "grouping": {"ratio": 2, "l2_topic_floor": 0.25, "l2_range": {"cal": [3, 25], "w24h": [6, 50], "l36-cyr": [8, 70]}},
+    "floors": {"topic": 0.02, "share": 0.05, "alignment": 0.01, "purity": 0.02, "balance": 0.02},
+    "quantile": 0.95,
+    "judge": 1.5,
+    "half": 0.5,
+    "recount": 1e-09,
+    "carry": {"eps": 0.002, "per_move": 1e-06}
+  },
+  "controls": {
+    "exports": {"l36-qwen3": "39a3738e44c6c291a51956e410d76033ddec4770afba1a836b0a0b785cd96fc5", "mg-qwen3": "4f181f1262266a21af80da0f790b3770325f1fc552916c466076d083d80aba3e"},
+    "regrow": {"ctl.profile@cal-blocked": "s1-profile-blocked-cal"},
+    "repeat": {"rep.adaptive-1500-0.025@cal-blocked": "adaptive-1500-0.025@cal-blocked"}
+  },
+  "gate": {
+    "arm": "adaptive-1500-0.015",
+    "seed": 42,
+    "seeds": [42, 7, 1234, 0, 1],
+    "base": "mg",
+    "live": "mglive",
+    "steps": {"wave-1": "w1", "wave-2": "w2", "retirement": "r", "wave-3": "w3r"},
+    "readings": {"ami_topic_l1": "topic", "ami_topic_l2": "topic", "l2_largest_share": "share"}
+  }
+}

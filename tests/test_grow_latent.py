@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pytest
 from graphtest import (
+    ADAPTIVE,
     CENTRES,
     CONFIG,
     MEAN,
@@ -128,6 +129,9 @@ def test_sealed_batches_grow_through_the_tables_as_the_engine_grows_them_in_memo
     ]
     assert rows(url, "SELECT applied_batch_seq, state_version FROM graph.growth_runs") == [(4, 4)]
     assert jobs(url) == [("succeeded", 1, None)] * 4
+    # without adaptive centring's keys, the run keeps no frame and its concepts no anchor (04 §3.3, step 3c)
+    assert rows(url, "SELECT script_stats, script_means, shifts FROM graph.growth_runs") == [(None, None, 0)]
+    assert rows(url, "SELECT DISTINCT anchor_scale, script_shares FROM graph.concepts") == [(None, None)]
 
 
 def test_a_retired_chunk_leaves_its_concepts_before_the_batch_grows_and_a_concept_left_without_members_is_dormant(
@@ -298,6 +302,10 @@ def test_a_batch_under_another_growth_profile_than_its_run_was_grown_under_fails
         ("no vector", "not_found"),
         ("another profile's vector", "profile_mismatch"),
         ("a scale mode", "profile_mismatch"),
+        ("one key of adaptive centring", "profile_mismatch"),
+        ("adaptive means of another width", "profile_mismatch"),
+        ("adaptive means of unequal widths", "profile_mismatch"),
+        ("an adaptive key that is no number", "profile_mismatch"),
     ],
 )
 def test_a_batch_the_run_cannot_take_fails_for_good_with_its_code_and_grows_nothing(
@@ -318,6 +326,15 @@ def test_a_batch_the_run_cannot_take_fails_for_good_with_its_code_and_grows_noth
                 conn.execute(move, (OTHER, chunk))
         if case == "a scale mode":
             rebind(url, growth, "ann", neighbor_search="ann")
+        if case == "one key of adaptive centring":
+            rebind(url, growth, "half", script_means=SCRIPT_MEANS, prior_strength_rows=4)
+        wide, short = [*MEAN.tolist(), 0.0], MEAN.tolist()[:-1]
+        if case == "adaptive means of another width":
+            rebind(url, growth, "wide", **ADAPTIVE | {"script_means": {"LATIN": wide, "CYRILLIC": wide}})
+        if case == "adaptive means of unequal widths":
+            rebind(url, growth, "uneven", **ADAPTIVE | {"script_means": {"LATIN": MEAN.tolist(), "CYRILLIC": short}})
+        if case == "an adaptive key that is no number":
+            rebind(url, growth, "word", **ADAPTIVE | {"prior_strength_rows": "many"})
         sealed(url)
     assert run(url)
     assert jobs(url)[-1] == ("dead", 1, code)

@@ -102,6 +102,7 @@ New parameters [Proposed]:
 | `weight_refresh_epsilon` | a membership weight is refreshed when its concept's centroid has moved by more than this since the last refresh; `0` refreshes every touched concept |
 | `consolidation.*` | merge and split criteria (section 7.6) |
 | `script_means` | optional (PL-121): a script's name → its mean, as wide as the embedding profile's vectors; the growth reads each stored vector less the mean of its chunk's script, at unit length (section 3.3, step 3c). Absent, the vectors are read as stored; means of another width fail the job as `profile_mismatch` |
+| `prior_strength_rows`, `centring_shift_threshold` | optional, both or neither, with `script_means` (PL-131): adaptive centring, `N0` (from 0) and `eps` (above 0). The run's means follow its current rows, shrunk to the profile's by `N0` rows, and move when the largest drift reaches `eps` (section 3.3, step 3c). One key alone, either without `script_means` or out of its bound fails the job as `profile_mismatch`. Absent, the run centres on the profile's means as before |
 
 The parity profile is `neighbor_search = exact`, `threshold_estimate = exact`, `weight_refresh_epsilon = 0`,
 consolidation off (no `consolidation` keys), no `script_means`, with the reference run's values of the prototype's
@@ -142,7 +143,8 @@ step 3c), its cosine-scale values transferred from the reference space to the ce
 `related_to_peer_count` 25, and `max_concept_count` and `dictionary_k_step` by the cap rule (step 3c) at the batch
 the model stack seals. Centred, the two models' transferred values nearly coincide (the mixture, tolerance and
 activation values to the third digit; the assignment bounds 0.21–0.37 against 0.23–0.40), so the transfer, not a
-sweep, is what remains per model.
+sweep, is what remains per model. `qwen3-multilingual` also takes adaptive centring's keys (step 3c, PL-131), so
+its runs centre on their corpora's current rows.
 
 ### 3.2 Structural profile
 
@@ -190,7 +192,9 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
 
      The embedding profile and search do not change, and a corpus moves by `regrow` (section 7.7).
    - **3b. A frozen transform of the vectors**, only when 3a is not adoptable: the vectors minus a frozen mean, never a
-     running one (ING-6), and optionally minus the leading directions. Where the transform lives is G-8 (below).
+     running one written into them (ING-6: a chunk's stored vector would then depend on the documents before it;
+     3c's adaptive centring moves only a growth's reading of the stored vectors), and optionally minus the leading
+     directions. Where the transform lives is G-8 (below).
    - **3c. Multilingual corpora.** [Proposed, PL-119, PL-121] A multilingual model places each script's texts around
      a mean of their own, so a corpus of several languages grows a map that groups by script and language before
      topic. Its calibration also reads, on a labelled set, each level's agreement with the topics and with the
@@ -206,6 +210,31 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
        level 1's agreement with the topics 0.73–0.79 against 0.01 with the languages. On four topics held out,
        Qwen3's profile held at three seeds; Gemini's kept the grouping and missed the ten largest concepts' floor
        (0.35) at two, by 0.001 and 0.013, the second also below the concept guard (155 against 160).
+     - **Adaptive centring** (PL-131, [plan](../../plans/adaptive-centring.md)). With `prior_strength_rows` (`N0`)
+       and `centring_shift_threshold` (`eps`) a run keeps its own frame: per script of `script_means`, in their
+       sorted order, the count `n` and the float64 sum `S` of its current rows' stored vectors, and the means `active`
+       every row is centred on now, moved `shifts` times. Around each batch (section 7.2): its added rows counted, its
+       retired ones subtracted in the order they were added, so that the sums do not depend on the order a batch
+       lists them in; the target `(N0 · prior + S) / (N0 + n)`; where the largest drift of a target from its active
+       mean reaches `eps`, every concept is re-projected onto the target from its anchor `k · c + Σ p_s · active_s`
+       (its `anchor_scale` `k` and its `script_shares` `p`) and the means become the target; the batch's rows are
+       centred on the active means; the shares of every concept the batch pulled follow its pulls at the engine's
+       own rate, cut as the trust region cut its step, a minted concept's follow its activation weights, and each
+       touched concept's scale is `Σ p_s · r_s`, `r_s` the root mean square distance of the script's rows and of the
+       prior's `N0` rows from its active mean. A row of no script of the prior is counted nowhere and centred on the
+       means' average; a script without a prior never gets a mean of its own. `ig_common.centring` holds the rule,
+       `ig_graph.adaptive` its use of the engine. Limits: memberships made before a move stay; the weights,
+       activations and representative chunks of untouched concepts stay in the frame of their last touch; the shares
+       are a linear average of the pulls; a move rewrites every centroid of the run in the batch's transaction. The
+       harness's pair is `N0` 1,500 and `eps` 0.015: on a stream of three genres in three languages with a
+       retirement, at five growth seeds, it raised level 1's agreement with the topics by 0.052 over the profile's
+       means, about 60 % of what the corpus's own means reach; in four of the harness's seven cells (that stream's
+       last wave and the wave after its retirement, a hold-out and a set with one script thin) it left a centroid's
+       cosine with its members' mean 0.015 to 0.055 below the profile's
+       ([report](../../reports/adaptive-centring-harness.md)). `qwen3-multilingual` carries the pair: on that stream,
+       loaded through the stack in waves with its retirement, the served run equalled the harness's replay of the
+       stack's own vectors at every step ([live gate](../../reports/adaptive-centring.md)). `gemini-multilingual`
+       keeps the profile's means.
      - **The cap rule.** The first batch's dictionary sweep ends at the cap, so the cap is the first batch's concept
        count: `max_concept_count` = min(500, round(200·√(B/400))) for a batch of `B` rows, and `dictionary_k_step` =
        round(`max_concept_count`/10); at 400 rows it is the parity profile's 200.
@@ -314,12 +343,12 @@ the chunking differs from the baseline's.
 
 | Table | Key | Main columns |
 |---|---|---|
-| `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run) |
-| `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal) |
+| `growth_runs` | `growth_run` | `corpus_id`, `growth_profile`, `embedding_profile`, `state` (`building`, `active`, `retired`), `applied_batch_seq`, `state_version` (incremented by every job that writes centroids or member counts), `campaign_id` (the `regrow` campaign that builds the run, unique when set; null for the corpus's first run); under adaptive centring (section 3.3, step 3c) its frame: `script_stats` (jsonb: per script the `count` and `total` of its current rows, and the `prior_weight` and `pending_drift` the batch left, each the largest over the scripts), `script_means` (jsonb, the active means; null: the profile's) and `shifts` (how many times they moved; 0 otherwise) |
+| `concepts` | `concept_id` | `corpus_id`, `growth_run`, `run_ordinal` (the engine's row: minting order within the run; unique per run), `centroid` (vector), `member_count`, `created_batch_seq`, `updated_batch_seq`, `status`, `redirect_to` (set for `merged`; null for `split`, whose successors are in `concept_redirects`), `weights_centroid` (the centroid at the last weight refresh; null when equal); under adaptive centring `anchor_scale` (float8) and `script_shares` (float4[], in the order of `sorted(script_means)`), null on other runs |
 | `chunk_concepts` | (`corpus_id`, `chunk_id`, `concept_id`) | `activation`, `weight`, `assigned_batch_seq`, `multiplicity` (the engine's activations of the pair: two atoms that an existing concept absorbs can give one chunk that concept twice) |
 | `concept_related` | (`concept_lo`, `concept_hi`) | `weight` (cosine); an index on `concept_hi` serves a concept's relations from that side ([07 §7.4](07-navigation-ssd.md#74-bounded-expansion); PL-44) |
 | `concept_redirects` | (`from_concept_id`, `to_concept_id`) | `kind` (`merge`, `split`), `epoch`. [Proposed] The table and `concept_redirects_v1` are created in Stage 6 with their first reader, `analytics`, and stay empty until consolidation (section 7.6) writes a merge or a split: nothing writes one before then (PL-52) |
-| `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics, the assignment threshold, the counters after the batch (an epoch's `counts`), durations, the job's result (a repeated completion returns it) |
+| `growth_log` | the job's `idempotency_key` | `growth_run`, `batch_seq` (null for a consolidation), the batch statistics (under adaptive centring with `centring`: the `drift` the batch found and whether the means `moved`), the assignment threshold, the counters after the batch (an epoch's `counts`), durations, the job's result (a repeated completion returns it) |
 
 **Structural and name layers**
 
@@ -382,7 +411,7 @@ The service has no HTTP API.
 | emits | `graph.latent.grown.v1`, `graph.structural.built.v1`, `graph.epoch.published.v1` | [10 §6.2](../infrastructure/10-contracts-and-data-models.md#62-event-catalogue) |
 | reads | `ingestion_api.batch_chunks_v1`, `chunk_vectors_v1`, `chunks_v1` | |
 | reads | `entity_api.link_changes_v1`, `entities_v1` | |
-| publishes | `graph_api.concepts_v1`, `chunk_concepts_v1`, `concept_related_v1`, `concept_redirects_v1` | active growth run only |
+| publishes | `graph_api.concepts_v1`, `chunk_concepts_v1`, `concept_related_v1`, `concept_redirects_v1`, `growth_runs_v1` | active growth run only |
 | publishes | `graph_api.entity_nodes_v1`, `chunk_entities_v1`, `entity_comention_v1` | |
 | publishes | `graph_api.epochs_v1`, `epoch_changes_v1` | |
 
@@ -437,6 +466,21 @@ run's row (a regrow's first replay job creates it instead, section 7.7) and re-c
 | 8 | Recompute `RELATED_TO`: both concepts in each other's `related_to_peer_count` nearest and cosine above `related_to_min_weight`. | `calculate_knn_topology` (all pairs) | `ann`: only for concepts whose centroid changed in this batch and for the concepts that had or gain them as neighbours |
 | 9 | Refresh weights: for every concept whose centroid moved beyond `weight_refresh_epsilon` since its last refresh, and for every new membership: `weight = activation / (sum of the chunk's activations) × max(cos(chunk, centroid), 0)`. | `concept_weights` (all memberships) | bounded by the touched concepts |
 | 10 | Write concepts, memberships, relations, the growth log, pending changes and the applied marker; append `graph.latent.grown.v1`; complete the job. A `regrow` replay job writes no pending change and appends no event (section 7.7). | — | — |
+
+Under adaptive centring (section 3.3, step 3c) the rule runs around the engine on the same read. Before step 3 the
+batch's added rows are counted into the run's frame and its retired rows, read with their stored vectors, subtracted
+in the order they were added (their batch, then their position); where the largest drift reaches `eps`, and the job is
+no `regrow` replay, every concept moves onto the target, so the threshold, the assignment and the trust region read
+the moved centroids. A batch of retirements only still counts and may move, and calls no engine. Steps 5 to 7 take the
+batch's rows centred on the active means, and so does step 9 for the members it refreshes. After step 7 the shares and
+scales of the concepts the batch pulled or minted follow: the cut of step 7 is learned by replaying the batch's pulls
+through the engine's own update on a copy of the centroids it started from (`ig_graph.adaptive.touch`, which the
+harness also runs). A replay that misses the engine's centroids fails the job (`internal_error`, not retryable): the
+shares would follow pulls the engine did not make, and every later move would re-anchor on them. Step 10 writes,
+in this order and in its one transaction: the applied marker with the frame (`script_stats`, `script_means`,
+`shifts`) behind the same check; after a move the centroid and the scale of every concept the batch did not stamp, in
+pages, with its `updated_batch_seq` as it was, so that readers refresh only what the batch touched; the touched
+concepts with their shares and scales; then the rest. The batch's drift and whether it moved go into the growth log.
 
 Properties that the port must keep:
 
@@ -524,7 +568,7 @@ A retired chunk leaves the graph in the batch that lists it as `retire`.
 
 | Layer | Effect |
 |---|---|
-| Latent | its memberships are deleted and the member counts of its concepts are decremented by their `multiplicity`. **Centroids are not moved back**: the centroid update is an exponential average and is not invertible. A concept left without members becomes `dormant`; it keeps its centroid and can receive chunks again. |
+| Latent | its memberships are deleted and the member counts of its concepts are decremented by their `multiplicity`. **Centroids are not moved back**: the centroid update is an exponential average and is not invertible. A concept left without members becomes `dormant`; it keeps its centroid and can receive chunks again. Under adaptive centring its stored vector also leaves the run's frame, subtracted in the order the rows were added (section 7.2), and its concepts' shares and scales stay as they were; the drift it leaves can move the means, a batch of retirements only included (section 3.3, step 3c). |
 | Structural and name | handled by the `remove` link changes from `entity`; degrees fall and statuses are re-evaluated. |
 
 Consequence: after many retirements a centroid still carries the influence of chunks that are gone. The drift is
@@ -604,6 +648,11 @@ never meet normal work (PL-19, PL-21).
   to the active run's marker retires: the new run grows as if the retired chunks had never been, so their drift
   (section 7.4) is gone (PL-41). It emits no event and writes no pending change, also when it is run again for a
   batch that the run has applied.
+- **Adaptive centring** (section 3.3, step 3c). Before it creates the run, the first replay job reads its target:
+  every chunk that the replay grows, over every batch up to the active run's marker, in pages by chunk id, outside
+  any transaction, the lease checked between pages, keeping only each script's count and sum. The run is created with
+  that target as its means. Every replay job counts its rows into the run's frame and never moves it, so the run ends
+  with the counts and sums of the rows it grew and, after the switch, no drift from the replay.
 - **Switch.** The job of the last batch (`switch = true`) in its transaction switches the states (`building` →
   `active`, `active` → `retired`), increments `state_version`, writes `created` pending changes for the concepts of the
   run it activates, and emits `graph.latent.grown.v1` with `cause = rebuild`. The coordinator then binds the new
@@ -665,7 +714,7 @@ them, and a regrow replays the recorded boundaries (section 7.2, "Batch size";
 |---|---|
 | Unit | each ported function against inputs and outputs recorded from the prototype; the status rule; co-mention derivation; cap formulas |
 | Integration | a batch applied twice leaves one result; a crash before commit leaves none; retirement decrements counts and removes links; `merge` link changes keep one link per chunk (Stage 5, PL-27); a batch without link changes still moves the batch marker and the chunk count, once; a build job run again writes nothing and answers with its logged counters; with batch *N + 1* applied by either layer before the epoch of batch *N* is published, that epoch's changes and counters contain nothing from batch *N + 1* |
-| Contract | the three events; the nine read contracts |
+| Contract | the three events; the ten read contracts |
 | Equivalence | incremental structural build over a sequence of batches equals `EntityGraph.build` over the whole incidence, for the reference corpus and a generated corpus, including entities that cross each cap in both directions |
 | Scale modes | `ann` and `sampled` against `exact` on the reference corpus: differences in threshold, memberships and `RELATED_TO` are reported; the acceptable difference is decided on the retrieval suite, not on counts alone |
 | End-to-end | eight batches produce eight epochs with `cause = batch` |
@@ -706,10 +755,10 @@ Acceptance criteria:
 |---|---|---|
 | G-1 | One service owns both layers and epochs; incremental application replaces the rebuild. | Accepted (2026-12-04): [ADR 0005](../adr/0005-dual-graph-ownership-and-incremental-construction.md) |
 | G-2 | Consolidation thresholds (`merge_cosine`, `merge_anchor_overlap`, `split_size`) and schedule. | Open; no validated values exist. Needed: an experiment on the evaluation corpora. |
-| G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. [Proposed, PL-119] The multilingual experiments measure one scaling, `max_degree` = ⌊√N⌋ and `bridge_degree` = 2⌊√N⌋, against the `absolute` caps ([plan](../../plans/multilingual-topology-experiments.md)). [Proposed, PL-121] Their choice weighs no entity, so the caps moved no community and the scaling stays open for a profile that weighs entities ([report](../../reports/multilingual-topology-experiments.md)). |
-| G-4 | When to regrow after retirements. | Open; the metric is defined, the threshold is not. |
+| G-3 | Values of `d_hard`, β, the `link_degree` rule and the scaling of `bridge_degree`. | Open; the proposal gives ranges and alternatives. Needed: the calibration run the proposal's Phase 2 gate implies. [Proposed, PL-119] The multilingual experiments measure one scaling, `max_degree` = ⌊√N⌋ and `bridge_degree` = 2⌊√N⌋, against the `absolute` caps ([plan](../../plans/multilingual-topology-experiments.md)). [Proposed, PL-121] Their choice weighs no entity, so the caps moved no community and the scaling stays open for a profile that weighs entities ([report](../../reports/multilingual-topology-experiments.md)). [Proposed, PL-125] The joint calibration of the extractor's threshold and the entity weight measures, on a set 3.6 times wider, the entities over the cap of 50 and whether their chunks lie in one topic, and its pick under ⌊√N⌋ and 2⌊√N⌋; a pick whose entity term loses over a quarter of its share on the whole set waits for a decision on the caps ([plan](../../plans/joint-calibration-experiments.md)). Run with no pick: the entities over the cap were 0.4–0.8 % of the entities and 8–14 % of the links, all of them in one topic on 8 topics and 36–67 % on 36. At weight 0.25 the entity term's share grew on the wider set, and ⌊√N⌋ and 2⌊√N⌋ raised it by 1–6 points without raising its gain consistently, so the scaling stays open ([report](../../reports/joint-calibration-experiments.md)). [Proposed, PL-126] The scale rehearsal measures ⌊√N⌋ for two kernels that weigh an entity by its share of a concept's chunks, and a kernel with no cap, whose weight leaves a general entity by itself, along width and depth ([plan](../../plans/scale-rehearsal-experiments.md)); run: ⌊√N⌋ keeps almost every link and is less precise than 50 at every quarter of a growth about 3 times deeper, and keeping a pair only between mutual neighbours holds a concept's entity edges near 8 at every width and depth whatever the cap ([report](../../reports/scale-rehearsal-experiments.md)). [Proposed, PL-129] The owner adopted `lift` in the mutual frame for the supergraph's entity term, which then reads hub anchors too: a general entity is weighed down by the kernel rather than dropped by the cap, and the structural caps themselves do not change (S1.3, [plan](../../plans/scale-mechanisms.md)). |
+| G-4 | When to regrow after retirements. | Open; the metric is defined, the threshold is not. [Proposed, PL-131] Under adaptive centring the harness read, at one growth seed, what memberships made under earlier means cost against a regrow from the current rows' target: about 0.003 of a centroid's cosine with its members' mean at the multi-genre stream's last wave, and nothing after its retirement, where no regrow was grown ([report](../../reports/adaptive-centring-harness.md)); the threshold stays open. |
 | G-5 | An epoch is a lower bound, not a snapshot. Exact snapshots would need versioned rows in the largest tables. No consumer needs exactness: every derived structure is replaced by the next run and names its basis. | Proposed; revisit if a consumer must reproduce a past state |
 | G-6 | Does the latent layer keep the prototype's vector space (centred, 384 dimensions) or move to the uncentred space of the validated retrieval result? Decided with O-2 in [01 §16](../01-target-architecture.md#16-open-questions); either way it is one `embedding` profile per growth run. | Open |
 | G-7 | Whether `RELATED_TO` in `ann` mode must be exactly mutual k-nearest or may be approximate. | Open; decided by the scale-mode test |
-| G-8 | [Proposed, PL-110] Where a frozen transform of the vectors lives, when growth values alone calibrate no profile (section 3.3, step 3b): a new embedding profile that stores transformed vectors, or a growth profile that transforms them on read. The source of the mean limits the choice, and the second placement leaves search and the map in two spaces. | Open; a transform is needed: on the demonstration's corpus no growth profile alone is no worse than the control, while every centred arm but one is no worse than the control and passes its hold-out, the agreement with the documents measured on a fresh load. The rule adopts `centred`, whose mean is the whole corpus's, a source step 3b does not allow; among the arms whose mean the table above allows it adopts `centred-frozen`. The report proposes `centred-frozen-transfer` (the same mean, values that need no search) for the owner's decision ([report](../../reports/gemini-topology-experiments.md)); decided at Stage 5. [Proposed, PL-121] For a corpus of several languages the mean is a constant of the model per script, and placement B is taken (section 3.3, step 3c): the growth reads the transform, description applies it where it picks representative chunks ([06 §3](06-description-reconciliation-ssd.md#3-functional-requirements)), and search ranks by the stored vectors, as the retrieval gate measured it. Nothing else compares a stored vector with a centroid: search compares the query with stored chunk vectors, analytics compares centroids with centroids. The card's neighbour overlap on the labelled set is 0.87 for Qwen3 and 0.78 for Gemini, the neighbours the transform drops being mostly of the chunk's own script ([report](../../reports/multilingual-topology-experiments.md)); the owner's acceptance of the two spaces on these numbers (condition 3) is open |
+| G-8 | [Proposed, PL-110] Where a frozen transform of the vectors lives, when growth values alone calibrate no profile (section 3.3, step 3b): a new embedding profile that stores transformed vectors, or a growth profile that transforms them on read. The source of the mean limits the choice, and the second placement leaves search and the map in two spaces. | Open; a transform is needed: on the demonstration's corpus no growth profile alone is no worse than the control, while every centred arm but one is no worse than the control and passes its hold-out, the agreement with the documents measured on a fresh load. The rule adopts `centred`, whose mean is the whole corpus's, a source step 3b does not allow; among the arms whose mean the table above allows it adopts `centred-frozen`. The report proposes `centred-frozen-transfer` (the same mean, values that need no search) for the owner's decision ([report](../../reports/gemini-topology-experiments.md)); decided at Stage 5. [Proposed, PL-121] For a corpus of several languages the mean is a constant of the model per script, and placement B is taken (section 3.3, step 3c): the growth reads the transform, description applies it where it picks representative chunks ([06 §3](06-description-reconciliation-ssd.md#3-functional-requirements)), and search ranks by the stored vectors, as the retrieval gate measured it. Nothing else compares a stored vector with a centroid: search compares the query with stored chunk vectors, analytics compares centroids with centroids. The card's neighbour overlap on the labelled set is 0.87 for Qwen3 and 0.78 for Gemini, the neighbours the transform drops being mostly of the chunk's own script ([report](../../reports/multilingual-topology-experiments.md)); the owner's acceptance of the two spaces on these numbers (condition 3) is open. [Proposed, PL-126] Whether a corpus fits each script's mean on its own first rows, freezes it and regrows once, so that its centroids and new vectors stay in one space, is measured against the profile's means and the corpus's whole ones, in three arrival orders ([plan](../../plans/scale-rehearsal-experiments.md)); run: a fit on a script's first 1,000 or 2,000 rows recovers the corpus's own fall when the load interleaves and raises the largest level-2 community (share bound off) when it arrives language by language, so the profile's means stay (issue #280) ([report](../../reports/scale-rehearsal-experiments.md)). [Proposed, PL-130] The owner decided on 2026-12-18 that a growth run learns each script's mean as it grows, shrunk to the profile's mean and frozen at `N` rows, with no regrow, if the harness's pre-registered rules pass ([plan](../../plans/scale-mechanisms.md)); run: two of eight forms passed the first set in every arrival order and each then missed readiness on a harm set at one growth seed, so a growth run keeps the profile's means ([report](../../reports/scale-mechanisms-centring.md)). [Proposed, PL-131] The owner decided on 2026-12-19 on means that follow the corpus's current rows for its whole life, behind two optional growth-profile keys, if the harness's pre-registered verdict is `build`, or on the owner's word after `review` ([plan](../../plans/adaptive-centring.md)); the harness returned `review` ([report](../../reports/adaptive-centring-harness.md)), and the owner decided on 2026-12-20 to build it with `N0` 1,500 and `eps` 0.015; it is built behind those keys (section 3.3, step 3c): the run's means are then its own, and description reads them with the centroids ([06 §3](06-description-reconciliation-ssd.md#3-functional-requirements)); since the live gate held, `qwen3-multilingual` carries them ([report](../../reports/adaptive-centring.md)) |
 | G-9 | [Proposed, PL-110] Absolute health bounds of a grown graph, which would gate a corpus that no control covers (section 3.3). The markers and their directions are fixed; the values are not, and the Qwen3 control itself misses three of the candidates. | Open; the [experiments' report](../../reports/gemini-topology-experiments.md) proposes the candidates' values as they stand, the ratio read under the corpus's own analytics values; validated at Stage 5 |

@@ -4,9 +4,10 @@ import random
 from collections import Counter
 
 import pytest
+from ig_analytics.detect import Grain
 from ig_analytics.export import Export
 from ig_analytics.health import report
-from ig_analytics.supergraph import Edge
+from ig_analytics.supergraph import Edge, Term
 
 # concepts 1-6, 6 of four members, a related path 1-2-3; anchors 10-16, a co-mention triangle 10-11-12 with a tail
 # 12-13-14-15, 16 alone
@@ -21,6 +22,7 @@ EXPORT = Export(
 )
 EDGES: list[Edge] = [(1, 2, 1.2, 0.9, 0.3), (1, 3, 0.2, 0.0, 0.2), (2, 3, 0.8, 0.8, 0.0), (4, 5, 0.5, 0.0, 0.5)]
 LEVELS = ({1: 0, 2: 0, 3: 0, 4: 1, 5: 1, 6: 2}, {1: 7, 2: 7, 3: 7, 4: 7, 5: 7, 6: 8})
+PLAIN = Grain(0.25, 1.0, 1.0, None)  # level 2 at the profile's resolution, no factor and no share bound
 
 
 def modularity(edges: list[Edge], partition: dict[int, int]) -> float:
@@ -37,7 +39,7 @@ def modularity(edges: list[Edge], partition: dict[int, int]) -> float:
 
 
 def test_the_markers_of_the_three_layers() -> None:
-    found = report(EXPORT, EDGES, LEVELS, 0.3)
+    found = report(EXPORT, EDGES, LEVELS, Grain(0.3, 2.5, 2.0, 0.3536))
     assert found["latent"] == {
         "concepts": 6,
         "related_edges": 2,
@@ -72,30 +74,44 @@ def test_the_markers_of_the_three_layers() -> None:
         "size_max_l2": 5,
         "share_max_l1": 4 / 9,  # of the memberships: concept 6 alone, over the three of one member each
         "share_max_l2": 5 / 9,
-        "resolution_l2": 0.3,  # as given: the resolution level 2 was detected at
+        "resolution_l2": 0.3,  # as given: the resolution level 2 was detected at, its factor and share bound
+        "resolution_factor_l1": 2.5,
+        "resolution_factor_l2": 2.0,
+        "share_bound_l2": 0.3536,
     }
     assert supergraph["modularity_l1"] == pytest.approx(modularity(EDGES, LEVELS[0]))
     assert supergraph["modularity_l2"] == pytest.approx(modularity(EDGES, LEVELS[1]))
 
 
+def test_the_entity_term_s_scale_reach_and_share_of_the_weight() -> None:
+    term = Term([(1, 3, 0.4), (4, 5, 0.9)], 1.5, 4 / 6)  # as the term gave them; the share is the edges' own
+    found = report(EXPORT, EDGES, LEVELS, PLAIN, term)["supergraph"]
+    named = {"entity_rho": 1.5, "entity_reach": 4 / 6, "entity_share": pytest.approx((0.3 + 0.2 + 0.5) / 2.7)}
+    assert {name: found[name] for name in named} == named
+    assert not named.keys() & report(EXPORT, EDGES, LEVELS, PLAIN)["supergraph"].keys()  # no term, no marker
+    for seed in range(5):
+        shuffled = random.Random(seed).sample(EDGES, len(EDGES))
+        assert report(EXPORT, shuffled, LEVELS, PLAIN, term) == report(EXPORT, EDGES, LEVELS, PLAIN, term)
+
+
 def test_the_markers_do_not_depend_on_the_order_of_the_export_s_rows() -> None:
     comention = [(a, b) for a in range(40) for b in range(a + 1, 40) if (a * 7 + b * 3) % 11 < 2]  # Louvain-sensitive
     base = Export(**(vars(EXPORT) | {"anchors": dict.fromkeys(range(40), 1.0), "comention": comention}))
-    expected = report(base, EDGES, LEVELS, 0.25)
+    expected = report(base, EDGES, LEVELS, PLAIN)
     for seed in range(20):
         rows = random.Random(seed)
         anchors = dict(rows.sample(sorted(base.anchors.items()), len(base.anchors)))
         shuffled = Export(**(vars(base) | {"anchors": anchors, "comention": rows.sample(comention, len(comention))}))
-        assert report(shuffled, rows.sample(EDGES, len(EDGES)), LEVELS, 0.25) == expected  # equal, not approximately
+        assert report(shuffled, rows.sample(EDGES, len(EDGES)), LEVELS, PLAIN) == expected  # equal, not approximately
 
 
 def test_a_layer_without_nodes_or_edges_has_counts_and_no_ratio() -> None:
     empty = Export(epoch=1, growth_run=1, concepts={}, related=[], anchors={}, holdings=[], comention=[])
-    found = report(empty, [], ({}, {}), 0.25)
+    found = report(empty, [], ({}, {}), PLAIN)
     assert found["latent"] == dict.fromkeys(found["latent"], 0)
     assert (found["structural"]["clustering"], found["structural"]["modularity"]) == (None, None)
     assert found["supergraph"]["modularity_l1"] is None and found["supergraph"]["communities_l1"] == 0
     lone = Export(**(vars(empty) | {"concepts": {1: 1, 2: 1}, "anchors": {10: 1.0}}))
-    found = report(lone, [], ({1: 0, 2: 1}, {1: 0, 2: 0}), 0.25)
+    found = report(lone, [], ({1: 0, 2: 1}, {1: 0, 2: 0}), PLAIN)
     assert found["structural"]["clustering"] == 0 and found["structural"]["modularity"] is None
     assert (found["supergraph"]["isolated_concepts"], found["supergraph"]["modularity_l2"]) == (2, None)

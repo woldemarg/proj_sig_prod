@@ -1,6 +1,7 @@
 {
   "seeds": [42, 7, 1234],
   "analytics_profile": "multilingual",
+  "analytics": {"reference_concepts": null, "max_factor_l2": null},
   "curve": "quarters",
   "labels": {"s360": "^(?P<nn>\\d{2})-(?P<topic>t\\d{2})-(?P<lang>en|uk|ru)$"},
   "sets": {

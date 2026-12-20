@@ -18,7 +18,7 @@ from typing import Any
 import numpy as np
 import pytest
 from descriptiontest import CONFIG, DEMO, described, detected, grown, key, planted, states, summary
-from graphtest import SCRIPT_MEANS, latin, rebind, schedule
+from graphtest import ADAPTIVE, MEAN, SCRIPT_MEANS, latin, read_on, rebind, schedule, switched
 from ig_coordinator.rules import RUN
 from ig_description import communities, passport
 from pgtest import connect, needs_database, rows
@@ -112,8 +112,8 @@ def expected(
 ) -> dict[str, dict[str, Any]]:
     """Each passport of the run's active communities by 06 §3 and §7.3 under the passport profile `config`, from whole
     tables read as the administrator: sums of the member concepts' stored parts, top terms under each level's totals
-    over these communities; `centred`, the representative chunks among the rows a growth under `SCRIPT_MEANS` read
-    (the texts are Latin)."""
+    over these communities; `centred`, the representative chunks among the rows as the growth read them, on its run's
+    Latin mean (the texts are Latin)."""
     terms_of, size = config["terms"], config["sketch"]["size"]
     medoids_of = config["medoids"]
     chosen_by = (medoids_of["candidates"], medoids_of["count"], medoids_of["diversity"])
@@ -139,7 +139,7 @@ def expected(
         terms[key(node)][term] = tf
     centroids = dict(rows(url, "SELECT concept_id, centroid::real[] FROM graph_api.concepts_v1"))
     vectors = dict(rows(url, "SELECT chunk_id, vector::real[] FROM ingestion.chunk_vectors"))
-    vectors = {chunk: latin(vector) for chunk, vector in vectors.items()} if centred else vectors
+    vectors = {chunk: latin(vector, read_on(url)) for chunk, vector in vectors.items()} if centred else vectors
     forms = {
         e: (form, s)
         for e, form, s in rows(
@@ -280,6 +280,26 @@ def test_the_join_waits_for_the_concept_passports_and_every_community_gets_its_p
     assert rows(url, "SELECT stream, run_id::text FROM description.applied WHERE stream = 'communities'") == [
         ("communities", run_id)
     ]
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_under_adaptive_centring_a_level_reads_its_run_s_frame_and_none_after_a_regrow_s_switch(
+    url: str, growth: str, switch: bool
+) -> None:
+    """The representative chunks are read on the run's own means; after a regrow's switch the basis epoch's run has no
+    frame, so no level is written and the run of the switch's epoch writes them (04 §3.3, step 3c; §7.7)."""
+    rebind(url, growth, "adaptive", **ADAPTIVE)
+    grown(url, 4, analytics=dict(DEMO["config"]))
+    for step in (described, detected):
+        assert step(url)
+        schedule(url)
+    [(run_id,)] = rows(url, "SELECT run_id::text FROM analytics.runs WHERE status = 'succeeded'")
+    assert not np.allclose(read_on(url), MEAN), "premise: the run's means are not its profile's"
+    if switch:
+        switched(url)
+    assert described(url, communities.JOB)
+    assert found(url) == ({} if switch else expected(url, run_id, centred=True))
+    assert [status for _, status, _, _ in jobs(url)] == ["succeeded"]
 
 
 def test_a_community_keeps_only_its_profile_s_highest_summed_counts(url: str, growth: str) -> None:

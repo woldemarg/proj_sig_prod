@@ -417,7 +417,7 @@ def holds(
     mine, own = ready(wrapped(points), wrapped(bases), design, arm), ready(wrapped(bases), wrapped(bases), design, arm)
     parts = ("holds", "floors", "grouping", "guards")
     topics = len(design["sets"][arm["set"]]["topics"])
-    counts = [(int(point["communities_l2"]), int(base["communities_l2"])) for point, base in pairs]
+    counts = [(point["communities_l2"], base["communities_l2"]) for point, base in pairs]  # a median may be a half
     return {
         "ready": all(mine[part][key] or not own[part][key] for part in parts for key in own[part]),
         "topic": all(moved(pairs, f"ami_topic_{level}") >= -rule["topic"] for level in LEVELS),

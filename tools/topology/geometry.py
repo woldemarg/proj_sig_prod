@@ -54,11 +54,38 @@ def group(text: str) -> str:
 
 
 def static_means(x: np.ndarray, groups: np.ndarray) -> dict[str, np.ndarray]:
-    """The means a static transform ships with the profile: of all rows, of each script (`latin`: the `en` rows;
-    `cyrillic`: the rest) and of each language that has rows."""
+    """The means a static transform ships with the profile: of all rows, of each script that has rows (`latin`: the
+    `en` rows; `cyrillic`: the rest) and of each language that has rows; a row of a script with none takes the mean of
+    all (`transform`)."""
     x64, latin = x.astype(np.float64), groups == "en"
-    found = {"global": x64.mean(axis=0), "latin": x64[latin].mean(axis=0), "cyrillic": x64[~latin].mean(axis=0)}
+    found = {"global": x64.mean(axis=0)}
+    found |= {name: x64[rows].mean(axis=0) for name, rows in (("latin", latin), ("cyrillic", ~latin)) if rows.any()}
     return found | {name: x64[groups == name].mean(axis=0) for name in LANGUAGES if (groups == name).any()}
+
+
+def fitted(
+    x: np.ndarray, scripts: np.ndarray, prior: dict[str, np.ndarray], rows: int | None, shrink: int
+) -> dict[str, np.ndarray]:
+    """A growth profile's script means (`prior`, lower-case keys) refitted on a corpus's rows in its order
+    (`docs/plans/scale-rehearsal-experiments.md`, stage 1): each script with at least `rows` rows takes the mean of its
+    first `rows` (of all its rows without a count), drawn towards the prior's mean of that script by `shrink` rows,
+    `(n·mean + n0·prior) / (n + n0)`; a script under the count keeps the prior's, and a text without letters fits
+    none."""
+    found = dict(prior)
+    for name in sorted(set(scripts.tolist()) - {""}):
+        held = x[scripts == name].astype(np.float64)
+        n = len(held) if rows is None else rows
+        if len(held) < n:
+            continue
+        mean, key = held[:n].mean(axis=0), name.lower()
+        found[key] = (n * mean + shrink * prior[key]) / (n + shrink) if shrink and key in prior else mean
+    return found
+
+
+def residual(x: np.ndarray, scripts: np.ndarray) -> dict[str, float]:
+    """The length of each script's mean row after centring: what a script's mean leaves of its common direction."""
+    names = sorted(set(scripts.tolist()) - {""})
+    return {name: round(float(np.linalg.norm(x[scripts == name].astype(np.float64).mean(axis=0))), 4) for name in names}
 
 
 def static_keys(groups: np.ndarray, by: str) -> list[str]:
@@ -78,17 +105,25 @@ def transform(
     upto: int | None = None,
     groups: np.ndarray | None = None,
     means: dict[str, np.ndarray] | None = None,
+    scripts: np.ndarray | None = None,
 ) -> np.ndarray:
     """The arm's vectors, at unit length: as stored; less a static mean per row (`centre: static`, the `means` of
     another set, chosen by `by` from the rows' `groups`); or less the mean of the sample rows, then less their top
     `components` principal directions. The sample is the first `mean_rows` rows, else the first `mean_batches`
-    batches, else every row before `upto` (the hold-out's fitting rows), else every row."""
+    batches, else every row before `upto` (the hold-out's fitting rows), else every row. By script, where the export
+    records the rows' `scripts`, a row is keyed as the stack keys it (`ig_common.centring`): a text without letters,
+    or of a script without a mean, takes the average of the script means."""
     if not arm.get("centre"):
         return x
     if arm["centre"] == "static":
         assert means is not None and groups is not None
-        keys = static_keys(groups, arm.get("by", "global"))
-        return unit(x.astype(np.float64) - np.stack([means.get(k, means["global"]) for k in keys]))
+        if arm.get("by") == "script" and scripts is not None:
+            held = {name: mean for name, mean in means.items() if name not in ("global", *LANGUAGES)}
+            otherwise: np.ndarray = np.mean(list(held.values()), axis=0)
+            centres = [held.get(name.lower(), otherwise) for name in scripts.tolist()]
+        else:
+            centres = [means.get(k, means["global"]) for k in static_keys(groups, arm.get("by", "global"))]
+        return unit(x.astype(np.float64) - np.stack(centres))
     if arm.get("mean_rows"):
         rows = arm["mean_rows"]
     else:

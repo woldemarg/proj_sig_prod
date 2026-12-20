@@ -579,6 +579,8 @@ dependencies = [
     { name = "igraph" },
     { name = "leidenalg" },
     { name = "networkx" },
+    { name = "numpy" },
+    { name = "scipy" },
     { name = "uvicorn" },
 ]
 
@@ -588,6 +590,8 @@ requires-dist = [
     { name = "igraph", specifier = ">=1.0.0" },
     { name = "leidenalg", specifier = ">=0.12.0" },
     { name = "networkx", specifier = ">=3.7" },
+    { name = "numpy", specifier = "==2.6.0rc1" },
+    { name = "scipy", specifier = "==1.18.1" },
     { name = "uvicorn", specifier = ">=0.55.0" },
 ]
 
@@ -741,7 +745,7 @@ local = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = "==2.18.0" },
-    { name = "google-auth", extras = ["requests"], specifier = ">=2.63.6" },
+    { name = "google-auth", extras = ["requests"], specifier = ">=2.63.7" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "ig-common", editable = "libs/ig_common" },
     { name = "sentence-transformers", marker = "extra == 'local'", specifier = "==6.3.0" },
