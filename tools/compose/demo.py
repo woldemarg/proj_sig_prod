@@ -70,6 +70,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -237,12 +238,26 @@ def per_node(job_type: str) -> str:
     return f"{job_type}: {len(jobs)} jobs, {nodes} nodes, {1000 * seconds / max(nodes, 1):.1f} ms per node"
 
 
+def output(command: list[str], timeout: float, script: str = "") -> str:
+    """What `command` printed, given `script` to read; one that fails raises with what it printed and its errors.
+
+    Both go to files, not pipes: past `timeout` seconds the command is killed, but a child of its own (`docker
+    compose`'s plugin) may still hold a pipe, and reading that pipe to its end would wait for the child."""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        # ponytail: the timeout kills the command only, so a child it left runs on; a tree kill if they pile up
+        done = subprocess.run(command, input=script.encode(), stdout=out, stderr=err, timeout=timeout)
+        for file in (out, err):
+            file.seek(0)
+        printed, said = (file.read().decode(errors="replace") for file in (out, err))
+    if done.returncode:
+        raise subprocess.CalledProcessError(done.returncode, command, printed, said)
+    return printed
+
+
 def inside(script: str, *args: str, service: str = "navigation") -> Any:
     """`script` run by a service's interpreter as its role, navigation's being the API's, `navigation_reader`; its
     JSON line."""
-    command = [*COMPOSE, "exec", "-T", service, "python", "-", *args]
-    done = subprocess.run(command, input=script, capture_output=True, text=True, check=True, timeout=300)
-    return json.loads(done.stdout)
+    return json.loads(output([*COMPOSE, "exec", "-T", service, "python", "-", *args], 300, script))
 
 
 def waited(found: Any, *args: Any) -> Any:
@@ -407,10 +422,9 @@ def own(mode: str) -> str:
     return project
 
 
-def metrics() -> list[tuple[str, dict[str, str], float]]:
+def metrics(timeout: float = 60) -> list[tuple[str, dict[str, str], float]]:
     """The gateway's counters and gauges, read inside its container: they live in its memory, from its start."""
-    command = [*COMPOSE, "exec", "-T", GATEWAY, "python", "-c", METRICS]
-    lines = subprocess.run(command, capture_output=True, text=True, check=True, timeout=60).stdout.splitlines()
+    lines = output([*COMPOSE, "exec", "-T", GATEWAY, "python", "-c", METRICS], timeout).splitlines()
     found = (re.fullmatch(r"(\w+)\{(.*)\} (\S+)", line) for line in lines)
     return [(m[1], dict(re.findall(r'(\w+)="([^"]*)"', m[2])), float(m[3])) for m in found if m]
 
