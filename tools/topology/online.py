@@ -14,7 +14,13 @@ per batch, before the batch is grown:
   (`resultant`); `none` moves no concept. A row of no script of the prior counts `1 / |S|` to each script.
 
 The means depend on the rows alone, so they are computed once an arm (`walk`); the concepts' move needs the growth's
-memberships, so it runs before each batch (`topology.grow`)."""
+memberships, so it runs before each batch (`topology.grow`).
+
+S2's rule (`docs/plans/adaptive-centring.md`), adaptive centring: a `Frame` keeps per script of the prior its current
+rows' count and sum, retired rows subtracted, and the means rows are centred on now. Around each batch of the engine:
+`Frame.counted` (step 1), `before` (step 2, the target, and step 3, the move where the largest drift reaches `eps`,
+every concept re-projected from its anchor, `move`), `centre` (step 4's rows), then `after` (step 5, the touched
+concepts' shares and scales), its cut learned by `trust`."""
 
 from __future__ import annotations
 
@@ -24,11 +30,12 @@ from typing import Any
 
 import geometry
 import numpy as np
-from ig_graph.engine import Activation, ConceptStore
+from ig_graph.engine import Activation, ConceptStore, EngineConfig, clamp_steps
 from scipy import sparse
 
 SHIFTS = ("none", "raw", "scaled", "resultant")  # the simpler first: the order the decision breaks a tie in
 LENGTH_FLOOR = 0.1  # `resultant`'s least members' mean length
+TINY = 1e-12  # S2: the least length a move divides by, and the least squared radius
 
 
 @dataclasses.dataclass(frozen=True)
@@ -149,3 +156,147 @@ def walk(
     if "scripts" in data:
         summary["residual_final"] = geometry.residual(final, data["scripts"])
     return Walk(names, keys, means, radii, np.vstack(batches), final, shift, summary)
+
+
+@dataclasses.dataclass(frozen=True)
+class Frame:
+    """S2's state of a run: per script of the prior, in the scripts' sorted order, the count and the sum (float64) of
+    its current rows, and the means every row is centred on now, moved `shifts` times."""
+
+    prior: np.ndarray  # scripts × dimensions
+    count: np.ndarray  # scripts
+    total: np.ndarray  # scripts × dimensions
+    active: np.ndarray  # scripts × dimensions
+    shifts: int = 0
+
+    @classmethod
+    def start(cls, prior: np.ndarray) -> Frame:
+        held = np.asarray(prior, dtype=np.float64)
+        return cls(held, np.zeros(len(held)), np.zeros_like(held), held.copy())
+
+    def counted(self, x: np.ndarray, keys: np.ndarray, sign: int = 1) -> Frame:
+        """Step 1: the rows `x` of the scripts `keys` (`keys_of`) added, or retired with `sign` -1; a row of no script
+        of the prior is counted nowhere."""
+        rows = x.astype(np.float64)
+        count = np.bincount(keys[keys < len(self.prior)], minlength=len(self.prior)).astype(np.float64)
+        total = np.stack([rows[keys == s].sum(axis=0) for s in range(len(self.prior))]) if len(rows) else 0.0
+        return dataclasses.replace(self, count=self.count + sign * count, total=self.total + sign * total)
+
+    def target(self, n0: float) -> np.ndarray:
+        """Step 2: `(n0 · prior + S) / (n0 + n)` per script; the prior itself for a script without rows."""
+        held = self.count[:, None] > 0
+        weight = np.where(held, n0 + self.count[:, None], 1.0)
+        mixed: np.ndarray = np.where(held, (n0 * self.prior + self.total) / weight, self.prior)
+        return mixed
+
+    def radii(self, n0: float) -> np.ndarray:
+        """Each script's `r`, the root mean square distance from its active mean of its rows and the prior's `n0`, all
+        at unit length as stored vectors are: `sqrt(1 - 2<target, active> + |active|²)`."""
+        squared = 1 - 2 * np.sum(self.target(n0) * self.active, axis=1) + np.sum(self.active**2, axis=1)
+        root: np.ndarray = np.sqrt(np.maximum(TINY, squared))
+        return root
+
+
+def move(
+    centroids: np.ndarray, shares: np.ndarray, scales: np.ndarray, old: np.ndarray, new: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Every concept re-projected from its anchor `k·c + Σ p·old` onto the means `new`: `v = k·c + Σ_s p_s(old_s -
+    new_s)`, the centroid `v/|v|` (kept where `|v|` < `TINY`) and the scale `max(|v|, TINY)`, so the anchor stays."""
+    v = scales[:, None] * centroids.astype(np.float64) + shares.astype(np.float64) @ (old - new)
+    length = np.linalg.norm(v, axis=1)
+    kept = length >= TINY
+    moved = centroids.copy()
+    moved[kept] = (v[kept] / length[kept, None]).astype(np.float32)
+    return moved, np.maximum(length, TINY)
+
+
+def before(
+    frame: Frame,
+    centroids: np.ndarray,
+    shares: np.ndarray,
+    scales: np.ndarray,
+    n0: float,
+    eps: float,
+    replay: bool = False,
+    anew: bool = False,
+) -> tuple[Frame, np.ndarray, np.ndarray, bool]:
+    """Steps 2 and 3 on a frame that has counted its batch: where the largest drift of the target from the active means
+    reaches `eps`, and the job is no regrow's replay, every concept moved onto the target and the means replaced. With
+    `anew` (the path pair's `step`), the scales are taken from the radii before the move. Returns the frame, the
+    centroids, the scales and whether they moved; the very objects given when nothing moved."""
+    target = frame.target(n0)
+    if replay or float(np.linalg.norm(target - frame.active, axis=1).max(initial=0.0)) < eps:
+        return frame, centroids, scales, False
+    if anew:
+        scales = shares.astype(np.float64) @ frame.radii(n0)
+    centroids, scales = move(centroids, shares, scales, frame.active, target)
+    return dataclasses.replace(frame, active=target, shifts=frame.shifts + 1), centroids, scales, True
+
+
+def centre(x: np.ndarray, keys: np.ndarray, active: np.ndarray) -> np.ndarray:
+    """Step 4's rows: each less its script's active mean, a row of no script of the prior less the means' average, at
+    unit length; `geometry.transform`'s static arm by script on those means."""
+    means = np.vstack([active, active.mean(axis=0)])
+    return geometry.unit(x.astype(np.float64) - means[keys])
+
+
+def after(
+    frame: Frame,
+    n0: float,
+    shares: np.ndarray,
+    scales: np.ndarray,
+    size: int,
+    pulls: list[tuple[int, int]],
+    minted: list[tuple[int, int, float]],
+    alpha: float,
+    counts: np.ndarray,
+    t: np.ndarray,
+    total: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Step 5: the shares (float32) and scales of the store's `total` concepts after a batch that started with `size`.
+    A pull, (concept, script key) in the engine's order on a concept of `counts` memberships, moves its shares as the
+    engine moves its centroid, `p <- (1 - a)p + a·e`, `a = max(0.01, alpha/√(n + 1))`, a row of no script `1/|S|` to
+    each; a concept's pulls are then cut as the trust region cut its step (`t`, `trust`). A minted concept, (concept,
+    key, weight) for each activation, takes its weighted shares, evenly where its weights sum to zero. Every concept
+    touched so takes the scale `Σ p_s r_s`; an untouched one keeps both."""
+    count = len(frame.prior)
+    each = np.vstack([np.eye(count), np.full(count, 1 / count)])
+    p, k = np.zeros((total, count)), np.zeros(total)
+    p[:size], k[:size] = shares[:size], scales[:size]
+    start, memberships = p[:size].copy(), counts.astype(np.float64).copy()
+    for concept, key in pulls:
+        a = max(0.01, alpha / np.sqrt(memberships[concept] + 1))
+        p[concept] = (1 - a) * p[concept] + a * each[key]
+        memberships[concept] += 1
+    pulled = np.unique(np.array([concept for concept, _ in pulls], dtype=np.int64))
+    p[pulled] = start[pulled] + t[pulled, None] * (p[pulled] - start[pulled])
+    weighted, plain = np.zeros((total, count)), np.zeros((total, count))
+    for concept, key, weight in minted:
+        weighted[concept] += weight * each[key]
+        plain[concept] += each[key]
+    born = np.unique(np.array([concept for concept, _, _ in minted], dtype=np.int64))
+    sums = weighted[born].sum(axis=1, keepdims=True)
+    evenly = plain[born] / plain[born].sum(axis=1, keepdims=True)
+    p[born] = np.where(sums > 0, weighted[born] / np.where(sums > 0, sums, 1), evenly)
+    held = p.astype(np.float32)
+    touched = np.union1d(pulled, born)
+    k[touched] = held[touched].astype(np.float64) @ frame.radii(n0)
+    return held, k
+
+
+def trust(
+    cfg: EngineConfig, centroids: np.ndarray, counts: np.ndarray, pulls: list[tuple[int, np.ndarray]], batch: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """A batch's trust-region cut per concept it started with (`t`: 1, or `max_centroid_step` over the step) and the
+    centroids it leaves them: the batch's pulls, (concept, row) in the engine's order, replayed through the engine's own
+    update and `clamp_steps` on a copy of the store as the batch found it (`centroids`, `counts`)."""
+    copy = ConceptStore()
+    copy.embeddings, copy.chunk_counts = centroids.copy(), counts.copy()
+    copy.last_updated_batch = np.zeros(len(counts), dtype=np.int64)
+    for concept, row in pulls:
+        copy.update_concept_centroid(concept, row, cfg.centroid_alpha, batch)
+    start = centroids.astype(np.float64)
+    steps = np.linalg.norm(copy.embeddings.astype(np.float64) - start, axis=1) if len(counts) else np.zeros(0)
+    clamp_steps(copy, start, cfg)
+    cut = cfg.max_centroid_step / np.maximum(steps, TINY)
+    return np.where(steps > cfg.max_centroid_step, cut, 1.0), copy.embeddings

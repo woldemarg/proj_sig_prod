@@ -189,7 +189,7 @@ earlier designs have them. Controls:
     regrow, and beside `adaptive` it reads what the memberships made under earlier means cost (04 G-4);
   - the path pair, `adaptive` and `step` (the same rule with `k_u` taken anew from the radii at every move, which
     is S1.4a's `scaled`), at `N0` 1,500 and the largest `eps` of 0.015, 0.01, 0.005 at which Stage 0 counts 20
-    moves on `mg` in waves, else 0.002 (Stage 0 demands 20 moves there).
+    moves on `mg` in waves, else 0.002 (Stage 0 demands rule 4a's moves there).
 
 **Stage 0, no growth.** The means depend on the rows and the retirements alone, so for every set, order and form
 it prints: rows by script, language and wave, the genre means' distances by script, the prior's weight, the
@@ -197,7 +197,10 @@ current rows' residual under the active means after each wave, the moves in each
 arm is grown:
 
 - on `mg` in waves every form of the grid moves six times at least, and once at least in every wave;
-- a walk at `eps` 0.002 moves 20 times at least (rule 4a's);
+- a walk at `eps` 0.002 moves 20 times at least after the first wave (rule 4a's), or at every batch after it where
+  fewer batches follow (amended on 2026-12-20 in S2.1, after Stage 0's first run had moved at every one of them and
+  before any arm on `mg` was grown: a move is a batch's at most, and `mg`'s own batches give 17 after the first wave
+  to wave 3 and 18 to the retirement's tail; put to the owner with the verdict);
 - every script holds 4,000 rows in every genre, within a tenth;
 - over the current rows at every wave, and after the retirement, `AMI(topic, language)` and `AMI(topic, script)`
   are under 0.05, so an uneven share of two languages cannot pass for a topic.

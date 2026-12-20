@@ -466,8 +466,10 @@ def test_the_product_s_grain_detects_as_the_rehearsal_s_factor_at_p_1_with_the_r
 
 
 def test_the_earlier_rounds_designs_detect_without_a_reference_width() -> None:
-    """The live profile sets `reference_concepts` (PL-128); the rounds before it pin it off, so they replay as run."""
-    for path in Path(__file__).parent.glob("design*.json"):
+    """The live profile sets `reference_concepts` (PL-128); the rounds before it pin it off, so they replay as run. A
+    later round's design detects under the live profile as it is."""
+    for name in ("", "-multilingual", "-entity", "-domains", "-joint", "-scale", "-centring", "-gate"):
+        path = Path(__file__).parent / f"design{name}.json"
         design = json.loads(path.read_text(encoding="utf-8"))
         ran = topology.analytics_of(design, {})
         assert (ran.reference_concepts, ran.max_factor_l2) == (None, None), path.name
