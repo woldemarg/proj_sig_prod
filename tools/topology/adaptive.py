@@ -6,7 +6,8 @@ regrow's held target (`regrown`).
 - A stream (`stream_of`) is a set of an export in an order, as `topology.prepare` gives it, in segments that end at
   its marks: a set's first quarter (`q1`) and its end (`final`); or the waves of `mg`, a genre's topics each, forked
   after the wave the design retires after: the last wave (`w3`), and the retirement of the design's draw (`r`) then
-  the last wave (`w3r`). A stream may take its prior from a wave's own means (`mgf`).
+  the last wave (`w3r`). A stream may take its prior from a wave's own means (`mgf`), and its retirement from the
+  stack's own beside a live export (`"retired": "stack"`, S2.3's replay).
 - A form (`form_of`): `profile`, the stream's prior, static; `adaptive-<N0>-<eps>`, the rule; `step-<N0>-<eps>`, the
   rule with the scales taken anew at every move; `own`, each final mark's current rows grown on their own means;
   `regrown-<N0>`, the main mark's current rows on the rule's target over them, held.
@@ -196,7 +197,13 @@ def stream_of(design: dict[str, Any], directory: Path, name: str) -> Stream:
     if "plain" in spec["tails"]:
         segments.append(Segment(last, after, tail))
     if "retired" in spec["tails"]:
-        segments += [Segment(RETIRED, after, [("retire", retired(data, design))]), Segment(f"{last}r", RETIRED, tail)]
+        gone = retired(data, design)
+        if spec.get("retired") == "stack":  # the stack's own retirement, each row's retire batch beside its export
+            with np.load(directory / f"{corpus}-{design['embedder']}.retiring.npz") as saved:
+                if len(saved["retiring"]) != total:
+                    raise SystemExit(f"{name}: the retirements are not the export's rows")
+                gone = np.flatnonzero(saved["retiring"] >= 0)
+        segments += [Segment(RETIRED, after, [("retire", gone)]), Segment(f"{last}r", RETIRED, tail)]
     if "prior" in spec:
         prior = own_means(data["x"], keys, np.arange(bounds[spec["prior"]]), prior)
     finals = [s.mark for s in segments if s.mark in (last, f"{last}r")]

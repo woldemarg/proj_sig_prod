@@ -74,6 +74,10 @@ def toy_design() -> dict[str, Any]:
 
 @pytest.fixture
 def toy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Path, Path]:
+    return toyed(tmp_path, monkeypatch)
+
+
+def toyed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, Any], Path, Path]:
     """The toy export in a results folder, the design file beside it; the prior is the scripts' directions at half
     length, the engine the parity profile's (a toy of 16 dimensions)."""
     np.savez(tmp_path / "toy-qwen3.npz", **toy_export())

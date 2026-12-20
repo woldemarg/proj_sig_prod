@@ -114,8 +114,9 @@ subtracted (PL-131). A harness verdict on a stream of three genres with a retire
 and a live gate confirms it. Its plan: [`docs/plans/adaptive-centring.md`](../plans/adaptive-centring.md). The
 harness returned `review` on 2026-12-20: the finalist gains on both main streams and holds the core, and misses the
 alignment of a centroid with its members' mean in four cells ([report](../reports/adaptive-centring-harness.md)); on
-2026-12-20 the owner decided to build the product with the finalist's pair, `N0` 1,500 and `eps` 0.015. S2.2 builds
-it behind the two keys (migration 0038); no live profile carries them until the live gate holds.
+2026-12-20 the owner decided to build the product with the finalist's pair, `N0` 1,500 and `eps` 0.015. S2.2 built
+it behind the two keys (migration 0038). The live gate held on 2026-12-20, so `qwen3-multilingual` carries the pair
+([report](../reports/adaptive-centring.md)).
 
 **Status on 2026-12-20.**
 
@@ -145,6 +146,9 @@ gates passed on 2026-12-15 (L4) and 2026-12-16 (L2): the map leads to the docume
 created, filled and watched growing from the page. S1 Scale mechanisms adds no stage; its live gate ran on 2026-12-19:
 the 36-topic corpus, loaded through the stack in four waves, was served at every wave with the extractor without
 `date` and the grain, and no entity weight held, so the weight stays 0 ([report](../reports/scale-mechanisms.md)).
+S2 Lifelong adaptive centring adds no stage; its live gate passed on 2026-12-20: the harness's stream of three
+genres, loaded through the stack in three waves with a retirement, was served at every step as the harness grows
+it, so new corpora on Qwen3 centre on their current rows ([report](../reports/adaptive-centring.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
