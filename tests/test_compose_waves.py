@@ -130,17 +130,42 @@ def test_a_retirement_after_a_wave_deletes_its_titles_seals_them_as_one_batch_an
     assert len(stack.asked) == asked  # a re-run with every file written loads, deletes and seals nothing
 
 
-def test_a_title_with_no_document_stops_the_retirement_before_any_deletion(tmp_path: Path) -> None:
+def test_a_retirement_after_a_later_wave_finds_its_titles_on_every_page_of_the_list(tmp_path: Path) -> None:
     stack = Stack()
+    documents = [(f"{n:02d}.txt", f"{n:02d}", b"text", "text/plain") for n in range(5)]
+    with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
+        waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, retire=(2, ["04", "00"]))
+    ids = list(stack.titles)
+    deleted = [ask for ask in stack.asked if ask.startswith("DELETE")]
+    assert deleted == [f"DELETE /documents/{ids[4]}", f"DELETE /documents/{ids[0]}"]  # "04" is on the third page
+    assert stack.asked.index(deleted[0]) > stack.asked.index("POST /submissions", 1)  # after wave 2 is loaded
+    assert json.loads((tmp_path / "retirement.json").read_text(encoding="utf-8"))["after"] == 2
+
+
+@pytest.mark.parametrize(("names", "titles", "wrong"), [(["a"], ["a", "zz"], "zz"), (["a", "a"], ["a"], "a")])
+def test_a_title_with_no_single_document_stops_the_retirement_before_any_deletion(
+    tmp_path: Path, names: list[str], titles: list[str], wrong: str
+) -> None:
+    stack = Stack()
+    documents = [(f"{n}.txt", name, b"text", "text/plain") for n, name in enumerate(names)]
     with (
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
-        pytest.raises(SystemExit, match="'zz'"),
+        pytest.raises(SystemExit, match=f"'{wrong}'"),
     ):
-        waves.load(
-            api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, retire=(1, ["a", "zz"])
-        )
+        waves.load(api, "c", [documents], tmp_path, lambda _: None, retire=(1, titles))
     assert not [ask for ask in stack.asked if ask.startswith("DELETE")]
     assert not (tmp_path / "retirement.json").exists()
+
+
+def test_retire_without_after_is_refused_before_anything_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("IG_API_TOKEN", "token")
+    argv = ["waves.py", "http://stack", "c", str(tmp_path), str(tmp_path / "out"), "--retire", str(tmp_path / "t.json")]
+    monkeypatch.setattr("sys.argv", argv)
+    with pytest.raises(SystemExit):
+        waves.main()
+    assert "--retire and --after go together" in capsys.readouterr().err
 
 
 def test_an_epoch_that_does_not_reach_the_newest_batch_is_not_the_wave_s() -> None:

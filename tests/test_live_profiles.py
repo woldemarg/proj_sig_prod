@@ -17,7 +17,7 @@ from pipelinetest import bind
 ROOT = Path(__file__).resolve().parents[1]
 SETS = [("ig_ingestion", "ingestion"), ("ig_graph", "graph"), ("ig_analytics", "analytics")]  # package, role
 MULTILINGUAL = [  # #260's profiles: per embedder its growth profile centred by script, and their analytics profile
-    "growth:qwen3-multilingual@ab6f1bf74226",
+    "growth:qwen3-multilingual@5799069d212a",  # PL-131: centred on its run's current rows, N0 1,500, eps 0.015
     "growth:gemini-multilingual@3694a195137b",
     "analytics:multilingual@a93adc83efa7",  # with PL-124's share bound, PL-128's grain and PL-129's term at weight 0
 ]

@@ -55,12 +55,16 @@ def test_each_live_growth_profile_is_the_parity_profile_at_its_sweep_s_factor() 
 
 def test_each_multilingual_growth_profile_centres_by_script_with_means_of_its_embedder_s_width() -> None:
     """04 §3.3, step 3c; docs/reports/multilingual-topology-experiments.md: the engine's fields and exact modes, the
-    peers and the cap rule the study confirmed, and a mean for each of the study's scripts."""
+    peers and the cap rule the study confirmed, a mean for each of the study's scripts, and on Qwen3 adaptive
+    centring's pair, which the live gate kept (PL-131; docs/reports/adaptive-centring.md)."""
     widths = {"qwen3": 1024, "gemini": 768}  # the embedding profiles' `dimensions` (ingestion's live.json)
+    adaptive = {"qwen3": {"prior_strength_rows": 1500, "centring_shift_threshold": 0.015}, "gemini": {}}
     for profile in LIVE[len(widths) :]:
         config = dict(profile["config"])
         script_means = config.pop("script_means")
+        embedder = profile["name"].removesuffix("-multilingual")
+        assert {key: config.pop(key) for key in adaptive["qwen3"] if key in config} == adaptive[embedder]
         assert set(config) == set(PROFILES[0]["config"]) and config["related_to_peer_count"] == 25
         assert config["dictionary_k_step"] == round(config["max_concept_count"] / 10)  # the cap rule's step
-        width = widths[profile["name"].removesuffix("-multilingual")]
+        width = widths[embedder]
         assert set(script_means) == {"LATIN", "CYRILLIC"} and {len(m) for m in script_means.values()} == {width}
