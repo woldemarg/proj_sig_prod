@@ -112,6 +112,21 @@ in every cell and misses no cell of rules 1–3. The tie rules send the grid's t
 main streams. The finalist is the one with fewer missed cells: `adaptive-1500-0.015` misses rule 4b in three cells
 (`w24h` interleaved, `mg` at `w3` and at `w3r`), `adaptive-3000-0.025` in four (also `w24h` by topics).
 
+The pick turns on that one cell. There the finalist's median reads −0.0097 against the tolerance of 0.010 (seeds
+−0.0118, −0.0097, −0.0057), the other form's −0.0129 (−0.0129, −0.0164, −0.0045). Had the finalist read 0.0004
+lower, both would miss four cells, their shares of the ceiling on their weakest stream (0.573 and 0.565) would lie
+within the slack, and the tie would go to the larger `eps`: `adaptive-3000-0.025`. Where both miss, the other form
+misses by less, moves less and keeps fewer concepts (rule 4b's median difference from `profile`, moves, the median
+of concepts; three seeds):
+
+| Cell | Rule 4b, finalist | Rule 4b, other | Moves | Concepts |
+|---|---:|---:|---:|---:|
+| `w24h` interleaved | −0.020 | −0.015 | 11, 6 | 491, 441 |
+| `w24h` by topics | −0.010 | −0.013 | 13, 9 | 880, 799 |
+| `mg` `w3` | −0.036 | −0.026 | 22, 15 | 793, 699 |
+| `mg` after the retirement (a mark, not a cell) | −0.076 | −0.049 | 19, 14 | 699, 583 |
+| `mg` `w3r` | −0.055 | −0.047 | 24, 17 | 796, 705 |
+
 **Stage B2** (seeds 0 and 1 for the finalist, `profile` and `own` on both main streams; the finalist on `l36-cyr`;
 the read-outs at seed 42).
 
@@ -208,7 +223,11 @@ were read, not grown.
 
 ## Limits
 
-- Three growth seeds pick the finalist and five judge it; the two new seeds alone agree with the five.
+- Three growth seeds pick the finalist and five judge it; the two new seeds alone agree with the five. The pick of
+  `N0` and `eps` turns on one cell held by 0.0004 (Stage B1); the other form is not read beyond three seeds.
+- The horizon: the largest arm grew 25,186 rows and 904 concepts and moved 24 times. At the end the prior still
+  weighs 0.11–0.12 on `mg`, 0.21 on `w24h`, 0.31 on `cal` and 0.81 on `l36-cyr`, where one script is thin. The path
+  pair reads one seed. No arm reads a corpus far larger than `N0`, or a drift into regions it has not seen.
 - Rule 4b reads the cosine under the final means; it does not separate a concept's age from its frame, and
   `regrown` reads one seed at one mark.
 - `w24h` and `cal` judge harm only; no gain is read there.
