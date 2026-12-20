@@ -1,0 +1,568 @@
+"""The lifelong demonstration (`docs/plans/lifelong-demo.md`): every saved text loaded in the acts of a scenario, one
+batch an epoch, each epoch's statistics and frame recorded while its run is served, and two tables made of them.
+
+    uv run python tools/compose/lifelong.py build <set> --pool <code>=<folder>... [--titles <path>...]
+    IG_API_TOKEN=<admin's> IG_ADMIN_DATABASE_URL=<…> COMPOSE_PROJECT_NAME=<…> [IG_BROWSER=<a Chromium-family binary>] \
+        uv run python tools/compose/lifelong.py run <API URL> <corpus_id> <set> <run> [--minutes 60]
+    uv run python tools/compose/lifelong.py table <set> <run>
+
+`build` reads each pool (a genre's saved texts, named `<number>-<topic>-<language>.txt`, at any depth) and the
+scenario (`lifelong.json`: the acts, each a genre's topics in some languages, topic by topic or `mixed`, and at most one
+retirement, the last act), and writes the set: the texts in load order, as the ingestion worker reads them, and
+`manifest.json` (each document's act, wave, labels, title, hash, characters and chunks under the `multilingual` chunking
+profile). A text no act or two acts select, or a repeated title, stops it before anything is written. A title comes
+from the manifests under `--titles` by the saved bytes' hash, else the file's stem; a repeated one gets its language,
+then its genre and topic, then its id. An act is cut into waves of at most the scenario's `cap` chunks, under the
+stack's seal (`IG_INGESTION_SEAL_MAX_CHUNKS`), so that a wave is one batch and one epoch.
+
+`run` creates the corpus and loads the waves with `waves.load`: each served step's file
+(`<set>/runs/<run>/wave-<n>.json`, `retirement.json`) gains its statistics, read live from the database
+(`IG_ADMIN_DATABASE_URL`) and the gateway, and its frame (`frame-<epoch>.png`, by `frame.mjs`, when `IG_BROWSER` names
+a browser). A step whose frame fails writes no file and is taken again by the next run. `table` writes `acts.md` (one
+row an act, at its last epoch) and `epochs.csv`.
+"""
+
+import argparse
+import csv
+import hashlib
+import itertools
+import json
+import math
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, NamedTuple, TypedDict
+
+import demo
+import httpx
+import numpy as np
+import psycopg
+import waves
+from ig_ingestion import loader, splitter
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "topology"))  # as pytest's `pythonpath` has it
+import topology  # noqa: E402
+
+SCENARIO, FRAME = Path(__file__).with_name("lifelong.json"), Path(__file__).with_name("frame.mjs")
+NAME = re.compile(r"(?P<number>\d+)-(?P<topic>[^-]+)-(?P<language>[^-.]+)\.txt")
+Label = Literal["topic", "genre", "language"]
+LABELLINGS: tuple[Label, ...] = ("topic", "genre", "language")
+TOKENS, CALLER = "ig_gateway_tokens_total", "ingestion"  # the gateway's counter of the embedding model's tokens
+Query = Callable[[str, dict[str, Any]], list[tuple[Any, ...]]]
+
+# An epoch's counts (graph_api.epochs_v1); the active concepts' memberships: one-membership concepts, concepts, the ten
+# largest's and all; a run's metrics (analytics_api.runs_v1).
+COUNTS = "SELECT counts FROM graph_api.epochs_v1 WHERE corpus_id = %(corpus)s AND epoch = %(epoch)s"
+SHAPE = """
+SELECT count(*) FILTER (WHERE member_count = 1), count(*),
+       (SELECT coalesce(sum(member_count), 0) FROM (
+            SELECT member_count FROM graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND status = 'active'
+            ORDER BY member_count DESC LIMIT 10) top),
+       coalesce(sum(member_count), 0)
+FROM graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND status = 'active'
+"""
+METRICS = "SELECT metrics FROM analytics_api.runs_v1 WHERE run_id = %(run)s"
+# The corpus's current chunks (sealed, not retired) by document and by the level-1 community, and its parent, of each
+# chunk's strongest concept (the lower id on a tie, as `topology.strongest`) in run `run`; null where the chunk holds no
+# concept or its concept is in no community of the run.
+LABELS = """
+WITH current AS (
+    SELECT c.chunk_id, d.external_id
+    FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d USING (document_id)
+    WHERE c.corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
+), strongest AS (
+    SELECT DISTINCT ON (m.chunk_id) m.chunk_id, m.concept_id FROM graph_api.chunk_concepts_v1 m
+    WHERE m.corpus_id = %(corpus)s ORDER BY m.chunk_id, m.weight DESC, m.concept_id
+)
+SELECT k.external_id, l1.community_id, c1.parent_id, count(*)
+FROM current k LEFT JOIN strongest s USING (chunk_id)
+LEFT JOIN analytics_api.community_members_v1 l1 ON l1.run_id = %(run)s AND l1.concept_id = s.concept_id
+LEFT JOIN analytics_api.communities_v1 c1 ON c1.run_id = %(run)s AND c1.community_id = l1.community_id
+GROUP BY 1, 2, 3 ORDER BY 1, 2, 3
+"""
+
+
+class Row(TypedDict):
+    id: str
+    act: int
+    wave: int
+    genre: str
+    topic: str  # `<genre>-<topic>`: the pools reuse topic codes
+    language: str
+    title: str
+    sha256: str  # of the text as written
+    characters: int
+    chunks: int
+
+
+@dataclass(frozen=True)
+class Act:
+    act: int
+    part: str
+    shows: str
+    genre: str
+    topics: tuple[str, ...] = ()
+    languages: tuple[str, ...] = ()
+    order: Literal["topics", "mixed"] = "topics"
+    every: int = 0  # a retirement: every `every`-th document of `genre`, by topic and language
+
+    def arrives(self) -> str:
+        if self.every:
+            return f"{self.genre}: 1 in {self.every} retired"
+        return f"{self.genre}: {', '.join(self.topics)}; {', '.join(self.languages)}"
+
+
+class Text(NamedTuple):
+    genre: str
+    topic: str
+    language: str
+    number: int
+    path: Path
+    name: str  # below its pool
+
+
+class Reads(NamedTuple):
+    """The recorder's live reads: the database, the gateway's token counter, and an epoch's frame saved to a path."""
+
+    query: Query
+    tokens: Callable[[], float]
+    frame: Callable[[int, Path], None]
+
+
+def scenario(data: dict[str, Any]) -> tuple[int, list[Act]]:
+    """The scenario's cap and acts, checked where they come in."""
+    rows: list[dict[str, Any]] = [
+        {k: tuple(v) if isinstance(v, list) else v for k, v in row.items()} for row in data["acts"]
+    ]
+    try:
+        acts = [Act(**row) for row in rows]
+    except TypeError as error:
+        raise SystemExit(f"the scenario's acts: {error}") from None
+    if wrong := [act.act for act in acts if act.order not in ("topics", "mixed")]:
+        raise SystemExit(f"acts {wrong}: an order is `topics` or `mixed`")
+    if (retiring := [act.act for act in acts if act.every]) and retiring != [acts[-1].act]:
+        raise SystemExit(f"acts {retiring}: a retirement is the last act, and the only one")
+    return int(data["cap"]), acts
+
+
+def pooled(pools: Mapping[str, Path]) -> list[Text]:
+    """Every `.txt` file of each pool, in path order, under the pool's genre code."""
+    found, wrong = [], []
+    for genre, root in pools.items():
+        for path in sorted(root.rglob("*.txt")):
+            name = path.relative_to(root).as_posix()
+            if match := NAME.fullmatch(path.name):
+                found.append(Text(genre, match["topic"], match["language"], int(match["number"]), path, name))
+            else:
+                wrong.append(f"{genre} {name}")
+    if wrong:
+        raise SystemExit(f"not a saved text's name: {', '.join(wrong)}")
+    return found
+
+
+def named(sources: Iterable[Path]) -> dict[str, str]:
+    """Each hash's title in the JSON lists of rows with a `sha256` and a `title` under `sources` (files, or folders at
+    any depth); the first in sorted order where two differ."""
+    found: dict[str, set[str]] = {}
+    for source in sources:
+        for path in [source] if source.is_file() else sorted(source.rglob("*.json")):
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            for row in rows if isinstance(rows, list) else []:
+                if isinstance(row, dict) and {"sha256", "title"} <= row.keys():
+                    found.setdefault(row["sha256"], set()).add(row["title"])
+    return {digest: min(titles) for digest, titles in found.items()}
+
+
+def ordered(texts: list[Text], act: Act) -> list[Text]:
+    """An act's texts: topic by topic, each by number and then language in the act's order; or `mixed`, one text of
+    each (topic, language) group in turn, the groups in the act's order."""
+    rank = {(t, lang): (i, j) for i, t in enumerate(act.topics) for j, lang in enumerate(act.languages)}
+    mine = [text for text in texts if text.genre == act.genre and (text.topic, text.language) in rank]
+    if act.order == "topics":
+        return sorted(mine, key=lambda x: (rank[x.topic, x.language][0], x.number, rank[x.topic, x.language][1]))
+    groups: dict[tuple[int, int], list[Text]] = {}
+    for text in sorted(mine, key=lambda x: (x.number, x.name)):
+        groups.setdefault(rank[text.topic, text.language], []).append(text)
+    lanes = [groups[key] for key in sorted(groups)]
+    return [text for turn in itertools.zip_longest(*lanes) for text in turn if text is not None]
+
+
+def parse(data: bytes) -> str:
+    """A text as the ingestion worker reads it (`worker._parse`): UTF-8 without a byte-order mark, `\\n` breaks."""
+    return data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+
+
+def chunking() -> tuple[int, int, list[str]]:
+    """The `multilingual` chunking profile's size, overlap and separators, as ingestion registers it."""
+    profiles = json.loads(Path(loader.__file__).with_name("live.json").read_text(encoding="utf-8"))
+    [config] = [p["config"] for p in profiles if (p["kind"], p["name"]) == ("chunking", "multilingual")]
+    return config["chunk_size"], config["chunk_overlap"], config["separators"]
+
+
+def unique(rows: list[Row]) -> None:
+    """Each repeated title told apart by its language, then also its topic, then also its id; only as far as needed."""
+    forms: list[Callable[[Row], str]] = [
+        lambda r: r["title"],
+        lambda r: f"{r['title']} ({r['language']})",
+        lambda r: f"{r['title']} ({r['language']}, {r['topic']})",
+        lambda r: f"{r['title']} ({r['language']}, {r['topic']}, {r['id']})",
+    ]
+    level = [0] * len(rows)
+    for _ in forms[1:]:
+        counted = Counter(forms[k](row) for k, row in zip(level, rows, strict=True))
+        level = [k + (counted[forms[k](row)] > 1) for k, row in zip(level, rows, strict=True)]
+    titles = [forms[k](row) for k, row in zip(level, rows, strict=True)]
+    if repeated := sorted(title for title, n in Counter(titles).items() if n > 1):
+        raise SystemExit(f"titles still repeated: {repeated}")
+    for row, title in zip(rows, titles, strict=True):
+        row["title"] = title
+
+
+def cut(sized: list[tuple[int, int]], cap: int) -> list[int]:
+    """Each document's wave, from its act and chunks in load order: a wave holds one act's documents up to `cap`
+    chunks; a larger document is a wave alone."""
+    found, wave, held, act = [], 0, 0, None
+    for of, chunks in sized:
+        if of != act or held + chunks > cap:
+            wave, held, act = wave + 1, 0, of
+        held += chunks
+        found.append(wave)
+    return found
+
+
+def retiring(rows: list[Row], act: Act) -> list[str]:
+    """The ids a retirement act retires: every `every`-th document of its genre in each (topic, language) group."""
+    groups: dict[tuple[str, str], list[str]] = {}
+    for row in rows:
+        if row["genre"] == act.genre:
+            groups.setdefault((row["topic"], row["language"]), []).append(row["id"])
+    return [i for ids in groups.values() for i in ids[act.every - 1 :: act.every]]
+
+
+def assembled(acts: list[Act], texts: list[Text], titles: Mapping[str, str], cap: int) -> dict[str, tuple[Row, bytes]]:
+    """The set's documents in load order, by id, each with its text; each text in exactly one act, a repeat of an
+    earlier text's bytes dropped."""
+    sequence = [(act, text) for act in acts if not act.every for text in ordered(texts, act)]
+    seen = Counter(text for _, text in sequence)
+    if twice := sorted({f"{text.genre} {text.name}" for text, n in seen.items() if n > 1}):
+        raise SystemExit(f"two acts select: {', '.join(twice)}")
+    if none := [f"{text.genre} {text.name}" for text in texts if text not in seen]:
+        raise SystemExit(f"no act selects: {', '.join(none)}")
+    size, overlap, separators = chunking()
+    found: dict[str, tuple[Row, bytes]] = {}
+    held: set[str] = set()
+    for act, text in sequence:
+        saved = text.path.read_bytes()
+        content = parse(saved)
+        body = content.encode()
+        if (digest := hashlib.sha256(body).hexdigest()) in held:
+            continue
+        held.add(digest)
+        id_ = f"{len(found) + 1:04d}-{text.genre}-{text.topic}-{text.language}"
+        title = titles.get(hashlib.sha256(saved).hexdigest(), text.path.stem)
+        row = Row(id=id_, act=act.act, wave=0, genre=text.genre, topic=f"{text.genre}-{text.topic}",
+                  language=text.language, title=title, sha256=digest, characters=len(content),
+                  chunks=len(splitter.split(content, size, overlap, separators)))  # fmt: skip
+        found[id_] = row, body
+    rows = [row for row, _ in found.values()]
+    unique(rows)
+    for row, wave in zip(rows, cut([(row["act"], row["chunks"]) for row in rows], cap), strict=True):
+        row["wave"] = wave
+    return found
+
+
+def build(path: Path, pools: Mapping[str, Path], sources: Iterable[Path], out: Path) -> None:
+    """The set in `out` from `pools` by the scenario at `path` (see the module's text)."""
+    if out.exists():
+        raise SystemExit(f"{out} exists already: a set is built once")
+    data = path.read_bytes()
+    cap, acts = scenario(json.loads(data))
+    found = assembled(acts, pooled(pools), named(sources), cap)
+    rows = [row for row, _ in found.values()]
+    manifest: dict[str, Any] = {
+        "scenario": hashlib.sha256(data).hexdigest(),
+        "cap": cap,
+        "acts": [{"act": a.act, "part": a.part, "arrives": a.arrives(), "shows": a.shows} for a in acts],
+        "documents": rows,
+    }
+    if acts[-1].every:
+        manifest["retire"] = {"act": acts[-1].act, "ids": retiring(rows, acts[-1])}
+    for row, body in found.values():
+        (folder := out / "texts" / f"{row['act']:02d}").mkdir(parents=True, exist_ok=True)
+        (folder / f"{row['id']}.txt").write_bytes(body)
+    (out / "manifest.json").write_bytes(json.dumps(manifest, ensure_ascii=False, indent=1).encode() + b"\n")
+
+
+def flat(prefix: str, value: Any) -> dict[str, Any]:
+    """A nested mapping's leaves under dotted keys."""
+    if not isinstance(value, dict):
+        return {prefix: value}
+    return {key: leaf for name, inner in value.items() for key, leaf in flat(f"{prefix}.{name}", inner).items()}
+
+
+def composition(rows: list[Row], sign: int = 1) -> dict[str, Any]:
+    """Documents, chunks and characters, in all and by genre, language and topic; negative for a retirement."""
+
+    def summed(some: list[Row]) -> dict[str, int]:
+        return {"documents": sign * len(some), "chunks": sign * sum(r["chunks"] for r in some),
+                "characters": sign * sum(r["characters"] for r in some)}  # fmt: skip
+
+    found: dict[str, Any] = summed(rows)
+    for label in LABELLINGS:
+        values = sorted({row[label] for row in rows})
+        found[label] = {v: summed([r for r in rows if r[label] == v]) for v in values}
+    return found
+
+
+def labelled(query: Query, corpus: str, run_id: str) -> list[tuple[Any, ...]]:
+    """`LABELS` for run `run_id`: (external id, level-1 community, its parent, chunks)."""
+    return query(LABELS, {"corpus": corpus, "run": run_id})
+
+
+def agreement(assigned: list[Any], truth: list[str]) -> tuple[float | None, float | None]:
+    """`topology.agreement`, or no number for a labelling with fewer than two values."""
+    return topology.agreement(assigned, np.array(truth)) if len(set(truth)) > 1 else (None, None)
+
+
+def agreements(groups: list[tuple[Any, ...]], rows: Mapping[str, Mapping[str, str]]) -> dict[str, Any]:
+    """The level-1 and level-2 communities' AMI and purity against each labelling, one entry a current chunk (`LABELS`'s
+    rows spread out); the chunks counted and left out; and the language split: level 1's AMI against language over the
+    chunks of the topics held in more than one language."""
+    kept = [(rows[i], l1, l2) for i, l1, l2, n in groups if l1 is not None for _ in range(n)]
+    found: dict[str, Any] = {"chunks": len(kept), "left_out": sum(n for _, l1, _, n in groups if l1 is None)}
+    for level, at in (("l1", 1), ("l2", 2)):
+        for label in LABELLINGS:
+            ami, purity = agreement([chunk[at] for chunk in kept], [chunk[0][label] for chunk in kept])
+            found |= {f"{level}.{label}.ami": ami, f"{level}.{label}.purity": purity}
+    held: dict[str, set[str]] = {}
+    for row, _, _ in kept:
+        held.setdefault(row["topic"], set()).add(row["language"])
+    both = [chunk for chunk in kept if len(held[chunk[0]["topic"]]) > 1]
+    found["language_split"] = agreement([chunk[1] for chunk in both], [chunk[0]["language"] for chunk in both])[0]
+    return found
+
+
+def recorder(manifest: dict[str, Any], corpus: str, out: Path, reads: Reads) -> waves.Each:
+    """What a served step's file gains: its frame, its statistics (flat, for the tables) and the arrived and current
+    documents' composition."""
+    rows: list[Row] = manifest["documents"]
+    retired = set(manifest.get("retire", {}).get("ids", []))
+    labels = {row["id"]: {"topic": row["topic"], "genre": row["genre"], "language": row["language"]} for row in rows}
+
+    def each(step: dict[str, Any]) -> dict[str, Any]:
+        epoch, seen = step["epoch"], datetime.now(UTC)
+        frame = out / f"frame-{epoch['epoch']:03d}.png"
+        reads.frame(epoch["epoch"], frame)
+        if "wave" in step:
+            arrived, sign = [r for r in rows if r["wave"] == step["wave"]], 1
+            current, act = [r for r in rows if r["wave"] <= step["wave"]], arrived[0]["act"]
+        else:
+            arrived, sign = [r for r in rows if r["id"] in retired], -1
+            current, act = [r for r in rows if r["id"] not in retired], manifest["retire"]["act"]
+        run_id = epoch["run"]["run_id"]
+        [(counts,)] = reads.query(COUNTS, {"corpus": corpus, "epoch": epoch["epoch"]})
+        [(single, concepts, largest, members)] = reads.query(SHAPE, {"corpus": corpus})
+        [(metrics,)] = reads.query(METRICS, {"run": run_id})
+        sealed = datetime.fromisoformat(epoch["batch"]["sealed_at"])
+        found: dict[str, Any] = {
+            "act": act,
+            "epoch": epoch["epoch"],
+            "batch": epoch["through_batch_seq"],
+            "served_seconds": round((seen - sealed).total_seconds(), 1),
+            "frame": frame.name if frame.exists() else None,
+            "tokens": reads.tokens(),
+            "shape.single": single / concepts if concepts else None,
+            "shape.top10": largest / members if members else None,
+        }
+        for name, part in (("arrived", composition(arrived, sign)), ("corpus", composition(current))):
+            found |= {f"{name}.{kind}": part[kind] for kind in ("documents", "chunks", "characters")}
+            found |= {f"{name}.{kind}.{v}": part[label][v][kind] for label in LABELLINGS[1:]
+                      for v in part[label] for kind in ("documents", "chunks")}  # fmt: skip
+        found |= flat("counts", counts or {}) | flat("run", metrics or {})
+        found |= {f"{m['layer']}.{m['marker']}": m["value"] for m in step["health"]["markers"]}
+        found |= flat("labels", agreements(labelled(reads.query, corpus, run_id), labels))
+        return {"statistics": found, "arrived": composition(arrived, sign), "corpus": composition(current)}
+
+    return each
+
+
+def run(
+    api: httpx.Client,
+    corpus: str,
+    folder: Path,
+    name: str,
+    reads: Reads,
+    sleep: loader.Sleep = time.sleep,
+    polls: int = waves.POLLS,
+) -> None:
+    """The set in `folder` loaded into `corpus` wave by wave, each step recorded into `<folder>/runs/<name>`; a run
+    folder holds one set's run (`set.json`, with the gateway's token counter at its start), and a re-run resumes it."""
+    data = (folder / "manifest.json").read_bytes()
+    manifest, digest = json.loads(data), hashlib.sha256(data).hexdigest()
+    (out := folder / "runs" / name).mkdir(parents=True, exist_ok=True)
+    if not (mark := out / "set.json").exists():  # with the gateway's counter as the run begins, for `table`
+        mark.write_text(json.dumps({"manifest": digest, "corpus": corpus, "tokens": reads.tokens()}), encoding="utf-8")
+    elif json.loads(mark.read_text(encoding="utf-8"))["manifest"] != digest:
+        raise SystemExit(f"{out} holds the run of another set")
+    api.put(f"/v1/corpora/{corpus}", json={"title": f"lifelong {folder.name}"}).raise_for_status()
+    rows: list[Row] = manifest["documents"]
+    parts: list[list[loader.Document]] = [[] for _ in range(max(row["wave"] for row in rows))]
+    for row in rows:
+        text = (folder / "texts" / f"{row['act']:02d}" / f"{row['id']}.txt").read_bytes()
+        parts[row["wave"] - 1].append((row["id"], row["title"], text, "text/plain"))
+    titles = {row["id"]: row["title"] for row in rows}
+    retire = (len(parts), [titles[i] for i in manifest["retire"]["ids"]]) if "retire" in manifest else None
+    waves.load(api, corpus, parts, out, sleep, polls, retire, recorder(manifest, corpus, out, reads))
+
+
+def moved(before: dict[str, Any], after: dict[str, Any]) -> float | None:
+    """The median distance the top-level communities on both maps travelled, as a share of the map's diameter (2)."""
+
+    def centres(found: dict[str, Any]) -> dict[str, tuple[float, float]]:
+        top = max((node["level"] for node in found["nodes"]), default=0)
+        return {n["node_ref"]: (n["x"], n["y"]) for n in found["nodes"] if n["level"] == top}
+
+    old, new = centres(before), centres(after)
+    both = [math.dist(old[ref], new[ref]) for ref in old.keys() & new.keys()]
+    return round(statistics.median(both) / 2, 4) if both else None
+
+
+HEADER = [
+    "| Act: what arrived | Corpus: documents · tokens read, millions | Graph: concepts · `RELATED_TO` pairs"
+    " | Map: domains (level 2) · groups (level 1) | Largest domain, % | Single-membership concepts, %"
+    " | Topic purity of the groups, % | Language split, % · centring moves |",
+    "|---|---:|---:|---:|---:|---:|---:|---:|",
+]
+DEFINITIONS = [
+    "**Tokens read** is cumulative: the tokens the embedding model reported for the corpus's chunks since the run"
+    " began, the overlap two neighbouring chunks share counted in both; a retirement lowers the documents, not them.",
+    "**Topic purity** is the share of current chunks whose level-1 group's most frequent topic is their own; it rises"
+    " as groups get smaller, so it is read with the map's column. The chance-corrected AMI is in `epochs.csv`.",
+    "**Language split** is 100 × the AMI of level 1 against language over the chunks of the topics the corpus holds in"
+    " more than one language: near 0, a topic's languages share its groups. A dash: no such topic yet.",
+    "**Centring moves** count the moves of the adaptive centring's frame so far (`centring_shift_count`).",
+]
+
+
+def number(value: Any) -> str:
+    return "–" if value is None else f"{value:,.0f}"
+
+
+def percent(value: Any, digits: int = 0) -> str:
+    return "–" if value is None else f"{100 * value:.{digits}f}"
+
+
+def table(folder: Path, name: str) -> tuple[Path, Path]:
+    """`acts.md` and `epochs.csv` of run `name` from its step files, in `<folder>/runs/<name>`."""
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    out = folder / "runs" / name
+    files = sorted(out.glob("wave-*.json"), key=lambda path: int(path.stem.split("-")[1]))
+    files += [out / "retirement.json"] if (out / "retirement.json").exists() else []
+    lines: list[dict[str, Any]] = []
+    read, counted, before = 0.0, json.loads((out / "set.json").read_text(encoding="utf-8"))["tokens"], None
+    for path in files:
+        step = json.loads(path.read_text(encoding="utf-8"))
+        found = step["statistics"]
+        tokens = found.get("tokens") or 0.0
+        read, counted = read + (tokens - counted if tokens >= counted else tokens), tokens  # a fall: a restart from 0
+        shift = None if before is None else moved(before, step["map"])
+        lines.append({"step": path.stem, "tokens_read": read, "moved": shift} | found)
+        before = step["map"]
+    columns = list(dict.fromkeys(key for line in lines for key in line))
+    with (epochs := out / "epochs.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, columns)
+        writer.writeheader()
+        writer.writerows(lines)
+    last = {line["act"]: line for line in lines}
+    rows = []
+    for act in manifest["acts"]:
+        if (s := last.get(act["act"])) is None:
+            continue
+        cells = [
+            f"{act['act']} · {act['arrives']} — {act['shows']}",
+            f"{number(s.get('corpus.documents'))} · {s['tokens_read'] / 1e6:.2f}",
+            f"{number(s.get('counts.concepts'))} · {number(s.get('counts.related_to_edges'))}",
+            f"{number(s.get('supergraph.communities_l2'))} · {number(s.get('supergraph.communities_l1'))}",
+            percent(s.get("supergraph.share_max_l2")),
+            percent(s.get("shape.single")),
+            percent(s.get("labels.l1.topic.purity")),
+            f"{percent(s.get('labels.language_split'), 1)} · {number(s.get('latent.centring_shift_count'))}",
+        ]
+        rows.append("| " + " | ".join(cells) + " |")
+    text = ["# The lifelong demonstration: the acts", "", f"Run `{name}`; one row an act, read at its last epoch.", ""]
+    (acts := out / "acts.md").write_text("\n".join([*text, *HEADER, *rows, "", *DEFINITIONS, ""]), encoding="utf-8")
+    return acts, epochs
+
+
+def database(url: str) -> Query:
+    """A query on the database at `url`, a connection each: a run lasts hours."""
+
+    def query(sql: str, params: dict[str, Any]) -> list[tuple[Any, ...]]:
+        with psycopg.connect(url) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    return query
+
+
+def gateway() -> float:
+    """The embedding model's tokens the gateway has counted for ingestion since its start (`demo.metrics`)."""
+    return sum(value for name, label, value in demo.metrics() if name == TOKENS and label.get("caller") == CALLER)
+
+
+def framer(page: str, corpus: str) -> Callable[[int, Path], None]:
+    """An epoch's frame by `frame.mjs`, with the browser `IG_BROWSER` names; none without one."""
+
+    def frame(epoch: int, path: Path) -> None:
+        if not os.environ.get("IG_BROWSER"):
+            return
+        command = ["node", str(FRAME), page, corpus, str(epoch), str(path)]
+        done = subprocess.run(command, capture_output=True, text=True, timeout=300)
+        if done.returncode:
+            raise SystemExit(f"the frame of epoch {epoch}: {done.stderr.strip()[-800:]}")
+
+    return frame
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    built = commands.add_parser("build", help="the set from the saved pools")
+    built.add_argument("out", type=Path, help="the set's folder, new: corpora/lifelong-<date>")
+    built.add_argument("--pool", action="append", required=True, metavar="CODE=FOLDER", help="a genre's saved texts")
+    built.add_argument("--titles", action="append", type=Path, default=[], help="manifests naming texts by hash")
+    built.add_argument("--scenario", type=Path, default=SCENARIO)
+    ran = commands.add_parser("run", help="the set loaded wave by wave, each epoch recorded")
+    ran.add_argument("api", help="the API's base URL, the edge proxy's, which serves the page too")
+    ran.add_argument("corpus_id")
+    ran.add_argument("folder", type=Path, help="the set's folder")
+    ran.add_argument("name", help="the run's name, its folder under runs/")
+    ran.add_argument("--minutes", type=float, default=waves.POLL * waves.POLLS / 60, help="a step's deadline")
+    tabled = commands.add_parser("table", help="acts.md and epochs.csv of a run")
+    tabled.add_argument("folder", type=Path)
+    tabled.add_argument("name")
+    args = parser.parse_args()
+    if args.command == "build":
+        pools = {code: Path(folder) for code, _, folder in (pool.partition("=") for pool in args.pool)}
+        build(args.scenario, pools, args.titles, args.out)
+    elif args.command == "table":
+        print(*table(args.folder, args.name), sep="\n")
+    else:
+        token, url = os.environ.get("IG_API_TOKEN", "").strip(), os.environ.get("IG_ADMIN_DATABASE_URL", "")
+        if not token or not url:
+            parser.error("IG_API_TOKEN (an admin's) and IG_ADMIN_DATABASE_URL are needed")
+        reads = Reads(database(url), gateway, framer(args.api, args.corpus_id))
+        polls = max(1, round(args.minutes * 60 / waves.POLL))
+        with httpx.Client(base_url=args.api, headers={"Authorization": f"Bearer {token}"}, timeout=60) as api:
+            run(api, args.corpus_id, args.folder, args.name, reads, polls=polls)
+
+
+if __name__ == "__main__":
+    main()

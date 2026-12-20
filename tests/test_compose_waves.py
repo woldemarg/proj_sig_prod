@@ -191,6 +191,32 @@ def test_a_retirement_without_its_wave_is_refused_before_anything_is_read(
     assert refusal in capsys.readouterr().err
 
 
+def test_each_served_step_is_handed_to_each_before_its_file_is_written(tmp_path: Path) -> None:
+    stack, seen = Stack(), []
+
+    def each(found: dict[str, Any]) -> dict[str, Any]:
+        seen.append((found["wave"], found["epoch"]["epoch"], found["map"]["read"]))  # what the step read, all of it
+        return {"statistics": {"wave": found["wave"]}}
+
+    documents = [(f"{n}.txt", f"{n}", b"text", "text/plain") for n in range(4)]
+    with httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api:
+        waves.load(api, "c", waves.parts(documents, 2), tmp_path, lambda _: None, each=each)
+    assert seen == [(1, 1, "/map"), (2, 2, "/map")]
+    assert json.loads((tmp_path / "wave-2.json").read_text(encoding="utf-8"))["statistics"] == {"wave": 2}
+
+
+def test_a_step_whose_each_fails_writes_no_file(tmp_path: Path) -> None:
+    def broken(found: dict[str, Any]) -> dict[str, Any]:
+        raise SystemExit("no frame")
+
+    with (
+        httpx.Client(base_url="http://stack", transport=httpx.MockTransport(Stack())) as api,
+        pytest.raises(SystemExit, match="no frame"),
+    ):
+        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, each=broken)
+    assert not (tmp_path / "wave-1.json").exists()
+
+
 def test_an_epoch_that_does_not_reach_the_newest_batch_is_not_the_wave_s() -> None:
     def epochs(item: dict[str, Any]) -> httpx.MockTransport:
         def answer(request: httpx.Request) -> httpx.Response:

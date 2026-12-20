@@ -9,5 +9,7 @@ __pycache__/
 .ruff_cache/
 # the model files, fetched before deployment; never committed
 /models/
+# the demonstration's local text sets, built from saved texts; never committed
+/corpora/
 # notes kept on one machine; never committed
 /docs/local/
