@@ -438,6 +438,8 @@ DEFINITIONS = [
     " as groups get smaller, so it is read with the map's column. The chance-corrected AMI is in `epochs.csv`.",
     "**Corpus: documents** are the current chunks' documents in the database: a document the stack failed, or retired,"
     " is not among them.",
+    "**Graph** counts the served run's active concepts and the pairs between them: a concept a retirement left without"
+    " a chunk is not among them, though the epoch's `counts` (in `epochs.csv`) still hold it.",
     "**Language split** is 100 × level 1's AMI against language inside each topic the corpus holds in more than one"
     " language, the topics' mean by their chunks: 0, a topic's languages share its groups; 100, each of its groups"
     " holds one language. A dash: no such topic yet.",
@@ -482,7 +484,7 @@ def table(folder: Path, name: str) -> tuple[Path, Path]:
         cells = [
             f"{act['act']} · {act['arrives']} — {act['shows']}",
             f"{number(s.get('labels.documents'))} · {s['tokens_read'] / 1e6:.2f}",
-            f"{number(s.get('counts.concepts'))} · {number(s.get('counts.related_to_edges'))}",
+            f"{number(s.get('latent.concepts'))} · {number(s.get('latent.related_edges'))}",
             f"{number(s.get('supergraph.communities_l2'))} · {number(s.get('supergraph.communities_l1'))}",
             percent(s.get("supergraph.share_max_l2")),
             percent(s.get("shape.single")),

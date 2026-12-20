@@ -142,7 +142,7 @@ run, largest first, so an island can change place between frames: `moved` measur
 |---|---|---|
 | 1 | Act: what arrived | the scenario |
 | 2 | Corpus: documents · tokens read, millions | `labels.documents`; the gateway's counter |
-| 3 | Graph: concepts · `RELATED_TO` pairs | the epoch's counts |
+| 3 | Graph: concepts · `RELATED_TO` pairs | `latent.concepts`, `latent.related_edges`: the served run's active concepts and the pairs between them |
 | 4 | Map: domains (level 2) · groups (level 1) | `supergraph.communities_l2`, `supergraph.communities_l1` |
 | 5 | Largest domain, % | `supergraph.share_max_l2` |
 | 6 | Single-membership concepts, % | `shape.single` |
@@ -154,6 +154,8 @@ run, largest first, so an island can change place between frames: `moved` measur
 - **Topic purity** rises as groups get smaller, so it is read with column 4; the chance-corrected AMI is in
   `epochs.csv`.
 - **Corpus: documents** are the current chunks' documents in the database: a failed or retired one is not counted.
+- **Graph** counts the served run's active concepts and the pairs between them: a concept a retirement left without
+  a chunk is not among them, though the epoch's `counts` still hold it.
 - **Language split** is 0 when a topic's languages share its groups and 100 when each of its groups holds one
   language; a dash means no topic is held in two languages yet.
 
@@ -173,7 +175,10 @@ steps travelled, as a share of the map's diameter (a community keeps its id betw
 
 The run's controls, read from the step files before a number is quoted: every step's epoch holds exactly one new
 batch and has its file and frame; the last epoch's current chunks equal the manifest's less the failed and the
-retired; `counts` agree with the health report at every step; the chunks the labels leave out are reported.
+retired; `counts` agree with the health report at every wave's step, and after a retirement exceed it by the
+concepts the retirement left without a chunk and their pairs (the epoch counts every concept the growth run holds,
+the health report the active ones, which is why column 3 reads the report); the chunks the labels leave out are
+reported.
 
 ## Left out on purpose
 

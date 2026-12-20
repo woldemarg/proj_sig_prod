@@ -459,15 +459,17 @@ def test_the_labels_read_current_chunks_through_their_strongest_concept_in_the_s
         assert query(lifelong.METRICS, {"run": run_id}) == [({},)]
 
 
-def step(n: int, act: int, tokens: float, nodes: list[tuple[str, float]]) -> dict[str, Any]:
+def step(n: int, act: int, tokens: float, nodes: list[tuple[str, float]], emptied: int = 0) -> dict[str, Any]:
     statistics = {
         "act": act,
         "epoch": n,
         "tokens": tokens,
         "corpus.documents": 10 * n,
         "labels.documents": 10 * n - 1,  # one of each step's failed
-        "counts.concepts": n,
+        "counts.concepts": n,  # the epoch's: the concepts a retirement emptied among them, and their pairs
         "counts.related_to_edges": 2 * n,
+        "latent.concepts": float(n - emptied),
+        "latent.related_edges": float(2 * n - 3 * emptied),
         "supergraph.communities_l2": 2.0,
         "supergraph.communities_l1": 5.0,
         "supergraph.share_max_l2": 0.4,
@@ -494,7 +496,8 @@ def test_the_tables_take_each_act_s_last_epoch_add_up_the_tokens_and_measure_the
     ]
     for n, found in enumerate(steps, 1):
         (out / f"wave-{n}.json").write_text(json.dumps(found), encoding="utf-8")
-    (out / "retirement.json").write_text(json.dumps(step(6, 5, 1.5e6, [("community:3", 0.4)])), encoding="utf-8")
+    retired = step(6, 5, 1.5e6, [("community:3", 0.4)], emptied=1)
+    (out / "retirement.json").write_text(json.dumps(retired), encoding="utf-8")
     acts_md, epochs_csv = lifelong.table(folder, "r1")
     with epochs_csv.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -508,6 +511,7 @@ def test_the_tables_take_each_act_s_last_epoch_add_up_the_tokens_and_measure_the
     assert table[0].endswith("| 19 · 2.60 | 2 · 4 | 2 · 5 | 40 | 25 | 90 | – · 2 |")  # no language split yet: a dash
     assert table[1].endswith("| 29 · 3.10 | 3 · 6 | 2 · 5 | 40 | 25 | 90 | 2.0 · 3 |")
     assert "g0: t02, t01; uk — mixed" in table[1] and "g1: 1 in 2 retired — forgetting" in table[4]
+    assert "| 59 · 4.10 | 5 · 9 |" in table[4]  # the active concepts and their pairs, not the epoch's 6 · 12
     assert any(line.startswith("**Tokens read**") for line in lines)  # the columns' definitions under the table
 
 
