@@ -21,6 +21,7 @@ claimed until the gateway serves the route again (02 §7.2, §9).
 """
 
 import functools
+import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +36,8 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ValidationError
 
 from ig_ingestion import blobstore, sealing, splitter
+
+log = logging.getLogger("ig_ingestion.worker")
 
 JOB = "ingestion.process_document"
 READY = "ingestion.document.ready.v1"
@@ -308,10 +311,10 @@ class RoutesReady:
     """The worker's readiness and its `/ready` (02 §9; criterion 6 of 02 §10): the gateway is ready (08 §7, rule 1)
     and its routes report every embedding profile bound to a corpus that this worker embeds under. Once that holds it
     is not asked again until a job finds the route away and clears `passed`; while none is bound it is asked each time.
-    Each job checks its own profile again."""
+    Each job checks its own profile again. A failure is logged once for each reason, which names the route."""
 
     def __init__(self, url: str, client: httpx.Client) -> None:
-        self.url, self.client, self.passed = url, client, False
+        self.url, self.client, self.passed, self.reason = url, client, False, ""
 
     def __call__(self) -> bool:
         if self.passed:
@@ -326,7 +329,10 @@ class RoutesReady:
             call("GET", "/ready")
             for profile in profiles:
                 gateway.check_route(call, profile)
-        except JobFailed, ValidationError:
+        except (JobFailed, ValidationError) as failed:
+            if str(failed) != self.reason:  # not at every poll
+                log.warning("not ready: %s", failed)
+            self.reason = str(failed)
             return False
-        self.passed = bool(profiles)
+        self.passed, self.reason = bool(profiles), ""
         return True

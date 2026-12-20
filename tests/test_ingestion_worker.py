@@ -6,6 +6,7 @@ checks its caller, validates every embeddings request against the gateway's cont
 
 import hashlib
 import json
+import logging
 import math
 import threading
 import uuid
@@ -229,6 +230,26 @@ def test_a_bound_profile_without_prefixes_matches_a_route_without_them(url: str)
         embedding={name: value for name, value in ROUTED.items() if not name.endswith("_prefix")},
     )
     assert RoutesReady(role_url(url, "ingestion"), client_of(Gateway()))()
+
+
+def test_a_failing_check_is_logged_once_for_each_reason_and_names_the_route(
+    url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    gateway = Gateway()
+    gateway.route["model"] = "provider/model-b"  # the route reports no profile bound here
+    bind(url, chunking=SPLITTING, embedding=ROUTED)
+    ready = RoutesReady(role_url(url, "ingestion"), client_of(gateway))
+    with caplog.at_level(logging.WARNING, logger="ig_ingestion"):
+        assert not ready() and not ready()  # one reason at every poll: one line (PL-132)
+        gateway.down = 1
+        assert not ready()  # another reason: a line of its own
+        gateway.route["model"] = MODEL
+        assert ready()
+        ready.passed, gateway.down = False, 1  # as after a job that found the gateway away
+        assert not ready()  # the same reason after a pass: logged again
+    reasons = [record.getMessage() for record in caplog.records]
+    assert f"route {ROUTED['route']} does not report the embedding profile" in reasons[0]
+    assert len(reasons) == 3 and reasons[0] != reasons[1] == reasons[2]
 
 
 FAILURES: dict[str, tuple[str, str, dict[str, Any]]] = {  # case: stage, code, what differs from a clean run

@@ -82,9 +82,12 @@ def test_every_service_with_a_health_probe_comes_back_after_a_host_restart() -> 
         assert {name for name in probed if merged[name].get("restart") != "unless-stopped"} == set(), places
 
 
+DEFAULT = "${IG_EMBEDDER:-qwen3}"  # unset: Qwen3 (PL-132)
+
+
 def routes_file(template: str, embedder: str, keyed: bool) -> str:
     """The routes file a mount's `template` names for IG_EMBEDDER `embedder`, with the chat provider's key or not."""
-    named = template.replace("${IG_EMBEDDER:-qwen3}", embedder)  # unset: Qwen3 (PL-132)
+    named = template.replace(DEFAULT, embedder)
     return named.replace("${IG_ANTHROPIC_API_KEY:+-chat}", "-chat" if keyed else "")  # unset or empty: no key
 
 
@@ -117,7 +120,7 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         "stub": (base["coordinator"]["environment"][variable], "stub", "gateway.json"),
     } | {
         embedder + " with a key" * keyed: (
-            listed.replace("${IG_EMBEDDER:-qwen3}", embedder).replace(key, ",summary=default" if keyed else ""),
+            listed.replace(DEFAULT, embedder).replace(key, ",summary=default" if keyed else ""),
             extractor,
             routes_file(mount, embedder, keyed),
         )

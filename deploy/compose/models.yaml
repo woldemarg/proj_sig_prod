@@ -59,7 +59,7 @@ services:
   llm-gateway:
     environment:
       IG_EMBEDDER_URL: ${IG_EMBEDDER_URL:-http://embeddings:8090/v1}  # the Qwen3 route's server: the stack's own unset
-      IG_EMBEDDINGS_KEY: local  # the servers ask for none, and the gateway for a value of every backend's variable
+      IG_EMBEDDINGS_KEY: ${IG_EMBEDDER_KEY:-local}  # the Qwen3 server's; the gateway asks a value of every backend's
       IG_VERTEX_PROJECT: ${IG_VERTEX_PROJECT:-}
       IG_VERTEX_LOCATION: ${IG_VERTEX_LOCATION:-us-central1}
       IG_VERTEX_CREDENTIALS: /config/vertex.json  # read only when the routes file has a `vertex` backend
