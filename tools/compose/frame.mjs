@@ -89,6 +89,7 @@ async function frame(page, corpus, epoch, out, token) {
   const profile = mkdtempSync(join(tmpdir(), "frame-"));
   const flags = ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run"];
   flags.push("--no-default-browser-check", "--hide-scrollbars", "about:blank");
+  flags.push("--disable-component-update", "--disable-background-networking"); // fewer files written in the profile
   let child, cdp;
   try {
     child = spawn(process.env.IG_BROWSER, flags, { stdio: "ignore" });
@@ -137,7 +138,12 @@ async function frame(page, corpus, epoch, out, token) {
     if (child && !child.failed && child.exitCode === null)
       await Promise.race([new Promise((gone) => child.once("exit", gone)), sleep(10_000, null, { ref: false })]);
     child?.kill();
-    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    try {
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      // a file still held (a scanner, a process of the browser): the frame saved stays saved, the folder is named
+      console.error(`the browser's profile folder is left behind: ${error.message}`);
+    }
   }
 }
 

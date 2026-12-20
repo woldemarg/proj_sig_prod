@@ -12,7 +12,7 @@ import lifelong
 import pytest
 from ig_ingestion import splitter
 from navigationtest import BATCH, EPOCH, planted, written
-from pgtest import connect
+from pgtest import connect, needs_database
 from test_compose_waves import Stack
 
 # the `multilingual` chunking profile's, as ig_ingestion/live.json registers it
@@ -211,7 +211,10 @@ def test_a_retirement_act_retires_every_n_th_document_of_its_genre_by_topic_and_
          "a retirement is the last act"),
         ([RETIRE, RETIRE | {"act": 6}], "a retirement is the last act, and the only one"),
         ([{"act": 5, "part": "V", "genre": "g0", "order": "by topic", "shows": "?"}], "an order is"),
-        ([{"act": 5, "part": "V", "genre": "g0", "langs": ["en"], "shows": "?"}], "the scenario's acts"),
+        ([{"act": 5, "part": "V", "genre": "g0", "langs": ["en"], "shows": "?"}], "the scenario's cap and acts"),
+        ([RETIRE | {"act": 4}], "numbered 1, 2"),
+        ([RETIRE | {"act": 6}], "numbered 1, 2"),
+        ([RETIRE | {"every": -1}], "at least 1"),
     ],
 )  # fmt: skip
 def test_a_scenario_s_acts_are_checked_before_anything_is_read(
@@ -219,6 +222,12 @@ def test_a_scenario_s_acts_are_checked_before_anything_is_read(
 ) -> None:
     with pytest.raises(SystemExit, match=refusal):
         built(tmp_path, more=more)
+
+
+def test_a_scenario_without_its_cap_is_refused_as_one_without_its_acts() -> None:
+    for data in ({"acts": acts()}, {"cap": 900}, {"cap": "many", "acts": acts()}):
+        with pytest.raises(SystemExit, match="the scenario's cap and acts"):
+            lifelong.scenario(data)
 
 
 class Stand(Stack):
@@ -301,6 +310,7 @@ def test_the_recorder_writes_each_epoch_s_statistics_and_frame_then_the_retireme
     assert first["run.changed"] == 0.25 and first["run.lineage.birth"] == 2 and first["run.seconds.detect"] == 0.1
     assert first["supergraph.communities_l2"] == 2.0 and first["latent.centring_shift_count"] == 1.0
     assert first["labels.chunks"] == 2 and first["labels.left_out"] == 1  # by chunk, not by document
+    assert first["labels.documents"] == 2  # the documents of the current chunks, the database's, a left-out one too
     assert first["seal_to_run_seconds"] == 42.0  # the epoch's own clock: the same when a step is retaken
     assert steps[-1]["statistics"]["corpus.documents"] == len(rows) and steps[-1]["statistics"]["act"] == 4
     retired = found["retire"]["ids"]
@@ -372,7 +382,7 @@ def test_agreement_is_counted_by_chunk_against_each_label_and_none_for_a_label_w
     }
     groups = [("a", 1, 10, 50), ("b", 1, 10, 50), ("c", 2, 20, 50), ("d", 2, 20, 50)]
     found = lifelong.agreements([*groups, ("e", None, None, 4)], rows)
-    assert found["chunks"] == 200 and found["left_out"] == 4
+    assert found["chunks"] == 200 and found["left_out"] == 4 and found["documents"] == 5
     assert found["l1.topic.ami"] == 1.0 and found["l1.topic.purity"] == 1.0  # groups split by topic, so by topic
     assert found["l1.language.ami"] == pytest.approx(0.0, abs=0.02) and found["l1.language.purity"] == 0.5
     assert found["l1.genre.ami"] is None and found["l1.genre.purity"] is None  # one genre: no number
@@ -386,10 +396,30 @@ def test_agreement_is_counted_by_chunk_against_each_label_and_none_for_a_label_w
     split = lifelong.agreements([("a", 1, 10, 50), ("b", 2, 10, 50), ("e", 3, 10, 50)], rows)
     assert split["language_split"] == 1.0  # one topic's two languages in two groups
     assert lifelong.agreements([("a", 1, 10, 50), ("e", 3, 10, 50)], rows)["language_split"] is None
+    assert lifelong.agreements([("a", 1, 10, 3), ("a", 2, 20, 2), ("b", None, None, 1)], rows)["documents"] == 2
     nothing = lifelong.agreements([("e", None, None, 3)], rows)
     assert nothing["chunks"] == 0 and nothing["l1.topic.ami"] is None and nothing["language_split"] is None
 
 
+def test_the_language_split_runs_from_0_to_1_inside_each_topic_whatever_the_topics_language_mixes() -> None:
+    rows = {
+        "a": {"topic": "x", "genre": "g0", "language": "en"},
+        "b": {"topic": "x", "genre": "g0", "language": "uk"},
+        "c": {"topic": "y", "genre": "g0", "language": "en"},
+        "d": {"topic": "y", "genre": "g0", "language": "uk"},
+    }
+    sizes = {"a": 80, "b": 20, "c": 60, "d": 240}  # x mostly in one language, y mostly in the other, and larger
+
+    def split(groups: dict[str, int]) -> Any:
+        return lifelong.agreements([(i, g, 0, sizes[i]) for i, g in groups.items()], rows)["language_split"]
+
+    assert split({"a": 1, "b": 1, "c": 2, "d": 2}) == pytest.approx(0.0, abs=1e-9)  # a group a topic: no split
+    assert split({"a": 1, "b": 2, "c": 3, "d": 4}) == 1.0  # a group a topic and language: a complete split
+    # x split, y not: the topics' mean, by their chunks
+    assert split({"a": 1, "b": 2, "c": 3, "d": 3}) == pytest.approx(100 / 400)
+
+
+@needs_database
 def test_the_labels_read_current_chunks_through_their_strongest_concept_in_the_served_run(url: str) -> None:
     g = written(url)
     with connect(url) as admin:
@@ -435,6 +465,7 @@ def step(n: int, act: int, tokens: float, nodes: list[tuple[str, float]]) -> dic
         "epoch": n,
         "tokens": tokens,
         "corpus.documents": 10 * n,
+        "labels.documents": 10 * n - 1,  # one of each step's failed
         "counts.concepts": n,
         "counts.related_to_edges": 2 * n,
         "supergraph.communities_l2": 2.0,
@@ -474,7 +505,24 @@ def test_the_tables_take_each_act_s_last_epoch_add_up_the_tokens_and_measure_the
     lines = acts_md.read_text(encoding="utf-8").splitlines()
     table = [line for line in lines if line.startswith("| ") and line[2].isdigit()]
     assert [line.split(" ")[1] for line in table] == ["1", "2", "3", "4", "5"]  # each act's last epoch
-    assert table[0].endswith("| 20 · 2.60 | 2 · 4 | 2 · 5 | 40 | 25 | 90 | – · 2 |")  # no language split yet: a dash
-    assert table[1].endswith("| 30 · 3.10 | 3 · 6 | 2 · 5 | 40 | 25 | 90 | 2.0 · 3 |")
+    assert table[0].endswith("| 19 · 2.60 | 2 · 4 | 2 · 5 | 40 | 25 | 90 | – · 2 |")  # no language split yet: a dash
+    assert table[1].endswith("| 29 · 3.10 | 3 · 6 | 2 · 5 | 40 | 25 | 90 | 2.0 · 3 |")
     assert "g0: t02, t01; uk — mixed" in table[1] and "g1: 1 in 2 retired — forgetting" in table[4]
     assert any(line.startswith("**Tokens read**") for line in lines)  # the columns' definitions under the table
+
+
+def test_a_run_is_refused_before_any_call_without_the_stack_s_project_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran: list[str] = []
+    monkeypatch.setattr(lifelong, "run", lambda api, corpus, *_, **__: ran.append(corpus))
+    monkeypatch.setattr("sys.argv", ["lifelong.py", "run", "http://stack", "c", str(tmp_path), "r1"])
+    monkeypatch.setenv("IG_API_TOKEN", "token")
+    monkeypatch.setenv("IG_ADMIN_DATABASE_URL", "postgresql://stand-in")
+    monkeypatch.delenv("COMPOSE_PROJECT_NAME", raising=False)
+    with pytest.raises(SystemExit):
+        lifelong.main()  # the gateway's counter would be another stack's
+    assert ran == [] and "COMPOSE_PROJECT_NAME" in capsys.readouterr().err
+    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "stand-in")
+    lifelong.main()
+    assert ran == ["c"]

@@ -17,9 +17,10 @@ stack's seal (`IG_INGESTION_SEAL_MAX_CHUNKS`), so that a wave is one batch and o
 
 `run` creates the corpus and loads the waves with `waves.load`: each served step's file
 (`<set>/runs/<run>/wave-<n>.json`, `retirement.json`) gains its statistics, read live from the database
-(`IG_ADMIN_DATABASE_URL`) and the gateway, and its frame (`frame-<epoch>.png`, by `frame.mjs`, when `IG_BROWSER` names
-a browser). A step whose frame fails writes no file and is taken again by the next run. `table` writes `acts.md` (one
-row an act, at its last epoch) and `epochs.csv`.
+(`IG_ADMIN_DATABASE_URL`) and the gateway of the project `COMPOSE_PROJECT_NAME` names, and its frame
+(`frame-<epoch>.png`, by `frame.mjs`, when `IG_BROWSER` names a browser). A step not served within `--minutes`, its
+documents' wait included, stops the run; a step whose frame fails writes no file; either is taken again by the next
+run. `table` writes `acts.md` (one row an act, at its last epoch) and `epochs.csv`.
 """
 
 import argparse
@@ -140,18 +141,23 @@ class Reads(NamedTuple):
 
 def scenario(data: dict[str, Any]) -> tuple[int, list[Act]]:
     """The scenario's cap and acts, checked where they come in."""
-    rows: list[dict[str, Any]] = [
-        {k: tuple(v) if isinstance(v, list) else v for k, v in row.items()} for row in data["acts"]
-    ]
     try:
+        cap = int(data["cap"])
+        rows: list[dict[str, Any]] = [
+            {k: tuple(v) if isinstance(v, list) else v for k, v in row.items()} for row in data["acts"]
+        ]
         acts = [Act(**row) for row in rows]
-    except TypeError as error:
-        raise SystemExit(f"the scenario's acts: {error}") from None
+    except (KeyError, TypeError, ValueError) as error:
+        raise SystemExit(f"the scenario's cap and acts: {error!r}") from None
+    if [act.act for act in acts] != list(range(1, len(acts) + 1)):
+        raise SystemExit("the scenario's acts are numbered 1, 2, … in their order")
     if wrong := [act.act for act in acts if act.order not in ("topics", "mixed")]:
         raise SystemExit(f"acts {wrong}: an order is `topics` or `mixed`")
+    if wrong := [act.act for act in acts if act.every < 0]:
+        raise SystemExit(f"acts {wrong}: a retirement's `every` is at least 1")
     if (retiring := [act.act for act in acts if act.every]) and retiring != [acts[-1].act]:
         raise SystemExit(f"acts {retiring}: a retirement is the last act, and the only one")
-    return int(data["cap"]), acts
+    return cap, acts
 
 
 def pooled(pools: Mapping[str, Path]) -> list[Text]:
@@ -317,19 +323,21 @@ def agreement(assigned: list[Any], truth: list[str]) -> tuple[float | None, floa
 
 def agreements(groups: list[tuple[Any, ...]], rows: Mapping[str, Mapping[str, str]]) -> dict[str, Any]:
     """The level-1 and level-2 communities' AMI and purity against each labelling, one entry a current chunk (`LABELS`'s
-    rows spread out); the chunks counted and left out; and the language split: level 1's AMI against language over the
-    chunks of the topics held in more than one language."""
+    rows spread out); the chunks counted and left out, and their documents; and the language split: level 1's AMI
+    against language inside each topic held in more than one language, the topics' mean by their chunks."""
     kept = [(rows[i], l1, l2) for i, l1, l2, n in groups if l1 is not None for _ in range(n)]
     found: dict[str, Any] = {"chunks": len(kept), "left_out": sum(n for _, l1, _, n in groups if l1 is None)}
+    found["documents"] = len({document for document, *_ in groups})
     for level, at in (("l1", 1), ("l2", 2)):
         for label in LABELLINGS:
             ami, purity = agreement([chunk[at] for chunk in kept], [chunk[0][label] for chunk in kept])
             found |= {f"{level}.{label}.ami": ami, f"{level}.{label}.purity": purity}
-    held: dict[str, set[str]] = {}
-    for row, _, _ in kept:
-        held.setdefault(row["topic"], set()).add(row["language"])
-    both = [chunk for chunk in kept if len(held[chunk[0]["topic"]]) > 1]
-    found["language_split"] = agreement([chunk[1] for chunk in both], [chunk[0]["language"] for chunk in both])[0]
+    topics: dict[str, list[tuple[Any, str]]] = {}
+    for row, l1, _ in kept:
+        topics.setdefault(row["topic"], []).append((l1, row["language"]))
+    split = [(len(pairs), agreement([g for g, _ in pairs], [lg for _, lg in pairs])[0]) for pairs in topics.values()]
+    held = [(n, ami) for n, ami in split if ami is not None]  # a topic in one language gives none
+    found["language_split"] = round(sum(n * a for n, a in held) / sum(n for n, _ in held), 4) if held else None
     return found
 
 
@@ -410,13 +418,9 @@ def run(
 
 
 def moved(before: dict[str, Any], after: dict[str, Any]) -> float | None:
-    """The median distance the top-level communities on both maps travelled, as a share of the map's diameter (2)."""
-
-    def centres(found: dict[str, Any]) -> dict[str, tuple[float, float]]:
-        top = max((node["level"] for node in found["nodes"]), default=0)
-        return {n["node_ref"]: (n["x"], n["y"]) for n in found["nodes"] if n["level"] == top}
-
-    old, new = centres(before), centres(after)
+    """The median distance the communities on both maps travelled, as a share of the map's diameter (2); a step's map is
+    its top level only (`waves.settled`)."""
+    old, new = ({n["node_ref"]: (n["x"], n["y"]) for n in found["nodes"]} for found in (before, after))
     both = [math.dist(old[ref], new[ref]) for ref in old.keys() & new.keys()]
     return round(statistics.median(both) / 2, 4) if both else None
 
@@ -432,8 +436,11 @@ DEFINITIONS = [
     " began, the overlap two neighbouring chunks share counted in both; a retirement lowers the documents, not them.",
     "**Topic purity** is the share of current chunks whose level-1 group's most frequent topic is their own; it rises"
     " as groups get smaller, so it is read with the map's column. The chance-corrected AMI is in `epochs.csv`.",
-    "**Language split** is 100 × the AMI of level 1 against language over the chunks of the topics the corpus holds in"
-    " more than one language: near 0, a topic's languages share its groups. A dash: no such topic yet.",
+    "**Corpus: documents** are the current chunks' documents in the database: a document the stack failed, or retired,"
+    " is not among them.",
+    "**Language split** is 100 × level 1's AMI against language inside each topic the corpus holds in more than one"
+    " language, the topics' mean by their chunks: 0, a topic's languages share its groups; 100, each of its groups"
+    " holds one language. A dash: no such topic yet.",
     "**Centring moves** count the moves of the adaptive centring's frame so far (`centring_shift_count`).",
 ]
 
@@ -474,7 +481,7 @@ def table(folder: Path, name: str) -> tuple[Path, Path]:
             continue
         cells = [
             f"{act['act']} · {act['arrives']} — {act['shows']}",
-            f"{number(s.get('corpus.documents'))} · {s['tokens_read'] / 1e6:.2f}",
+            f"{number(s.get('labels.documents'))} · {s['tokens_read'] / 1e6:.2f}",
             f"{number(s.get('counts.concepts'))} · {number(s.get('counts.related_to_edges'))}",
             f"{number(s.get('supergraph.communities_l2'))} · {number(s.get('supergraph.communities_l1'))}",
             percent(s.get("supergraph.share_max_l2")),
@@ -531,7 +538,9 @@ def main() -> None:
     ran.add_argument("corpus_id")
     ran.add_argument("folder", type=Path, help="the set's folder")
     ran.add_argument("name", help="the run's name, its folder under runs/")
-    ran.add_argument("--minutes", type=float, default=waves.POLL * waves.POLLS / 60, help="a step's deadline")
+    ran.add_argument(
+        "--minutes", type=float, default=waves.POLL * waves.POLLS / 60, help="a step's deadline: its every wait"
+    )
     tabled = commands.add_parser("table", help="acts.md and epochs.csv of a run")
     tabled.add_argument("folder", type=Path)
     tabled.add_argument("name")
@@ -543,8 +552,8 @@ def main() -> None:
         print(*table(args.folder, args.name), sep="\n")
     else:
         token, url = os.environ.get("IG_API_TOKEN", "").strip(), os.environ.get("IG_ADMIN_DATABASE_URL", "")
-        if not token or not url:
-            parser.error("IG_API_TOKEN (an admin's) and IG_ADMIN_DATABASE_URL are needed")
+        if not token or not url or not os.environ.get("COMPOSE_PROJECT_NAME"):  # the stack's gateway counts the tokens
+            parser.error("IG_API_TOKEN (an admin's), IG_ADMIN_DATABASE_URL and COMPOSE_PROJECT_NAME are needed")
         reads = Reads(database(url), gateway, framer(args.api, args.corpus_id))
         polls = max(1, round(args.minutes * 60 / waves.POLL))
         with httpx.Client(base_url=args.api, headers={"Authorization": f"Bearer {token}"}, timeout=60) as api:

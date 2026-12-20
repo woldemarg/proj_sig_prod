@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -47,13 +48,23 @@ def test_a_directory_is_one_wave_unless_waves_says_otherwise(tmp_path: Path, mon
     assert [len(found) for found in loaded] == [1, 2]
 
 
+def guarded(slept: list[float]) -> Callable[[float], None]:
+    """A sleep that records its waits and fails a wait without end."""
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        assert len(slept) < 1000, "a wait without end"
+
+    return sleep
+
+
 class Stack:
     """The ingestion and navigation APIs of corpus `c`: a load or a deletion seals one batch more; then, a read of the
     epochs at a time, the newest epoch reaches it, its run succeeds and, at the `serves_at`-th read, the run is served.
-    The documents' list comes in pages of two, whatever the limit asked."""
+    The documents' list comes in pages of two, whatever the limit asked; a document stays in `state`."""
 
-    def __init__(self, serves_at: float = 4) -> None:
-        self.pending, self.sealed, self.reads, self.serves_at = False, 0, 0, serves_at
+    def __init__(self, serves_at: float = 4, state: str = "processed") -> None:
+        self.pending, self.sealed, self.reads, self.serves_at, self.state = False, 0, 0, serves_at, state
         self.asked: list[str] = []
         self.titles: dict[str, bytes] = {}  # each document's title by its id, in registration order
 
@@ -65,7 +76,9 @@ class Stack:
         if method == "POST" and path == "/documents":
             self.pending, document = True, f"d{len(self.asked)}"
             [self.titles[document]] = re.findall(rb'name="title"\r\n\r\n(.*?)\r\n', request.read())
-            return httpx.Response(201, json={"document_id": document, "state": "processed"})
+            return httpx.Response(201, json={"document_id": document, "state": self.state})
+        if method == "GET" and path.startswith("/documents/"):
+            return httpx.Response(200, json={"state": self.state})
         if method == "GET" and path == "/documents":
             ids, after = list(self.titles), request.url.params.get("cursor")
             start = ids.index(after) + 1 if after else 0
@@ -115,7 +128,30 @@ def test_a_wave_whose_run_is_not_served_in_time_stops_the_load(tmp_path: Path) -
         httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
         pytest.raises(SystemExit, match="wave 1"),
     ):
-        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, lambda _: None, polls=2)
+        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded([]), polls=2)
+    assert not (tmp_path / "wave-1.json").exists()
+
+
+def test_a_retirement_whose_run_is_not_served_in_time_stops_the_load(tmp_path: Path) -> None:
+    (tmp_path / "wave-1.json").write_text("{}", encoding="utf-8")  # read before a stop
+    stack = Stack(serves_at=float("inf"))
+    stack.titles = {"d1": b"a"}
+    with (
+        httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
+        pytest.raises(SystemExit, match="retirement: not served within"),
+    ):
+        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded([]), 2, (1, ["a"]))
+    assert "DELETE /documents/d1" in stack.asked and not (tmp_path / "retirement.json").exists()
+
+
+def test_a_wave_whose_documents_are_never_processed_stops_the_load_within_the_same_deadline(tmp_path: Path) -> None:
+    stack, slept = Stack(state="registered"), list[float]()  # the worker claims nothing: its model server is away
+    with (
+        httpx.Client(base_url="http://stack", transport=httpx.MockTransport(stack)) as api,
+        pytest.raises(SystemExit, match="wave 1: not served within 0.5 minutes"),
+    ):
+        waves.load(api, "c", [[("a.txt", "a", b"text", "text/plain")]], tmp_path, guarded(slept), polls=3)
+    assert 0 < sum(slept) <= 3 * waves.POLL and not any(ask.endswith("/status/epochs") for ask in stack.asked)
     assert not (tmp_path / "wave-1.json").exists()
 
 

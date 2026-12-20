@@ -81,9 +81,11 @@ IG_API_TOKEN=<an administrator's> IG_ADMIN_DATABASE_URL=<…> COMPOSE_PROJECT_NA
 ```
 
 `run` creates the corpus with the deployment's default profiles (`PUT`, idempotent) and drives `waves.load` with the
-manifest's waves (`loader.Document`s whose external id and title are the manifest's) and the retirement by titles. Each step waits until the run on its batch is served, at most `--minutes`;
-a step not served by then stops the run. A run folder belongs to one manifest (`set.json`); a re-run resumes at the
-first step without its file, and the loader registers nothing twice.
+manifest's waves (`loader.Document`s whose external id and title are the manifest's) and the retirement by titles.
+Each step waits for its documents to be processed and then for the run on its batch to be served; its waits together
+take at most `--minutes`, and a step not served by then stops the run. `COMPOSE_PROJECT_NAME` names the stack whose
+gateway counts the tokens. A run folder belongs to one manifest and corpus (`set.json`); a re-run resumes at the first
+step without its file, and the loader registers nothing twice.
 
 `waves.load` takes `each`, a callable that `settled` runs on the served epoch **before** it writes the step's file,
 its result stored in the file. The recorder's `each` takes the frame first; a step whose frame or reads fail writes no
@@ -101,16 +103,20 @@ file and is taken again by the next run.
 | `shape.single`, `shape.top10` | the share of active concepts with one membership; the ten largest concepts' share of memberships | `graph_api.concepts_v1` |
 | `run.*` | `changed`, the lineage counts, communities and shares by level, modularity, resolutions, the run's seconds | `analytics_api.runs_v1.metrics` |
 | `<layer>.<marker>` | every health marker, the centring's (`centring_shift_count`, `centring_prior_weight`, `centring_pending_drift`) among them | the health report |
-| `labels.*` | AMI and purity of level 1 and level 2 against topic, genre and language; `chunks`, `left_out`; `language_split` | below |
+| `labels.*` | AMI and purity of level 1 and level 2 against topic, genre and language; `chunks`, `left_out`, `documents`; `language_split` | below |
 | `frame` | the frame's file name, or none | `frame.mjs` |
 
 **The labels, exactly.** One entry a current chunk (`ingestion_api.chunks_v1`, sealed and not retired). Its labels
 are its document's: `chunks_v1.document_id` → `documents_v1.external_id`, the manifest's id. Its concept is its
 strongest membership in `graph_api.chunk_concepts_v1`, the lower id on a tie, as `topology.strongest` takes it; its
 level-1 group is that concept's community in the served run, its level-2 group that community's parent. A chunk
-without a membership, or whose concept the run holds in no community, is counted in `left_out`. A labelling with one
-value in the current corpus gives no number. `language_split` is level 1's AMI against language over the chunks of
-the topics the corpus holds in more than one language at that step.
+without a membership, or whose concept the run holds in no community, is counted in `left_out`; `documents` counts
+the current chunks' documents, so a document the stack failed is not among them. A labelling with one value in the
+current corpus gives no number. `language_split` is measured inside each topic the corpus holds in more than one
+language at that step: level 1's AMI against language over the topic's chunks, then the topics' mean weighted by their
+chunks. It is 0 when a topic's languages share its groups and 1 when each of its groups holds one language, whatever
+the topics' language mixes; one AMI over all those chunks would read above 0 with no split, since groups that follow
+topics still tell their mixes apart.
 
 **The tokens, exactly.** The gateway counts the tokens the embedding model reports for the chunk texts, so the
 characters two neighbouring chunks share are counted in both, and the counter starts at zero with the gateway. The
@@ -120,7 +126,9 @@ run folder's `set.json` keeps the counter as the run began, and `table` counts f
 browser `IG_BROWSER` names (Chromium family), headless with its own profile folder at 1600 × 1000, the token set in
 the session before the page's script runs. It saves the page once two looks a second apart are both ready and their
 captures equal: the status line reads `map at epoch <N> of <N>`, the fonts are loaded and no request has been in
-flight for two seconds. Not ready in two minutes, it fails, and the step is retaken. Without `IG_BROWSER` the run
+flight for two seconds. Not ready in two minutes, it fails, and the step is retaken. The profile folder is removed
+after the browser closes; one that a file is still held in (a scanner, say) is named on the error stream and left, and
+the frame stands. Without `IG_BROWSER` the run
 records statistics only. The page has no animation, but the navigation service packs the top level again for every
 run, largest first, so an island can change place between frames: `moved` measures it.
 
@@ -133,7 +141,7 @@ run, largest first, so an island can change place between frames: `moved` measur
 | # | Column | From |
 |---|---|---|
 | 1 | Act: what arrived | the scenario |
-| 2 | Corpus: documents · tokens read, millions | the manifest; the gateway's counter |
+| 2 | Corpus: documents · tokens read, millions | `labels.documents`; the gateway's counter |
 | 3 | Graph: concepts · `RELATED_TO` pairs | the epoch's counts |
 | 4 | Map: domains (level 2) · groups (level 1) | `supergraph.communities_l2`, `supergraph.communities_l1` |
 | 5 | Largest domain, % | `supergraph.share_max_l2` |
@@ -145,12 +153,13 @@ run, largest first, so an island can change place between frames: `moved` measur
   a restart from zero. A retirement lowers the documents, not them.
 - **Topic purity** rises as groups get smaller, so it is read with column 4; the chance-corrected AMI is in
   `epochs.csv`.
-- **Language split** near 0 means a topic's languages share its groups; a dash means no topic is held in two
-  languages yet.
+- **Corpus: documents** are the current chunks' documents in the database: a failed or retired one is not counted.
+- **Language split** is 0 when a topic's languages share its groups and 100 when each of its groups holds one
+  language; a dash means no topic is held in two languages yet.
 
 **`epochs.csv`**: everything, one row a step, for charts and captions: `step`, `tokens_read`, `moved` and every
-statistic above. `moved` is the median distance the top-level communities present in two consecutive steps travelled,
-as a share of the map's diameter (a community keeps its id between runs).
+statistic above. `moved` is the median distance the communities of the map's top level present in two consecutive
+steps travelled, as a share of the map's diameter (a community keeps its id between runs).
 
 ## Running it
 
