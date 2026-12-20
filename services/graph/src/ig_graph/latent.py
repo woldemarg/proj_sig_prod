@@ -299,6 +299,8 @@ def _target(task: Task, centring: adaptive.Centring, params: dict[str, Any]) -> 
     while rows := task.conn.execute(CURRENT, params | {"after": after, "page": PAGE}, binary=True).fetchall():
         task.check()
         x = np.array([vector for _, vector, _ in rows], dtype=np.float32)
+        if x.shape[1] != centring.prior.shape[1]:
+            raise JobFailed("profile_mismatch", MISFIT, False)
         frame, after = frame.counted(x, keys([text for *_, text in rows], centring.names)), rows[-1][0]
     return rule.Frame(frame.prior, frame.count, frame.total, frame.target(centring.n0))
 

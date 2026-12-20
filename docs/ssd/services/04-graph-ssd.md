@@ -191,7 +191,9 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
 
      The embedding profile and search do not change, and a corpus moves by `regrow` (section 7.7).
    - **3b. A frozen transform of the vectors**, only when 3a is not adoptable: the vectors minus a frozen mean, never a
-     running one (ING-6), and optionally minus the leading directions. Where the transform lives is G-8 (below).
+     running one written into them (ING-6: a chunk's stored vector would then depend on the documents before it;
+     3c's adaptive centring moves only a growth's reading of the stored vectors), and optionally minus the leading
+     directions. Where the transform lives is G-8 (below).
    - **3c. Multilingual corpora.** [Proposed, PL-119, PL-121] A multilingual model places each script's texts around
      a mean of their own, so a corpus of several languages grows a map that groups by script and language before
      topic. Its calibration also reads, on a labelled set, each level's agreement with the topics and with the
@@ -225,8 +227,9 @@ experiments that test the pipeline on Gemini's vectors are pre-registered in the
        are a linear average of the pulls; a move rewrites every centroid of the run in the batch's transaction. The
        harness's pair is `N0` 1,500 and `eps` 0.015: on a stream of three genres in three languages with a
        retirement, at five growth seeds, it raised level 1's agreement with the topics by 0.052 over the profile's
-       means, about 60 % of what the corpus's own means reach, and left a centroid's cosine with its members' mean
-       0.015 to 0.055 below the profile's in four of seven cells
+       means, about 60 % of what the corpus's own means reach; in four of the harness's seven cells (that stream's
+       last wave and the wave after its retirement, a hold-out and a set with one script thin) it left a centroid's
+       cosine with its members' mean 0.015 to 0.055 below the profile's
        ([report](../../reports/adaptive-centring-harness.md)). No live profile carries the keys yet.
      - **The cap rule.** The first batch's dictionary sweep ends at the cap, so the cap is the first batch's concept
        count: `max_concept_count` = min(500, round(200·√(B/400))) for a batch of `B` rows, and `dictionary_k_step` =
@@ -404,7 +407,7 @@ The service has no HTTP API.
 | emits | `graph.latent.grown.v1`, `graph.structural.built.v1`, `graph.epoch.published.v1` | [10 §6.2](../infrastructure/10-contracts-and-data-models.md#62-event-catalogue) |
 | reads | `ingestion_api.batch_chunks_v1`, `chunk_vectors_v1`, `chunks_v1` | |
 | reads | `entity_api.link_changes_v1`, `entities_v1` | |
-| publishes | `graph_api.concepts_v1`, `chunk_concepts_v1`, `concept_related_v1`, `concept_redirects_v1` | active growth run only |
+| publishes | `graph_api.concepts_v1`, `chunk_concepts_v1`, `concept_related_v1`, `concept_redirects_v1`, `growth_runs_v1` | active growth run only |
 | publishes | `graph_api.entity_nodes_v1`, `chunk_entities_v1`, `entity_comention_v1` | |
 | publishes | `graph_api.epochs_v1`, `epoch_changes_v1` | |
 
@@ -705,7 +708,7 @@ them, and a regrow replays the recorded boundaries (section 7.2, "Batch size";
 |---|---|
 | Unit | each ported function against inputs and outputs recorded from the prototype; the status rule; co-mention derivation; cap formulas |
 | Integration | a batch applied twice leaves one result; a crash before commit leaves none; retirement decrements counts and removes links; `merge` link changes keep one link per chunk (Stage 5, PL-27); a batch without link changes still moves the batch marker and the chunk count, once; a build job run again writes nothing and answers with its logged counters; with batch *N + 1* applied by either layer before the epoch of batch *N* is published, that epoch's changes and counters contain nothing from batch *N + 1* |
-| Contract | the three events; the nine read contracts |
+| Contract | the three events; the ten read contracts |
 | Equivalence | incremental structural build over a sequence of batches equals `EntityGraph.build` over the whole incidence, for the reference corpus and a generated corpus, including entities that cross each cap in both directions |
 | Scale modes | `ann` and `sampled` against `exact` on the reference corpus: differences in threshold, memberships and `RELATED_TO` are reported; the acceptable difference is decided on the retrieval suite, not on counts alone |
 | End-to-end | eight batches produce eight epochs with `cause = batch` |

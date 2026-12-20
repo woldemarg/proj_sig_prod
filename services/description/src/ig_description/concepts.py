@@ -63,9 +63,9 @@ ORDER BY 1
 """  # the changed concepts, then the repair's: active without a passport, a passport without an active concept
 # The centroids of `concepts` on the growth run `run` if it is the active one (with `through`, only the active ones
 # within that batch) and, on the first row, the means its growth read the vectors on: its own, else its profile's. No
-# row: the run is no longer active.
+# row: the run is no longer active. Without `means`, the centroids alone.
 FRAME = """
-SELECT c.concept_id, c.centroid::real[], CASE WHEN row_number() OVER (ORDER BY c.concept_id) = 1
+SELECT c.concept_id, c.centroid::real[], CASE WHEN %(means)s AND row_number() OVER (ORDER BY c.concept_id) = 1
                                               THEN coalesce(r.script_means, p.config->'script_means') END
 FROM graph_api.growth_runs_v1 r JOIN pipeline_api.profiles_v1 p ON p.profile_id = r.growth_profile
 LEFT JOIN graph_api.concepts_v1 c ON c.corpus_id = r.corpus_id AND c.concept_id = ANY(%(concepts)s::bigint[])
@@ -161,12 +161,12 @@ def refresh_concepts(task: Task) -> None:
 
 
 def frame(
-    conn: psycopg.Connection, run: int, concepts: list[int], through: int | None = None
+    conn: psycopg.Connection, run: int, concepts: list[int], through: int | None = None, means: bool = True
 ) -> tuple[dict[int, list[float]], ScriptMeans | None] | None:
-    """The centroids of `concepts` on growth run `run` (with `through`, only the active ones within that batch) and the
-    script means under which its growth read the vectors they came from (04 §3.3, step 3c), in one read; None when the
-    run is no longer the corpus's active one."""
-    found = conn.execute(FRAME, {"run": run, "concepts": concepts, "through": through}).fetchall()
+    """The centroids of `concepts` on growth run `run` (with `through`, only the active ones within that batch) and,
+    with `means`, the script means under which its growth read the vectors they came from (04 §3.3, step 3c), in one
+    read; None when the run is no longer the corpus's active one."""
+    found = conn.execute(FRAME, {"run": run, "concepts": concepts, "through": through, "means": means}).fetchall()
     if not found:
         return None
     return {concept: centroid for concept, centroid, _ in found if concept is not None}, found[0][2]
@@ -175,8 +175,8 @@ def frame(
 def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
     """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned
     stale. A concept of a run a regrow switched out changes nothing: the switch's epoch refreshes it."""
-    corpus, node, concept = named["corpus"], f"concept:{named['concept']}", named["concept"]
-    read = frame(conn, named["run"], [concept], named["through"])
+    corpus, node, concept, through = named["corpus"], f"concept:{named['concept']}", named["concept"], named["through"]
+    read = frame(conn, named["run"], [concept], through)
     if read is None:
         return False, False
     centroids, means = read
@@ -205,7 +205,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
     with (
         conn.transaction()
     ):  # under the lock: written by a later attempt, or no longer active and perhaps removed by one
-        again = None if ahead(conn, {**named, "node": node}) else frame(conn, named["run"], [concept], named["through"])
+        again = None if ahead(conn, {**named, "node": node}) else frame(conn, named["run"], [concept], through, False)
         if again is None or concept not in again[0]:
             return False, False
         f, a = stored(conn, corpus, node, kept, keeps=True)

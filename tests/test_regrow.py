@@ -21,6 +21,7 @@ from graphtest import (
     SCRIPT_MEANS,
     around,
     arrays,
+    jobs,
     rebind,
     run,
     schedule,
@@ -56,6 +57,7 @@ LOG = "SELECT batch_seq, threshold, statistics->'counts' FROM graph.growth_log W
 EPOCH = "SELECT epoch, cause, through_batch_seq, growth_run, counts FROM graph_api.epochs_v1 ORDER BY epoch"
 FILED = "SELECT node_ref, change FROM graph_api.epoch_changes_v1 WHERE epoch = %s"
 FRAME = "SELECT script_stats, script_means, shifts FROM graph.growth_runs WHERE growth_run = %s"
+MEAN_OF_LATIN = SCRIPT_MEANS["LATIN"]
 
 
 def published(
@@ -164,6 +166,19 @@ def test_a_regrow_to_another_profile_grows_only_the_chunks_still_current_as_a_fr
     assert rows(url, bound) == rows(url, profile, new) == [(other,)]
     published(url, ("d", around(1, 5)))  # the next batch grows on the new run, under the profile now bound
     assert runs(url, ("retired", 3), ("active", 4))[1] == new
+
+
+def test_a_regrow_to_adaptive_means_of_another_width_fails_for_good_and_makes_no_run(url: str, growth: str) -> None:
+    published(url, ("a", around(0, 1)))
+    [old] = runs(url, ("active", 1))
+    wide = [*MEAN_OF_LATIN, 0.0]
+    with connect(url, "coordinator") as conn:
+        config = PARITY["config"] | ADAPTIVE | {"script_means": {"LATIN": wide, "CYRILLIC": wide}}
+        [(other,)] = conn.execute("SELECT pipeline.register_profile('growth', 'wide', %s)", (Jsonb(config),)).fetchall()
+    started(url, "regrow", other)
+    assert run(url)  # its first replay reads the target, and a page as wide as the vectors does not fit the means
+    assert jobs(url)[-1] == ("dead", 1, "profile_mismatch")
+    assert runs(url, ("active", 1)) == [old]
 
 
 def test_a_crash_at_the_switch_leaves_the_old_run_active_and_the_retry_switches(

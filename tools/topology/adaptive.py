@@ -263,16 +263,12 @@ class State:
         return hashlib.sha256(b"".join(np.ascontiguousarray(p).tobytes() for p in parts)).hexdigest()
 
 
-def drift_of(frame: centring.Frame, n0: float) -> float:
-    return float(np.linalg.norm(frame.target(n0) - frame.active, axis=1).max(initial=0.0))
-
-
 def step(state: State, stream: Stream, form: Form, event: Event, cfg: engine.EngineConfig) -> None:
     """One batch of the stream on the state: steps 1 to 5 of the rule around the engine, or a retirement."""
     kind, rows = event
     x, keys = stream.data["x"][rows], stream.keys[rows]
     state.frame = state.frame.counted(x, keys, 1 if kind == "add" else -1)
-    size, drift = len(state.store.chunk_counts), drift_of(state.frame, form.n0)
+    size, drift = len(state.store.chunk_counts), state.frame.drift(form.n0)
     centroids = state.store.embeddings if size else np.empty((0, x.shape[1]), dtype=np.float32)
     state.frame, centroids, state.scales, moved = centring.before(
         state.frame, centroids, state.shares, state.scales, form.n0, form.eps, anew=form.kind == "step"
@@ -379,7 +375,7 @@ def read(
         "tracking": tracking(frame, form) if form.learns else None,
         "shifts": frame.shifts,
         "moved": state.moves,  # each move's batch and drift
-        "pending": round(drift_of(frame, form.n0), 6),
+        "pending": round(frame.drift(form.n0), 6),
         "prior_weight": round(float(weight.max(initial=0.0)), 4),
         "rows": int(held.sum()),
         "topics": len(set(stream.data["topics"][held].tolist())),
@@ -476,7 +472,7 @@ def walk(stream: Stream, n0: float, eps: float) -> dict[str, dict[str, Any]]:
         moves, largest = 0, 0.0
         for kind, rows in segment.events:
             frame = frame.counted(stream.data["x"][rows], stream.keys[rows], 1 if kind == "add" else -1)
-            drift = drift_of(frame, n0)
+            drift = frame.drift(n0)
             frame, _, _, moved = centring.before(frame, none, shares, np.zeros(0), n0, eps)
             moves, largest = moves + moved, max(largest, drift if moved else 0.0)
         held = stream.current(segment.mark)
