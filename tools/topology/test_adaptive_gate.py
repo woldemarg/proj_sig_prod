@@ -150,7 +150,7 @@ def test_a_stack_equal_to_the_harness_passes_without_a_replay(live: tuple[dict[s
     [
         ("wave-2", "total", "frame"),
         ("retirement", "centroids", "concepts"),
-        ("wave-3", "scales", "anchors"),
+        ("wave-3", "shares", "anchors"),
         ("wave-1", "activation", "members"),
     ],
 )
@@ -277,3 +277,19 @@ def test_a_passport_off_its_frame_fails_and_a_gate_that_checked_none_does_not_pa
         )
     result = adaptive_gate.control(design, path, directory, directory)
     assert all(all(checks.values()) for checks in result["steps"].values()) and not result["passed"]
+
+
+def test_a_scale_a_platform_s_rounding_off_holds_and_one_further_off_fails(
+    live: tuple[dict[str, Any], Path, Path],
+) -> None:
+    """A two-term sum fused on one machine and not on another differs in its last bit: the scales are held to the
+    gate's float tolerance (`gate.same`), the shares bit for bit."""
+    design, path, directory = live
+    found = adaptive_gate.loaded(directory, "wave-3")
+    scales = np.nextafter(found["scales"], np.inf)
+    adaptive_gate.save(found | {"scales": scales}, directory, "wave-3")
+    result = adaptive_gate.control(design, path, directory, directory)
+    assert result["steps"]["wave-3"]["anchors"] and result["passed"]
+    assert result["details"]["wave-3"]["scales"]["differ"] == len(scales)
+    adaptive_gate.save(found | {"scales": found["scales"] * (1 + 1e-6)}, directory, "wave-3")
+    assert not adaptive_gate.control(design, path, directory, directory)["steps"]["wave-3"]["anchors"]

@@ -204,12 +204,18 @@ def bits(a: np.ndarray, b: np.ndarray) -> bool:
     return bool(a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes())
 
 
+def close(a: np.ndarray, b: np.ndarray) -> bool:
+    """Equal as `gate.same` holds the product's and the harness's float sums: a scale is a two-term sum that one
+    machine's BLAS fuses (FMA) and another's does not, so it may differ in its last bit."""
+    return bool(a.shape == b.shape and all(gate.same(x, y) for x, y in zip(a.tolist(), b.tolist(), strict=True)))
+
+
 def matched(
     step: dict[str, Any], state: dict[str, Any], panel: dict[str, Any], design: dict[str, Any]
 ) -> dict[str, bool]:
-    """A step against the harness's mark: the frame, the concepts with their counts, their shares and scales, and the
-    memberships with their activations, bit for bit; the latent graph's counts, the cold replay's detection and the
-    served run's resolution factors, those the concept count gives."""
+    """A step against the harness's mark: the frame, the concepts with their counts, their shares and the memberships
+    with their activations, bit for bit, the scales within `close`; the latent graph's counts, the cold replay's
+    detection and the served run's resolution factors, those the concept count gives."""
     stack, profile = step["stack"], adaptive.analytics_of(design)
     report = {(row["layer"], row["marker"]): row["value"] for row in stack["report"]}
 
@@ -223,7 +229,7 @@ def matched(
         "frame": all(bits(step[k], state[k]) for k in ("count", "total", "active"))
         and step["shifts"] == state["shifts"],
         "concepts": bits(step["centroids"], state["centroids"]) and bits(step["counts"], state["chunk_counts"]),
-        "anchors": bits(step["shares"], state["shares"]) and bits(step["scales"], state["scales"]),
+        "anchors": bits(step["shares"], state["shares"]) and close(step["scales"], state["scales"]),
         "members": pairs(step["rows"], step["ordinals"], step["activation"])
         == pairs(state["act_chunk"], state["act_concept"], state["act_weight"]),
         "graph": all(stack["graph"][key] == panel[key] for key in gate.GRAPH),
@@ -328,7 +334,7 @@ def control(design: dict[str, Any], path: Path, directory: Path, results: Path) 
     for step, mark in rule["steps"].items():
         found = loaded(directory, step)
         with np.load(where / f"{arm}.{seed}.{mark}.state.npz") as saved:
-            state = dict(saved) | {"shifts": int(saved["shifts"])}
+            state: dict[str, Any] = dict(saved) | {"shifts": int(saved["shifts"])}
         stamps = stamped(before, found)
         steps[step] = matched(found, state, grown["marks"][mark]["panels"][index], design)
         steps[step] |= {
@@ -336,7 +342,11 @@ def control(design: dict[str, Any], path: Path, directory: Path, results: Path) 
             "health": healthy(found, n0),
             "passports": not found["passports"]["differ"],
         }
-        details[step] = {"stamps": stamps, "passports": found["passports"]}
+        scales = np.abs(found["scales"] - state["scales"]) if found["scales"].shape == state["scales"].shape else None
+        differ = (
+            None if scales is None else {"differ": int(np.sum(scales > 0)), "largest": float(scales.max(initial=0))}
+        )
+        details[step] = {"stamps": stamps, "passports": found["passports"], "scales": differ}
         before = found
     last = list(rule["steps"].values())[-1]
     read = None if equal else readings(design, results, adaptive.point(adaptive.results(directory), arm, seed, last))
