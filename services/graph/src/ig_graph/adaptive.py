@@ -83,6 +83,40 @@ def trust(
     return np.where(steps > cfg.max_centroid_step, cut, 1.0), copy.embeddings
 
 
+def touch(
+    frame: Frame,
+    n0: float,
+    shares: np.ndarray,
+    scales: np.ndarray,
+    cfg: EngineConfig,
+    centroids: np.ndarray,
+    counts: np.ndarray,
+    grown: ConceptStore,
+    acts: list[Activation],
+    x: np.ndarray,
+    keys: np.ndarray,
+    ids: Sequence[int],
+    batch: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Step 5 after the engine's batch on the rows `x` of the chunks `ids` (scripts `keys`), from the store as the batch
+    found it (`centroids`, `counts`) to the store it left (`grown`): the shares and scales of every concept. The acts on
+    the concepts the batch found are their pulls, in the engine's order; replayed through the engine's own update they
+    must give `grown`'s centroids, or the job fails for good, since every later move would re-anchor on shares the
+    engine never made. The other acts minted `grown`'s new concepts."""
+    size, at = len(counts), {chunk: row for row, chunk in enumerate(ids)}
+    pulled = [(a["concept_id"], at[a["chunk_id"]]) for a in acts if a["concept_id"] < size]
+    t, replayed = trust(cfg, centroids, counts, [(c, x[row]) for c, row in pulled], batch)
+    if size and not np.array_equal(replayed, grown.embeddings[:size]):
+        raise JobFailed(
+            "internal_error", f"batch {batch}: its pulls replayed through the engine miss its centroids", False
+        )
+    minted = [
+        (a["concept_id"], int(keys[at[a["chunk_id"]]]), float(a["weight"])) for a in acts if a["concept_id"] >= size
+    ]
+    pulls, total = [(concept, int(keys[row])) for concept, row in pulled], len(grown.chunk_counts)
+    return after(frame, n0, shares, scales, size, pulls, minted, cfg.centroid_alpha, counts, t, total)
+
+
 @dataclasses.dataclass(frozen=True)
 class Anchored:
     """A batch's adaptive centring for step 10: the frame it leaves, every concept's shares and scale, the drift the
@@ -93,40 +127,3 @@ class Anchored:
     scales: np.ndarray
     drift: float
     moved: bool
-
-    def touched(
-        self,
-        centring: Centring,
-        cfg: EngineConfig,
-        start: ConceptStore,
-        acts: list[Activation],
-        x: np.ndarray,
-        keys: np.ndarray,
-        ids: list[int],
-        total: int,
-        batch: int,
-    ) -> Anchored:
-        """Step 5 after the engine's batch on the rows `x` of the chunks `ids` (scripts `keys`), from the store as the
-        batch found it (`start`): the engine's acts on the concepts it found are their pulls, in its order; the others
-        minted the store's `total` concepts."""
-        size, at = len(start.chunk_counts), {chunk: row for row, chunk in enumerate(ids)}
-        pulled = [(a["concept_id"], at[a["chunk_id"]]) for a in acts if a["concept_id"] < size]
-        t, _ = trust(cfg, start.embeddings, start.chunk_counts, [(c, x[row]) for c, row in pulled], batch)
-        minted = [
-            (a["concept_id"], int(keys[at[a["chunk_id"]]]), float(a["weight"])) for a in acts if a["concept_id"] >= size
-        ]
-        pulls = [(concept, int(keys[row])) for concept, row in pulled]
-        shares, scales = after(
-            self.frame,
-            centring.n0,
-            self.shares,
-            self.scales,
-            size,
-            pulls,
-            minted,
-            cfg.centroid_alpha,
-            start.chunk_counts,
-            t,
-            total,
-        )
-        return dataclasses.replace(self, shares=shares, scales=scales)

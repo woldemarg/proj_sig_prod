@@ -143,6 +143,11 @@ def test_a_cold_batch_mints_its_concepts_with_their_activations_shares_of_the_sc
         weights[a["concept_id"], stream.keys[a["chunk_id"]]] += a["weight"]
     assert len(state.shares) > 1 and state.shares.shape == (len(state.store.chunk_counts), len(NAMES))
     np.testing.assert_allclose(state.shares, weights / weights.sum(axis=1, keepdims=True), rtol=1e-6)
+    static = adaptive.State.start(stream.prior)
+    adaptive.step(
+        static, stream, adaptive.form_of("profile"), stream.segments[0].events[0], adaptive.config(design, 42)
+    )
+    assert static.acts and not static.shares.size and not static.scales.size  # a static form keeps none, as S2.1 saved
 
 
 def test_own_and_regrown_grow_the_current_rows_on_their_own_means_or_the_target(

@@ -1,6 +1,6 @@
 """`graph.grow_latent` under adaptive centring (04 §3.3, step 3c; §7.2, §7.4): a growth profile with
 `prior_strength_rows` and `centring_shift_threshold` grows through the tables as the rule grows in memory, bit for bit
-(the harness's arithmetic: `ig_common.centring` around the engine, `ig_graph.adaptive.trust` for the cut). A move
+(the harness's arithmetic: `ig_common.centring` around the engine, `ig_graph.adaptive.touch` for step 5). A move
 rewrites every concept and stamps none; a retirement is subtracted in the order its rows were added."""
 
 import dataclasses
@@ -10,9 +10,9 @@ from typing import Any
 import numpy as np
 import pytest
 from graphtest import CONFIG, ROWS, SCRIPT_MEANS, arrays, jobs, rebind, run, sealed, write
-from ig_common.centring import Frame, after, before, centre, keys
+from ig_common.centring import Frame, before, centre, keys
 from ig_graph import engine, latent, store
-from ig_graph.adaptive import trust
+from ig_graph.adaptive import touch
 from ig_graph.snapshot import GraphSnapshot, concept_weights
 from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, once, reclaim
@@ -92,14 +92,8 @@ class Memory:
         y = centre(x, k, frame.active)
         found, counts = self.store.embeddings.copy(), self.store.chunk_counts.copy()
         acts, _ = engine.run_batch(self.store, y, ids, CONFIG, seq)
-        at = {chunk: row for row, chunk in enumerate(ids)}
-        pulled = [(a["concept_id"], at[a["chunk_id"]]) for a in acts if a["concept_id"] < size]
-        t, _ = trust(CONFIG, found, counts, [(c, y[row]) for c, row in pulled], seq)
-        minted = [(a["concept_id"], int(k[at[a["chunk_id"]]]), a["weight"]) for a in acts if a["concept_id"] >= size]
-        pulls, total = [(c, int(k[row])) for c, row in pulled], len(self.store.chunk_counts)
-        self.shares, self.scales = after(
-            frame, N0, self.shares, self.scales, size, pulls, minted, CONFIG.centroid_alpha, counts, t, total
-        )
+        step5 = (frame, N0, self.shares, self.scales, CONFIG, found, counts, self.store, acts, y, k, ids, seq)
+        self.shares, self.scales = touch(*step5)
         self.acts += acts
 
     def state(self) -> list[Any]:

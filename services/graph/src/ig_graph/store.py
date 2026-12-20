@@ -10,7 +10,7 @@ import psycopg
 
 from ig_graph.engine import ConceptStore
 
-PAGE = 10_000  # concepts a statement rewrites after a move
+PAGE = 1_000  # concepts a statement rewrites after a move: about 22 MiB of text at 1,024 dimensions
 LOAD = """
 SELECT centroid::real[], member_count, updated_batch_seq FROM graph.concepts WHERE growth_run = %s ORDER BY run_ordinal
 """

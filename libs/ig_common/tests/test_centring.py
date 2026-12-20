@@ -126,8 +126,17 @@ def test_rows_are_centred_on_their_script_s_active_mean_as_a_profile_s_means_cen
     named = {"CYRILLIC": frame.active[0].tolist(), "LATIN": frame.active[1].tolist()}
     rows = centre(x, k, frame.active)
     assert rows.dtype == np.float32
-    assert np.array_equal(rows[k < 2], centred(x, texts, named)[k < 2].astype(np.float32))
-    np.testing.assert_allclose(rows, centred(x, texts, named), atol=1e-7)  # none: the means' average
+    assert np.array_equal(rows, centred(x, texts, named).astype(np.float32))  # a row of none: the means' average
+
+
+def test_the_means_key_order_changes_no_row() -> None:
+    """A run's means come back from `jsonb` in its own key order; a row of no named script loses one average whatever
+    that order: the sorted scripts', as the growth's `centre` takes it."""
+    rng = np.random.default_rng(3)
+    means = {name: rng.normal(size=64).tolist() for name in ("LATIN", "CYRILLIC", "GREEK")}
+    texts, x = ["12", "", "\u0561\u0562", "abc"] * 25, rng.normal(size=(100, 64)).astype(np.float32)
+    held = [centred(x, texts, {name: means[name] for name in order}) for order in itertools.permutations(means)]
+    assert all(np.array_equal(rows, held[0]) for rows in held)
 
 
 def test_a_minted_concepts_shares_follow_its_weights_evenly_where_they_sum_to_zero_and_set_its_scale() -> None:

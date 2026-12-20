@@ -3,15 +3,17 @@ follow its centroid at the engine's own rate, the trust region's cut is learned 
 profile takes both of its keys or neither."""
 
 import dataclasses
+import itertools
 import json
 from importlib.resources import files
+from typing import Any, cast
 
 import numpy as np
 import pytest
 from ig_common.centring import Frame, after
 from ig_common.worker import JobFailed
-from ig_graph import engine
-from ig_graph.adaptive import centring_of, trust
+from ig_graph import engine, store
+from ig_graph.adaptive import centring_of, touch, trust
 
 PARITY = json.loads(files("ig_graph").joinpath("profiles.json").read_text(encoding="utf-8"))[0]["config"]
 CONFIG = engine.EngineConfig(**{f.name: PARITY[f.name] for f in dataclasses.fields(engine.EngineConfig)})
@@ -87,6 +89,29 @@ def test_the_pulls_replayed_through_the_engine_give_its_centroids_and_its_cut() 
     assert all(seen.values()), seen
 
 
+def test_acts_out_of_the_engines_order_fail_the_job_for_good() -> None:
+    """Step 5 holds only while the acts on the concepts a batch found are its pulls in the engine's order: in that order
+    they pass; two pulls of one concept swapped replay to other centroids, and the job fails rather than anchor every
+    later move on shares the engine never made."""
+    store, [(first, cfg), (second, _), *_] = engine.ConceptStore(), stream()
+    engine.run_batch(store, first, list(range(40)), cfg, 0)
+    found, counts, ids = store.embeddings.copy(), store.chunk_counts.copy(), list(range(40, 80))
+    acts, _ = engine.run_batch(store, second, ids, cfg, 1)
+    frame, size = Frame.start(np.zeros((2, 16))), len(counts)
+    shares, scales, k = np.full((size, 2), 0.5, dtype=np.float32), np.ones(size), np.zeros(40, dtype=np.int64)
+    touch(frame, 0.0, shares, scales, cfg, found, counts, store, acts, second, k, ids, 1)
+    pairs = itertools.combinations(acts, 2)
+    a, b = next(
+        (a, b) for a, b in pairs if a["concept_id"] == b["concept_id"] < size and a["chunk_id"] != b["chunk_id"]
+    )
+    i, j = acts.index(a), acts.index(b)
+    swapped = acts.copy()
+    swapped[i], swapped[j] = acts[j], acts[i]
+    with pytest.raises(JobFailed) as failed:
+        touch(frame, 0.0, shares, scales, cfg, found, counts, store, swapped, second, k, ids, 1)
+    assert (failed.value.code, failed.value.retryable) == ("internal_error", False)
+
+
 @pytest.mark.parametrize(
     "config",
     [
@@ -115,3 +140,26 @@ def test_a_profile_without_the_keys_centres_on_its_means_alone_and_one_with_them
         0.0,
         1e-9,
     )
+
+
+def test_a_move_rewrites_every_concept_the_batch_did_not_stamp_a_page_at_a_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a move `store.moved` writes the unstamped concepts' centroids and scales, `PAGE` a statement, and leaves
+    the stamped ones to `save`."""
+    written: list[dict[str, Any]] = []
+
+    class Conn:
+        def execute(self, query: str, params: dict[str, Any]) -> None:
+            written.append(params)
+
+    concepts = engine.ConceptStore()
+    concepts.append_concepts(np.eye(5, 4, dtype=np.float32), np.ones(5, dtype=np.int64), 0)
+    concepts.last_updated_batch = np.array([3, 1, 3, 2, 0])
+    monkeypatch.setattr(store, "PAGE", 2)
+    store.moved(cast(Any, Conn()), 7, concepts, np.arange(5.0), 3)
+    assert [page["ordinals"] for page in written] == [[1, 3], [4]]
+    assert [page["scales"] for page in written] == [[1.0, 3.0], [4.0]]
+    assert written[1]["centroids"] == [str(concepts.embeddings[4].tolist())] and {p["growth_run"] for p in written} == {
+        7
+    }

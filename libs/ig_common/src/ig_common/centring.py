@@ -46,15 +46,11 @@ ScriptMeans = Mapping[str, Sequence[float]]  # a growth profile's `script_means`
 
 def centred(vectors: np.ndarray, texts: Sequence[str], script_means: ScriptMeans | None) -> np.ndarray:
     """`vectors`, a row for each of `texts`, as a growth under `script_means` reads them: each less the mean of its
-    text's script, at unit length, in float64; as given without means or rows."""
+    text's script, at unit length, in float64; as given without means or rows. The arithmetic of `centre`."""
     if not script_means or not len(vectors):
         return np.asarray(vectors)
-    otherwise = [sum(values) / len(script_means) for values in zip(*script_means.values(), strict=True)]
-    held = np.array([script_means.get(script(text), otherwise) for text in texts], dtype=np.float64)
-    y = np.asarray(vectors, dtype=np.float64) - held
-    norms = np.linalg.norm(y, axis=1, keepdims=True)
-    unit: np.ndarray = y / np.where(norms == 0, 1, norms)
-    return unit
+    names = sorted(script_means)
+    return _less(vectors, keys(texts, names), np.array([script_means[name] for name in names], dtype=np.float64))
 
 
 def keys(texts: Sequence[str], names: Sequence[str]) -> np.ndarray:
@@ -143,13 +139,19 @@ def before(
     return dataclasses.replace(frame, active=target, shifts=frame.shifts + 1), centroids, scales, True
 
 
+def _less(x: np.ndarray, keys: np.ndarray, means: np.ndarray) -> np.ndarray:
+    """Each row less the mean of its script (`keys`), a row of no script less the means' average, at unit length, in
+    float64."""
+    y = np.asarray(x, dtype=np.float64) - np.vstack([means, means.mean(axis=0)])[keys]
+    norms = np.linalg.norm(y, axis=1, keepdims=True)
+    unit: np.ndarray = y / np.where(norms == 0, 1, norms)
+    return unit
+
+
 def centre(x: np.ndarray, keys: np.ndarray, active: np.ndarray) -> np.ndarray:
     """Step 4's rows, float32: each less its script's active mean, a row of no script of the prior less the means'
     average, at unit length."""
-    means = np.vstack([active, active.mean(axis=0)])
-    y = x.astype(np.float64) - means[keys]
-    norms = np.linalg.norm(y, axis=1, keepdims=True)
-    return np.asarray(y / np.where(norms == 0, 1, norms), dtype=np.float32)
+    return _less(x, keys, active).astype(np.float32)
 
 
 def after(

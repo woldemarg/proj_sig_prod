@@ -347,15 +347,15 @@ def _compute(
 
     ids = [chunk for chunk, *_ in added]
     x = read([vector for _, vector, _ in added], [text for *_, text in added])
-    start = engine.ConceptStore()  # under adaptive centring, the store as the engine finds it, for step 5's replay
-    if anchored is not None:
-        start.embeddings, start.chunk_counts = concepts.embeddings.copy(), concepts.chunk_counts.copy()
+    # under adaptive centring, the store as the engine finds it, for step 5's replay
+    found = None if anchored is None else (concepts.embeddings.copy(), concepts.chunk_counts.copy())
     # a document emptied by its new version or deleted makes a batch of retirements only; the engine takes no rows
     acts, stats = engine.run_batch(concepts, x, ids, config, seq) if ids else ([], {"rows": 0, "threshold": None})
-    if anchored is not None and centring is not None and ids:
-        texts = [text for *_, text in added]
-        total = len(concepts.chunk_counts)
-        anchored = anchored.touched(centring, config, start, acts, x, keys(texts, centring.names), ids, total, seq)
+    if anchored is not None and centring is not None and found is not None and ids:
+        a, k = anchored, keys([text for *_, text in added], centring.names)
+        step5 = (a.frame, centring.n0, a.shares, a.scales, config, *found, concepts, acts, x, k, ids, seq)
+        shares, scales = adaptive.touch(*step5)
+        anchored = dataclasses.replace(a, shares=shares, scales=scales)
     edges = engine.calculate_knn_topology(concepts.embeddings, config)
     grown = GraphSnapshot.from_state(concepts.embeddings, acts, edges)  # the batch's memberships, one row a pair
     touched = np.flatnonzero(concepts.last_updated_batch == seq)

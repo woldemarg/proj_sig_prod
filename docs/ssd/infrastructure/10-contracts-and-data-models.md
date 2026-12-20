@@ -344,7 +344,7 @@ HTTP responses wrap it as `{"error": {...}}`.
 | `content_rejected` | 422 | false | `llm-gateway`: a refusal, or an empty completion with no fallback left (a cut-off answer is `finish_reason = length`, PL-62); `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
 | `profile_mismatch` | 409 | false | a stored row or a model endpoint does not match the bound profile |
 | `lease_lost` | — (jobs only) | true | the worker lost its lease |
-| `internal_error` | 500 | true | anything else |
+| `internal_error` | 500 | true (false when a growth job's replay of a batch's pulls misses the engine's centroids, [04 §7.2](../services/04-graph-ssd.md#72-latent-growth)) | anything else |
 
 A job fails with `retryable = false` only when repeating the job with the same input cannot succeed.
 

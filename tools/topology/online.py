@@ -16,7 +16,7 @@ per batch, before the batch is grown:
 The means depend on the rows alone, so they are computed once an arm (`walk`); the concepts' move needs the growth's
 memberships, so it runs before each batch (`topology.grow`).
 
-S2's adaptive centring is the product's rule: `ig_common.centring`, its cut `ig_graph.adaptive.trust`."""
+S2's adaptive centring is the product's rule: `ig_common.centring`, its step 5 `ig_graph.adaptive.touch`."""
 
 from __future__ import annotations
 

@@ -470,7 +470,9 @@ no `regrow` replay, every concept moves onto the target, so the threshold, the a
 the moved centroids. A batch of retirements only still counts and may move, and calls no engine. Steps 5 to 7 take the
 batch's rows centred on the active means, and so does step 9 for the members it refreshes. After step 7 the shares and
 scales of the concepts the batch pulled or minted follow: the cut of step 7 is learned by replaying the batch's pulls
-through the engine's own update on a copy of the centroids it started from (`ig_graph.adaptive.trust`). Step 10 writes,
+through the engine's own update on a copy of the centroids it started from (`ig_graph.adaptive.touch`, which the
+harness also runs). A replay that misses the engine's centroids fails the job (`internal_error`, not retryable): the
+shares would follow pulls the engine did not make, and every later move would re-anchor on them. Step 10 writes,
 in this order and in its one transaction: the applied marker with the frame (`script_stats`, `script_means`,
 `shifts`) behind the same check; after a move the centroid and the scale of every concept the batch did not stamp, in
 pages, with its `updated_batch_seq` as it was, so that readers refresh only what the batch touched; the touched

@@ -1,6 +1,7 @@
 """Adaptive centring's harness (S2.1, `docs/plans/adaptive-centring.md`): the rule of `online` (`Frame`, `before`,
-`centre`, `after`, `trust`) around the engine's batch, on streams that add and retire rows, against the product
-profile's static means (`profile`), the current rows' own means (`own`) and a regrow's held target (`regrown`).
+`centre`, and the product's step 5, `ig_graph.adaptive.touch`) around the engine's batch, on streams that add and
+retire rows, against the product profile's static means (`profile`), the current rows' own means (`own`) and a
+regrow's held target (`regrown`).
 
 - A stream (`stream_of`) is a set of an export in an order, as `topology.prepare` gives it, in segments that end at
   its marks: a set's first quarter (`q1`) and its end (`final`); or the waves of `mg`, a genre's topics each, forked
@@ -56,7 +57,7 @@ from entity_layer import held_out
 from ig_analytics.profile import Profile
 from ig_common import centring
 from ig_graph import engine
-from ig_graph.adaptive import trust
+from ig_graph.adaptive import touch
 from ig_graph.snapshot import GraphSnapshot
 from scipy import sparse
 from sklearn.metrics import adjusted_mutual_info_score
@@ -291,26 +292,13 @@ def step(state: State, stream: Stream, form: Form, event: Event, cfg: engine.Eng
 def grown(
     state: State, form: Form, rows: np.ndarray, keys: np.ndarray, x: np.ndarray, cfg: engine.EngineConfig
 ) -> list[engine.Activation]:
-    """The engine's batch on the centred rows `x`; for a form that learns, the shares and scales after it. The pulls,
-    replayed through the engine's own update, must give its centroids: the acts on concepts the batch found are its
-    pulls, in its order."""
-    size = len(state.store.chunk_counts)
+    """The engine's batch on the centred rows `x`; for a form that learns, the shares and scales after it, by the
+    product's own step 5 (`ig_graph.adaptive.touch`, which stops the run when the replayed pulls miss the engine)."""
     found, counts = state.store.embeddings.copy(), state.store.chunk_counts.copy()
     acts, _ = engine.run_batch(state.store, x, rows.tolist(), cfg, state.batch)
-    if not form.learns:
-        return acts
-    at = {row: i for i, row in enumerate(rows.tolist())}
-    pulled = [(a["concept_id"], at[a["chunk_id"]]) for a in acts if a["concept_id"] < size]
-    t, replayed = trust(cfg, found, counts, [(c, x[i]) for c, i in pulled], state.batch)
-    if size and not np.array_equal(replayed, state.store.embeddings[:size]):
-        raise SystemExit(f"batch {state.batch}: the pulls replayed through the engine's update miss its centroids")
-    minted = [
-        (a["concept_id"], int(keys[at[a["chunk_id"]]]), float(a["weight"])) for a in acts if a["concept_id"] >= size
-    ]
-    pulls, n = [(c, int(keys[i])) for c, i in pulled], len(state.store.chunk_counts)
-    state.shares, state.scales = centring.after(
-        state.frame, form.n0, state.shares, state.scales, size, pulls, minted, cfg.centroid_alpha, counts, t, n
-    )
+    if form.learns:
+        step5 = (state.frame, form.n0, state.shares, state.scales, cfg, found, counts, state.store, acts, x, keys)
+        state.shares, state.scales = touch(*step5, rows.tolist(), state.batch)
     return acts
 
 
