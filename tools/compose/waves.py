@@ -9,10 +9,12 @@ the order given: a directory a wave, or one directory in quarters with `--waves 
 `ig_ingestion.loader` loads a directory (one submission, then sealed until nothing is pending). The load then waits
 until the corpus's newest epoch covers its newest sealed batch and the run on that epoch is served. Only then does the
 next wave start, so the coalescing of runs (PL-106) skips no wave's epoch. After each wave it reads, as an operator, the
-corpus's status, the served run's health report and the map's top level, and writes them to `<out>/wave-<n>.json`. With
+corpus's status, the served run's health report and the map's top level, adds what `each` (a caller's, optional) makes
+of them, and writes them to `<out>/wave-<n>.json`. With
 `--retire`, a JSON list of document titles, the documents of those titles are deleted after wave `--after` and sealed as
-a batch of retirements only, which is waited for and read in the same way into `<out>/retirement.json`. A run not served
-within the deadline stops the load; a re-run resumes at the first step without its file.
+a batch of retirements only, which is waited for and read in the same way into `<out>/retirement.json`. A step whose
+waits, for its documents and for its run, pass the deadline stops the load; a re-run resumes at the first step without
+its file.
 """
 
 import argparse
@@ -20,13 +22,15 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 from ig_ingestion import loader
 
-POLL, POLLS = 10.0, 360  # seconds between two reads of the epochs; the reads a wave waits at most (an hour)
+POLL, POLLS = 10.0, 360  # seconds between two reads of the epochs; a step's deadline, in such reads (an hour)
+Each = Callable[[dict[str, Any]], dict[str, Any]]  # a served step's reads to what the step's file adds to them
 
 
 def parts(documents: list[Any], waves: int) -> list[list[Any]]:
@@ -77,19 +81,33 @@ def retired(api: httpx.Client, corpus: str, titles: list[str]) -> tuple[dict[str
     return {"deleted": len(titles)}, loader.seal(api, corpus)
 
 
-def settled(api: httpx.Client, corpus: str, path: Path, found: dict[str, Any], sleep: loader.Sleep, polls: int) -> None:
-    """A step's run waited for until it is served (`served`), then read with the step's `found` into `path`."""
-    step = path.stem.replace("-", " ")
-    for _ in range(polls):
-        if epoch := served(api, corpus):
-            break
+def budget(sleep: loader.Sleep, step: str, polls: int) -> loader.Sleep:
+    """`sleep` for one step: a wait that would take the step's waits past `polls` reads' time stops the load."""
+    spent = 0.0
+
+    def bounded(seconds: float) -> None:
+        nonlocal spent
+        if (spent := spent + seconds) > polls * POLL:
+            raise SystemExit(f"{step}: not served within {polls * POLL / 60:g} minutes")
+        sleep(seconds)
+
+    return bounded
+
+
+def settled(
+    api: httpx.Client, corpus: str, path: Path, found: dict[str, Any], sleep: loader.Sleep, each: Each | None = None
+) -> None:
+    """A step's run waited for until it is served (`served`), then read with the step's `found`, and what `each` makes
+    of them, into `path`; a step whose `each` raises writes nothing."""
+    while not (epoch := served(api, corpus)):
         sleep(POLL)
-    else:
-        raise SystemExit(f"{step}: no served run on the newest sealed batch after {polls} reads")
     found |= {"epoch": epoch, "status": read(api, f"/v1/corpora/{corpus}/status")}
     found |= {"health": read(api, f"/v1/corpora/{corpus}/health-report", run_id=epoch["run"]["run_id"])}
     found |= {"map": read(api, f"/v1/corpora/{corpus}/map")}
+    if each:
+        found |= each(found)
     path.write_text(json.dumps(found, indent=1), encoding="utf-8")
+    step = path.stem.replace("-", " ")
     print(f"{step}: {sum(found['documents'].values())} documents, epoch {epoch['epoch']} served", file=sys.stderr)
 
 
@@ -101,17 +119,21 @@ def load(
     sleep: loader.Sleep = time.sleep,
     polls: int = POLLS,
     retire: tuple[int, list[str]] | None = None,
+    each: Each | None = None,
 ) -> None:
-    """Each wave loaded and settled (`settled`) into `<out>/wave-<n>.json`; with `retire`, `(n, titles)`, the
-    documents of `titles` retired after wave `n` and settled into `<out>/retirement.json`. A step whose file exists was
-    read before a stop and is not taken again."""
+    """Each wave loaded and settled (`settled`, with `each`) into `<out>/wave-<n>.json`; with `retire`, `(n, titles)`,
+    the documents of `titles` retired after wave `n` and settled into `<out>/retirement.json`. A step's waits, the
+    documents' and the run's, share one deadline of `polls` reads (`budget`). A step whose file exists was read before
+    a stop and is not taken again."""
     for n, part in enumerate(waves, 1):
         if not (path := out / f"wave-{n}.json").exists():
-            states, sealed = loader.load(api, corpus, f"wave {n} of {len(waves)}", part, sleep)
-            settled(api, corpus, path, {"wave": n, "documents": states, "sealed": sealed}, sleep, polls)
+            bounded = budget(sleep, f"wave {n}", polls)
+            states, sealed = loader.load(api, corpus, f"wave {n} of {len(waves)}", part, bounded)
+            settled(api, corpus, path, {"wave": n, "documents": states, "sealed": sealed}, bounded, each)
         if retire and retire[0] == n and not (path := out / "retirement.json").exists():
             states, sealed = retired(api, corpus, retire[1])
-            settled(api, corpus, path, {"after": n, "documents": states, "sealed": sealed}, sleep, polls)
+            found = {"after": n, "documents": states, "sealed": sealed}
+            settled(api, corpus, path, found, budget(sleep, "retirement", polls), each)
 
 
 def main() -> None:
