@@ -277,6 +277,14 @@ def test_a_remote_extractor_sends_each_text_with_the_profile_s_labels_and_thresh
     assert {(tuple(body["labels"]), body["threshold"]) for body in seen} == {(("person",), 0.7)}
 
 
+def test_a_label_goes_to_the_model_with_its_description_only_when_the_profile_has_one() -> None:
+    assert extract.prompts(PARITY) == PARITY["labels"]
+    assert extract.prompts({"labels": ["b", "a"], "descriptions": {}}) == ["b", "a"]
+    described = extract.prompts({"labels": ["b", "a"], "descriptions": {"a": "a serial number"}})
+    assert list(described.items()) == [("b", "b"), ("a", "a serial number")]  # type: ignore[union-attr]
+    assert extract.stub(["Ab"], described, 0.5)[0][0]["label"] == "b"
+
+
 def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
     with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
         extract.Remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))

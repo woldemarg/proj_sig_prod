@@ -150,15 +150,24 @@ def test_a_corpus_without_an_epoch_answers_an_empty_page_and_an_unknown_one_is_n
         assert c.get(f"{C}/status/epochs", headers={"X-User-Id": "u", "X-User-Roles": "none"}).status_code == 403
 
 
+EXTRACTOR = {"labels": ["place", "person", "group"], "descriptions": {"group": "a team"}, "threshold": 0.5}
+NONE = {"extractor_profile": None, "labels": [], "descriptions": {}, "threshold": None}
+
+
 def test_the_entity_types_are_the_bound_extractors_labels_in_its_order(url: str) -> None:
     corpus(url)
-    [profile] = bind(url, extractor={"labels": ["place", "person", "group"], "threshold": 0.5}).values()
+    [profile] = bind(url, extractor=EXTRACTOR).values()
     with connect(url) as admin:
         admin.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('e', 't')")
     with client(url) as c:
         answer = c.get(f"{C}/status/entity-types", headers=READER)
-        assert answer.json() == {"extractor_profile": profile, "labels": ["place", "person", "group"]}
+        assert answer.json() == {
+            "extractor_profile": profile,
+            "labels": ["place", "person", "group"],
+            "descriptions": {"group": "a team"},
+            "threshold": 0.5,
+        }
         bare = c.get("/v1/corpora/e/status/entity-types", headers=READER)
-        assert (bare.status_code, bare.json()) == (200, {"extractor_profile": None, "labels": []})
+        assert (bare.status_code, bare.json()) == (200, NONE)
         assert c.get("/v1/corpora/x/status/entity-types", headers=READER).status_code == 404
         assert c.get(f"{C}/status/entity-types").status_code == 401

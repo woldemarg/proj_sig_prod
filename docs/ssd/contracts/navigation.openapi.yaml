@@ -591,8 +591,9 @@ paths:
       operationId: getEntityTypes
       description: >
         (`reader`) The entity types the corpus's extractor looks for: the `labels` of its bound `extractor` profile,
-        in the profile's order (07 §6.1, PL-108). A corpus without an `extractor` profile answers a null profile and no
-        labels.
+        in the profile's order (07 §6.1, PL-108), with the `descriptions` the model reads in place of some of them and
+        the `threshold` of a mention's score (PL-134). A corpus without an `extractor` profile answers a null profile
+        and threshold and no labels.
       security:
         - userId: []
           userRoles: []
@@ -606,6 +607,8 @@ paths:
               example:
                 extractor_profile: 'extractor:example@000000000000'
                 labels: [person, organization, location]
+                descriptions: {location: 'country, city or region'}
+                threshold: 0.5
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -1114,9 +1117,13 @@ components:
         next_cursor: { type: [string, 'null'] }
     EntityTypes:
       type: object
-      required: [extractor_profile, labels]
+      required: [extractor_profile, labels, descriptions, threshold]
       properties:
         extractor_profile: { type: [string, 'null'] }
         labels:
           type: array
           items: { type: string }
+        descriptions:
+          type: object
+          additionalProperties: { type: string }
+        threshold: { type: [number, 'null'] }

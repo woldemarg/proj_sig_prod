@@ -95,6 +95,16 @@ Identity parameters (they define the output, and therefore the `profile_id`):
 | `max_chunk_chars` | — (new). [Proposed, PL-117] The longest chunk in characters the model reads whole on the probe's texts, 960 under `multilingual` (above); `parity` has none. [Proposed, PL-118] The binding of profiles to a corpus refuses a chunking profile whose `chunk_size` is larger, naming both profiles and both numbers ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)); the model stack binds the chunking profile `multilingual`, 960 / 128, with this extractor |
 | `failure_ratio` | — (new); applies to a batch of at least 20 texts; below that the job fails only when every text failed (section 7.2) |
 
+[Proposed, PL-134] **A corpus's own entity types.** A new corpus may take its own labels from a file
+`{threshold, entities: [{label, description}]}`: 1 to 25 entities (the types the multilingual model was trained on in
+one request), `description` and `threshold` optional. The coordinator registers the deployment's default extractor
+profile under them as `extractor:custom@…`: `labels` in the file's order, `descriptions` by label, and `threshold` when
+given; the models, routing, library and window stay, so the worker that serves the default serves it. A label with a
+description is given to the model as that text, in place of the label, and its mentions keep the label; the library
+takes no examples. On 30 chunks of ten article texts, short labels alone found 253 mentions and the same labels with
+descriptions 222, with `organization` down from 5 to 1 and `place` from 4 to 0 (counts, not checked against an
+annotation), so a description is for a label that is ambiguous alone.
+
 Execution parameters (deployment configuration, not part of the profile): batch size (prototype: 16), numeric
 precision, inference runtime. [Existing] The prototype keys its cache on model, labels and threshold only
 (`mentions.py`, `MENTION_KEYS`). A change of runtime or precision must be shown to leave the extracted forms within an

@@ -161,7 +161,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
 | `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` |
 | `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` |
-| `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
+| `GET /status/entity-types` | — | `{extractor_profile, labels[], descriptions, threshold}` ([Proposed, PL-134] the last two) |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -598,16 +598,22 @@ repeats one. While a load runs, its corpus's row shows its progress from the sub
 polled as the status is, its failed documents in red and its skipped titles in grey when there are any; a load
 whose job died shows a retry. The page holds a
 token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
-**A corpus from the page (L2).** Above the table, the start view creates a corpus with the deployment's default
-profiles (the administrator; an id the list holds already opens that corpus rather than renaming it). The table
+**A corpus from the page (L2).** Above the table, `New corpus` opens a dialog that creates a corpus with the
+deployment's default profiles (the administrator; an id the list holds already opens that corpus rather than renaming
+it). [Proposed, PL-134] The dialog takes the corpus's own entity types as an optional JSON file
+([03 §3.1](03-entity-ssd.md#31-extractor-profile)); the page checks it first, to say what is wrong with it, and the
+coordinator decides; with a file, an id that exists is refused. `web/demo/entities.json` is the example. The table
 shows each corpus's id, its documents and their size (the totals of the ingestion API's document list), and its
 title opens its map, `Documents` beside it its documents. The top bar holds the way back to the list; under it, a
 corpus's view names its title and id, with the map and the documents as two tabs, `#<corpus>` and
 `#<corpus>/documents`, and the status; a row below lists, as labels, the entity types its extractor looks for
-(`GET /status/entity-types`). The documents are the newest 500 the ingestion API lists, each with its state
-and its current version's size, polled as the status is (PL-119). A choice of text files there opens one submission declaring their number, then
-registers each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name as the `external_id`,
-so a changed file added again is the document's next version, and each answer, or the refusal, beside its file. Each
+(`GET /status/entity-types`), and `View JSON` beside them shows the types in the file's format, read only (PL-134).
+The documents are the newest 500 the ingestion API lists, each with its state and its current version's size, polled as
+the status is (PL-119). A choice of text files there, or of a folder, whose `.txt`, `.md` and `.markdown` files are
+taken at any depth and the rest counted as skipped (PL-134), opens one submission declaring their number, then registers
+each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name, or its path from the folder with
+the folder's name, as the `external_id`, so a changed file added again is the document's next version, and each answer,
+or the refusal, beside its file. Each
 request carries an idempotency key of the choice and the file's place in it; a choice with a refusal keeps its keys
 until another is chosen, so sending it again repeats the same requests, and the same content is never registered
 twice in any case (ING-1). While the submission's counts name documents `registered` or `processing`, the page asks

@@ -284,6 +284,8 @@ class EpochHistory(BaseModel):
 class EntityTypes(BaseModel):
     extractor_profile: str | None
     labels: list[str]
+    descriptions: dict[str, str]
+    threshold: float | None
 
 
 class SearchRequest(BaseModel):
@@ -704,8 +706,13 @@ def get_entity_types(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> Entity
     corpus = http.corpus(conn, corpus_id)
     row = conn.execute(served.ENTITY_TYPES, {"corpus": corpus}).fetchone()
     if row is None:
-        return EntityTypes(extractor_profile=None, labels=[])
-    return EntityTypes(extractor_profile=row["profile_id"], labels=row["labels"])
+        return EntityTypes(extractor_profile=None, labels=[], descriptions={}, threshold=None)
+    return EntityTypes(
+        extractor_profile=row["profile_id"],
+        labels=row["labels"],
+        descriptions=row["descriptions"] or {},
+        threshold=row["threshold"],
+    )
 
 
 @router.get("/health-report", tags=["operations"], responses=http.errors(400, 401, 403, 404))

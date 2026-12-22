@@ -49,7 +49,8 @@ DEVICE = {"MemoryError", "OutOfMemoryError", "AcceleratorError", "Released"}  # 
 # ponytail: device faults known by class name; any other fault fails the texts it met for good
 UNAVAILABLE = {502, 503, 504}  # a remote server's proxy while the server is down or starting: no answer about a text
 Entity = dict[str, Any]  # a model's span: text, label, score, start, end
-Predict = Callable[[list[str], list[str], float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
+Labels = list[str] | dict[str, str]  # the labels, or each with the text the model reads for it (03 §3.1)
+Predict = Callable[[list[str], Labels, float], list[list[Entity]]]  # texts, labels, threshold -> spans per text
 Models = dict[str, Predict]  # by the `key` of the profile configuration they serve
 CAPITALISED = re.compile(r"\b[A-Z]\w*(?:[ \t]+[A-Z]\w*)*")
 TOKEN = re.compile(r"\w+(?:[-_]\w+)*|\S")  # the model library's word splitter: what `max_tokens` counts
@@ -80,10 +81,11 @@ ON CONFLICT DO NOTHING
 """
 
 
-def stub(texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+def stub(texts: list[str], labels: Labels, threshold: float) -> list[list[Entity]]:
     """The built-in model of `dev` and `ci` (PL-28): every run of capitalised words, one label, a fixed score."""
+    first = next(iter(labels))
     return [
-        [{"text": m.group(), "label": labels[0], "score": 1.0, "start": m.start(), "end": m.end()} for m in found]
+        [{"text": m.group(), "label": first, "score": 1.0, "start": m.start(), "end": m.end()} for m in found]
         for found in (CAPITALISED.finditer(text) for text in texts)
     ]
 
@@ -91,6 +93,12 @@ def stub(texts: list[str], labels: list[str], threshold: float) -> list[list[Ent
 def key(config: dict[str, Any]) -> str:
     """What a worker's model must match in an extractor profile's configuration: its models, routing and library."""
     return json.dumps([config["models"], config["routing"], config.get("library")], sort_keys=True)
+
+
+def prompts(config: dict[str, Any]) -> Labels:
+    """The profile's labels as the model takes them: as they are, or mapped to their descriptions when it has any."""
+    given = config.get("descriptions")
+    return {label: given.get(label, label) for label in config["labels"]} if given else config["labels"]
 
 
 def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
@@ -120,7 +128,7 @@ def load(config: dict[str, Any], device: str, batch_size: int) -> Predict:
             f"the model reads {gliner.config.max_len} words; the profile says {config.get('max_tokens')}"
         )
 
-    def predict(texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+    def predict(texts: list[str], labels: Labels, threshold: float) -> list[list[Entity]]:
         found: list[list[Entity]] = gliner.inference(texts, labels, threshold=threshold, batch_size=batch_size)
         return found
 
@@ -147,7 +155,7 @@ class Remote:
         if (served := self._served()) != self.model:
             raise RuntimeError(f"the remote extractor serves {served}; the profile names {self.model}")
 
-    def __call__(self, texts: list[str], labels: list[str], threshold: float) -> list[list[Entity]]:
+    def __call__(self, texts: list[str], labels: Labels, threshold: float) -> list[list[Entity]]:
         with ThreadPoolExecutor(self.in_flight) as pool:
             return list(pool.map(lambda text: self._one(text, labels, threshold), texts))
 
@@ -163,7 +171,7 @@ class Remote:
     def _served(self) -> Any:
         return self._send("GET", f"{self.url}/v1/ready").json().get("model")
 
-    def _one(self, text: str, labels: list[str], threshold: float) -> list[Entity]:
+    def _one(self, text: str, labels: Labels, threshold: float) -> list[Entity]:
         answer = self._send("POST", self.url, json={"text": text, "labels": labels, "threshold": threshold})
         found: list[Entity] = answer.json()["entities"]
         return found
@@ -261,7 +269,7 @@ def _predict(predict: Predict, texts: list[str], config: dict[str, Any]) -> tupl
     """The spans of each text, or None and the error's class name for a text that makes the model fail; a failing
     portion is tried again text by text."""
     try:
-        return list(predict(texts, config["labels"], config["threshold"])), [""] * len(texts)
+        return list(predict(texts, prompts(config), config["threshold"])), [""] * len(texts)
     except Exception as error:  # noqa: BLE001 - which text fails is found below; the error names its class, never the text
         if type(error).__name__ in DEVICE:
             raise

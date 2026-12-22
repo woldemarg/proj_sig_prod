@@ -4,7 +4,7 @@
 // corpus's status.
 
 import { client } from "./api.mjs";
-import { once, open, settle, showDocuments, showFiles, upload } from "./corpus.mjs";
+import { entityTypes, once, open, path, settle, showDocuments, showFiles, supported, typesFile, upload } from "./corpus.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import {
   button,
@@ -250,11 +250,17 @@ function header(token, corpus, shown) {
   const here = () => location.hash.slice(1).split("/")[0] === corpus;
   const one = client(token, corpus);
   one.corpus().then(({ title }) => here() && ($("corpus-title").textContent = title), () => {}); // the view's to show
-  one.types().then(({ labels }) => here() && showTypes($("types"), labels), () => {});
+  const typed = (types) => {
+    if (!here()) return;
+    showTypes($("types"), types.labels);
+    $("types-json").textContent = typesFile(types);
+  };
+  one.types().then(typed, () => {});
 }
 
 // Ends the view's session, whichever it is: its poll stops, and its answers and requests in flight are dropped.
 function end() {
+  for (const dialog of document.querySelectorAll("dialog")) dialog.close();
   api = listing = filing = null;
   drop();
   shown += 1;
@@ -419,6 +425,7 @@ function openFiles(token, corpus) {
   $("epochs").replaceChildren();
   $("on-epoch").textContent = "";
   $("add").reset();
+  choosing();
   $("add").querySelector("button").disabled = false;
   views("files");
   documents(mine);
@@ -461,15 +468,19 @@ $("add").addEventListener("submit", async (event) => {
   if (!mine) return;
   const form = event.target;
   const button = event.submitter;
-  const files = [...form.files.files];
+  const chosen = [...form.files.files];
+  const files = form.from.value === "folder" ? supported(chosen) : chosen;
+  const skipped = chosen.length - files.length;
+  const left = skipped ? ` · ${count(skipped, "file")} of another type skipped` : "";
   const answers = [];
-  const names = files.map((f) => f.name);
-  const say = (text) => mine === filing && ($("selection-state").textContent = text);
+  const names = files.map(path);
+  const say = (text) => mine === filing && ($("selection-state").textContent = text + left);
   const draw = () => mine === filing && showFiles($("selected"), names, answers);
   const told = (n) => say(n ? `${n} in processing` : "sealing");
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   $("selection").hidden = false;
   draw();
+  if (!files.length) return say("no .txt or .md file in the folder");
   say("registering");
   button.disabled = true; // while the choice is sent; its seal waits on its own
   try {
@@ -479,7 +490,7 @@ $("add").addEventListener("submit", async (event) => {
     if (whole) mine.key = null; // answered whole: the next choice is another
     if (mine === filing) {
       documents(mine);
-      if (whole) form.reset();
+      if (whole) choosing(); // the choice is empty again, of the same kind
     }
     const sealed = await once(mine.settling, submission, () => settle(mine.list, submission, wait, told));
     if (sealed === null) say("still in processing: the next seal takes them");
@@ -496,23 +507,43 @@ $("add").addEventListener("submit", async (event) => {
 });
 $("add").files.addEventListener("change", () => filing && (filing.key = null)); // another choice
 
-// A corpus created with the deployment's defaults (the administrator), then its documents view; an id that exists
-// opens that corpus's documents, rather than renaming it.
+// Files or a whole folder: the same input, its choice dropped when the kind changes.
+function choosing() {
+  const { files, from } = $("add");
+  files.webkitdirectory = from.value === "folder";
+  files.value = "";
+  if (filing) filing.key = null;
+}
+for (const radio of $("add").from) radio.addEventListener("change", choosing);
+
+for (const button of document.querySelectorAll("[data-close]")) {
+  button.addEventListener("click", () => button.closest("dialog").close());
+}
+$("types-open").addEventListener("click", () => $("types-file").showModal());
+$("new-open").addEventListener("click", () => {
+  $("create").reset();
+  $("created").textContent = "";
+  $("new").showModal();
+});
+
+// A corpus created with the deployment's defaults, or with the entity types of a chosen file (the administrator), then
+// its documents view; an id that exists opens that corpus's documents, rather than renaming it, unless a file is given.
 $("create").addEventListener("submit", async (event) => {
   event.preventDefault();
   const mine = listing;
   if (!mine) return;
-  const { id, title } = event.target;
+  const { id, title, types } = event.target;
   $("created").textContent = "";
   try {
-    await open(client(mine.token, id.value), title.value.trim() || id.value);
+    const [file] = types.files;
+    await open(client(mine.token, id.value), title.value.trim() || id.value, file && entityTypes(await file.text()));
     const opened = `${id.value}/documents`;
     event.target.reset();
     location.hash = opened;
   } catch (error) {
     if (mine !== listing) return;
     if (error.status === 401) failed(error);
-    else $("created").textContent = refusal(error);
+    else $("created").textContent = error.code ? refusal(error) : error.message;
   }
 });
 
