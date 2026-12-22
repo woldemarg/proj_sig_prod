@@ -80,11 +80,13 @@ def test_the_process_holds_a_remote_server_s_model_when_its_route_is_set_and_the
     monkeypatch.setattr(entity.extract, "load", load)
     route = "http://extractor.test/gliner"
     environment = {"IG_DATABASE_URL": "postgresql://unused", "IG_ENTITY_EXTRACTOR_URL": route}
+    environment["IG_ENTITY_EXTRACTOR_KEY"] = "extractor-key"
     held_here = {"IG_ENTITY_MODEL": "multilingual", "IG_ENTITY_BATCH_SIZE": "8"}
     config = settings.load(entity.Settings, environment | held_here)
     assert list(entity.held(config)) == [entity.extract.key(configs["multilingual"])]
-    assert served == [(configs["multilingual"], route, 8)]  # the batch size is the requests in flight
+    assert served == [(configs["multilingual"], route, 8, "extractor-key")]  # the batch size is the requests in flight
     assert route not in repr(config) and "entity_extractor_url" not in config.model_dump()  # a key to the server
+    assert "extractor-key" not in repr(config) and "entity_extractor_key" not in config.model_dump()
     assert list(entity.held(settings.load(entity.Settings, environment))) == [entity.extract.key(configs["stub"])]
     assert len(served) == 1  # the stub runs here whatever the route
 
@@ -93,8 +95,8 @@ def served_by(served: list[Any]) -> type:
     """A remote server's stand-in for `extract.Remote`, which records what it was made with."""
 
     class Remote:
-        def __init__(self, config: dict[str, Any], url: str, in_flight: int) -> None:
-            served.append((config, url, in_flight))
+        def __init__(self, config: dict[str, Any], url: str, in_flight: int, key: str) -> None:
+            served.append((config, url, in_flight, key))
 
         def __call__(self, texts: list[str], labels: list[str], threshold: float) -> list[Any]:
             return [[] for _ in texts]

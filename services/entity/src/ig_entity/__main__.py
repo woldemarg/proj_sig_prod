@@ -35,6 +35,7 @@ class Settings(settings.Settings):
     entity_device: str = "cpu"  # or `cuda`: deployment configuration, never part of a profile (03 §3.1)
     entity_batch_size: Annotated[int, pydantic.Field(gt=0)] = 16  # texts a portion, and a remote server's in flight
     entity_extractor_url: settings.Secret = ""  # a GLiNER server's route: its model, not one loaded here (PL-120)
+    entity_extractor_key: settings.Secret = ""  # the bearer token that server asks for; empty, none is sent (PL-135)
 
 
 def held(config: Settings) -> extract.Models:
@@ -47,7 +48,9 @@ def held(config: Settings) -> extract.Models:
     if (profile := next(names, None)) is None:
         raise ValueError(f"no extractor profile of this release is or uses {config.entity_model}")
     if (url := config.entity_extractor_url) and profile["models"]["default"]["name"] != "stub":
-        predict: extract.Predict = extract.Remote(profile, url, config.entity_batch_size)
+        predict: extract.Predict = extract.Remote(
+            profile, url, config.entity_batch_size, key=config.entity_extractor_key
+        )
     else:
         predict = extract.load(profile, config.entity_device, config.entity_batch_size)
     predict([CHECK], profile["labels"], profile["threshold"])

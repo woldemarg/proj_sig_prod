@@ -1,10 +1,12 @@
 # The extractor on a remote GLiNER server (IG_EXTRACTOR_URL, its route), which models.yaml includes: the entity process
 # runs from the base file's image, without the model library, `torch` or a model file, and sends each text of a batch
 # to that server (03 §9, PL-120, PL-122). The server must serve the model of the profile IG_EXTRACTOR names; the
-# start-up checks its name. The texts leave the deployment for that server, and the server checks no caller: its
-# address stays in the variables' file, never in the repository.
+# start-up checks its name. The texts leave the deployment for that server. IG_EXTRACTOR_KEY is the bearer token it
+# asks for; a server that checks no caller has its address for a key. Both stay in the variables' file, never in the
+# repository.
 services:
   entity:
     environment:
       IG_ENTITY_MODEL: ${IG_EXTRACTOR:-multilingual}
       IG_ENTITY_EXTRACTOR_URL: ${IG_EXTRACTOR_URL}
+      IG_ENTITY_EXTRACTOR_KEY: ${IG_EXTRACTOR_KEY:-}

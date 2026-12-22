@@ -186,8 +186,8 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   placement, which the sample's comments ask the operator to set; the sample leaves both empty, because a server that
   checks no caller makes its address the key to it. A model's texts then leave the deployment for its server. The
   gateway sends the Qwen3 server `IG_EMBEDDER_KEY` as its bearer token (`local` when empty, which a server that checks
-  no caller ignores); the entity service's client sends no credential, so a GLiNER server is guarded only by the
-  network between it and the stack.
+  no caller ignores); [Proposed, PL-135] the entity service sends the GLiNER server `IG_EXTRACTOR_KEY` the same
+  way, and no credential when it is empty.
 - **One model image** runs the model processes in the stack: the gateway's and the entity service's packages with
   their model extras (`local`, `model`), from the one `Dockerfile` by build arguments, under one image name; every
   other image stays without `torch`. The build downloads wheels from the lock, never a model.

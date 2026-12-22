@@ -142,15 +142,21 @@ class Remote:
     server batches with the library's defaults, as `load`'s model reads them. It is also the extract worker's readiness
     (`ready`), as the embeddings route is ingestion's (02 §7.2): a job that finds the server out of reach (no answer,
     or its proxy's 502, 503 or 504) goes back to the queue unspent (`Released`), and no job is claimed until the server
-    answers again; any other refusal is the text's. The route is the server's key, since it checks no caller: it
-    reaches no log and no error."""
+    answers again; any other refusal is the text's. Every request carries `key`, when there is one, as its bearer token;
+    a server that checks no caller has its route for a key: neither reaches a log or an error."""
 
     def __init__(
-        self, config: dict[str, Any], url: str, in_flight: int, transport: httpx.BaseTransport | None = None
+        self,
+        config: dict[str, Any],
+        url: str,
+        in_flight: int,
+        transport: httpx.BaseTransport | None = None,
+        key: str = "",
     ) -> None:
         for name in ("httpx", "httpcore"):  # their request and connection logs name the route
             logging.getLogger(name).setLevel(logging.WARNING)
-        self.client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), transport=transport)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        self.client = httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), transport=transport, headers=headers)
         self.url, self.in_flight, self.model, self.up = url, in_flight, config["models"]["default"]["name"], True
         if (served := self._served()) != self.model:
             raise RuntimeError(f"the remote extractor serves {served}; the profile names {self.model}")
