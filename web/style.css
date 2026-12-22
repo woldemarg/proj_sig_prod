@@ -221,7 +221,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 #panel > a { color: var(--accent); overflow-wrap: anywhere; }
 .document { line-height: 1.6; color: var(--text-secondary); }
 .document mark { background: var(--surface-selected); color: var(--text-primary); border-radius: 2px; }
-/* the start view: the corpora's table, a state as coloured text, a load's progress, the demonstration's offer */
+/* the start view: the corpora's table, a state as coloured text, a load's progress */
 #corpora { width: 100%; border-collapse: collapse; }
 #corpora th, #documents th {
   height: 32px; padding: 0 16px; text-align: left; background: var(--surface-raised); color: var(--text-secondary);
@@ -251,9 +251,10 @@ dialog {
 }
 dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-dialog a { color: var(--accent); }
+dialog summary { color: var(--accent); cursor: pointer; }
+#types-clear { align-self: flex-start; }
 dialog pre {
-  max-height: 60vh; overflow: auto; margin-top: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 40vh; overflow: auto; margin-top: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
   background: var(--surface-raised); font: 400 12px/18px var(--font-mono); color: var(--text-secondary);
 }
 .create { display: flex; flex-direction: column; gap: 12px; }
@@ -312,11 +313,5 @@ progress {
 progress::-webkit-progress-bar { background: var(--control); border-radius: var(--radius-s); }
 progress::-webkit-progress-value { background: var(--text-purple); border-radius: var(--radius-s); }
 progress::-moz-progress-bar { background: var(--text-purple); border-radius: var(--radius-s); }
-.offer {
-  max-width: 480px; margin: 64px auto; padding: 0 16px; display: flex; flex-direction: column; align-items: flex-start;
-  gap: 16px;
-}
-.offer code { font: 400 12px var(--font-mono); color: var(--text-primary); }
-#offered { color: var(--text-red); min-height: 1.4em; }
 .meta { font-size: 11px; line-height: 16px; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .text { white-space: pre-wrap; }

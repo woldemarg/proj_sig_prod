@@ -161,7 +161,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
 | `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` |
 | `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` |
-| `GET /status/entity-types` | — | `{extractor_profile, labels[], descriptions, threshold}` ([Proposed, PL-134] the last two) |
+| `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -589,26 +589,28 @@ through the last twenty; a new map or the list starts afresh.
 [Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
-`#<corpus>` still opens one directly, and an unknown one, or a name that is no corpus's id, leads back to the list. With no corpus, and on a corpus
-`demo` that has neither a load nor a sealed batch yet (a start that failed before its load), it offers the
-demonstration load as its empty state, with one button, which needs the administrator's token. The button creates corpus `demo` with the
-deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
-([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
+`#<corpus>` still opens one directly, and an unknown one, or a name that is no corpus's id, leads back to the list.
+[Proposed, PL-134] `Load the demonstration`, always beside `New corpus`, opens the dialog of a new corpus (below) with its fields
+filled in, each of which the user may change: the first id of `demo`, `demo-2`, … that no corpus has, a title and the
+entity types of `web/demo/entities.json`. It needs the administrator's token, creates a corpus that did not exist, and
+starts a load of the titles in `web/demo/titles.txt`, a file of the page
+([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); a load refused after the creation is sent again from
+the same dialog without creating again; nothing else starts a load, so a restart never
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
 polled as the status is, its failed documents in red and its skipped titles in grey when there are any; a load
 whose job died shows a retry. The page holds a
-token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
+token, not a role: a token of a lesser role gets the service's refusal, which the page shows in the dialog.
 **A corpus from the page (L2).** Above the table, `New corpus` opens a dialog that creates a corpus with the
 deployment's default profiles (the administrator; an id the list holds already opens that corpus rather than renaming
 it). [Proposed, PL-134] The dialog takes the corpus's own entity types as an optional JSON file
 ([03 §3.1](03-entity-ssd.md#31-extractor-profile)); the page checks it first, to say what is wrong with it, and the
-coordinator decides; with a file, an id that exists is refused. `web/demo/entities.json` is the example. The table
+coordinator decides; with a file, an id that exists is refused. Its example is
+`web/demo/entities.json`, shown in place. The table
 shows each corpus's id, its documents and their size (the totals of the ingestion API's document list), and its
 title opens its map, `Documents` beside it its documents. The top bar holds the way back to the list; under it, a
 corpus's view names its title and id, with the map and the documents as two tabs, `#<corpus>` and
 `#<corpus>/documents`, and the status; a row below lists, as labels, the entity types its extractor looks for
-(`GET /status/entity-types`), and `View JSON` beside them shows the types in the file's format, read only (PL-134).
-The documents are the newest 500 the ingestion API lists, each with its state and its current version's size, polled as
+(`GET /status/entity-types`). The documents are the newest 500 the ingestion API lists, each with its state and its current version's size, polled as
 the status is (PL-119). A choice of text files there, or of a folder, whose `.txt`, `.md` and `.markdown` files are
 taken at any depth and the rest counted as skipped (PL-134), opens one submission declaring their number, then registers
 each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name, or its path from the folder with

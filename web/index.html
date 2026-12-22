@@ -30,19 +30,15 @@
     </div>
     <div id="typebar" class="typebar" hidden>
       <span class="label">Entity types</span><span id="types" class="types"></span>
-      <button id="types-open" class="button small outline" type="button">View JSON</button>
     </div>
-    <dialog id="types-file" aria-labelledby="types-title">
-      <h2 id="types-title">Entity types of the corpus</h2>
-      <p class="meta">Read only: they are set when the corpus is created.</p>
-      <pre id="types-json" tabindex="0"></pre>
-      <div class="actions"><button class="button" type="button" data-close>Close</button></div>
-    </dialog>
     <main id="start" hidden>
       <section class="pane wide">
         <dialog id="new" aria-labelledby="new-title">
           <form id="create" class="create">
             <h2 id="new-title">New corpus</h2>
+            <p id="about-demo" class="meta" hidden>Loads the 150 article titles of the page's demonstration list from the
+              article source into a new corpus, processes them with the deployment's models and draws their map. The
+              fields below are filled in and can be changed.</p>
             <label><span class="label">ID</span>
               <input class="input" name="id" required pattern="[a-z][a-z0-9\-]{0,39}" maxlength="40"
                 placeholder="e.g. field-notes" title="Lower-case Latin letters, digits and hyphens, a letter first"></label>
@@ -50,33 +46,26 @@
               <input class="input" name="title" maxlength="200" placeholder="Any text; can change later"></label>
             <label><span class="label">Entity types, JSON (optional)</span>
               <input class="input" name="types" type="file" accept=".json,application/json"></label>
+            <button id="types-clear" class="button small outline" type="button" hidden>Remove the file</button>
             <p class="meta">What the extractor looks for in this corpus; without a file, the deployment's own types. They
-              cannot change later. <a href="demo/entities.json" download>Example file</a></p>
+              cannot change later.</p>
+            <details id="example"><summary>Show an example</summary><pre tabindex="0"></pre></details>
             <p id="created" role="alert"></p>
             <div class="actions">
               <button class="button" type="button" data-close>Cancel</button>
-              <button class="button primary">Create</button>
+              <button id="create-go" class="button primary">Create</button>
             </div>
           </form>
         </dialog>
         <div class="pane-head">
-          <h2>Corpus list</h2>
           <button id="new-open" class="button primary" type="button">New corpus</button>
+          <button id="demo-open" class="button outline" type="button">Load the demonstration</button>
         </div>
         <div class="scroll">
-          <table id="corpora" hidden>
+          <table id="corpora" aria-label="Corpora" hidden>
             <thead><tr><th>Corpus</th><th><span class="hidden">Open</span></th><th>ID</th><th>Documents</th><th>Size</th><th>Sealed batch</th><th>Epoch</th><th>Map</th><th>Load</th></tr></thead>
             <tbody></tbody>
           </table>
-          <div id="offer" class="offer" hidden>
-            <span class="label">Demonstration</span>
-            <p>Loads the 150 article titles of the page's demonstration list from the article source into the corpus
-              <code>demo</code>, processes them with the deployment's models and draws their map. It needs the
-              administrator's token, and runs once: a restart does not repeat it. At the milestone's gate it took about
-              26 minutes on one 8 GB graphics card.</p>
-            <button id="demo" class="button primary" type="button">Load the demonstration</button>
-            <p id="offered" role="alert"></p>
-          </div>
         </div>
       </section>
     </main>

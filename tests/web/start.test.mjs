@@ -1,11 +1,11 @@
-// The start view (web/start.mjs; 07 §9, PL-101): a corpus's row, when the demonstration is offered and a load
+// The start view (web/start.mjs; 07 §9, PL-101): a corpus's row, the demonstration's suggested id, when a load is
 // retried, what a refusal shows, a load's progress, and the demonstration's titles file.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { DEMO, offered, progress, refusal, row, titles } from "../../web/start.mjs";
+import { demoId, progress, refusal, row, titles } from "../../web/start.mjs";
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 const corpus = (id, batch = null, epoch = null) => ({
@@ -25,7 +25,7 @@ test("a titles file is one title a line, blank lines and either line ending left
   assert.deepEqual(titles(""), []);
 });
 
-test("the demonstration's titles open with the reference titles in their order, and the offer counts them", () => {
+test("the demonstration's titles open with the reference titles in their order, and the page counts them", () => {
   const demo = titles(read("web/demo/titles.txt"));
   const reference = titles(read("fixtures/reference/titles.txt"));
   assert.equal(reference.length, 40);
@@ -34,13 +34,10 @@ test("the demonstration's titles open with the reference titles in their order, 
   assert.match(read("web/index.html"), new RegExp(`the ${demo.length} article titles`));
 });
 
-test("the demonstration is offered with no corpus, and on a corpus demo with neither a load nor a sealed batch", () => {
-  assert.equal(offered([], undefined), true);
-  assert.equal(offered([corpus(DEMO)], undefined), true); // created, and its load never started
-  assert.equal(offered([corpus(DEMO)], { job: null }), true); // a submission no load opened
-  assert.equal(offered([corpus(DEMO)], load("dead", {})), false); // retried in its row instead
-  assert.equal(offered([corpus(DEMO, 3, 3)], undefined), false); // a corpus of that name filled another way
-  assert.equal(offered([corpus("other")], undefined), false);
+test("the demonstration's suggested id is one no corpus has", () => {
+  assert.equal(demoId([]), "demo");
+  assert.equal(demoId(["other"]), "demo");
+  assert.equal(demoId(["demo-2", "demo"]), "demo-3");
 });
 
 test("a running load counts its documents whose processing has ended against the titles declared, and its failed", () => {

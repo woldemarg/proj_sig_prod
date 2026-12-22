@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
   entityTypes,
   entry,
+  fresh,
   once,
   open,
   outcome,
@@ -16,7 +17,6 @@ import {
   seal,
   settle,
   supported,
-  typesFile,
   upload,
 } from "../../web/corpus.mjs";
 import { size } from "../../web/start.mjs";
@@ -63,13 +63,6 @@ test("a file of entity types is read, and one that breaks the format is refused 
   ]) {
     assert.throws(() => entityTypes(typeof given === "string" ? given : JSON.stringify(given)), reason);
   }
-});
-
-test("a corpus's entity types are previewed as the file that would give them", () => {
-  const answer = { extractor_profile: "p", labels: ["b", "a"], descriptions: { a: "a serial number" }, threshold: 0.5 };
-  const shown = typesFile(answer);
-  const entities = [{ label: "b" }, { label: "a", description: "a serial number" }];
-  assert.deepEqual(entityTypes(shown), { threshold: 0.5, entities });
 });
 
 test("the page's example of entity types follows the format", () => {
@@ -212,4 +205,14 @@ test("a corpus is created only when it does not exist, so an ID that exists neve
   assert.deepEqual(asked.splice(0), [["A title", { entities: [] }]]); // with entity types only a creation, or a refusal
   const refused = { corpus: async () => Promise.reject(Object.assign(new Error("no"), { status: 401 })) };
   await assert.rejects(open(refused, "A title"), (error) => error.status === 401);
+});
+
+test("the demonstration's corpus is created only under an id no corpus has", async () => {
+  const made = [];
+  const create = async (...given) => made.push(given);
+  const missing = Object.assign(new Error("no corpus"), { status: 404 });
+  await assert.rejects(fresh({ corpus: async () => ({}), create }, "T"), /choose another ID/);
+  assert.deepEqual(made, []);
+  await fresh({ corpus: async () => Promise.reject(missing), create }, "T", { entities: [] });
+  assert.deepEqual(made, [["T", { entities: [] }]]);
 });

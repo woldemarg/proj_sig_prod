@@ -1,9 +1,9 @@
-// The start view (07 §9, PL-101): the corpora's table, the demonstration's offer and a load's progress, from the
+// The start view (07 §9, PL-101): the corpora's table, the demonstration and a load's progress, from the
 // corpora's listing, each corpus's newest submission and its status. Every string is set as text.
 
 import { button, el } from "./panels.mjs";
 
-export const DEMO = "demo"; // the demonstration's corpus
+const DEMO = "demo"; // the demonstration's corpus, unless the user names another
 
 const MAP = {
   no_run: ["no map yet", "quiet"],
@@ -33,11 +33,13 @@ export function size(bytes) {
 // A refusal as the page shows it: the service's code and reason.
 export const refusal = (error) => `${error.code ?? "error"}: ${error.message}`;
 
-// The demonstration is offered while no corpus exists, and on a corpus `demo` that has neither a load (its newest
-// submission's job) nor a sealed batch: one created by a start that failed before its load, not one filled another way.
-export const offered = (corpora, demo) =>
-  corpora.length === 0 ||
-  corpora.some((c) => c.corpus_id === DEMO && c.last_sealed_batch === null && !demo?.job);
+// The demonstration's suggested id: `demo`, or the first of `demo-2`, `demo-3`, … that no corpus has.
+export function demoId(taken) {
+  for (let n = 1; ; n += 1) {
+    const id = n === 1 ? DEMO : `${DEMO}-${n}`;
+    if (!taken.includes(id)) return id;
+  }
+}
 
 // A load's progress: its documents whose processing has ended, against the titles it declared, and those that failed.
 // A load whose job succeeded is whole: a title it skipped never holds a document, and the result counts it. `parts`

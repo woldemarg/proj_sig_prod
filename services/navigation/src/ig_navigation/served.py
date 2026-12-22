@@ -175,8 +175,7 @@ ORDER BY e.epoch DESC
 
 # The labels of the corpus's bound `extractor` profile, in its order; no row without one (07 §6.1, PL-108).
 ENTITY_TYPES = """
-SELECT b.profile_id, p.config -> 'labels' AS labels, p.config -> 'descriptions' AS descriptions,
-       p.config -> 'threshold' AS threshold
+SELECT b.profile_id, p.config -> 'labels' AS labels
 FROM pipeline_api.corpus_profiles_v1 b JOIN pipeline_api.profiles_v1 p USING (profile_id)
 WHERE b.corpus_id = %(corpus)s AND b.kind = 'extractor'
 """

@@ -127,22 +127,25 @@ export function entityTypes(text) {
   return given;
 }
 
-// A corpus's entity types in the file's own format, for its read-only preview.
-export function typesFile({ labels, descriptions, threshold }) {
-  const entities = labels.map((label) => ({ label, description: descriptions[label] })); // an absent one is left out
-  return JSON.stringify({ threshold, entities }, null, 2);
-}
+const exists = (api) =>
+  api.corpus().then(
+    () => true,
+    (error) => {
+      if (error.status !== 404) throw error;
+      return false;
+    },
+  );
 
 // The corpus opened, and created with `title` first only when it does not exist: an existing one is never renamed.
 // With entity types it is only created: the service refuses them for a corpus that exists.
 export async function open(api, title, types) {
-  if (types) return void (await api.create(title, types));
-  try {
-    await api.corpus();
-  } catch (error) {
-    if (error.status !== 404) throw error;
-    await api.create(title);
-  }
+  if (types || !(await exists(api))) await api.create(title, types);
+}
+
+// A corpus created for the demonstration, whose articles never go into one that exists.
+export async function fresh(api, title, types) {
+  if (await exists(api)) throw new Error("a corpus with this ID exists: choose another ID");
+  await api.create(title, types);
 }
 
 // The corpus's documents, as the service lists them, the newest first: a title, a state and a size a row.
