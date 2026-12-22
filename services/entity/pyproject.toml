@@ -6,8 +6,9 @@ requires-python = "==3.15.*"
 dependencies = ["ig-common", "uvicorn>=0.55.0"]
 
 [project.optional-dependencies]
-# the extractor library that profiles.json pins (03 §9); protobuf, for the multilingual model's SentencePiece tokenizer
-model = ["gliner==0.2.29", "protobuf==7.37.0"]
+# the extractor library that profiles.json pins (03 §9); protobuf, for the multilingual model's SentencePiece tokenizer;
+# torch 2.16 has no `torch.jit.script`, which the locked transformers' DeBERTa calls when it is imported
+model = ["gliner==0.2.29", "protobuf==7.37.0", "torch<2.16"]
 
 [tool.uv.sources]
 ig-common = { workspace = true }
