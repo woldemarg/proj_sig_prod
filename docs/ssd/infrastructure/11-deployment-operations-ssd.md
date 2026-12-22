@@ -157,13 +157,12 @@ host-run path above has left the repository, once the same corpus went through t
 stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; real models are one override file,
 `deploy/compose/models.yaml`:
 
-- **The model files are fetched by the user, once, before deployment**, into a directory `models/` at the
+- **The model files are fetched once, before the containers start**, into a directory `models/` at the
   repository's root, ignored by git and by image builds: one plain folder per model repository (the Qwen3 embedding
   model, and each extractor's model with the encoder its library reads: [Proposed, PL-117] the multilingual one, the
-  default, and `parity`'s), each at the revision the manifest pins. The README gives the
-  model hub client's commands; a copy from another machine is as good, since the manifest decides. Nothing in the
-  repository downloads a model, and nothing does while an image is built, the project is deployed or a container
-  starts.
+  default, and `parity`'s), each at the revision the manifest pins. [Proposed, PL-133] `scripts/stack.py up` (below)
+  fetches the files the directory lacks, on the host; a copy from another machine is as good, since the manifest
+  decides. Nothing downloads a model while an image is built or a container starts.
 - **`model-init`** (`python -m ig_common.model_store`, a one-shot service) copies the files into the named volume
   `models`, each where its loader reads it: the embedding model as a plain folder; the extractors' models and encoders
   as the model hub's cache, under their snapshot folders, with the `main` reference the extractor checks. It
@@ -237,6 +236,15 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
 the processor's speed sets three values that keep an embedding request inside the route's 60 s read time-out: the
 model services' `OMP_NUM_THREADS` (8 for the embeddings server, 4 for the extractor, over the image's one) and
 ingestion's `IG_INGESTION_EMBED_REQUEST_TEXTS` (8, not 32). The parity numbers stay pinned to x86-64.
+
+[Proposed, PL-133] **One command.** `scripts/stack.py` brings the project up on Linux, macOS and Windows, with the
+standard library of Python 3.9 or newer alone. `up` copies `env.sample` to `.env` when there is none and takes the
+base file with `models.yaml`. When a model runs in the stack, it asks a container for the GPU and adds `cpu.yaml`
+where there is none; a host whose own GPU Docker does not reach stops the start, so the processor is never a silent
+fallback. It fetches the model files that `models/` lacks, each checked against the manifest's SHA-256, then builds,
+starts and waits. `--cpu` forces the processor and `--stub` takes the base file alone. Any other command (`down`,
+`ps`, `logs`) goes to Compose by the project's name, which finds the containers and volumes without the files. The
+Compose files do not depend on the script, and `ci` does not use it.
 
 `gate.yaml` stays the retrieval gate's, and replays recorded vectors; its live check runs on `models.yaml`, whose
 routes file sends the gate corpus's route to the embeddings server.

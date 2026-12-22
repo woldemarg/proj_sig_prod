@@ -213,6 +213,30 @@ flowchart TB
 
 ## 3. Розгортання і перший запуск
 
+**Коротко.** Потрібні Docker і [`uv`](https://docs.astral.sh/uv/getting-started/installation/); команда однакова на
+Linux, macOS і Windows, з кореня клону:
+
+```bash
+uv run scripts/stack.py up
+```
+
+Вона створює `.env` зі зразка, перевіряє, чи бачить Docker відеокарту NVIDIA (без неї моделі рахує процесор),
+довантажує файли моделей, яких бракує, збирає образи, чекає, поки кожен сервіс буде готовий, і друкує адресу сторінки.
+Без `uv` те саме робить `python3 scripts/stack.py up` (Python 3.9 або новіший). Решта команд:
+
+| Команда | Що робить |
+|---|---|
+| `uv run scripts/stack.py up` | підіймає стек; повторна застосовує зміни в коді й у `.env` |
+| `uv run scripts/stack.py up --cpu` | моделі на процесорі, навіть якщо відеокарта є |
+| `uv run scripts/stack.py up --stub` | стек-заглушка без моделей (3.6) |
+| `uv run scripts/stack.py ps` | стан сервісів |
+| `uv run scripts/stack.py logs -f <сервіс>` | логи, JSON-рядки |
+| `uv run scripts/stack.py down` | зупиняє стек; дані лишаються |
+| `uv run scripts/stack.py down -v` | зупиняє і стирає дані: корпуси, завантаження, розкладені файли моделей |
+
+Кожна команда, крім `up`, — команда `docker compose` для цього проєкту, тож так само працюють `restart`, `stop`,
+`exec`. Інший файл змінних задає `--env-file <файл>` перед командою.
+
 ### 3.1 Вимоги
 
 | | Стек зі справжніми моделями | Стек-заглушка (3.6) |
@@ -222,7 +246,7 @@ flowchart TB
 | Процесор | x86-64 з AVX2: на іншій архітектурі стек працює, але числа паритету можуть відрізнятися | те саме |
 | Пам'ять | 16 ГБ | 8 ГБ |
 | Диск | ≈ 35 ГБ вільних для Docker: образ моделей ≈ 10 ГБ, і збірка тримає в кеші ще стільки ж; інші образи ≈ 4 ГБ; файли моделей ≈ 3 ГБ у каталозі `models/` і стільки ж у томі | ≈ 5 ГБ |
-| На хості | Git; `uv` або лише Docker — для файлів моделей (3.3) | Git |
+| На хості | Git; `uv` або Python 3.9 чи новіший — для `scripts/stack.py` | те саме |
 
 Рекомендоване розгортання тримає обидві відкриті моделі на віддалених серверах (3.4): тоді картка NVIDIA, NVIDIA
 Container Toolkit, образ моделей і файли моделей (3.3) не потрібні. Вимоги таблиці до GPU, образу моделей і
@@ -230,17 +254,29 @@ Container Toolkit, образ моделей і файли моделей (3.3) 
 
 На шлюзі віхи ([звіт](docs/reports/mrun-clone-to-map.md)) стек зі справжніми моделями зайняв до 5,6 ГіБ відеопам'яті
 разом із 0,5 ГіБ стільниці і до 4,9 ГіБ оперативної пам'яті, а Docker виріс на 21 ГБ на хості, де базові образи вже
-були. Перша збірка образу моделей триває до 40 хвилин (на шлюзі віхи — 21 хвилину разом зі стартом). Чи бачить Docker відеокарту, перевіряє одноразовий контейнер — він має надрукувати таблицю `nvidia-smi` з вашою карткою:
+були. Перша збірка образу моделей триває до 40 хвилин (на шлюзі віхи — 21 хвилину разом зі стартом). Чи бачить
+Docker відеокарту, перевіряє одноразовий контейнер — він має надрукувати таблицю `nvidia-smi` з вашою карткою:
 
 ```bash
 docker run --rm --gpus all python:3.15.3-slim-trixie nvidia-smi
 ```
 
+Те саме перевіряє `up`: якщо хост має картку NVIDIA, а Docker її не бачить, він зупиняється з поясненням, а не
+переходить мовчки на процесор.
+
+**NVIDIA DGX Spark** — Linux на arm64 з GPU, тож команда та сама, `up`. Образи збираються на місці під arm64. Порти
+відкриті лише на самій машині (`127.0.0.1`); щоб відкрити сторінку з іншого комп'ютера, прокиньте порт через SSH і
+відкрийте там `http://127.0.0.1:8080/`:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 <користувач>@<spark>
+```
+
 ### 3.2 Що виходить за межі машини
 
 - **Під час збірки** Docker завантажує базові образи і пакети Python за файлом блокування, але не моделі.
-- **Файли моделей, що працюють у стеку,** ви завантажуєте самі, один раз, до розгортання (3.3). Ні збірка, ні
-  розгортання, ні старт контейнера моделей не завантажують: процеси моделей у стеку працюють офлайн, а сервер
+- **Файли моделей, що працюють у стеку,** завантажує `scripts/stack.py up` з Hugging Face, один раз (3.3). Ні збірка
+  образів, ні старт контейнера моделей не завантажують: процеси моделей у стеку працюють офлайн, а сервер
   ембедингів сидить у внутрішній мережі без виходу назовні.
 - **З адресою сервера моделі** (`IG_EMBEDDER_URL`, `IG_EXTRACTOR_URL`, 3.4; рекомендоване розгортання задає
   обидві) на цей сервер ідуть тексти чанків, а для Qwen3 — і запити пошуку. Сервер, який не перевіряє, хто до нього
@@ -262,55 +298,25 @@ docker run --rm --gpus all python:3.15.3-slim-trixie nvidia-smi
 `models/` у корені клону. Git і збірка образів його ігнорують. Екстракторів два: багатомовний gliner_multi-v2.1 із
 кодувальником mdeberta-v3-base (типовий, для української, російської й англійської) і попередній англомовний
 gliner-bi-base-v2.0 із кодувальником міток bge-small-en-v1.5 (для корпусів, збудованих із ним, і для паритету). П'ять
-тек, кожна на ревізії, яку закріплює маніфест [`deploy/compose/models.json`](deploy/compose/models.json), разом ≈ 3 ГБ:
+тек, кожна на ревізії, яку закріплює маніфест [`deploy/compose/models.json`](deploy/compose/models.json), разом ≈ 3 ГБ.
 
-```bash
-uvx --from huggingface_hub==1.33.0 hf download Qwen/Qwen3-Embedding-0.6B \
-  --revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3 --local-dir models/Qwen3-Embedding-0.6B
-uvx --from huggingface_hub==1.33.0 hf download knowledgator/gliner-bi-base-v2.0 \
-  --revision 3fdae58db008a8b4e0a803a920ce9bf6566aceed --local-dir models/gliner-bi-base-v2.0
-uvx --from huggingface_hub==1.33.0 hf download BAAI/bge-small-en-v1.5 \
-  config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
-  --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir models/bge-small-en-v1.5
-uvx --from huggingface_hub==1.33.0 hf download urchade/gliner_multi-v2.1 gliner_config.json model.safetensors \
-  --revision 443d26d654e0324125a96bebd8e796c14ff2efe6 --local-dir models/gliner_multi-v2.1
-uvx --from huggingface_hub==1.33.0 hf download microsoft/mdeberta-v3-base config.json spm.model tokenizer_config.json \
-  --revision a0484667b22365f84929a935b5e50a51f71f159d --local-dir models/mdeberta-v3-base
-```
-
-Без `uv` те саме робить одноразовий контейнер:
-
-```bash
-MSYS_NO_PATHCONV=1 docker run --rm -v "$PWD/models:/models" python:3.15.3-slim-trixie sh -c '
-  pip install -q huggingface_hub==1.33.0 &&
-  hf download Qwen/Qwen3-Embedding-0.6B --revision 97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3 \
-    --local-dir /models/Qwen3-Embedding-0.6B &&
-  hf download knowledgator/gliner-bi-base-v2.0 --revision 3fdae58db008a8b4e0a803a920ce9bf6566aceed \
-    --local-dir /models/gliner-bi-base-v2.0 &&
-  hf download BAAI/bge-small-en-v1.5 config.json special_tokens_map.json tokenizer.json tokenizer_config.json vocab.txt \
-    --revision 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a --local-dir /models/bge-small-en-v1.5 &&
-  hf download urchade/gliner_multi-v2.1 gliner_config.json model.safetensors \
-    --revision 443d26d654e0324125a96bebd8e796c14ff2efe6 --local-dir /models/gliner_multi-v2.1 &&
-  hf download microsoft/mdeberta-v3-base config.json spm.model tokenizer_config.json \
-    --revision a0484667b22365f84929a935b5e50a51f71f159d --local-dir /models/mdeberta-v3-base'
-```
-
-`MSYS_NO_PATHCONV=1` потрібен Git Bash на Windows, щоб він не переписував шляхи контейнера; на Linux він нічого не
-змінює. Теки, скопійовані з іншої машини, так само придатні: вирішує маніфест. На старті одноразовий сервіс
-`model-init` звіряє їх із маніфестом і розкладає в том `models`; відсутній чи змінений файл зупиняє його з назвою
-файлу, і жоден сервіс моделей не стартує.
+Файли, яких бракує, `up` завантажує з Hugging Face і звіряє з маніфестом за SHA-256; наявні лишає, а перерване
+завантаження повторює з першого незавершеного файлу. Теки, скопійовані з іншої машини, так само придатні: вирішує
+маніфест. На старті одноразовий сервіс `model-init` звіряє їх із маніфестом і розкладає в том `models`; відсутній чи
+змінений файл зупиняє його з назвою файлу, і жоден сервіс моделей не стартує. Змінений файл зітріть і повторіть `up`.
 
 Моделі на віддаленому сервері (3.4) файли не потрібні: `model-init` їх не вимагає й не розкладає. Тека
-`Qwen3-Embedding-0.6B` (перша команда) потрібна, лише коли Qwen3 працює в стеку, решта — коли в стеку працює
+`Qwen3-Embedding-0.6B` потрібна, лише коли Qwen3 працює в стеку, решта — коли в стеку працює
 екстрактор. З обома моделями на серверах каталог `models/` може бути порожнім.
 
 ### 3.4 Файл змінних
 
-Усі змінні, які читають файли Compose, з їхніми типовими значеннями перелічено в [`env.sample`](env.sample). Скопіюйте
-його поза клон і змініть те, що потрібно:
+Усі змінні, які читають файли Compose, з їхніми типовими значеннями перелічено в [`env.sample`](env.sample). Перший
+`up` копіює його в `.env` у корені клону, який Git і збірка образів ігнорують; змініть там те, що потрібно, і
+повторіть `up`. Щоб задати значення ще до першого запуску, скопіюйте зразок самі:
 
 ```bash
-cp env.sample ../insightgraph.env
+cp env.sample .env
 ```
 
 - `IG_INGESTION_SOURCE_USER_AGENT` — назва і контакт для джерела статей, латиницею, у формі `name/1.0 (address)`:
@@ -326,7 +332,7 @@ cp env.sample ../insightgraph.env
   російської й англійської, яка не шукає дат (дати найчастіше зв'язують непов'язані теми); `parity` — попередня
   англомовна, з датами. Корпус витягує лише той екстрактор, до якого його
   прив'язано, а стек тримає один: корпус, збудований раніше з `parity`, новий екстрактор не обробляє. Щоб додати в
-  нього документи, задайте `IG_EXTRACTOR=parity` і знову виконайте команду `up --wait` з розділу 3.5: Compose перестворить
+  нього документи, задайте `IG_EXTRACTOR=parity` і знову виконайте `up` (3.5): Compose перестворить
   `coordinator` і `entity` (`restart` змінених змінних не читає); нові корпуси тоді теж отримають `parity`. Партія,
   що надійшла в такий корпус, поки працював інший екстрактор, лишається з завданням `entity.extract` у стані `dead`
   (`profile_mismatch` не повторюється сам), і епоха корпусу на ній зупиняється: після перемикання знайдіть такі
@@ -340,9 +346,8 @@ cp env.sample ../insightgraph.env
   файлів, а з обома адресами образ моделей не будується зовсім і GPU не потрібен. Порожня змінна, як у зразку, —
   модель у стеку: на GPU (на процесорі — з файлом `cpu.yaml`, 3.7), з образу моделей і файлів у `models/` (3.3).
   Профілі ті самі, де б модель не працювала, тож корпус, збудований з моделлю в стеку, далі обробляє сервер тієї
-  самої моделі, і навпаки. Адресу змінюйте при зупиненому стеку: `down` зі старими значеннями (3.5), потім
-  `up --wait --build`, інакше контейнер `embeddings`, що працював у стеку, лишається запущеним. Сервер з адресою має
-  відповідати ще до `up --wait`: шлюз готовий, лише коли відповів кожен його маршрут ембедингів, і з `gemini` теж.
+  самої моделі, і навпаки. Адресу змінюйте при зупиненому стеку: `down`, потім `up` (3.5), інакше контейнер `embeddings`, що працював у стеку, лишається запущеним. Сервер з адресою має
+  відповідати ще до `up`: шлюз готовий, лише коли відповів кожен його маршрут ембедингів, і з `gemini` теж.
   Сервер, який не перевіряє, хто до нього звертається, робить свою адресу ключем: у зразку адрес немає, впишіть їх
   лише у свій файл змінних. Серверу Qwen3 можна задати ключ (`IG_EMBEDDER_KEY`, нижче); клієнт екстрактора облікових
   даних не надсилає, тож сервер GLiNER захищає лише мережа між ним і стеком.
@@ -396,56 +401,51 @@ cp env.sample ../insightgraph.env
 
 ### 3.5 Запуск
 
-Усі команди — з кореня клону:
-
 ```bash
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml up --wait --build
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml ps
+uv run scripts/stack.py up
 ```
 
-`up --wait` повертається, коли кожен сервіс готовий, а `model-init`, `migrate` і `credentials` завершилися з кодом 0;
+`up` повертається, коли кожен сервіс готовий, а `model-init`, `migrate` і `credentials` завершилися з кодом 0;
 відтак корпус можна створювати одразу. Відкрийте `http://127.0.0.1:8080/` і увійдіть токеном ролі: `dev-admin` —
 щоб запустити демонстрацію (розділ 4), `dev-reader` — щоб лише читати. Сторінка тримає токен лише в сесії браузера.
 
-Зупинити й стерти:
+`down` зупиняє стек, а дані лишаються в томах; `down -v` стирає й дані — корпуси, завантаження і розкладені файли
+моделей (каталог `models/` лишається).
+
+Файли Compose від скрипту не залежать. Напряму, коли файли моделей уже в `models/`, це `docker compose` з такими
+файлами:
+
+| Стек | Файли з `deploy/compose/` |
+|---|---|
+| моделі на GPU або на віддалених серверах | `compose.yaml`, `models.yaml` |
+| моделі на процесорі | `compose.yaml`, `models.yaml`, `cpu.yaml` |
+| заглушка | `compose.yaml` |
 
 ```bash
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml down
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml down -v
+docker compose --env-file .env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml up --wait --build
 ```
-
-Перша команда зупиняє стек, а дані лишаються в томах; друга стирає й дані — корпуси, завантаження і розкладені файли
-моделей (каталог `models/` лишається). Логи — JSON-рядки: `docker compose ... logs -f <сервіс>` з тими самими
-параметрами.
 
 ### 3.6 Без GPU: стек-заглушка
 
 ```bash
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml up --wait --build
+uv run scripts/stack.py up --stub
 ```
 
-Файл змінних той самий, що в 3.4: з нього стек бере User-Agent для джерела статей, порти й назву проєкту; `ps`,
-`down` і `down -v` — з тими самими параметрами.
+Файл змінних той самий, що в 3.4: з нього стек бере User-Agent для джерела статей, порти й назву проєкту.
 
 Без `deploy/compose/models.yaml` ембединги рахує заглушка, а сутностями вона позначає кожен ряд слів із великої літери: сторінка,
 API, завантаження і демонстрація працюють так само, але теми над довільним текстом безглузді. На цьому стеку
 працюють тести й CI. Справжні моделі без GPU — у 3.7. Обидва стеки — один проєкт Compose з тими самими томами, а корпус тримає профілі, з якими
 його створено: корпус стеку з моделями не стає готовим у стеку-заглушці, і навпаки. Перед переходом зітріть дані
-(`down -v` з параметрами стеку, який лишаєте) або дайте іншому стекові власну назву проєкту: інший файл змінних з
-іншим `COMPOSE_PROJECT_NAME` (3.4).
+(`down -v`) або дайте іншому стекові власну назву проєкту: інший файл змінних з
+іншим `COMPOSE_PROJECT_NAME` (3.4), заданий через `--env-file`.
 
 ### 3.7 Без NVIDIA: моделі на процесорі
 
-На машині без картки NVIDIA, зокрема на Mac, ті самі моделі рахує процесор: третій файл,
-[`deploy/compose/cpu.yaml`](deploy/compose/cpu.yaml), знімає з них GPU. Файли моделей (3.3) і змінних (3.4) ті самі:
-
-```bash
-docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml \
-  -f deploy/compose/cpu.yaml up --wait --build
-```
-
-`ps`, `down` і `down -v` — з тими самими трьома файлами. Docker потрібно 16 ГБ пам'яті, як у 3.1 (на Mac — у
-налаштуваннях Docker Desktop; демонстрацію перевірено з 19,5 ГіБ). Обробка повільніша, ніж на GPU, а числа паритету закріплено лише для x86-64.
+На машині без картки NVIDIA, зокрема на Mac, ті самі моделі рахує процесор: `up` сам додає третій файл,
+[`deploy/compose/cpu.yaml`](deploy/compose/cpu.yaml), який знімає з них GPU; `up --cpu` робить це й на машині з
+карткою. Docker потрібно 16 ГБ пам'яті, як у 3.1 (на Mac — у налаштуваннях Docker Desktop; демонстрацію перевірено з
+19,5 ГіБ). Обробка повільніша, ніж на GPU, а числа паритету закріплено лише для x86-64.
 
 ---
 
@@ -585,10 +585,11 @@ curl -s -X POST -H "Authorization: Bearer dev-operator" -H "Content-Type: applic
 
 **Завантажувач з командного рядка** робить те саме зі списку назв у файлі (UTF-8, одна назва в рядку, порожні рядки
 пропускаються) або з каталогу текстових файлів (`--directory`: `.txt` і `.md` на будь-якій глибині). Він працює в
-образі `ingestion`; каталог зі списком монтується в контейнер (`MSYS_NO_PATHCONV=1` — для Git Bash, як у 3.3):
+образі `ingestion`; каталог зі списком монтується в контейнер (`MSYS_NO_PATHCONV=1`
+потрібен Git Bash на Windows, щоб він не переписував шляхи контейнера):
 
 ```bash
-MSYS_NO_PATHCONV=1 docker compose --env-file ../insightgraph.env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml \
+MSYS_NO_PATHCONV=1 docker compose --env-file .env -f deploy/compose/compose.yaml -f deploy/compose/models.yaml \
   run --rm --no-deps -e IG_API_TOKEN=dev-operator -v "$(pwd)/fixtures/reference:/source:ro" ingestion \
   python -m ig_ingestion.loader http://proxy:8080 articles --titles /source/titles.txt --user-agent "name/1.0 (address)"
 ```

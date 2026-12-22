@@ -23,7 +23,7 @@ from typing import IO, Any, Literal
 
 from ig_common import logs, settings
 
-HELP = "fetch the model files as the README's section on model files shows"
+HELP = "delete a file that differs and run `scripts/stack.py up`, which fetches the missing ones"
 log = logging.getLogger("ig_common.model_store")
 
 

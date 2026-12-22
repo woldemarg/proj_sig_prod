@@ -53,7 +53,7 @@ def test_every_missing_or_short_file_is_named_before_anything_is_copied(
 ) -> None:
     (source / "plain-model" / "weights.bin").unlink()
     (source / "hub-model" / "pooling" / "config.json").write_bytes(b"{")
-    with pytest.raises(SystemExit, match="README") as stopped:
+    with pytest.raises(SystemExit, match="scripts/stack.py up") as stopped:
         model_store.lay_out(manifest, source, tmp_path / "store")
     assert "plain-model/weights.bin is missing" in str(stopped.value)
     assert "hub-model/pooling/config.json holds 1 bytes, the manifest says 2" in str(stopped.value)
@@ -64,7 +64,7 @@ def test_a_changed_file_is_named_and_the_store_gets_no_marker(
     manifest: dict[str, Any], source: Path, tmp_path: Path
 ) -> None:
     (source / "hub-model" / "config.json").write_bytes(b'{"size": 5}')  # the same size, another content
-    with pytest.raises(SystemExit, match="README") as stopped:
+    with pytest.raises(SystemExit, match="scripts/stack.py up") as stopped:
         model_store.lay_out(manifest, source, tmp_path / "store")
     assert "hub-model/config.json differs from the manifest" in str(stopped.value)
     assert "plain-model" not in str(stopped.value)
