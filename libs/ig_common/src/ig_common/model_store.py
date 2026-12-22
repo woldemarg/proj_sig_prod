@@ -1,16 +1,16 @@
 """The model services' files (11 §2.1, §5.4): `python -m ig_common.model_store`, run once by `model-init` before them.
 
-The user fetches each model repository the manifest names, once, as a plain folder `<source>/<name>`, `name` being
-the part of the repository's id after its organisation. The store lays each one out where its loader reads it: a
-`plain` model as the folder `<store>/<name>`; a `hub` model as a repository of the model hub's cache, which is the
-store itself (`HF_HUB_CACHE` names it), under `<store>/models--<organisation>--<name>/snapshots/<revision>/`, with
-the `refs/main` reference that names the revision. Every file is checked against the manifest's size before anything
-is copied and against its SHA-256 as it is copied; a copy first clears the store, so no file of an earlier manifest
-stays. The marker `<store>/.complete`, the manifest's digest, is written last, after every file and every name is on
-the disk: a store that holds it is not copied again, and a copy that was cut short has none and is done again.
-Each model names the process that reads it, `embeddings` or `entity`; where that process's model runs on a remote
-server (`IG_MODEL_EMBEDDER=remote`, `IG_MODEL_EXTRACTOR=remote`; PL-122), its models are neither asked for nor laid
-out. Nothing here downloads.
+Each model repository the manifest names is a plain folder `<source>/<name>`, fetched once by `scripts/stack.py up` or
+copied, `name` being the part of the repository's id after its organisation. The store lays each one out where its
+loader reads it: a `plain` model as the folder `<store>/<name>`; a `hub` model as a repository of the model hub's
+cache, which is the store itself (`HF_HUB_CACHE` names it), under
+`<store>/models--<organisation>--<name>/snapshots/<revision>/`, with the `refs/main` reference that names the
+revision. Every file is checked against the manifest's size before anything is copied and against its SHA-256 as it is
+copied; a copy first clears the store, so no file of an earlier manifest stays. The marker `<store>/.complete`, the
+manifest's digest, is written last, after every file and every name is on the disk: a store that holds it is not
+copied again, and a copy that was cut short has none and is done again. Each model names the process that reads it,
+`embeddings` or `entity`; where that process's model runs on a remote server (`IG_MODEL_EMBEDDER=remote`,
+`IG_MODEL_EXTRACTOR=remote`; PL-122), its models are neither asked for nor laid out. Nothing here downloads.
 """
 
 import hashlib

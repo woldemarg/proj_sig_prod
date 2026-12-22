@@ -15,6 +15,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -44,9 +45,12 @@ def main(argv: list[str]) -> int:
     env_file = (options.env_file or ROOT / ".env").resolve()
     if options.command == "up":
         return up(env_file, options.args)
-    # by the project's name alone, Compose finds every container and volume, whichever files `up` took
+    # by the project's name alone, Compose finds every container and volume; COMPOSE_FILE, from the shell or a `.env`
+    # of the current folder, would narrow it to one file's
     name = variables(env_file)["COMPOSE_PROJECT_NAME"]
-    return subprocess.call(["docker", "compose", "-p", name, options.command, *options.args])
+    command = ["docker", "compose", "-p", name, options.command, *options.args]
+    env = {name: value for name, value in os.environ.items() if name != "COMPOSE_FILE"}
+    return subprocess.call(command, env=env | {"COMPOSE_DISABLE_ENV_FILE": "1"})
 
 
 def up(env_file: Path, args: list[str]) -> int:

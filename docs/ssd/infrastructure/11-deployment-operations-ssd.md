@@ -172,7 +172,7 @@ stays the stub stack, so `dev` and `ci` need no model, GPU, key or download; rea
   name, and no model service starts. A new revision is a new manifest, and for the extractor a new profile.
   [Proposed, PL-120, PL-122] The manifest names the process that reads each model (`embeddings` or `entity`); where a
   model runs on a remote server, `model-init` is told so (`IG_MODEL_EMBEDDER=remote`, `IG_MODEL_EXTRACTOR=remote`)
-  and neither asks for nor lays out that model's files, whose folders the user then need not fetch; with both on
+  and neither asks for nor lays out that model's files, whose folders are then not needed; with both on
   servers it lays out none, and `models/` may be empty.
 - [Proposed, PL-120, PL-122] **Where each open model runs** is its address, by the file `models.yaml` includes for
   it. Empty, the model is in the stack: `embedder.yaml` holds the embeddings server and `extractor.yaml` the entity
