@@ -7,8 +7,9 @@ import { count, refusal, size, WAITING } from "./start.mjs";
 
 const MEDIA = { txt: "text/plain", md: "text/markdown", markdown: "text/markdown" }; // the service's defaults
 const MOST_TYPES = 25; // the entity types of a corpus, as the service bounds them
+const PROMPTS = 500; // the characters the model reads for them all, as the service bounds them
 const NAP = 3000; // milliseconds between two counts of a selection in processing
-const COUNTS = 400; // the counts a selection waits through, 20 minutes, before it is left to the next seal
+const COUNTS = 400; // the counts without progress, 20 minutes, before a selection is left to the next seal
 
 // A file's name in the choice: its path from the chosen folder, the folder's name first, or the file's own name.
 export const path = (file) => file.webkitRelativePath || file.name;
@@ -65,13 +66,15 @@ export async function seal(api) {
 }
 
 // Waits until none of the submission's documents is registered or processing, telling `told` how many still are,
-// then seals: how many batches it sealed, or null when they were still in processing after `most` counts.
+// then seals: how many batches it sealed, or null after `most` counts in a row that found no fewer in processing.
 export async function settle(api, submission, sleep, told, most = COUNTS) {
-  for (let asked = 1; ; asked += 1) {
+  let least = Infinity;
+  for (let idle = 1; ; idle += 1) {
     const left = pending((await api.submission(submission)).documents);
     told(left);
     if (!left) return seal(api);
-    if (asked === most) return null;
+    if (left < least) [least, idle] = [left, 1];
+    if (idle === most) return null;
     await sleep(NAP);
   }
 }
@@ -124,6 +127,10 @@ export function entityTypes(text) {
     seen.label.add(label);
     seen.description.add(prompt);
   }
+  const length = [...seen.description].join("").length;
+  if (length > PROMPTS) {
+    throw new Error(`the descriptions, and the labels without one, are ${length} characters together; at most ${PROMPTS}`);
+  }
   return given;
 }
 
@@ -142,10 +149,13 @@ export async function open(api, title, types) {
   if (types || !(await exists(api))) await api.create(title, types);
 }
 
-// A corpus created for the demonstration, whose articles never go into one that exists.
-export async function fresh(api, title, types) {
-  if (await exists(api)) throw new Error("a corpus with this ID exists: choose another ID");
-  await api.create(title, types);
+// A corpus created for the demonstration, whose articles never go into one that existed before. `tried` holds the
+// `key` of every creation asked for: one whose answer was lost is taken up again, its title set anew.
+export async function fresh(api, title, types, tried, key) {
+  const there = await exists(api);
+  if (there && !tried.has(key)) throw new Error("a corpus with this ID exists: choose another ID");
+  tried.add(key);
+  await api.create(title, there ? undefined : types);
 }
 
 // The corpus's documents, as the service lists them, the newest first: a title, a state and a size a row.
@@ -168,14 +178,17 @@ export function showDocuments(body, items) {
   );
 }
 
-// The selection's files, each with its answer so far.
-export function showFiles(list, names, answers) {
+// The selection's files, each waiting for its answer.
+export function showFiles(list, names) {
   list.replaceChildren(
-    ...names.map((name, at) => {
+    ...names.map((name) => {
       const li = el("li");
-      const answer = answers[at] ?? { text: "waiting", tone: "quiet" };
-      li.append(el("span", name), el("span", answer.text, { className: `state ${answer.tone}` }));
+      li.append(el("span", name), el("span", "waiting", { className: "state quiet" }));
       return li;
     }),
   );
 }
+
+// A file's answer in its row.
+export const showAnswer = (list, at, { text, tone }) =>
+  list.children[at].lastChild.replaceWith(el("span", text, { className: `state ${tone}` }));

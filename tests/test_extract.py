@@ -285,6 +285,21 @@ def test_a_label_goes_to_the_model_with_its_description_only_when_the_profile_ha
     assert extract.stub(["Ab"], described, 0.5)[0][0]["label"] == "b"
 
 
+def test_a_profile_s_descriptions_reach_the_model_and_its_mentions_keep_the_labels(url: str) -> None:
+    seen: list[Any] = []
+    config = CONFIGS["stub"] | {"labels": ["code", "place"], "descriptions": {"code": "a serial number"}}
+    corpus(url, [["Ab Cd."]])
+    with connect(url) as admin:
+        register = "SELECT pipeline.register_profile('extractor', 'custom', %s)"
+        [(custom,)] = admin.execute(register, (Jsonb(config),)).fetchall()
+        admin.execute("UPDATE pipeline.jobs SET profile_id = %s WHERE job_type = 'entity.extract'", (custom,))
+    remote = extract.Remote(config, ROUTE, 4, server("stub", seen=seen))
+    assert run(url, {extract.key(config): remote}) == 1
+    assert [body["labels"] for body in seen] == [{"code": "a serial number", "place": "place"}]
+    [(_, [span], _)] = rows(url, SPANS, custom)
+    assert (span["surface"], span["label"]) == ("Ab Cd", "code")
+
+
 def test_a_remote_extractor_refuses_a_server_of_another_model() -> None:
     with pytest.raises(RuntimeError, match="serves org/other-model; the profile names urchade/gliner_multi-v2.1"):
         extract.Remote(MULTILINGUAL, ROUTE, 4, server("org/other-model"))

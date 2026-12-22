@@ -621,7 +621,9 @@ components:
           $ref: '#/components/schemas/EntityTypes'
     EntityTypes:
       type: object
-      description: A new corpus's own entity types (03 §3.1); no label and no description is given twice.
+      description: >
+        A new corpus's own entity types (03 §3.1); no label and no description is given twice, and the descriptions,
+        with the labels that have none, hold at most 500 characters together.
       required: [entities]
       additionalProperties: false
       properties:

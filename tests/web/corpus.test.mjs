@@ -60,6 +60,7 @@ test("a file of entity types is read, and one that breaks the format is refused 
     [{ entities: [{ label: "a" }, { label: "b", description: "a" }] }, /entity 2 repeats/],
     [{ entities: [{ label: "a", examples: [] }] }, /entity 1 has an unknown key "examples"/],
     [{ ...entities("a"), threshold: "0.5" }, /threshold/],
+    [{ entities: ["x", "y"].map((c) => ({ label: c, description: c.repeat(251) })) }, /502 characters together; at most 500/],
   ]) {
     assert.throws(() => entityTypes(typeof given === "string" ? given : JSON.stringify(given)), reason);
   }
@@ -207,12 +208,35 @@ test("a corpus is created only when it does not exist, so an ID that exists neve
   await assert.rejects(open(refused, "A title"), (error) => error.status === 401);
 });
 
-test("the demonstration's corpus is created only under an id no corpus has", async () => {
+test("a selection that keeps being processed is waited for past the bound, which counts from the last progress", async () => {
+  let left = 20;
+  const api = {
+    submission: async () => ({ documents: { processing: left-- } }),
+    seal: async () => (left === -1 ? (left -= 1, { batch_seq: 1 }) : null),
+  };
+  assert.equal(await settle(api, "s-1", async () => {}, () => {}, 4), 1);
+});
+
+test("the demonstration's corpus is new, and a creation whose answer was lost is taken up again", async () => {
   const made = [];
-  const create = async (...given) => made.push(given);
+  let there = true;
+  let lost = true;
   const missing = Object.assign(new Error("no corpus"), { status: 404 });
-  await assert.rejects(fresh({ corpus: async () => ({}), create }, "T"), /choose another ID/);
-  assert.deepEqual(made, []);
-  await fresh({ corpus: async () => Promise.reject(missing), create }, "T", { entities: [] });
-  assert.deepEqual(made, [["T", { entities: [] }]]);
+  const api = {
+    corpus: async () => (there ? {} : Promise.reject(missing)),
+    create: async (...given) => {
+      made.push(given);
+      there = true;
+      if (lost) throw new Error("Failed to fetch");
+    },
+  };
+  const tried = new Set();
+  await assert.rejects(fresh(api, "T", "types", tried, "k"), /choose another ID/);
+  assert.deepEqual([made, tried.size], [[], 0]); // one that existed before is never taken
+  there = false;
+  await assert.rejects(fresh(api, "T", "types", tried, "k"), /Failed to fetch/);
+  lost = false;
+  await fresh(api, "Title two", "types", tried, "k");
+  assert.deepEqual(made, [["T", "types"], ["Title two", undefined]]); // the title alone: its types are set
+  await assert.rejects(fresh(api, "T", "others", tried, "k2"), /choose another ID/); // other types need another corpus
 });

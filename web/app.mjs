@@ -4,7 +4,19 @@
 // corpus's status.
 
 import { client } from "./api.mjs";
-import { entityTypes, fresh, once, open, path, settle, showDocuments, showFiles, supported, upload } from "./corpus.mjs";
+import {
+  entityTypes,
+  fresh,
+  once,
+  open,
+  path,
+  settle,
+  showAnswer,
+  showDocuments,
+  showFiles,
+  supported,
+  upload,
+} from "./corpus.mjs";
 import { bounds, draw, fitted, hit, mixed, opened, palette, panned, stale, world, zoomed } from "./map.mjs";
 import {
   button,
@@ -264,7 +276,7 @@ function end() {
 
 function openList(token, note = "") {
   end();
-  const mine = (listing = { token, note, ids: [], list: client(token, "") });
+  const mine = (listing = { token, note, ids: [], tried: new Set(), list: client(token, "") });
   $("status").textContent = note;
   views("start");
   refresh(mine);
@@ -447,20 +459,18 @@ $("add").addEventListener("submit", async (event) => {
   const files = form.from.value === "folder" ? supported(chosen) : chosen;
   const skipped = chosen.length - files.length;
   const left = skipped ? ` · ${count(skipped, "file")} of another type skipped` : "";
-  const answers = [];
-  const names = files.map(path);
   const say = (text) => mine === filing && ($("selection-state").textContent = text + left);
-  const draw = () => mine === filing && showFiles($("selected"), names, answers);
+  const answered = (at, answer) => mine === filing && showAnswer($("selected"), at, answer);
   const told = (n) => say(n ? `${n} in processing` : "sealing");
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   $("selection").hidden = false;
-  draw();
+  showFiles($("selected"), files.map(path));
   if (!files.length) return say("no .txt or .md file in the folder");
   say("registering");
   button.disabled = true; // while the choice is sent; its seal waits on its own
   try {
     const key = mine.key ?? (mine.key = crypto.randomUUID());
-    const { submission, whole } = await upload(mine.list, files, key, (at, answer) => ((answers[at] = answer), draw()));
+    const { submission, whole } = await upload(mine.list, files, key, answered);
     button.disabled = false;
     if (whole) mine.key = null; // answered whole: the next choice is another
     if (mine === filing) {
@@ -501,26 +511,29 @@ async function creating(demo) {
   const form = $("create");
   form.reset();
   mine.demo = demo;
-  mine.made = null;
+  const opening = (mine.opening = {}); // another opening of the dialog drops this one's file
   $("new-title").textContent = demo ? "Load the demonstration" : "New corpus";
   $("create-go").textContent = demo ? "Load" : "Create";
   $("about-demo").hidden = !demo;
   $("example").open = false;
   $("created").textContent = "";
+  $("create-go").disabled = demo; // until its file is in
+  removable();
+  $("new").showModal();
   if (demo) {
     form.id.value = demoId(mine.ids);
     form.title.value = "Demonstration";
-    try {
+    const text = await page("demo/entities.json").catch((error) => error);
+    if (mine !== listing || opening !== mine.opening) return;
+    if (text instanceof Error) $("created").textContent = text.message;
+    else if (!form.types.files.length) {
       const filled = new DataTransfer(); // the only way a page fills a file input
-      filled.items.add(new File([await page("demo/entities.json")], "entities.json", { type: "application/json" }));
-      if (mine !== listing) return;
+      filled.items.add(new File([text], "entities.json", { type: "application/json" }));
       form.types.files = filled.files;
-    } catch (error) {
-      $("created").textContent = error.message;
     }
+    removable();
+    $("create-go").disabled = false;
   }
-  removable();
-  $("new").showModal();
 }
 $("new-open").addEventListener("click", () => creating(false));
 $("demo-open").addEventListener("click", () => creating(true));
@@ -566,9 +579,7 @@ $("create").addEventListener("submit", async (event) => {
       return;
     }
     const list = titles(await page("demo/titles.txt"));
-    const making = JSON.stringify([id.value, name, text]);
-    if (mine.made !== making) await fresh(one, name, given);
-    mine.made = making; // a load refused after the creation is sent again without it
+    await fresh(one, name, given, mine.tried, JSON.stringify([id.value, text]));
     await one.load("demonstration", list);
     if (mine === listing) openList(mine.token);
   } catch (error) {

@@ -594,8 +594,8 @@ a table of each corpus's title, newest sealed batch and epoch, and the map's sta
 filled in, each of which the user may change: the first id of `demo`, `demo-2`, … that no corpus has, a title and the
 entity types of `web/demo/entities.json`. It needs the administrator's token, creates a corpus that did not exist, and
 starts a load of the titles in `web/demo/titles.txt`, a file of the page
-([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); a load refused after the creation is sent again from
-the same dialog without creating again; nothing else starts a load, so a restart never
+([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); a creation whose answer was lost, or a load
+refused after it, is sent again from the dialog into the same corpus; nothing else starts a load, so a restart never
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
 polled as the status is, its failed documents in red and its skipped titles in grey when there are any; a load
 whose job died shows a retry. The page holds a
@@ -619,8 +619,8 @@ or the refusal, beside its file. Each
 request carries an idempotency key of the choice and the file's place in it; a choice with a refusal keeps its keys
 until another is chosen, so sending it again repeats the same requests, and the same content is never registered
 twice in any case (ING-1). While the submission's counts name documents `registered` or `processing`, the page asks
-again every three seconds, for at most twenty minutes; then it seals until nothing is pending (`204`). The worker
-seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
+again every three seconds, until twenty minutes pass without fewer of them (PL-134); then it seals until nothing is
+pending (`204`). The worker seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
 operator; a lesser token's refusal is shown in the choice's state. Beside the documents, the epoch strip lists the
 corpus's newest 50 epochs (`GET /status/epochs`), each with the batch it added, or its cause, its time and its run,
 the run the map shows marked (as pruned when analytics pruned it). Its head, and the map's status line, say which epoch the map is on, of the newest ("map

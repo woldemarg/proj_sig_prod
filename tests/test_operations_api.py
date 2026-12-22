@@ -237,11 +237,14 @@ def test_a_corpus_created_with_its_own_entity_types_binds_the_default_extractor_
             {"entities": [{"label": "a"}, {"label": "a "}]},
             {"entities": [{"label": "a"}, {"label": "b", "description": "a"}]},  # the model would read `a` twice
             {"entities": [{"label": " "}]},
+            {"entities": [{"label": "a", "description": "x" * 300}, {"label": "b", "description": "y" * 201}]},
             {"entities": [{"label": "a", "examples": ["x"]}]},
             {"entities": [{"label": "a"}], "threshold": 1},
         ):
             assert error(put("f", entity_types=wrong)) == (400, "invalid_request")
         assert client.get("/v1/corpora/f", headers=OPERATOR).status_code == 404  # nothing was stored
+        longest = {"entities": [{"label": "a", "description": "x" * 300}, {"label": "b", "description": "y" * 200}]}
+        assert put("g", entity_types=longest).status_code == 200
     assert audit(url)[:2] == [("admin-1", "register_profile", bound), ("admin-1", "put_corpus", "d")]
 
 

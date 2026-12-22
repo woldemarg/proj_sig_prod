@@ -110,6 +110,9 @@ def _text(most: int) -> Any:
     return StringConstraints(strip_whitespace=True, min_length=1, max_length=most, pattern=r"^[^\x00]*$")
 
 
+PROMPTS = 500  # characters of a corpus's prompts together: the model reads them with every chunk (03 §3.1)
+
+
 class EntityType(BaseModel):
     """An entity type to extract; the model reads `description` in place of `label` when it is given."""
 
@@ -126,11 +129,13 @@ class EntityTypes(BaseModel):
     threshold: Annotated[float, Field(gt=0, lt=1)] | None = None  # the default extractor's when left out
 
     @model_validator(mode="after")
-    def _distinct(self) -> Self:
+    def _bounded(self) -> Self:
         labels = [e.label for e in self.entities]
         prompts = [e.description or e.label for e in self.entities]
         if len(set(labels)) < len(labels) or len(set(prompts)) < len(prompts):
             raise ValueError("a label or a description is given twice")
+        if sum(map(len, prompts)) > PROMPTS:
+            raise ValueError("the labels and descriptions are too long together")
         return self
 
 
