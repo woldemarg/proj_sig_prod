@@ -221,7 +221,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 #panel > a { color: var(--accent); overflow-wrap: anywhere; }
 .document { line-height: 1.6; color: var(--text-secondary); }
 .document mark { background: var(--surface-selected); color: var(--text-primary); border-radius: 2px; }
-/* the start view: the corpora's table, a state as coloured text, a load's progress, the demonstration's offer */
+/* the start view: the corpora's table, a state as coloured text, a load's progress */
 #corpora { width: 100%; border-collapse: collapse; }
 #corpora th, #documents th {
   height: 32px; padding: 0 16px; text-align: left; background: var(--surface-raised); color: var(--text-secondary);
@@ -244,12 +244,24 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .tabs a:hover { color: var(--text-primary); }
 .tabs a[aria-current="page"] { background: var(--surface-selected); color: var(--text-primary); }
 /* the documents view: a new corpus, a selection of files and its answers, the corpus's documents */
-.create {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; padding: 16px; border-bottom: 1px solid var(--line);
+dialog {
+  width: min(480px, calc(100vw - 32px)); max-height: calc(100vh - 64px); margin: auto; padding: 16px;
+  color: var(--text-primary); background: var(--surface-pane); border: 1px solid var(--line-strong);
+  border-radius: var(--radius-s);
 }
+dialog::backdrop { background: rgb(0 0 0 / 0.5); }
+dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+dialog summary { color: var(--accent); cursor: pointer; }
+#types-clear { align-self: flex-start; }
+dialog pre {
+  max-height: 40vh; overflow: auto; margin-top: 8px; padding: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--surface-raised); font: 400 12px/18px var(--font-mono); color: var(--text-secondary);
+}
+.create { display: flex; flex-direction: column; gap: 12px; }
 .create label { display: flex; flex-direction: column; gap: 4px; }
-.create .input { width: 16rem; }
-#created { flex-basis: 100%; color: var(--text-red); }
+.create .actions { margin-top: 0; }
+#created { color: var(--text-red); overflow-wrap: anywhere; }
+#created:empty { display: none; }
 /* under the top bar: a corpus's title, ID and views, and the status; with neither, nothing */
 .subbar {
   height: 36px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 12px;
@@ -273,12 +285,13 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 .strip li { display: flex; flex-direction: column; gap: 2px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
 .strip li > div { display: flex; justify-content: space-between; gap: 8px; font-weight: 500; color: var(--text-primary); }
 .add { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
-.add .input { flex: 1; min-width: 12rem; padding-top: 4px; color: var(--text-secondary); }
-.add .input::file-selector-button {
+.add .input { flex: 1; min-width: 12rem; }
+.input[type="file"] { padding-top: 4px; color: var(--text-secondary); }
+.input::file-selector-button {
   height: 24px; margin-right: 8px; padding: 0 8px; border: none; border-radius: var(--radius-s);
   font: inherit; font-weight: 500; color: var(--text-primary); background: var(--control); cursor: pointer;
 }
-.add .input::file-selector-button:hover { background: var(--control-pressed); }
+.input::file-selector-button:hover { background: var(--control-pressed); }
 #selection { padding: 16px; border-bottom: 1px solid var(--line); }
 #selected { list-style: none; margin: 8px 0 0; padding: 0; }
 #selected li {
@@ -300,11 +313,5 @@ progress {
 progress::-webkit-progress-bar { background: var(--control); border-radius: var(--radius-s); }
 progress::-webkit-progress-value { background: var(--text-purple); border-radius: var(--radius-s); }
 progress::-moz-progress-bar { background: var(--text-purple); border-radius: var(--radius-s); }
-.offer {
-  max-width: 480px; margin: 64px auto; padding: 0 16px; display: flex; flex-direction: column; align-items: flex-start;
-  gap: 16px;
-}
-.offer code { font: 400 12px var(--font-mono); color: var(--text-primary); }
-#offered { color: var(--text-red); min-height: 1.4em; }
 .meta { font-size: 11px; line-height: 16px; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .text { white-space: pre-wrap; }

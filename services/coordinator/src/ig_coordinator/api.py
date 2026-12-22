@@ -8,7 +8,7 @@ audit row in its transaction; the `POST` operations take an `Idempotency-Key`, r
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal, Self, get_args
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from ig_common import http
@@ -17,7 +17,7 @@ from psycopg import errors, sql
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
 from ig_coordinator import scheduler
 from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, REFRESH, RESOLVED, SEALED, operator_run
@@ -106,9 +106,43 @@ class Profile(BaseModel):
     profile_id: str
 
 
+def _text(most: int) -> Any:
+    return StringConstraints(strip_whitespace=True, min_length=1, max_length=most, pattern=r"^[^\x00]*$")
+
+
+PROMPTS = 500  # characters of a corpus's prompts together: the model reads them with every chunk (03 §3.1)
+
+
+class EntityType(BaseModel):
+    """An entity type to extract; the model reads `description` in place of `label` when it is given."""
+
+    model_config = ConfigDict(extra="forbid")
+    label: Annotated[str, _text(100)]
+    description: Annotated[str, _text(300)] | None = None
+
+
+class EntityTypes(BaseModel):
+    """A corpus's own entity types (03 §3.1, PL-134): the file the page takes."""
+
+    model_config = ConfigDict(extra="forbid")
+    entities: Annotated[list[EntityType], Field(min_length=1, max_length=25)]  # the types the model was trained on
+    threshold: Annotated[float, Field(gt=0, lt=1)] | None = None  # the default extractor's when left out
+
+    @model_validator(mode="after")
+    def _bounded(self) -> Self:
+        labels = [e.label for e in self.entities]
+        prompts = [e.description or e.label for e in self.entities]
+        if len(set(labels)) < len(labels) or len(set(prompts)) < len(prompts):
+            raise ValueError("a label or a description is given twice")
+        if sum(map(len, prompts)) > PROMPTS:
+            raise ValueError("the labels and descriptions are too long together")
+        return self
+
+
 class CorpusRequest(BaseModel):
     title: Annotated[str, Field(min_length=1)]
     profiles: dict[ProfileKind, str] | None = None
+    entity_types: EntityTypes | None = None
 
 
 class Corpus(BaseModel):
@@ -355,6 +389,13 @@ def put_corpus(who: Admin, corpus_id: CorpusId, body: CorpusRequest, conn: Conne
         new = conn.execute("SELECT FROM pipeline.corpora WHERE corpus_id = %s", (corpus_id,)).fetchone() is None
         if profiles is None and new:
             profiles = _defaults(conn, request.app.state.defaults)  # registered profiles, of a corpus with no history
+        if body.entity_types is not None:
+            if not new:
+                raise http.ApiError("conflict", "the corpus exists: its entity types are set only at its creation")
+            if body.profiles is not None or profiles is None or "extractor" not in profiles:
+                raise http.ApiError("invalid_request", "entity types need the deployment's default extractor profile")
+            profiles["extractor"] = _extractor(conn, profiles["extractor"], body.entity_types)
+            _audit(conn, request, who, "register_profile", profiles["extractor"])
         if profiles is not None:  # the defaults too, whose chunks must fit the extractor (PL-118)
             _bindable(conn, corpus_id, profiles)
         conn.execute(
@@ -386,6 +427,21 @@ def _defaults(conn: Conn, defaults: dict[ProfileKind, str]) -> dict[ProfileKind,
     if missing := sorted(defaults.keys() - found.keys()):
         raise http.ApiError("conflict", "a default profile is not registered yet", {"kinds": missing})
     return found
+
+
+def _extractor(conn: Conn, base: str, types: EntityTypes) -> str:
+    """The extractor profile `base` with the corpus's own entity types, registered as `custom` (03 §3.1): the same
+    model, routing and library, so the same worker serves it."""
+    [row] = conn.execute("SELECT config FROM pipeline.profiles WHERE profile_id = %s", (base,)).fetchall()
+    config = row["config"] | {
+        "labels": [e.label for e in types.entities],
+        "descriptions": {e.label: e.description for e in types.entities if e.description},
+    }
+    if types.threshold is not None:
+        config["threshold"] = types.threshold
+    query = "SELECT pipeline.register_profile('extractor', 'custom', %s) AS profile_id"
+    [registered] = conn.execute(query, (Jsonb(config),)).fetchall()
+    return str(registered["profile_id"])
 
 
 def _bindable(conn: Conn, corpus_id: str, profiles: dict[ProfileKind, str]) -> None:

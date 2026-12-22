@@ -589,30 +589,38 @@ through the last twenty; a new map or the list starts afresh.
 [Proposed, PL-101] **The start view and the design (M-run).** Sign-in asks for the token only. The page then opens on
 the corpora, which a reader may list ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)):
 a table of each corpus's title, newest sealed batch and epoch, and the map's state, which opens a corpus on a click;
-`#<corpus>` still opens one directly, and an unknown one, or a name that is no corpus's id, leads back to the list. With no corpus, and on a corpus
-`demo` that has neither a load nor a sealed batch yet (a start that failed before its load), it offers the
-demonstration load as its empty state, with one button, which needs the administrator's token. The button creates corpus `demo` with the
-deployment's default profiles and starts a load of the titles in `web/demo/titles.txt`, a file of the page
-([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); nothing else starts a load, so a restart never
+`#<corpus>` still opens one directly, and an unknown one, or a name that is no corpus's id, leads back to the list.
+[Proposed, PL-134] `Load the demonstration`, always beside `New corpus`, opens the dialog of a new corpus (below) with its fields
+filled in, each of which the user may change: the first id of `demo`, `demo-2`, … that no corpus has, a title and the
+entity types of `web/demo/entities.json`. It needs the administrator's token, creates a corpus that did not exist, and
+starts a load of the titles in `web/demo/titles.txt`, a file of the page
+([02 §7.7](02-ingestion-ssd.md#77-a-load-ingestionload_articles)); a creation whose answer was lost, or a load
+refused after it, is sent again from the dialog into the same corpus; nothing else starts a load, so a restart never
 repeats one. While a load runs, its corpus's row shows its progress from the submissions' listing and the status,
 polled as the status is, its failed documents in red and its skipped titles in grey when there are any; a load
 whose job died shows a retry. The page holds a
-token, not a role: a token of a lesser role gets the service's refusal, which the page shows beside the button.
-**A corpus from the page (L2).** Above the table, the start view creates a corpus with the deployment's default
-profiles (the administrator; an id the list holds already opens that corpus rather than renaming it). The table
+token, not a role: a token of a lesser role gets the service's refusal, which the page shows in the dialog.
+**A corpus from the page (L2).** Above the table, `New corpus` opens a dialog that creates a corpus with the
+deployment's default profiles (the administrator; an id the list holds already opens that corpus rather than renaming
+it). [Proposed, PL-134] The dialog takes the corpus's own entity types as an optional JSON file
+([03 §3.1](03-entity-ssd.md#31-extractor-profile)); the page checks it first, to say what is wrong with it, and the
+coordinator decides; with a file, an id that exists is refused. Its example is
+`web/demo/entities.json`, shown in place. The table
 shows each corpus's id, its documents and their size (the totals of the ingestion API's document list), and its
 title opens its map, `Documents` beside it its documents. The top bar holds the way back to the list; under it, a
 corpus's view names its title and id, with the map and the documents as two tabs, `#<corpus>` and
 `#<corpus>/documents`, and the status; a row below lists, as labels, the entity types its extractor looks for
-(`GET /status/entity-types`). The documents are the newest 500 the ingestion API lists, each with its state
-and its current version's size, polled as the status is (PL-119). A choice of text files there opens one submission declaring their number, then
-registers each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name as the `external_id`,
-so a changed file added again is the document's next version, and each answer, or the refusal, beside its file. Each
+(`GET /status/entity-types`). The documents are the newest 500 the ingestion API lists, each with its state and its current version's size, polled as
+the status is (PL-119). A choice of text files there, or of a folder, whose `.txt`, `.md` and `.markdown` files are
+taken at any depth and the rest counted as skipped (PL-134), opens one submission declaring their number, then registers
+each file under it ([02](02-ingestion-ssd.md), `POST .../documents`), with its name, or its path from the folder with
+the folder's name, as the `external_id`, so a changed file added again is the document's next version, and each answer,
+or the refusal, beside its file. Each
 request carries an idempotency key of the choice and the file's place in it; a choice with a refusal keeps its keys
 until another is chosen, so sending it again repeats the same requests, and the same content is never registered
 twice in any case (ING-1). While the submission's counts name documents `registered` or `processing`, the page asks
-again every three seconds, for at most twenty minutes; then it seals until nothing is pending (`204`). The worker
-seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
+again every three seconds, until twenty minutes pass without fewer of them (PL-134); then it seals until nothing is
+pending (`204`). The worker seals a full batch on its own, and both take the corpus's seal lock. Registering needs the curator, sealing the
 operator; a lesser token's refusal is shown in the choice's state. Beside the documents, the epoch strip lists the
 corpus's newest 50 epochs (`GET /status/epochs`), each with the batch it added, or its cause, its time and its run,
 the run the map shows marked (as pruned when analytics pruned it). Its head, and the map's status line, say which epoch the map is on, of the newest ("map

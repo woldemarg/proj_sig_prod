@@ -3,9 +3,22 @@
 // is in processing.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { entry, once, open, outcome, pending, seal, settle, upload } from "../../web/corpus.mjs";
+import {
+  entityTypes,
+  entry,
+  fresh,
+  once,
+  open,
+  outcome,
+  pending,
+  seal,
+  settle,
+  supported,
+  upload,
+} from "../../web/corpus.mjs";
 import { size } from "../../web/start.mjs";
 
 const file = (name, type = "") => ({ name, type });
@@ -22,6 +35,40 @@ test("a file is a document named by its file name, its media type from the exten
   assert.equal(entry(file("scan.pdf", "application/pdf")).media_type, "application/pdf"); // the service refuses it
   assert.equal(entry(file("README", "")).media_type, null);
   assert.equal(entry(file(".md")).title, ".md"); // no name before the dot: the file name whole
+});
+
+test("a folder's files are taken by extension at any depth, each under its path in the folder", () => {
+  const inside = (webkitRelativePath) => ({ ...file(webkitRelativePath.split("/").at(-1)), webkitRelativePath });
+  const chosen = ["n/a.txt", "n/b/a.TXT", "n/b/c.md", "n/scan.pdf", "n/.DS_Store", "n/txt"].map(inside);
+  assert.deepEqual(supported(chosen).map((f) => entry(f).external_id), ["n/a.txt", "n/b/a.TXT", "n/b/c.md"]);
+  assert.equal(entry(chosen[1]).title, "a");
+});
+
+test("a file of entity types is read, and one that breaks the format is refused with its reason", () => {
+  const good = { threshold: 0.4, entities: [{ label: "code", description: "a serial number" }, { label: "place" }] };
+  assert.deepEqual(entityTypes(JSON.stringify(good)), good);
+  const entities = (...labels) => ({ entities: labels.map((label) => ({ label })) });
+  for (const [given, reason] of [
+    ["{", /not valid JSON/],
+    [["a"], /the file is not an object/],
+    [{ labels: ["a"] }, /unknown key "labels"/],
+    [{}, /a list of 1 to 25/],
+    [entities(), /a list of 1 to 25/],
+    [entities(...Array.from({ length: 26 }, (_, n) => `l${n}`)), /a list of 1 to 25/],
+    [entities("a", " "), /entity 2 needs a label/],
+    [entities("a", "a "), /entity 2 repeats/],
+    [{ entities: [{ label: "a" }, { label: "b", description: "a" }] }, /entity 2 repeats/],
+    [{ entities: [{ label: "a", examples: [] }] }, /entity 1 has an unknown key "examples"/],
+    [{ ...entities("a"), threshold: "0.5" }, /threshold/],
+    [{ entities: ["x", "y"].map((c) => ({ label: c, description: c.repeat(251) })) }, /502 characters together; at most 500/],
+  ]) {
+    assert.throws(() => entityTypes(typeof given === "string" ? given : JSON.stringify(given)), reason);
+  }
+});
+
+test("the page's example of entity types follows the format", () => {
+  const text = readFileSync(new URL("../../web/demo/entities.json", import.meta.url), "utf8");
+  assert.ok(entityTypes(text).entities.length > 1);
 });
 
 test("an answer shows a registered file, an unchanged one, a duplicate and a refusal", () => {
@@ -155,6 +202,41 @@ test("a corpus is created only when it does not exist, so an ID that exists neve
   assert.deepEqual(asked.splice(0), ["read"]);
   await open(api(false), "A title");
   assert.deepEqual(asked.splice(0), ["read", "create A title"]);
+  await open({ ...api(true), create: async (title, types) => asked.push([title, types]) }, "A title", { entities: [] });
+  assert.deepEqual(asked.splice(0), [["A title", { entities: [] }]]); // with entity types only a creation, or a refusal
   const refused = { corpus: async () => Promise.reject(Object.assign(new Error("no"), { status: 401 })) };
   await assert.rejects(open(refused, "A title"), (error) => error.status === 401);
+});
+
+test("a selection that keeps being processed is waited for past the bound, which counts from the last progress", async () => {
+  let left = 20;
+  const api = {
+    submission: async () => ({ documents: { processing: left-- } }),
+    seal: async () => (left === -1 ? (left -= 1, { batch_seq: 1 }) : null),
+  };
+  assert.equal(await settle(api, "s-1", async () => {}, () => {}, 4), 1);
+});
+
+test("the demonstration's corpus is new, and a creation whose answer was lost is taken up again", async () => {
+  const made = [];
+  let there = true;
+  let lost = true;
+  const missing = Object.assign(new Error("no corpus"), { status: 404 });
+  const api = {
+    corpus: async () => (there ? {} : Promise.reject(missing)),
+    create: async (...given) => {
+      made.push(given);
+      there = true;
+      if (lost) throw new Error("Failed to fetch");
+    },
+  };
+  const tried = new Set();
+  await assert.rejects(fresh(api, "T", "types", tried, "k"), /choose another ID/);
+  assert.deepEqual([made, tried.size], [[], 0]); // one that existed before is never taken
+  there = false;
+  await assert.rejects(fresh(api, "T", "types", tried, "k"), /Failed to fetch/);
+  lost = false;
+  await fresh(api, "Title two", "types", tried, "k");
+  assert.deepEqual(made, [["T", "types"], ["Title two", undefined]]); // the title alone: its types are set
+  await assert.rejects(fresh(api, "T", "others", tried, "k2"), /choose another ID/); // other types need another corpus
 });

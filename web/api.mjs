@@ -54,7 +54,7 @@ export function client(token, corpus, fetching = fetch) {
     // administrator), its newest submissions, a load of article titles and a dead job's retry (an operator)
     corpora: () => call("/v1/corpora"),
     corpus: () => call(base),
-    create: (title) => call(base, { method: "PUT", body: JSON.stringify({ title }) }),
+    create: (title, types) => call(base, { method: "PUT", body: JSON.stringify({ title, entity_types: types }) }),
     submissions: (limit) => call(`${base}/submissions${query({ limit })}`),
     load: (label, titles) =>
       call(`${base}/submissions:load`, { method: "POST", body: JSON.stringify({ label, titles }) }),

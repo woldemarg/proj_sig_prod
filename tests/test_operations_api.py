@@ -204,6 +204,55 @@ def test_a_chunking_profile_longer_than_the_bound_extractor_reads_whole_is_not_b
         assert client.get("/v1/corpora/g", headers=OPERATOR).status_code == 404  # nothing was stored
 
 
+TYPES = {"entities": [{"label": " code ", "description": "a serial number"}, {"label": "place"}], "threshold": 0.3}
+
+
+def test_a_corpus_created_with_its_own_entity_types_binds_the_default_extractor_under_them(url: str) -> None:
+    base = '{"models": {"default": {"name": "m"}}, "routing": {}, "labels": ["person"], "threshold": 0.5}'
+    [default] = register(url, "extractor", name="m", config=base).values()
+    with TestClient(api.create(role_url(url, "coordinator"), {"extractor": "m"})) as client:
+
+        def put(corpus_id: str, **body: Any) -> Any:
+            return client.put(f"/v1/corpora/{corpus_id}", json={"title": "T", **body}, headers=ADMIN)
+
+        bound = put("d", entity_types=TYPES).json()["profiles"]["extractor"]
+        assert bound.startswith("extractor:custom@")
+        with connect(url) as conn:
+            [(config,)] = conn.execute(
+                "SELECT config FROM pipeline.profiles WHERE profile_id = %s", (bound,)
+            ).fetchall()
+        assert config == {
+            "models": {"default": {"name": "m"}},
+            "routing": {},
+            "labels": ["code", "place"],
+            "descriptions": {"code": "a serial number"},
+            "threshold": 0.3,
+        }
+        assert put("e").json()["profiles"] == {"extractor": default}  # another corpus keeps the default
+        assert error(put("d", entity_types=TYPES)) == (409, "conflict")  # only at the creation
+        assert error(put("f", entity_types=TYPES, profiles={"extractor": default})) == (400, "invalid_request")
+        for wrong in (
+            {"entities": []},
+            {"entities": [{"label": f"l{n}"} for n in range(26)]},
+            {"entities": [{"label": "a"}, {"label": "a "}]},
+            {"entities": [{"label": "a"}, {"label": "b", "description": "a"}]},  # the model would read `a` twice
+            {"entities": [{"label": " "}]},
+            {"entities": [{"label": "a", "description": "x" * 300}, {"label": "b", "description": "y" * 201}]},
+            {"entities": [{"label": "a", "examples": ["x"]}]},
+            {"entities": [{"label": "a"}], "threshold": 1},
+        ):
+            assert error(put("f", entity_types=wrong)) == (400, "invalid_request")
+        assert client.get("/v1/corpora/f", headers=OPERATOR).status_code == 404  # nothing was stored
+        longest = {"entities": [{"label": "a", "description": "x" * 300}, {"label": "b", "description": "y" * 200}]}
+        assert put("g", entity_types=longest).status_code == 200
+    assert audit(url)[:2] == [("admin-1", "register_profile", bound), ("admin-1", "put_corpus", "d")]
+
+
+def test_entity_types_need_a_default_extractor(client: TestClient) -> None:
+    answer = client.put("/v1/corpora/d", json={"title": "T", "entity_types": TYPES}, headers=ADMIN)
+    assert error(answer) == (400, "invalid_request")
+
+
 def test_the_per_batch_kinds_of_a_corpus_are_fixed_from_its_first_sealed_batch(client: TestClient, url: str) -> None:
     with connect(url, "coordinator") as conn:
         [(extractor,)] = conn.execute("SELECT pipeline.register_profile('extractor', 'x', '{}')").fetchall()

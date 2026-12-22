@@ -163,7 +163,10 @@ paths:
         `resolution`, `structural` or `growth`, which a rebuild or a campaign does (09 §6, §8); once it has a job of
         `analytics.detect_communities`, for changing or unbinding its `analytics` profile, which a `reanalyse` campaign
         does; and once it has a job of `description.refresh_concepts`, for changing or unbinding its `passport` profile,
-        which a `repassport` campaign does (09 §6, §8). Here `{corpus_id}` is never resolved as an alias.
+        which a `repassport` campaign does (09 §6, §8). `entity_types` gives a corpus this request creates its own
+        entity types (PL-134): the default `extractor` profile under those labels, registered as `custom` and bound in
+        its place; `conflict` for a corpus that exists, and `invalid_request` beside `profiles` or without a default
+        extractor. Here `{corpus_id}` is never resolved as an alias.
       security:
         - userId: []
           userRoles: []
@@ -614,6 +617,39 @@ components:
           type: object
           description: The bound profile of each kind, by kind; left out, the defaults of a new corpus (PL-98).
           additionalProperties: { type: string }
+        entity_types:
+          $ref: '#/components/schemas/EntityTypes'
+    EntityTypes:
+      type: object
+      description: >
+        A new corpus's own entity types (03 §3.1); no label and no description is given twice, and the descriptions,
+        with the labels that have none, hold at most 500 characters together.
+      required: [entities]
+      additionalProperties: false
+      properties:
+        entities:
+          type: array
+          minItems: 1
+          maxItems: 25
+          items:
+            $ref: '#/components/schemas/EntityType'
+        threshold:
+          type: number
+          exclusiveMinimum: 0
+          exclusiveMaximum: 1
+          description: The least score of a mention; left out, the default extractor's.
+    EntityType:
+      type: object
+      required: [label]
+      additionalProperties: false
+      properties:
+        label: { type: string, minLength: 1, maxLength: 100, pattern: '^[^\x00]*$' }
+        description:
+          type: string
+          minLength: 1
+          maxLength: 300
+          pattern: '^[^\x00]*$'
+          description: What the model reads in place of the label.
     Corpus:
       type: object
       required: [corpus_id, title, status, aliases, created_at, profiles, last_sealed_batch, last_epoch, last_run]

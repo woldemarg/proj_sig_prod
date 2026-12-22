@@ -7,7 +7,8 @@ run on the host, on a new deployment:
 
 On an empty database it does what a person does on the start page:
 - the corpora's list is empty;
-- the administrator creates corpus `demo` without profiles, so that it binds the deployment's defaults (PL-98);
+- the administrator creates corpus `demo` without profiles, so that it binds the deployment's defaults (PL-98), its
+  extractor under the entity types of the page's demonstration (PL-134), which its extractions then run under;
 - an operator loads a few titles, which the override's stand-in source answers (`submissions:load`, PL-99);
 - a reader follows the load as the page does, through the corpus's record in the list, its newest submission and
   its status, until the load's job has succeeded, the map of its run is served, the pre-warm is done and the corpus
@@ -20,6 +21,7 @@ Then every container is restarted at once, as after the host's restart: the stac
 listed, its map is still served and no job is added (decision 14). A failed check exits non-zero.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -36,6 +38,7 @@ COMPOSE = ["docker", "compose", *(arg for name in FILES for arg in ("-f", str(RO
 API = f"{os.environ.get('IG_API_URL', 'http://127.0.0.1:8080')}/v1"  # the proxy, as Compose publishes it
 ROLES = ("admin", "operator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
+TYPES = ROOT / "web" / "demo" / "entities.json"  # what the page's demonstration sends
 CORPUS, TITLES = "demo", ["Alpha", "Beta", "Gamma", "Delta"]
 DEADLINE = 900  # seconds for a load to reach a settled corpus; the stub stack takes about a minute
 RUN, PREWARM = "analytics.detect_communities", "description.prewarm"
@@ -90,7 +93,10 @@ def restarted() -> None:
 
 def main() -> int:
     assert call("reader", "GET", "/corpora")["items"] == [], "the walk needs an empty database"
-    call("admin", "PUT", f"/corpora/{CORPUS}", json={"title": "Demonstration"})
+    types = json.loads(TYPES.read_text(encoding="utf-8"))
+    call("admin", "PUT", f"/corpora/{CORPUS}", json={"title": "Demonstration", "entity_types": types})
+    looked = call("reader", "GET", f"/corpora/{CORPUS}/status/entity-types")
+    assert looked["labels"] == [entity["label"] for entity in types["entities"]], looked
     call("operator", "POST", f"/corpora/{CORPUS}/submissions:load", json={"label": "first run", "titles": TITLES})
     started = time.monotonic()
     while not loaded():
@@ -107,6 +113,8 @@ def main() -> int:
     before = jobs()
     counted = Counter(job["job_type"] for job in before)
     runs = [job for job in before if job["job_type"] == RUN]  # in enqueue order: the newest asks last
+    extracted = {job["profile_id"] for job in before if job["job_type"] == "entity.extract"}
+    assert extracted == {looked["extractor_profile"]}, extracted
     assert counted[PREWARM] == 1 and 1 <= len(runs) <= len(result["batches"]), counted
     events = call("operator", "GET", f"/jobs/{runs[-1]['job_id']}")["events"]  # a run works through the newest epoch
     [ran] = [event["payload"] for event in events if event["event_type"] == "analytics.run.completed.v1"]
