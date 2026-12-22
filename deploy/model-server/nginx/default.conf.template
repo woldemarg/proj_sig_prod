@@ -1,0 +1,56 @@
+map_hash_bucket_size 128;  # a line of keys.map is longer than the default; nginx reads this before the first map
+
+# `keys.map`, written by make-keys.sh, turns `Bearer <key>` into the user's name; without the file nginx does not start
+map $http_authorization $key_user {
+    default "";
+    include /etc/nginx/templates/keys.map;
+}
+
+limit_req_zone $key_user zone=embed:1m rate=20r/s;
+limit_req_zone $key_user zone=gliner:1m rate=200r/s;
+
+log_format users '$time_iso8601 key_user=$key_user ts_user=$http_tailscale_user_login '
+                 '"$request" $status $body_bytes_sent $request_time';
+
+server {
+    listen 8080;
+    server_tokens off;
+    access_log /dev/stdout users;
+    client_max_body_size 4m;
+    resolver 127.0.0.11 valid=10s;  # Docker's: a restarted model container may have a new address
+
+    location = /health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location = /embed/v1/embeddings {
+        if ($key_user = "") { return 401; }
+        limit_req zone=embed burst=40;
+        limit_req_status 429;
+        set $embed embed:8000;
+        proxy_pass http://$embed/v1/embeddings;
+        proxy_set_header Authorization "Bearer ${BACKEND_KEY}";
+        proxy_read_timeout 120s;
+    }
+
+    # The stack sends one text a request and gives a text up on 429, but tries again on 503
+    location = /gliner {
+        if ($key_user = "") { return 401; }
+        limit_req zone=gliner burst=100;
+        limit_req_status 503;
+        set $gliner gliner:8000;
+        proxy_pass http://$gliner/gliner;
+        proxy_set_header Authorization "";
+    }
+
+    location = /gliner/v1/ready {
+        if ($key_user = "") { return 401; }
+        set $gliner gliner:8000;
+        proxy_pass http://$gliner/gliner/v1/ready;
+        proxy_set_header Authorization "";
+    }
+
+    location / { return 404; }
+}

@@ -1,0 +1,79 @@
+# The model server: both open models of the stack on one GPU machine, behind a gateway that asks each user for a key.
+# README.md beside this file is the deployment; the stack that uses it sets IG_EMBEDDER_URL and IG_EXTRACTOR_URL.
+name: model-server
+
+x-service: &service
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  embed:
+    <<: *service
+    build: { context: ., target: embed }
+    # float32, as the stack's own server. The GPU shares the machine's memory, so vLLM's share is always set
+    command:
+      - vllm
+      - serve
+      - /models/qwen3
+      - --served-model-name
+      - Qwen/Qwen3-Embedding-0.6B  # the name the stack asks for
+      - qwen3-embed
+      - --runner=pooling
+      - --dtype=float32
+      - --gpu-memory-utilization=0.15
+      - --port=8000
+    environment:
+      VLLM_API_KEY: ${BACKEND_KEY:?run ./make-keys.sh first}
+    networks: [embed]
+    gpus: all
+    shm_size: 1gb
+    healthcheck: &health
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 600s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+
+  gliner:  # checks no caller itself, so only the gateway shares its network
+    <<: *service
+    build: { context: ., target: gliner }
+    command:
+      - python
+      - -m
+      - gliner.serve
+      - --model=/models/gliner
+      - --model-id=urchade/gliner_multi-v2.1
+      - --dtype=float32
+      - --max-model-len=384  # the extractor profile's window
+      - --target-memory-fraction=0.1  # of the memory free at start, which the machine shares
+      - --port=8000
+    environment:
+      RAY_SERVE_DEFAULT_HTTP_HOST: 0.0.0.0  # the server has no option for its address
+      RAY_DEFAULT_OBJECT_STORE_MAX_MEMORY_BYTES: "1000000000"
+    networks: [gliner]
+    gpus: all
+    shm_size: 2gb
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/gliner/v1/ready')"]
+
+  gateway:  # the only published port, on loopback: Tailscale Serve is the way in from other machines
+    <<: *service
+    image: nginx:1.30-alpine
+    environment:
+      BACKEND_KEY: ${BACKEND_KEY:?run ./make-keys.sh first}
+      NGINX_ENVSUBST_FILTER: ^BACKEND_KEY$$
+    volumes: ["./nginx:/etc/nginx/templates:ro"]  # the folder, so that a reload sees a replaced keys.map
+    ports: ["127.0.0.1:8080:8080"]
+    networks: [edge, embed, gliner]
+    healthcheck:
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+
+networks:
+  edge:
+  embed: { internal: true }
+  gliner: { internal: true }
