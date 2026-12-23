@@ -21,6 +21,7 @@ from graphtest import (
     MEAN,
     SCRIPT_MEANS,
     around,
+    jobs,
     latin,
     moved,
     read_on,
@@ -254,6 +255,14 @@ def test_a_profile_without_the_cap_writes_no_entity_profile_and_clears_the_rows(
     assert described(url)
     assert set(rows(url, "SELECT passport_profile, entity_profile FROM description.passports")) == {(profile, None)}
     assert not rows(url, "SELECT FROM description.node_entities")
+
+
+def test_a_profile_that_caps_the_stored_rows_without_the_names_per_type_fails_its_job_at_once(
+    url: str, growth: str
+) -> None:
+    grown(url, passport=CONFIG | {"entities": {"count": 5, "kept_per_node": 200}})
+    assert described(url)
+    assert jobs(url, concepts.JOB) == [("dead", 1, "profile_mismatch")]
 
 
 def test_under_adaptive_centring_each_passport_reads_its_centroid_and_its_run_s_means_in_one_frame(

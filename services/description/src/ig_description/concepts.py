@@ -145,6 +145,8 @@ def configured(conn: psycopg.Connection, profile_id: str) -> Any:
     found = conn.execute(PROFILE, (profile_id,)).fetchone()
     if found is None or found[0] != "passport":
         raise JobFailed("profile_mismatch", f"{profile_id} is not a passport profile", retryable=False)
+    if "kept_per_node" in found[1]["entities"] and "per_label" not in found[1]["entities"]:  # 06 §3.1
+        raise JobFailed("profile_mismatch", f"{profile_id} has no entities.per_label", retryable=False)
     return found[1]
 
 
