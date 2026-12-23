@@ -63,7 +63,8 @@ FROM description_api.summaries_v1 v JOIN description.summaries s USING (corpus_i
 WHERE (v.corpus_id, v.node_ref) = (%(corpus)s, %(node)s)
 """
 PASSPORT = """
-SELECT top_terms, top_entities, medoid_chunks, basis, passport_profile, updated_at FROM description_api.passports_v1
+SELECT top_terms, top_entities, medoid_chunks, basis, passport_profile, updated_at, entity_profile
+FROM description_api.passports_v1
 WHERE (corpus_id, node_ref) = (%(corpus)s, %(node)s)
 """
 BOUND = """
@@ -110,6 +111,27 @@ class Entity(BaseModel):
     score: float
 
 
+class Name(BaseModel):
+    entity_id: int
+    form: str
+    chunks: int
+    of_item: float
+
+
+class Label(BaseModel):
+    label: str
+    entities: int
+    chunks: int
+    density: float
+    top: list[Name]
+
+
+class EntityProfile(BaseModel):
+    entities: int
+    capped: bool
+    labels: list[Label]
+
+
 class Medoid(BaseModel):
     chunk_id: int
     cosine: float
@@ -122,6 +144,7 @@ class Passport(BaseModel):
     basis: Basis
     passport_profile: str
     updated_at: dt.datetime
+    entity_profile: EntityProfile | None
 
 
 class SummaryAnswer(BaseModel):

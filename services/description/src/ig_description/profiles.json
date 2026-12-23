@@ -1148,7 +1148,9 @@
         ]
       },
       "entities": {
-        "count": 5
+        "count": 5,
+        "kept_per_node": 5000,
+        "per_label": 5
       },
       "medoids": {
         "count": 3,

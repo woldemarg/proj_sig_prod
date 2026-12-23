@@ -75,7 +75,7 @@ READS = {
     "analytics_api.health_reports_v1": "run_id layer marker corpus_id value",
     # every column: node details pass a passport and a summary through as the views give them (07 §6.1)
     "description_api.passports_v1": "node_ref corpus_id top_terms top_entities medoid_chunks basis passport_profile"
-    " updated_at",
+    " updated_at entity_profile",
     "description_api.summaries_v1": "node_ref corpus_id state title text links basis summary_profile generated_at"
     " updated_at",
     "navigation.served": "corpus_id run_id layout_profile",  # its own tables, from 0032 (PL-79)

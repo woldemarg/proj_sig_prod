@@ -122,7 +122,8 @@ it behind the two keys (migration 0038). The live gate held on 2026-12-20, so `q
 A1–A2 Node descriptions follows (owner, 2026-12-23): it adds no stage. It builds the first two increments of the
 [agent's design](../agent/README.md), which are useful without the agent: what types of names a node holds and which
 are its own, and a description that says what the node is about and what holds it together. It stops for the owner at
-a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md).
+a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md). A1.1 stores how many of
+a concept's chunks mention each entity and counts its entities by type (migration 0039).
 
 **Status on 2026-12-20.**
 
