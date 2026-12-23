@@ -164,12 +164,13 @@ def _campaign_pass(cur: Cursor, corpus_id: str, campaign: str, kind: str, to: st
         epoch = event_type == EPOCH
         by = None if epoch else campaign  # what follows the campaign's epoch is normal work
         event = Event(event_id, event_type, corpus_id, correlation_id, payload, traceparent, by)
-        # a repassport's community passports show the same graph and members: no layout, no pre-warm (09 §8, rule 4)
-        done = event_type == PASSPORTS and payload["scope"] == "communities"
+        # a repassport ends on passports; its communities' show the same graph and members: no layout, no pre-warm
+        passports = kind == "repassport" and event_type == PASSPORTS  # (09 §8, rule 4)
+        done = passports and payload["scope"] == "communities"
         actions = [] if done else evaluate(event, store)
         for action in actions:
             apply(cur, action)
-        if epoch or event_type == PASSPORTS and not actions:  # without a run, the concept passports are the last
+        if epoch or passports and not actions:  # without a run, the concept passports are the last
             [(succeeded,)] = cur.execute(CLOSE, {"position": seq, "campaign": campaign}).fetchall()
             payload = {"campaign_id": campaign, "kind": kind, "jobs_succeeded": succeeded, "jobs_dead": 0}
             completed = envelope(

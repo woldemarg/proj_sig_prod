@@ -629,15 +629,16 @@ def _campaign_jobs(conn: Conn, corpus_id: str, campaign_id: uuid.UUID, kind: str
         key = f"entity.resolve|{corpus_id}|{campaign_id}"  # its sequence: the last batch it replays (10 §5)
         resolve = {"job_type": "entity.resolve", "scope": whole, "ordering_key": key, "sequence": applied["batch_seq"]}
         return [common | resolve | {"input": {"cause": "reresolve"}}]
-    # a restructure's sweep or a repassport's concept refresh: one job on the stage's key, at its highest sequence
+    # the other two: one job on the stage's key, at its highest sequence
     job_type = REFRESH if kind == "repassport" else "graph.build_structural"
     key = f"{job_type}|{corpus_id}"
     query = "SELECT max(sequence) AS seq FROM pipeline.jobs WHERE ordering_key = %s"
     [highest] = conn.execute(query, (key,)).fetchall()
     seq = highest["seq"]
-    sweep = {"batch_seq": None, "through_change_seq": seq, "cause": "threshold_sweep"}
-    given = {"epoch": seq} if kind == "repassport" else sweep  # a refresh's sequence is its epoch
-    return [common | {"job_type": job_type, "scope": whole, "ordering_key": key, "sequence": seq, "input": given}]
+    job = common | {"job_type": job_type, "scope": whole, "ordering_key": key, "sequence": seq}
+    if kind == "repassport":  # the refresh of every concept, whose sequence is the newest epoch
+        return [job | {"input": {"epoch": seq}}]
+    return [job | {"input": {"batch_seq": None, "through_change_seq": seq, "cause": "threshold_sweep"}}]
 
 
 @router.post(

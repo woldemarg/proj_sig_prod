@@ -271,6 +271,25 @@ def test_without_a_run_a_repassport_rebinds_and_closes_in_the_pass_that_reads_it
     assert [(t, c) for t, status, c, *_ in rows(url, JOBS) if status == "queued"] == [("graph.grow_latent", None)]
 
 
+def test_passports_end_a_repassport_alone_and_a_campaign_of_another_kind_reads_its_own_as_any_event(
+    url: str, client: TestClient
+) -> None:
+    corpus_with_batches(url, 2, growth={}, analytics={}, passport={})
+    campaign = start(client, "regrow", registered(url, "growth")).json()["campaign_id"]
+    run = str(uuid.UUID(int=2))
+    payload = {"scope": "communities", "basis": {"epoch": 2, "run_id": run}, "nodes_updated": 1, "summaries_staled": 0}
+    payload["passport_profile"] = registered(url, "passport")
+    for layouts in (0, 1):  # its community passports start nothing, then the layout bound meanwhile
+        if layouts:
+            bind(url, layout={})
+        seq = publish(url, envelope(PASSPORTS, f"run:{run}", payload))
+        with connect(url) as admin:  # as `complete_job` does for the event of a campaign's job
+            admin.execute("UPDATE pipeline.events SET campaign_id = %s WHERE event_seq = %s", (campaign, seq))
+        schedule(url)
+        assert rows(url, STATUS, campaign) == [("running",)]
+        assert len(campaign_jobs(url, campaign, "navigation.build_layout")) == layouts
+
+
 def test_a_repassport_cancelled_before_its_switch_rebinds_nothing(url: str, client: TestClient) -> None:
     before = corpus_with_batches(url, 1, growth={}, passport={})["passport"]
     campaign = start(client, "repassport", registered(url, "passport")).json()["campaign_id"]

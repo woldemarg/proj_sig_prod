@@ -125,11 +125,14 @@ def refresh_communities(task: Task) -> None:
         raise JobFailed("conflict", f"the concept passports are at epoch {applied}, the run at {epoch}", retryable=True)
     members = conn.execute(MEMBERS, (run_id,)).fetchall()
     basis = {"epoch": epoch, "run_id": run_id}
-    payload = {"scope": "communities", "basis": basis, "nodes_updated": 0, "summaries_staled": 0}
-    payload |= {"passport_profile": profile_id, "members_without_parts": 0}
-    updated_event = (concepts.UPDATED, f"run:{run_id}", payload)
+
+    def event(updated: int, staled: int, missing: int) -> tuple[str, str, dict[str, Any]]:
+        payload = {"scope": "communities", "basis": basis, "nodes_updated": updated, "summaries_staled": staled}
+        payload |= {"passport_profile": profile_id, "members_without_parts": missing}
+        return concepts.UPDATED, f"run:{run_id}", payload
+
     if not current and not any(a or b for _, _, a, _, b in members):  # pruned, or every community ended since
-        with task.finish([updated_event] if job.get("campaign_id") else []):
+        with task.finish([event(0, 0, 0)] if job.get("campaign_id") else []):
             return
     updated = missing = 0
     for level in (1, 2):
@@ -144,18 +147,17 @@ def refresh_communities(task: Task) -> None:
     task.check()
     with conn.transaction():
         locked(task, epoch)
-        for event, _, to_ids in conn.execute(LINEAGE, (run_id,)).fetchall():
+        for change, _, to_ids in conn.execute(LINEAGE, (run_id,)).fetchall():
             node = f"community:{to_ids[0]}" if to_ids else ""
-            if event == "continuation":
+            if change == "continuation":
                 staled += shifted(conn, corpus, node, config["sketch"]["size"])
-            elif event in ("expansion", "contraction"):
+            elif change in ("expansion", "contraction"):
                 staled += conn.execute(STALE, (corpus, node, run_id)).rowcount
         named = {"corpus": corpus}
         conn.execute(f"UPDATE description.summaries SET state = 'closed' {ENDED} AND state <> 'closed'", named)
         updated += conn.execute(f"DELETE FROM description.passports {ENDED}", named).rowcount
         conn.execute(f"DELETE FROM description.node_terms {ENDED}", named)
-    payload |= {"nodes_updated": updated, "summaries_staled": staled, "members_without_parts": missing}
-    with task.finish([updated_event]) as tx:
+    with task.finish([event(updated, staled, missing)]) as tx:
         tx.execute(APPLY, (corpus, run_id))
 
 
