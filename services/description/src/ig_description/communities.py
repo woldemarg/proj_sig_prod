@@ -25,6 +25,7 @@ import numpy as np
 import psycopg
 from ig_common.centring import centred
 from ig_common.worker import JobFailed, LeaseLost, Task
+from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
 from ig_description import concepts, passport
@@ -43,10 +44,10 @@ JOIN analytics_api.communities_v1 p ON (p.run_id, p.community_id) = (m.run_id, c
 WHERE m.run_id = %s ORDER BY 1
 """  # each member concept's community of level 1 and of level 2, and whether each is still active
 STORED = """
-SELECT substr(node_ref, 9)::bigint, member_count, top_entities, medoid_chunks,
-       coalesce((entity_profile->>'capped')::boolean, true)
+SELECT substr(node_ref, 9)::bigint AS concept, member_count, top_entities, medoid_chunks,
+       coalesce((entity_profile->>'capped')::boolean, true) AS capped
 FROM description.passports WHERE corpus_id = %s AND node_ref = ANY(%s)
-"""  # the last: whether the concept stores fewer entities than it holds, as it does without an entity profile
+"""  # `capped`: whether the concept stores fewer entities than it holds, as it does without an entity profile
 TERMS = """
 SELECT substr(node_ref, 9)::bigint, term, tf FROM description.node_terms WHERE corpus_id = %s AND node_ref = ANY(%s)
 """
@@ -186,7 +187,8 @@ def levelled(
     limits = config["entities"]
     with conn.transaction():
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        stored = {row[0]: row[1:] for row in conn.execute(STORED, (corpus, [f"concept:{c}" for c in held])).fetchall()}
+        named_rows = conn.cursor(row_factory=dict_row)
+        stored = {r["concept"]: r for r in named_rows.execute(STORED, (corpus, [f"concept:{c}" for c in held]))}
         framed = concepts.frame(conn, growth_run, list(stored))
         if framed is None:
             return 0, 0
@@ -194,35 +196,36 @@ def levelled(
         terms: dict[int, Counter[str]] = defaultdict(Counter)
         for concept, term, tf in conn.execute(TERMS, (corpus, [f"concept:{c}" for c in stored])).fetchall():
             terms[concept][term] = tf
-        shown = sorted({e["entity_id"] for _, entities, *_ in stored.values() for e in entities})
+        shown = sorted({e["entity_id"] for part in stored.values() for e in part["top_entities"]})
         forms = {e: (form, s) for e, form, s in conn.execute(ENTITIES, (shown,)).fetchall()}
-        chunks = sorted({m["chunk_id"] for _, _, medoids, _ in stored.values() for m in medoids})
+        chunks = sorted({m["chunk_id"] for part in stored.values() for m in part["medoid_chunks"]})
         found = conn.execute(VECTORS, (corpus, chunks)).fetchall()
         summed = entities_of(conn, corpus, groups) if "kept_per_node" in limits else None
     read = centred(np.array([v for _, v, _ in found], dtype=np.float64), [t for *_, t in found], means)
     vectors: dict[int, np.ndarray] = dict(zip((chunk for chunk, *_ in found), read, strict=True))
-    parts, missing = {}, 0
+    terms_kept, parts, missing = {}, {}, 0
     for community, members in sorted(groups.items()):
         own = [c for c in members if c in stored]
         missing += len(members) - len(own)
         counts = sum((terms[c] for c in own), Counter[str]())
         frequency = Counter[int]()
         for c in own:
-            frequency.update({e["entity_id"]: e["chunks"] for e in stored[c][1]})
+            frequency.update({e["entity_id"]: e["chunks"] for e in stored[c]["top_entities"]})
         ranked = [(e, forms[e][0], n, forms[e][1]) for e, n in frequency.items() if e in forms]
         profile = None  # as under a passport profile without `entities.kept_per_node`
         if summed is not None:  # a lower bound when a member stores fewer entities than it holds, or nothing
-            capped = len(own) < len(members) or any(stored[c][3] for c in own)
-            memberships = sum(stored[c][0] for c in own)
+            capped = len(own) < len(members) or any(stored[c]["capped"] for c in own)
+            memberships = sum(stored[c]["member_count"] for c in own)
             profile = passport.entity_profile(summed[community], memberships, limits["per_label"], capped)
-        parts[f"community:{community}"] = (
-            passport.kept(counts, config["terms"]["kept_per_node"]),
-            passport.top_entities(ranked, limits["count"]),
-            profile,
-            chosen(own, stored, centroids, vectors, config["medoids"]),
-            len(members),
-            passport.sketch(members, config["sketch"]["size"]),
-        )
+        node = f"community:{community}"
+        terms_kept[node] = passport.kept(counts, config["terms"]["kept_per_node"])
+        parts[node] = {
+            "top_entities": Jsonb(passport.top_entities(ranked, limits["count"])),
+            "entity_profile": profile and Jsonb(profile),
+            "medoid_chunks": Jsonb(chosen(own, stored, centroids, vectors, config["medoids"])),
+            "member_count": len(members),
+            "members_sketch": passport.sketch(members, config["sketch"]["size"]),
+        }
     with conn.transaction():
         locked(task, basis["epoch"])
         if done(conn, corpus, refs, basis["run_id"]):  # a later attempt wrote it after this one's lease ran out
@@ -231,7 +234,7 @@ def levelled(
         conn.execute(
             "DELETE FROM description.node_terms WHERE corpus_id = %(corpus)s AND node_ref = ANY(%(refs)s)", named
         )
-        flat = [(node, t, n) for node, (kept, *_) in parts.items() for t, n in kept.items()]
+        flat = [(node, t, n) for node, kept in terms_kept.items() for t, n in kept.items()]
         conn.execute(
             LEVEL_TERMS,
             named | {"nodes": [r[0] for r in flat], "terms": [r[1] for r in flat], "tfs": [r[2] for r in flat]},
@@ -240,12 +243,10 @@ def levelled(
         f: dict[str, int] = dict(conn.execute(TOTALS, named).fetchall())
         total = sum(n for *_, n in flat)
         conn.execute(concepts.LEVEL, named | {"nodes": len(refs), "total": total})
-        for node, (kept, entities, profile, medoids, count, sketch) in parts.items():
-            top = passport.top_terms(kept, f, total / len(refs), config["terms"]["count"])
-            given: dict[str, Any] = {"corpus": corpus, "node": node, "passport_profile": profile_id}
-            given |= {"top_terms": Jsonb(top), "top_entities": Jsonb(entities), "medoid_chunks": Jsonb(medoids)}
-            given |= {"entity_profile": profile and Jsonb(profile), "member_count": count, "members_sketch": sketch}
-            conn.execute(concepts.PASSPORT, given | {"basis": Jsonb(basis)})
+        for node, part in parts.items():
+            top = passport.top_terms(terms_kept[node], f, total / len(refs), config["terms"]["count"])
+            given = {"corpus": corpus, "node": node, "passport_profile": profile_id, "top_terms": Jsonb(top)}
+            conn.execute(concepts.PASSPORT, given | part | {"basis": Jsonb(basis)})
     return len(refs), missing
 
 
@@ -265,15 +266,15 @@ def entities_of(
 
 def chosen(
     own: list[int],
-    stored: dict[int, tuple[Any, ...]],
+    stored: dict[int, DictRow],
     centroids: dict[int, list[float]],
     vectors: dict[int, np.ndarray],
     medoids: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """The representative chunks among the members' own, nearest the member-count-weighted mean of the members'
     centroids (06 §7.3); `vectors`: the chunks' as the growth read them (`centred`)."""
-    weighted = [(stored[c][0], centroids[c]) for c in own if c in centroids]
-    ids = [m["chunk_id"] for c in own for m in stored[c][2] if m["chunk_id"] in vectors]
+    weighted = [(stored[c]["member_count"], centroids[c]) for c in own if c in centroids]
+    ids = [m["chunk_id"] for c in own for m in stored[c]["medoid_chunks"] if m["chunk_id"] in vectors]
     if not weighted or not ids:
         return []
     weights = np.array([w for w, _ in weighted], dtype=np.float64)
