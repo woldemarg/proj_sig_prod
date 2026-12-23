@@ -194,10 +194,9 @@ It holds rows of concepts only, written by the concept refresh in the node's tra
 ([06 §7.2](../ssd/services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts)).
 A concept stores its `entities.kept_per_node` highest counts, ties to the lower `entity_id`. The cut is by count
 because the stored rows feed sums; which names lead a list is decided when the list is made (section 4.3). The cap
-is a bound for a corpus far larger than the measured one, where it cuts nothing: at 200 it would cut a third of the
-concepts, and a domain would show two thirds of its entities (section 11.1). It is
-derived data and can be rebuilt from the links. The primary key leads with the node, so a node's rows are read by
-it without a further index.
+cuts nothing on the measured corpus, whose largest concept holds 4,993 entities; at 200 it would cut a third of the
+concepts, and a domain would show two thirds of its entities (section 11.1). It is derived data and can be rebuilt from
+the links. The primary key leads with the node, so a node's rows are read by it without a further index.
 
 ### 4.3 The profile
 

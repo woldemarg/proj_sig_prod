@@ -42,10 +42,11 @@ The owner then reads the cards on the page: do they tell the domains apart.
 
 ### Result (2026-12-23)
 
-**The gate holds: all eleven rules.** The rules were committed at `7d6a442`, before the run. The stack was built from
-that commit, whose services are those of #353. The copy was equal to its source on six row counts and on a checksum of
-its passports before it was migrated. Its ingestion process reported itself not ready, since the stub gateway has no
-route of the corpus's embedding profile; the gate loads no document.
+**The gate holds: all eleven rules.** The rules were committed before the run, as `7d6a442`; the branch was rebased
+later, with their text unchanged. The stack was built from that commit, whose services were those of #353. The copy was
+equal to its source on six row counts and on a checksum of its passports before it was migrated. Its ingestion process
+reported itself not ready, since the stub gateway has no route of the corpus's embedding profile; the gate loads no
+document.
 
 | # | Rule | Read |
 |---|---|---|
@@ -72,6 +73,12 @@ status and a missing profile among what they compare: eleven of eleven. The camp
 **A criterion the rules left out.** The plan also asks that no call of a model is recorded. The rules above say only
 that no paid model can be reached. Read afterwards, the gateway's log holds two chat requests, both of the visit just
 named, more than a minute after the campaign had closed, and both answered by the stub. The campaign made none.
+
+**Reading it again.** [`tools/compose/passports.py`](../../tools/compose/passports.py) reads rules 2, 3, 9 and 10 on
+any quiet corpus, and on the copy it gives the figures above. The other rules compare with a state saved before the
+campaign, texts of summaries among it, so their script stays outside the repository. After the run the reviews of #350
+to #353 changed code: a map node says whether its counts are lower bounds (`entity_counts_partial`), and an incomplete
+passport profile fails at once. Neither changes what a passport holds, and the campaign was not run again.
 
 **A second count.** A reviewer recounted rules 2 to 5, 9 and 10 with queries of their own, written before reading the
 script: no difference, in the 336,204 stored rows either.
