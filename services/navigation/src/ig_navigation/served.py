@@ -116,6 +116,7 @@ SELECT (SELECT max(level) FROM navigation.layout_nodes
 # concept's member count; `top_terms` the passport's terms in its order; `title` and `summary_state` the summary's;
 # `entity_counts` the passport's entity profile by type, with three names for each of the three types that lead it, and
 # `documents` the titles of its representative chunks' documents, three at most: a node's card without a model.
+# `entity_counts_partial`: a community's counts are lower bounds under a `capped` profile; a concept's are whole.
 # `OFFSET 0` keeps their lookup by chunk: joined freely, tables without statistics are read whole, once a node.
 # ponytail: a level's circles are scanned for the window; a spatial index when a level holds too many.
 MAP = """
@@ -128,6 +129,7 @@ SELECT n.node_ref, n.level, n.x, n.y, n.r, coalesce(c.memberships, k.member_coun
                'top', CASE WHEN t.i <= 3 THEN jsonb_path_query_array(t.kind->'top', '$[0 to 2].form') ELSE '[]' END))
            FROM jsonb_array_elements(p.entity_profile->'labels') WITH ORDINALITY AS t (kind, i)), '{}')
        END AS entity_counts,
+       n.level > 0 AND coalesce((p.entity_profile->>'capped')::boolean, false) AS entity_counts_partial,
        ARRAY(
            SELECT d.title FROM jsonb_array_elements(p.medoid_chunks) WITH ORDINALITY AS m (chunk, i)
            CROSS JOIN LATERAL (

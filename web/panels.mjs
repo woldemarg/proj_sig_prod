@@ -90,13 +90,13 @@ function kinds(profile, least, entity) {
   const head = el("tr");
   head.append(...["Type", "Entities", "Per chunk"].map((text) => el("th", text, { scope: "col" })));
   table.append(head);
-  for (const of of profile.labels) {
+  for (const kind of profile.labels) {
     const row = el("tr");
-    const density = Number(of.density.toPrecision(2)); // a rare type of a large node is not 0
-    row.append(el("th", of.label, { scope: "row" }), el("td", `${at}${of.entities}`), el("td", `${at}${density}`));
+    const density = Number(kind.density.toPrecision(2)); // a rare type of a large node is not 0
+    row.append(el("th", kind.label, { scope: "row" }), el("td", `${at}${kind.entities}`), el("td", `${at}${density}`));
     const names = el("tr");
     const cell = el("td", null, { colSpan: 3 });
-    cell.append(...of.top.map(entity));
+    cell.append(...kind.top.map(entity));
     names.append(cell);
     table.append(row, names);
   }

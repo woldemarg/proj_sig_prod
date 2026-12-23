@@ -149,7 +149,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 
 | Method and path | Parameters | Response (main fields) |
 |---|---|---|
-| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state, entity_counts, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
+| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state, entity_counts, entity_counts_partial, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, position, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
@@ -207,10 +207,11 @@ concept's: its member count). `top_terms` comes from the node's passport. `title
 [Proposed, PL-137] Two fields say what a node is without a model. `entity_counts` is `{label: {entities, density, top}}`
 from the passport's entity profile ([06 §5](06-description-reconciliation-ssd.md#5-data-model-and-persistence)): every
 type of the node, with `top`, three names by the profile's rank, for the three types that hold most of its entities and
-empty for the others, so that a level's answer stays small; null where the passport has no entity profile. The figures
-are lower bounds where the profile is `capped`. `documents` is the titles of the documents its representative chunks
-come from, in the chunks' order, each once, three at most, looked up by chunk. The node's details hold the whole
-profile, `capped` among it.
+empty for the others, so that a level's answer stays small; null where the passport has no entity profile.
+`entity_counts_partial` says that the figures are lower bounds: a community's are where its profile is `capped`, and a
+concept's never are, since they are counted before the cut. `documents` is the titles of the documents its
+representative chunks come from, in the chunks' order, each once, three at most, looked up by chunk. The node's details
+hold the whole profile, `capped` among it.
 [Proposed] The parent is a community, since the map holds no level below a concept: another node is `invalid_request`,
 and a community that the served layout does not hold is `not_found`. `bbox` is four finite numbers `x0,y0,x1,y1` with
 `x0 <= x1` and `y0 <= y1`, in the frame of the unit circle; any other is `invalid_request`, refused before the basis,

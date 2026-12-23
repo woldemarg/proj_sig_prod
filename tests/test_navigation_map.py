@@ -29,13 +29,13 @@ def mapped(c: Any, **params: Any) -> dict[str, Any]:
     return answer.json()  # type: ignore[no-any-return]
 
 
-def profile(**names: list[str]) -> Jsonb:
+def profile(capped: bool = False, /, **names: list[str]) -> Jsonb:
     """An entity profile of a type a keyword, in their order, each with its leading names."""
     top = {of: [{"entity_id": 1, "form": n, "chunks": 1, "of_item": 1.0} for n in held] for of, held in names.items()}
     labels = [
         {"label": of, "entities": (n := len(t)), "chunks": 3 * n, "density": n / 4, "top": t} for of, t in top.items()
     ]
-    return Jsonb({"entities": sum(map(len, top.values())), "capped": False, "labels": labels})
+    return Jsonb({"entities": sum(map(len, top.values())), "capped": capped, "labels": labels})
 
 
 def meeting(
@@ -61,7 +61,9 @@ def test_a_level_of_the_served_layout_gives_its_circles_sizes_terms_titles_and_b
         conn.execute("UPDATE ingestion.documents SET title = 'about ' || external_id")
     medoids = Jsonb([{"chunk_id": c, "cosine": 0.5} for c in (m.b0, m.a1, m.a0, m.b1, *others)])
     with connect(url) as admin:
-        admin.execute(TERMS, (t1, medoids, profile(zone=["p", "q", "r", "s"], a=["t", "u"], bb=["v"], c=["w"])))
+        whole = "UPDATE description.passports SET entity_profile = %s WHERE node_ref = %s"
+        admin.execute(whole, (profile(True, a=["p"]), k1))
+        admin.execute(TERMS, (t1, medoids, profile(True, zone=["p", "q", "r", "s"], a=["t", "u"], bb=["v"], c=["w"])))
         admin.execute(TERMS, (t2, Jsonb([]), profile()))
     circles = [row for row in rows(url, LAYOUT, m.r1) if row[0] != ref("concept", m.gone)]
     with client(url) as c:
@@ -82,9 +84,11 @@ def test_a_level_of_the_served_layout_gives_its_circles_sizes_terms_titles_and_b
                 "bb": {"entities": 1, "density": 0.25, "top": ["v"]},
                 "c": {"entities": 1, "density": 0.25, "top": []},
             },
+            "entity_counts_partial": True,
             "documents": ["about b", "about a", "about y"],  # its representative chunks', in their order, each once
         }
-        assert (nodes[t2]["entity_counts"], nodes[t2]["documents"]) == ({}, [])  # a profile of no entity
+        shown = ("entity_counts", "entity_counts_partial", "documents")
+        assert [nodes[t2][k] for k in shown] == [{}, False, []]  # a profile of no entity
         assert top["edges"] == [edge("BRIDGES", t1, t2, 0.1)] and top["truncated"] is False
         assert top["basis"] == {"epoch": 3, "run_id": m.r1}
 
@@ -94,7 +98,7 @@ def test_a_level_of_the_served_layout_gives_its_circles_sizes_terms_titles_and_b
         assert [nodes[m1][k] for k in ("size", "title", "top_terms", "summary_state")] == [4, "A title", ["t"], "fresh"]
         assert [nodes[m3][k] for k in ("size", "title", "top_terms", "summary_state")] == [0, None, [], "absent"]
         for node in (m1, m3):  # a passport without an entity profile, and none
-            assert (nodes[node]["entity_counts"], nodes[node]["documents"]) == (None, [])
+            assert [nodes[node][k] for k in shown] == [None, False, []]
         assert middle["edges"] == [edge("BRIDGES", m1, m2, 0.3), edge("BRIDGES", m2, m3, 0.2)]
 
         children = mapped(c, parent=t1)  # the level follows from the parent
@@ -106,6 +110,8 @@ def test_a_level_of_the_served_layout_gives_its_circles_sizes_terms_titles_and_b
         assert refs(concepts) == meeting(circles, 0) and set(refs(concepts)) == {k1, k2, k3, k5}
         nodes = {node["node_ref"]: node for node in concepts["nodes"]}
         assert [nodes[k1][k] for k in ("level", "size", "top_terms", "summary_state")] == [0, 3, ["t"], "absent"]
+        counted = {"a": {"entities": 1, "density": 0.25, "top": ["p"]}}  # a topic's types are counted whole, cut or not
+        assert [nodes[k1][k] for k in shown[:2]] == [counted, False]
         assert concepts["edges"] == [edge("BRIDGES", k1, k2, 0.6), edge("BRIDGES", k2, k3, 0.3)]
         assert refs(mapped(c, parent=m2)) == [k3]
         assert mapped(c, level=3)["nodes"] == []

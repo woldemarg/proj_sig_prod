@@ -169,14 +169,15 @@ Orientation. The top of the hierarchy, or the parts of one node.
 | | |
 |---|---|
 | Input | `parent?` (a community's `node_ref`; without it, the top level), `limit?` |
-| Output | `nodes[]` `{node_ref, level, size, title, lead, top_terms, entity_counts, documents, summary_state}`, `edges[]` `{source, target, weight}`, `truncated`, `basis` |
+| Output | `nodes[]` `{node_ref, level, size, title, lead, top_terms, entity_counts, entity_counts_partial, documents, summary_state}`, `edges[]` `{source, target, weight}`, `truncated`, `basis` |
 
 `size` is the node's memberships, as the map draws it. `title` and `lead` come from the node's description, null without
 one; `lead` is its first paragraph ([Descriptions §5.1](02-node-descriptions-ssd.md#51-what-a-description-is)).
 `entity_counts` is `{label: {entities, density, top}}` from the passport's entity profile
 ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)): it answers "where are the entities of
 this type concentrated" for a whole level in one call. `entities` grows with a node; `density`, the type's mentions per
-chunk of the node, is the figure to compare nodes by. `edges` are `BRIDGES` between the returned nodes, heaviest first.
+chunk of the node, is the figure to compare nodes by. `entity_counts_partial` marks a community whose figures are lower
+bounds. `edges` are `BRIDGES` between the returned nodes, heaviest first.
 
 **A map without descriptions.** A node has a `title` and a `lead` only once it is described. By default the domains
 are described in advance and nothing below them, and a profile may pre-warm nothing

@@ -173,6 +173,7 @@ class MapNode(BaseModel):
     top_terms: list[str]
     summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
     entity_counts: dict[str, EntityCount] | None
+    entity_counts_partial: bool
     documents: list[str]
 
 
