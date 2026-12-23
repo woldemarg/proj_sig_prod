@@ -142,3 +142,102 @@ exact form. Its two names then stand side by side in a table and count apart. Th
 and nothing in this milestone changes it.
 
 **Open for the owner:** do the cards tell the domains apart? A2 starts on that answer.
+
+## Gate A2: descriptions of version 3
+
+### Rules (2026-12-24, before the first call of a model)
+
+**Corpus.** The same copy, with the passports the A1 gate left on it, migrated from 0039 to 0040; its stack is built
+from this milestone's branch. The gateway serves the shipped `summary` route with the deployment's key; every other
+route stays the stub's. The original stack is not touched.
+
+**Language.** The profiles of version 3 are Ukrainian copies of the shipped `summary:v3`: `language` is `tag` `uk`,
+`name` `Ukrainian`, `script` `CYRILLIC`, `own` `іїєґ`, `foreign` `ыэъё`. Everything else is the shipped profile's,
+except what an arm changes. They are registered through the coordinator.
+
+**Budget.** 1,500 requests of the provider, about 3 USD, counted from the gateway's own metrics into a ledger outside
+the repository; the script stops before a request that would pass it. The estimate is 320 requests.
+
+**Order.** A profile's id holds its name, so under a new name every earlier text reads `stale` and every node is cold.
+
+| Step | Bound `summary` profile | What is done |
+|---|---|---|
+| 1 | none: the binding is removed on the copy | an operator's run on the unchanged graph, and a request for a summary |
+| 2 | `a2-count` | calls of a cold node of each level, of its repeat, and of two requests at once |
+| 3 | `a2-count-generate` | the same for a cold domain whose parts are written first |
+| 4 | the five arms below, in their order | every node of the arm, one after another, each text saved before the next arm |
+| 5 | `v3-uk`: the shipped values, with their pre-warm | an operator's run, whose passports derive the pre-warm |
+| 6 | the same | a second operator's run on the unchanged graph |
+
+The plan would enqueue the pre-warm by hand, since a rebind publishes no event. An operator's run publishes one, so
+the pre-warm of step 5 is derived by the product's own rule, which is the stronger test.
+
+| Arm | Profile | Nodes | What differs from the shipped version 3 |
+|---|---|---|---|
+| V2 | `a2-version-2` | 29 | the shipped version 2, without a pre-warm |
+| P3 | `a2-passport` | 29 | nothing: three parts, `largest`, `passport` |
+| P5 | `a2-five` | 17 | `context.parts` 5 |
+| DV | `a2-diverse` | 17 | `context.part_selection` `diverse` |
+| GN | `a2-generate` | 17 | `context.missing_parts` `generate` |
+
+No arm pre-warms anything. The last three hold the communities and the domains alone, since a topic has no parts.
+**Within an arm the nodes are asked for from the top down**, domains, then communities, then topics, so that every text
+of every arm but GN is written from passports, and GN alone writes its parts first.
+
+**Sample.** Chosen by rule from the graph alone, before any text was written.
+
+- *Domains*: those with more than three communities, since three parts, five and `diverse` differ only there. There are
+  eight, and all are taken.
+- *Communities*: nine of those with more than three topics and at least ten memberships.
+- *Topics*: twelve of the active ones with at least ten chunks.
+- A node is *of two scripts* when its three sources differ in the script of most of their letters. A third of the
+  communities and of the topics are of two scripts. Within each group the nodes are ranked by size, and the ones in
+  the middle of as many equal ranges as are needed are taken.
+
+| Level | Eligible | Of two scripts | Taken | Of two scripts among them | Nodes, largest first |
+|---|---|---|---|---|---|
+| Domains | 8 | 3 | 8 | 3 | 125, 65, 31, 159, 181, 13, 21, 37 |
+| Communities | 59 | 31 | 9 | 3 | 133, 107, 205, 47, 11, 213, 35, 8, 216 |
+| Topics | 925 | 593 | 12 | 4 | 4279, 195, 2984, 1693, 2587, 2406, 1720, 107, 5797, 7466, 49, 2410 |
+
+The share of two scripts is the plan's. The corpus has more of them: over half of the eligible communities and nearly
+two thirds of the topics. The sample therefore shows less of the mixed case than a reader of the map meets.
+
+**The gate passes when all seven rules hold.**
+
+| # | Rule | Passes when |
+|---|---|---|
+| 1 | Criterion 3 | after each arm and at the end, every stored version 3 text has a source; every mark names one; every source was a part of the node at the text's basis: a document with a current chunk in the topic, or a part of the community in the run |
+| 2 | Criterion 4 | the second operator's run turns no text stale, and its pre-warm makes no call |
+| 3 | Criterion 5 | with no `summary` profile bound the run completes, a request answers `conflict`, and the ledger records no call |
+| 4 | A cold node costs one call | one for a topic, a community and a domain; none for the repeat; one for two requests at once |
+| 5 | The parts first | a cold domain under `generate` costs one call for each text it rests on and one of its own (13 with three communities of three or more topics), and two requests at once cost the same |
+| 6 | The route's bound | the `summary` route's `max_tokens` is not below the profiles' `output.max_tokens` in any routes file |
+| 7 | The budget | the ledger holds at most 1,500 requests |
+
+A repair is a request of its own. Rules 4 and 5 count first requests; the repairs, which the rows' `usage` tells, are
+given beside them.
+
+**Read, and deciding nothing by itself.** The rules say whether version 3 works, not whether it reads better. Each text
+is read for the five questions of the [design §10](../agent/02-node-descriptions-ssd.md#10-testing-and-acceptance),
+answered yes, partly or no:
+
+| Question | Read as |
+|---|---|
+| Q1 Does it say what the node is about? | the first paragraph, against the sources |
+| Q2 Does it say what joins the parts, or that little does? | the second paragraph, against what the parts share and their ties |
+| Q3 Does it say what the sources leave out? | the last paragraph, against the parts not described |
+| Q4 Is every statement in a source? | each statement, against the source it marks, or for version 2 the request |
+| Q5 Would a reader choose well where to look next? | the reader's judgement |
+
+Two assistant readers read every text apart from each other, with the request it was written from, the arms' names
+hidden and their order shuffled within a node. A text of version 2 shows itself by its shape, so the reading is not
+blind to that. The report gives the counts of each answer, and for each pair of arms (P3 against V2; P5, DV and GN
+against P3) the nodes where the second reads better, the same and worse by question. **The owner then reads the sample
+and decides**: whether version 3 becomes the default, three or five parts, `largest` or `diverse`, `passport` or
+`generate`. No threshold is set: on 17 nodes one node would decide it.
+
+**Also reported:** tokens in and out and time per call, by level and arm; first answers that missed the language or a
+mark, and numbers the request does not hold, by arm, and how many of 20 such numbers are real misses; texts rejected
+after the repair; the pre-warm's time, and beside it version 2's, computed as its 37 nodes at the time per call of arm
+V2 over the four slots; titles whose script is not the profile's.
