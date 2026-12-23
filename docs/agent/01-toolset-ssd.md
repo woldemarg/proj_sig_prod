@@ -280,7 +280,7 @@ The registry by name. The way in for a question that starts from a name.
 
 The name is brought to the shared word form (`words` in `ig_common.forms`), as a question's names are in the bridge
 search, so a name's case forms meet its form
-([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)). Two matches, in this order:
+([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)). Three matches, in this order:
 
 - `exact`: a form of the entity equals the name's words;
 - `words`: a form holds every word of the name as a whole word, in any order;

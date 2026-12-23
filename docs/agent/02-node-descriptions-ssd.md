@@ -227,6 +227,10 @@ it without a further index.
   (`graph_api.entity_nodes_v1`), 1 at most. It is exact for a concept. Above one, `chunks` is a sum that counts a
   chunk once for each concept it activates (section 4.4), so `of_item` is an overestimate and reaches 1 early.
   `form` is the canonical form at the basis.
+- For a concept the label's `entities` and `chunks` are exact: they are counted before the stored rows are cut to
+  `entities.kept_per_node`.
+- A node whose chunks mention no entity stores an empty profile (`entities` 0, `labels` []). Null means only that the
+  passport profile asks for none, or that the passport was written before the profile existed.
 
 **Why not by count, and why not by specificity.** The names that tell a node from its neighbours are the ones that
 live in it. A count puts first the names that are frequent everywhere. The rank of DE-3, `chunks` times
@@ -247,8 +251,6 @@ or more of their mentions in one domain, and are what that domain is about. The 
 node's names: the card of the map, the lines a description is given (section 5.3) and `facet` by entity
 ([Toolset §5.5](01-toolset-ssd.md#55-facet)). Whether the cards then tell the domains apart to a reader is read in
 increment A1.
-- For a concept the label's `entities` and `chunks` are exact: they are counted before the stored rows are cut to
-  `entities.kept_per_node`.
 
 ### 4.4 Communities
 
@@ -666,7 +668,9 @@ opened. A rebind and a `repassport` campaign start none either.
 rests on passports. The pre-warm therefore also selects, among the nodes of its levels, those that are `upgradable`
 (section 5.7), and rewrites each in one call from the descriptions its parts have gained since. A domain whose
 communities readers and the agent have opened is, a run later, written from their texts; a domain nobody went into
-keeps its first text and costs nothing more. At most one call per pre-warmed node and run.
+keeps its first text and costs nothing more. At most one call per pre-warmed node and run: the claim itself tests that
+a `fresh` row is still `upgradable`, so a node that a reader rewrote while it waited in the pre-warm's list is not
+written again.
 
 [Existing] A reader's request takes its generation slot from the same `IG_DESCRIPTION_PREWARM_CONCURRENCY` slots as
 the pre-warm, and the passport jobs of the same worker wait while the pre-warm runs
@@ -686,7 +690,7 @@ The states and the reconciliation tables stay
 |---|---|
 | a part's description is regenerated | the parent keeps its state: its text was true of the part when written, and the membership test (DE-7) is what says the parent has moved |
 | a part read as its passport gains a description | the parent keeps its state, for the same reason, and reads `upgradable` (section 5.7). The next pre-warm rewrites it if it is of a pre-warmed level; a reader or the agent who wants the fuller text sooner asks with `refresh`. One call either way |
-| a source is no longer part of the node | the node's `fresh` description becomes `stale`: for a community, when the summary of a part it names is closed; for a topic, when a source document has no current chunk left in it. Applied by the refresh that sees the change, set-based, with the reconciliation it already does |
+| a source is no longer part of the node | the node's `fresh` description becomes `stale`: for a community, when a source is not among its parts in the run just applied, whether it ended, went dormant or moved to another community; for a topic, when a source document has no current chunk left in it. The test is of membership and not of the source's own summary: a part read as its passport has no summary that could close, and one that moved stays active. Applied by the refresh that sees the change, set-based, with the reconciliation it already does |
 
 A description under a version 2 profile has no sources and is not touched by the last two rules.
 
@@ -743,7 +747,7 @@ Failure scenarios are those of
 |---|---|
 | Availability | The entity profile needs no model: with the gateway down the map shows types and names. |
 | Cost | Bounded per node (section 5.4) and paid once per node and basis. To measure before the profile is adopted: tokens per level; a pre-warm's total; the share of requests served from cache. |
-| Scalability | The profile's work follows the concepts that changed; a community's is a sum over stored rows, made for the communities of a run as their term sums are [Existing]. `node_entities` is bounded twice: by `entities.kept_per_node` rows per concept, 500 million at a hundred thousand topics, and, far below that, by three times the corpus's mention links, since a chunk activates at most three concepts. [Measured] 336,204 rows for 1,172 concepts, beside 247,595 rows of `node_terms`. To measure with Stage 5: the community refresh's time against that size, for both tables, and the cap with it. A description's context does not grow with the node. |
+| Scalability | The profile's work follows the concepts that changed; a community's is a sum over stored rows, made for the communities of a run as their term sums are [Existing]. `node_entities` is bounded twice: by `entities.kept_per_node` rows per concept, 500 million at a hundred thousand topics, and, far below that, by three times the corpus's mention links, since a chunk activates at most three concepts. [Measured] 336,204 rows for the 1,172 concepts that mention an entity, beside 247,595 rows of `node_terms`. To measure with Stage 5: the community refresh's time against that size, for both tables, and the cap with it. A description's context does not grow with the node. |
 | Security | As [06 §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements): source text is delimited, the output is stored and served as plain text, prompts and completions are not logged. A description carries more corpus text to the provider than a summary did; a corpus whose text may not leave binds no `summary` profile. |
 | Observability | Added metrics: generations by level; parts read as a description and as a passport; parts generated per request; language-check misses; number-check misses; the profile's capped concepts. |
 | Maintainability | The context of each level is one function with a test that builds it from a fixture; the prompt is data in the profile. |
@@ -754,8 +758,8 @@ Failure scenarios are those of
 
 | Level | Expectation |
 |---|---|
-| Unit | the profile of a concept on a hand-built node; a community's as the sum of its members', with and without a capped member; the choice of sources (the floor counted in chunks, the fill, equal shares); what joins the parts and what lies outside them, on a hand-built community; the joining of an extract; a community's context with a part that has a fresh description and one that has none; the validation table of section 5.6, one case per row, the language row on a text in the profile's language, in another script, and in another language of its script |
-| Integration | a cold domain causes one gateway call and a second request none; two concurrent requests for it cause one; a domain asked for after its communities names them as `description` in its sources, and before them as `passport`; under `generate` a cold domain causes 13 calls and two concurrent requests 13, not 26, and a part's failure leaves the parent described; a corpus rebound to a profile of another language reads every text `stale` and serves it until rewritten; a closed part stales its parent; a deleted source document stales its topic; a request made during a pre-warm is claimed before the pre-warm's next node |
+| Unit | the profile of a concept on a hand-built node and on one without a mention; a community's as the sum of its members', with and without a capped member; the choice of sources (the floor counted in chunks, the fill, equal shares); what joins the parts and what lies outside them, on a hand-built community; the joining of an extract; a community's context with a part that has a fresh description and one that has none; the validation table of section 5.6, one case per row, the language row on a text in the profile's language, in another script, and in another language of its script |
+| Integration | a cold domain causes one gateway call and a second request none; two concurrent requests for it cause one; a domain asked for after its communities names them as `description` in its sources, and before them as `passport`; under `generate` a cold domain causes 13 calls and two concurrent requests 13, not 26, and a part's failure leaves the parent described; a corpus rebound to a profile of another language reads every text `stale` and serves it until rewritten; a part that ended, or that moved to another community, stales its parent, also one that was read as its passport; an `upgradable` node a reader rewrote while it waited in the pre-warm's list gets no second call; a deleted source document stales its topic; a request made during a pre-warm is claimed before the pre-warm's next node |
 | Contract | the two views, the stream's `progress` event, the profile's new keys, against the contract files: the `Passport` and summary schemas of `description.openapi.yaml`, which navigation forwards, and `navigation.openapi.yaml`; a version 3 profile without a `language` object is refused at registration; the default profile's `output.max_tokens` is within the `summary` route's bound in every routes file of the repository |
 | Failure | the gateway down: the node fails as today and its passport is served |
 
@@ -833,7 +837,7 @@ say what to expect, not what holds everywhere.
 | Rank agreement of the domains by a type's `density`, with hub entities and without | 0.97 to 1.00 over the six types; the five densest domains are the same in five types, four of five in the sixth |
 | Of a domain's eight leading names, hubs and names with half their mentions in the domain | by count: 5.5 and 4; by count × `specificity`: 5 and 6; by count × `of_item`, summed from concepts: 4 and 7; from distinct chunks: 3 and 7 (medians over the domains) |
 | Other domains in which one of a domain's eight leading names occurs | by count 7.5 of 19; by count × `of_item` 5.5; from distinct chunks 5 (medians over the domains of the eight names' median) |
-| Distinct entities a concept mentions | median 80; ninth decile 778; at most 4,993; more than 200 in 370 of 1,172 concepts |
+| Distinct entities a concept mentions | median 80; ninth decile 778; at most 4,993; more than 200 in 370, of the 1,172 concepts that mention an entity (21 of the 1,193 mention none) |
 | A domain's distinct entities kept under a cap of 200; of 1,000; of 5,000 | median 0.68, least 0.23; median 0.97, least 0.63; all |
 | Rows of `node_entities` under a cap of 200; of 5,000 | 120,082; 336,204 |
 | How often a chunk of a domain's leading name is counted, summed from concepts | about 2.1 times (median) |

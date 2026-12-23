@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Proposed |
-| **Scope** | Five kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
+| **Scope** | Six kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
 | **Depends on** | [Toolset](01-toolset-ssd.md), [Descriptions](02-node-descriptions-ssd.md), [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 
 Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].

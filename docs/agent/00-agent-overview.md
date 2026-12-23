@@ -313,8 +313,9 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | AG-11 | No SQL tool. | Proposed | a read-only role with a timeout and a row limit: flexible, but the model must then hold the run, the growth run and the current-chunk rule itself, and a wrong join answers silently | [Toolset §11](01-toolset-ssd.md#11-alternatives-considered) |
 | AG-12 | A turn fits the window of its model by construction: one bound on the results of a step, a bounded opening, a hand-off through the notes, and the answer at a budget's end written from the notes. A profile is sized for a window and checked against the route's before a turn starts. | Proposed | a large-window model only, which lets the window choose the model; the provider's own clearing or summarising of old results, which ties the loop to one provider; cutting old results out of the history, which breaks the replayed turn (AR-9) | [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window), [§7.4](04-agent-runtime-ssd.md#74-context) |
 
-A decision the owner accepts becomes a decision record in [`docs/ssd/adr`](../ssd/adr/README.md) when its increment
-starts, as the specification's convention has it.
+An accepted decision that changes the architecture, as AG-1 does, becomes a decision record in
+[`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others, AG-4 and AG-5 among them, become a
+decision row (`PL-nn`) of the [traceability matrix](../ssd/traceability-matrix.md) in the pull request that builds them.
 
 ---
 

@@ -67,7 +67,7 @@ journal:
 
 | Question | Result |
 |---|---|
-| Concepts over the specification's cap of 200 stored entities | 370 of 1,172; a concept holds a median of 80 distinct entities, 778 at the 90th percentile, 4,993 at most |
+| Concepts over the specification's cap of 200 stored entities | 370 of the 1,172 that mention an entity (21 of the 1,193 active concepts mention none); a concept holds a median of 80 distinct entities, 778 at the 90th percentile, 4,993 at most |
 | What a cap of 200 does to a community's count of distinct entities | 16 of 20 domains and 47 of 63 communities read `capped`; a domain shows 68 % of its entities at the median, 31 % at the 10th percentile, 23 % at the worst |
 | The same at 1,000 and at 5,000 | 97 % at the median and 63 % at the worst; at 5,000 nothing is cut |
 | Rows of `node_entities` | 120,082 at 200; 336,204 with nothing cut. For scale: 182,849 mention links, 247,595 rows of `node_terms` today |
@@ -202,7 +202,8 @@ Four consequences, taken below:
   - 02 §3.1, §4.2, §4.4, §11.1: `entities.kept_per_node` 5,000, with the measurement above;
   - 02 §9 (Scalability): the table's size restated for the shipped cap. A bounded number of rows per concept is
     then 500 million at a hundred thousand topics at the most, not 20 million; in fact the rows are bounded by three
-    times the mention links (a chunk activates three concepts at most), and measured at 336,204 for 1,172 concepts.
+    times the mention links (a chunk activates three concepts at most), and measured at 336,204 for the 1,172 concepts
+    that mention an entity.
     The cap stays a profile parameter, and the community refresh's time at Stage 5 is measured against this bound;
   - 02 §4.3: the corrected table of leading names, and `of_item` above a concept stated as an overestimate;
   - 02 §5.1, §5.5 (the system text and the template's numbering), §5.6: a mark names a source only (decision 11);
@@ -229,7 +230,8 @@ Four consequences, taken below:
 - The column's five places: document 10 §8, navigation `api.READS`, `api.Passport` with `api.PASSPORT`,
   `description.openapi.yaml` `Passport`; `profiles.json` with the JSON block of 06 §3.1.
 - Docs: 06 §3.1, §5, §7.2; a decision row in the traceability matrix (from PL-135).
-- Tests: unit, a hand-built node (`services/description/tests/test_passport.py`); integration, criterion 1 on the
+- A concept without a mention stores the empty profile (`entities` 0, no label), not null.
+- Tests: unit, a hand-built node and one without a mention (`services/description/tests/test_passport.py`); integration, criterion 1 on the
   fixture corpus, the profile against a count made from the contract views, and the lease-loss cases for the new
   rows (`tests/test_description_concepts.py`, helpers of `tests/descriptiontest.py`).
 
@@ -319,7 +321,7 @@ The owner then reads the cards on the page: do they tell the domains apart.
   profile; the figures; the fallback to version 2's passages.
 - Stub: decision 13.
 - Docs: 06 §3.2, §5, §7.5; 08 (the stub's text); 10 §8 (`summaries_v1`; `documents_v1` gains the consumer
-  `description`).
+  `description`); a decision row in the traceability matrix (AG-4), as A1.1 adds one for AG-5.
 - Tests: unit, the choice of sources, the joining of an extract, the validation table one case per row (a mark of a
   listed part is a miss), the language row in three variants; integration (`tests/test_description_generate.py`, the
   fake `Chat`), a cold topic makes one call and a second request none; two concurrent requests make one; a version 2
@@ -341,14 +343,23 @@ The owner then reads the cards on the page: do they tell the domains apart.
 
 ### A2.3 Staleness of sources; the pre-warm
 
-- A closed part stales its parent and a source document without a current chunk stales its topic, set-based, in the
-  reconciliation that sees the change (`concepts.staled`, `communities` lineage).
-- `prewarm.py`: `SELECTED` also takes the `upgradable` nodes of its levels; **a request goes first**: `Generator`
+- A source that is no longer part of its node stales the node's description, set-based, in the reconciliation that sees
+  the change. For a community, in the lineage transaction of `refresh_communities`: every `fresh` row with a source that
+  is not a child of the node in this run (`community_members_v1` for level 1, `communities_v1.parent_id` for level 2).
+  It is a test of membership, not of closure: a part read as its passport has no summary to close, and a part that moved
+  to another community stays active. For a topic, in `concepts.staled`: a source document without a current chunk in it.
+- `prewarm.py`: `SELECTED` also takes the `upgradable` nodes of its levels, and `summaries.claim` takes a `fresh` row for
+  the pre-warm only if it is still `upgradable`, tested in the claim's own statement on the locked row. Without it the
+  claim refuses every such row, and a plain `refresh` would write again a node that a reader rewrote while it waited in
+  the list. **A request goes first**: `Generator`
   counts requests waiting for a slot, and the pre-warm claims its next node only at zero. The profile's `prewarm`
   values are in it since A2.1; this package changes code only.
 - Docs: 06 §7.1 to §7.4.
 - Tests: `tests/test_description_prewarm.py`: a request made during a pre-warm is claimed before its next node; an
-  `upgradable` domain is rewritten in one call, and **a second pre-warm right after makes none**; a run on an
+  `upgradable` domain is rewritten in one call, and **a second pre-warm right after makes none**; an `upgradable` domain
+  selected, then rewritten by a request before the pre-warm reaches it, gets no call from the pre-warm; a community
+  described from three passports reads `stale` after a run that moves one of those topics to another community with a
+  shift under `stale_shift`; a run on an
   unchanged graph stales nothing (acceptance 4); a corpus rebound to a profile of another language reads every text
   `stale` and serves it.
 

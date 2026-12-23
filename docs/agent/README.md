@@ -38,7 +38,9 @@ It answers open question O-6 of the specification, "is retrieval for question an
 | **[Reference]** | a fact about an outside approach (GraphRAG, the Open Knowledge Format, Claude's memory tool), with its source |
 | **[Measured]** | a figure counted on a named corpus; one corpus and one run unless the text says more |
 
-Every document here has **Status: Proposed**: an untagged statement in it is [Proposed]. Facts about the built system
+Every document here but one has **Status: Proposed**: an untagged statement in it is [Proposed]. The exception is
+[Descriptions](02-node-descriptions-ssd.md), the approved basis of increments A1 and A2: its untagged statements are
+accepted for building, which does not say that they are built. Facts about the built system
 and about outside approaches are always tagged. Numbers follow the same rule: a measured value names its report, a
 starting value says it is one, and this set adds no performance target.
 
