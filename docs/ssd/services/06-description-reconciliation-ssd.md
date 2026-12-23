@@ -299,8 +299,8 @@ Notes:
   by label. `top` is at most `entities.per_label` entities by `chunks` times `of_item`, then by `entity_id`; `of_item`
   is `chunks` over the entity's `mention_degree`, 1 at most, the part of the entity that lies in the node. A concept
   stores its `entities.kept_per_node` highest counts in `node_entities`, ties going to the lower `entity_id`; its
-  profile is counted before that cut, and `capped` says that the cut left some out. Null under a profile without
-  `entities.kept_per_node`, and for a community until its counts are summed.
+  profile is counted before that cut, and `capped` says that the cut left some out. A community's profile is counted
+  from its member concepts' stored rows (section 7.3). Null under a profile without `entities.kept_per_node`.
 - [Proposed, PL-58, PL-73] `passports.updated_at` and `summaries.updated_at` are stamped by the database, from the
   clock, on every change of the row, a change of state included; a write of the same values (a repeat, section
   7.6), or of a summary's `requests` alone, is no change and keeps the stamp. `summaries_v1` publishes it. The
@@ -543,8 +543,9 @@ the later run's new communities; only the community job reads them. A level whos
 run's basis is skipped, before the lock and again under it, so a retry after a crash between the levels writes only the
 other, its result counts only its own writes, and an attempt whose lease ran out writes nothing over a level its retry
 wrote meanwhile. A community's `member_count` and sketch are over its member concepts. The members' centroids and an
-entity's form and specificity are read at the job's time, a lower bound like the run's own (05 §6), and a member's
-weight in the centroid is its passport's `member_count`. Step 2 runs after step 1, so that the sketch test of a
+entity's form, specificity and `mention_degree` are read at the job's time, a lower bound like the run's own (05 §6),
+and a member's weight in the centroid is its passport's `member_count`. The members' stored parts are read in one
+snapshot, since a concept refresh of a later epoch may commit meanwhile on another worker. Step 2 runs after step 1, so that the sketch test of a
 continuation compares the summary with the new passport; an expansion's or a contraction's summary already made from
 this run's passport stays `fresh`, so a repeat changes nothing. A merge, a split or a death needs nothing of its own:
 its predecessors are no longer `active`, and step 3 closes their summaries. The result and the event count the members
@@ -557,7 +558,12 @@ left out for lack of stored parts as `members_without_parts`, once per level.
    in the job's result; the job does not fail for it. A community level's `term_totals` and `level_stats` are computed
    over the run's communities only, not changed by difference, so the terms of a retired community leave the level's
    weights. [Proposed, PL-57] An entity's frequency in a community is the sum of its frequencies in the members'
-   passports, and the representative chunks are chosen, by the rule of section 3, among the members' own.
+   passports, and the representative chunks are chosen, by the rule of section 3, among the members' own. [Proposed,
+   PL-135] The entity profile takes neither: an entity's `chunks` is the sum of its counts in the members'
+   `node_entities`, read by one grouped statement a level, a label's `entities` the distinct entities of those rows, and
+   the memberships its `density` divides by the sum of the members' `member_count`. A chunk that activates two member
+   concepts counts in both, so `of_item` is an overestimate above a concept. `capped` is true when a member stores fewer
+   entities than it holds or is left out: `entities` is then a lower bound.
 2. Apply lineage (`analytics_api.lineage_v1`) to summaries:
 
 | Lineage event | Summary of the community |

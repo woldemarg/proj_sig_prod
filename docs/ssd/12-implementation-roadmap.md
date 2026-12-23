@@ -123,7 +123,8 @@ A1–A2 Node descriptions follows (owner, 2026-12-23): it adds no stage. It buil
 [agent's design](../agent/README.md), which are useful without the agent: what types of names a node holds and which
 are its own, and a description that says what the node is about and what holds it together. It stops for the owner at
 a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md). A1.1 stores how many of
-a concept's chunks mention each entity and counts its entities by type (migration 0039).
+a concept's chunks mention each entity and counts its entities by type (migration 0039); A1.2 sums the counts into the
+communities' profiles.
 
 **Status on 2026-12-20.**
 
