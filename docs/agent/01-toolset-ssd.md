@@ -173,7 +173,7 @@ Orientation. The top of the hierarchy, or the parts of one node.
 
 `size` is the node's memberships, as the map draws it. `title` and `lead` come from the node's description, null without
 one; `lead` is its first paragraph ([Descriptions §5.1](02-node-descriptions-ssd.md#51-what-a-description-is)).
-`entity_counts` is `{label: {entities, density, top?}}` from the passport's entity profile
+`entity_counts` is `{label: {entities, density, top}}` from the passport's entity profile
 ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)): it answers "where are the entities of
 this type concentrated" for a whole level in one call. `entities` grows with a node; `density`, the type's mentions per
 chunk of the node, is the figure to compare nodes by. `edges` are `BRIDGES` between the returned nodes, heaviest first.
@@ -184,7 +184,8 @@ are described in advance and nothing below them, and a profile may pre-warm noth
 model too:
 
 - `top_terms`, as today;
-- `top`, for the node's three leading types: the three leading names of the type, from the profile's own `top`,
+- `top`, for the node's three leading types (empty for another): the three leading names of the type, from the
+  profile's own `top`,
   which ranks a name by how much of it lies in the node and not by its count alone
   ([Descriptions §4.3](02-node-descriptions-ssd.md#43-the-profile));
 - `documents`: the titles of the documents its representative chunks come from, three at most.
@@ -193,7 +194,7 @@ All three are read from what the passport stores (`top_terms`, `entity_profile`,
 from `ingestion_api.documents_v1`. No ranking of a node's documents runs on a map read. With them the model chooses
 where to go from a cold map, and asks for a description only of the nodes it goes into.
 
-[Existing] `GET /map` gives all but `lead`, `entity_counts` and `documents`; the tool sends no `bbox`.
+[Existing] `GET /map` gives all but `lead`; the tool sends no `bbox`.
 
 The card a turn opens with is this result for the top level, in the fullest form the profile's
 `context.card_chars` allows ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).

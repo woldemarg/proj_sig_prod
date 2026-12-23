@@ -149,7 +149,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 
 | Method and path | Parameters | Response (main fields) |
 |---|---|---|
-| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
+| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state, entity_counts, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, position, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
@@ -204,6 +204,13 @@ between the returned nodes only: between concepts from `analytics_api.supergraph
 level from `analytics_api.community_edges_v1`, both of the served run. `size` is the node's `memberships` (a
 concept's: its member count). `top_terms` comes from the node's passport. `title` and `summary_state` come from
 `description_api.summaries_v1`; `title` is null without a summary, and the web application then shows the top terms.
+[Proposed, PL-137] Two fields say what a node is without a model. `entity_counts` is `{label: {entities, density, top}}`
+from the passport's entity profile ([06 §5](06-description-reconciliation-ssd.md#5-data-model-and-persistence)): every
+type of the node, with `top`, three names by the profile's rank, for the three types that hold most of its entities and
+empty for the others, so that a level's answer stays small; null where the passport has no entity profile. The figures
+are lower bounds where the profile is `capped`. `documents` is the titles of the documents its representative chunks
+come from, in the chunks' order, each once, three at most, looked up by chunk. The node's details hold the whole
+profile, `capped` among it.
 [Proposed] The parent is a community, since the map holds no level below a concept: another node is `invalid_request`,
 and a community that the served layout does not hold is `not_found`. `bbox` is four finite numbers `x0,y0,x1,y1` with
 `x0 <= x1` and `y0 <= y1`, in the frame of the unit circle; any other is `invalid_request`, refused before the basis,
@@ -276,9 +283,9 @@ successor a bounded number of times (PL-59). [Proposed] A community's successors
 
 Caching. `GET` responses carry an `ETag` derived from the basis (`epoch`, `run_id`, and the passports and summaries
 an answer carries) and `Cache-Control: private`. A request with a matching `If-None-Match` is answered `304`. The
-basis is read with the request, so a new epoch, run, passport or summary changes the `ETag` without a cache server and without the API
-consuming events. [Proposed] A corpus without an epoch answers with `basis.epoch = null` (section 7.1), and a response
-without an epoch carries no `ETag`: a validator made of a null basis would stay the same while the structural layer
+basis is read with the request, so a new epoch, run, passport or summary changes the `ETag` without a cache server and
+without the API consuming events. A document registered again under another title shows it at the next seal. [Proposed]
+A corpus without an epoch answers with `basis.epoch = null` (section 7.1), and a response without an epoch carries no `ETag`: a validator made of a null basis would stay the same while the structural layer
 changes (PL-33). [Proposed] The `ETag` starts with the newest epoch and the newest sealed batch,
 `"<corpus_id>.<epoch>.<batch_seq>…"`: a seal changes a chunk's details before the epoch that follows it (section
 7.1). The graph's own changes between a seal and its epoch, by a growth, a resolution or a build, change the `ETag`
@@ -551,7 +558,10 @@ map answer holds the circles that meet the window it was asked for, so it is ask
 contain, and a cut one for any other window; the page drops its map, with every answer still on its way, when the
 status names another served run, layout profile or map state, or an answer names another run than the map holds
 (PL-84). An entity's panel lists at most 20 chunks that mention
-it and the concepts those chunks activate, and says when a list was cut. Its pure functions
+it and the concepts those chunks activate, and says when a list was cut. [Proposed, PL-137] A node's panel shows its
+entities as a table by type, from the passport's entity profile: a type's distinct entities, its mentions per chunk of
+the node and its leading names, each opening the entity; a community's two figures are marked `≥` where the profile is
+`capped`. Under a passport without a profile it lists the leading entities. Its pure functions
 are tested by `node --test` in the gate's `contracts` stage (`tests/web`), the reading of a summary's event stream
 on streams cut anywhere, a broken one included. A node's panel asks for the summary of an active concept or community
 as a stream when it opens (06 §6.1): the body text shows as it comes, marked as being written, and the closing

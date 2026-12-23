@@ -209,6 +209,13 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
   color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #panel .path button:hover span:last-child { color: var(--text-primary); }
+#panel .kinds { width: 100%; border-collapse: collapse; } /* entities by type: a type's figures, then its names */
+#panel .kinds th { text-align: left; font-weight: 400; color: var(--text-primary); overflow-wrap: anywhere; }
+#panel .kinds th[scope="col"] { font-size: 11px; line-height: 16px; color: var(--text-tertiary); }
+#panel .kinds td { color: var(--text-primary); }
+#panel .kinds td[colspan] { padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+#panel .kinds button { margin-right: 12px; text-align: left; color: var(--text-secondary); }
+#panel .kinds button:hover { color: var(--text-primary); }
 #panel li button.chunk { text-align: left; font-size: 12px; line-height: 18px; color: var(--text-secondary); }
 #panel li button.source {
   display: flex; flex-direction: column; align-items: stretch; gap: 4px; text-align: left;
