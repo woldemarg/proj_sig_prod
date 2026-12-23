@@ -88,6 +88,8 @@ def test_the_description_tables_refuse_rows_their_readers_cannot_use(url: str) -
             "INSERT INTO description.node_terms VALUES ('c', 'chunk:1', 'x', 1)",  # concepts and communities only
             "INSERT INTO description.node_terms VALUES ('c', 'concept:0', 'x', 1)",  # as common.schema.json writes one
             "INSERT INTO description.node_terms VALUES ('c', 'concept:1', 'x', 0)",
+            "INSERT INTO description.node_entities VALUES ('c', 'community:1', 1, 1)",  # concepts only (PL-135)
+            "INSERT INTO description.node_entities VALUES ('c', 'concept:1', 1, 0)",
             "INSERT INTO description.term_totals VALUES ('c', 3, 'x', 1)",  # levels 0, 1 and 2 (PL-57)
             "INSERT INTO description.term_totals VALUES ('c', 0, 'x', 0)",  # a term no node holds has no row
             "INSERT INTO description.applied (corpus_id, stream, epoch) VALUES ('c', 'communities', 1)",

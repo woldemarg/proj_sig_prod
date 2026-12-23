@@ -146,6 +146,8 @@ nodes. A node the batch did not touch keeps the representative chunks of its las
 | `terms.kept_per_node` | how many term counts are stored per node | Proposed; bounds storage, to calibrate |
 | `terms.min_letters` | the fewest letters a word of a term holds | [Proposed, PL-77] 2 in the default profile (the owner, at the Stage 7 gate): no single letter, no word of digits only |
 | `entities.count` | entities kept | Intended: 5 |
+| `entities.kept_per_node` | how many entity counts are stored per concept | [Proposed, PL-135] 5,000 in the default profile: a bound for a corpus far larger than the one measured, where no concept reaches it. Optional: without it a passport has no entity profile |
+| `entities.per_label` | names kept of each type in the entity profile | [Proposed, PL-135] 5 in the default profile; required with `entities.kept_per_node`: without it the refresh fails at once with `profile_mismatch` |
 | `medoids.count`, `medoids.candidates`, `medoids.diversity` | representative chunks | Intended: 3–5 chunks, diversity about 0.3; the candidate pool is Proposed |
 | `sketch.size` | size of the membership sketch | Proposed |
 
@@ -155,7 +157,7 @@ nodes. A node the batch did not touch keeps the representative chunks of its las
 {
   "terms":    {"count": int, "ngrams": [1, 2], "kept_per_node": int, "min_letters": int,
                "stop_words": {"<language>": ["<word>", ...], ...}, "no_language": ["<language>", ...]},
-  "entities": {"count": int},
+  "entities": {"count": int, "kept_per_node": int, "per_label": int},
   "medoids":  {"count": int, "candidates": int, "diversity": number},
   "sketch":   {"size": int}
 }
@@ -186,7 +188,7 @@ Ukrainian (`uk`), are data in that file and are left out here. The default passp
 ```json
 {
   "terms": {"count": 8, "ngrams": [1, 2], "kept_per_node": 200, "min_letters": 2, "no_language": ["en", "ru", "uk"]},
-  "entities": {"count": 5},
+  "entities": {"count": 5, "kept_per_node": 5000, "per_label": 5},
   "medoids": {"count": 3, "candidates": 20, "diversity": 0.3},
   "sketch": {"size": 128}
 }
@@ -263,9 +265,10 @@ Version 1's text stays in the history.
 | Table | Key | Main columns |
 |---|---|---|
 | `node_terms` | (`corpus_id`, `node_ref`, `term`) | `tf` |
+| `node_entities` | (`corpus_id`, `node_ref`, `entity_id`) | `chunks`: how many of the concept's chunks mention the entity; rows of concepts only (PL-135) |
 | `term_totals` | (`corpus_id`, `level`, `term`) | `f`; `level` is 0 for concepts and 1 or 2 for a community level (PL-57) |
 | `level_stats` | (`corpus_id`, `level`) | `nodes`, `terms_total` (for `A`) |
-| `passports` | (`corpus_id`, `node_ref`) | `top_terms`, `top_entities`, `medoid_chunks` (jsonb), `member_count`, `members_sketch`, `basis` (jsonb `{epoch, run_id?}`: the epoch for a concept, the run and its `based_on_epoch` for a community), `passport_profile`, `updated_at` |
+| `passports` | (`corpus_id`, `node_ref`) | `top_terms`, `top_entities`, `medoid_chunks` (jsonb), `entity_profile` (jsonb, PL-135), `member_count`, `members_sketch`, `basis` (jsonb `{epoch, run_id?}`: the epoch for a concept, the run and its `based_on_epoch` for a community), `passport_profile`, `updated_at` |
 | `summaries` | (`corpus_id`, `node_ref`) | `state`, `title`, `text`, `links` (jsonb), `members_sketch`, `basis`, `summary_profile`, `origin`, `generated_at`, `generating_until`, `usage` (jsonb), `error` (jsonb), `requests` (count of on-demand requests), `updated_at` (PL-58) |
 | `applied` | (`corpus_id`, `stream`) | `epoch` or `run_id` last reconciled; `stream` is `concepts` (an `epoch`) or `communities` (a `run_id`) (PL-57) |
 
@@ -287,6 +290,17 @@ Notes:
   where `form` is the entity's canonical form at the basis, `chunks` its frequency in the node and `score` its rank
   (section 3), by score descending, then by `entity_id`; `medoid_chunks` is `[{"chunk_id": id, "cosine": number}]`,
   at most `medoids.count`, in the order of selection, where `cosine` is the chunk's cosine to the node's centroid.
+- [Proposed, PL-135] `entity_profile` says what types of names a node holds and which are its own:
+  `{"entities": int, "capped": bool, "labels": [{"label": string, "entities": int, "chunks": int, "density": number,
+  "top": [{"entity_id": id, "form": string, "chunks": int, "of_item": number}]}]}`. It counts the entities the node's
+  chunks mention (`mention` links), of every anchor status, where `top_entities` keeps the bridging ones. A label's
+  `entities` is its distinct entities, `chunks` the sum of their frequencies in the node, and `density` that sum over
+  the node's memberships, the figure to compare nodes of different size by; labels come by `entities` descending, then
+  by label. `top` is at most `entities.per_label` entities by `chunks` times `of_item`, then by `entity_id`; `of_item`
+  is `chunks` over the entity's `mention_degree`, 1 at most, the part of the entity that lies in the node. A concept
+  stores its `entities.kept_per_node` highest counts in `node_entities`, ties going to the lower `entity_id`; its
+  profile is counted before that cut, and `capped` says that the cut left some out. Null under a profile without
+  `entities.kept_per_node`, and for a community until its counts are summed.
 - [Proposed, PL-58, PL-73] `passports.updated_at` and `summaries.updated_at` are stamped by the database, from the
   clock, on every change of the row, a change of state included; a write of the same values (a repeat, section
   7.6), or of a summary's `requests` alone, is no change and keeps the stamp. `summaries_v1` publishes it. The
@@ -297,8 +311,8 @@ Notes:
   numbers of its `Links:` line (section 7.5). An empty array is valid: a node without neighbours gives none.
 - A summary row is the cache. There is one current summary per node; a regenerated summary replaces the text in
   place, so readers never see a gap.
-- `node_terms` is derived and can be rebuilt from chunk texts. Summaries are the only data here that cost LLM time;
-  they are included in backups.
+- `node_terms` is derived and can be rebuilt from chunk texts, `node_entities` from the links. Summaries are the only
+  data here that cost LLM time; they are included in backups.
 - Summaries of nodes that became `retired`, `merged` or `split` are kept for the retention period of the deployment
   and then deleted.
 
@@ -462,8 +476,8 @@ place (statuses, centroids, member counts) are read as they are now, the lower b
 
 | Change | Action |
 |---|---|
-| `created`, `members_changed` | recompute the node's term counts from its member chunks and apply the difference to `term_totals`; recompute top entities and medoids; store the passport with the new sketch |
-| `merged` | delete the absorbed concept's passport and term counts (their difference leaves `term_totals`); the surviving concept arrives as `members_changed`; the absorbed concept's summary is closed |
+| `created`, `members_changed` | recompute the node's term counts from its member chunks and apply the difference to `term_totals`; recompute top entities, the entity profile with its `node_entities` rows, and medoids; store the passport with the new sketch |
+| `merged` | delete the absorbed concept's passport, entity counts and term counts (their difference leaves `term_totals`); the surviving concept arrives as `members_changed`; the absorbed concept's summary is closed |
 | `split` | as `merged` for the original; the successors arrive as `created` and have no summary |
 | `status_changed` to `dormant` or `retired` | delete the passport; close the summary |
 | `status_changed` to `active` | [Proposed, PL-58] as `created`; a summary closed while the concept was dormant becomes `stale` (section 7.1) |
@@ -483,9 +497,9 @@ of the job wrote it after this attempt's lease ran out, possibly on a newer epoc
 node again. Nor does it write a passport for a node it reads under that lock as no longer active: a later attempt may
 have removed the node's passport and closed its summary.
 
-[Proposed, PL-58] Each node is recomputed in its own transaction, which writes its term counts, changes `term_totals`
-and `level_stats` only by the difference of the node's old and new counts, and stores its passport. Concept passports
-are level 0.
+[Proposed, PL-58] Each node is recomputed in its own transaction, which writes its term and entity counts, changes
+`term_totals` and `level_stats` only by the difference of the node's old and new term counts, and stores its passport.
+Concept passports are level 0.
 
 Then, for every node touched: compare the summary's sketch with the new passport's; beyond `stale_shift`, set the
 summary `stale`. [Proposed, PL-58] The test applies to a `fresh` summary, and `stale_shift` is read from the summary

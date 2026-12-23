@@ -392,7 +392,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `navigation` |
 | `analytics_api.lineage_v1` | `analytics` | `run_id`, `ordinal`, `corpus_id`, `level`, `event` (`continuation`, `birth`, `expansion`, `contraction`, `merge`, `split`, `death`), `from_ids`, `to_ids`, `jaccard` | `description`, `navigation` |
 | `analytics_api.health_reports_v1` | `analytics` | `run_id`, `layer`, `marker`, `corpus_id`, `value` | `navigation` (operators) |
-| `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at` | `navigation` |
+| `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at`, `entity_profile` | `navigation` |
 | `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58) | `navigation` |
 | `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all |
 | `pipeline_api.profiles_v1` | `coordinator` | `profile_id`, `kind`, `name`, `config`, `created_at` | all |

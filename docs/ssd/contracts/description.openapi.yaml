@@ -258,7 +258,7 @@ components:
     Passport:
       type: object
       description: The node's row of `description_api.passports_v1` but its key (06 §5, 10 §8).
-      required: [top_terms, top_entities, medoid_chunks, basis, passport_profile, updated_at]
+      required: [top_terms, top_entities, medoid_chunks, basis, passport_profile, updated_at, entity_profile]
       properties:
         top_terms:
           type: array
@@ -290,6 +290,35 @@ components:
           $ref: '#/components/schemas/Basis'
         passport_profile: { type: string }
         updated_at: { type: string, format: date-time }
+        entity_profile:
+          description: >
+            The node's entities by type (06 §5); null under a passport profile without `entities.kept_per_node`, or
+            for a passport not refreshed since the column was added.
+          type: [object, 'null']
+          required: [entities, capped, labels]
+          properties:
+            entities: { type: integer }
+            capped: { type: boolean }
+            labels:
+              type: array
+              items:
+                type: object
+                required: [label, entities, chunks, density, top]
+                properties:
+                  label: { type: string }
+                  entities: { type: integer }
+                  chunks: { type: integer }
+                  density: { type: number }
+                  top:
+                    type: array
+                    items:
+                      type: object
+                      required: [entity_id, form, chunks, of_item]
+                      properties:
+                        entity_id: { type: integer }
+                        form: { type: string }
+                        chunks: { type: integer }
+                        of_item: { type: number }
     SummaryAnswer:
       type: object
       description: >

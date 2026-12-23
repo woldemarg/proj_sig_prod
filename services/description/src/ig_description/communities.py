@@ -219,8 +219,10 @@ def levelled(
         conn.execute(concepts.LEVEL, named | {"nodes": len(refs), "total": total})
         for node, (kept, entities, medoids, count, sketch) in parts.items():
             top = passport.top_terms(kept, f, total / len(refs), config["terms"]["count"])
-            given = (Jsonb(top), Jsonb(entities), Jsonb(medoids), count, sketch, Jsonb(basis))
-            conn.execute(concepts.PASSPORT, (corpus, node, *given, profile_id))
+            given: dict[str, Any] = {"corpus": corpus, "node": node, "passport_profile": profile_id}
+            given |= {"top_terms": Jsonb(top), "top_entities": Jsonb(entities), "medoid_chunks": Jsonb(medoids)}
+            given |= {"entity_profile": None, "member_count": count, "members_sketch": sketch}
+            conn.execute(concepts.PASSPORT, given | {"basis": Jsonb(basis)})
     return len(refs), missing
 
 

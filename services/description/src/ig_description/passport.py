@@ -1,12 +1,12 @@
 """A passport's parts, computed without a database (06 §3, §3.1, §5): a chunk's term counts and the class-based weight
-of a node's terms, its ranked entities, its representative chunks and its member sketch. The refresh jobs read the
-inputs and store the results."""
+of a node's terms, its ranked entities, its entities by type, its representative chunks and its member sketch. The
+refresh jobs read the inputs and store the results."""
 
 import hashlib
 import heapq
 import math
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
@@ -41,8 +41,8 @@ def term_counts(text: str, stop: frozenset[str], ngrams: Sequence[int] = (1, 2),
     return counts
 
 
-def kept(counts: Mapping[str, int], size: int) -> dict[str, int]:
-    """The counts a node stores (`terms.kept_per_node`): its `size` highest, ties by term."""
+def kept[K: (str, int)](counts: Mapping[K, int], size: int) -> dict[K, int]:
+    """The counts a node stores (`kept_per_node` of its terms, of its entities): its `size` highest, ties by key."""
     return dict(sorted(counts.items(), key=lambda tc: (-tc[1], tc[0]))[:size])
 
 
@@ -58,6 +58,25 @@ def top_entities(rows: Iterable[tuple[int, str, int, float]], count: int) -> lis
     mention the entity: score = chunks · specificity, the `count` best, by score descending, then by entity_id."""
     ranked = sorted(((e, form, n, n * s) for e, form, n, s in rows), key=lambda r: (-r[3], r[0]))
     return [{"entity_id": e, "form": form, "chunks": n, "score": score} for e, form, n, score in ranked[:count]]
+
+
+def entity_profile(
+    rows: Iterable[tuple[int, str, str, int, int]], memberships: int, per_label: int, capped: bool
+) -> dict[str, Any]:
+    """The node's entities by type (06 §5), over (entity_id, form, label, chunks, mention_degree) rows, `chunks` being
+    the number of the node's `memberships` that mention the entity and `mention_degree` of the corpus's chunks. A type's
+    names are led by `chunks · of_item`, the part of the entity that lies in the node: 1 at most, as a community's
+    `chunks` counts a chunk once for each member concept that holds it."""
+    held: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for e, form, label, n, degree in rows:
+        held[label].append({"entity_id": e, "form": form, "chunks": n, "of_item": n / max(n, degree)})
+    labels = []
+    for label, entities in sorted(held.items(), key=lambda le: (-len(le[1]), le[0])):
+        chunks = sum(e["chunks"] for e in entities)
+        top = sorted(entities, key=lambda e: (-e["chunks"] * e["of_item"], e["entity_id"]))[:per_label]
+        counts = {"entities": len(entities), "chunks": chunks, "density": chunks / memberships}
+        labels.append({"label": label, **counts, "top": top})
+    return {"entities": sum(map(len, held.values())), "capped": capped, "labels": labels}
 
 
 def medoids(

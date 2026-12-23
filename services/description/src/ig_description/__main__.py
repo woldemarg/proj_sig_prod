@@ -26,7 +26,7 @@ from ig_description import api, communities, concepts, prewarm
 
 log = logging.getLogger("ig_description")
 POOL_SIZE = 8  # a stream holds a connection only while it reads its row
-SCHEMA_VERSION = 30  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 39  # the last migration this release reads; `/ready` needs the database at it or beyond
 HANDLERS = {concepts.JOB: concepts.refresh_concepts, communities.JOB: communities.refresh_communities}
 
 
