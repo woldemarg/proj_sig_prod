@@ -146,7 +146,7 @@ nodes. A node the batch did not touch keeps the representative chunks of its las
 | `terms.kept_per_node` | how many term counts are stored per node | Proposed; bounds storage, to calibrate |
 | `terms.min_letters` | the fewest letters a word of a term holds | [Proposed, PL-77] 2 in the default profile (the owner, at the Stage 7 gate): no single letter, no word of digits only |
 | `entities.count` | entities kept | Intended: 5 |
-| `entities.kept_per_node` | how many entity counts are stored per concept | [Proposed, PL-135] 5,000 in the default profile: a bound for a corpus far larger than the one measured, where no concept reaches it. Optional: without it a passport has no entity profile |
+| `entities.kept_per_node` | how many entity counts are stored per concept | [Proposed, PL-135] 5,000 in the default profile: it cuts nothing on the corpus measured, whose largest concept holds 4,993. Optional: without it a passport has no entity profile |
 | `entities.per_label` | names kept of each type in the entity profile | [Proposed, PL-135] 5 in the default profile; required with `entities.kept_per_node`: without it the refresh fails at once with `profile_mismatch` |
 | `medoids.count`, `medoids.candidates`, `medoids.diversity` | representative chunks | Intended: 3–5 chunks, diversity about 0.3; the candidate pool is Proposed |
 | `sketch.size` | size of the membership sketch | Proposed |
