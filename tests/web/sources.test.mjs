@@ -13,7 +13,6 @@ import {
   lineage,
   more,
   PATH,
-  percent,
   showAround,
   showDocument,
   SOURCES,
@@ -152,10 +151,6 @@ const texts = (node) =>
   typeof node === "string" ? [node] : [node.textContent ?? "", ...node.children.flatMap(texts)].filter(Boolean);
 const find = (node, tag) =>
   typeof node === "string" ? [] : [...(node.tag === tag ? [node] : []), ...node.children.flatMap((c) => find(c, tag))];
-
-test("a share under half a percent shows as less than one", () => {
-  assert.deepEqual([0, 0.004, 0.005, 0.171].map(percent), ["0%", "<1%", "1%", "17%"]);
-});
 
 test("a node says its level beside its reference; a path names each parent and leaves out `Part of`", () => {
   const element = dom();

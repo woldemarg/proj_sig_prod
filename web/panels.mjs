@@ -37,6 +37,8 @@ export function el(tag, text, props = {}) {
   return node;
 }
 
+export const percent = (share) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
+
 export const button = (text, onclick) => el("button", text, { type: "button", onclick });
 
 export function list(items, render) {
@@ -66,19 +68,46 @@ const MARKS = {
   failed: "an earlier text: writing it again failed",
 };
 
-// A summary's part of the panel in a state of sse.mjs: the text as it streams, else the summary held with its mark,
-// the error a stream ended with, and `refresh` offered once it has ended.
-export function showSummary(part, { summary, text, error, ended }, refresh) {
+// A description's text, each mark `[n]` in it a button that opens the n-th of its sources (06 §7.5), a document at its
+// heaviest chunk in the node or a part's own panel; a summary of an earlier version of the prompt has no sources, and
+// its text is shown as it is.
+function written({ text, sources }, go) {
+  if (!sources) return el("p", text, { className: "text" });
+  const page = el("p", undefined, { className: "text" });
+  for (const piece of text.split(/(\[\d+\])/)) {
+    const source = /^\[\d+\]$/.test(piece) && sources[piece.slice(1, -1) - 1];
+    if (!source) page.append(piece);
+    else {
+      const mark = { className: "mark", title: source.title, ariaLabel: `Source ${piece}: ${source.title}` };
+      const open = () => (source.chunk_id ? go.document(source.chunk_id) : go.node(source.ref));
+      page.append(Object.assign(button(piece, open), mark));
+    }
+  }
+  return page;
+}
+
+// How much of the node a description's sources hold, by membership.
+function coverage(sources) {
+  const kind = sources[0].ref.startsWith("document:") ? "documents" : "parts";
+  const share = sources.reduce((sum, source) => sum + source.share, 0);
+  return `from ${sources.length} of its ${kind}${share ? `, ${percent(share)} of it` : ""}`;
+}
+
+// A summary's part of the panel in a state of sse.mjs: the text as it streams, else the summary held with its mark and
+// what it was written from, the error a stream ended with, and `refresh` offered once it has ended, which writes an
+// `upgradable` one from what its parts have gained; `go` opens a source.
+export function showSummary(part, { summary, text, error, ended }, refresh, go) {
   const shown = [el("h3", "Summary")];
   const meta = (line) => el("p", line, { className: "meta" });
   if (text !== null) shown.push(meta("being written…"), el("p", text, { className: "text" }));
   else if (summary) {
     const mark = ended && summary.state === "generating" ? "an earlier text" : MARKS[summary.state] ?? summary.state;
-    shown.push(el("h4", summary.title), meta(mark));
-    shown.push(el("p", summary.text, { className: "text" }));
+    shown.push(el("h4", summary.title), meta(summary.sources?.length ? `${mark} · ${coverage(summary.sources)}` : mark));
+    shown.push(written(summary, go));
   } else if (!ended) shown.push(meta("asking for it…"));
   if (error) shown.push(meta(`No new summary: ${error.message} (${error.code})`));
-  if (ended && refresh) shown.push(button("Write it again", refresh));
+  const again = summary?.upgradable ? "Write it again from its parts' descriptions" : "Write it again";
+  if (ended && refresh) shown.push(button(again, refresh));
   part.replaceChildren(...shown);
 }
 
@@ -115,7 +144,7 @@ export function showNode(panel, detail, go, place = {}) {
   }
   const summary = el("section");
   if (detail.summary?.text || summarisable(detail)) {
-    showSummary(summary, held(detail.summary), null);
+    showSummary(summary, held(detail.summary), null, go);
     parts.push(summary);
   }
   parts.push(...(place.body ?? []));

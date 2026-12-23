@@ -349,15 +349,16 @@ Notes:
 - [Proposed, PL-63] `summaries.links` is an array of the node references the summary links to, resolved from the
   numbers of its `Links:` line (section 7.5). An empty array is valid: a node without neighbours gives none.
 - [Proposed, PL-138] `summaries.sources` is what the marks `[n]` of a description of version 3 name, in the order of
-  their numbers: `[{"ref": reference, "title": string, "share": number, "of_item": number?, "as": string?}]`. `ref` is a
-  `document:` reference for a topic; `title` is the one the request gave; `share` is the source's part of the node, a
-  document's by membership weight and a part's by its count of memberships, and the sum of the shares is how much of the
-  node the sources hold; `of_item` is the part of a document's current chunks that is in the node, the figure the floor
-  reads. `as`, of a community's part, is `description` or `passport`: what stood for it in the request (section 7.5).
-  Null for a summary of an earlier version. `summaries_v1` publishes it with `upgradable`, computed and not stored: true
-  for a `fresh` row of the bound profile with a source read as `passport` that now has a `fresh` summary of its own
-  under that profile, so that one more call would write the text from more. It is no state: the text is still true of
-  the node.
+  their numbers: `[{"ref": reference, "title": string, "share": number, "of_item": number?, "as": string?, "chunk_id":
+  id?}]`. `ref` is a `document:` reference for a topic; `title` is the one the request gave; `share` is the source's
+  part of the node, a document's by membership weight and a part's by its count of memberships, and the sum of the
+  shares is how much of the node the sources hold; `of_item` is the part of a document's current chunks that is in the
+  node, the figure the floor reads, and `chunk_id` its heaviest chunk there, or the first of its representative chunks,
+  where a reader opens it (PL-141). `as`, of a community's part, is `description` or `passport`: what stood for it in
+  the request (section 7.5). Null for a summary of an earlier version. `summaries_v1` publishes it with `upgradable`,
+  computed and not stored: true for a `fresh` row of the bound profile with a source read as `passport` that now has a
+  `fresh` summary of its own under that profile, so that one more call would write the text from more. It is no state:
+  the text is still true of the node.
 - A summary row is the cache. There is one current summary per node; a regenerated summary replaces the text in
   place, so readers never see a gap.
 - `node_terms` is derived and can be rebuilt from chunk texts, `node_entities` from the links. Summaries are the only

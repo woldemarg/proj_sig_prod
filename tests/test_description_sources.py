@@ -303,8 +303,14 @@ def test_a_topic_is_written_from_its_documents_in_one_call_and_its_row_keeps_the
     assert re.search(r"^Neighbouring subjects:\n3\. .+", user, re.MULTILINE)  # numbered after the sources
     stored = row(url, node)
     titles = dict(rows(url, "SELECT 'document:' || document_id, title FROM ingestion.documents"))
+    held = (
+        "SELECT 'document:' || document_id, min(chunk_id) FROM ingestion.chunks JOIN graph.chunk_concepts"
+        " USING (corpus_id, chunk_id) WHERE concept_id = %s GROUP BY 1"
+    )
+    opens = dict(rows(url, held, key(node)))  # a document's chunks in the node weigh the same: the first
     assert stored["sources"] == [
         {"ref": ref, "title": titles[ref], "share": pytest.approx(share), "of_item": pytest.approx(chunks / of)}
+        | {"chunk_id": opens[ref]}
         for (ref, chunks, of), share in zip((first, second), (0.8, 0.2), strict=True)
     ]
     counts = {"language_misses": 0, "mark_misses": 0, "number_misses": 1}  # the year is in no source
@@ -378,17 +384,19 @@ def test_a_node_without_a_ranked_document_takes_its_representative_chunks_docume
     stored = row(url, node)["sources"]
     assert sorted(s["ref"] for s in stored) == of and {s["share"] for s in stored} == {0}
     assert "their share of it is not known" in chat.bodies[0]["messages"][1]["content"]
-    firsts = rows(
-        url, "SELECT 'document:' || document_id, min(chunk_id) FROM ingestion.chunks GROUP BY 1 ORDER BY 1 DESC"
-    )
-    assert len(firsts) == 3
+    ends = "SELECT 'document:' || document_id, min(chunk_id), max(chunk_id) FROM ingestion.chunks GROUP BY 1"
+    found = sorted(rows(url, ends), reverse=True)
+    assert len(found) == 3
+    # ids fall along a document: the leading one's opening chunk is listed last, and it opens at the one that led
+    chosen = [last for _, last, _ in found] + [found[0][2]]
+    listed = Jsonb([{"chunk_id": chunk, "cosine": 1} for chunk in chosen])
     medoids = "UPDATE description.passports SET medoid_chunks = %s WHERE node_ref = %s"
     for chunks, documents in ((6, 2), (2, 3)):  # each bound alone leaves the two documents of the passport's first two
         config = SOURCED | {"context": SOURCED["context"] | {"chunks": chunks, "documents": documents}}
         with connect(url) as admin:
-            admin.execute(medoids, (Jsonb([{"chunk_id": chunk, "cosine": 1} for _, chunk in firsts]), node))
+            admin.execute(medoids, (listed, node))
         assert written(url, node, config, (paragraphs(*BY_FOUR), "stop"), refresh=True)[0] == "fresh"
-        assert [s["ref"] for s in row(url, node)["sources"]] == [document for document, _ in firsts[:2]]
+        assert [(s["ref"], s["chunk_id"]) for s in row(url, node)["sources"]] == [of[:2] for of in found[:2]]
     with connect(url) as admin:
         admin.execute(medoids, ("[]", node))
     state, chat = written(url, node, SOURCED, refresh=True)
@@ -457,9 +465,10 @@ def test_a_topic_s_sources_that_pass_the_floor_are_the_head_of_the_documents_its
         assert state == "fresh"
         stored = row(url, f"concept:{m.k1}")["sources"]
         head = [
-            (f"document:{i['document']['document_id']}", i["document"]["title"], i["share"]) for i in listed[:count]
+            (f"document:{i['document']['document_id']}", i["document"]["title"], i["share"], i["chunk_id"])
+            for i in listed[:count]
         ]
-        assert [(s["ref"], s["title"], s["share"]) for s in stored] == head
+        assert [(s["ref"], s["title"], s["share"], s["chunk_id"]) for s in stored] == head
     assert [s["of_item"] for s in stored] == [1, 1]  # of b's two chunks one is retired, and the other is in k1
     assert "b/1/1" not in chat.bodies[0]["messages"][1]["content"]
     with client(url) as c:

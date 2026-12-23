@@ -121,7 +121,8 @@ function summarise(part, ref, state, refresh) {
   const show = (now) => {
     if (mine !== reading) return; // aborted: another stream or panel took its place
     if (now.error?.status === 401) return failed(now.error);
-    showSummary(part, now, now.ended ? () => summarise(part, ref, held(now.summary), true) : null);
+    const again = now.ended ? () => summarise(part, ref, held(now.summary), true) : null;
+    showSummary(part, now, again, go);
   };
   read(api.summary(ref, refresh, mine.signal), state, show);
 }
