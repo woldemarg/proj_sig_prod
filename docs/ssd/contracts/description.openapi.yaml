@@ -241,8 +241,10 @@ components:
       type: object
       description: >
         A summary's stored text and its state; the data of a `summary` event. `links` are the node references the
-        summary links to, possibly none (PL-63).
-      required: [title, text, links, state, basis, generated_at]
+        summary links to, possibly none (PL-63). A description of the prompt's version 3 (PL-138) marks its statements
+        `[n]`, `n` being a place in `sources`; `upgradable` says that one more call would write it from more, a source
+        read as its passport having since gained a description of its own.
+      required: [title, text, links, state, basis, generated_at, upgradable]
       properties:
         title: { type: string }
         text: { type: string }
@@ -255,6 +257,23 @@ components:
         basis:
           $ref: '#/components/schemas/Basis'
         generated_at: { type: string, format: date-time }
+        sources:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/Source'
+        upgradable: { type: boolean }
+    Source:
+      type: object
+      description: >
+        A source of a description (06 §5): the document, or the part of the node, by its reference, under the title the
+        request gave it; its share of the node's membership weight, and of a document the part of its current chunks
+        that is in the node.
+      required: [ref, title, share]
+      properties:
+        ref: { type: string, pattern: '^(document:[0-9a-f-]{36}|(concept|community):[1-9][0-9]*)$' }
+        title: { type: string }
+        share: { type: number }
+        of_item: { type: [number, 'null'] }
     Passport:
       type: object
       description: The node's row of `description_api.passports_v1` but its key (06 §5, 10 §8).

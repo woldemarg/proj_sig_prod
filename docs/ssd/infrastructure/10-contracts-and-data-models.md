@@ -364,7 +364,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 
 | Contract | Owner | Columns (key first) | Consumers |
 |---|---|---|---|
-| `ingestion_api.documents_v1` | `ingestion` | `document_id`, `corpus_id`, `external_id`, `title`, `source_uri`, `current_version`, `state`, `metadata` | `navigation` |
+| `ingestion_api.documents_v1` | `ingestion` | `document_id`, `corpus_id`, `external_id`, `title`, `source_uri`, `current_version`, `state`, `metadata` | `description`, `navigation` |
 | `ingestion_api.chunks_v1` | `ingestion` | `chunk_id`, `corpus_id`, `document_id`, `document_version`, `section_id`, `ordinal`, `char_start`, `char_end`, `text`, `text_hash`, `lang`, `token_count`, `batch_seq`, `retired_batch_seq`, `chunking_profile` | `entity`, `graph`, `description`, `navigation` |
 | `ingestion_api.sections_v1` | `ingestion` | `section_id`, `corpus_id`, `document_id`, `document_version`, `heading_path`, `text` | `navigation`, `description` |
 | `ingestion_api.chunk_vectors_v1` | `ingestion` | `chunk_id`, `corpus_id`, `embedding_profile`, `vector` | `graph`, `description`, `navigation` |
@@ -393,7 +393,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `analytics_api.lineage_v1` | `analytics` | `run_id`, `ordinal`, `corpus_id`, `level`, `event` (`continuation`, `birth`, `expansion`, `contraction`, `merge`, `split`, `death`), `from_ids`, `to_ids`, `jaccard` | `description`, `navigation` |
 | `analytics_api.health_reports_v1` | `analytics` | `run_id`, `layer`, `marker`, `corpus_id`, `value` | `navigation` (operators) |
 | `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at`, `entity_profile` | `navigation` |
-| `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58) | `navigation` |
+| `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58), `sources`, `upgradable` (06 §5; PL-138) | `navigation` |
 | `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all |
 | `pipeline_api.profiles_v1` | `coordinator` | `profile_id`, `kind`, `name`, `config`, `created_at` | all |
 | `pipeline_api.corpus_profiles_v1` | `coordinator` | `corpus_id`, `kind`, `profile_id`, `bound_at` | all |

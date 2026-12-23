@@ -13,6 +13,7 @@ from typing import Annotated, Any, Literal, Self, get_args
 from fastapi import APIRouter, Depends, FastAPI, Query, Request
 from ig_common import http
 from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey, Limit
+from ig_common.profiles import refused
 from psycopg import errors, sql
 from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
@@ -359,6 +360,9 @@ def _job(conn: Conn, job_id: uuid.UUID, lock: bool = False) -> dict[str, Any]:
 def register_profile(
     who: Admin, body: ProfileRequest, conn: Connection, request: Request, key: IdempotencyKey = None
 ) -> Profile:
+    if reason := refused(body.kind, body.config):
+        raise http.ApiError("invalid_request", reason)
+
     def run() -> Profile:
         query = "SELECT pipeline.register_profile(%s, %s, %s) AS profile_id"
         [row] = conn.execute(query, (body.kind, body.name, Jsonb(body.config))).fetchall()

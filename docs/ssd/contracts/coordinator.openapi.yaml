@@ -86,7 +86,10 @@ paths:
     post:
       tags: [registry]
       operationId: registerProfile
-      description: (`admin`) Register a profile. The same configuration registered again returns the same `profile_id`.
+      description: >
+        (`admin`) Register a profile. The same configuration registered again returns the same `profile_id`. A `summary`
+        profile whose prompt's version is not one this release generates, or is 3 without a `language` of a `tag`, a
+        `name` and a `script`, is `invalid_request` (06 §3.2).
       security:
         - userId: []
           userRoles: []

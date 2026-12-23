@@ -181,8 +181,10 @@ served run (a level-2 community's through its level-1 communities); `document_sh
 document's weights in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads
 them (section 7.3). Each document names its chunk of highest weight in the node, its weights summed as the share sums
 them, which opens its text. The list stops once the shares reach `coverage` (0.8 by default) or at `limit`; `total`
-counts every document with a share. A node whose current chunks weigh nothing lists no document, nor does a community
-outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its children
+counts every document with a share. [Proposed, PL-138] The statement is the shared library's (`ig_common.documents`): a
+topic's description takes its sources from the same ranking ([06
+§7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)). A node whose current chunks weigh nothing
+lists no document, nor does a community outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its children
 do. ponytail: a node's documents add its memberships up on each request, a cost that grows with a community, and a
 listed document's `document_share` joins the corpus's memberships (about 5 ms at 25,000); a table of shares per run once
 either grows too large. A chunk's text in its document is `GET /chunks/{chunk_id}` with `context = section`: the

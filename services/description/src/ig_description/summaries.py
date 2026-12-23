@@ -33,7 +33,7 @@ RETURNING generating_until
 STORE = f"""
 UPDATE description.summaries
 SET state = %(state)s, title = %(title)s, text = %(text)s, links = %(links)s, members_sketch = %(sketch)s,
-    basis = %(basis)s, summary_profile = %(profile)s, origin = %(origin)s, usage = %(usage)s,
+    basis = %(basis)s, summary_profile = %(profile)s, origin = %(origin)s, usage = %(usage)s, sources = %(sources)s,
     generated_at = clock_timestamp(), generating_until = NULL, error = NULL
 {NODE}
 """
@@ -51,7 +51,8 @@ class Summary:
     basis: dict[str, Any]  # that passport's basis
     profile: str  # the `summary` profile it was generated under
     origin: str  # `prewarm` or `on_demand`
-    usage: dict[str, int]  # the gateway's usage
+    usage: dict[str, int]  # the gateway's usage; under version 3 its checks' misses too
+    sources: list[dict[str, Any]] | None = None  # what the text's marks name (version 3)
 
 
 def claim(
@@ -80,6 +81,7 @@ def store(
     given |= {"text": summary.text}
     given |= {"links": Jsonb(summary.links), "sketch": summary.sketch, "basis": Jsonb(summary.basis)}
     given |= {"profile": summary.profile, "origin": summary.origin, "usage": Jsonb(summary.usage)}
+    given["sources"] = None if summary.sources is None else Jsonb(summary.sources)
     return conn.execute(STORE, given).rowcount == 1
 
 

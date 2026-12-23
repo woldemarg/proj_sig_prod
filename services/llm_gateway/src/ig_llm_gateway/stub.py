@@ -6,16 +6,16 @@ With `IG_STUB_REPLAY`, a file of one model's recorded vectors by text (`tools/re
 that model's requests with them; a text the file lacks, as the gateway's start-up probe, gets a seeded vector of their
 dimension.
 
-It also answers the Anthropic Messages API's `POST /v1/messages`, the chat routes' provider in `dev` and `ci` (08 §9):
-a sentence that counts the words it read, a token being a word, cut by `max_tokens`; with `stream: true` the same
-answer as the provider's events, a text delta per word. A model name switches it: `summary` answers in the shape of a
-summary (06 §7.5: a body, a `Title:` line and an empty `Links:` line), the base routes file's summary route; and for
-the gateway's tests (08 §10), `think` leads with a thinking block of `THINKING` tokens, `refuse` declines,
-`late-refusal` declines after its text, `empty` answers no text, `slow` answers after two seconds, `shapeless`
-answers JSON without a message's fields, `plain` answers text that is no JSON, and
+It also answers the Anthropic Messages API's `POST /v1/messages`, the chat routes' provider in `dev` and `ci` (08 §9): a
+sentence that counts the words it read, a token being a word, cut by `max_tokens`; with `stream: true` the same answer
+as the provider's events, a text delta per word. A model name switches it: `summary` answers in the shape of a summary
+(06 §7.5: a body, a `Title:` line and an empty `Links:` line; valid under the prompt's versions 2 and 3), the base
+routes file's summary route; and for the gateway's tests (08 §10), `think` leads with a thinking block of `THINKING`
+tokens, `refuse` declines, `late-refusal` declines after its text, `empty` answers no text, `slow` answers after two
+seconds, `shapeless` answers JSON without a message's fields, `plain` answers text that is no JSON, and
 `error:<status>:<type>[:<error code>]` answers that provider error. A stream only: `break` breaks the connection after
-the first word, `fail` sends an error event after it and `fail-first` before it, `pause` waits after it until the
-reader leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the provider's own stream of one request,
+the first word, `fail` sends an error event after it and `fail-first` before it, `pause` waits after it until the reader
+leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the provider's own stream of one request,
 recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds the bodies of its latest Messages
 requests.
 """
@@ -42,7 +42,10 @@ RECORDED = Path(__file__).with_name("recorded.sse")
 
 SUMMARY = (
     "The passages hold {words} words between them. This text stands in for their summary, since the stub is no model;"
-    " every node gets the same kind of text.\nTitle: A summary of {words} words\nLinks:"
+    " every node gets the same kind of text.\n\nWhat the passages have in common is not read here, and neither is what"
+    " each of them adds: a model would say it in this paragraph and would name the passage it took each statement from,"
+    " as this sentence does with the first one [1].\n\nWhat the rest of the subject holds is not said either. A summary"
+    " that a reader can rely on needs a chat model behind the route.\n\nTitle: A summary of {words} words\nLinks:"
 )
 
 

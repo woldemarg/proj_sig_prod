@@ -126,7 +126,8 @@ a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-d
 a concept's chunks mention each entity and counts its entities by type (migration 0039); A1.2 sums the counts into the
 communities' profiles; A1.3 builds the `repassport` campaign, which brings an existing corpus's passports to a new
 profile without a call of a model; A1.4 shows them, on the map as a card of each node and in its panel as a table by
-type. The A1 gate held on 2026-12-23 ([report](../reports/node-descriptions.md)).
+type. The A1 gate held on 2026-12-23 ([report](../reports/node-descriptions.md)). A2.1 writes a topic's description from
+its documents under version 3 of the summary prompt, a profile that no corpus binds yet (migration 0040).
 
 **Status on 2026-12-20.**
 

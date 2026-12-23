@@ -401,7 +401,9 @@ outside the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); th
 texts had the same shape and the same faults, which come from the prompt and its context. [Proposed, PL-102] So
 `thinking` stays `disabled`, the question the owner left open at that gate is closed, and one chat route remains: `summary_adaptive` left with
 the live runs' routes files. In the Compose project's base file the `summary` route names the stub,
-which answers the Messages shape, so tests call no model.
+which answers the Messages shape, so tests call no model. [Proposed, PL-138] Its text is a valid answer under the
+prompt's versions 2 and 3, in English: a profile of version 3 whose `language` is of another script fails its check
+on the stub, which is the check working.
 
 ---
 

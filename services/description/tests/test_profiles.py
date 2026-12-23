@@ -16,10 +16,11 @@ def block(after: str) -> object:
 
 
 def test_the_default_profiles_are_those_of_the_specification() -> None:
-    [passport, summary] = profile_set("ig_description")
+    [passport, summary, sourced] = profile_set("ig_description")
     stop_words = passport["config"]["terms"].pop("stop_words")
     assert passport == {"kind": "passport", "name": "default", "config": block("The default passport profile:")}
     assert summary == {"kind": "summary", "name": "default", "config": block("The default summary profile:")}
+    assert sourced == {"kind": "summary", "name": "v3", "config": block("The summary profile of version 3:")}
     assert sorted(stop_words) == passport["config"]["terms"]["no_language"] == ["en", "ru", "uk"]  # their union (PL-57)
     for listed in stop_words.values():
         assert listed and listed == sorted(set(listed))

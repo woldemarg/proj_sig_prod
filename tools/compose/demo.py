@@ -627,7 +627,11 @@ def model() -> int:
     if held.stdout.strip() != "IG_ANTHROPIC_API_KEY":  # the base file's `summary` route is the stub's
         sys.exit("--model needs the provider's summary route: models.yaml with the provider's key in the --env-file")
     print(f"project {project}: summaries by the chat provider; the ledger holds {ledger()} of {BUDGET}", flush=True)
-    [summary] = [p for p in json.loads(DESCRIPTION.read_text(encoding="utf-8")) if p["kind"] == "summary"]
+    [summary] = [
+        p
+        for p in json.loads(DESCRIPTION.read_text(encoding="utf-8"))
+        if (p["kind"], p["name"]) == ("summary", "default")
+    ]
     try:
         warmed(summary)
         unasked = [node for node, row in written().items() if row["state"] is None and row["level"] == 0][:13]

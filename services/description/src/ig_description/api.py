@@ -58,7 +58,7 @@ FROM analytics_api.communities_v1 c WHERE (c.corpus_id, c.community_id) = (%(cor
 """,
 }  # a community's status is its identity's, the same in each of its rows
 ROW = """
-SELECT v.state, v.title, v.text, v.links, v.basis, v.generated_at, s.error, s.generating_until
+SELECT v.state, v.title, v.text, v.links, v.basis, v.generated_at, v.sources, v.upgradable, s.error, s.generating_until
 FROM description_api.summaries_v1 v JOIN description.summaries s USING (corpus_id, node_ref)
 WHERE (v.corpus_id, v.node_ref) = (%(corpus)s, %(node)s)
 """
@@ -75,6 +75,7 @@ NODE_REF = r"^(concept|community):[1-9][0-9]*$"
 BEARER = HTTPBearer(scheme_name="serviceToken", auto_error=False, description="The service token of navigation.")
 State = Literal["fresh", "stale", "generating", "failed"]
 NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
+SourceRef = Annotated[str, StringConstraints(pattern=r"^(document:[0-9a-f-]{36}|(concept|community):[1-9][0-9]*)$")]
 
 
 class Caller(StrEnum):
@@ -90,6 +91,13 @@ class Basis(BaseModel):
     run_id: uuid.UUID | None = None
 
 
+class Source(BaseModel):
+    ref: SourceRef
+    title: str
+    share: float
+    of_item: float | None = None
+
+
 class Summary(BaseModel):
     title: str
     text: str
@@ -97,6 +105,8 @@ class Summary(BaseModel):
     state: State
     basis: Basis
     generated_at: dt.datetime
+    sources: list[Source] | None = None
+    upgradable: bool
 
 
 class Term(BaseModel):
@@ -248,7 +258,7 @@ def summary(row: dict[str, Any], state: str | None = None) -> Summary | None:
     """The summary text a row holds, under `state` (the row's own by default), or None without one."""
     if row is None or row["text"] is None:
         return None
-    given = {k: row[k] for k in ("title", "text", "links", "basis", "generated_at")}
+    given = {k: row[k] for k in ("title", "text", "links", "basis", "generated_at", "sources", "upgradable")}
     return Summary.model_validate(given | {"state": state or row["state"]})
 
 
