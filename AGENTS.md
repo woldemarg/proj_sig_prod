@@ -1,7 +1,7 @@
 # AGENTS.md
 
 InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cluster. The specification is in
-`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/adaptive-centring.md`.
+`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/node-descriptions.md`.
 
 ## Rule 0: the gate
 
@@ -40,6 +40,7 @@ mention cache's import, the reference corpus's name layer) and the import tool t
 | `tests` | the tests that span services (the pipeline, the database, the edge, the Compose files); each package's own tests sit beside it (`services/*/tests`, `libs/ig_common/tests`); marker `parity`: the parity workflow runs them, the gate does not |
 | `scripts` | the gate, `check.py`; the Compose project in one command, `stack.py` (`up` picks the files of `deploy/compose` for the host and the models' places, fetches the model files `models/` lacks and waits until the stack is ready; any other command is Compose's by the project's name), the standard library alone, on Python 3.9 or newer |
 | `docs/ssd` | specifications, decision records, contracts; the project's status in `12-implementation-roadmap.md` §2 |
+| `docs/agent` | the design of the agent and of the node descriptions, by increments; `docs/ssd` states what is built |
 | `docs/plans`, `docs/reports` | milestone plans; spike, gate and milestone reports |
 
 ## Rules

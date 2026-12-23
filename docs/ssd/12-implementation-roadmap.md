@@ -60,6 +60,7 @@ flowchart LR
 | **Demo L3 Multilingual entities** (after the kick-off; owner, 2026-12-15) | no roadmap stage: the extractor's model and window for three languages (L3.1a), how a mixed corpus groups and the chunk's size (L3.1b) and normalisation (L3.2) measured first; then one multilingual extractor profile, the case forms of a name as one entity, Russian stop words, and a chunking profile bound only within the extractor's window | forty texts in three languages reach a map on the stack with models with no truncated chunk, and the case forms of a name are one entity | — |
 | **S1 Scale mechanisms** (after the scale rehearsal; owner, 2026-12-18) | no roadmap stage: four mechanisms of the scale rehearsal (issue #282) taken into the product, each a profile parameter: the multilingual extractor without `date`, a community grain that follows the map's width, an entity term that scales, and script means a growth run learns as it grows, built only if its harness test passes | new corpora take them by default and existing ones behave as today; a live gate on the 36-topic corpus fixes the entity weight | proposal Phase 2 (part) |
 | **S2 Lifelong adaptive centring** (after S1; owner, 2026-12-19) | no roadmap stage: script means that follow a corpus's current chunks for its whole life (statistics with retired rows subtracted, a prior that fades, a deadband, centroids re-projected from an anchor), behind two optional growth-profile keys, built only if its harness verdict is `build`, or on the owner's word after `review` | a corpus under the keys centres on its own running means and an existing one behaves as today; a live gate in waves with a retirement equals the harness | proposal Phase 2 (part) |
+| **A1–A2 Node descriptions** (after S2; owner, 2026-12-23) | no roadmap stage: increments A1 and A2 of the [agent's roadmap](../agent/06-roadmap.md): a passport's entity profile, without a model, with the `repassport` campaign that brings it to existing corpora; then descriptions of version 3, one model call per node from its largest parts, with their sources, in one language per corpus | every node of the lifelong demonstration's corpus has an entity profile equal to a count from the read contracts, after a campaign that calls no model; a cold node is described in one call and then served from the store; the owner reads the sample and sets the default profile | — |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -117,6 +118,11 @@ alignment of a centroid with its members' mean in four cells ([report](../report
 2026-12-20 the owner decided to build the product with the finalist's pair, `N0` 1,500 and `eps` 0.015. S2.2 built
 it behind the two keys (migration 0038). The live gate held on 2026-12-20, so `qwen3-multilingual` carries the pair
 ([report](../reports/adaptive-centring.md)).
+
+A1–A2 Node descriptions follows (owner, 2026-12-23): it adds no stage. It builds the first two increments of the
+[agent's design](../agent/README.md), which are useful without the agent: what types of names a node holds and which
+are its own, and a description that says what the node is about and what holds it together. It stops for the owner at
+a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md).
 
 **Status on 2026-12-20.**
 
