@@ -113,12 +113,31 @@ SELECT (SELECT max(level) FROM navigation.layout_nodes
 # circle meets the window when its centre is no farther from it than its radius, measured by `<->` on the two gaps,
 # which raises no underflow where the square of a tiny gap would. A concept the active growth run no longer
 # holds is no node, as for `PART_OF` (`expand.ARMS`). `size` is a community's `memberships` in the served run and a
-# concept's member count; `top_terms` the passport's terms in its order; `title` and `summary_state` the summary's.
+# concept's member count; `top_terms` the passport's terms in its order; `title` and `summary_state` the summary's;
+# `entity_counts` the passport's entity profile by type, with three names for each of the three types that lead it, and
+# `documents` the titles of its representative chunks' documents, three at most: a node's card without a model.
+# `entity_counts_partial`: a community's counts are lower bounds under a `capped` profile; a concept's are whole.
+# `OFFSET 0` keeps their lookup by chunk: joined freely, tables without statistics are read whole, once a node.
 # ponytail: a level's circles are scanned for the window; a spatial index when a level holds too many.
 MAP = """
 SELECT n.node_ref, n.level, n.x, n.y, n.r, coalesce(c.memberships, k.member_count) AS size, s.title,
        coalesce(jsonb_path_query_array(p.top_terms, '$[*].term'), '[]') AS top_terms,
-       coalesce(s.state, 'absent') AS summary_state
+       coalesce(s.state, 'absent') AS summary_state,
+       CASE WHEN p.entity_profile IS NOT NULL THEN coalesce((
+           SELECT jsonb_object_agg(t.kind->>'label', jsonb_build_object(
+               'entities', t.kind->'entities', 'density', t.kind->'density',
+               'top', CASE WHEN t.i <= 3 THEN jsonb_path_query_array(t.kind->'top', '$[0 to 2].form') ELSE '[]' END))
+           FROM jsonb_array_elements(p.entity_profile->'labels') WITH ORDINALITY AS t (kind, i)), '{}')
+       END AS entity_counts,
+       n.level > 0 AND coalesce((p.entity_profile->>'capped')::boolean, false) AS entity_counts_partial,
+       ARRAY(
+           SELECT d.title FROM jsonb_array_elements(p.medoid_chunks) WITH ORDINALITY AS m (chunk, i)
+           CROSS JOIN LATERAL (
+               SELECT document_id, title
+               FROM ingestion_api.chunks_v1 h JOIN ingestion_api.documents_v1 USING (document_id)
+               WHERE h.corpus_id = p.corpus_id AND h.chunk_id = (m.chunk->>'chunk_id')::bigint OFFSET 0
+           ) d GROUP BY d.document_id, d.title ORDER BY min(m.i) LIMIT 3
+       ) AS documents
 FROM (
     SELECT l.*, split_part(l.node_ref, ':', 2)::bigint AS id FROM navigation.layout_nodes l
     WHERE l.corpus_id = %(corpus)s AND l.run_id = %(run)s AND l.layout_profile = %(layout)s AND l.level = %(level)s

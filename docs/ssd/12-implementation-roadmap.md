@@ -125,7 +125,8 @@ are its own, and a description that says what the node is about and what holds i
 a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md). A1.1 stores how many of
 a concept's chunks mention each entity and counts its entities by type (migration 0039); A1.2 sums the counts into the
 communities' profiles; A1.3 builds the `repassport` campaign, which brings an existing corpus's passports to a new
-profile without a call of a model.
+profile without a call of a model; A1.4 shows them, on the map as a card of each node and in its panel as a table by
+type.
 
 **Status on 2026-12-20.**
 

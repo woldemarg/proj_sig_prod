@@ -985,7 +985,19 @@ components:
           $ref: '#/components/schemas/Basis'
     MapNode:
       type: object
-      required: [node_ref, level, x, y, r, size, title, top_terms, summary_state]
+      required:
+        - node_ref
+        - level
+        - x
+        - y
+        - r
+        - size
+        - title
+        - top_terms
+        - summary_state
+        - entity_counts
+        - entity_counts_partial
+        - documents
       properties:
         node_ref:
           $ref: '#/components/schemas/NodeRef'
@@ -1001,6 +1013,36 @@ components:
         summary_state:
           type: string
           enum: [absent, fresh, stale, generating, failed, closed]
+        entity_counts:
+          description: >
+            The node's entities by type, from its passport's entity profile (06 §5); null under a passport profile
+            that makes none.
+          oneOf:
+            - type: object
+              additionalProperties:
+                $ref: '#/components/schemas/EntityCount'
+            - type: 'null'
+        entity_counts_partial:
+          type: boolean
+          description: >
+            Whether the figures of `entity_counts` are lower bounds: a community's, where one of its topics stores
+            fewer entities than it holds.
+        documents:
+          description: The titles of the documents its representative chunks come from, three at most.
+          type: array
+          items: { type: string }
+    EntityCount:
+      type: object
+      required: [entities, density, top]
+      properties:
+        entities:
+          type: integer
+          description: Distinct entities of the type.
+        density: { type: number, description: "The type's mentions per membership of the node." }
+        top:
+          description: The type's three leading names, for the node's three leading types; empty for another.
+          type: array
+          items: { type: string }
     Position:
       type: object
       required: [level, x, y, r]

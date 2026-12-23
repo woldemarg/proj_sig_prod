@@ -156,6 +156,12 @@ class Children(BaseModel):
     basis: Basis
 
 
+class EntityCount(BaseModel):
+    entities: int
+    density: float
+    top: list[str]
+
+
 class MapNode(BaseModel):
     node_ref: NodeRef
     level: int
@@ -166,6 +172,9 @@ class MapNode(BaseModel):
     title: str | None
     top_terms: list[str]
     summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
+    entity_counts: dict[str, EntityCount] | None
+    entity_counts_partial: bool
+    documents: list[str]
 
 
 class Map(BaseModel):

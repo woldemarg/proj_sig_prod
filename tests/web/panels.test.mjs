@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { entity, FOLLOW, follow, named, SEEDS, showSummary, summarisable } from "../../web/panels.mjs";
+import { entity, FOLLOW, follow, named, SEEDS, showNode, showSummary, summarisable } from "../../web/panels.mjs";
 
 const WEB = new URL("../../web/", import.meta.url);
 
@@ -98,17 +98,51 @@ test("the application sets no string as markup and runs no string as code", () =
   assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
 });
 
+// The least of an element the panels need, and its text with its children's, in order.
+const element = (tag) => ({
+  tag,
+  children: [],
+  append(...c) {
+    this.children.push(...c);
+  },
+  replaceChildren(...c) {
+    this.children = c;
+  },
+});
+const said = (node) => [node.textContent, ...node.children.flatMap(said)].filter((text) => text !== undefined);
+
+test("a node's entities are a table by type, a community's lower bounds marked, else the leading entities", () => {
+  globalThis.document = { createElement: element };
+  const name = (entity_id, form) => ({ entity_id, form, chunks: 2, of_item: 1 });
+  const labels = [
+    { label: "a", entities: 12, chunks: 30, density: 1.5, top: [name(7, "<b>x</b>"), name(8, "y")] },
+    { label: "b", entities: 1, chunks: 1, density: 0.00213, top: [name(9, "z")] },
+  ];
+  const passport = { top_terms: [], medoid_chunks: [], top_entities: [name(1, "bridge")] };
+  const asked = [];
+  const go = { entity: (ref) => asked.push(ref) };
+  const entities = (node_ref, entity_profile) => {
+    const panel = element("aside");
+    showNode(panel, { node_ref, status: "merged", counts: {}, passport: { ...passport, entity_profile } }, go);
+    return panel.children.find((part) => part.children[0]?.textContent === "Entities");
+  };
+  const topic = entities("concept:1", { entities: 13, capped: true, labels });
+  const rows = ["a", "12", "1.5", "<b>x</b> (2)", "y (2)", "b", "1", "0.0021", "z (2)"];
+  assert.deepEqual(said(topic), ["Entities", "Type", "Entities", "Per chunk", ...rows]);
+  const buttons = (node) => (node.tag === "button" ? [node] : node.children.flatMap(buttons));
+  for (const button of buttons(topic)) button.onclick();
+  assert.deepEqual(asked, ["entity:7", "entity:8", "entity:9"]);
+  const least = said(entities("community:2", { entities: 13, capped: true, labels }));
+  assert.deepEqual([least[5], least[6], least[10], least[11]], ["≥ 12", "≥ 1.5", "≥ 1", "≥ 0.0021"]);
+  assert.match(least.at(-1), /^≥: at least/);
+  assert.ok(!said(entities("community:2", { entities: 13, capped: false, labels })).join().includes("≥"));
+  for (const none of [null, { entities: 0, capped: false, labels: [] }]) {
+    assert.deepEqual(said(entities("concept:1", none)), ["Entities", "bridge (2)"]);
+  }
+  delete globalThis.document;
+});
+
 test("a summary's part shows the streamed text, else the summary and its mark, the error, a refresh once ended", () => {
-  const element = (tag) => ({
-    tag,
-    children: [],
-    append(...c) {
-      this.children.push(...c);
-    },
-    replaceChildren(...c) {
-      this.children = c;
-    },
-  });
   globalThis.document = { createElement: element }; // the least of a document the panels need
   const part = element("section");
   const shown = () => part.children.slice(1).map((c) => c.textContent);

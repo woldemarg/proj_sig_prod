@@ -82,6 +82,27 @@ export function showSummary(part, { summary, text, error, ended }, refresh) {
   part.replaceChildren(...shown);
 }
 
+// A passport's entities by type (06 §5): each type's distinct entities, its mentions per chunk of the node, and its
+// leading names as buttons; `least` marks figures that are lower bounds.
+function kinds(profile, least, entity) {
+  const at = least ? "≥ " : "";
+  const table = el("table", null, { className: "kinds" });
+  const head = el("tr");
+  head.append(...["Type", "Entities", "Per chunk"].map((text) => el("th", text, { scope: "col" })));
+  table.append(head);
+  for (const kind of profile.labels) {
+    const row = el("tr");
+    const density = Number(kind.density.toPrecision(2)); // a rare type of a large node is not 0
+    row.append(el("th", kind.label, { scope: "row" }), el("td", `${at}${kind.entities}`), el("td", `${at}${density}`));
+    const names = el("tr");
+    const cell = el("td", null, { colSpan: 3 });
+    cell.append(...kind.top.map(entity));
+    names.append(cell);
+    table.append(row, names);
+  }
+  return table;
+}
+
 // A node's details with the parts of sources.mjs's `showAround` (its `level`, `top` above its name, `body` after its
 // summary, the parent left to its `path`); the summary's part, which a stream fills, is returned (empty without one).
 export function showNode(panel, detail, go, place = {}) {
@@ -102,7 +123,15 @@ export function showNode(panel, detail, go, place = {}) {
   if (passport) {
     parts.push(section("Terms", el("p", passport.top_terms.map((t) => t.term).join(", "))));
     const entity = (e) => button(`${e.form} (${e.chunks})`, () => go.entity(`entity:${e.entity_id}`));
-    if (passport.top_entities.length) parts.push(section("Entities", list(passport.top_entities, entity)));
+    const profile = passport.entity_profile;
+    if (profile?.labels.length) {
+      const least = profile.capped && detail.node_ref.startsWith("community:"); // a topic's are counted whole
+      parts.push(section("Entities", kinds(profile, least, entity)));
+      const why = "≥: at least, since not every topic below gives all its entities";
+      if (least) parts.at(-1).append(el("p", why, { className: "meta" }));
+    } else if (passport.top_entities.length) {
+      parts.push(section("Entities", list(passport.top_entities, entity)));
+    }
     const chunk = (c) => button(`chunk ${c.chunk_id}`, () => go.chunk(c.chunk_id));
     if (passport.medoid_chunks.length && !place.chunks) {
       parts.push(section("Representative chunks", list(passport.medoid_chunks, chunk)));
