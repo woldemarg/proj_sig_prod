@@ -3,20 +3,20 @@ lineage applied to their summaries, and the communities that are no longer activ
 
 The job's run is its scope. It needs the concept passports at or beyond the run's `based_on_epoch`, and fails as
 retryable before; a run that is no longer current and has no active community left (pruned, or ended by a later run)
-completes without work. Each level is written in one transaction, under the lock of the corpus's term counts that the
-concept refresh takes, for the run's communities that are still `active`: a community's term counts are the sums of
-its member concepts' stored counts, its entity profile is counted from the sums of their stored entity counts, its
-entities and representative chunks are chosen among its members' own, its sketch is over its member concepts, and the
-level's `term_totals` and `level_stats` are computed over those communities, empty for a current run without any. A
-level whose communities are all on the run's basis is skipped. A member concept without a passport is left out of the
-sums and counted. The centroids and the means the growth read the vectors on are one frame of the basis epoch's growth
-run (`concepts.frame`); after a regrow's switch that run has none, and no level is written. Then, in one transaction
-under the same lock, the lineage: a continuation's `fresh` summary turns `stale` when its members shifted beyond its
-profile's `stale_shift`, and an expansion's or a contraction's `fresh` summary turns `stale` unless it was made from
-this run's passport; and, set-based, every community that is not `active` loses its passport and term counts, and its
-summary is closed, which is also what the lineage's merges, splits and deaths ask. A transaction that finds a newer
-run's community passports, or the communities stream applied to a newer run, writes nothing: it belongs to an attempt
-whose lease ran out."""
+completes without work, in a `repassport` with the event that closes it (09 §8). Each level is written in one
+transaction, under the lock of the corpus's term counts that the concept refresh takes, for the run's communities that
+are still `active`: a community's term counts are the sums of its member concepts' stored counts, its entity profile is
+counted from the sums of their stored entity counts, its entities and representative chunks are chosen among its
+members' own, its sketch is over its member concepts, and the level's `term_totals` and `level_stats` are computed over
+those communities, empty for a current run without any. A level whose communities are all on the run's basis under the
+job's profile is skipped. A member concept without a passport is left out of the sums and counted. The centroids and the
+means the growth read the vectors on are one frame of the basis epoch's growth run (`concepts.frame`); after a regrow's
+switch that run has none, and no level is written. Then, in one transaction under the same lock, the lineage: a
+continuation's `fresh` summary turns `stale` when its members shifted beyond its profile's `stale_shift`, and an
+expansion's or a contraction's `fresh` summary turns `stale` unless it was made from this run's passport; and,
+set-based, every community that is not `active` loses its passport and term counts, and its summary is closed, which is
+also what the lineage's merges, splits and deaths ask. A transaction that finds a newer run's community passports, or
+the communities stream applied to a newer run, writes nothing: it belongs to an attempt whose lease ran out."""
 
 from collections import Counter, defaultdict
 from typing import Any
@@ -74,9 +74,10 @@ JOIN pipeline_api.corpus_profiles_v1 b
   ON (b.corpus_id, b.kind, b.profile_id) = (v.corpus_id, 'embedding', v.embedding_profile)
 WHERE v.corpus_id = %s AND v.chunk_id = ANY(%s)
 """
-ON_BASIS = (
-    "SELECT count(*) FROM description.passports WHERE corpus_id = %s AND node_ref = ANY(%s) AND basis->>'run_id' = %s"
-)
+ON_BASIS = """
+SELECT count(*) FROM description.passports
+WHERE corpus_id = %s AND node_ref = ANY(%s) AND basis->>'run_id' = %s AND passport_profile = %s
+"""
 LEVEL_TERMS = """
 INSERT INTO description.node_terms (corpus_id, node_ref, term, tf)
 SELECT %(corpus)s, n, t, f FROM unnest(%(nodes)s::text[], %(terms)s::text[], %(tfs)s::integer[]) AS x (n, t, f)
@@ -123,10 +124,13 @@ def refresh_communities(task: Task) -> None:
     if applied < epoch:  # the join guarantees it; a retry or a manual job may not (06 §7.3)
         raise JobFailed("conflict", f"the concept passports are at epoch {applied}, the run at {epoch}", retryable=True)
     members = conn.execute(MEMBERS, (run_id,)).fetchall()
-    if not current and not any(a or b for _, _, a, _, b in members):  # pruned, or every community ended since
-        with task.finish([]):
-            return
     basis = {"epoch": epoch, "run_id": run_id}
+    payload = {"scope": "communities", "basis": basis, "nodes_updated": 0, "summaries_staled": 0}
+    payload |= {"passport_profile": profile_id, "members_without_parts": 0}
+    updated_event = (concepts.UPDATED, f"run:{run_id}", payload)
+    if not current and not any(a or b for _, _, a, _, b in members):  # pruned, or every community ended since
+        with task.finish([updated_event] if job.get("campaign_id") else []):
+            return
     updated = missing = 0
     for level in (1, 2):
         task.check()
@@ -150,9 +154,8 @@ def refresh_communities(task: Task) -> None:
         conn.execute(f"UPDATE description.summaries SET state = 'closed' {ENDED} AND state <> 'closed'", named)
         updated += conn.execute(f"DELETE FROM description.passports {ENDED}", named).rowcount
         conn.execute(f"DELETE FROM description.node_terms {ENDED}", named)
-    payload = {"scope": "communities", "basis": basis, "nodes_updated": updated, "summaries_staled": staled}
-    payload |= {"passport_profile": profile_id, "members_without_parts": missing}
-    with task.finish([(concepts.UPDATED, f"run:{run_id}", payload)]) as tx:
+    payload |= {"nodes_updated": updated, "summaries_staled": staled, "members_without_parts": missing}
+    with task.finish([updated_event]) as tx:
         tx.execute(APPLY, (corpus, run_id))
 
 
@@ -165,9 +168,9 @@ def locked(task: Task, epoch: int) -> None:
         raise LeaseLost(task.job["job_id"])
 
 
-def done(conn: psycopg.Connection, corpus: str, refs: list[str], run_id: str) -> bool:
-    """Whether every passport of a level is already on the run's basis."""
-    return bool(refs) and conn.execute(ON_BASIS, (corpus, refs, run_id)).fetchone() == (len(refs),)
+def done(conn: psycopg.Connection, corpus: str, refs: list[str], run_id: str, profile_id: str) -> bool:
+    """Whether every passport of a level is already on the run's basis under the profile."""
+    return bool(refs) and conn.execute(ON_BASIS, (corpus, refs, run_id, profile_id)).fetchone() == (len(refs),)
 
 
 def levelled(
@@ -181,7 +184,7 @@ def levelled(
     between two of them, and a profile that is not `capped` holds every member's entities."""
     conn, corpus, profile_id = task.conn, task.job["corpus_id"], task.job["profile_id"]
     refs = [f"community:{community}" for community in sorted(groups)]
-    if done(conn, corpus, refs, basis["run_id"]):  # a repeat (06 §7.6)
+    if done(conn, corpus, refs, basis["run_id"], profile_id):  # a repeat (06 §7.6)
         return 0, 0
     held = sorted({concept for concepts_ in groups.values() for concept in concepts_})
     limits = config["entities"]
@@ -228,7 +231,7 @@ def levelled(
         }
     with conn.transaction():
         locked(task, basis["epoch"])
-        if done(conn, corpus, refs, basis["run_id"]):  # a later attempt wrote it after this one's lease ran out
+        if done(conn, corpus, refs, basis["run_id"], profile_id):  # a later attempt wrote it: this lease ran out
             return 0, 0
         named = {"corpus": corpus, "level": level, "refs": refs}
         conn.execute(

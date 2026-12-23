@@ -399,11 +399,33 @@ def test_a_crash_between_nodes_then_the_retry_ends_in_the_rows_of_a_job_without_
     consistent(url)
 
 
+def test_the_repair_writes_a_passport_of_another_profile_again(url: str, growth: str) -> None:
+    """What a `repassport` cancelled before its switch leaves behind (09 §8, rule 5)."""
+    grown(url)
+    assert described(url)
+    x, *others = ordered(found(url))
+    before = {node: stamp for node, *_, stamp in rows(url, STORED)}
+    with connect(url) as admin:
+        other = "UPDATE description.passports SET passport_profile = 'passport:other@000000000000', top_terms = '[]'"
+        admin.execute(other + " WHERE node_ref = %s", (x,))
+    planted(url, {})
+    assert described(url)
+    assert found(url)[x] == expected(url)[x]
+    assert {node: stamp for node, *_, stamp in rows(url, STORED) if node in others} == {n: before[n] for n in others}
+    assert len(rows(url, "SELECT DISTINCT passport_profile FROM description.passports")) == 1
+    consistent(url)
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
 @pytest.mark.parametrize("late", ["write", "removal"])
-def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url: str, growth: str, late: str) -> None:
+def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(
+    url: str, growth: str, late: str, cancelled: bool
+) -> None:
     """The late attempt computed the node on epoch 1, as active or, with a batch bound before the node's batch, as not
-    active; it writes after a later attempt of its job wrote the node on epoch 2 (06 §7.6)."""
-    profile = grown(url)["passport"]
+    active; it writes after a later attempt of its job wrote the node on epoch 2 (06 §7.6), or, the attempt of a
+    cancelled `repassport`, after the bound profile's refresh did (09 §8, rule 5)."""
+    bound = grown(url)["passport"]
+    profile = "passport:cancelled@000000000000" if cancelled else bound
     planted(url, {})
     assert described(url)  # every passport on epoch 2
     [(through, run_id)] = rows(url, "SELECT through_batch_seq, growth_run FROM graph.epochs WHERE epoch = 1")
@@ -411,7 +433,7 @@ def test_an_attempt_whose_lease_ran_out_leaves_a_node_a_later_attempt_wrote(url:
     concept = key(ordered(found(url))[0])
     named = {"corpus": "c", "applied": 0, "epoch": 1, "through": through if late == "write" else 0, "concept": concept}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named | {"run": run_id}, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named | {"run": run_id, "profile": profile}, CONFIG) == (False, False)
     assert [rows(url, query) for query in TABLES] == before
 
 
@@ -439,7 +461,7 @@ def test_an_attempt_whose_lease_ran_out_restores_no_node_a_later_attempt_removed
     monkeypatch.setattr(concepts, "ahead", late)
     named = {"corpus": "c", "applied": 1, "epoch": 1, "through": through, "concept": concept, "run": run_id}
     with connect(url, "description") as conn:
-        assert concepts.refreshed(conn, named, profile, CONFIG) == (False, False)
+        assert concepts.refreshed(conn, named | {"profile": profile}, CONFIG) == (False, False)
     assert after and [rows(url, query) for query in TABLES] == after[0]
     assert node not in found(url) and states(url)[node] == "closed"
 

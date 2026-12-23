@@ -124,7 +124,8 @@ A1–A2 Node descriptions follows (owner, 2026-12-23): it adds no stage. It buil
 are its own, and a description that says what the node is about and what holds it together. It stops for the owner at
 a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md). A1.1 stores how many of
 a concept's chunks mention each entity and counts its entities by type (migration 0039); A1.2 sums the counts into the
-communities' profiles.
+communities' profiles; A1.3 builds the `repassport` campaign, which brings an existing corpus's passports to a new
+profile without a call of a model.
 
 **Status on 2026-12-20.**
 
@@ -164,9 +165,9 @@ statistics file each ([report](../reports/lifelong-demo.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
-introduces the first new chunking, embedding and extractor profiles; `reanalyse` and `repassport` with the calibrated
-analytics profile, which also comes with Stage 5's corpus. Until then a bound `analytics` or `passport` profile is not
-changed, and a corpus that needs another takes a new corpus (PL-51).
+introduces the first new chunking, embedding and extractor profiles; `reanalyse` with the calibrated analytics
+profile, which also comes with Stage 5's corpus: until then a bound `analytics` profile is not changed, and a corpus
+that needs another takes a new corpus (PL-51); `repassport` with the passport's entity profile (A1–A2, PL-136).
 
 ---
 

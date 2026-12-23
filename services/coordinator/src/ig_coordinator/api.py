@@ -20,7 +20,7 @@ from psycopg_pool import ConnectionPool
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
 from ig_coordinator import scheduler
-from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, REFRESH, RESOLVED, SEALED, operator_run
+from ig_coordinator.rules import BUILT, DETECT, EPOCH, GROWN, PASSPORTS, REFRESH, RESOLVED, SEALED, operator_run
 from ig_coordinator.scheduler import CONSUMER
 
 SCHEMA_VERSION = 24  # the last migration this release reads; `/ready` needs the database at it or beyond (09 §10)
@@ -70,8 +70,8 @@ FIXED: tuple[tuple[str, str, set[ProfileKind], str], ...] = (
 )
 JobStatus = Literal["queued", "running", "succeeded", "failed", "dead", "cancelled"]
 CampaignKind = Literal["rebuild_corpus", "reextract", "reresolve", "restructure", "regrow", "reanalyse", "repassport"]
-# The campaigns of Stages 3 and 4 (09 §8): the event of each one's stage's batches (`scheduler.KINDS`: what it rebinds)
-CAMPAIGNS = {"regrow": GROWN, "reresolve": RESOLVED, "restructure": BUILT}
+# The campaigns built (09 §8): the event of what each one's stage has done (`scheduler.KINDS`: what it rebinds)
+CAMPAIGNS = {"regrow": GROWN, "reresolve": RESOLVED, "restructure": BUILT, "repassport": PASSPORTS}
 
 
 def _pairs(value: Any) -> Any:
@@ -320,9 +320,11 @@ GROUP BY c.campaign_id"""
 UNFINISHED = """
 SELECT count(*) AS jobs FROM pipeline.jobs
 WHERE corpus_id = %s AND job_type <> 'ingestion.process_document' AND status IN ('queued', 'running', 'dead')"""
+# The newest work of a stage: a batch's event, whose cause no campaign job has, or a concept refresh's
 APPLIED = """
 SELECT (payload->>'batch_seq')::bigint AS batch_seq FROM pipeline.events
-WHERE corpus_id = %s AND event_type = %s AND payload @> '{"cause": "batch"}'  -- no campaign job has this cause
+WHERE corpus_id = %s AND event_type = %s
+  AND (payload @> '{"cause": "batch"}' OR payload @> '{"scope": "concepts"}')
 ORDER BY event_seq DESC LIMIT 1"""
 # The newest registered profile of each kind and name given (09 §3.2)
 NEWEST_PROFILES = """
@@ -627,13 +629,15 @@ def _campaign_jobs(conn: Conn, corpus_id: str, campaign_id: uuid.UUID, kind: str
         key = f"entity.resolve|{corpus_id}|{campaign_id}"  # its sequence: the last batch it replays (10 §5)
         resolve = {"job_type": "entity.resolve", "scope": whole, "ordering_key": key, "sequence": applied["batch_seq"]}
         return [common | resolve | {"input": {"cause": "reresolve"}}]
-    key = f"graph.build_structural|{corpus_id}"  # a restructure: one sweep on the stage's key, at its highest sequence
-    [highest] = conn.execute(
-        "SELECT max(sequence) AS seq FROM pipeline.jobs WHERE ordering_key = %s", (key,)
-    ).fetchall()
-    sweep = {"batch_seq": None, "through_change_seq": highest["seq"], "cause": "threshold_sweep"}
-    build = {"job_type": "graph.build_structural", "scope": whole, "ordering_key": key, "sequence": highest["seq"]}
-    return [common | build | {"input": sweep}]
+    # a restructure's sweep or a repassport's concept refresh: one job on the stage's key, at its highest sequence
+    job_type = REFRESH if kind == "repassport" else "graph.build_structural"
+    key = f"{job_type}|{corpus_id}"
+    query = "SELECT max(sequence) AS seq FROM pipeline.jobs WHERE ordering_key = %s"
+    [highest] = conn.execute(query, (key,)).fetchall()
+    seq = highest["seq"]
+    sweep = {"batch_seq": None, "through_change_seq": seq, "cause": "threshold_sweep"}
+    given = {"epoch": seq} if kind == "repassport" else sweep  # a refresh's sequence is its epoch
+    return [common | {"job_type": job_type, "scope": whole, "ordering_key": key, "sequence": seq, "input": given}]
 
 
 @router.post(
@@ -651,7 +655,7 @@ def start_campaign(
     key: IdempotencyKey = None,
 ) -> Campaign:
     """09 §8, rule 2: under the corpus's scheduler lock and its event lock, its unread events scheduled first; then
-    only on a quiet corpus whose stage has applied a batch and which binds the kinds the campaign needs."""
+    only on a quiet corpus whose stage has done work and which binds the kinds the campaign needs."""
 
     def run() -> Campaign:
         corpus = http.corpus(conn, corpus_id)
@@ -666,8 +670,9 @@ def start_campaign(
             raise http.ApiError("invalid_request", f"to_profile is not a registered {kind} profile")
         rows = conn.execute("SELECT kind, profile_id FROM pipeline.corpus_profiles WHERE corpus_id = %s", (corpus,))
         bound = {row["kind"]: row["profile_id"] for row in rows}
-        # every campaign ends with an epoch, a growth job; a reresolve reaches its epoch through the structural build
-        needed = {kind, "growth"} | ({"structural"} if body.kind == "reresolve" else set())
+        # a campaign ends with an epoch, a growth job, which a reresolve reaches through the structural build; a
+        # repassport ends with passports
+        needed = {kind} | {"reresolve": {"growth", "structural"}, "repassport": set()}.get(body.kind, {"growth"})
         if missing := sorted(needed - bound.keys()):
             raise http.ApiError("conflict", "the campaign needs these kinds bound (09 §8)", {"kinds": missing})
         open_campaign = "SELECT FROM pipeline.campaigns WHERE corpus_id = %s AND status = 'running'"
@@ -677,7 +682,7 @@ def start_campaign(
         if unfinished := quiet["jobs"]:
             raise http.ApiError("conflict", f"the corpus is not quiet: {unfinished} jobs are queued, running or dead")
         if conn.execute(APPLIED, (corpus, applied_by)).fetchone() is None:
-            raise http.ApiError("conflict", f"the {kind} stage has applied no batch: nothing to recompute")
+            raise http.ApiError("conflict", f"the {kind} stage has done no work yet: nothing to recompute")
         campaign_id = uuid.uuid4()
         conn.execute(
             "INSERT INTO pipeline.campaigns (campaign_id, corpus_id, kind, from_profile, to_profile, status,"

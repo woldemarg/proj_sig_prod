@@ -3,7 +3,7 @@
 The evaluator is pure. What a rule needs from the database comes through `Lookups`, which unit tests fake (plan
 decision 3). A scheduler pass that stops reads its events again; evaluating an event again in the same state gives
 the same jobs, whose idempotency keys repeat (09 §6). A job derived from an event of a campaign carries the campaign
-(09 §8, rule 4); a campaign's completion starts no epoch, since its own epoch ends it.
+(09 §8, rule 4); a campaign's completion starts no epoch, since its own closing event ends it.
 """
 
 import dataclasses

@@ -120,8 +120,8 @@ def once(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> threading.Ev
     its process dies; the event is set by then. Later calls pass through."""
     original, crashed = getattr(owner, name), threading.Event()
 
-    def crash(*args: Any) -> Any:
-        result = original(*args)
+    def crash(*args: Any, **kwargs: Any) -> Any:
+        result = original(*args, **kwargs)
         if not crashed.is_set():
             crashed.set()
             raise Crash
