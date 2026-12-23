@@ -401,8 +401,9 @@ What runs concurrently: the entity branch (`extract` → `resolve` → `build_st
 concept passports of the run's epoch; the layout waits for the community passports. What is serial: `grow_latent`, `resolve` and `build_structural` each process
 the batches of one corpus in order.
 
-A campaign's events are evaluated by the same table; every job derived from one, up to the campaign's epoch, carries
-the campaign, and while a campaign is open its corpus's other events wait. The details (leases, retries, dead jobs, campaigns) are in
+A campaign's events are evaluated by the same table, except the closing event of a `repassport`, which starts no job;
+every job derived from one, up to the campaign's last, carries the campaign, and while a campaign is open its corpus's
+other events wait. The details (leases, retries, dead jobs, campaigns) are in
 [09](infrastructure/09-orchestration-messaging-ssd.md).
 
 ---

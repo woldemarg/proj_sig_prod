@@ -5,14 +5,15 @@ The job reads the corpus's newest epoch E, whatever epoch its scope names, and s
 writes, of `applied` and of its event. It leaves out what is newer than E's batch B: a concept created after B, a
 membership assigned after B; a chunk counts as current when it was not retired at or before B. The nodes it refreshes
 are the concepts the epochs' changes name (an `entity:` reference is ignored) and the set-based repair's: an active
-concept without a passport and a passport of a concept that is not active, every concept of the old run after a `regrow`
-included. Each node is refreshed in a transaction of its own, under a lock of the corpus's term counts, so that an
-attempt whose lease ran out and the attempt after it never apply one node's difference twice; under it, a node whose
-passport is already on the basis or a newer one is left as it is, since a later attempt wrote it. An active concept gets
-its term counts, entities, their profile by type, representative chunks and sketch, and `term_totals` and `level_stats`
-move by the difference of its old and new counts; its `fresh` summary turns `stale` when its members shifted beyond the
-summary profile's `stale_shift`, and a summary closed while it was dormant turns `stale`. A concept that is not active
-loses its passport, term counts and entity counts, and its summary is closed. The job completes with `applied` at E and
+concept without a passport of the job's profile, every one in a `repassport` (09 §8), and a passport of a concept that
+is not active, every concept of the old run after a `regrow` included. Each node is refreshed in a transaction of its
+own, under a lock of the corpus's term counts, so that an attempt whose lease ran out and the attempt after it never
+apply one node's difference twice; under it, a node whose passport is already on a newer basis, or on the job's and of
+its profile, is left as it is, since a later attempt or job wrote it. An active concept gets its term counts, entities,
+their profile by type, representative chunks and sketch, and `term_totals` and `level_stats` move by the difference of
+its old and new counts; its `fresh` summary turns `stale` when its members shifted beyond the summary profile's
+`stale_shift`, and a summary closed while it was dormant turns `stale`. A concept that is not active loses its passport,
+term counts and entity counts, and its summary is closed. The job completes with `applied` at E and
 `description.passports.updated.v1`.
 
 The representative chunks are nearest a centroid the growth made, so they are picked among the members' vectors as the
@@ -53,14 +54,15 @@ WHERE c.corpus_id = %(corpus)s AND c.epoch > %(applied)s AND c.epoch <= %(epoch)
 UNION
 SELECT concept_id FROM ({ACTIVE}) a
 WHERE NOT EXISTS (
-    SELECT FROM description.passports p WHERE (p.corpus_id, p.node_ref) = (%(corpus)s, 'concept:' || a.concept_id)
+    SELECT FROM description.passports p
+    WHERE (p.corpus_id, p.node_ref, p.passport_profile) = (%(corpus)s, 'concept:' || a.concept_id, %(profile)s)
 )
 UNION
 SELECT substr(node_ref, 9)::bigint FROM description.passports
 WHERE corpus_id = %(corpus)s AND node_ref LIKE 'concept:%%'
   AND node_ref NOT IN (SELECT 'concept:' || concept_id FROM ({ACTIVE}) a)
 ORDER BY 1
-"""  # the changed concepts, then the repair's: active without a passport, a passport without an active concept
+"""  # the changed concepts, then the repair's: active without a passport of the profile, a passport of an inactive one
 # The centroids of `concepts` on the growth run `run` if it is the active one (with `through`, only the active ones
 # within that batch) and, on the first row, the means its growth read the vectors on: its own, else its profile's. No
 # row: the run is no longer active. Without `means`, the centroids alone.
@@ -133,7 +135,10 @@ VALUES (%(corpus)s, %(level)s, %(nodes)s, %(total)s)
 ON CONFLICT (corpus_id, level) DO UPDATE SET nodes = excluded.nodes, terms_total = excluded.terms_total
 """
 CLOSE = f"UPDATE description.summaries SET state = 'closed' {NODE} AND state <> 'closed'"
-BASED = f"SELECT FROM description.passports {NODE} AND (basis->>'epoch')::bigint >= %(epoch)s"
+BASED = f"""
+SELECT FROM description.passports {NODE} AND ((basis->>'epoch')::bigint > %(epoch)s
+    OR (basis->>'epoch')::bigint = %(epoch)s AND passport_profile = %(profile)s)
+"""
 APPLY = """
 INSERT INTO description.applied (corpus_id, stream, epoch) VALUES (%s, 'concepts', %s)
 ON CONFLICT (corpus_id, stream) DO UPDATE SET epoch = excluded.epoch
@@ -159,10 +164,11 @@ def refresh_concepts(task: Task) -> None:
         raise JobFailed("not_found", f"corpus {corpus} has no epoch", retryable=False)
     [applied] = conn.execute(APPLIED, (corpus,)).fetchone() or [0]
     named = {"corpus": corpus, "applied": applied, "epoch": newest[0], "through": newest[1], "run": newest[2]}
+    named |= {"profile": profile_id}
     updated = staled = 0
     for (concept,) in conn.execute(NODES, named).fetchall():
         task.check()  # a lost lease stops the job between nodes (09 §4)
-        changed, turned = refreshed(conn, named | {"concept": concept}, profile_id, config)
+        changed, turned = refreshed(conn, named | {"concept": concept}, config)
         updated, staled = updated + changed, staled + turned
     payload = {"scope": "concepts", "basis": {"epoch": newest[0]}, "nodes_updated": updated}
     payload |= {"summaries_staled": staled, "passport_profile": profile_id}
@@ -182,7 +188,7 @@ def frame(
     return {concept: centroid for concept, centroid, _ in found if concept is not None}, found[0][2]
 
 
-def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: str, config: Any) -> tuple[bool, bool]:
+def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], config: Any) -> tuple[bool, bool]:
     """One concept, in a transaction of its own: whether its passport changed, and whether its summary turned
     stale. A concept of a run a regrow switched out changes nothing: the switch's epoch refreshes it."""
     corpus, node, concept, through = named["corpus"], f"concept:{named['concept']}", named["concept"], named["through"]
@@ -223,7 +229,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], profile_id: st
         top = passport.top_terms(kept, f, a, terms["count"])
         bridging = ((e, form, n, s) for e, form, _, n, _, s, bridges in rows if bridges)
         entities = passport.top_entities(bridging, config["entities"]["count"])
-        parts: dict[str, Any] = {"corpus": corpus, "node": node, "passport_profile": profile_id}
+        parts: dict[str, Any] = {"corpus": corpus, "node": node, "passport_profile": named["profile"]}
         parts |= {"top_terms": Jsonb(top), "top_entities": Jsonb(entities), "medoid_chunks": Jsonb(chosen)}
         parts |= {"entity_profile": profile and Jsonb(profile), "member_count": len(members), "members_sketch": sketch}
         conn.execute(PASSPORT, parts | {"basis": Jsonb({"epoch": named["epoch"]})})
@@ -244,8 +250,9 @@ def profiled(
 
 
 def ahead(conn: psycopg.Connection, named: Mapping[str, Any]) -> bool:
-    """Under the lock of the corpus's term counts: whether the node's passport is already on the job's basis or a newer
-    one. Then a later attempt of the job wrote it after this attempt's lease ran out, and this one writes nothing."""
+    """Under the lock of the corpus's term counts: whether the node's passport is already on a newer basis than the
+    job's, or on its basis and of its profile. Then a later attempt or job wrote it after this attempt's lease ran out,
+    and this one writes nothing."""
     conn.execute(LOCK, named)
     return conn.execute(BASED, named).fetchone() is not None
 

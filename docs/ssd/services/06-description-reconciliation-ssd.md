@@ -407,7 +407,7 @@ answers in the summary's shape, so the stack shows summaries without a provider.
 
 | Direction | Name | Contract |
 |---|---|---|
-| consumes job | `description.refresh_concepts` | scope: epoch; ordered, coalesced |
+| consumes job | `description.refresh_concepts` | scope: epoch, or `corpus` in a `repassport`; ordered, coalesced |
 | consumes job | `description.refresh_communities` | scope: run; ordered; enqueued only when the concept passports have reached the run's `based_on_epoch` ([01 §8](../01-target-architecture.md#8-orchestration-strategy)) |
 | consumes job | `description.prewarm` | scope: run; only if a `summary` profile is bound to the corpus and, [Proposed, PL-107], the corpus is settled ([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)) |
 | emits | `description.passports.updated.v1` | `scope`, `basis`, `nodes_updated`, `summaries_staled`, `passport_profile`; [Proposed, PL-76] `members_without_parts` in the community scope |
@@ -492,9 +492,9 @@ order of their ids. A node a change names whose passport is already on the job's
 crash recomputes only the nodes the crash left (section 7.6); the retry's result and event count only its own writes. A
 node's transaction takes a lock of the corpus's term counts before it reads the node's stored counts, so that an attempt
 whose lease ran out and the attempt after it never apply one node's difference twice. Under that lock it writes nothing,
-neither a passport nor a removal, when the node's passport is already on the job's basis or a newer one: a later attempt
-of the job wrote it after this attempt's lease ran out, possibly on a newer epoch, and the next job would not take the
-node again. Nor does it write a passport for a node it reads under that lock as no longer active: a later attempt may
+neither a passport nor a removal, when the node's passport is already on a newer basis, or on the job's basis and of its
+profile (PL-136): a later attempt or job wrote it after this attempt's lease ran out, and the next job would not take
+the node again. Nor does it write a passport for a node it reads under that lock as no longer active: a later attempt may
 have removed the node's passport and closed its summary.
 
 [Proposed, PL-58] Each node is recomputed in its own transaction, which writes its term and entity counts, changes
@@ -505,15 +505,22 @@ Then, for every node touched: compare the summary's sketch with the new passport
 summary `stale`. [Proposed, PL-58] The test applies to a `fresh` summary, and `stale_shift` is read from the summary
 row's own profile (`summary_profile`, through `pipeline_api.profiles_v1`), so the test needs no `summary` binding.
 Last, a set-based check repairs drift from any earlier failure: active concepts without a passport are recomputed,
-passports of concepts that are no longer active are removed. [Proposed, PL-58] The check obeys the same bound, and it
+passports of concepts that are no longer active are removed. [Proposed, PL-136] A passport of another profile than the
+job's counts as none: so the one concept job of a `repassport`
+([09 §8](../infrastructure/09-orchestration-messaging-ssd.md#8-reprocessing-campaigns)) recomputes every active concept
+on the newest epoch, and the next refresh recomputes what a cancelled one left. Its members did not move, so its
+summary stays as it is; only a profile with a larger `sketch.size` turns `stale` the `fresh` summary of a node with more
+members than the old size, since the summary's stored sketch is the shorter one. [Proposed, PL-58] The check obeys the same bound, and it
 removes a passport with its term counts (their difference leaves `term_totals`) and closes the node's summary. After
 a `regrow` the new run's concepts arrive as `created` and no change names the old run's concepts
 ([04 §7.7](04-graph-ssd.md#77-regrowing)): this check removes their passports and closes their summaries. Emit
 `description.passports.updated.v1` (`scope = concepts`).
 
 Top terms are re-ranked for the touched nodes only. Because `f(x)` and `A` move with every batch, the terms of an
-untouched node can become slightly out of date; they are re-ranked when the node is next touched or by the periodic
-full re-rank of a `repassport` campaign. This approximation is deliberate. [Proposed, PL-75] It holds inside one job
+untouched node can become slightly out of date; they are re-ranked when the node is next touched or by a `repassport`
+to another profile, which ranks every node again: on complete totals when the profile keeps `terms`, while under other
+`terms` its first nodes are ranked with the others' old counts still in the totals. One to the profile already bound
+writes only what a cancelled one left (PL-136). This approximation is deliberate. [Proposed, PL-75] It holds inside one job
 too: a node's top terms are ranked with the level's totals as its own transaction leaves them, before the next node's
 counts move them.
 
@@ -526,21 +533,21 @@ passport is built from its member concepts' stored term counts, entities and med
 job checks it and fails as retryable if it does not hold.
 
 [Proposed, PL-54, PL-58] A run whose rows analytics has already pruned has no communities to read: the job completes without
-work.
+work. In a `repassport` it completes with its event, of no node updated, which closes the campaign (PL-136).
 
 [Proposed, PL-76] A run that `runs_v1` does not hold as `succeeded` or `superseded` is `not_found`, not retried. The job
 reads the run's members and the status their communities have now: a community of the run that a later run has already
 ended gets no passport, since step 3 removes it, and a run that is no longer current and has no active community left
-(ended by a later run, or pruned) completes without work, without an event and without moving `applied`; the later run's
-job follows it. The current run without any community (every concept dormant) is worked through: each level's counts are
-emptied, and step 3 closes every earlier community. Each level is written in one transaction, and steps 2 and 3 in one
+(ended by a later run, or pruned) completes without work, without an event (but for a `repassport`, above) and without
+moving `applied`; the later run's job follows it. The current run without any community (every concept dormant) is worked
+through: each level's counts are emptied, and step 3 closes every earlier community. Each level is written in one transaction, and steps 2 and 3 in one
 more; each first takes the lock of the corpus's term counts (section 7.2), then writes nothing if a newer run's
 community passports exist, or if `applied` holds the communities stream at a newer run (a newer run without communities
 leaves no passport). A run's job is claimed only after the older runs' jobs have succeeded, so only an attempt whose
 lease ran out can meet them. A job whose run a later run has already ended in part computes each level's totals over its
 own run's communities that are still active, so until the later run's job, which always follows, those totals leave out
 the later run's new communities; only the community job reads them. A level whose communities all have a passport on the
-run's basis is skipped, before the lock and again under it, so a retry after a crash between the levels writes only the
+run's basis under the job's profile is skipped, before the lock and again under it, so a retry after a crash between the levels writes only the
 other, its result counts only its own writes, and an attempt whose lease ran out writes nothing over a level its retry
 wrote meanwhile. A community's `member_count` and sketch are over its member concepts. The members' centroids and an
 entity's form, specificity and `mention_degree` are read at the job's time, a lower bound like the run's own (05 §6),
@@ -731,8 +738,8 @@ A concept has no parts; its passages follow the floor only.
 
 | Work | Key | Repeat behaviour |
 |---|---|---|
-| concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset; [Proposed, PL-58] through the newest epoch it reads, which a coalesced job's later trigger may have raised; a node no epoch touched keeps the passport of its older basis |
-| community passports | (`node_ref`, `run_id`) | skips passports already on that basis; [Proposed, PL-76] a level whose passports are all on it is skipped whole, and a summary already made from the run's passport is not turned stale again; [Proposed, PL-58] the set-based close of section 7.3 runs again and changes nothing |
+| concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset; [Proposed, PL-58] through the newest epoch it reads, which a coalesced job's later trigger may have raised; a node no epoch touched keeps the passport of its older basis; [Proposed, PL-136] a passport of another profile is recomputed whatever its basis |
+| community passports | (`node_ref`, `run_id`) | skips passports already on that basis under the job's profile; [Proposed, PL-76] a level whose passports are all on it is skipped whole, and a summary already made from the run's passport is not turned stale again; [Proposed, PL-58] the set-based close of section 7.3 runs again and changes nothing |
 | pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63), takes over an expired claim and generates a failed node again after its cool-down, never a node the model declined (`content_rejected`; PL-92, PL-94) |
 | generation | the claim on the row | an expired claim is taken over; a late writer that lost its claim discards its result. [Proposed, PL-63] The claim's own `generating_until` is the token: a take-over writes a later one, and the store is conditional on the value the claim returned |
 

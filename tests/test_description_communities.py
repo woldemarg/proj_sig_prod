@@ -7,7 +7,7 @@ before its precondition fails as retryable and succeeds later; a community that 
 no summary and no passport; after a run that replaces every community (as after a `regrow`), the old ones leave the
 level; a job whose run a later run has already ended in part writes only what is still active, and one whose run
 it ended whole, like a pruned run, completes without work; a retry after a crash skips the level already on its
-basis."""
+basis; a `repassport` writes every passport again under its profile and leaves the summaries (09 §8)."""
 
 import contextlib
 import itertools
@@ -18,11 +18,23 @@ from typing import Any
 import numpy as np
 import pytest
 from descriptiontest import CONFIG, DEMO, described, detected, grown, key, planted, states, summary
-from graphtest import ADAPTIVE, MEAN, SCRIPT_MEANS, latin, read_on, rebind, schedule, switched
+from graphtest import (
+    ADAPTIVE,
+    MEAN,
+    REQUEUE,
+    SCRIPT_MEANS,
+    latin,
+    read_on,
+    rebind,
+    schedule,
+    started,
+    switched,
+)
 from ig_coordinator.rules import RUN
 from ig_description import communities, concepts, passport
 from pgtest import connect, needs_database, rows
 from pipelinetest import Crash, enqueue, envelope, logged_events, once, publish, reclaim
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 JOBS = "SELECT job_id::text, status, result, scope->>'id' FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
@@ -704,11 +716,75 @@ def test_a_crash_after_a_level_then_the_retry_skips_the_level_on_its_basis(
     counted(url, run_id)
 
 
-def test_a_run_whose_rows_are_pruned_completes_without_work(url: str, growth: str) -> None:
-    grown(url)
+def test_a_repassport_writes_every_passport_under_its_profile_and_leaves_the_summaries(url: str, growth: str) -> None:
+    old = CONFIG | {"entities": {"count": CONFIG["entities"]["count"]}}  # as registered before the entity profile
+    grown(url, passport=old)
     assert described(url)
-    run_of(url, 1, {}, {}, {}, [])
+    c = concepts_with_passports(url)
+    one, tops = {"A": [c[0], c[1]], "B": c[2:]}, {"P": ["A", "B"]}
+    lineage = [(1, "expansion", ["A"], ["A"]), (1, "continuation", ["B"], ["B"]), (2, "birth", [], ["P"])]
+    run_id, names = run_of(url, 1, one, tops, {}, lineage)
     assert described(url, communities.JOB)
+    [(members,)] = rows(url, "SELECT array_agg(chunk_id) FROM graph.chunk_concepts WHERE concept_id = %s", c[0])
+    summary(url, f"concept:{c[0]}", members)
+    summary(url, f"community:{names['A']}", one["A"])
+    with connect(url) as admin:
+        made = "UPDATE description.summaries SET basis = %s WHERE node_ref LIKE 'community:%%'"
+        admin.execute(made, (Jsonb({"epoch": 1, "run_id": run_id}),))  # written after the run: its expansion shows
+    summaries = rows(url, "SELECT to_jsonb(s) FROM description.summaries s ORDER BY node_ref")
+    assert set(states(url).values()) == {"fresh"}
+    parts = "SELECT node_ref, top_entities, medoid_chunks, member_count, members_sketch, basis"
+    parts += " FROM description.passports ORDER BY 1"  # the concepts' top terms are ranked again (06 §7.2)
+    before, profiles = rows(url, parts), "SELECT passport_profile, entity_profile IS NULL, count(*) {} GROUP BY 1, 2"
+    profiles = profiles.format("FROM description.passports")
+    with connect(url, "coordinator") as conn:
+        register = "SELECT pipeline.register_profile('passport', 'new', %s)"
+        [(to,)] = conn.execute(register, (Jsonb(CONFIG),)).fetchall()
+    [(was, *_)] = rows(url, profiles)
+    campaign = started(url, "repassport", to)
+    assert described(url)
+    schedule(url)
+    assert rows(url, profiles + " ORDER BY 2") == [(to, False, len(c)), (was, True, 3)]  # the concepts first
+    assert described(url, communities.JOB)
+    schedule(url)
+    assert rows(url, "SELECT status FROM pipeline.campaigns WHERE campaign_id = %s", campaign) == [("completed",)]
+    assert rows(url, "SELECT profile_id FROM pipeline.corpus_profiles WHERE (corpus_id, kind) = ('c', 'passport')") == [
+        (to,)
+    ]
+    assert rows(url, profiles) == [(to, False, len(before))] and rows(url, parts) == before
+    assert found(url) == expected(url, run_id)
+    assert rows(url, "SELECT to_jsonb(s) FROM description.summaries s ORDER BY node_ref") == summaries
+    stamps, events = rows(url, "SELECT node_ref, updated_at FROM description.passports ORDER BY 1"), logged_events(url)
+    with connect(url) as admin:  # both jobs delivered again
+        for job_type in (concepts.JOB, communities.JOB):
+            admin.execute(REQUEUE + " AND campaign_id IS NOT NULL", (job_type,))
+    assert described(url) and described(url, communities.JOB)
+    assert logged_events(url) == events
+    started(url, "repassport", to)  # to the profile already bound: nothing to write
+    for job_type in (concepts.JOB, communities.JOB):
+        assert described(url, job_type)
+        schedule(url)
+    assert rows(url, "SELECT DISTINCT status FROM pipeline.campaigns") == [("completed",)]
+    assert rows(url, "SELECT node_ref, updated_at FROM description.passports ORDER BY 1") == stamps
+
+
+@pytest.mark.parametrize("campaign", [False, True])
+def test_a_run_whose_rows_are_pruned_completes_without_work(url: str, growth: str, campaign: bool) -> None:
+    """In a campaign with its event, which closes it: without one the campaign would hold its corpus for good."""
+    ids = grown(url)
+    assert described(url)
+    run_id, _ = run_of(url, 1, {}, {}, {}, [])
+    if campaign:
+        with connect(url) as admin:
+            given = "UPDATE pipeline.jobs SET campaign_id = gen_random_uuid() WHERE job_type = %s"
+            admin.execute(given, (communities.JOB,))
+    assert described(url, communities.JOB)
+    if campaign:
+        payload = {"scope": "communities", "basis": {"epoch": 1, "run_id": run_id}, "nodes_updated": 0}
+        payload |= {"summaries_staled": 0, "passport_profile": ids["passport"], "members_without_parts": 0}
+        assert [e["payload"] for e in logged_events(url) if e["payload"].get("scope") == "communities"] == [payload]
+        assert not found(url)
+        return
     [(_, status, result, _)] = jobs(url)
     assert (status, result, found(url)) == ("succeeded", None, {})
     assert not [e for e in logged_events(url) if e["payload"].get("scope") == "communities"]

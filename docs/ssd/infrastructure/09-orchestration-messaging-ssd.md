@@ -279,7 +279,8 @@ to change its `passport` profile, as it refuses the per-batch kinds after a seal
 profile it was enqueued with, and the run or the passports it makes would fix a profile the corpus no longer
 binds. A kind that the request's `profiles` omits counts as a change, since an omitted kind is unbound; [Proposed,
 PL-98] a request without `profiles` changes no binding of an existing corpus (section 3.2). Those kinds change
-by the `reanalyse` and `repassport` campaigns, which arrive with the calibrated analytics profile (Stage 5; section 8).
+by a campaign (section 8): `passport` by `repassport`, `analytics` by `reanalyse`, which arrives with the calibrated
+analytics profile (Stage 5).
 `summary` and `layout` change freely: a summary of another profile than the bound one reads as stale, and the next
 layout is built under the new one.
 
@@ -295,7 +296,7 @@ layout is built under the new one.
 | timer | a schedule per corpus, held in `pipeline.timers`; skipped while the job's ordering key has queued or running work; the job takes the key's highest sequence. [Proposed] Timers fire from Stage 5 (PL-27) | `entity.consolidate`, `graph.consolidate_concepts` |
 
 [Proposed] A job that a rule derives from an event of a campaign carries the same campaign, up to the campaign's
-epoch (section 8, rules 3 and 4; PL-22).
+closing event (section 8, rules 3 and 4; PL-22, PL-136).
 
 [Proposed, PL-51] **The raise of a coalesced job** is one `UPDATE` in the scheduler's transaction (section 6). It
 rewrites the key's queued job of highest sequence with the newer trigger's scope, input, sequence, profile,
@@ -440,7 +441,7 @@ per-batch profile only by a campaign (section 6); the campaign brings the old da
 | `structural` profile | `restructure` | entity statuses, `CO_MENTIONED` | none | in place, set-based: one `graph.build_structural` job with `cause = threshold_sweep` under the new profile, on the stage's normal ordering key with the key's highest sequence ([04 §7.3](../services/04-graph-ssd.md#73-structural-build)); one epoch with the same cause |
 | `growth` profile | `regrow` | the latent layer, then communities and descriptions | none (stored vectors) | a shadow `growth_run`, created by the first replay job, which first removes a run that a cancelled `regrow` left `building`: one `graph.grow_latent` job per batch that the active run has applied, on the ordering key `graph.grow_latent\|<corpus_id>\|<campaign_id>`, replays the batches in order into rows of the new run, adding only the chunks still current at the active run's marker, without an event or a pending change; the job of the last batch (`switch = true`) switches the active run, writes `created` pending changes for the new run's concepts and emits `graph.latent.grown.v1` with `cause = rebuild`; one epoch with that cause ([04 §7.7](../services/04-graph-ssd.md#77-regrowing)) |
 | `analytics` profile | `reanalyse` (Stage 5) | communities, lineage, layouts, staleness | none | a new run on the latest epoch |
-| `passport` profile | `repassport` (Stage 5) | passports | none | in place |
+| `passport` profile | `repassport` | passports | none | in place: one `description.refresh_concepts` job of scope `corpus` under the new profile, on the stage's normal ordering key with the key's highest sequence, which is the newest epoch, writes the passport of every active concept again; then, when the corpus has a run, one `description.refresh_communities` job for the newest run writes its communities' ([06 §7.2](../services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts), PL-136). No epoch, no layout; the summaries stay as they are |
 | `summary` profile (prompt or model route) | none by default | summaries | LLM, lazily | summaries of another profile than the bound one are read as `stale` (no job runs); regeneration happens on demand and by pre-warming |
 
 Rules (PL-19 to PL-22):
@@ -449,11 +450,12 @@ Rules (PL-19 to PL-22):
 2. **A campaign runs on a quiet corpus and holds its scheduling.** Creation is one coordinator transaction under the
    corpus's scheduler lock and its event lock (`lock_events`). It first schedules the corpus's unread events
    (section 6), then refuses with `conflict` unless the corpus has no unfinished job (`queued`, `running` or `dead`)
-   outside document processing and no open campaign; the campaign's kind is bound and its stage has applied a batch
-   (before the first sealed batch `PUT` changes the binding, and the campaign would have no job to switch on); and
-   the corpus binds a `growth` profile, since every campaign ends with an epoch, a job of that kind, whose row names
-   a growth run, and for a `reresolve` a `structural` profile, whose closing build leads to that epoch. It inserts the campaign with `status = running` and its jobs, which carry `campaign_id` and
-   `to_profile`. A partial unique index allows one open campaign per corpus. While it is open, the scheduler reads
+   outside document processing and no open campaign; the campaign's kind is bound and its stage has applied a batch,
+   or for a `repassport` has refreshed the concepts' passports (before that `PUT` changes the binding, and the
+   campaign would have no job to switch on); and, except for a `repassport`, the corpus binds a `growth` profile,
+   since such a campaign ends with an epoch, a job of that kind, whose row names a growth run, and for a `reresolve` a
+   `structural` profile, whose closing build leads to that epoch. It inserts the campaign with `status = running` and
+   its jobs, which carry `campaign_id` and `to_profile`. A partial unique index allows one open campaign per corpus. While it is open, the scheduler reads
    only the campaign's events and the corpus cursor is frozen (section 6): no normal job is created beside a
    campaign, and none is paused, superseded or re-profiled. `paused_job_types` (section 9) is therefore not used.
    A campaign delays every stage of its corpus, not only its own; a per-stage pause arrives if a long campaign must
@@ -462,7 +464,8 @@ Rules (PL-19 to PL-22):
    The jobs of each kind are those of the table above: a `regrow` has one replay job per applied batch on its own
    ordering key and switches on the last; a `reresolve` is one job of scope `corpus`, its own switch, whose ordering
    key carries the campaign (`entity.resolve|<corpus_id>|<campaign_id>`), since a batch scope would wait for a
-   predecessor that the key never has (claim rule 3); a `restructure` is one job on the normal key. A replay job
+   predecessor that the key never has (claim rule 3); a `restructure` and a `repassport` are one job on the normal
+   key. A replay job
    emits no event and writes no pending change, also when it is run again: only a switch job does. What follows an
    event without a batch has scope `corpus`: the build after a `reresolve`, and an epoch of any cause but `batch`,
    which takes its key's highest sequence and a null `through_batch_seq` that its handler resolves from the markers
@@ -470,12 +473,18 @@ Rules (PL-19 to PL-22):
 4. **Events.** Only a completed job stamps its campaign on its events. Every job that the scheduler derives from a
    campaign event carries the same `campaign_id`, except those derived from the campaign's epoch event, which are
    normal work. The first event of a campaign is its switch event (`graph.latent.grown.v1` with cause `rebuild`,
-   `graph.structural.built.v1` with cause `threshold_sweep`, `entity.batch.resolved.v1` with cause `reresolve`).
+   `graph.structural.built.v1` with cause `threshold_sweep`, `entity.batch.resolved.v1` with cause `reresolve`,
+   `description.passports.updated.v1` of scope `concepts`).
    When the campaign's read meets it, it binds `to_profile` to the corpus before it evaluates the event, so the
    rules find `to_profile` bound. The switch event leads through the trigger table to one epoch of its cause, a job
    of the campaign (for `reresolve` through the closing build); events of campaign jobs take no part in the batch
    join for epochs, and the campaign's completion event starts no epoch (PL-22). The epoch's event is the campaign's
-   last.
+   last, its closing event.
+   A `repassport` publishes no epoch: the graph does not change. Its switch event leads through the trigger table to
+   the refresh of the newest run's communities, a job of the campaign, and that job's event is the closing one; where
+   there is no run, the switch event is the closing one too. The closing event of a `repassport` starts no job (PL-136):
+   what follows community passports is a layout, which does not read them, and a pre-warm, which would call the model
+   in a campaign that recomputes without it. The next run's community passports ask for both as usual.
 5. **The point of no return is the switch job's commit** (PL-20). Before it, an operator may cancel the campaign:
    `pipeline.cancel_campaign` (section 3.1) waits for the scheduler lock, locks the campaign's jobs, then refuses if
    the campaign has an event, and otherwise cancels its unfinished jobs and sets the campaign `cancelled`, binding
@@ -489,10 +498,14 @@ Rules (PL-19 to PL-22):
    corpus still binds `from_profile`: their worker checks the job's profile against the registry and its own
    stage's state (the run being built; a threshold sweep, which replaces the layer's profile, against the registry
    only, PL-40), never against the corpus's binding. Between the switch job's commit and the
-   rebinding nothing else is scheduled and a cancel is refused, so no state mixes the two profiles. The run that a
-   cancelled `regrow` was building is removed by the first job of the next `regrow`; no other kind leaves anything
-   behind.
-6. A campaign is `completed` when all its jobs are `succeeded` and its events are read: the read that meets its epoch
+   rebinding nothing else is scheduled and a cancel is refused, so no state mixes the two profiles, except in a
+   `repassport`: it writes the served passports in place, a node at a time, the concepts by its first job and the
+   communities by its second, so readers see passports of both profiles until it closes. Each passport names its own
+   profile. The run that a
+   cancelled `regrow` was building is removed by the first job of the next `regrow`; a cancelled `repassport` leaves
+   the passports its job had written under `to_profile`, which the next concept refresh, under the profile still
+   bound, writes again; no other kind leaves anything behind.
+6. A campaign is `completed` when all its jobs are `succeeded` and its events are read: the read that meets its closing
    event sets `status = completed` and appends `pipeline.campaign.completed.v1` (with `jobs_dead = 0`) in the same
    transaction. A `dead` job keeps it open until the job is retried or, before the switch, the campaign is cancelled.
    When the campaign is `completed` or `cancelled`, the corpus cursor moves again, and a batch sealed during the
@@ -504,9 +517,9 @@ Rules (PL-19 to PL-22):
 
 Stages 3 and 4 build `reresolve`, `restructure` and `regrow`. Re-keying or merging entities in a `reresolve`
 (a resolution profile that does not key as `exact` does), `reextract` and `rebuild_corpus` arrive with Stage 5;
-`reanalyse` and `repassport` arrive with the calibrated analytics profile (Stage 5), not with Stages 6 and 7, which
-bind those kinds: until then a bound `analytics` or `passport` profile does not change once it has been used
-(section 6; PL-51).
+`reanalyse` arrives with the calibrated analytics profile (Stage 5), not with Stage 6, which binds the kind: until then
+a bound `analytics` profile does not change once it has been used (section 6; PL-51). `repassport` is built with the
+passport's entity profile, which existing corpora reach by it (PL-135, PL-136).
 
 `regrow` reproduces the prototype's only mode of operation, a deterministic replay (lac:
 `v3_combined_graph/engine.py`, `replay`), as an explicit maintenance operation.
@@ -558,7 +571,7 @@ that retention keeps the highest-sequence `succeeded` job of each (`ordering_key
 | Level | What is tested |
 |---|---|
 | Unit | claimability predicate; back-off schedule; trigger rule evaluation, including both kinds of join and coalesce; a coalesced trigger at or below the key's newest job enqueues nothing |
-| Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later; a batch sealed during a campaign, before or after its switch, gets its jobs only after the campaign ends, and the campaign ends with exactly one epoch; a cancel that commits while the switch job runs rolls that job back, and a cancel after the switch job's commit is refused |
+| Integration (real PostgreSQL) | two workers never claim the same job; two jobs on one ordering key never run at once, and equal sequences run in enqueue order; an expired lease is reclaimed; `complete_job` by a stale owner is refused; `event_seq` is gapless under concurrent publishers; a reader never sees a lower sequence appear later; a batch sealed during a campaign, before or after its switch, gets its jobs only after the campaign ends, and the campaign ends with exactly one epoch, a `repassport` with none; a cancel that commits while the switch job runs rolls that job back, and a cancel after the switch job's commit is refused |
 | Contract | every job and event produced in tests validates against the schema files |
 | Failure injection | stop a worker abruptly after its data commit and before completion: the stage's output is unchanged after the retry and exactly one completion event exists; stop the scheduler between reading an event and enqueuing: the next pass creates the job |
 | End-to-end | a three-batch corpus runs to an epoch (from Stage 2) and, from Stage 6, to a succeeded run on its last epoch, with every job `succeeded`: epochs published together are covered by one coalesced run, so no run per epoch is asked for (PL-53). Stopping each process abruptly once during the run still ends in the same final state, compared on the graph's counts, one succeeded run on the last epoch, every active concept in one level-1 community, every job `succeeded` and, from Stage 7, a passport per active node; not on the number of runs or of communities, which depend on timing (PL-53) |
@@ -583,4 +596,4 @@ Acceptance criteria:
 | Q-3 | **Per-document events.** At very large submissions the per-corpus append lock is taken once per document. Measure in Stage 1; if it contends, aggregate. | Measured in Stage 1 ([report](../../reports/stage1-ingestion.md)): about 900 events a second on one corpus against about 4 documents a second from a worker; per-document events stay |
 | Q-4 | **Skipping a poisoned batch in an ordered stage.** Not offered initially. If operations need it, it must be a stage-specific operation that leaves an explicit gap marker. | Deferred |
 | R-1 | Risk: the coordinator becomes a place for domain logic. Mitigation: it may only read `ingestion_api.batches_v1` and its own schema; trigger predicates use event payloads. | — |
-| R-2 | Risk: a campaign holds its corpus's scheduling for its duration (section 8, rule 2): documents are still processed and batches sealed, but no stage runs on them until the campaign ends. Mitigation: readers keep what they read until the switch (`regrow` builds in a shadow run, `reresolve` in temporary copies); campaigns are scheduled by an operator; a per-stage pause arrives if a long campaign must not delay the other branch. | — |
+| R-2 | Risk: a campaign holds its corpus's scheduling for its duration (section 8, rule 2): documents are still processed and batches sealed, but no stage runs on them until the campaign ends. Mitigation: readers keep what they read until the switch (`regrow` builds in a shadow run, `reresolve` in temporary copies; a `repassport` writes the passports in place, rule 5); campaigns are scheduled by an operator; a per-stage pause arrives if a long campaign must not delay the other branch. | — |
