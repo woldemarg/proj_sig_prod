@@ -6,7 +6,8 @@ generated again; a node that fails, or that another caller holds, is skipped wit
 model declined is not asked for again; a node is claimed only once a generation slot, shared with readers, is free; a
 job whose run is no longer current, or whose profile is no longer bound, claims nothing more; a corpus without a
 `summary` profile gets no job, and a profile without levels pre-warms nothing; a node smaller than the profile's
-`prewarm.min_size` is not pre-warmed (PL-102)."""
+`prewarm.min_size` is not pre-warmed (PL-102). A request takes the next free slot before the job does, and a text one of
+whose parts has been described since is written again, once (PL-140)."""
 
 import datetime as dt
 import threading
@@ -21,7 +22,9 @@ from descriptiontest import (
     COOLDOWN,
     DEMO,
     LEASE,
+    REJECTED,
     SIZE,
+    SOURCED,
     SUMMARY,
     Chat,
     described,
@@ -29,6 +32,7 @@ from descriptiontest import (
     generator,
     grown,
     planted,
+    row,
 )
 from graphtest import schedule
 from ig_common import gateway
@@ -38,6 +42,7 @@ from ig_description.generate import GENERATED
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import logged_events
 from psycopg.types.json import Jsonb
+from test_description_sources import BY_FOUR, UK, paragraphs, written
 
 pytestmark = needs_database
 TOP = 2
@@ -69,12 +74,12 @@ def passported(url: str) -> str:
 
 def warm(url: str, run_id: str, levels: tuple[int, ...] = (2,), floor: int = 0) -> list[str]:
     """What 06 §7.4 selects, computed apart from the handler: the run's nodes of `levels` and the `TOP` largest of the
-    levels below them, then those of at least `floor` by the same size, in the order they are asked for (level, size,
-    reference)."""
+    levels below them, then those of at least `floor` by the same size, in the order they are asked for (the lowest
+    level first, then size, reference)."""
     with connect(url) as admin:
         found = admin.execute(NODES, {"run": run_id}).fetchall()
     below = sorted((n for n in found if n[1] < min(levels)), key=lambda n: (-n[2], n[0]))[:TOP]
-    chosen = sorted([n for n in found if n[1] in levels] + below, key=lambda n: (-n[1], -n[2], n[0]))
+    chosen = sorted([n for n in found if n[1] in levels] + below, key=lambda n: (n[1], -n[2], n[0]))
     return [n[0] for n in chosen if n[2] >= floor]
 
 
@@ -389,3 +394,167 @@ def test_a_corpus_without_a_summary_profile_gets_no_job_and_a_profile_without_le
         assert (
             chat.bodies == [] and generated(url) == [] and [(s, r) for s, r, *_ in jobs(url)] == [("succeeded", None)]
         )
+
+
+def test_a_job_writes_a_domain_once_from_the_descriptions_it_gave_its_parts_first(url: str, growth: str) -> None:
+    config = SOURCED | {"prewarm": {"levels": [2], "top_n": TOP}}
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=config)
+    selected = warm(url, passported(url))
+    chat = Chat(*[(paragraphs(*BY_FOUR), "stop")] * 40)
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        time.sleep(0.3)
+        return chat(request)
+
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
+    upgradable, calls = "SELECT node_ref FROM description_api.summaries_v1 WHERE upgradable", list[int]()
+    for _ in range(3):  # the cold nodes; a community and its domain, since a topic below is described; none
+        before = len(chat.bodies)
+        assert prewarmed(url, generator(url, slow))
+        calls.append(len(chat.bodies) - before)
+        read = {s["ref"]: s["as"] for n in selected[TOP:] for s in row(url, n)["sources"]}
+        assert {read[n] for n in selected[:TOP]} == {"description"} and rows(url, upgradable) == []
+        if len(calls) == 1:
+            topic = row(url, selected[0])["sources"][0]["ref"]
+            assert written(url, topic, config, (paragraphs(*BY_FOUR), "stop"), profile=profile)[0] == "fresh"
+        with connect(url) as admin:
+            admin.execute(AGAIN, (None, job_id(url)))
+    assert calls == [len(selected), 1, 0]
+
+
+@pytest.mark.parametrize("down", [True, False])
+def test_an_upgrade_that_fails_keeps_the_text_and_one_the_model_declined_is_not_tried_at_every_run(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch, down: bool
+) -> None:
+    config = SOURCED | {"prewarm": {"levels": [2], "top_n": 0}}
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=config)
+    domains = warm(url, passported(url))[TOP:]
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
+    answer = (paragraphs(*BY_FOUR), "stop")
+    assert prewarmed(url, generator(url, Chat(*[answer] * 20))) and len(domains) > 1
+    for domain in domains:
+        assert written(url, row(url, domain)["sources"][0]["ref"], config, answer, profile=profile)[0] == "fresh"
+    monkeypatch.setattr(gateway, "PAUSE", 60.0)
+    error = {"code": "upstream_error", "message": "down", "retryable": True}
+    refusal, asked, again = httpx.Response(502, json={"error": error}) if down else REJECTED, list[int](), Chat(answer)
+    before = rows(url, "SELECT node_ref, state, text FROM description_api.summaries_v1 ORDER BY 1")
+    for chat in (lambda _: asked.append(1) or refusal, Chat(*[answer] * 20) if down else again):
+        with connect(url) as admin:
+            admin.execute(AGAIN, (None, job_id(url)))
+        assert prewarmed(url, generator(url, chat, concurrency=1))
+        served = rows(url, "SELECT node_ref, state, text FROM description_api.summaries_v1 ORDER BY 1")
+        assert served == before
+    assert len(asked) == (1 if down else len(domains))  # the gateway's failure ends the job, the model's does not
+    kinds = {source["as"] for domain in domains for source in row(url, domain)["sources"][:1]}
+    assert kinds == {"description" if down else "passport"} and again.bodies == []
+
+
+def asking(made: api.Generator, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Whether each slot taken from `made` is asked for as a reader's request."""
+    kinds, acquire = list[bool](), made.slots.acquire
+
+    def noted(timeout: float | None = None, request: bool = True) -> bool:
+        kinds.append(request)
+        return acquire(timeout, request)
+
+    monkeypatch.setattr(made.slots, "acquire", noted)
+    return kinds
+
+
+def test_a_request_takes_the_next_free_slot_before_the_job(
+    url: str, growth: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM)
+    selected = warm(url, passported(url))
+    assert len(selected) > 2
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
+    ok, last = always(), selected[-1]
+
+    def chat(request: httpx.Request) -> httpx.Response:  # while the first node is written, a reader opens the last one
+        if not ok.bodies:
+            with connect(url, "description") as conn:
+                token = summaries.claim(conn, "c", last, profile, LEASE, COOLDOWN)
+            assert token is not None
+            made.start("c", last, token, (profile, WARM))
+            deadline = time.monotonic() + 10
+            while not made.slots.requests:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+        return ok(request)
+
+    made = generator(url, chat, concurrency=1)
+    kinds = asking(made, monkeypatch)
+    assert prewarmed(url, made)
+    assert sorted(kinds) == [False] * len(selected) + [True]
+    order = rows(url, "SELECT node_ref, origin FROM description.summaries ORDER BY generated_at")
+    assert order == [(selected[0], "prewarm"), (last, "on_demand"), *((n, "prewarm") for n in selected[1:-1])]
+
+
+def test_the_job_takes_a_slot_no_request_waits_for() -> None:
+    slots, order = api.Slots(2), []
+    assert slots.acquire(timeout=0) and slots.acquire(timeout=0, request=False)
+    assert not slots.acquire(timeout=0) and not slots.requests  # a request that gave up is not waited for
+
+    def take(name: str, request: bool) -> None:
+        assert slots.acquire(request=request, timeout=30)
+        order.append(name)
+
+    threads = [threading.Thread(target=take, args=given) for given in (("job", False), ("reader", True))]
+    for thread in threads:
+        thread.start()
+    while not slots.requests:
+        time.sleep(0.01)
+    slots.release()
+    threads[1].join(timeout=30)
+    time.sleep(0.1)
+    assert order == ["reader"]  # though the job waited first
+    slots.release()
+    threads[0].join(timeout=30)
+    assert order == ["reader", "job"] and slots.free == 0
+    job = threading.Thread(target=take, args=("job", False), daemon=True)
+    job.start()
+    time.sleep(0.1)
+    with slots.changed:
+        slots.requests += 1  # a request not served yet, as two slots come free
+        slots.release()
+        slots.release()
+    time.sleep(0.1)
+    assert order[2:] == [] and slots.free == 2  # the job woke, and found it waiting
+    with slots.changed:
+        slots.requests -= 1
+        assert slots.acquire(timeout=0)  # the request served: the job is woken again
+    job.join(timeout=5)
+    assert order[2:] == ["job"] and slots.free == 0
+
+
+def test_a_domain_is_written_again_once_after_its_parts_are_described_and_all_after_a_rebind_to_another_language(
+    url: str, growth: str
+) -> None:
+    config = SOURCED | {"prewarm": {"levels": [2], "top_n": 0}}
+    grown(url, 4, analytics=dict(DEMO["config"]), summary=config)
+    domains = warm(url, passported(url))[TOP:]
+    [(profile,)] = rows(url, "SELECT profile_id FROM pipeline.jobs WHERE job_type = %s", prewarm.JOB)
+    answer = (paragraphs(*BY_FOUR), "stop")
+    chat = Chat(*[answer] * 20)
+    assert prewarmed(url, generator(url, chat)) and len(chat.bodies) == len(domains)
+    job = job_id(url)
+    [part, *_] = [source["ref"] for source in row(url, domains[0])["sources"]]
+    assert written(url, part, config, answer, profile=profile)[0] == "fresh"
+    calls = []
+    for _ in range(2):  # the domain whose part is described now, and then none
+        with connect(url) as admin:
+            admin.execute(AGAIN, (None, job))
+        before = len(chat.bodies)
+        assert prewarmed(url, generator(url, chat))
+        calls.append(len(chat.bodies) - before)
+    assert calls == [1, 0]
+    read = [source["as"] for source in row(url, domains[0])["sources"]]
+    assert read == ["description"] + ["passport"] * (len(read) - 1)
+    texts = dict(rows(url, "SELECT node_ref, text FROM description_api.summaries_v1"))
+    with connect(url, "coordinator") as conn:
+        given = ("summary", "uk", Jsonb(config | {"language": UK}))
+        [(other,)] = conn.execute("SELECT pipeline.register_profile(%s, %s, %s)", given).fetchall()
+    with connect(url) as admin:
+        admin.execute(REBIND, (other,))
+    served = rows(url, "SELECT node_ref, state, text, upgradable FROM description_api.summaries_v1")
+    assert sorted(served) == sorted((n, "stale", text, False) for n, text in texts.items())

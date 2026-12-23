@@ -294,7 +294,7 @@ The summary profile of version 3:
 | Reliability | Keyed upserts on (`node_ref`) with a basis; a repeated job recomputes nothing that is current. One node's failed generation does not fail a pre-warm job. |
 | Performance | No target is set here. The proposal's Phase 4 gates are quoted in the [roadmap](../12-implementation-roadmap.md): pre-warming under 40 minutes, time to first token under 0.5 seconds, a summary within 3–5 seconds. To measure: passport refresh time per changed node; tokens in and out per summary; time to first token; generation time; share of on-demand requests served from cache. |
 | Security | Chunk text is untrusted input to the model: it is delimited in the prompt and the output is stored and served as plain text. A summary discloses corpus content and has the same access level as the corpus. Prompts and completions are not logged; token counts are. With a hosted chat provider (L-5, decided for chat in [08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)) a summary's context, chunk text included, leaves the deployment; a corpus whose text may not leave binds no `summary` profile and keeps its passports (PL-62). |
-| Observability | Metrics: passports refreshed; summaries by state; generations by origin and outcome; staleness transitions by cause; gateway errors by code. Every generation records usage from the gateway response. |
+| Observability | Metrics: passports refreshed; summaries by state; generations by origin and outcome; staleness transitions by cause; gateway errors by code. Every generation records usage from the gateway response. [Proposed, PL-140] `/metrics` counts by corpus what the rows hold now: the texts by level, the parts they read as a description and as a passport, their language, mark and number misses, and the concepts whose entity profile is capped; the rest arrives with Stage 10. |
 | Maintainability | Reconciliation rules are a table of (change → action), tested case by case. The generation step is one function used by both deployables. |
 
 ---
@@ -487,8 +487,9 @@ stateDiagram-v2
     generating --> stale: output valid, the passport moved on beyond stale_shift meanwhile (PL-88)
     generating --> failed: gateway error or invalid output
     failed --> generating: next request after the cool-down
-    fresh --> stale: membership shift, lineage event
-    fresh --> generating: request with refresh
+    fresh --> stale: membership shift, lineage event, a source no longer part of the node (PL-140)
+    fresh --> generating: request with refresh, or the pre-warm of an upgradable node (PL-140)
+    generating --> fresh: the pre-warm's rewriting of an upgradable node failed, the earlier text kept (PL-140)
     stale --> generating: pre-warm or request (old text stays readable)
     fresh --> closed: node retired, merged or split
     stale --> closed: node retired, merged or split
@@ -512,6 +513,16 @@ A summary closed because its concept became `dormant` is the only closed row tha
 
 [Proposed, PL-63] What a request or pre-warming may generate is decided on the state as `summaries_v1` gives it, never
 on the stored `state` alone (section 7.5).
+
+[Proposed, PL-140] A `fresh` description turns `stale` once one of its `sources` is no longer part of its node: a
+topic's document without a chunk in the topic that is current at the newest epoch, a community's topic or community
+that is not among its parts in the run applied, whether it ended, went dormant or moved. A chunk retired by a batch
+that is only sealed still counts: its document's next version joins the graph with the epoch that reads the batch. The refresh that sees the change applies the rule, set-based
+(sections 7.2 and 7.3), and so does the store when the passport moved on while the model wrote (section 7.5). The rule
+reads membership and not the source's own summary: a part whose description is written again, or that gains its first
+one, leaves its parent as it is, whose text was true of it; the second makes the parent `upgradable` (section 5). A
+community written from the documents of its representative chunks keeps them, since those follow its passport. A row
+without `sources`, as version 2's are, is not touched.
 
 ### 7.2 Passports of concepts (`description.refresh_concepts`)
 
@@ -556,6 +567,8 @@ Concept passports are level 0.
 Then, for every node touched: compare the summary's sketch with the new passport's; beyond `stale_shift`, set the
 summary `stale`. [Proposed, PL-58] The test applies to a `fresh` summary, and `stale_shift` is read from the summary
 row's own profile (`summary_profile`, through `pipeline_api.profiles_v1`), so the test needs no `summary` binding.
+[Proposed, PL-140] A summary that stays `fresh` turns `stale` when a source document has no current chunk left in the
+concept (section 7.1).
 Last, a set-based check repairs drift from any earlier failure: active concepts without a passport are recomputed,
 passports of concepts that are no longer active are removed. [Proposed, PL-136] A passport of another profile than the
 job's counts as none: so the one concept job of a `repassport`
@@ -635,7 +648,8 @@ left out for lack of stored parts as `members_without_parts`, once per level.
 | `death` | closed |
 
 3. [Proposed, PL-58] Close, set-based, every summary whose community is no longer `active` (`communities_v1`), and
-   remove those communities' passports and term rows. The join enqueues a community refresh for the newest run only,
+   remove those communities' passports and term rows. [Proposed, PL-140] Then one statement turns `stale` every `fresh`
+   description of a community with a source that is not among its parts in the run (section 7.1). The join enqueues a community refresh for the newest run only,
    so a run that completed before the concept passports caught up gets no job of its own; step 2 applies only this
    run's lineage, and this step is what keeps a community that an earlier run retired without a current summary.
 4. Emit `description.passports.updated.v1` (`scope = communities`), which triggers pre-warming ([Proposed, PL-107]
@@ -682,6 +696,21 @@ jobs, which wait while it runs.
 member count. The `top_n` largest are chosen first, as above, so the floor only drops nodes from them and never reaches
 further down. A reader's request still generates such a node.
 
+[Proposed, PL-140] A node of those selected whose text is `fresh` but `upgradable` (section 5) is selected too, and is
+written again in one call from the descriptions its parts have gained: a domain pre-warmed before anything below it was
+described gets its fuller text at a later run. The claim tests the row it locks, not the view, so a node that a
+reader had written again while it waited in the job's list is not written a second time; the text then says
+`description` of that part, and no later job takes it for it. **A failed rewriting leaves the text `fresh`**, which is
+still true of its node, with the error beside it: the job claims no more after an error of the gateway's, as above, the
+next run's tries again, and one the model declined is not selected while the text is `fresh`. When the node's passport
+changed since the claim, the row turns `stale` instead. **The lowest level goes first**, and the next one starts once it
+is done, so a node is written from the descriptions the same job gave its parts, in one call.
+
+[Proposed, PL-140] **A request goes first**: the job takes a free slot only while no request waits for one, so a reader
+waits for the calls in flight and not for the job's list. Requests that never pause can hold the job, and with it the
+passport jobs of its worker: a worker of its own is not built while the shipped profile pre-warms one level. Before each
+claim the job reads its lease and its run again.
+
 [Proposed, PL-107] The coordinator asks for the pre-warm only on a settled corpus
 ([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)); the check above stays for a run superseded
 while its job waits.
@@ -697,7 +726,8 @@ node so that this can be added without a new data flow; it is not used in the fi
    the bound one included; `failed` once its cool-down (`IG_DESCRIPTION_FAILED_COOLDOWN`) has passed since the row's
    `updated_at`; `fresh` with `refresh`; `generating` whose `generating_until` has passed. The claim is one
    insert-or-update that sets `generating` and `generating_until` where the row is absent, unclaimed or expired, and
-   returns the `generating_until` it wrote. A take-over writes a later one. A request and pre-warming claim alike.
+   returns the `generating_until` it wrote. A take-over writes a later one. A request and pre-warming claim alike, but
+   that pre-warming also claims a `fresh` row that is `upgradable` ([Proposed, PL-140], section 7.4).
 2. Build the context from the current passport: terms, entities, the texts of the representative chunks, and the
    titles or terms of the neighbouring nodes (related concepts, or communities joined by the heaviest edges; for a
    community also its largest children). Trim to `context.max_input_tokens`. [Proposed, PL-63] The neighbours are a
@@ -742,6 +772,8 @@ would keep a text of its earlier members as `fresh`. The store therefore compare
 from with the node's current one, under the corpus's term-count lock taken shared, and stores `stale` when the
 current one has a newer basis and the members have shifted beyond the profile's `stale_shift` (DE-7), as the concept
 refresh, and the community refresh for a continuation, would have done; the generation step does this (PL-89).
+[Proposed, PL-140] It stores `stale` too when, on such a newer basis, a source is no longer part of the node (section
+7.1).
 Every passport writer takes that lock exclusively before its first write, and so before it locks a summary row, so
 the store waits for a passport being written and never meets a writer in the other order. An expansion or a
 contraction, which the community refresh stales without the test, changes the members by more than the default
@@ -865,7 +897,7 @@ numbering, and a rounded one misses. ponytail: a rule only once a read sample sh
 |---|---|---|
 | concept passports | `applied.epoch` and the passport's basis | recomputes only nodes changed above the offset; [Proposed, PL-58] through the newest epoch it reads, which a coalesced job's later trigger may have raised; a node no epoch touched keeps the passport of its older basis; [Proposed, PL-136] a passport of another profile is recomputed whatever its basis |
 | community passports | (`node_ref`, `run_id`) | skips passports already on that basis under the job's profile; [Proposed, PL-76] a level whose passports are all on it is skipped whole, and a summary already made from the run's passport is not turned stale again; [Proposed, PL-58] the set-based close of section 7.3 runs again and changes nothing |
-| pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63), takes over an expired claim and generates a failed node again after its cool-down, never a node the model declined (`content_rejected`; PL-92, PL-94) |
+| pre-warming | summary state | generates `absent` and `stale` (as `summaries_v1` gives the state, PL-63) and rewrites `upgradable` (PL-140), takes over an expired claim and generates a failed node again after its cool-down, never a node the model declined (`content_rejected`; PL-92, PL-94) |
 | generation | the claim on the row | an expired claim is taken over; a late writer that lost its claim discards its result. [Proposed, PL-63] The claim's own `generating_until` is the token: a take-over writes a later one, and the store is conditional on the value the claim returned |
 
 ---

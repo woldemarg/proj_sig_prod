@@ -27,10 +27,10 @@ language the profile names (`sourced`); its repair is held to the same rules. Th
 usable `language` generates nothing (`profile_mismatch`).
 
 Under the corpus's term-count lock, shared, the store compares that passport with the node's current one and stores
-`stale` when the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88). A
-failed generation's usage is counted by the gateway's metrics only: the row's `usage` is its text's."""
+`stale` when the current one has a newer basis and the members shifted beyond the profile's `stale_shift` (PL-88) or a
+source left the node (PL-140). A failed generation's usage is counted by the gateway's metrics only: the row's `usage`
+is its text's."""
 
-import datetime as dt
 import itertools
 import logging
 import math
@@ -403,7 +403,7 @@ def generate(
     conn: psycopg.Connection,
     corpus: str,
     node: str,
-    token: dt.datetime,
+    token: summaries.Claim,
     profile: tuple[str, dict[str, Any]],
     ask: Ask,
     origin: str,
@@ -474,14 +474,18 @@ def generate(
     with conn.transaction():
         conn.execute(SHARED, {"corpus": corpus})
         current = conn.execute(CURRENT, {"corpus": corpus, "node": node}).fetchone()
-        moved = (
+        state = "fresh"
+        if current is not None and current[1] == built.basis:
+            current = None  # no refresh passed the row by while it was generating
+        if (
             current is not None
-            and current[1] != built.basis
             and 1 - passport.similarity(built.sketch, current[0], current[2]) > config["stale_shift"]
-        )  # the passport moved on while the model wrote, and the members shifted as the refresh would stale them
-        state = "stale" if moved else "fresh"
+        ):
+            state = "stale"  # the members shifted, as the refresh would have staled them
         if not summaries.store(conn, corpus, node, token, made, state):
             return None
+        if current is not None and summaries.unsourced(conn, corpus, current[1].get("run_id"), node):
+            state = "stale"
         if origin == "on_demand":  # pre-warming appends one event for its job (06 §7.4)
             cause = correlation or str(uuid.uuid4())
             payload = {"origin": origin, "count": 1, "summary_profile": profile_id, "node_refs": [node]}

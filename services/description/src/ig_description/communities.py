@@ -15,7 +15,8 @@ switch that run has none, and no level is written. Then, in one transaction unde
 continuation's `fresh` summary turns `stale` when its members shifted beyond its profile's `stale_shift`, and an
 expansion's or a contraction's `fresh` summary turns `stale` unless it was made from this run's passport; and,
 set-based, every community that is not `active` loses its passport and term counts, and its summary is closed, which is
-also what the lineage's merges, splits and deaths ask. A transaction that finds a newer run's community passports, or
+also what the lineage's merges, splits and deaths ask; and a `fresh` description turns `stale` when a source of it is
+not among its community's parts in the run (PL-140). A transaction that finds a newer run's community passports, or
 the communities stream applied to a newer run, writes nothing: it belongs to an attempt whose lease ran out."""
 
 from collections import Counter, defaultdict
@@ -28,7 +29,7 @@ from ig_common.worker import JobFailed, LeaseLost, Task
 from psycopg.rows import DictRow, dict_row
 from psycopg.types.json import Jsonb
 
-from ig_description import concepts, passport
+from ig_description import concepts, passport, summaries
 
 JOB = "description.refresh_communities"
 RUN = """
@@ -155,6 +156,7 @@ def refresh_communities(task: Task) -> None:
                 staled += conn.execute(STALE, (corpus, node, run_id)).rowcount
         named = {"corpus": corpus}
         conn.execute(f"UPDATE description.summaries SET state = 'closed' {ENDED} AND state <> 'closed'", named)
+        staled += summaries.unsourced(conn, corpus, run_id)
         updated += conn.execute(f"DELETE FROM description.passports {ENDED}", named).rowcount
         conn.execute(f"DELETE FROM description.node_terms {ENDED}", named)
     with task.finish([event(updated, staled, missing)]) as tx:

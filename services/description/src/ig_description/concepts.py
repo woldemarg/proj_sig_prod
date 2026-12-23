@@ -12,9 +12,9 @@ apply one node's difference twice; under it, a node whose passport is already on
 its profile, is left as it is, since a later attempt or job wrote it. An active concept gets its term counts, entities,
 their profile by type, representative chunks and sketch, and `term_totals` and `level_stats` move by the difference of
 its old and new counts; its `fresh` summary turns `stale` when its members shifted beyond the summary profile's
-`stale_shift`, and a summary closed while it was dormant turns `stale`. A concept that is not active loses its passport,
-term counts and entity counts, and its summary is closed. The job completes with `applied` at E and
-`description.passports.updated.v1`.
+`stale_shift` or a source of it has no current chunk left in the concept (PL-140), and a summary closed while it was
+dormant turns `stale`. A concept that is not active loses its passport, term counts and entity counts, and its summary
+is closed. The job completes with `applied` at E and `description.passports.updated.v1`.
 
 The representative chunks are nearest a centroid the growth made, so they are picked among the members' vectors as the
 growth read them: less their scripts' means where the growth has them (04 §3.3, step 3c), the run's own under adaptive
@@ -32,7 +32,7 @@ from ig_common.centring import ScriptMeans, centred
 from ig_common.worker import JobFailed, Task
 from psycopg.types.json import Jsonb
 
-from ig_description import passport
+from ig_description import passport, summaries
 
 JOB, UPDATED = "description.refresh_concepts", "description.passports.updated.v1"
 PROFILE = "SELECT kind, config FROM pipeline_api.profiles_v1 WHERE profile_id = %s"
@@ -233,7 +233,7 @@ def refreshed(conn: psycopg.Connection, named: Mapping[str, Any], config: Any) -
         parts |= {"top_terms": Jsonb(top), "top_entities": Jsonb(entities), "medoid_chunks": Jsonb(chosen)}
         parts |= {"entity_profile": profile and Jsonb(profile), "member_count": len(members), "members_sketch": sketch}
         conn.execute(PASSPORT, parts | {"basis": Jsonb({"epoch": named["epoch"]})})
-        return True, staled(conn, corpus, node, sketch, size)
+        return True, staled(conn, corpus, node, sketch, size) or summaries.unsourced(conn, corpus, None, node) > 0
 
 
 def profiled(
