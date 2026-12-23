@@ -44,13 +44,13 @@ from typing import Any
 
 import httpx
 import psycopg
-from ig_common import forms, gateway
+from ig_common import gateway
 from ig_common.profiles import refused
 from ig_common.worker import JobFailed, envelope
 from psycopg.types.json import Jsonb
 
 from ig_description import passport, sources, summaries
-from ig_description.sources import Source
+from ig_description.sources import LABEL_CHARS, LABEL_TERMS, Source, names, worded
 
 log = logging.getLogger("ig_description.generate")
 PASSPORT = """
@@ -95,7 +95,6 @@ SHARED = "SELECT pg_advisory_xact_lock_shared(hashtext('description.terms'), has
 # summary row, so a store waits for a passport being written and never meets a writer in the other order
 CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
-LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a neighbour without a title; a label's length
 MARK = re.compile(r"\[(\d+)\]")  # a source's number in a text of version 3
 MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # one or several numbers in any script's digits, stored as `[n]` each
 NUMBERED = re.compile(r"\[[^\[\]]*\d[^\[\]]*\]")  # any bracket with a number in it, which a reader takes for a mark
@@ -184,9 +183,13 @@ def composed(
     return [{"role": "system", "content": prompt["system"]}, {"role": "user", "content": text}]
 
 
-def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, Any]) -> Context | None:
-    """The context of `node` under the summary profile `config`, or None when the node has no passport."""
-    named: dict[str, Any] = {"corpus": corpus, "node": node}
+def context(
+    conn: psycopg.Connection, corpus: str, node: str, summary_profile: tuple[str, dict[str, Any]]
+) -> Context | None:
+    """The context of `node` under the summary profile (its id and configuration), or None when the node has no
+    passport."""
+    profile_id, config = summary_profile
+    named: dict[str, Any] = {"corpus": corpus, "node": node, "profile": profile_id}
     found = conn.execute(PASSPORT, named).fetchone()
     if found is None:
         return None
@@ -217,11 +220,7 @@ def context(conn: psycopg.Connection, corpus: str, node: str, config: dict[str, 
     chunks = list(dict.fromkeys(drawn))  # the parts' in turn, then its own; each chunk once
     texts: dict[int, str] = dict(conn.execute(TEXTS, named | {"chunks": chunks}).fetchall())
     stored = [texts[c] for c in chunks if c in texts]
-    floor = given.get("min_words", 0)
-    # ponytail: words as `forms.WORD` finds them, so a script written without spaces counts a passage as few words;
-    # a tokeniser per script when a corpus in one arrives
-    kept = [t for t in stored if len(forms.WORD.findall(t)) >= floor]
-    passages = (kept or sorted(stored, key=len, reverse=True)[:1])[: given["chunks"]]  # all below: the longest, first
+    passages = worded(stored, given.get("min_words", 0))[: given["chunks"]]
     messages = composed(
         config["prompt"], fields, passages, given["max_input_tokens"], given.get("chars_per_token", UNRATED)
     )
@@ -242,18 +241,6 @@ def labelled(
     return labels, by_terms, chunks
 
 
-def names(profile: dict[str, Any] | None, entities: list[dict[str, Any]]) -> str:
-    """A node's names for version 3's prompt: a line per type of its entity profile, else its top entities."""
-    if not profile or not profile["labels"]:
-        return ", ".join(e["form"] for e in entities) or "none"
-    least = "at least " if profile["capped"] else ""
-    return "".join(
-        f"\n- {of['label']}: {least}{of['entities']} names, {of['chunks']} mentions; leading:"
-        f" {', '.join(e['form'] for e in of['top'])}"
-        for of in profile["labels"]
-    )
-
-
 def _from_sources(
     conn: psycopg.Connection,
     named: dict[str, Any],
@@ -266,22 +253,21 @@ def _from_sources(
     """Version 3's context (06 §7.5, PL-138) of the node `named` names, given its passport's `fields`, representative
     `chunks`, sketch and basis. A line of the user template whose field the node's level does not have is left out."""
     given, language = config["context"], config["language"]
-    made, figures = sources.topic(conn, named, given) if concept else ([], "")
+    made, added, others = (sources.topic if concept else sources.community)(conn, named, given)
     if not made:
-        made, figures = sources.representative(conn, named, given, chunks)
+        made, added, others = sources.representative(conn, named, given, chunks)
     refs = [ref for (ref,) in conn.execute(RELATED if concept else BRIDGED, named)]
     labels, _, _ = labelled(conn, named, refs)
-    neighbours = [ref for ref in refs if labels.get(ref)]
-    fields = fields | {
-        "figures": figures,
-        "parts": "none",
-        "neighbours": "\n".join(f"{n}. {labels[ref]}" for n, ref in enumerate(neighbours, len(made) + 1)) or "none",
-    }
+    neighbours = [(ref, labels[ref]) for ref in refs if labels.get(ref)]
+    listed = [f"{n}. {line}" for n, (_, line) in enumerate(others + neighbours, len(made) + 1)]
+    parts, rest = listed[: len(others)], listed[len(others) :]
+    fields = fields | added | {"parts": "\n".join(parts) or "none", "neighbours": "\n".join(rest) or "none"}
     prompt = {k: v.replace("{language}", language["name"]) for k, v in config["prompt"].items() if k != "version"}
     held = {*fields, "sources"}
     prompt["user"] = "\n".join(line for line in prompt["user"].split("\n") if held.issuperset(FIELD.findall(line)))
     messages = composed(prompt, fields, made, given["max_input_tokens"], given["chars_per_token"])
-    return Context(messages, prompt, fields, made, neighbours, *made_from, None, [s.stored() for s in made])
+    refs = [ref for ref, _ in others + neighbours]
+    return Context(messages, prompt, fields, made, refs, *made_from, None, [s.stored() for s in made])
 
 
 def closing(line: str) -> bool | None:
@@ -436,7 +422,7 @@ def generate(
 
     if reason := refused("summary", config):  # registered around the coordinator's check
         return failed({"code": "profile_mismatch", "message": reason, "retryable": False})
-    built = context(conn, corpus, node, config)
+    built = context(conn, corpus, node, profile)
     if built is None or built.sources == []:
         return failed(NO_PASSPORT if built is None else NO_TEXT)
     body = {"model": config["route"], "messages": built.messages, "max_tokens": config["output"]["max_tokens"]}

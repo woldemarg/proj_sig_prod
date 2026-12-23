@@ -252,14 +252,15 @@ bound by no corpus; the default stays version 2. Its parameters beside those abo
 |---|---|---|
 | `context.documents` | a topic's source documents | 3 |
 | `context.document_floor` | the part of a document's current chunks that must be in the topic for the document to come first among the sources | 0.2 |
+| `context.parts`, `context.part_selection` | [Proposed, PL-139] how many of a community's parts are its sources, and how they are chosen: `largest`, or `diverse`, the largest first and each next the least tied to those chosen | 3, `largest` |
+| `context.missing_parts` | what stands for a source part without a fresh description: `passport`, its passport. `generate`, its description written first, is not built yet ([plan](../../plans/node-descriptions.md), A2.5) and reads as `passport` | `passport` |
+| `context.children` | further parts, listed by title after the sources | 6 |
+| `context.shared`, `context.rest` | the terms and the names listed as shared by the source parts, and as leading outside them, of each | 8, 8 |
 | `context.max_input_tokens` | as above; the instructions alone take about a fifth of it | 6,000 |
 | `output.lead_chars`, `output.body_chars` | the length bounds of the first paragraph, and of the whole text | `[80, 500]`, `[400, 3500]` |
 | `language` | the one language of the corpus's descriptions: `tag`; `name`, which the prompt asks for; `script`, by its name in Unicode (`LATIN`), which most of the text's letters must be of; and optionally `own` and `foreign`, letters that only this language uses and letters that only another language of its script uses. `passages`, version 2's value, is refused: the coordinator registers no profile of version 3 or later without the first three, or with a `script` that no letter's name begins with ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)), and a generation under one registered another way is `failed` (`profile_mismatch`) without a request | English |
 | `prewarm` | as above | the top level alone: `[2]`, 0, 10 |
 
-`context.parts`, `context.part_selection`, `context.missing_parts`, `context.shared` and `context.rest` belong to a
-community's description, which is not built yet ([plan](../../plans/node-descriptions.md), A2.2 and A2.5). The keys are
-in the profile from the start, so that its id stays; so is `context.min_words`, which a topic's request does not read.
 A corpus of another language registers a copy with its own `language`; a change of language is a change of profile,
 after which every text reads `stale` and is served until it is replaced.
 
@@ -349,13 +350,14 @@ Notes:
   numbers of its `Links:` line (section 7.5). An empty array is valid: a node without neighbours gives none.
 - [Proposed, PL-138] `summaries.sources` is what the marks `[n]` of a description of version 3 name, in the order of
   their numbers: `[{"ref": reference, "title": string, "share": number, "of_item": number?, "as": string?}]`. `ref` is a
-  `document:` reference for a topic; `title` is the one the request gave; `share` is the source's part of the node by
-  membership weight, and the sum of the shares is how much of the node the sources hold; `of_item` is the part of a
-  document's current chunks that is in the node, the figure the floor reads. `as`, of a community's part, is
-  `description` or `passport`: what stood for it in the request (written from A2.2 on). Null for a summary of an earlier
-  version. `summaries_v1` publishes it with `upgradable`, computed and not stored: true for a `fresh` row of the bound
-  profile with a source read as `passport` that now has a `fresh` summary of its own under that profile, so that one
-  more call would write the text from more. It is no state: the text is still true of the node.
+  `document:` reference for a topic; `title` is the one the request gave; `share` is the source's part of the node, a
+  document's by membership weight and a part's by its count of memberships, and the sum of the shares is how much of the
+  node the sources hold; `of_item` is the part of a document's current chunks that is in the node, the figure the floor
+  reads. `as`, of a community's part, is `description` or `passport`: what stood for it in the request (section 7.5).
+  Null for a summary of an earlier version. `summaries_v1` publishes it with `upgradable`, computed and not stored: true
+  for a `fresh` row of the bound profile with a source read as `passport` that now has a `fresh` summary of its own
+  under that profile, so that one more call would write the text from more. It is no state: the text is still true of
+  the node.
 - A summary row is the cache. There is one current summary per node; a regenerated summary replaces the text in
   place, so readers never see a gap.
 - `node_terms` is derived and can be rebuilt from chunk texts, `node_entities` from the links. Summaries are the only
@@ -466,8 +468,8 @@ answers in the summary's shape, so the stack shows summaries without a provider.
 | reads | `graph_api.epoch_changes_v1`, `concepts_v1`, `chunk_concepts_v1`, `chunk_entities_v1`, `entity_nodes_v1`, `concept_redirects_v1`, `concept_related_v1` | |
 | reads | `graph_api.epochs_v1` | the batch an epoch reaches, which bounds the concept refresh (section 7.2, PL-58), and its growth run |
 | reads | `graph_api.growth_runs_v1` | the active growth run's means, read with the centroids (section 3; PL-131) |
-| reads | `analytics_api.runs_v1`, `communities_v1`, `community_members_v1`, `community_edges_v1`, `lineage_v1` | |
-| reads | `ingestion_api.chunks_v1`, `chunk_vectors_v1`; `entity_api.entities_v1` | |
+| reads | `analytics_api.runs_v1`, `communities_v1`, `community_members_v1`, `community_edges_v1`, `lineage_v1`, `supergraph_edges_v1` | |
+| reads | `ingestion_api.chunks_v1`, `chunk_vectors_v1`, `documents_v1`; `entity_api.entities_v1` | |
 | reads | `pipeline_api.profiles_v1`, `pipeline_api.corpus_profiles_v1` | the bound profiles, and the `summary` profile a summary row names (`stale_shift`, PL-58) |
 | publishes | `description_api.passports_v1`, `description_api.summaries_v1` | [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
 
@@ -796,29 +798,56 @@ floor counts chunks and not weight: a chunk's weight is divided among up to thre
 pass. A source's text is the document's current chunks in the topic, in their order in it: an overlap of two chunks
 once, by their offsets, and chunks left out between two marked `[…]`. A node without a document to rank, its chunks
 weighing nothing, takes the documents of its first `context.chunks` representative chunks, the current ones, with a
-share of 0; so does a community, until its own context is built. A node with no such chunk either is `failed`
+share of 0; so does a community none of whose parts has a passport. A node with no such chunk either is `failed`
 (`not_found`), and no request is sent.
 
+[Proposed, PL-139] *A community's sources* are its parts in the run its passport is based on: a level-1 community's
+concepts, a level-2 community's level-1 communities. They are ranked by their memberships, a concept's member count and
+a community's sum of them, ties to the lower id, and the first `context.parts` are the sources; under
+`context.part_selection` `diverse` the first is, and each next is the one of the other listed parts with the lightest
+ties to those chosen. A source's share is its part of the community's memberships. A part whose summary is `fresh` under
+this profile is read as that text, less its own marks, which name its sources; any other is read as its passport: its
+top terms, its names by type and its representative chunks, those of fewer than `context.min_words` words passed over.
+The request and the row say which (`as`). A part without a passport is left out.
+
+Four lines of the request are a community's own. *Shared by the sources*: the terms and the names that at least two of
+the sources hold, `context.shared` of each, counted over the whole community from its topics' stored `node_terms` and
+`node_entities`; terms by the weight they have at the community's level (DE-2), a term that no community of the level
+keeps having none and being left out; names by their mentions times the part of all their mentions that these are, both
+figures given, so that a name that lives in the community leads one that passes through every node. A chunk counts once
+for every topic that holds it, so all of a name's mentions are its `mention_degree`, or its count in the community where
+that is more. *Ties between the sources*: the weights of their edges in the run, beside the heaviest edge between two
+parts of the community; the two terms of a weight (05 §3) are given where names weigh in one of these ties, a level-1
+community's. *Outside the sources*: the terms and the names that lead in the topics under no source, `context.rest` of
+each, by the same ranks. *Documents under the sources*: for each source the titles of at most `context.documents`
+documents its text was written from, by share, through its topics for a level-1 community: a topic that text read as a
+description stands for its own sources, as they are stored now, and one it read as a passport for the documents of its
+representative chunks, in equal parts; for a source read as its passport, those of its representative chunks. The parts
+after the sources, `context.children` at most, are listed by title or top terms with their share, numbered between the
+sources and the neighbours; the figures say how many parts are in neither list and what they hold. One call writes a
+community whatever its parts have: nothing below it is written on its account.
+
 *The request.* Beside the sources it holds the passport's top terms, its names by type (a line per label of the entity
-profile, or the top entities under a passport without one), the node's figures (its chunks and documents, how much of it
-the sources hold, how many documents pass the floor) and the neighbours, which are numbered after the sources and shown
-without brackets, since only a source is named by a mark. A source is `[n]`, its title, its figures, and its text
-between `<source>` and `</source>`; the title is put on one line, and a closing tag inside it or the text loses its
-slash (section 4, Security). A line of the user template whose field the node's level does not have is left out: a topic
-has no shared terms, no ties, no part outside its sources' terms and no documents under its sources. The request is
-fitted as above, a source's text cut between two of its chunks, or inside the first one when that alone is over its
-share. The figures of a source that was cut stay the document's part in the topic, which is what its `share` stores and
-what a reader sees as the text's coverage; they do not say how much of that part the request holds.
+profile, or the top entities under a passport without one), the node's figures (how much of it the sources hold, with a
+topic's chunks and documents and how many of these pass the floor, or a community's parts and memberships) and the
+neighbours, which are numbered after the sources and shown without brackets, since only a source is named by a mark. A
+source is `[n]`, its title, its figures, and its text between `<source>` and `</source>`; a document's title and a name
+are put on one line wherever the request holds them, and a closing tag inside them or the text loses its slash (section
+4, Security). A line of the user template whose field the node's level does not have is left out: a topic has none of a
+community's four lines. The request is fitted as above, a source's text cut between two of its chunks, or inside the
+first one when that alone is over its share. The figures of a source that was cut stay its whole part in the node, which
+is what its `share` stores and what a reader sees as the text's coverage; they do not say how much of that part the
+request holds.
 
 *The answer* is a first paragraph that stands alone, the lead, and at least two more, separated by empty lines, then the
 two closing lines. It is valid when the lead and the whole text are within `output.lead_chars` and `output.body_chars`;
 most of its letters are of `language.script` and, when the profile gives `own` and `foreign`, it holds more of the first
 than of the second, which is a count and not a ban, since a text may quote a title; every mark `[n]` is a source's
-number; every paragraph after the first, the last excepted, carries one; and `Links:` names only neighbours. Several
-numbers in one bracket, `[1, 2]`, are stored as a mark each, and a number in another script's digits as `[n]`; any
-other bracket with a number in it, as `[1-3]`, is a miss, since a reader would take it for a mark and nothing resolves
-it. A miss takes the one repair, which states it, and the repair is held to the same rules, the language's too: version
-3 has no node whose language is in doubt.
+number; every paragraph after the first, the last excepted, carries one; and `Links:` names only nodes listed after the
+sources: a community's other parts, and neighbours. Several numbers in one bracket, `[1, 2]`, are stored as a mark each;
+any other bracket with a number in it, as `[1-3]`, is a miss, since a reader would take it for a mark and nothing
+resolves it. A miss takes the one repair, which states it, and the repair is held to the same rules, the language's too:
+version 3 has no node whose language is in doubt.
 
 *The row* stores the sources (section 5) and, in `usage`, `language_misses` and `mark_misses`, 1 when the first answer
 failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold. The

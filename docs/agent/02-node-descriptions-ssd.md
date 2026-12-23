@@ -354,7 +354,8 @@ A community, of either level, is described from its parts.
 
 1. **Choose the parts**: its `context.parts` largest children in the run its passport is based on: a level-1
    community's concepts by member count, a level-2 community's level-1 communities by memberships, ties to the lower
-   id, the order of today's `context.children`. Under `context.part_selection` `diverse` only the first is chosen
+   id. Version 2 ranks a level-2 community's by their number of concepts; a share is of memberships, so this one does
+   not. Under `context.part_selection` `diverse` only the first is chosen
    so: each next is, among the largest parts that would otherwise be described or listed, the one with the lightest
    edges to those already chosen, ties to the larger. It is for a community whose largest topics tell one story
    and whose smaller ones another (NQ-1). They are the **described parts** below: the parts this description is
@@ -370,7 +371,7 @@ A community, of either level, is described from its parts.
      names by `chunks` times `of_item` in the community (section 4.3), each name with both figures, so that the
      model can tell a name that lives here from one that passes through every node;
    - the ties between the described parts in the graph: for a level-1 community, the edges between its described
-     topics with their semantic and entity weights (`analytics_api.supergraph_edges_v1`); for a level-2 community, the
+     topics (`analytics_api.supergraph_edges_v1`), with their semantic and entity weights where the run weighs names; for a level-2 community, the
      edges between its described communities (`analytics_api.community_edges_v1`); each beside the heaviest edge
      inside the community, for scale.
 
@@ -386,10 +387,11 @@ A community, of either level, is described from its parts.
    size, numbered after the described parts; how many parts are neither described nor listed, and their share of the
    memberships; then the neighbouring communities by the heaviest edges, as today.
 7. **Name the documents under the parts**: the titles of the documents each described part was written from, from the
-   parts' stored `sources` (section 5.7). A level-1 community names its topics' documents; a level-2 community those
-   of the topics under its described communities, at most `context.documents` per described part, by share. A part
-   read as its passport names the documents of its representative chunks. A community's text is one step from a
-   document and a domain's is two: the titles keep in front of the model what the parts were written from.
+   parts' stored `sources` (section 5.7). A level-1 community names its topics' documents; a level-2 community those of
+   the topics under its described communities, at most `context.documents` per described part, by share. A part read as
+   its passport names the documents of its representative chunks, and so does a topic that such a part's text was
+   written from as its passport. A community's text is one step from a document and a domain's is two: the titles keep
+   in front of the model what the parts were written from.
 8. **Add the figures**: the community's parts and memberships; each described part's share of the memberships; their
    sum, the coverage.
 

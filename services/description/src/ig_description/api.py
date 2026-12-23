@@ -28,7 +28,7 @@ from fastapi import APIRouter, Header, Path, Request, Security
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ig_common import http
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ig_description import generate, summaries
 
@@ -92,10 +92,13 @@ class Basis(BaseModel):
 
 
 class Source(BaseModel):
+    model_config = ConfigDict(serialize_by_alias=True)  # `as`, a word Python keeps
+
     ref: SourceRef
     title: str
     share: float
     of_item: float | None = None
+    read: Literal["description", "passport"] | None = Field(None, alias="as")
 
 
 class Summary(BaseModel):

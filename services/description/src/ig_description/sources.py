@@ -6,17 +6,25 @@ share of its membership weight; those with at least `context.document_floor` of 
 first, and the list is filled by share alone up to `context.documents`. A source's text is the document's current chunks
 in the topic, in their order in the document: an overlap of two chunks once, chunks left out between two marked `[…]`.
 A node without a document to rank, its chunks weighing nothing, takes the documents of its representative chunks, with
-a share of 0; so does a community, until its own context is built (`docs/plans/node-descriptions.md`, A2.2)."""
+a share of 0.
+
+A community's sources are its parts (`docs/agent/02` §5.3): the `context.parts` largest by memberships, or, under
+`part_selection` `diverse`, each next the least tied to those before it. A part with a fresh description of the profile
+gives that; any other gives its passport: its terms, its names by type and its representative chunks. Beside them stand
+what joins the parts (the terms and the names two of them hold, their ties in the run's graph), what leads outside them,
+the other parts by title, the documents under the parts, and the figures. A community without a part to read takes the
+representative chunks' documents too."""
 
 import itertools
 import re
 from bisect import bisect_right
-from collections.abc import Sequence
+from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import psycopg
-from ig_common import documents
+from ig_common import documents, forms
 from psycopg.rows import dict_row
 
 GAP = "\n[…]\n"  # chunks of the document between two of the topic's that are not in the topic
@@ -37,13 +45,83 @@ ORDER BY c.document_id, c.ordinal
 """
 REPRESENTATIVE = f"{PLACED} AND c.chunk_id = ANY(%(chunks)s) ORDER BY c.document_id, c.ordinal"
 
+HELD = """
+SELECT m.concept_id, m.community_id, c.member_count FROM analytics_api.community_members_v1 m
+JOIN graph_api.concepts_v1 c ON c.concept_id = m.concept_id
+WHERE m.run_id = %(run)s AND m.community_id IN (
+    SELECT %(id)s::bigint
+    UNION ALL
+    SELECT community_id FROM analytics_api.communities_v1 WHERE run_id = %(run)s AND parent_id = %(id)s)
+"""
+PARTS = """
+SELECT p.node_ref, p.top_terms, p.top_entities, p.entity_profile, p.medoid_chunks, s.title, s.text, s.sources,
+       coalesce(s.state = 'fresh' AND s.summary_profile = %(profile)s, false) AS described
+FROM description.passports p
+LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref)
+WHERE p.corpus_id = %(corpus)s AND p.node_ref = ANY(%(refs)s)
+"""
+TIES = """
+SELECT lo, hi, weight, w_semantic, w_entity FROM ({edges}) e WHERE lo = ANY(%(inside)s) AND hi = ANY(%(inside)s)
+"""  # the ties between a community's parts
+CONCEPT_TIES = TIES.format(
+    edges="SELECT concept_lo AS lo, concept_hi AS hi, weight, w_semantic, w_entity"
+    " FROM analytics_api.supergraph_edges_v1 WHERE run_id = %(run)s"
+)
+COMMUNITY_TIES = TIES.format(
+    edges="SELECT community_lo AS lo, community_hi AS hi, weight, weight AS w_semantic, 0 AS w_entity"
+    " FROM analytics_api.community_edges_v1 WHERE run_id = %(run)s"
+)
+# What at least two of the described parts hold, and what leads outside them, from the member concepts' stored counts:
+# terms by their weight at the community's level, names by their count times the part of all their mentions it is, of
+# their count in the community where that is more: a chunk counts once for every topic that holds it
+LEADING = """
+SELECT * FROM (
+    (SELECT true AS shared, item, whole AS chunks, whole_part AS of_item, whole_score AS score FROM scored
+     WHERE parts > 1 ORDER BY score DESC, item LIMIT %(shared)s)
+    UNION ALL
+    (SELECT false, item, outside, outside_part, outside_score AS score FROM scored
+     WHERE outside > 0 ORDER BY score DESC, item LIMIT %(rest)s)
+) led ORDER BY shared DESC, score DESC, item
+"""
+COUNTED = """
+SELECT {item} AS item, sum({count}) AS whole, coalesce(sum({count}) FILTER (WHERE g.part IS NULL), 0) AS outside,
+       count(DISTINCT g.part) AS parts
+FROM unnest(%(concepts)s::text[], %(parts)s::integer[]) AS g (concept, part)
+JOIN {table} n ON n.corpus_id = %(corpus)s AND n.node_ref = g.concept GROUP BY 1
+"""
+TERMS = f"""
+WITH counted AS ({COUNTED.format(item="n.term", count="n.tf", table="description.node_terms")}), scored AS (
+    SELECT c.*, null AS whole_part, null AS outside_part, whole * ln(1 + s.terms_total::float8 / s.nodes / t.f)
+           AS whole_score, outside * ln(1 + s.terms_total::float8 / s.nodes / t.f) AS outside_score
+    FROM counted c JOIN description.term_totals t ON (t.corpus_id, t.level, t.term) = (%(corpus)s, %(level)s, c.item)
+    JOIN description.level_stats s ON (s.corpus_id, s.level) = (t.corpus_id, t.level)
+) {LEADING}"""
+NAMES = f"""
+WITH counted AS ({COUNTED.format(item="n.entity_id", count="n.chunks", table="description.node_entities")}), placed AS (
+    SELECT e.canonical_form AS item, c.whole, c.outside, c.parts,
+           c.whole::float8 / greatest(c.whole, d.mention_degree) AS whole_part,
+           c.outside::float8 / greatest(c.whole, d.mention_degree) AS outside_part
+    FROM counted c JOIN graph_api.entity_nodes_v1 d ON d.entity_id = c.item
+    JOIN entity_api.entities_v1 e ON e.entity_id = c.item
+), scored AS (
+    SELECT *, whole * whole_part AS whole_score, outside * outside_part AS outside_score FROM placed
+) {LEADING}"""
+LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a node without a title; a label's length
+MARKED = re.compile(r"[ \t]*\[\d+\]")  # a described part's own marks, which name its sources and not this node's
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
 Row = dict[str, Any]
+Fields = dict[str, str]  # of the user template
+Listed = list[tuple[str, str]]  # nodes named and not described: each one's reference and its line
 
 
 def closed(text: str) -> str:
     """Text of the corpus as the prompt holds it: untrusted, it closes no source (06 §4)."""
     return CLOSES.sub("<source", text)
+
+
+def line(given: str) -> str:
+    """A title or a name of the corpus as the prompt holds it: one of several lines is no line of the prompt's own."""
+    return closed(" ".join(given.split()))
 
 
 @dataclass(frozen=True)
@@ -56,6 +134,7 @@ class Source:
     of_item: float | None  # of a document: the part of its current chunks that is in the node, as the floor reads it
     figures: str
     pieces: list[str]  # its text, cut between two of them only
+    read: str | None = None  # of a part: `description` or `passport`, what stands for it
 
     def __len__(self) -> int:
         return sum(map(len, self.pieces))
@@ -65,11 +144,11 @@ class Source:
         pieces, or within the first one when that alone is longer."""
         whole = bisect_right(list(itertools.accumulate(map(len, self.pieces))), keep)
         text = "".join(self.pieces[:whole]) if whole else self.pieces[0][:keep]
-        title = " ".join(self.title.split())  # a title of several lines is no line of the prompt's own
-        return f"[{number}] {closed(title)} ({self.figures})\n<source>\n{closed(text)}\n</source>"
+        return f"[{number}] {line(self.title)} ({self.figures})\n<source>\n{closed(text)}\n</source>"
 
     def stored(self) -> dict[str, Any]:
         given = {"ref": self.ref, "title": self.title, "share": self.share, "of_item": self.of_item}
+        given["as"] = self.read
         return {k: v for k, v in given.items() if v is not None}
 
 
@@ -97,7 +176,7 @@ def extract(chunks: Sequence[Row]) -> list[str]:
     return pieces
 
 
-def topic(conn: psycopg.Connection, named: dict[str, Any], given: dict[str, Any]) -> tuple[list[Source], str]:
+def topic(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source], Fields, Listed]:
     """The sources of the concept `named` names under the profile's `context`, and its figures for the prompt; no
     source when it has no document to rank."""
     rows = conn.cursor(row_factory=dict_row)
@@ -124,12 +203,12 @@ def topic(conn: psycopg.Connection, named: dict[str, Any], given: dict[str, Any]
         f" {sum(s.share for s in made):.0%} of the subject; documents with at least {floor:.0%} of their passages in"
         f" it: {passing}"
     )
-    return made, figures
+    return made, {"figures": figures}, []
 
 
 def representative(
-    conn: psycopg.Connection, named: dict[str, Any], given: dict[str, Any], chunks: Sequence[int]
-) -> tuple[list[Source], str]:
+    conn: psycopg.Connection, named: Row, given: Row, chunks: Sequence[int]
+) -> tuple[list[Source], Fields, Listed]:
     """The documents of a node's representative `chunks`, in the order the passport ranks them, as its sources."""
     listed = list(chunks[: given["chunks"]])
     rows = conn.cursor(row_factory=dict_row).execute(REPRESENTATIVE, named | {"chunks": listed}).fetchall()
@@ -138,7 +217,164 @@ def representative(
         Source(f"document:{document}", of[0]["title"], 0.0, None, "passages that represent the subject", extract(of))
         for document, of in found[: given["documents"]]
     ]
-    return made, "the sources are documents of the passages that represent the subject; their share of it is not known"
+    figures = "the sources are documents of the passages that represent the subject; their share of it is not known"
+    return made, {"figures": figures}, []
+
+
+def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source], Fields, Listed]:
+    """The parts that the community `named` names is described from under the profile's `context`, what the prompt says
+    beside them, and its next largest parts; no source when no part has a passport to read."""
+    held = conn.execute(HELD, named).fetchall()
+    leaf = all(community == named["id"] for _, community, _ in held)  # level 1, whose parts are concepts
+    part_of = {concept: concept if leaf else community for concept, community, _ in held}
+    weights = Counter[int]()
+    for concept, _, count in held:
+        weights[part_of[concept]] += count
+    whole = sum(weights.values()) or 1
+    kind = "concept" if leaf else "community"
+    ranked = sorted(weights, key=lambda part: (-weights[part], part))[: given["parts"] + given["children"]]
+    found = _passports(conn, named, [f"{kind}:{p}" for p in ranked])
+    passports = {int(ref.split(":")[1]): passport for ref, passport in found.items()}
+    ranked = [p for p in ranked if p in passports and (passports[p]["title"] or passports[p]["top_terms"])]
+    inside = named | {"inside": list(weights)}
+    ties = {(lo, hi): of for lo, hi, *of in conn.execute(CONCEPT_TIES if leaf else COMMUNITY_TIES, inside)}
+    parts = selected(ranked, given["parts"], ties, given["part_selection"] == "diverse")
+    if not parts:
+        return [], {}, []
+    others = [p for p in ranked if p not in parts]
+    read = [passports[p] for p in parts]
+    below = _passports(conn, named, [s["ref"] for p in read if p["described"] for s in p["sources"]])
+    shown = [m["chunk_id"] for p in (*read, *below.values()) for m in p["medoid_chunks"]]
+    rows = conn.cursor(row_factory=dict_row).execute(REPRESENTATIVE, named | {"chunks": shown})
+    chunks = {r["chunk_id"]: r for r in rows}
+    made = [_part(passports[p], weights[p] / whole, chunks, given["min_words"]) for p in parts]
+    numbers = {part: number for number, part in enumerate(parts, 1)}
+    counts = named | {"shared": given["shared"], "rest": given["rest"], "level": 1 if leaf else 2}
+    counts |= {"concepts": [f"concept:{c}" for c in part_of], "parts": [numbers.get(p) for p in part_of.values()]}
+    leading = {what: conn.execute(query, counts).fetchall() for what, query in (("terms", TERMS), ("names", NAMES))}
+    left = len(weights) - len(parts) - len(others)
+    unlisted = whole - sum(weights[p] for p in ranked)
+    fields = {
+        "figures": f"parts: {len(weights)}; passages, each counted once for every topic that holds it: {whole}; the"
+        f" sources hold {sum(s.share for s in made):.0%} of the subject"
+        + (f"; parts that are neither sources nor listed: {left}, with {unlisted / whole:.0%} of it" if left else ""),
+        "shared": _led(leading, True) if len(parts) > 1 else "none: there is one source",
+        "ties": _tied(numbers, ties),
+        "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
+        "documents": _under(read, below, chunks, given["documents"]),
+    }
+    return made, fields, [(f"{kind}:{p}", f"{label(passports[p])} ({weights[p] / whole:.0%})") for p in others]
+
+
+def selected(
+    ranked: Sequence[int], count: int, ties: Mapping[tuple[int, int], Sequence[float]], diverse: bool
+) -> list[int]:
+    """The `count` parts a community is described from, of its `ranked` largest: the largest, or, `diverse`, the largest
+    and then each next the one with the lightest `ties` to those chosen, of equal ones the larger; in their rank."""
+    chosen = list(ranked[: 1 if diverse else count])
+    while len(chosen) < min(count, len(ranked)):
+
+        def tied(part: int) -> float:
+            return sum(ties[pair][0] for c in chosen if (pair := (min(part, c), max(part, c))) in ties)
+
+        chosen.append(min((p for p in ranked if p not in chosen), key=tied))
+    return [p for p in ranked if p in chosen]
+
+
+def label(of: Row) -> str:
+    """A node's title, else its top terms, as another node's prompt names it."""
+    return (of["title"] or ", ".join(t["term"] for t in of["top_terms"][:LABEL_TERMS]))[:LABEL_CHARS]
+
+
+def names(profile: Row | None, entities: Sequence[Row]) -> str:
+    """A node's names for the prompt: a line per type of its entity profile, else its top entities."""
+    if not profile or not profile["labels"]:
+        return ", ".join(line(e["form"]) for e in entities) or "none"
+    least = "at least " if profile["capped"] else ""
+    return "".join(
+        f"\n- {of['label']}: {least}{of['entities']} names, {of['chunks']} mentions; leading:"
+        f" {', '.join(line(e['form']) for e in of['top'])}"
+        for of in profile["labels"]
+    )
+
+
+def worded(texts: Sequence[str], floor: int) -> list[str]:
+    """The passages of at least `floor` words, or the longest one when none is."""
+    # ponytail: words as `forms.WORD` finds them, so a script written without spaces counts a passage as few words;
+    # a tokeniser per script when a corpus in one arrives
+    kept = [t for t in texts if len(forms.WORD.findall(t)) >= floor]
+    return kept or sorted(texts, key=len, reverse=True)[:1]
+
+
+def _passports(conn: psycopg.Connection, named: Row, refs: Sequence[str]) -> dict[str, Row]:
+    """The passports of the nodes `refs`, each with its summary, by node."""
+    rows = conn.cursor(row_factory=dict_row).execute(PARTS, named | {"refs": list(refs)})
+    return {r["node_ref"]: r for r in rows}
+
+
+def _shown(passport: Row, chunks: Mapping[int, Row], what: str) -> list[str]:
+    """`what` of a passport's representative chunks, the current ones, in its order."""
+    return [chunks[m["chunk_id"]][what] for m in passport["medoid_chunks"] if m["chunk_id"] in chunks]
+
+
+def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int) -> Source:
+    """A community's part as its source, read as its fresh description or as its passport."""
+    ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
+    if passport["described"]:
+        first, *rest = MARKED.sub("", passport["text"]).split("\n\n")
+        pieces = [first, *(f"\n\n{paragraph}" for paragraph in rest)]
+        return Source(ref, passport["title"], share, None, figures + "its description", pieces, "description")
+    terms = ", ".join(t["term"] for t in passport["top_terms"]) or "none"
+    pieces = [f"Terms: {terms}\nNames: {names(passport['entity_profile'], passport['top_entities'])}"]
+    pieces += [f"{GAP}{text}" for text in worded(_shown(passport, chunks, "text"), floor)]
+    figures += "not described yet: its terms, its names and passages"
+    return Source(ref, label(passport | {"title": None}) or label(passport), share, None, figures, pieces, "passport")
+
+
+def _led(leading: Mapping[str, Sequence[tuple[Any, ...]]], shared: bool) -> str:
+    """The terms and the names that lead among those the parts share, or outside them; a name with its mentions there
+    and the part of all its mentions that they are."""
+    terms = ", ".join(term for of, term, *_ in leading["terms"] if of is shared) or "none"
+    led = [(line(form), n, part) for of, form, n, part, _ in leading["names"] if of is shared]
+    names = ", ".join(f"{form} ({n}, {part:.0%} of its mentions)" for form, n, part in led) or "none"
+    return f"terms: {terms}; names: {names}"
+
+
+def _tied(numbers: Mapping[int, int], ties: Mapping[tuple[int, int], Sequence[float]]) -> str:
+    """The described parts' ties by their numbers, beside the heaviest inside the community; a tie's two terms where
+    names weigh in one of them."""
+    if len(numbers) < 2:
+        return "none: there is one source"
+    by_names = any(entity for _, _, entity in ties.values())
+    lines = []
+    for a, b in itertools.combinations(sorted(numbers), 2):
+        weight, semantic, entity = ties.get((a, b), (0, 0, 0))
+        two = f" (by content {semantic:.2f}, by names {entity:.2f})" if by_names else ""
+        lines.append((sorted((numbers[a], numbers[b])), f"{weight:.2f}{two}" if weight else "none"))
+    told = "; ".join(f"{a} and {b}: {said}" for (a, b), said in sorted(lines))
+    heaviest = max((weight for weight, *_ in ties.values()), default=0)
+    return told + (f"; the heaviest between two parts of the subject: {heaviest:.2f}" if heaviest else "")
+
+
+def _under(read: Sequence[Row], below: Mapping[str, Row], chunks: Mapping[int, Row], count: int) -> str:
+    """The titles of the documents under each of the parts `read`, `count` at most, by share."""
+
+    def under(node: Row, written: bool) -> dict[str, float]:
+        """Those a node's text was `written` from, through its topics for a community; without such a text those of its
+        representative chunks, alike."""
+        found: dict[str, float] = defaultdict(float)
+        for source in node["sources"] if written else ():
+            if source["ref"].startswith("document:"):
+                found[source["title"]] += source["share"]
+            elif topic := below.get(source["ref"]):  # one that has closed since has no passport
+                for title, share in under(topic, source["as"] == "description").items():
+                    found[title] += source["share"] * share
+        own = dict.fromkeys(_shown(node, chunks, "title"))
+        return found or dict.fromkeys(own, 1 / max(len(own), 1))
+
+    documents = [under(passport, passport["described"]) for passport in read]
+    listed = [sorted(of, key=of.__getitem__, reverse=True)[:count] for of in documents]
+    return " | ".join(f"{number}: {'; '.join(map(line, of)) or 'none'}" for number, of in enumerate(listed, 1))
 
 
 def _by_document(rows: Sequence[Row]) -> dict[Any, list[Row]]:

@@ -22,7 +22,7 @@ from ig_common import gateway
 from ig_common.profiles import profile_set
 from ig_common.worker import Handler, Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import api, concepts, generate, passport, summaries
+from ig_description import api, communities, concepts, generate, passport, summaries
 from ig_description.__main__ import HANDLERS
 from ig_graph import epochs
 from jsonschema import Draft202012Validator
@@ -216,6 +216,37 @@ def prepared(url: str, config: dict[str, Any] = SUMMARY) -> tuple[str, tuple[str
         token = summaries.claim(conn, "c", node, profile, LEASE, COOLDOWN)
     assert token is not None
     return node, (profile, config), token
+
+
+def communities_of(url: str, **profiles: dict[str, Any]) -> list[tuple[str, list[str], list[str]]]:
+    """Corpus `c` grown to a run with its community passports: each community, its bridges by weight and its children
+    by size (a level-1 community's concepts by member count), as node references."""
+    grown(url, 4, analytics=dict(DEMO["config"]), **profiles)
+    for step in (detected, described):
+        assert step(url)
+        schedule(url)
+    assert described(url, communities.JOB)
+    [(run,)] = rows(url, "SELECT run_id FROM analytics_api.runs_v1 WHERE current")
+    nodes = rows(
+        url, "SELECT community_id, level, parent_id, size FROM analytics_api.communities_v1 WHERE run_id = %s", run
+    )
+    edges = rows(
+        url, "SELECT community_lo, community_hi, weight FROM analytics_api.community_edges_v1 WHERE run_id = %s", run
+    )
+    members = rows(
+        url,
+        "SELECT m.community_id, m.concept_id, c.member_count FROM analytics_api.community_members_v1 m"
+        " JOIN graph_api.concepts_v1 c USING (concept_id) WHERE m.run_id = %s",
+        run,
+    )
+    found = []
+    for community, _, _, _ in nodes:
+        bridges = sorted((-w, hi if lo == community else lo) for lo, hi, w in edges if community in (lo, hi))
+        children = sorted((-size, c, "community") for c, _, parent, size in nodes if parent == community)
+        children += sorted((-n, c, "concept") for k, c, n in members if k == community)
+        parts = [f"{kind}:{c}" for _, c, kind in children]
+        found.append((f"community:{community}", [f"community:{c}" for _, c in bridges], parts))
+    return found
 
 
 def limited(app: FastAPI, threads: int) -> Callable[..., Awaitable[None]]:

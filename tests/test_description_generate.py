@@ -23,7 +23,6 @@ from descriptiontest import (
     ANSWER,
     BODY,
     COOLDOWN,
-    DEMO,
     LEASE,
     REJECTED,
     SIZE,
@@ -31,9 +30,7 @@ from descriptiontest import (
     USAGE,
     Chat,
     asked,
-    described,
-    detected,
-    grown,
+    communities_of,
     key,
     prepared,
     ready,
@@ -44,9 +41,8 @@ from descriptiontest import (
     SUMMARY as CONFIG,
 )
 from fastapi.responses import Response
-from graphtest import schedule
 from ig_common import gateway
-from ig_description import communities, concepts, generate, passport, summaries
+from ig_description import concepts, generate, passport, summaries
 from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
@@ -403,40 +399,9 @@ def test_a_node_without_a_passport_is_failed_without_a_request(url: str, growth:
     assert not chat.bodies and row(url, node)["error"] == generate.NO_PASSPORT
 
 
-def communities_of(url: str, **profiles: dict[str, Any]) -> list[tuple[str, list[str], list[str]]]:
-    """Corpus `c` grown to a run with its community passports: each community, its bridges by weight and its children
-    by size (a level-1 community's concepts by member count), as node references."""
-    grown(url, 4, analytics=dict(DEMO["config"]), **profiles)
-    for step in (detected, described):
-        assert step(url)
-        schedule(url)
-    assert described(url, communities.JOB)
-    [(run,)] = rows(url, "SELECT run_id FROM analytics_api.runs_v1 WHERE current")
-    nodes = rows(
-        url, "SELECT community_id, level, parent_id, size FROM analytics_api.communities_v1 WHERE run_id = %s", run
-    )
-    edges = rows(
-        url, "SELECT community_lo, community_hi, weight FROM analytics_api.community_edges_v1 WHERE run_id = %s", run
-    )
-    members = rows(
-        url,
-        "SELECT m.community_id, m.concept_id, c.member_count FROM analytics_api.community_members_v1 m"
-        " JOIN graph_api.concepts_v1 c USING (concept_id) WHERE m.run_id = %s",
-        run,
-    )
-    found = []
-    for community, _, _, _ in nodes:
-        bridges = sorted((-w, hi if lo == community else lo) for lo, hi, w in edges if community in (lo, hi))
-        children = sorted((-size, c, "community") for c, _, parent, size in nodes if parent == community)
-        children += sorted((-n, c, "concept") for k, c, n in members if k == community)
-        parts = [f"{kind}:{c}" for _, c, kind in children]
-        found.append((f"community:{community}", [f"community:{c}" for _, c in bridges], parts))
-    return found
-
-
 def built(url: str, node: str, config: dict[str, Any]) -> generate.Context:
     with connect(url, "description") as conn:
-        made = generate.context(conn, "c", node, config)
+        made = generate.context(conn, "c", node, ("summary:v2@x", config))
     assert made is not None
     return made
 
@@ -464,9 +429,11 @@ def test_a_community_lists_its_largest_children_as_its_parts_before_its_bridges_
     checked = 0
     for community, bridges, children in found:
         made = built(url, community, {1: V1, 2: CONFIG, 3: SOURCED}[version])
-        if version == 3:  # its bridges alone, numbered after its sources
-            assert made.neighbours == bridges[:count] and made.fields["parts"] == "none"
-            assert not bridges or made.fields["neighbours"].startswith(f"{len(made.sources or []) + 1}. ")
+        if version == 3:  # its parts after the sources, then its bridges, numbered after them
+            listed = children[SOURCED["context"]["parts"] :][: SOURCED["context"]["children"]]
+            assert made.neighbours == listed + bridges[:count]
+            before = len(made.sources or []) + len(listed)
+            assert not bridges or made.fields["neighbours"].startswith(f"{before + 1}. ")
         elif version == 1:  # its children among its neighbours, after its bridges, each named by a title it has
             assert made.neighbours == bridges[:count] + children[:count] and made.fields["parts"] == "none"
         else:  # its parts first, named by their terms, then its bridges, in one numbering
