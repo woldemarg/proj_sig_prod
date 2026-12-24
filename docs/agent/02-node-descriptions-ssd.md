@@ -738,9 +738,10 @@ extends. No summary is rewritten by a migration.
 
 Navigation's node details read both views whole [Existing] (`DETAIL` in `ig_navigation.served`), so they carry the
 new columns without a change of statement; the navigation contract file declares them. The map's nodes gain `lead`,
-`entity_counts` and `documents` ([Toolset §6](01-toolset-ssd.md#6-navigation-operations)). The last is navigation's
-own join: the documents of a passport's `medoid_chunks`, with their titles from `ingestion_api.documents_v1`, which
-it reads already [Existing]. The description service stores nothing for it.
+`entity_counts` with `entity_counts_partial`, and `documents`
+([Toolset §6](01-toolset-ssd.md#6-navigation-operations)). The last is navigation's own join: the documents of a
+passport's `medoid_chunks`, with their titles from `ingestion_api.documents_v1`, which it reads already [Existing].
+The description service stores nothing for it.
 
 A JSON request for a cold node answers `202` at once and generation continues, as today; `progress` is a stream
 event only.

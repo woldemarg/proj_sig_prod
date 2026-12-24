@@ -39,10 +39,15 @@ level-2 community. A **node** is any of the three.
 | S3 | Two Microsoft Research posts: "GraphRAG: Unlocking LLM discovery on narrative private data" (2024-02-13) and "Introducing DRIFT Search" (2024-10-31) | section 5.1, 5.2 |
 | S4 | The Open Knowledge Format: a Google Cloud post (2026-06-12, version 0.1) and the specification's version 0.2 in the `knowledge-catalog` repository, whose copy is a frozen snapshot | section 5.3; [Memory](03-working-memory-ssd.md) |
 | S5 | Claude's developer documentation: the memory tool, context editing, compaction, tool use, prompt caching | section 5.4; [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
+| S6 | LangGraph: the library's documentation and repository, its packages as the package index lists them, and the source of version 1.3.6 as installed, read on 2026-12-24; that version run on the services' Python against a scripted model, with no network and no database. For the alternatives to it: their packages as the package index lists them on that day, and Pydantic AI's version 2.84 as installed, read and not run | section 5.5; [Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) |
+| S7 | MLflow: its packages as the package index lists them and the source of version 3.19.0 as installed, read on 2026-12-24; its tracing run on a graph of S6's library against a local store, with a scripted model and no server | [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow) |
+| S8 | The Model Context Protocol: its specification, revision 2026-07-28 (the pages on tools and on versioning), and its Python package and the graph library's adapter for it as the package index lists them, read on 2026-12-24 | [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent) |
 
-Limits of the evidence: S2 to S5 were read, not run. GraphRAG's paper was not read; where the documentation is silent
-this set says so. No measurement of an agent on this graph exists yet: every number about the agent is a starting
-value.
+Limits of the evidence: S2 to S5 and S8 were read, not run. S6 was read, and run for the checks that
+[Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) lists, with no provider and no database behind it; S7
+likewise, for [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow). GraphRAG's paper was not read;
+where the documentation is silent this set says so. No measurement of an agent on this graph exists yet: every number
+about the agent is a starting value.
 
 ---
 
@@ -77,7 +82,9 @@ flowchart TB
   known form found in the chunk's words. An entity's degree gives it a status: `singleton`, `bridging` or `hub`.
 - **Every node has a passport**, computed without a model: top terms, top entities, representative chunks. A node may
   have a **summary**, a title and a short text written by a chat model, generated in advance for the top level and on
-  request below it ([06](../ssd/services/06-description-reconciliation-ssd.md)).
+  request below it ([06](../ssd/services/06-description-reconciliation-ssd.md)). Since increments A1 and A2 of this
+  set the passport also holds an entity profile by type, and on a new corpus the summary is a description of
+  version 3 ([Descriptions](02-node-descriptions-ssd.md)).
 - **States are named.** A read carries its `basis`, the epoch and the run it was computed from; the map serves one
   run, and a node that merged, split or retired resolves to its successors.
 
@@ -88,8 +95,8 @@ flowchart TB
 
 | Operation | Gives |
 |---|---|
-| `GET /map` | one level, or a node's children, with sizes, titles, top terms and edges |
-| `GET /nodes/{node_ref}` | a node's passport, summary, counts, parent, status, position |
+| `GET /map` | one level, or a node's children, with sizes, titles, top terms and edges; since A1 and A2 also a node's entity counts by type, the titles of its leading documents and its description's lead |
+| `GET /nodes/{node_ref}` | a node's passport (with its entity profile since A1), summary (with its sources since A2), counts, parent, status, position |
 | `GET /nodes/{node_ref}/children` | a community's parts; a concept's chunks by weight; an entity's chunks |
 | `GET /nodes/{node_ref}/documents` | a node's documents by their share of the node, and the node's share of each document |
 | `GET /nodes/{node_ref}/neighbors`, `GET /subgraph` | bounded walks over the relationships, one or two hops |
@@ -100,17 +107,23 @@ flowchart TB
 
 ### 3.3 What is missing for the questions of section 8
 
+GA-1 and GA-6 are closed in the code since increments A1 and A2 ([Descriptions](02-node-descriptions-ssd.md), its
+header); their rows stay as the record of what was missing. The others are open.
+
 | # | Gap | Evidence | Closed by |
 |---|---|---|---|
-| GA-1 | No statistics by entity type: a passport lists five entities without their labels, and nothing counts entities per node. | [06 §5](../ssd/services/06-description-reconciliation-ssd.md#5-data-model-and-persistence), `top_entities` | [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile) |
+| GA-1 | No statistics by entity type: a passport lists five entities without their labels, and nothing counts entities per node. | [06 §5](../ssd/services/06-description-reconciliation-ssd.md#5-data-model-and-persistence), `top_entities` | [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile); built, A1 |
 | GA-2 | An entity cannot be found by its name: the registry is read only inside the bridge search. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search), step 3 | [Toolset §5.4](01-toolset-ssd.md#54-find_entities) |
 | GA-3 | A set of chunks cannot be counted over a dimension (its documents, its communities, the entities it holds), except a node's documents. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.5](01-toolset-ssd.md#55-facet) |
 | GA-4 | Search covers the whole corpus only; it cannot be held to a node or to the chunks of an entity. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search) | [Toolset §5.3](01-toolset-ssd.md#53-search) |
 | GA-5 | Texts are read one chunk at a time; a document's part inside a node cannot be read as one extract. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
-| GA-6 | A summary is three or four sentences from at most six passages near the centroid. It does not say what is grouped and why, and a community's text is not built from its parts' texts. | [06 §7.5](../ssd/services/06-description-reconciliation-ssd.md#75-generation-step-shared) | [Descriptions §5](02-node-descriptions-ssd.md#5-the-description) |
+| GA-6 | A summary is three or four sentences from at most six passages near the centroid. It does not say what is grouped and why, and a community's text is not built from its parts' texts. | [06 §7.5](../ssd/services/06-description-reconciliation-ssd.md#75-generation-step-shared) | [Descriptions §5](02-node-descriptions-ssd.md#5-the-description); built, A2 |
 | GA-7 | The gateway's chat has no tool calling: a turn that asks for a tool is answered as a cut-off answer. | [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | GA-8 | Nothing answers a question over several steps, and nothing keeps what was found between steps. | O-6, [01 §16](../ssd/01-target-architecture.md#16-open-questions) | [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 | GA-9 | A node cannot be found by its subject: the map lists a level, and search returns chunks. A subject that no entity type names has no way in but a search's leading chunks. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.9](01-toolset-ssd.md#59-find_nodes) |
+| GA-10 | Nothing filters or orders by a document's date or kind, and no answer shows them. | `documents_v1.metadata` is stored and read by no operation ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
+| GA-11 | A long document cannot be read past its first extract, nor a chunk together with its neighbours. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
+| GA-12 | Two things that share a document and no passage cannot be asked for together. | every read is by a node or by a chunk ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)) | [Toolset §4.1](01-toolset-ssd.md#41-grammar) |
 
 ---
 
@@ -212,6 +225,24 @@ stable prefix.
 provider-neutral ([08](../ssd/services/08-llm-gateway-ssd.md)), so the loop reduces its context by its own rule
 ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
 
+### 5.5 LangGraph
+
+[Reference, S6] LangGraph is a library that runs an agent's loop as a graph: functions over one typed state, with
+edges chosen by the state. Around that it offers a stream of events from a running graph, a fan-out of one node's work
+to many with the results gathered, a pause that waits for a person, and a saver that stores the state after every step
+so that a run can be resumed. A ready agent loop with middleware, a larger ready agent and a hosted platform with a
+tracing service are built on it, as separate packages and services. [Reference, S7] MLflow's tracing follows a graph
+of it by one call, a span per node ([Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow)).
+
+**Taken:** the graph, its state and its stream, as the runtime of the loop (AG-15), and with them a turn's trace;
+later, when the need is shown, the fan-out for workers per domain, and the pause and the saver for a turn that waits
+or must survive a restart ([Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)).
+
+**Not taken:** the ready agent loops, whose rules for a long context (summarising, clearing old results) are the
+ones this set replaces with a hand-off through the notes; the library's message classes and provider integrations,
+since the gateway is the only path to a model; its long-term store, since notes are rows of the `agent` schema; its
+tracing service and its hosted platform, since corpus text leaves the deployment only for the gateway's provider.
+
 ---
 
 ## 6. The agent in one page
@@ -231,10 +262,10 @@ flowchart LR
 
 Three parts:
 
-1. **Tools** ([Toolset](01-toolset-ssd.md)). Nine of them. Eight read the graph and are operations of `navigation`; one
-   writes the agent's notes. Most graph tools take a **scope**, a small filter that names a set of chunks (in these
-   nodes, mentioning these entities, using these words), and answer with counts first and identifiers the next call
-   can use.
+1. **Tools** ([Toolset](01-toolset-ssd.md)). Nine of them. Eight read the graph and are operations of `navigation`;
+   one writes the agent's notes. Most graph tools take a **scope**, a small filter that names a set of chunks (in
+   these nodes, mentioning these entities, using these words, in documents of this period), and answer with counts
+   first and identifiers the next call can use.
 2. **Descriptions** ([Descriptions](02-node-descriptions-ssd.md)). A node's passport gains its entity profile. A
    description is written in one model call: a concept's from its leading documents, a community's from its three
    largest concepts, a domain's from its three largest communities, each part read as its description when it has
@@ -245,7 +276,14 @@ Three parts:
 
 The loop ([Runtime §7](04-agent-runtime-ssd.md#7-processing-logic)): the model reads the question, the corpus's top
 level and the workspace's index; it calls tools, in parallel where it can; it writes notes; it stops within a budget and
-answers from its notes, citing chunks and documents that a tool returned.
+answers from its notes, citing chunks and documents that a tool returned. It runs as a graph of the LangGraph library
+inside the service (AG-15).
+
+The agent is a service of its own: one deployable in its own container. The page reaches it through the edge proxy,
+and it reaches three things, the database, `navigation-api` and `llm-gateway`; no model is called but through the
+gateway ([Runtime §9](04-agent-runtime-ssd.md#9-deployment-and-configuration)). Its graph tools are kept as one
+catalogue apart from the loop, so that a server of the Model Context Protocol can later offer them to an agent of
+another make (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)).
 
 ---
 
@@ -267,7 +305,7 @@ answers from its notes, citing chunks and documents that a tool returned.
 
 ## 8. What the agent is for
 
-Six families of question. [Flows](05-reference-flows.md) walks one of each through the tools.
+Eight families of question. [Flows](05-reference-flows.md) walks one of each through the tools.
 
 | Family | The question | Starts from |
 |---|---|---|
@@ -276,6 +314,8 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | Profile | one named entity: where it occurs, with what, in which parts of the corpus | the registry |
 | Focused question | a fact that sits in a few chunks | search |
 | Chain | from one thing to what other documents tie to its parts, through text that holds no entity for them | search, and the words of the text |
+| Roster | everything of one kind that the documents tie to one thing, each with what it is to it: a list that may run to hundreds of rows | the entity layer, page by page; the text for each row |
+| Comparison | one thing described in several places or at several times: do the descriptions agree, and which is current | the thing's names, designations and subject; the documents' dates |
 | Follow-up | a further question in the same session | the workspace |
 
 ---
@@ -290,9 +330,11 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | C4 | Access is by corpus and role; a session belongs to the user who opened it. | C-1, [10 §12](../ssd/infrastructure/10-contracts-and-data-models.md#12-open-questions) |
 | C5 | A community is read in the served run, as the map reads it. | [07 §7.1](../ssd/services/07-navigation-ssd.md#71-which-run-is-on-the-map) |
 | C6 | One PostgreSQL cluster holds the agent's data, in a schema of its own. | [ADR 0002](../ssd/adr/0002-postgresql-single-system-of-record.md) |
-| A1 | A question is answered in minutes, not in a request's deadline; the page shows the steps as they happen. | this set |
+| A1 | A question is answered in minutes, and a long list or a sweep in tens of minutes under a profile whose budget allows it (the starting one ends a turn at ten minutes), not in a request's deadline; the page shows the steps as they happen. | this set |
 | A2 | Entities stay as the resolution profile leaves them: the agent groups aliases itself and says so. | [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) |
 | A3 | The model of the agent's route may have a window of a few tens of thousands of tokens. A turn fits it by its profile, not by the model reading little. | AG-12; [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window) |
+| A4 | The graph holds what the text holds. A source's form (a table, a slide, a data file) reaches the tools as the text it was turned into, and a document's date and kind only as metadata its loader wrote. A corpus is taken to be mostly prose: a source that is rows is loaded so that a row keeps its headings, or as a description of itself; loaded as bare rows it forms topics of rows, and names with no sentence around them. How a source becomes text is outside this set. | [02 §3](../ssd/services/02-ingestion-ssd.md#3-functional-requirements), ING-4 and I-1 |
+| A5 | A corpus's entity types are chosen before it is loaded, from the kinds of thing its questions will list: a list is drawn from the entity layer, and a kind without a type is listed by reading only. [Existing] A new corpus may take up to 25 types of its own. | [03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134 |
 
 ---
 
@@ -300,7 +342,7 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 
 | # | Decision | Status | Alternatives considered | Where |
 |---|---|---|---|---|
-| AG-1 | Question answering is in scope, as an agent in a ninth service, `agent`. | Proposed; the owner's (O-6) | no agent, the map only; answer synthesis inside `navigation`, which would give the read path a chat model and state | [Runtime](04-agent-runtime-ssd.md) |
+| AG-1 | Question answering is in scope, as an agent in a ninth service, `agent`: a deployable of its own in its own container, which reaches a model only through `llm-gateway`. | Proposed; the owner's (O-6) | no agent, the map only; answer synthesis inside `navigation`, which would give the read path a chat model and state | [Runtime](04-agent-runtime-ssd.md) |
 | AG-2 | The tools are nine typed operations over one scope. The model writes no query language. | Proposed | a read-only SQL tool (AG-11); one tool per endpoint, about fifteen, which do not compose; stored result sets passed by handle, which need a store, a lifetime and a staleness rule | [Toolset](01-toolset-ssd.md) |
 | AG-3 | The graph tools are operations of `navigation`; the agent calls them over HTTP with a service token and the reader's identity. | Proposed | the agent reads the `*_api` contracts itself, which makes a second read path and a second copy of search | [Toolset §6](01-toolset-ssd.md#6-navigation-operations) |
 | AG-4 | A description is written in one model call from the node's three largest parts: a concept's from its leading documents; a node's above from its parts' descriptions where they exist and from their passports where they do not. It is written when asked for and cached, the domains in advance, in the one language the profile names. It is version 3 of the `summary` profile, in `description`. | Accepted (owner, 2026-12-23) | a report for every node at indexing (GraphRAG); a map-reduce over all of a node's chunks, whose cost grows with the node; the pyramid as the default, every missing part written first: thirteen calls for a cold domain, kept as a profile option (NQ-10); a separate description service | [Descriptions §5](02-node-descriptions-ssd.md#5-the-description) |
@@ -312,6 +354,10 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | AG-10 | Notes that outlive their session, as a library of the corpus. | Open | to decide: who may promote a note, and how a note is marked when its nodes change | [Memory §9](03-working-memory-ssd.md#9-notes-beyond-a-session) |
 | AG-11 | No SQL tool. | Proposed | a read-only role with a timeout and a row limit: flexible, but the model must then hold the run, the growth run and the current-chunk rule itself, and a wrong join answers silently | [Toolset §11](01-toolset-ssd.md#11-alternatives-considered) |
 | AG-12 | A turn fits the window of its model by construction: one bound on the results of a step, a bounded opening, a hand-off through the notes, and the answer at a budget's end written from the notes. A profile is sized for a window and checked against the route's before a turn starts. | Proposed | a large-window model only, which lets the window choose the model; the provider's own clearing or summarising of old results, which ties the loop to one provider; cutting old results out of the history, which breaks the replayed turn (AR-9) | [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window), [§7.4](04-agent-runtime-ssd.md#74-context) |
+| AG-13 | A list, and a report built on lists, is answered by the same loop: the list is drawn from the entity layer page by page, each row's tie is read from the text, the rows are kept in a table note, and the answer includes the note. | Proposed | relations and attributes extracted by a chat model at indexing and queried as rows, which is a model call per chunk (K3, K4) and still reads what it did not foresee; a map-reduce over every chunk of a scope, whose cost grows with the scope and not with the answer; a report pipeline beside the agent, a second loop to build and to judge; a larger reply, which copies every row through the model | [Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding) |
+| AG-14 | A question of time, or of what kind a document is, rests on two keys of the document's metadata, `date` and `kind`, which the loader supplies. The scope filters by them, a result shows them, and documents can be listed newest first. A value of another form counts as none, and both are read as the document carries them at the time of the read, not held to a basis. | Proposed | dates as entities, which date a passage and not a document, and which the default extractor no longer marks ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-127); a date read from each document's text by a chat model at loading (K3); no notion of time, which leaves "what is current" to the wording of a search | [Toolset §4.2](01-toolset-ssd.md#42-belonging), [Flows §5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place) |
+| AG-15 | The loop runs as a graph of the LangGraph library inside `agent-api`. The first version takes the graph, its state and its stream; the fan-out, the pause and the saver are taken when workers, a waiting turn or a stored turn are built. The nodes, the gateway's client, tool execution and every store stay this service's code. A turn's trace is the graph's: taken by MLflow's tracing of the library, with text cut to sizes ([Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow)). | Proposed; the owner's direction of 2026-12-24, if the design fits the library, which the Runtime checks | the loop written by hand, this set's earlier choice: near equal for the first version, with a turn's trace marked by hand, while workers, a pause and a stored turn would each be written here; the library's ready agent loop or `deepagents`, whose own rules for a long context and own workspace would stand in place of this set's; Pydantic AI, a lighter library, whose ready loop would hold this set's rules as fittings and not as nodes; a durable-execution engine under a hand-written loop, which answers only a turn that survives a restart; a provider's own agent kit or hosted loop, against [ADR 0008](../ssd/adr/0008-llm-gateway.md) | [Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) |
+| AG-16 | The graph tools can be offered to outside agents by a server of the Model Context Protocol, a second deployable of the service `agent`, later. Until then the design keeps what makes that server a thin layer: the tools are operations of `navigation`, and their definitions, their calls and the forms of their results are one catalogue that knows nothing of the loop. `notes`, the ledger and the citation check stay the agent's and are not served. | Proposed; the owner's direction of 2026-12-24. Not built in the first version | the agent reaching its own tools through that server from the first version, which puts one more service in every step and the step's bound and the ledger behind a protocol; the server as a route of `agent-api`, which gives one process two audiences and two ways of proving identity; `navigation` speaking the protocol itself, which gives the read path a second interface to keep; nothing, since the operations are plain HTTP, which leaves an outside agent to write the definitions and the result forms again | [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent) |
 
 An accepted decision that changes the architecture, as AG-1 does, becomes a decision record in
 [`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others, AG-4 and AG-5 among them, become a
@@ -324,6 +370,6 @@ decision row (`PL-nn`) of the [traceability matrix](../ssd/traceability-matrix.m
 | # | Question | Blocks | Needed to resolve |
 |---|---|---|---|
 | OQ-1 | Does the entity's label serve as its type everywhere, or are per-link labels needed (one form read as two types)? | nothing; [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile) uses the entity's | [Measured] On one corpus 2.0 % of the entities with a mention have mentions of more than one label, 8.2 % of those mentioned in two chunks or more, and 2.8 % of the mentions carry another label than their entity's ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). The entity's label stands as the type. A distribution of labels per entity is not stored: it would be a change of the `entity` service, and the per-link labels are read by `graph` alone today. Meanwhile the flows look a name up without a type and back a sweep by type with a sweep by subject ([Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)). Reopened by a corpus, such as one with types of its own, where the count, repeated in increment A1, is several times that |
-| OQ-2 | Do aliases need merging before the profile flow is useful? | the quality of the profile flow | the `normalised` or `blocked` resolution profile of Stage 5, or a measured share of split entities |
+| OQ-2 | Do aliases need merging before the profile and roster flows are useful? | the quality of the profile flow; the roster flow's lists and every count made over them, where a split name reads as two providers (L18 of [Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)) | the `normalised` or `blocked` resolution profile of Stage 5, or a measured share of split entities: on the planted corpus, the rows an answer gives for one planted organization |
 | OQ-3 | Is a description from three parts enough? Measured on one corpus: three parts hold about half of a community, and the nine topics under a domain under half of it ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). | the default of `context.parts` | a reviewed sample on the largest corpus at hand, at 3 and at 5 parts ([Descriptions §12](02-node-descriptions-ssd.md#12-open-questions)) |
-| OQ-4 | Are the agent's tools offered to outside clients, for example over the Model Context Protocol? | nothing; the operations are plain HTTP | a product decision; N-3 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions) asks the same of search |
+| OQ-4 | Are the agent's tools offered to outside clients, for example over the Model Context Protocol? | nothing. Answered in direction by AG-16: foreseen as a server of its own, later; A5 keeps the tool catalogue apart from the loop for it | what is left is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions): which corpora are served out, and how an outside client proves who it is; N-3 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions) asks the same of search |

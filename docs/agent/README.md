@@ -13,6 +13,28 @@ increments A1 and A2, are built by their [plan](../plans/node-descriptions.md) a
 Revised 2026-12-23 after five reviews and measurements on a real corpus
 ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)).
 
+Revised 2026-12-24 against a set of report questions. A list of everything of one kind tied to one thing, and one
+thing described in several places, are walked as flows of their own
+([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing),
+[§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); what they ask of the tools is
+in [Toolset §4](01-toolset-ssd.md#4-the-scope) and [§5.6](01-toolset-ssd.md#56-read). Nothing of it was run.
+
+Revised 2026-12-24 for the loop's runtime: the loop is to run as a graph of the LangGraph library (AG-15).
+[Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) maps each part of the design onto it, and lists what
+stays this service's code, what of the library is left out, and what was run to check the fit: the library against a
+scripted model, nothing of the agent. [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow) says how a
+turn is traced in MLflow: by the graph, with text cut to sizes and MLflow's own telemetry off.
+
+Revised 2026-12-24 after the review of that day's revision, and on the owner's directions for the service's place.
+The review's points are settled in the documents: a stored answer keeps its own copy of a note it includes, body
+and sources; a long table runs over several notes and is named once; a `date` or a `kind` of another form counts as
+none, and both are read as the document stands; the corpus's document facts have an operation of their own; the
+gate reads list precision and differences. The agent is a service of its own, in its own container, and reaches a
+model only through the gateway ([Runtime §9](04-agent-runtime-ssd.md#9-deployment-and-configuration)). Its graph tools are
+kept as one catalogue apart from the loop, so that a server of the Model Context Protocol can later offer them to
+outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)). The set also
+says which of its amendments increments A1 and A2 have built, so that A3 starts from the map as it is served.
+
 ---
 
 ## What this set is for
@@ -41,9 +63,10 @@ It answers open question O-6 of the specification, "is retrieval for question an
 
 Every document here but one has **Status: Proposed**: an untagged statement in it is [Proposed]. The exception is
 [Descriptions](02-node-descriptions-ssd.md), the approved basis of increments A1 and A2: its untagged statements are
-accepted for building, which does not say that they are built. Facts about the built system
-and about outside approaches are always tagged. Numbers follow the same rule: a measured value names its report, a
-starting value says it is one, and this set adds no performance target.
+accepted for building. Increments A1 and A2 have since been built from it, as its header says; one statement of it
+is known to be built where it is tagged [Existing] or [Measured]. Facts about the built system and about outside
+approaches are always tagged. Numbers follow the same rule: a measured value names its report, a starting value says
+it is one, and this set adds no performance target.
 
 ---
 
@@ -58,7 +81,7 @@ docs/agent/
 ├── 02-node-descriptions-ssd.md   the passport's entity profile; a description written from documents or from parts
 ├── 03-working-memory-ssd.md      the workspace of notes an agent keeps while it works
 ├── 04-agent-runtime-ssd.md       the agent service: the loop, its API, the gateway's tool calling, budgets, grounding
-├── 05-reference-flows.md         six questions walked through tool by tool; the set's acceptance scenarios
+├── 05-reference-flows.md         eight questions walked through tool by tool; the set's acceptance scenarios
 └── 06-roadmap.md                 increments, gates, dependencies, what each changes in docs/ssd; a backlog of ideas
 ```
 
@@ -115,6 +138,10 @@ The register with alternatives is [Overview §10](00-agent-overview.md#10-decisi
 | AG-10 | Notes that outlive a session | open: a corpus library needs a staleness rule first |
 | AG-11 | A guarded SQL tool | not offered; reopened only by questions the tools cannot answer |
 | AG-12 | A model with a small window | a turn fits its model's window by construction, with a profile per window size checked against the route's; 64,000 tokens is the smallest size with room to spare, 32,000 the floor |
+| AG-13 | A list of hundreds of rows, and a report built on lists | the same loop: the list from the entity layer, each row read from the text and kept in a table note that the answer includes; no relations extracted at indexing |
+| AG-14 | Time, and a document's kind | two keys of a document's metadata, `date` and `kind`, supplied by the loader; the scope filters by them and results show them; read as the document carries them now, a value of another form counting as none |
+| AG-15 | What runs the loop | a graph of the LangGraph library inside the service: the graph, its state and its stream first; its fan-out, pause and saver when workers, a waiting turn or a stored turn are built. The ready agent loops built on it, its tracing and its hosted platform are not used. A turn's trace is taken by MLflow's tracing of the graph, with text cut to sizes |
+| AG-16 | The tools for outside agents | later, a server of the Model Context Protocol as a second deployable of the service; until then the graph tools are kept as one catalogue apart from the loop, so that the server adds a transport and no copy |
 
 ---
 
