@@ -68,14 +68,16 @@ SELECT (SELECT max(level) FROM navigation.layout_nodes
 # circle meets the window when its centre is no farther from it than its radius, measured by `<->` on the two gaps,
 # which raises no underflow where the square of a tiny gap would. A concept the active growth run no longer
 # holds is no node, as for `PART_OF` (`expand.ARMS`). `size` is a community's `memberships` in the served run and a
-# concept's member count; `top_terms` the passport's terms in its order; `title` and `summary_state` the summary's;
-# `entity_counts` the passport's entity profile by type, with three names for each of the three types that lead it, and
-# `documents` the titles of its representative chunks' documents, three at most: a node's card without a model.
+# concept's member count; `top_terms` the passport's terms in its order; `title` and `summary_state` the summary's, and
+# `lead` the first paragraph of one that has sources (PL-141); `entity_counts` the passport's entity profile by type,
+# with three names for each of the three types that lead it, and `documents` the titles of its representative chunks'
+# documents, three at most: a node's card without a model.
 # `entity_counts_partial`: a community's counts are lower bounds under a `capped` profile; a concept's are whole.
 # `OFFSET 0` keeps their lookup by chunk: joined freely, tables without statistics are read whole, once a node.
 # ponytail: a level's circles are scanned for the window; a spatial index when a level holds too many.
 MAP = """
 SELECT n.node_ref, n.level, n.x, n.y, n.r, coalesce(c.memberships, k.member_count) AS size, s.title,
+       CASE WHEN s.sources IS NOT NULL THEN split_part(s.text, E'\\n\\n', 1) END AS lead,
        coalesce(jsonb_path_query_array(p.top_terms, '$[*].term'), '[]') AS top_terms,
        coalesce(s.state, 'absent') AS summary_state,
        CASE WHEN p.entity_profile IS NOT NULL THEN coalesce((

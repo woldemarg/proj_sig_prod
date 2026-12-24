@@ -35,8 +35,8 @@ WHERE c.corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_s
 """
 # A topic's documents without navigation's `document_share`, whose join reads every membership of all of them; in the
 # rank's order, which a subquery's own ORDER BY does not promise
-RANKED = f"""SELECT document_id, title, chunks, share, current_chunks FROM ({documents.RANKED}) AS ranked
-ORDER BY share DESC, document_id"""
+RANKED = f"""SELECT document_id, title, chunks, share, chunk_id, current_chunks
+FROM ({documents.RANKED}) AS ranked ORDER BY share DESC, document_id"""
 MEMBERS = f"""{PLACED}
     AND c.document_id = ANY(%(documents)s)
     AND EXISTS (SELECT FROM graph_api.chunk_concepts_v1 m
@@ -139,6 +139,7 @@ class Source:
     figures: str
     pieces: list[str]  # its text, cut between two of them only
     read: str | None = None  # of a part: `description` or `passport`, what stands for it
+    chunk_id: int | None = None  # of a document: its heaviest chunk in the node, where a reader opens it (PL-141)
 
     def __len__(self) -> int:
         return sum(map(len, self.pieces))
@@ -152,7 +153,7 @@ class Source:
 
     def stored(self) -> dict[str, Any]:
         given = {"ref": self.ref, "title": self.title, "share": self.share, "of_item": self.of_item}
-        given["as"] = self.read
+        given |= {"as": self.read, "chunk_id": self.chunk_id}
         return {k: v for k, v in given.items() if v is not None}
 
 
@@ -197,6 +198,7 @@ def topic(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source
             r["chunks"] / r["current_chunks"],
             f"{r['share']:.0%} of the subject; {r['chunks']} of its {r['current_chunks']} passages are in the subject",
             extract(texts[r["document_id"]]),
+            chunk_id=r["chunk_id"],
         )
         for r in picked
         if r["document_id"] in texts  # retired since the ranking was read
@@ -216,10 +218,11 @@ def representative(
     """The documents of a node's representative `chunks`, in the order the passport ranks them, as its sources."""
     listed = list(chunks[: given["chunks"]])
     rows = conn.cursor(row_factory=dict_row).execute(REPRESENTATIVE, named | {"chunks": listed}).fetchall()
-    found = sorted(_by_document(rows).items(), key=lambda of: min(listed.index(c["chunk_id"]) for c in of[1]))
+    found = sorted((min(listed.index(c["chunk_id"]) for c in of), of) for of in _by_document(rows).values())
+    held = "passages that represent the subject"
     made = [
-        Source(f"document:{document}", of[0]["title"], 0.0, None, "passages that represent the subject", extract(of))
-        for document, of in found[: given["documents"]]
+        Source(f"document:{of[0]['document_id']}", of[0]["title"], 0.0, None, held, extract(of), chunk_id=listed[first])
+        for first, of in found[: given["documents"]]
     ]
     figures = "the sources are documents of the passages that represent the subject; their share of it is not known"
     return made, {"figures": figures}, []

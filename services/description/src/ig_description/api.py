@@ -99,6 +99,7 @@ class Source(BaseModel):
     share: float
     of_item: float | None = None
     read: Literal["description", "passport"] | None = Field(None, alias="as")
+    chunk_id: int | None = None
 
 
 class Summary(BaseModel):

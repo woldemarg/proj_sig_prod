@@ -993,6 +993,7 @@ components:
         - r
         - size
         - title
+        - lead
         - top_terms
         - summary_state
         - entity_counts
@@ -1007,6 +1008,11 @@ components:
         r: { type: number }
         size: { type: integer }
         title: { type: [string, 'null'] }
+        lead:
+          type: [string, 'null']
+          description: >
+            The first paragraph of the node's description, which stands alone; null without one, and for a summary of
+            an earlier version of the prompt, which has no such paragraph.
         top_terms:
           type: array
           items: { type: string }

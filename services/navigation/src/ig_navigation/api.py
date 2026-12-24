@@ -170,6 +170,7 @@ class MapNode(BaseModel):
     r: float
     size: int
     title: str | None
+    lead: str | None
     top_terms: list[str]
     summary_state: Literal["absent", "fresh", "stale", "generating", "failed", "closed"]
     entity_counts: dict[str, EntityCount] | None

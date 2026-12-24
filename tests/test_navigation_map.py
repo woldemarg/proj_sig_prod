@@ -76,6 +76,7 @@ def test_a_level_of_the_served_layout_gives_its_circles_sizes_terms_titles_and_b
             **dict(zip("xyr", next(row[3:] for row in circles if row[0] == t1), strict=True)),
             "size": 6,  # its concepts' member counts
             "title": None,
+            "lead": None,
             "top_terms": ["b", "a"],  # the passport's order
             "summary_state": "absent",
             "entity_counts": {  # every type; names for the three that lead, three each
@@ -96,6 +97,12 @@ def test_a_level_of_the_served_layout_gives_its_circles_sizes_terms_titles_and_b
         assert refs(middle) == meeting(circles, 1) and len(refs(middle)) == 3
         nodes = {node["node_ref"]: node for node in middle["nodes"]}
         assert [nodes[m1][k] for k in ("size", "title", "top_terms", "summary_state")] == [4, "A title", ["t"], "fresh"]
+        assert nodes[m1]["lead"] is None  # a summary without sources: an earlier version's, which opens with no lead
+        with connect(url) as admin:
+            described = "UPDATE description.summaries SET text = %s, sources = '[]' WHERE node_ref = %s"
+            admin.execute(described, ("What it is.\nIn two lines.\n\nWhat joins it [1].\n\nThe rest.", m1))
+        leads = {node["node_ref"]: node["lead"] for node in mapped(c, level=1)["nodes"]}
+        assert leads == {m1: "What it is.\nIn two lines.", m2: None, m3: None}
         assert [nodes[m3][k] for k in ("size", "title", "top_terms", "summary_state")] == [0, None, [], "absent"]
         for node in (m1, m3):  # a passport without an entity profile, and none
             assert [nodes[node][k] for k in shown] == [None, False, []]

@@ -267,8 +267,8 @@ components:
       description: >
         A source of a description (06 §5): the document, or the part of the node, by its reference, under the title the
         request gave it; its share of the node, a document's of its membership weight and a part's of its memberships;
-        of a document the part of its current chunks that is in the node, and of a part what stood for it in the
-        request.
+        of a document the part of its current chunks that is in the node, and its heaviest chunk there, where a reader
+        opens it; and of a part what stood for it in the request.
       required: [ref, title, share]
       properties:
         ref: { type: string, pattern: '^(document:[0-9a-f-]{36}|(concept|community):[1-9][0-9]*)$' }
@@ -276,6 +276,7 @@ components:
         share: { type: number }
         of_item: { type: [number, 'null'] }
         as: { type: [string, 'null'], enum: [description, passport, null] }
+        chunk_id: { type: [integer, 'null'] }
     Passport:
       type: object
       description: The node's row of `description_api.passports_v1` but its key (06 §5, 10 §8).

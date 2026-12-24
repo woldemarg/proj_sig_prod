@@ -13,7 +13,6 @@ import {
   lineage,
   more,
   PATH,
-  percent,
   showAround,
   showDocument,
   SOURCES,
@@ -153,10 +152,6 @@ const texts = (node) =>
 const find = (node, tag) =>
   typeof node === "string" ? [] : [...(node.tag === tag ? [node] : []), ...node.children.flatMap((c) => find(c, tag))];
 
-test("a share under half a percent shows as less than one", () => {
-  assert.deepEqual([0, 0.004, 0.005, 0.171].map(percent), ["0%", "<1%", "1%", "17%"]);
-});
-
 test("a node says its level beside its reference; a path names each parent and leaves out `Part of`", () => {
   const element = dom();
   const opened = [];
@@ -228,6 +223,10 @@ test("the document's view marks the chunk, scrolls to it, and links only an http
     showDocument(panel, chunk(uri, section));
     assert.equal(find(panel, "a").length, 0, String(uri));
   }
+  const told = () => find(panel, "p")[0].textContent;
+  assert.equal(told(), "chunk 4 · part 1");
+  showDocument(panel, { ...chunk(null, section), retired: true }); // of a version the document has left
+  assert.equal(told(), "chunk 4 · part 1 · retired");
   showDocument(panel, chunk(null, null)); // no section: the chunk's own text, all of it marked
   assert.equal(find(panel, "mark")[0].textContent, "b\u{1F600}c");
   delete globalThis.document;

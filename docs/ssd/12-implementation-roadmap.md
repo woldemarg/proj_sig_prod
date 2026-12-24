@@ -120,17 +120,17 @@ it behind the two keys (migration 0038). The live gate held on 2026-12-20, so `q
 ([report](../reports/adaptive-centring.md)).
 
 A1–A2 Node descriptions follows (owner, 2026-12-23): it adds no stage. It builds the first two increments of the
-[agent's design](../agent/README.md), which are useful without the agent: what types of names a node holds and which
-are its own, and a description that says what the node is about and what holds it together. It stops for the owner at
-a gate after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md). A1.1 stores how many of
-a concept's chunks mention each entity and counts its entities by type (migration 0039); A1.2 sums the counts into the
+[agent's design](../agent/README.md), which are useful without the agent: what types of names a node holds and which are
+its own, and a description that says what the node is about and what holds it together. It stops for the owner at a gate
+after each. Its plan: [`docs/plans/node-descriptions.md`](../plans/node-descriptions.md). A1.1 stores how many of a
+concept's chunks mention each entity and counts its entities by type (migration 0039); A1.2 sums the counts into the
 communities' profiles; A1.3 builds the `repassport` campaign, which brings an existing corpus's passports to a new
 profile without a call of a model; A1.4 shows them, on the map as a card of each node and in its panel as a table by
 type. The A1 gate held on 2026-12-23 ([report](../reports/node-descriptions.md)). A2.1 writes a topic's description from
-its documents under version 3 of the summary prompt, a profile that no corpus binds yet (migration 0040);
-A2.2 writes a community's and a domain's from their parts, what joins them and what they leave out; A2.3 turns a
-description `stale` when a source leaves its node, and lets the pre-warm write a domain again from what its parts have
-gained.
+its documents under version 3 of the summary prompt, a profile that no corpus binds yet (migration 0040); A2.2 writes a
+community's and a domain's from their parts, what joins them and what they leave out; A2.3 turns a description `stale`
+when a source leaves its node, and lets the pre-warm write a domain again from what its parts have gained; A2.4 gives a
+description's first paragraph with each node of `GET /map` and links its marks to their sources in the panel.
 
 **Status on 2026-12-20.**
 

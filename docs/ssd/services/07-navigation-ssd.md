@@ -149,7 +149,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 
 | Method and path | Parameters | Response (main fields) |
 |---|---|---|
-| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, top_terms, summary_state, entity_counts, entity_counts_partial, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
+| `GET /map` | `level` (default: the top level, without `parent` only); `parent` (a `node_ref`; children of that node, whose level follows from it); `bbox` (optional viewport); `limit` | `nodes[]` `{node_ref, level, x, y, r, size, title, lead, top_terms, summary_state, entity_counts, entity_counts_partial, documents}`, `edges[]` `{source, target, weight}` (`BRIDGES`), `basis`, `truncated` |
 | `GET /nodes/{node_ref}` | — | `{node_ref, type, status, redirect, parent, size, passport, summary, counts, position, basis}` |
 | `GET /nodes/{node_ref}/children` | `limit`, `cursor` | `items[]` (community → child communities or concepts; concept → chunks by weight; entity → chunks), `next_cursor`, `basis` |
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
@@ -206,6 +206,9 @@ between the returned nodes only: between concepts from `analytics_api.supergraph
 level from `analytics_api.community_edges_v1`, both of the served run. `size` is the node's `memberships` (a
 concept's: its member count). `top_terms` comes from the node's passport. `title` and `summary_state` come from
 `description_api.summaries_v1`; `title` is null without a summary, and the web application then shows the top terms.
+[Proposed, PL-141] `lead` is the first paragraph of a description, which stands alone
+([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)): a level read at a glance once its nodes are
+described. It is null without one, and for a text without `sources`, version 2's, whose first paragraph is not one.
 [Proposed, PL-137] Two fields say what a node is without a model. `entity_counts` is `{label: {entities, density, top}}`
 from the passport's entity profile ([06 §5](06-description-reconciliation-ssd.md#5-data-model-and-persistence)): every
 type of the node, with `top`, three names by the profile's rank, for the three types that hold most of its entities and
@@ -570,8 +573,15 @@ on streams cut anywhere, a broken one included. A node's panel asks for the summ
 as a stream when it opens (06 §6.1): the body text shows as it comes, marked as being written, and the closing
 `summary` replaces it; an `error`, or a stream that breaks or ends without `done`, drops that text, shows again the
 summary the stream opened with, if any, and says why no new one came. A held summary shows with its state (`stale`
-among them), and once a stream has ended the panel offers to write the summary again (`refresh`). Opening another
-panel aborts the stream; the generation it started goes on and is stored (PL-91). The reverse proxy answers a request for an existing file of `web/`, and the root as
+among them), and once a stream has ended the panel offers to write the summary again (`refresh`). [Proposed, PL-141] In
+a description each mark `[n]` is a button titled by the source it names: a document opens at its heaviest chunk in the
+node, which the source names (`chunk_id`), and a part opens its own panel. Beside the state the panel says how many of
+the node's documents or parts it was written from and what share of the node they hold, the sum of the sources' shares,
+unless that is 0; for an `upgradable` text the button says that it is written again from the parts' descriptions. A mark
+that names no source or a document stored without its chunk, and a text without `sources`, are shown as they are. A
+document opens at the chunk the text was written from, also once a later version of the document has retired it, and the
+panel then says `retired`. Opening another panel aborts the stream; the generation it started goes on and is stored
+(PL-91). The reverse proxy answers a request for an existing file of `web/`, and the root as
 its `index.html`, without a token, before its refusal of an anonymous request: the files hold no secret. Every other
 path behaves as before: `/v1/` and the diagnostics refuse an anonymous request, and an unknown path is the proxy's
 `not_found`. Only a `GET` or `HEAD` takes that route, and its answers carry the security headers of 11 §6 (PL-82). The

@@ -322,3 +322,5 @@ progress::-webkit-progress-value { background: var(--text-purple); border-radius
 progress::-moz-progress-bar { background: var(--text-purple); border-radius: var(--radius-s); }
 .meta { font-size: 11px; line-height: 16px; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .text { white-space: pre-wrap; }
+.text .mark { color: var(--text-purple); }
+.text .mark:hover { text-decoration: underline; }

@@ -1,7 +1,7 @@
 // A node's place and sources (07 §9, PL-108): the path from its domain down to it, a community's children, the
 // documents a node is made of by share, and a document's text with a chunk marked. Every string is set as text.
 
-import { button, el, list, named, section } from "./panels.mjs";
+import { button, el, list, named, percent, section } from "./panels.mjs";
 
 export const PATH = 2; // the parents a path asks for at most: a topic's community and that community's domain
 export const SOURCES = 10; // the documents a panel lists (07 §6.1)
@@ -45,7 +45,6 @@ export async function around(detail, api) {
   return { path, children, documents, fragments: fragments?.filter(Boolean) ?? null };
 }
 
-export const percent = (share) => (share > 0 && share < 0.005 ? "<1%" : `${Math.round(share * 100)}%`);
 const snippet = (text) => (Array.from(text).length > 160 ? `${cut(text, 0, 160)[1]}…` : text);
 const left = (count) => el("p", `and ${count} more`, { className: "meta" });
 
@@ -110,7 +109,7 @@ export function showDocument(panel, chunk) {
   const page = el("p", undefined, { className: "text document" });
   page.append(before, mark, after);
   const parts = [];
-  const where = `chunk ${chunk.chunk_id} · part ${chunk.ordinal + 1}`;
+  const where = `chunk ${chunk.chunk_id} · part ${chunk.ordinal + 1}${chunk.retired ? " · retired" : ""}`;
   parts.push(el("h2", chunk.document.title), el("p", where, { className: "meta" }));
   const uri = chunk.document.source_uri;
   if (uri && /^https?:\/\//i.test(uri)) parts.push(el("a", uri, { href: uri, target: "_blank", rel: "noopener" }));

@@ -2,10 +2,22 @@
 // and no string set as markup anywhere in the application (11 §6, PL-61).
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { entity, FOLLOW, follow, named, SEEDS, showNode, showSummary, summarisable } from "../../web/panels.mjs";
+import {
+  entity,
+  FOLLOW,
+  follow,
+  named,
+  percent,
+  SEEDS,
+  showNode,
+  showSummary,
+  summarisable,
+} from "../../web/panels.mjs";
 
 const WEB = new URL("../../web/", import.meta.url);
 
@@ -98,6 +110,13 @@ test("the application sets no string as markup and runs no string as code", () =
   assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
 });
 
+test("every module of the page parses, the one no test imports included", () => {
+  for (const name of readdirSync(WEB).filter((name) => name.endsWith(".mjs"))) {
+    const { status, stderr } = spawnSync(process.execPath, ["--check", fileURLToPath(new URL(name, WEB))]);
+    assert.equal(status, 0, `${name}: ${stderr}`);
+  }
+});
+
 // The least of an element the panels need, and its text with its children's, in order.
 const element = (tag) => ({
   tag,
@@ -164,6 +183,52 @@ test("a summary's part shows the streamed text, else the summary and its mark, t
   assert.equal(shown()[1], "an earlier text");
   showSummary(part, { summary: null, text: null, error: { code: "conflict", message: "none" }, ended: true }, null);
   assert.deepEqual(shown(), ["No new summary: none (conflict)"]);
+  delete globalThis.document;
+});
+
+test("a share under half a percent shows as less than one", () => {
+  assert.deepEqual([0, 0.004, 0.005, 0.171].map(percent), ["0%", "<1%", "1%", "17%"]);
+});
+
+test("a description's marks open its sources, its line says how much of the node they hold, and it can gain more", () => {
+  globalThis.document = { createElement: element };
+  const part = element("section");
+  const opened = [];
+  const go = { node: (ref) => opened.push(ref), document: (id) => opened.push(id) };
+  const shown = (sources, more = {}) => {
+    const text = "What it is.\n\nOne [1]. Both [1]x1x[2], and [3].";
+    const summary = { title: "T", text, state: "fresh", sources, ...more };
+    showSummary(part, { summary, text: null, error: null, ended: true }, () => {}, go);
+    return part.children.slice(2); // the mark's line, the text and the refresh
+  };
+  const parts = [
+    { ref: "concept:1", title: "First", share: 0.25, as: "description" },
+    { ref: "concept:2", title: "Second", share: 0.33, as: "passport" },
+  ];
+  const [line, page, again] = shown(parts, { upgradable: true });
+  assert.equal(line.textContent, "current · from 2 of its parts, 58% of it");
+  assert.equal(page.children.map((c) => c.textContent ?? c).join(""), "What it is.\n\nOne [1]. Both [1]x1x[2], and [3].");
+  const marks = page.children.filter((c) => c.tag === "button"); // `[3]` names no source, `x1x` is no mark
+  assert.deepEqual(marks.map((m) => [m.textContent, m.title]), [["[1]", "First"], ["[1]", "First"], ["[2]", "Second"]]);
+  assert.equal(marks[2].ariaLabel, "Source [2]: Second");
+  marks[2].onclick();
+  assert.deepEqual(opened, ["concept:2"]);
+  assert.equal(again.textContent, "Write it again from its parts' descriptions");
+  const [documents, , plain] = shown([{ ref: "document:d", title: "Text", share: 0, chunk_id: 7 }]);
+  assert.equal(documents.textContent, "current · from 1 of its documents"); // of representative chunks: no share
+  assert.equal(plain.textContent, "Write it again");
+  const panel = element("aside"); // a node's panel shows them too, a document at its chunk
+  const summary = { title: "T", text: "One [1].", state: "fresh", sources: [{ ref: "document:d", chunk_id: 7, share: 0 }] };
+  showNode(panel, { node_ref: "concept:3", status: "merged", counts: {}, passport: null, summary }, go);
+  const buttons = (node) => (node.tag === "button" ? [node] : (node.children ?? []).flatMap(buttons));
+  buttons(panel).find((mark) => mark.textContent === "[1]").onclick();
+  assert.deepEqual(opened, ["concept:2", 7]);
+  const [, closed] = shown([{ ref: "document:d", title: "Text", share: 0.5 }]); // written before a source had its chunk
+  assert.deepEqual([closed.children.some((c) => c.tag === "button"), closed.children.includes("[1]")], [false, true]);
+  assert.equal(shown([])[0].textContent, "current");
+  const [earlier, whole] = shown(null); // an earlier version's text, without sources
+  assert.equal(earlier.textContent, "current");
+  assert.deepEqual([whole.textContent.includes("[1]"), whole.children.length], [true, 0]);
   delete globalThis.document;
 });
 

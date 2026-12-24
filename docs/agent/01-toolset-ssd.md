@@ -195,7 +195,7 @@ All three are read from what the passport stores (`top_terms`, `entity_profile`,
 from `ingestion_api.documents_v1`. No ranking of a node's documents runs on a map read. With them the model chooses
 where to go from a cold map, and asks for a description only of the nodes it goes into.
 
-[Existing] `GET /map` gives all but `lead`; the tool sends no `bbox`.
+[Existing] `GET /map` gives all of it; the tool sends no `bbox`.
 
 The card a turn opens with is this result for the top level, in the fullest form the profile's
 `context.card_chars` allows ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).

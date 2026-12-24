@@ -563,7 +563,7 @@ against its sources if the sample finds unsupported statements that carry no num
 
 | Column | Content |
 |---|---|
-| `sources` (jsonb) | the sources in the order of their marks: `[{"ref": node_ref, "title": string, "share": number, "of_item": number?, "as": string?}]` |
+| `sources` (jsonb) | the sources in the order of their marks: `[{"ref": node_ref, "title": string, "share": number, "of_item": number?, "as": string?, "chunk_id": id?}]`; `chunk_id` is where a reader opens a document |
 
 `ref` is a `document:` reference for a topic and a `concept:` or `community:` reference for a community. `title` is
 the one the request gave the source: a document's title, a described part's title, the top terms of a part read as its
@@ -736,7 +736,7 @@ event only.
 
 | With | Interaction |
 |---|---|
-| the page | A node's panel shows the description with each mark as a link to its source: a document opens in the documents panel, a part selects that node. The coverage is shown beside the text ("from 3 of 41 documents, 58 % of the topic"), and for an `upgradable` text an action that rewrites it from its parts' descriptions. The passport panel shows the entity profile as a table by type, each name a link to its entity. A `capped` profile is marked as a lower bound. |
+| the page | A node's panel shows the description with each mark as a link to its source: a document opens in the documents panel, a part selects that node. The coverage is shown beside the text ("from 3 of its documents, 58% of it"), and for an `upgradable` text an action that rewrites it from its parts' descriptions. The passport panel shows the entity profile as a table by type, each name a link to its entity. A `capped` profile is marked as a lower bound. |
 | the agent | `describe` returns the same row ([Toolset §5.2](01-toolset-ssd.md#52-describe)); `map` returns the leads and the entity counts of a level. The agent cites a description by its node and follows its sources with `read`. |
 | `llm-gateway` | the `summary` route, unchanged. Its limits bound the parallel calls with the service's slots ([08 §7](../ssd/services/08-llm-gateway-ssd.md#7-processing-logic-and-state-transitions)). |
 | `entity`, `graph` | read contracts only; nothing new is asked of them |
