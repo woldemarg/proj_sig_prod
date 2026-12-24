@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted for building (AG-4, AG-5; owner, 2026-12-23): [plan](../plans/node-descriptions.md). Not built |
+| **Status** | Accepted for building (AG-4, AG-5; owner, 2026-12-23): [plan](../plans/node-descriptions.md). Built; version 3 is no corpus's default yet: [the gates](../reports/node-descriptions.md) |
 | **Owner** | `description` |
 | **Amends** | [06 Node Description Service](../ssd/services/06-description-reconciliation-ssd.md): the passport gains an entity profile; the summary becomes a description, version 3 of the `summary` profile |
 | **Decisions** | AG-4, AG-5 in [Overview §10](00-agent-overview.md#10-decision-register) |

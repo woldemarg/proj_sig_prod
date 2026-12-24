@@ -131,7 +131,9 @@ its documents under version 3 of the summary prompt, a profile that no corpus bi
 community's and a domain's from their parts, what joins them and what they leave out; A2.3 turns a description `stale`
 when a source leaves its node, and lets the pre-warm write a domain again from what its parts have gained; A2.4 gives a
 description's first paragraph with each node of `GET /map` and links its marks to their sources in the panel; A2.5
-lets a profile ask for the parts' descriptions to be written first, and a stream tell how many are done.
+lets a profile ask for the parts' descriptions to be written first, and a stream tell how many are done. The A2 gate
+held on 2026-12-24 after two corrections of what the model is asked (PL-143), in the same report. Version 2 stays the
+default until the owner has read the sample.
 
 **Status on 2026-12-20.**
 

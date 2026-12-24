@@ -284,3 +284,92 @@ title of its source, which the row stores, and the source's heading says that a 
 17 nodes, from the top down. Two readers who have not read the others read G2 and P3 side by side under the same rules.
 The change was found on these nodes, so the figures say whether the fault is gone, not how often it would come back
 elsewhere. GN stays in the tables as it was.
+
+### Result (2026-12-24)
+
+**The gate holds: all seven rules**, under the prompt corrected after step 2. 629 of the 1,500 requests were made, with
+3.1 million tokens in and out together.
+
+| # | Rule | Read |
+|---|---|---|
+| 1 | Criterion 3 | no fault in any text: 29, 16, 16, 120 and 121 of the arms P3, P5, DV, GN and G2, 32 of the counts, 17 of the profile that stays bound |
+| 2 | Criterion 4 | the same 83 communities, no text turned stale, 0 requests; read again after the arm G2, the same |
+| 3 | Criterion 5 | the run completed without a pre-warm; `conflict` for a node without a text; 0 requests. A text stored before is still served |
+| 4 | A cold node costs one call | 1 for a topic, a community and a domain; 0 for the repeat; 1 for two requests at once |
+| 5 | The parts first | a domain resting on 12 texts: 13 calls and 1 repair; 0 for the repeat; for two requests at once 13 and 2 repairs |
+| 6 | The route's bound | 4,096 in every routes file that has the route; the profiles ask for 600 and 2,000 |
+| 7 | The budget | 629 of 1,500, equal to the gateway's own count |
+
+**Cost and time, medians by level.** GN and G2 count the node's own call; their time is the reader's wait for the parts
+as well.
+
+| Arm | Written | Tokens in, out: domain | community | topic | Seconds: domain, community, topic | Coverage: domain, community, topic |
+|---|---|---|---|---|---|---|
+| V2 | 29 of 29 | 1,645, 235 | 1,655, 253 | 1,244, 225 | 1.8, 1.9, 1.6 | – |
+| P3 | 29 of 29 | 4,676, 836 | 4,667, 821 | 4,230, 850 | 6.2, 6.3, 6.1 | 88 %, 55 %, 24 % |
+| P5 | 16 of 17 | 4,836, 842 | 4,785, 875 | – | 6.3, 6.2 | 100 %, 71 % |
+| DV | 16 of 17 | 4,720, 823 | 4,493, 876 | – | 5.8, 6.7 | 69 %, 40 % |
+| GN | 15 of 17 | 4,519, 864 | 4,527, 922 | – | 29.1, 11.6 | 92 %, 55 % |
+| G2 | 17 of 17 | 4,845, 790 | 4,948, 911 | – | 30.3, 11.1 | 88 %, 55 % |
+
+GN and G2 made 136 and 132 requests for their 17 nodes, against 19 of P5 and of DV.
+
+- *Language*: every title and every text of version 3 is in the profile's script. Under version 2, 21 of the 29 titles
+  are in Latin script and 8 in Cyrillic, whatever the reader's language.
+- *Refused after the repair*: 4 texts of the 97 asked for in the five arms of version 3, and one domain of 17 at the
+  end. Four of these five put the numbers of other parts or of neighbouring subjects in brackets, twice. Such a node
+  stays without a text until its cool-down passes and a reader asks again.
+- *Numbers the request does not hold*: 42 in the texts of P3, P5, DV and GN. All 20 that were read are in the request,
+  written there with a decimal point and in the text with a comma. The count now reads the two alike, and 2 of the 42
+  remain: one the text worked out rightly from a figure, and one with nothing behind it.
+- *The pre-warm* of the final profile took 23 s for 15 domains, with one repair. Two domains were not due: their
+  texts had been refused minutes before. Version 2's, computed as the rules say, is 19 s for its 37 nodes.
+
+**The readers.** Two readers answered five questions on 105 texts. They gave the same answer in 90 to 93 % of the cases
+and never opposite ones; in the second reading, of 34 texts, in 85 to 97 %. All are one model, so their agreement is
+not that of two people. Yes, partly and no, of both readers together:
+
+| Communities and domains | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|
+| V2, 17 nodes | 8, 16, 10 | 0, 14, 20 | 0, 2, 32 | 15, 15, 4 | 0, 15, 19 |
+| P3, 17 | 21, 13, 0 | 22, 12, 0 | 22, 12, 0 | 5, 29, 0 | 23, 11, 0 |
+| P5, 16 | 25, 7, 0 | 20, 12, 0 | 13, 13, 6 | 5, 25, 2 | 20, 12, 0 |
+| DV, 16 | 23, 7, 2 | 20, 12, 0 | 29, 3, 0 | 7, 24, 1 | 20, 12, 0 |
+| GN, 15 | 19, 9, 2 | 15, 13, 2 | 14, 12, 4 | 7, 12, 11 | 15, 8, 7 |
+| **Topics** | | | | | |
+| V2, 12 | 4, 15, 5 | 0, 9, 15 | 0, 5, 19 | 12, 2, 10 | 0, 15, 9 |
+| P3, 12 | 19, 5, 0 | 22, 2, 0 | 10, 14, 0 | 3, 21, 0 | 15, 9, 0 |
+
+Nodes where the second arm reads better, the same and worse than the first, both readers' answers added:
+
+| Pair | Q1 | Q2 | Q3 | Q4 | Q5 | All five |
+|---|---|---|---|---|---|---|
+| P3 against V2, communities and domains | 12, 5, 0 | 17, 0, 0 | 17, 0, 0 | 2, 8, 7 | 17, 0, 0 | 17, 0, 0 |
+| P3 against V2, topics | 10, 1, 1 | 12, 0, 0 | 11, 1, 0 | 5, 1, 6 | 10, 2, 0 | 12, 0, 0 |
+| P5 against P3 | 4, 11, 1 | 5, 7, 4 | 1, 8, 7 | 2, 11, 3 | 2, 11, 3 | 7, 3, 6 |
+| DV against P3 | 3, 11, 2 | 5, 7, 4 | 5, 10, 1 | 4, 9, 3 | 3, 10, 3 | 9, 2, 5 |
+| GN against P3 | 4, 7, 4 | 5, 3, 7 | 2, 7, 6 | 3, 5, 7 | 4, 3, 8 | 6, 1, 8 |
+| G2 against P3, the second reading | 9, 7, 1 | 7, 5, 5 | 3, 10, 4 | 5, 8, 4 | 10, 3, 4 | 11, 0, 6 |
+
+- **Version 3 reads better than version 2 on all 29 nodes.** Version 2 does not say what the sources leave out, and
+  seldom what joins the parts.
+- **It is not free of errors.** Most texts of version 3 hold a small statement that their source does not bear out
+  (Q4 *partly*: 50 of P3's 58 answers), and none a main one. Version 2 says less and errs less often on communities
+  and domains, but on topics 10 of its 24 answers are *no*. The faults named most: a tie between two sources
+  misread, a theme claimed for all the sources, and names listed as left out that a source holds.
+- **Five parts and `diverse` change little.** Five sources read no better than three. `diverse` is ahead on nine nodes
+  and behind on five, and covers less of the node.
+- **Descriptions as sources help communities and not yet domains.** With the titles in the place of the marks G2 is
+  better than P3 on 7 communities and worse on 2, and on domains better on 4 and worse on 4. Three domains still take
+  the first part's own sources for theirs: that part's text calls them "the first source" in words, which no mark
+  tells. So `generate` costs seven times the calls of `passport` and is not better for the texts a map shows first. The
+  same holds for a domain that the pre-warm rewrites once its parts have descriptions.
+
+**The page**, opened on the copy in a browser without a window: a domain's mark opened its community, the community's
+mark its topic, and the topic's mark the document at the marked passage; "Back" returned. Under `generate` the panel
+said how many texts were done. No error in the browser's console.
+
+**What the reading suggests, for the owner to decide.** Version 3 as the default, with three parts, `largest` and
+`passport`, which are the shipped values. Two things are left for a further package: a bracketed number of a listed node
+could give way to its title in place of a refusal, and a domain could read less of its parts' descriptions than the
+whole. Neither is built here.
