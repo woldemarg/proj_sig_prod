@@ -454,7 +454,9 @@ W and L read the same descriptions of the parts, which are written first where a
 
 **Reading.** Two assistant readers who have read none of the texts, by the gate's five questions and its instructions,
 with the arms' names hidden and their order shuffled within a node. A domain's main statement is *wrong* when both
-readers answer Q4 with *no*.
+readers answer Q4 with *no*. (Added on 2026-12-24, when the texts were written and before any was read: the three texts
+of a domain are read against one body of evidence, P3's request and the parts' whole descriptions, so that the evidence
+does not tell the arms apart.)
 
 **The change is kept when** L is wrong in no more of the fifteen domains than P3, and in fewer than W. Otherwise a
 domain reads its parts' passports alone.
