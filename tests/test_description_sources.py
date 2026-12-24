@@ -210,6 +210,7 @@ def test_a_node_s_names_say_when_their_counts_are_lower_bounds() -> None:
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:
     material = "In 1994, 12.5 % of 3,000 came.\n[1] One\n2. Two"
     assert generate.unfounded("In 1994, 12.5 % of the 3,000 came [7].", material) == 0
+    assert generate.unfounded("In 1994, 12,5 % of the 3.000 came [7].", material) == 0  # as other languages write them
     assert generate.unfounded("In 1995, 12 % of the 3,000 came [1].", material) == 2
 
 

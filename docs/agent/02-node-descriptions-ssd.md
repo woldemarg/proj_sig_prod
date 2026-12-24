@@ -563,7 +563,7 @@ in the other language. A language whose script it shares with no other language 
 ponytail: two letter sets per profile; a language detector when a corpus holds languages that no letters tell apart.
 
 One more check is **counted and not enforced** at first: every number in the text that is not a mark occurs in the
-material. A number the material does not hold is the cheapest sign of an invented figure. It is recorded per
+material, a decimal comma read as a point. A number the material does not hold is the cheapest sign of an invented figure. It is recorded per
 generation by a metric and in the log, with the node's reference and no text, and is promoted to a validation rule
 only if the sample shows its misses are real. ponytail: a number check; a second-model check of each paragraph
 against its sources if the sample finds unsupported statements that carry no number.

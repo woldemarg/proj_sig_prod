@@ -925,9 +925,10 @@ reader would take it for a mark and nothing resolves it. A miss takes the one re
 held to the same rules, the language's too: version 3 has no node whose language is in doubt.
 
 *The row* stores the sources (section 5) and, in `usage`, `language_misses` and `mark_misses`, 1 when the first answer
-failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold. The
-last is counted and logged with the node's reference, and refuses nothing: a small number passes by the list's own
-numbering, and a rounded one misses. ponytail: a rule only once a read sample shows that the misses are real.
+failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold, a
+decimal comma read as a point. The last is counted and logged with the node's reference, and refuses nothing: a small
+number passes by the list's own numbering, and a rounded or a derived one misses. ponytail: a rule only once a read
+sample shows that the misses are real; in the A2 gate's they were not (PL-143).
 
 ### 7.6 Idempotency and recovery
 

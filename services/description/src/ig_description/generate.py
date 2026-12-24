@@ -378,12 +378,12 @@ def sourced(
 
 
 def unfounded(text: str, material: str) -> int:
-    """How many of a text's numbers, its marks aside, `material` does not hold as they are written: counted, not
-    refused (06 §7.5)."""
-    # ponytail: a small number passes by the list's numbering and a rounded one misses; a rule only once a read sample
-    # shows that the misses are real
-    held = set(NUMBER.findall(material))
-    return sum(n not in held for n in NUMBER.findall(MARK.sub("", text)))
+    """How many of a text's numbers, its marks aside, `material` does not hold, a comma read as a point, since a text's
+    language may write 0.5 as 0,5: counted, not refused (06 §7.5)."""
+    # ponytail: a small number passes by the list's numbering, a rounded or a derived one misses; a rule only once a
+    # read sample shows that the misses are real
+    held, told = (NUMBER.findall(of.replace(",", ".")) for of in (material, MARK.sub("", text)))
+    return sum(n not in {*held} for n in told)
 
 
 def asked(client: httpx.Client, deadline: float, correlation: str | None = None) -> Ask:
