@@ -114,6 +114,7 @@ WITH counted AS ({COUNTED.format(item="n.entity_id", count="n.chunks", table="de
 ) {LEADING}"""
 RUN = "SELECT basis->>'run_id' FROM description.passports WHERE (corpus_id, node_ref) = (%s, %s)"
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a node without a title; a label's length
+ROUND = str.maketrans("[]", "()")  # square brackets are for the request's own marks
 MARKED = re.compile(r"(?:\[\d+\])+")  # a described part's own marks, which name its sources and not this node's
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
 Row = dict[str, Any]
@@ -127,8 +128,9 @@ def closed(text: str) -> str:
 
 
 def line(given: str) -> str:
-    """A title or a name of the corpus as the prompt holds it: one of several lines is no line of the prompt's own."""
-    return closed(" ".join(given.split()))
+    """A title or a name of the corpus as the prompt holds it: one of several lines is no line of the prompt's own, and
+    a number in its brackets is no mark."""
+    return closed(" ".join(given.translate(ROUND).split()))
 
 
 @dataclass(frozen=True)
@@ -378,7 +380,7 @@ def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int) ->
     """A community's part as its source, read as its fresh description or as its passport."""
     ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
     if passport["described"]:
-        titles = [f'"{line(source["title"])}"' for source in passport["sources"]]  # a sentence may rest on its mark
+        titles = [f'"{line(s["title"])[:LABEL_CHARS]}"' for s in passport["sources"]]  # a sentence may rest on a mark
         named = MARKED.sub(
             lambda of: ", ".join(titles[int(n) - 1] for n in re.findall(r"\d+", of[0])), passport["text"]
         )

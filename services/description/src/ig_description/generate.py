@@ -364,7 +364,7 @@ def sourced(
     if unread := [b for b in NUMBERED.findall(body) if not MARK.fullmatch(b)]:
         raise Invalid(f"its text holds {', '.join(unread)}: a mark is one source's number in brackets, as [1]", "mark")
     if outside := sorted({n for n in map(int, MARK.findall(body)) if not 1 <= n <= count}):
-        told = ", ".join(map(str, outside))  # without brackets: a list's would read as a mark
+        told = ", ".join(map(str, outside))  # without a list's brackets, which would read as a mark
         raise Invalid(f"its text marks {told}, and its sources are 1 to {count}", "mark")
     if bare := [str(n) for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
         raise Invalid(
@@ -373,7 +373,8 @@ def sourced(
             "mark",
         )
     if outside := [n for n in numbers if not count < n <= count + listed]:
-        raise Invalid(f"`Links:` names {outside}, not in the list {count + 1} to {count + listed}")
+        told = ", ".join(map(str, outside))
+        raise Invalid(f"`Links:` names {told}, not in the list {count + 1} to {count + listed}")
     return title, body, numbers
 
 
@@ -382,8 +383,8 @@ def unfounded(text: str, material: str) -> int:
     language may write 0.5 as 0,5: counted, not refused (06 §7.5)."""
     # ponytail: a small number passes by the list's numbering, a rounded or a derived one misses; a rule only once a
     # read sample shows that the misses are real
-    held, told = (NUMBER.findall(of.replace(",", ".")) for of in (material, MARK.sub("", text)))
-    return sum(n not in {*held} for n in told)
+    held = set(NUMBER.findall(material.replace(",", ".")))
+    return sum(n not in held for n in NUMBER.findall(MARK.sub("", text).replace(",", ".")))
 
 
 def asked(client: httpx.Client, deadline: float, correlation: str | None = None) -> Ask:

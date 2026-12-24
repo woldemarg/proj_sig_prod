@@ -5,8 +5,9 @@ the map: it looks at how documents are grouped, how entities are spread over the
 writes down what it found, and moves on. It also specifies the node descriptions that the agent and the map share,
 which are the first part to be built.
 
-**Status: Proposed, first iteration (2026-12-22); AG-4 and AG-5 accepted on 2026-12-23. Nothing in this folder is
-built; increments A1 and A2 are [planned](../plans/node-descriptions.md).** The set sits beside
+**Status: Proposed, first iteration (2026-12-22); AG-4 and AG-5 accepted on 2026-12-23. The node descriptions,
+increments A1 and A2, are built by their [plan](../plans/node-descriptions.md) and measured in
+[its gates](../reports/node-descriptions.md); nothing of the agent itself is.** The set sits beside
 [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads, and follows its conventions.
 
 Revised 2026-12-23 after five reviews and measurements on a real corpus

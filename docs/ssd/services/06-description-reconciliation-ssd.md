@@ -857,12 +857,12 @@ concepts, a level-2 community's level-1 communities. They are ranked by their me
 a community's sum of them, ties to the lower id, and the first `context.parts` are the sources; under
 `context.part_selection` `diverse` the first is, and each next is the one of the other listed parts with the lightest
 ties to those chosen. A source's share is its part of the community's memberships. A part whose summary is `fresh` under
-this profile is read as that text, the title of a source in the place of each mark of its own, since a sentence may
-rest on its mark and the marks of the request are the node's (PL-143); any other is read as its passport: its top terms,
-its names by type and its representative chunks, those of fewer than `context.min_words` words passed over.
-The request and the row say which (`as`). Only the `context.parts` and `context.children` largest parts are looked at,
-nine as shipped. One of them without a passport, or with neither a title nor a top term to be named by, is left out and
-counted among the parts in neither list; when none is left, the community takes the documents of its representative
+this profile is read as that text, the title of a source, cut as a label is, in the place of each mark of its own, since
+a sentence may rest on its mark and the marks of the request are the node's (PL-143); any other is read as its passport:
+its top terms, its names by type and its representative chunks, those of fewer than `context.min_words` words passed
+over. The request and the row say which (`as`). Only the `context.parts` and `context.children` largest parts are looked
+at, nine as shipped. One of them without a passport, or with neither a title nor a top term to be named by, is left out
+and counted among the parts in neither list; when none is left, the community takes the documents of its representative
 chunks.
 
 Four lines of the request are a community's own. *Shared by the sources*: the terms and the names that at least two of
@@ -875,12 +875,11 @@ that is more. *Ties between the sources*: the weights of their edges in the run,
 parts of the community; the two terms of a weight (05 §3) are given where names weigh in one of these ties or in one
 between two of the listed parts, a level-1 community's. *Outside the sources*: the terms and the names that lead in the topics under no source, `context.rest` of
 each, by the same ranks. *Documents under the sources*: for each source the titles of at most `context.documents`
-documents its text was written from, by share, through its topics for a level-1 community; it and the ties name a
-source by its mark, `[1]`, as the text is asked to (PL-143): a topic that text read as a
-description stands for its own sources, as they are stored now, and one it read as a passport, or that stores none
-since a version before 3 wrote it again, for the documents of its representative chunks, in equal parts; for a source
-read as its passport, those of its representative chunks. A title is cut to 100 characters, as a node's label is. The
-parts
+documents its text was written from, by share, through its topics for a level-1 community: a topic that text read as a
+description stands for its own sources, as they are stored now, and one it read as a passport, or that stores none since
+a version before 3 wrote it again, for the documents of its representative chunks, in equal parts; for a source read as
+its passport, those of its representative chunks. A title is cut to 100 characters, as a node's label is. This line and
+the ties name a source by its mark, `[1]`, as the text is asked to (PL-143). The parts
 after the sources, `context.children` at most, are listed by title or top terms with their share, numbered between the
 sources and the neighbours; the figures say how many parts are in neither list and what they hold. One call writes a
 community whatever its parts have: nothing below it is written on its account, unless the profile asks for it.
@@ -908,8 +907,8 @@ profile, or the top entities under a passport without one), the node's figures (
 topic's chunks and documents and how many of these pass the floor, or a community's parts and memberships) and the
 neighbours, which are numbered after the sources and shown without brackets, since only a source is named by a mark. A
 source is `[n]`, its title, its figures, and its text between `<source>` and `</source>`; a document's title and a name
-are put on one line wherever the request holds them, and a closing tag inside them or the text loses its slash (section
-4, Security). A line of the user template whose field the node's level does not have is left out: a topic has none of a
+are put on one line wherever the request holds them, their square brackets made round, since a number in them would read
+as a mark, and a closing tag inside them or the text loses its slash (section 4, Security). A line of the user template whose field the node's level does not have is left out: a topic has none of a
 community's four lines. The request is fitted as above, a source's text cut between two of its chunks, or inside the
 first one when that alone is over its share. The figures of a source that was cut stay its whole part in the node, which
 is what its `share` stores and what a reader sees as the text's coverage; they do not say how much of that part the
@@ -929,7 +928,7 @@ held to the same rules, the language's too: version 3 has no node whose language
 failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold, a
 decimal comma read as a point. The last is counted and logged with the node's reference, and refuses nothing: a small
 number passes by the list's own numbering, and a rounded or a derived one misses. ponytail: a rule only once a read
-sample shows that the misses are real; in the A2 gate's they were not (PL-143).
+sample shows that the misses are real.
 
 ### 7.6 Idempotency and recovery
 

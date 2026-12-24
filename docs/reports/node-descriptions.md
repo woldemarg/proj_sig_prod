@@ -257,15 +257,18 @@ of the other communities. Each was asked for as the service asks, with one repai
 | The request | First answers accepted | Accepted after the repair | Refused first for no mark | Requests |
 |---|---|---|---|---|
 | as shipped | 5 of 24 | 13 of 24 | 17 | 43 |
-| the rule said more plainly in the system text | 4 | 12 | 13 | 44 |
+| the rule said more plainly in the system text and in the repair | 4 | 12 | 13 | 44 |
 | and marks in the request's ties and documents, the rule once more at its end | 16 | 23 | 3 | 32 |
-| and a neighbouring subject told apart from a part | 20 | 24 | 2 | 28 |
+| and a neighbouring subject told apart from a part, and the language named at the end | 20 | 24 | 2 | 28 |
 | the same again | 18 | 22 | 2 | 30 |
 
 The model wrote the paragraph on what the sources share from the ties and the shared terms, which named the sources by
 plain numbers, and it wrote "the first source" in words. The rule of the marks stood thousands of tokens before its
-answer. The last wording is now the shipped `summary:v3` (PL-143). What is still refused is mostly a mark on a
-neighbouring subject, which the repair corrects in most cases.
+answer. The last wording is now the shipped `summary:v3` (PL-143). Of its 10 refused first answers in the two runs five
+had put other parts or neighbouring subjects in brackets, and the repair corrected three of the five.
+
+"The first source" in words was made rarer and not removed: 13 of the 24 first answers as shipped have it, and 10 of 24
+in each run of the last wording, beside the marks. The prompt asks for numbers only; no check enforces it.
 
 **What this changes in the rules.** Nothing in the seven rules, the sample or the arms. The arms of version 3 run under
 the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 requests are in the ledger.
@@ -273,9 +276,9 @@ the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 re
 ### A second change, after the readers (2026-12-24)
 
 Both readers found one fault in the arm GN and in no other: a domain's text took the sources of its first part's
-description for its own. A description stands in its parent's request without its own marks, and the model often
-builds a sentence on a mark ("[1] describes …", 213 of 814 marks in the arm's 120 texts), so the parent read sentences
-without a subject and "the first source" of another node. The same request is written under the shipped values when a
+description for its own. A description stood in its parent's request without its own marks, and the model often goes on
+from a mark ("[1] describes …": words follow it in 467 of the 814 places with marks in the arm's 120 texts), so the
+parent read sentences without a subject and "the first source" of another node. The same request is written under the shipped values when a
 domain is rewritten from its parts' descriptions, so the fault is not the arm's alone. Now each mark is replaced by the
 title of its source, which the row stores, and the source's heading says that a source named there is the part's own
 (PL-143).
@@ -292,8 +295,8 @@ elsewhere. GN stays in the tables as it was.
 
 | # | Rule | Read |
 |---|---|---|
-| 1 | Criterion 3 | no fault in any text: 29, 16, 16, 120 and 121 of the arms P3, P5, DV, GN and G2, 32 of the counts, 17 of the profile that stays bound |
-| 2 | Criterion 4 | the same 83 communities, no text turned stale, 0 requests; read again after the arm G2, the same |
+| 1 | Criterion 3 | no fault in any text: 29, 16, 16, 120 and 121 of the arms P3, P5, DV, GN and G2, 32 of the counts, 17 of the profile that stays bound (16 domains and a topic) |
+| 2 | Criterion 4 | the same 83 communities, no text turned stale, 0 requests; the same when read again after the arm G2 and the pre-warm that followed it |
 | 3 | Criterion 5 | the run completed without a pre-warm; `conflict` for a node without a text; 0 requests. A text stored before is still served |
 | 4 | A cold node costs one call | 1 for a topic, a community and a domain; 0 for the repeat; 1 for two requests at once |
 | 5 | The parts first | a domain resting on 12 texts: 13 calls and 1 repair; 0 for the repeat; for two requests at once 13 and 2 repairs |
@@ -301,7 +304,7 @@ elsewhere. GN stays in the tables as it was.
 | 7 | The budget | 629 of 1,500, equal to the gateway's own count |
 
 **Cost and time, medians by level.** GN and G2 count the node's own call; their time is the reader's wait for the parts
-as well.
+as well, and for communities it is of the five that were cold: the other four had been written for a domain before.
 
 | Arm | Written | Tokens in, out: domain | community | topic | Seconds: domain, community, topic | Coverage: domain, community, topic |
 |---|---|---|---|---|---|---|
@@ -309,25 +312,38 @@ as well.
 | P3 | 29 of 29 | 4,676, 836 | 4,667, 821 | 4,230, 850 | 6.2, 6.3, 6.1 | 88 %, 55 %, 24 % |
 | P5 | 16 of 17 | 4,836, 842 | 4,785, 875 | – | 6.3, 6.2 | 100 %, 71 % |
 | DV | 16 of 17 | 4,720, 823 | 4,493, 876 | – | 5.8, 6.7 | 69 %, 40 % |
-| GN | 15 of 17 | 4,519, 864 | 4,527, 922 | – | 29.1, 11.6 | 92 %, 55 % |
-| G2 | 17 of 17 | 4,845, 790 | 4,948, 911 | – | 30.3, 11.1 | 88 %, 55 % |
+| GN | 15 of 17 | 4,519, 864 | 4,527, 922 | – | 29.1, 16.6 | 92 %, 55 % |
+| G2 | 17 of 17 | 4,845, 790 | 4,948, 911 | – | 30.3, 12.3 | 88 %, 55 % |
 
 GN and G2 made 136 and 132 requests for their 17 nodes, against 19 of P5 and of DV.
 
 - *Language*: every title and every text of version 3 is in the profile's script. Under version 2, 21 of the 29 titles
   are in Latin script and 8 in Cyrillic, whatever the reader's language.
-- *Refused after the repair*: 4 texts of the 97 asked for in the five arms of version 3, and one domain of 17 at the
-  end. Four of these five put the numbers of other parts or of neighbouring subjects in brackets, twice. Such a node
-  stays without a text until its cool-down passes and a reader asks again.
+- *First answers that missed a check*, in the texts that were written:
+
+  | | P3, 29 | P5, 16 | DV, 16 | GN, 15 | G2, 17 |
+  |---|---:|---:|---:|---:|---:|
+  | the language | 1 | 0 | 0 | 0 | 0 |
+  | a mark | 3 | 1 | 1 | 0 | 1 |
+  | numbers the request does not hold, as counted then | 14 | 13 | 11 | 4 | 0, counted as now |
+- *Refused after the repair*: 4 texts of the 97 asked for in the five arms of version 3, and one domain of 17 under the
+  profile that stays bound. In four of these five the repaired answer still put the numbers of other parts or of
+  neighbouring subjects in brackets. One part of GN's and one of G2's were refused too, and were read as their
+  passports. A refused node stays without a text under the profile until its cool-down passes and a reader asks again.
 - *Numbers the request does not hold*: 42 in the texts of P3, P5, DV and GN. All 20 that were read are in the request,
   written there with a decimal point and in the text with a comma. The count now reads the two alike, and 2 of the 42
   remain: one the text worked out rightly from a figure, and one with nothing behind it.
 - *The pre-warm* of the final profile took 23 s for 15 domains, with one repair. Two domains were not due: their
-  texts had been refused minutes before. Version 2's, computed as the rules say, is 19 s for its 37 nodes.
+  texts had been refused minutes before. After the arm G2 it wrote seven of that arm's eight domains again in 20 s, and
+  the eighth is the one refused above. Version 2's, computed as the rules say, is 16 s for its 37 nodes, and 19 s with
+  the repairs that arm V2 needed.
 
 **The readers.** Two readers answered five questions on 105 texts. They gave the same answer in 90 to 93 % of the cases
-and never opposite ones; in the second reading, of 34 texts, in 85 to 97 %. All are one model, so their agreement is
-not that of two people. Yes, partly and no, of both readers together:
+and never opposite ones; in the second reading, two others on 34 texts, in 85 to 97 %. All are one model, so their
+agreement is not that of two people. **An answer compares only within its reading**: the 17 texts of P3 that both
+readings hold got another answer in 120 of 340 comparisons, never an opposite one, and the second reading was the
+stricter. The arms were not wholly hidden either: beside version 2, five sources show P5, and parts given as
+descriptions show GN and G2. Yes, partly and no, of both readers together, the first reading:
 
 | Communities and domains | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
 |---|---|---|---|---|---|
@@ -340,7 +356,17 @@ not that of two people. Yes, partly and no, of both readers together:
 | V2, 12 | 4, 15, 5 | 0, 9, 15 | 0, 5, 19 | 12, 2, 10 | 0, 15, 9 |
 | P3, 12 | 19, 5, 0 | 22, 2, 0 | 10, 14, 0 | 3, 21, 0 | 15, 9, 0 |
 
-Nodes where the second arm reads better, the same and worse than the first, both readers' answers added:
+The second reading:
+
+| | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|
+| P3, 8 domains | 5, 11, 0 | 11, 5, 0 | 8, 8, 0 | 0, 16, 0 | 4, 12, 0 |
+| G2, 8 domains | 11, 5, 0 | 8, 8, 0 | 9, 4, 3 | 2, 8, 6 | 10, 0, 6 |
+| P3, 9 communities | 8, 5, 5 | 7, 11, 0 | 12, 6, 0 | 2, 12, 4 | 6, 6, 6 |
+| G2, 9 communities | 18, 0, 0 | 13, 5, 0 | 10, 8, 0 | 4, 13, 1 | 13, 5, 0 |
+
+Nodes where the second arm reads better, the same and worse than the first, both readers' answers added with yes as 2,
+partly as 1 and no as 0; the last column adds the five questions, which the rules did not name:
 
 | Pair | Q1 | Q2 | Q3 | Q4 | Q5 | All five |
 |---|---|---|---|---|---|---|
@@ -354,22 +380,35 @@ Nodes where the second arm reads better, the same and worse than the first, both
 - **Version 3 reads better than version 2 on all 29 nodes.** Version 2 does not say what the sources leave out, and
   seldom what joins the parts.
 - **It is not free of errors.** Most texts of version 3 hold a small statement that their source does not bear out
-  (Q4 *partly*: 50 of P3's 58 answers), and none a main one. Version 2 says less and errs less often on communities
-  and domains, but on topics 10 of its 24 answers are *no*. The faults named most: a tie between two sources
-  misread, a theme claimed for all the sources, and names listed as left out that a source holds.
+  (Q4 *partly*: 50 of P3's 58 answers in the first reading, 28 of 34 in the second). A main statement was found wrong
+  in none of P3's texts by the first readers and in two of its nine communities by both of the second: a side subject
+  of a few passages taken for the whole. In P5 and DV it was found in one domain each. Version 2 says less and errs
+  less often on communities and domains, but on topics 10 of its 24 answers are *no*. The faults named most: a tie
+  between two sources misread, a theme claimed for all the sources, and names listed as left out that a source holds.
 - **Five parts and `diverse` change little.** Five sources read no better than three. `diverse` is ahead on nine nodes
   and behind on five, and covers less of the node.
 - **Descriptions as sources help communities and not yet domains.** With the titles in the place of the marks G2 is
-  better than P3 on 7 communities and worse on 2, and on domains better on 4 and worse on 4. Three domains still take
-  the first part's own sources for theirs: that part's text calls them "the first source" in words, which no mark
-  tells. So `generate` costs seven times the calls of `passport` and is not better for the texts a map shows first. The
-  same holds for a domain that the pre-warm rewrites once its parts have descriptions.
+  better than P3 on 7 communities and worse on 2, and on domains better on 4 and worse on 4. Where it is worse it is
+  wrong: both readers found a main statement wrong in three of the eight domains, and in none of P3's. Two of the three
+  still take the first part's own sources for theirs, the third gives one part the content of another, and one reader
+  saw such a mix in a community. What causes the rest of this fault is not established. So `generate` costs seven times
+  the calls of `passport` and is not better for the texts a map shows first.
+- **This concerns the shipped values too.** A domain is written from passports only while its parts have no
+  descriptions. Once readers have opened them, a new text of the domain, the pre-warm's rewrite included, is written
+  from their descriptions, as in G2.
+- **The titles take room.** In 7 of G2's 17 requests, 12 of the 49 described parts lost their last paragraph, on what
+  that part leaves out, to the bound of 6,000 tokens; in GN, without titles, none of 44 did.
 
 **The page**, opened on the copy in a browser without a window: a domain's mark opened its community, the community's
 mark its topic, and the topic's mark the document at the marked passage; "Back" returned. Under `generate` the panel
 said how many texts were done. No error in the browser's console.
 
+**After the measurements** three small things were changed, and no arm was run again: a title in the place of a mark is
+cut at 100 characters, as the other labels of a request are, which touches 1 of the 363 titles stored in G2; square
+brackets in a title or a name become round ones, since a number in them would read as a mark, and no title in G2 had
+any; and the repair names wrong link numbers without brackets.
+
 **What the reading suggests, for the owner to decide.** Version 3 as the default, with three parts, `largest` and
-`passport`, which are the shipped values. Two things are left for a further package: a bracketed number of a listed node
-could give way to its title in place of a refusal, and a domain could read less of its parts' descriptions than the
-whole. Neither is built here.
+`passport`, which are the shipped values. Two things are left for a further package: a domain could read less of its
+parts' descriptions than the whole, which is the fault above and comes first, and a bracketed number of a listed node
+could give way to its title in place of a refusal. Neither is built here.

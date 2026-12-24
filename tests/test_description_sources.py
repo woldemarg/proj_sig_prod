@@ -151,8 +151,8 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(LEAD, JOINED + " [1-9]", PARTS + " [^9]", REST), r"its text holds \[1-9\], \[\^9\]: a mark"),
         (paragraphs(LEAD, JOINED + " [source 1]", PARTS, REST), r"its text holds \[source 1\]"),
         (paragraphs(LEAD, JOINED + " […] [sic]", PARTS, REST), (TEXT.replace(JOINED, JOINED + " […] [sic]"), [])),
-        (paragraphs(*BY_FOUR) + " 2", r"`Links:` names \[2\], not in the list 3 to 4"),  # a source is no link
-        (paragraphs(*BY_FOUR) + " 5", r"`Links:` names \[5\]"),
+        (paragraphs(*BY_FOUR) + " 2", "`Links:` names 2, not in the list 3 to 4"),  # a source is no link
+        (paragraphs(*BY_FOUR) + " 5, 2", "`Links:` names 5, 2, not"),  # without brackets, which only a source has
         (TEXT + "\n\nLinks:", "no `Title:`"),
     ],
 )
@@ -211,6 +211,13 @@ def test_a_part_s_description_names_its_own_sources_by_their_titles() -> None:
     part = {"node_ref": "concept:1", "described": True, "title": "T", "text": "Of a lake.\n\n[1][2] meet; so says [2]."}
     made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0)
     assert "".join(made.pieces) == 'Of a lake.\n\n"One day", "Two" meet; so says "Two".'
+    long = sources._part(part | {"sources": [{"title": "a" * 1000}, {"title": "Two"}]}, 0.5, {}, 0)
+    assert f'"{"a" * 100}", "Two" meet' in "".join(long.pieces)  # repeated at each mark, so it is cut as a label is
+
+
+def test_a_number_in_brackets_in_a_title_is_no_mark_of_the_request() -> None:
+    made = sources.Source("document:1", "Volume [2]", 0.5, None, "a figure", ["Of a lake."])
+    assert made.shown(1, 100).startswith("[1] Volume (2) (a figure)")
 
 
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:
