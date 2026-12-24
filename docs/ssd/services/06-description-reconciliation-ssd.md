@@ -111,6 +111,13 @@ summaries through the same generation step and the same key, so they cannot prod
 | DE-10 | A stale summary remains readable until its replacement exists. | Proposed |
 | DE-11 | One generation per node at a time, across the worker and all API replicas. | Proposed |
 | DE-12 | Record on every passport and summary the basis and the profile it was computed from. | Proposed |
+| DE-13 | A passport carries an entity profile: per entity type, how many entities the node's chunks mention, how many mentions, and the leading names. A community's is computed from its member concepts' stored counts, never from the chunks. No LLM call is involved. | Proposed (PL-135) |
+| DE-14 | A description (version 3) is written in one call from the node's largest parts, whatever the node's size and whatever is described below it; the profile may ask for the parts to be written first. | Proposed (PL-138, PL-139, PL-142) |
+| DE-15 | A description opens with a lead that stands alone and names the sources of its statements by marks; the row keeps the sources with their shares. A source that is no longer part of the node makes it `stale`. | Proposed (PL-138, PL-140) |
+| DE-16 | Every description of a corpus is in the one language its profile names. | Proposed (PL-138) |
+
+The reasons for DE-13 to DE-16, with what was measured and the questions the texts are judged by, are kept in the
+[design of the node descriptions](../../agent/02-node-descriptions-ssd.md).
 
 Terms of DE-2: `tf(x, c)` is the frequency of term `x` in the texts of node `c`; `f(x)` its frequency over all nodes of
 the same level; `A` the average number of terms per node. [Proposed, PL-57] Concepts are level 0; the community levels
@@ -206,7 +213,7 @@ Ukrainian (`uk`), are data in that file and are left out here. The default passp
 | `context.min_words` | the floor of a passage | [Proposed, PL-102] A representative chunk of fewer words is passed over; when every one is below it, the longest is kept, so a request never goes out without a passage |
 | `output.max_tokens`, `output.shape` | output | Intended: about 250 tokens; a title, three or four sentences, the main links to neighbouring nodes. [Proposed, PL-63] `output.max_tokens` is 600 while the text is about 250 tokens. The shape is plain text: three or four sentences, then a line `Title:` and a line `Links:` with numbers from the numbered list of neighbouring nodes the prompt gave (section 7.5) |
 | `output.body_chars` | the body's length bounds in characters, `[min, max]`, which validation checks | [Proposed, PL-63] set with the prompt and its reviewed sample (D-2). [Proposed, PL-89] `[100, 1200]`, a starting value that the sample of WP8.8 reviews |
-| `language` | language of the summary | Open: the corpus language or the reader's. [Proposed, PL-63] The first: the prompt asks for the language of the passages in the context. [Proposed, PL-102] `passages`: the language most of the passages in the prompt are written in, which the validation checks by script (section 7.5, step 4) |
+| `language` | language of the summary | Of versions 1 and 2; version 3's is below. [Proposed, PL-63] The corpus's and not the reader's: the prompt asks for the language of the passages in the context. [Proposed, PL-102] `passages`: the language most of the passages in the prompt are written in, which the validation checks by script (section 7.5, step 4) |
 | `stale_shift` | membership shift that makes a summary stale | Intended: 15–20% (proposal §5). [Proposed, PL-58] It stays in this profile: the passport jobs read it from the profile a summary row names, so they need no `summary` binding |
 | `prewarm.levels`, `prewarm.top_n` | what is generated in advance | Intended: all of L2 and the largest nodes below; the proposal's example is about 5% of the nodes |
 | `prewarm.min_size` | the smallest node pre-warmed | [Proposed, PL-102] A node below it is not pre-warmed, at any level, by the size the pre-warm ranks by: a community's memberships, a concept's member count (section 7.4). It is still generated on request |
@@ -327,7 +334,8 @@ Notes:
   is `chunks` over the entity's `mention_degree`, 1 at most, the part of the entity that lies in the node. A concept
   stores its `entities.kept_per_node` highest counts in `node_entities`, ties going to the lower `entity_id`; its
   profile is counted before that cut, and `capped` says that the cut left some out. A community's profile is counted
-  from its member concepts' stored rows (section 7.3). Null under a profile without `entities.kept_per_node`.
+  from its member concepts' stored rows (section 7.3). A concept whose chunks mention nothing
+  stores the profile with no labels. Null under a profile without `entities.kept_per_node`.
 - [Proposed, PL-58, PL-73] `passports.updated_at` and `summaries.updated_at` are stamped by the database, from the
   clock, on every change of the row, a change of state included; a write of the same values (a repeat, section
   7.6), or of a summary's `requests` alone, is no change and keeps the stamp. `summaries_v1` publishes it. The
@@ -833,12 +841,12 @@ them runs ([07 §6.1](07-navigation-ssd.md#61-http-navigation-api-public-through
 `ig_common.documents`). Those with at least `context.document_floor` of their current chunks in the topic come first;
 the others fill the list up to `context.documents`, by share alone; the sources are numbered in the ranking's order. So
 they are the head of that list where its first documents pass the floor, and documents further down it where not. The
-floor counts chunks and not weight: a chunk's weight is divided among up to three topics, so by weight few documents
-pass. A source's text is the document's current chunks in the topic, in their order in it: an overlap of two chunks
-once, by their offsets, and chunks left out between two marked `[…]`. A node without a document to rank, its chunks
-weighing nothing, takes the documents of its first `context.chunks` representative chunks, the current ones, with a
-share of 0; so does a community with no part to be written from (below). A node with no such chunk either is `failed`
-(`not_found`), and no request is sent.
+floor counts chunks and not weight: a chunk's weight is divided among up to `top_k_assign` topics (3 in every shipped
+growth profile), so by weight few documents pass. A source's text is the document's current chunks in the topic, in
+their order in it: an overlap of two chunks once, by their offsets, and chunks left out between two marked `[…]`. A node
+without a document to rank, its chunks weighing nothing, takes the documents of its first `context.chunks`
+representative chunks, the current ones, with a share of 0; so does a community with no part to be written from (below).
+A node with no such chunk either is `failed` (`not_found`), and no request is sent.
 
 [Proposed, PL-139] *A community's sources* are its parts in the run its passport is based on: a level-1 community's
 concepts, a level-2 community's level-1 communities. They are ranked by their memberships, a concept's member count and
@@ -976,9 +984,9 @@ description is given as `IG_DESCRIPTION_NAVIGATION_TOKEN`; a token is a secret o
 
 | Level | Expectation |
 |---|---|
-| Unit | the term weight on hand-computed cases; medoid selection; the sketch's Jaccard estimate against exact sets; the reconciliation tables of sections 7.2 and 7.3, one case per row |
-| Integration | a merged concept leaves no passport behind; `term_totals` equals the sum of `node_terms` after any sequence of changes; two concurrent requests for one node cause one gateway call; a stale summary stays readable during regeneration. [Proposed, PL-58] A concept of a batch that is not yet published gets no passport; a community that a run without its own job retired keeps no current summary and no passport; after two runs, and after a `regrow`, a community level's `term_totals` equals the sum of the `node_terms` of the run's communities |
-| Contract | the HTTP endpoint and its stream events (against `description.openapi.yaml`, PL-63); the two events; the two read contracts; the gateway call against the gateway's contract with a stub |
+| Unit | the term weight on hand-computed cases; medoid selection; the sketch's Jaccard estimate against exact sets; the reconciliation tables of sections 7.2 and 7.3, one case per row. [Proposed, PL-135, PL-138, PL-139] The entity profile of a hand-built node; the choice of a topic's sources and of a community's parts; the rules of an answer of version 3, a case for each |
+| Integration | a merged concept leaves no passport behind; `term_totals` equals the sum of `node_terms` after any sequence of changes; two concurrent requests for one node cause one gateway call; a stale summary stays readable during regeneration. [Proposed, PL-58] A concept of a batch that is not yet published gets no passport; a community that a run without its own job retired keeps no current summary and no passport; after two runs, and after a `regrow`, a community level's `term_totals` equals the sum of the `node_terms` of the run's communities. [Proposed, PL-138 to PL-142] A cold node costs one call for two readers at once and none for the next; under `generate` a cold domain costs 13, not 26, for two; a part the model declines is read as its passport and does not fail its parent; a source that ended or moved to another community stales its parent, also one read as its passport, and a retired source document its topic; an `upgradable` text that was written again while it waited in the pre-warm's list gets no second call; a reader's request takes the next free slot before the pre-warm's next node; a corpus rebound to a profile of another language reads every text `stale` and serves it until it is written again |
+| Contract | the HTTP endpoint and its stream events (against `description.openapi.yaml`, PL-63); the two events; the two read contracts; the gateway call against the gateway's contract with a stub. [Proposed, PL-138] A version 3 profile without a `language` is refused at its registration; `output.max_tokens` of every shipped profile is within the bound of its route in every routes file |
 | Failure | gateway down, slow, rate-limited, returning an invalid shape: the states of section 7.1 are reached and nothing blocks |
 | Resilience | [Proposed, PL-53] the end-to-end run with each process stopped abruptly once ([09 §11](../infrastructure/09-orchestration-messaging-ssd.md#11-testing-and-acceptance-criteria)) is compared on the graph's counts, one succeeded run on the last epoch, every job `succeeded` and a passport per active node, not on run or community counts: epochs published together are covered by one run, so how many runs there are depends on timing |
 | End-to-end | epoch → concept passports; run → community passports → pre-warmed summaries; a request for a cold node streams a summary and a second request is served from the cache |
@@ -993,6 +1001,15 @@ Acceptance criteria:
 3. No summary is served as current for a node whose status is not `active`.
 4. A run on an unchanged graph makes no summary stale.
 5. One planted merge and one planted split of communities produce exactly the transitions of section 7.3.
+6. [Proposed, PL-135] Under a passport profile with `entities.kept_per_node` every active concept and community has an
+   entity profile. A concept's equals a count made from the contract views without the service, and a community's
+   `entities` of a type, without a capped member, the distinct entities of its members.
+7. [Proposed, PL-138] Every stored description of version 3 has a source, every mark in its text names one, and its
+   sources were parts of the node at its basis. A node nobody has described costs one call under
+   the shipped profile, a repair aside, and a second reader none.
+
+Criteria 6 and 7 were read on a whole corpus at the [gates of 2026-12-23 and
+2026-12-24](../../reports/node-descriptions.md).
 
 Quality of the generated text is evaluated outside these criteria: a reviewed sample per corpus language before a
 `summary` profile is adopted (section 12, D-2).
@@ -1008,7 +1025,7 @@ Quality of the generated text is evaluated outside these criteria: a reviewed sa
 | Simplest first version | passports only (Tier 0). It needs no gateway and makes the map readable. Summaries follow when the gateway exists. |
 | Risk | term statistics for very large nodes; bounded by `terms.kept_per_node`, at the price of an approximate `f(x)` |
 | Risk | the staleness threshold decides LLM cost: too low regenerates constantly, too high serves outdated text. The proposal's 15–20% is a starting value. |
-| Risk | a summary can state things its context does not support. The context is fixed and small, and the passport is shown next to the summary so that a reader can check it. |
+| Risk | a summary can state things its context does not support. The passport is shown next to it, and a description of version 3 links each mark to its source, so that a reader can check it. Measured at the A2 gate: most texts hold a small statement that their source does not bear out ([report](../../reports/node-descriptions.md)); a check by a second call is open (NQ-4 of the design). |
 | Risk | multilingual corpora: term extraction needs per-language tokenisation and stop-word lists; a wrong choice gives passports of function words |
 
 ---
@@ -1021,6 +1038,6 @@ Quality of the generated text is evaluated outside these criteria: a reviewed sa
 | D-2 | Model, prompt and language for summaries; acceptance of text quality. | [Proposed, PL-145] Decided for new corpora (owner, 2026-12-24), from the sample of the [A2 gate](../../reports/node-descriptions.md): version 3 of the prompt, in the one language the profile names (section 3.2). Before it, for versions 1 and 2: open; needs a model available behind the gateway and a reviewed sample. The language: the prompt asks for the language of the passages (PL-63). The model is the one the gateway's `summary` route names ([08 §12](08-llm-gateway-ssd.md#12-open-questions-and-decisions)); the prompt and the reviewed sample remain for Stage 8. WP8.8 wrote the reference corpus's summaries with that model and handed the owner a sample of every level and of both `thinking` settings, outside the repository since it holds the corpus's text ([report](../../reports/stage8-summaries.md)); the owner's reading of it is open. [Proposed, PL-102] M-run's plan reads both samples ([plan](../../plans/mrun-clone-to-map.md)): the prose holds; the frame (the passages, not their subject) and the largest nodes (too few passages) do not. Version 2 of the prompt and its context (sections 3.2, 7.5) answer that, judged by an A/B on the same nodes before it merges. The language rule stays; for a node whose passages are in more than one language it is read as the language of most of the passages placed in the prompt. M-run's A/B kept version 2 and chose its wording ([report](../../reports/mrun-summaries.md)). Its language sample answered every node of one language in that language, and only 5 of 11 nodes of two languages in the language of most of their passages; so the validator compares scripts and the repair states the miss. Asked again with the check, 7 of the 11 were; the repair's answer is stored in either script, since failing the other 4 would leave a node without a summary for a language its passages hold. Whether the check stays a repair, fails a second miss, or goes, is the owner's. Thinking stays `disabled` ([08 §9](08-llm-gateway-ssd.md#9-deployment-and-configuration)) |
 | D-3 | Pre-warming by visits. | Deferred; the counter exists |
 | D-4 | Deep analysis of a large node on request (the proposal's map-reduce over claims). | Open; not in the first version; it is question answering in all but name and is decided with O-6 |
-| D-5 | Values of `stale_shift`, `prewarm.top_n`, `terms.kept_per_node`, `sketch.size`. | Open; starting values from the proposal where it gives them. WP8.8 measured the pre-warm at the default values of then (`prewarm.levels` [2], `top_n` 20; 0 since PL-145) on the reference corpus: 33 nodes, well inside the proposal's time target ([report](../../reports/stage8-summaries.md)); the values stay open for a corpus of Stage 5's size |
+| D-5 | Values of `stale_shift`, `terms.kept_per_node`, `sketch.size` and `entities.kept_per_node`. | Open; starting values from the proposal where it gives them. `prewarm.top_n` is decided: 0 (PL-145). WP8.8 measured the pre-warm at the default values of then (`prewarm.levels` [2], `top_n` 20; 0 since PL-145) on the reference corpus: 33 nodes, well inside the proposal's time target ([report](../../reports/stage8-summaries.md)); the values stay open for a corpus of Stage 5's size |
 | D-6 | Seeding a merged community's summary from its predecessors' summaries. | Not planned; revisit if merges are frequent and regeneration cost matters |
 | D-7 | Retention period for closed summaries. | Open; an operational setting |

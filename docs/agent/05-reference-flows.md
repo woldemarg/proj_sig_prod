@@ -47,7 +47,7 @@ and how are they connected?" over a corpus of thousands of documents.
 |---|---|---|---|
 | 0 | opening | per domain: `size` and `entity_counts[T]` | — |
 | 1 | `notes str_replace plan.md` | — | the domains where T is dense, in the order to visit: by the `density` of T in `entity_counts` |
-| 2 | `describe community:7`; `map parent=community:7`; `facet in community:7, by entity, labels [T]` | what the domain is about; which of its communities hold T; the names of type T, the domain's own first, with their chunks, `of_item` and status | — |
+| 2 | `describe community:7`; `map parent=community:7`; `facet in community:7, by entity, labels [T]` | what the domain is about; which of its communities hold T; the names of type T, the domain's own first, with their chunks, `of_item` and `anchor_status` | — |
 | 3 | `facet in community:7 ∧ mentions {top names}, by document`; `facet in community:7 ∧ mentions {top names}, by entity` | the documents that carry those names here; what other names occur with them | — |
 | 4 | `read in community:7 ∧ mentions {top names}, refs [the 3 leading documents]` | those documents' parts that lie in the domain and mention the names, as extracts | — |
 | 5 | `neighbors community:7, BRIDGES`; `facet mentions {the domain's own names}, by community, level 2`; `notes create nodes/community-7.md`; `notes create findings/…`; `notes str_replace plan.md` | the domains that border this one; the domains that hold a large part of the same names | what this domain says about T, each statement with its chunk; the names to follow; the domain marked: found, or looked and found nothing |
@@ -56,8 +56,8 @@ and how are they connected?" over a corpus of thousands of documents.
 
 What makes it work:
 
-- **Step 0 costs nothing**: the passports' entity profiles
-  ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)) already say where T is.
+- **Step 0 costs nothing**: the card's `entity_counts` [Existing] already say where T is
+  ([Toolset §5.1](01-toolset-ssd.md#51-map)).
 - **Step 2's `of_item`** separates the names that live in this domain from those that pass through it: a name with
   most of its chunks here belongs to the domain's story; a name with a small part here is a link to elsewhere, which
   step 6 follows.
@@ -68,9 +68,9 @@ What makes it work:
   reply's graph calls together and its note writes after them
   ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)), so writing down costs no step of its own.
 - **A name is followed by how much of it lies elsewhere, not by its presence.** [Measured] One of a domain's eight
-  leading names occurs in a median of 13 to 15 of the 19 other domains, under any order and with hub entities left
-  out ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)): "the name occurs there"
-  selects nothing. The next domain is one that holds a large part of a followed name, which `facet` gives as the
+  leading names occurs in a median of 5.5 of the 19 other domains, and of 7.5 when they are ranked by count
+  ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)): "the name occurs there" selects
+  little. The next domain is one that holds a large part of a followed name, which `facet` gives as the
   name's count there. A name spread over the whole map is followed only together with a second name or with words.
 - **The type is the extractor's.** An entity carries the type of its first mention, and some mentions carry another
   (limit L5). Where the types are a corpus's own and less sure, the sweep of section 3.1 runs beside this one with
@@ -117,7 +117,7 @@ parts connect?", where Q is a question that no single passage answers and that t
 | 1 | `find_nodes query=Q, level 2`; `notes str_replace plan.md` | the domains by their best topic for Q | the domains to ask, in order; the others listed as not visited |
 | 2 | one `search query=Q, mode bridge, scope in community:<d>, reach corpus` for each of the leading domains, all in this step | per domain: its own best chunks for Q; and, marked `in_scope: false`, the chunks elsewhere that its names lead to | — |
 | 3 | `read` the leading chunks of each domain; `facet in {the chunks returned outside their scope}, by community, level 2`; `neighbors community:<d>, BRIDGES` for the domains that answered | the passages; the domains the bridges point into; the domains that border those that answered | — |
-| 4 | `notes create findings/…` per domain; `notes str_replace plan.md`; for a domain that step 3 named and step 1 had not: `describe` it, or `map parent=` it, and `search` in it as in step 2 | what that domain is, written on request; its best chunks for Q | what each domain says about Q, with its chunks; what joins two domains, with the chunk that shows it; each domain marked |
+| 4 | `notes create findings/…` per domain; `notes str_replace plan.md`; for a domain that step 3 named and step 1 had not: `describe` it, or `map parent=` it, and `search` in it as in step 2 | what that domain is; its best chunks for Q | what each domain says about Q, with its chunks; what joins two domains, with the chunk that shows it; each domain marked |
 | 5… | steps 3 and 4 until no new domain is named | | |
 | last | the answer | per domain: what it says, with sources; what connects the domains; where it looked and found nothing; what it did not reach | notes used become `stable` |
 
@@ -133,10 +133,9 @@ What differs from the two sweeps above:
   question returns the one or two domains that speak of it most, and the rest of the answer is never seen.
 - **`reach: corpus` makes each search a probe outwards as well**: the seeds are the domain's, the bridges may land
   anywhere, and `in_scope: false` marks where they did ([Toolset §5.3](01-toolset-ssd.md#53-search)).
-- **Descriptions on demand.** `describe` is called for the domains the agent goes into, one model call each, and
-  what it writes is cached for the next question
-  ([Descriptions §5.4](02-node-descriptions-ssd.md#54-the-cost-of-a-cold-node)). A cold map costs the sweep nothing in
-  advance: step 0's card is read from passports.
+- **Descriptions on demand.** The domains are described in advance by default, so the card gives each its title and
+  lead, and `describe` reads the rest from the cache. A community or a topic the agent goes into costs one model call
+  the first time. Nothing here waits for descriptions: on a cold map the card is read from passports.
 
 Eight domains are asked in one step, so a first pass over eight domains is about six model steps.
 
@@ -287,7 +286,7 @@ text: a role, what is provided, a place. X may be one thing among many in the co
 |---|---|---|---|
 | 0 | opening | the corpus's facts: its entity types, its dates and kinds; the domains | — |
 | 1 | `find_entities name=X` (and each other form the question gives); `find_nodes query=X, level 2`; `facet text {X's words}, by community, level 2` | X's entities; where X stands on the map, and how much of the map that is | `plan.md`: **X's passages**, the chunks linked to its entities or holding its words, as one `any` clause; **X's documents**, the same clause with each of its branches read `within document`; the type T asked for; whether X is one part of the corpus or all of it |
-| 2 | `facet {X's passages}, by entity, labels [T]`; `facet {X's documents}, by entity, labels [T]` | the names of type T in X's passages, and in its documents wherever they stand, each with its chunks, `of_item` and status; each list's `total` | `findings/x-candidates.md`: a line per name: its reference, the distance it was found at, its chunks there |
+| 2 | `facet {X's passages}, by entity, labels [T]`; `facet {X's documents}, by entity, labels [T]` | the names of type T in X's passages, and in its documents wherever they stand, each with its chunks, `of_item` and `anchor_status`; each list's `total` | `findings/x-candidates.md`: a line per name: its reference, the distance it was found at, its chunks there |
 | 3 | the same calls with their `cursor`, until `total` is reached or the plan says where to stop | the rest of both lists | lines added; the plan says to which page, and why there |
 | 4 | for eight candidates, in one step: `read {X's documents} ∧ mentions {the name}, around 1` | what the text says the name is to X | — |
 | 5 | `notes insert findings/x-roster.md`, eight rows; `notes str_replace plan.md`; step 4's calls for the next eight | the next eight's passages | a row per name: what it is to X and the chunk that says so, or "named, no tie stated"; how far down the candidates the table has come. A note that is full goes on in a new one, created with `continues` |
@@ -318,12 +317,8 @@ What makes it work:
 - **A column the graph does not hold** (a role, a place, a legal form) is read from the same passages. Where the
   corpus has a type for it, `facet mentions {the name}, by entity, labels [location]` gives the candidates for the
   column without reading.
-- **The answer names its table, once.** A line `[[findings/x-roster.md]]` stands for the note's body and for the
-  bodies of the notes that continue it
-  ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)): a body holds 8,000 characters, so two
-  hundred rows are three notes or more. The model does not write the rows a second time, and the reader gets them
-  whole. The stored answer keeps its own copy of them, so a second turn that adds rows leaves the first turn's
-  answer as it was.
+- **The answer names its table, once**, by a line `[[findings/x-roster.md]]`, and the reader gets every row
+  ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). Two hundred rows are three notes or more.
 - **When X is the whole corpus**, its documents are all the documents and the two lists of step 2 are every name of
   type T. The roster is then the sweep of section 3 with a table: step 2 is asked per domain
   (`facet in community:<d>, by entity, labels [T]`), the third distance, and a row says which domain it came from.
@@ -435,12 +430,12 @@ names beside an entity).
 | L2 | Aliases are separate entities, and the agent's grouping is a judgement. | A profile may miss a spelling nobody asked about. | OQ-2 of the [Overview](00-agent-overview.md#11-open-questions) |
 | L3 | A type's `density` counts its mentions per chunk, not the chunks that hold it. | A few chunks full of names read like many chunks with one each; `facet` by `label` gives the exact chunks. | [Toolset §5.1](01-toolset-ssd.md#51-map) |
 | L4 | A link between two entities has no stored meaning. | Every link costs a `read`. | by design (K3); [Overview §5.1](00-agent-overview.md#51-graphrag) |
-| L5 | An entity's type is the label of its first mention. | A name typed wrongly once is counted under that type everywhere. [Measured] On one corpus 2.0 % of the entities have mentions of more than one type, and 2.8 % of the mentions carry another type than their entity's ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)); a corpus with types of its own may differ. The flows look a name up without a type and back a sweep by type with a sweep by subject. | OQ-1 of the [Overview](00-agent-overview.md#11-open-questions) |
+| L5 | An entity's type is the label of its first mention. | A name typed wrongly once is counted under that type everywhere. Rare on the corpus measured ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)); a corpus with types of its own may differ. The flows look a name up without a type and back a sweep by type with a sweep by subject. | OQ-1 of the [Overview](00-agent-overview.md#11-open-questions) |
 | L6 | A question of time rests on the dates a loader gave the documents. | With them a scope is held to a period and documents come newest first. A document without a date is outside every such scope and is counted apart. A corpus without dates answers "what is current" from what its text says of its own time, and says so. | [Toolset §4.2](01-toolset-ssd.md#42-belonging); section 5.6 |
-| L7 | A description covers three parts of a node: about half of a community's memberships on the measured corpus, and under half of a domain's. | An overview says what it did not describe; the agent must `map` the node to see the rest, or ask `find_nodes` with `parent` for a subject inside it. | NQ-1 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions) |
+| L7 | A description covers three parts of a node. [Measured] A community's hold a median of 49 % of it; 12 of 20 domains are covered whole, and for the others the text says so. | An overview says what it did not describe; the agent must `map` the node to see the rest, or ask `find_nodes` with `parent` for a subject inside it. | decided (NQ-1 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions)); `coverage` of [Toolset §5.2](01-toolset-ssd.md#52-describe) |
 | L8 | A `text` clause matches the beginnings of words, in the language they are written in. | A subject is found across languages by `find_nodes` and `search`; its words only narrow. | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
 | L9 | `find_nodes` ranks by a question's vector, which is not yet shown to land where the answer lies. | Until measured, a subject sweep also runs `search` and compares the domains the two name. | TQ-6 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
-| L10 | A node described before its parts is written from their passports. | Its text says less about those parts than it would after they are described; it then reads `upgradable`, the next pre-warm rewrites it, and `describe` with `refresh` does so at once. | NQ-10 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions) |
+| L10 | A node described before its parts is written from their passports. | Its text says less about those parts than it would after they are described; it then reads `upgradable`, the next pre-warm rewrites it, and `describe` with `refresh` does so at once. | decided (NQ-10 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions)) |
 | L11 | The entity layer is not the text: mentions are overlooked, and a name's presence in a domain selects little. | A profile checks its entity against the words; a sweep follows names by their counts. Both cost a call, and neither proves completeness. | [Toolset §4.1](01-toolset-ssd.md#41-grammar); sections 3 and 4 |
 | L12 | Two things a document ties together need not share a chunk. | A count of the chunks that hold both misses the pair. The chain counts by document and then looks inside, two calls, and reads before it states the tie. | section 5.4; the system text ([Runtime §7.2](04-agent-runtime-ssd.md#72-the-loop)) |
 | L13 | A `text` clause holds 20 items and meets a designation only as it is written. | A long list is taken in batches. A code written in two ways is two items, and a way the model has not seen is missed. | [Toolset §4.2](01-toolset-ssd.md#42-belonging); TQ-9 |
@@ -453,7 +448,7 @@ names beside an entity).
 | L20 | Two values are compared by the model, from the passages. | No tool compares, converts a unit or adds up cells. A difference is reported with both passages; whether it is a revision, another variant or a contradiction is read from their dates and designations and said as a judgement. | section 5.6; [Toolset §11](01-toolset-ssd.md#11-alternatives-considered) |
 | L21 | A check of every thing against every other is not one question. | A comparison takes five to eight steps a thing. "Where does the corpus contradict itself" is answered for the things a turn reaches, chosen by where they stand in two parts of the map, and the answer lists them. | section 5.6; AG-8 |
 | L22 | A document that gathers unrelated texts ties them all at the level of the document. | The middle distance then lists names that share a cover and nothing else. The read of each row tells; a section as the distance needs a parser that gives sections. | TQ-10 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
-| L23 | A source that is rows (a table, a log, a data file) reaches the graph as the text it was turned into. | A row that lost its heading reads as bare values, and a name in it is marked with no sentence around it. `read` with `around` recovers a heading a few chunks away, not one a thousand rows up. | A4 of the [Overview](00-agent-overview.md#9-constraints-and-assumptions) |
+| L23 | A source that is rows (a table, a log, a data file) reaches the graph as the text it was turned into. | A row that lost its heading reads as bare values, and a name in it is marked with no sentence around it. `read` with `around` recovers a heading a few chunks away, not one a thousand rows up. | AS-4 of the [Overview](00-agent-overview.md#9-constraints-and-assumptions) |
 
 ---
 

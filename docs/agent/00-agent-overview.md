@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Proposed; the node descriptions it draws on (AG-4, AG-5) are built |
 | **Scope** | What a reader of the graph has today, the outside approaches considered, the agent in one page, principles, the decision register |
 | **Next** | [01 Toolset](01-toolset-ssd.md) |
 
-Evidence tags: **[Existing]** built in this repository, **[Proposed]** introduced by this set, **[Open]** undecided,
-**[Reference]** a fact about an outside approach. An untagged statement is [Proposed].
+Evidence tags as in the [README](README.md#how-to-read-a-statement-in-these-documents). An untagged statement is
+[Proposed].
 
 ---
 
@@ -82,46 +82,35 @@ flowchart TB
   known form found in the chunk's words. An entity's degree gives it a status: `singleton`, `bridging` or `hub`.
 - **Every node has a passport**, computed without a model: top terms, top entities, representative chunks. A node may
   have a **summary**, a title and a short text written by a chat model, generated in advance for the top level and on
-  request below it ([06](../ssd/services/06-description-reconciliation-ssd.md)). Since increments A1 and A2 of this
-  set the passport also holds an entity profile by type, and on a new corpus the summary is a description of
-  version 3 ([Descriptions](02-node-descriptions-ssd.md)).
+  request below it ([06](../ssd/services/06-description-reconciliation-ssd.md)). The passport also holds an entity
+  profile by type, and on a new corpus the summary is a description with numbered sources, version 3 (increments A1
+  and A2 of this set).
 - **States are named.** A read carries its `basis`, the epoch and the run it was computed from; the map serves one
-  run, and a node that merged, split or retired resolves to its successors.
+  run, and a community that merged or split names its successors (07 §7.1, "Reference resolution").
 
 ### 3.2 What a reader can do today
 
-[Existing] The navigation API
-([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)):
-
-| Operation | Gives |
-|---|---|
-| `GET /map` | one level, or a node's children, with sizes, titles, top terms and edges; since A1 and A2 also a node's entity counts by type, the titles of its leading documents and its description's lead |
-| `GET /nodes/{node_ref}` | a node's passport (with its entity profile since A1), summary (with its sources since A2), counts, parent, status, position |
-| `GET /nodes/{node_ref}/children` | a community's parts; a concept's chunks by weight; an entity's chunks |
-| `GET /nodes/{node_ref}/documents` | a node's documents by their share of the node, and the node's share of each document |
-| `GET /nodes/{node_ref}/neighbors`, `GET /subgraph` | bounded walks over the relationships, one or two hops |
-| `GET /chunks/{chunk_id}` | a chunk's text, its document and section, its concepts and entities |
-| `POST /search` | chunks for a question: `hybrid`, `bridge` or `lexical` |
-| `POST /nodes/{node_ref}/summary` | a node's summary, generated when absent or stale |
-| `GET /status`, `/status/epochs`, `/status/entity-types` | freshness, epochs, the extractor's labels |
+[Existing] The navigation API ([07
+§6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)) gives the map by
+level, a node with its passport and description, its children, documents and neighbours, a bounded subgraph, a chunk
+with its document and entities, three modes of search, a node's description on request, and the corpus's freshness,
+epochs and entity types.
 
 ### 3.3 What is missing for the questions of section 8
 
-GA-1 and GA-6 are closed in the code since increments A1 and A2 ([Descriptions](02-node-descriptions-ssd.md), its
-header); their rows stay as the record of what was missing. The others are open.
+Two gaps are closed: GA-1, no statistics by entity type (increment A1, PL-135), and GA-6, a summary that did not say
+what is grouped and why (increment A2, PL-138). The others are open.
 
 | # | Gap | Evidence | Closed by |
 |---|---|---|---|
-| GA-1 | No statistics by entity type: a passport lists five entities without their labels, and nothing counts entities per node. | [06 §5](../ssd/services/06-description-reconciliation-ssd.md#5-data-model-and-persistence), `top_entities` | [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile); built, A1 |
 | GA-2 | An entity cannot be found by its name: the registry is read only inside the bridge search. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search), step 3 | [Toolset §5.4](01-toolset-ssd.md#54-find_entities) |
 | GA-3 | A set of chunks cannot be counted over a dimension (its documents, its communities, the entities it holds), except a node's documents. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.5](01-toolset-ssd.md#55-facet) |
 | GA-4 | Search covers the whole corpus only; it cannot be held to a node or to the chunks of an entity. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search) | [Toolset §5.3](01-toolset-ssd.md#53-search) |
 | GA-5 | Texts are read one chunk at a time; a document's part inside a node cannot be read as one extract. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
-| GA-6 | A summary is three or four sentences from at most six passages near the centroid. It does not say what is grouped and why, and a community's text is not built from its parts' texts. | [06 §7.5](../ssd/services/06-description-reconciliation-ssd.md#75-generation-step-shared) | [Descriptions §5](02-node-descriptions-ssd.md#5-the-description); built, A2 |
 | GA-7 | The gateway's chat has no tool calling: a turn that asks for a tool is answered as a cut-off answer. | [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | GA-8 | Nothing answers a question over several steps, and nothing keeps what was found between steps. | O-6, [01 §16](../ssd/01-target-architecture.md#16-open-questions) | [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 | GA-9 | A node cannot be found by its subject: the map lists a level, and search returns chunks. A subject that no entity type names has no way in but a search's leading chunks. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.9](01-toolset-ssd.md#59-find_nodes) |
-| GA-10 | Nothing filters or orders by a document's date or kind, and no answer shows them. | `documents_v1.metadata` is stored and read by no operation ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
+| GA-10 | Nothing filters or orders by a document's date or kind, and no answer shows them. | `documents_v1.metadata` is stored; ingestion's own document operations return it and no operation of navigation reads it ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
 | GA-11 | A long document cannot be read past its first extract, nor a chunk together with its neighbours. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
 | GA-12 | Two things that share a document and no passage cannot be asked for together. | every read is by a node or by a chunk ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)) | [Toolset §4.1](01-toolset-ssd.md#41-grammar) |
 
@@ -139,8 +128,10 @@ header); their rows stay as the record of what was missing. The others are open.
    and does not guess at spellings.
 5. **Cheap counts.** Entity links, memberships and document bounds are rows. How entities of a type spread over the
    domains costs a query and no model call.
-6. **Stable references.** A `node_ref` names a chunk, an entity, a concept, a community or a document for the life of
-   the corpus, so a note written at one step still points at something at the next.
+6. **Stable references.** A `node_ref` still points at something at the next step, and in the next session. A chunk, an
+   entity and a document keep theirs for the life of the corpus, a concept for its growth run, which only a `regrow`
+   replaces, and a community that merged or split names its successors
+   ([10 §2](../ssd/infrastructure/10-contracts-and-data-models.md#2-core-identifiers)).
 
 ---
 
@@ -161,7 +152,7 @@ relationships and claims), **DRIFT** (section 5.2) and **basic** (vector search 
 | entities with descriptions, from a chat model | entities from a span extractor, with a label and no description ([00 §7](../ssd/00-system-architecture-overview.md#7-key-architectural-constraints), K3) | an entity is described by what the corpus says near it, read on request |
 | relationships with descriptions | `CO_MENTIONED` and the name layer, without text | a link between two entities is shown by the chunks that hold both |
 | communities over the entity graph | communities over the concept supergraph, two levels, with lineage; concepts below them | the hierarchy covers every chunk, not only chunks with entities |
-| a community report per community, at indexing | a passport per node, without a model; a short summary on request or pre-warmed (K4) | reports are written when asked for and cached, top level first |
+| a community report per community, at indexing | a passport per node, without a model; a description with its sources, on request or pre-warmed (K4) | reports are written when asked for and cached, top level first |
 | global search: map-reduce over reports | none | the tools `map` and `describe`; no map-reduce in the first version |
 | local search: entity-centred context | the bridge query | the tools `find_entities`, `facet` and `read` |
 | answers cite record ids | every read names its basis | answers cite `node_ref`s that a tool returned |
@@ -266,11 +257,9 @@ Three parts:
    one writes the agent's notes. Most graph tools take a **scope**, a small filter that names a set of chunks (in
    these nodes, mentioning these entities, using these words, in documents of this period), and answer with counts
    first and identifiers the next call can use.
-2. **Descriptions** ([Descriptions](02-node-descriptions-ssd.md)). A node's passport gains its entity profile. A
-   description is written in one model call: a concept's from its leading documents, a community's from its three
-   largest concepts, a domain's from its three largest communities, each part read as its description when it has
-   one and as its passport when it has none. It is written when asked for, cached as summaries are, and it is the
-   tool `describe`. Writing every missing part first, level by level, is a profile option.
+2. **Descriptions** ([Descriptions](02-node-descriptions-ssd.md)), built. A node's passport holds its entity profile,
+   and a node is described in one model call from its largest parts, with numbered sources. The top level is described
+   in advance, a node below it when somebody asks, and both are cached. It is the tool `describe`.
 3. **Working memory** ([Memory](03-working-memory-ssd.md)). A workspace of notes per session: an index that is always in
    context, a note per finding with its sources, a log of steps. Findings leave the context once they are in a note.
 
@@ -330,11 +319,11 @@ Eight families of question. [Flows](05-reference-flows.md) walks one of each thr
 | C4 | Access is by corpus and role; a session belongs to the user who opened it. | C-1, [10 §12](../ssd/infrastructure/10-contracts-and-data-models.md#12-open-questions) |
 | C5 | A community is read in the served run, as the map reads it. | [07 §7.1](../ssd/services/07-navigation-ssd.md#71-which-run-is-on-the-map) |
 | C6 | One PostgreSQL cluster holds the agent's data, in a schema of its own. | [ADR 0002](../ssd/adr/0002-postgresql-single-system-of-record.md) |
-| A1 | A question is answered in minutes, and a long list or a sweep in tens of minutes under a profile whose budget allows it (the starting one ends a turn at ten minutes), not in a request's deadline; the page shows the steps as they happen. | this set |
-| A2 | Entities stay as the resolution profile leaves them: the agent groups aliases itself and says so. | [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) |
-| A3 | The model of the agent's route may have a window of a few tens of thousands of tokens. A turn fits it by its profile, not by the model reading little. | AG-12; [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window) |
-| A4 | The graph holds what the text holds. A source's form (a table, a slide, a data file) reaches the tools as the text it was turned into, and a document's date and kind only as metadata its loader wrote. A corpus is taken to be mostly prose: a source that is rows is loaded so that a row keeps its headings, or as a description of itself; loaded as bare rows it forms topics of rows, and names with no sentence around them. How a source becomes text is outside this set. | [02 §3](../ssd/services/02-ingestion-ssd.md#3-functional-requirements), ING-4 and I-1 |
-| A5 | A corpus's entity types are chosen before it is loaded, from the kinds of thing its questions will list: a list is drawn from the entity layer, and a kind without a type is listed by reading only. [Existing] A new corpus may take up to 25 types of its own. | [03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134 |
+| AS-1 | A question is answered in minutes, and a long list or a sweep in tens of minutes under a profile whose budget allows it (the starting one ends a turn at ten minutes), not in a request's deadline; the page shows the steps as they happen. | this set |
+| AS-2 | Entities stay as the resolution profile leaves them: the agent groups aliases itself and says so. | [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) |
+| AS-3 | The model of the agent's route may have a window of a few tens of thousands of tokens. A turn fits it by its profile, not by the model reading little. | AG-12; [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window) |
+| AS-4 | The graph holds what the text holds. A source's form (a table, a slide, a data file) reaches the tools as the text it was turned into, and a document's date and kind only as metadata its loader wrote. A corpus is taken to be mostly prose: a source that is rows is loaded so that a row keeps its headings, or as a description of itself; loaded as bare rows it forms topics of rows, and names with no sentence around them. How a source becomes text is outside this set. | [02 §3](../ssd/services/02-ingestion-ssd.md#3-functional-requirements), ING-4 and I-1 |
+| AS-5 | A corpus's entity types are chosen before it is loaded, from the kinds of thing its questions will list: a list is drawn from the entity layer, and a kind without a type is listed by reading only. [Existing] A new corpus may take up to 25 types of its own. | [03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134 |
 
 ---
 
@@ -360,8 +349,9 @@ Eight families of question. [Flows](05-reference-flows.md) walks one of each thr
 | AG-16 | The graph tools can be offered to outside agents by a server of the Model Context Protocol, a second deployable of the service `agent`, later. Until then the design keeps what makes that server a thin layer: the tools are operations of `navigation`, and their definitions, their calls and the forms of their results are one catalogue that knows nothing of the loop. `notes`, the ledger and the citation check stay the agent's and are not served. | Proposed; the owner's direction of 2026-12-24. Not built in the first version | the agent reaching its own tools through that server from the first version, which puts one more service in every step and the step's bound and the ledger behind a protocol; the server as a route of `agent-api`, which gives one process two audiences and two ways of proving identity; `navigation` speaking the protocol itself, which gives the read path a second interface to keep; nothing, since the operations are plain HTTP, which leaves an outside agent to write the definitions and the result forms again | [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent) |
 
 An accepted decision that changes the architecture, as AG-1 does, becomes a decision record in
-[`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others, AG-4 and AG-5 among them, become a
-decision row (`PL-nn`) of the [traceability matrix](../ssd/traceability-matrix.md) in the pull request that builds them.
+[`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others become a decision row (`PL-nn`) of the
+[traceability matrix](../ssd/traceability-matrix.md) in the pull request that builds them: AG-5 is PL-135 to PL-137,
+AG-4 is PL-138 to PL-146.
 
 ---
 
@@ -369,7 +359,6 @@ decision row (`PL-nn`) of the [traceability matrix](../ssd/traceability-matrix.m
 
 | # | Question | Blocks | Needed to resolve |
 |---|---|---|---|
-| OQ-1 | Does the entity's label serve as its type everywhere, or are per-link labels needed (one form read as two types)? | nothing; [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile) uses the entity's | [Measured] On one corpus 2.0 % of the entities with a mention have mentions of more than one label, 8.2 % of those mentioned in two chunks or more, and 2.8 % of the mentions carry another label than their entity's ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). The entity's label stands as the type. A distribution of labels per entity is not stored: it would be a change of the `entity` service, and the per-link labels are read by `graph` alone today. Meanwhile the flows look a name up without a type and back a sweep by type with a sweep by subject ([Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)). Reopened by a corpus, such as one with types of its own, where the count, repeated in increment A1, is several times that |
-| OQ-2 | Do aliases need merging before the profile and roster flows are useful? | the quality of the profile flow; the roster flow's lists and every count made over them, where a split name reads as two providers (L18 of [Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)) | the `normalised` or `blocked` resolution profile of Stage 5, or a measured share of split entities: on the planted corpus, the rows an answer gives for one planted organization |
-| OQ-3 | Is a description from three parts enough? Measured on one corpus: three parts hold about half of a community, and the nine topics under a domain under half of it ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). | the default of `context.parts` | a reviewed sample on the largest corpus at hand, at 3 and at 5 parts ([Descriptions §12](02-node-descriptions-ssd.md#12-open-questions)) |
+| OQ-1 | Does the entity's label serve as its type everywhere, or are per-link labels needed (one form read as two types)? | nothing | Answered for the corpus read: the entity's label stands. The count of entities with more than one type was 2.0 %, in the design's reading and again at A1's gate ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). Meanwhile the flows look a name up without a type and back a sweep by type with a sweep by subject ([Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)). Reopened by a corpus, such as one with types of its own, where the count is several times that |
+| OQ-2 | Do aliases need merging before the profile and roster flows are useful? | the quality of the profile flow; the roster flow's lists and every count made over them, where a split name reads as two providers (L18 of [Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)) | [Existing] The case forms of a Cyrillic name are one entity since PL-113; an alias, and a name written in two languages, are still two. Needed: a measured share of split entities (on the planted corpus, the rows an answer gives for one planted organization); then the merging profiles of [Stage 5](../ssd/12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24), item 4, which this question decides |
 | OQ-4 | Are the agent's tools offered to outside clients, for example over the Model Context Protocol? | nothing. Answered in direction by AG-16: foreseen as a server of its own, later; A5 keeps the tool catalogue apart from the loop for it | what is left is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions): which corpora are served out, and how an outside client proves who it is; N-3 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions) asks the same of search |

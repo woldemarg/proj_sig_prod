@@ -146,14 +146,15 @@ sources of a node leave out where they leave out none (PL-146).
 | 2 Latent layer (parity) | M1 | done: eight epochs equal to the graph image's reference run, 387 concepts, 6,400 memberships, 730 relations; the prototype's own environment has 731 relations ([report](../reports/m1-latent-parity.md)) |
 | 3 Entities, the structural layer and the name layer (parity) | M2 | done: both layers equal to the prototype's after every batch, 815 name bridges ([report](../reports/m2-prototype-parity.md)) |
 | 4 Read path v0 and the retrieval gate | M2 | done: `bridge` recall@5 0.6016 against the prototype's 0.6028 on 1,600 questions ([report](../reports/m2-prototype-parity.md)) |
-| 5 Scale mechanics | M3 | planned |
+| 5 Scale mechanics | M3 | open: the milestones after M2 built one of its items whole and three in part, and none that bounds a batch's cost; no gate is read on a scale corpus ([where it stands](#where-stage-5-stands-on-2026-12-24)) |
 | 6 Communities | M-demo | done ([report](../reports/stage6-communities.md)) |
 | 7 Passports and reconciliation | M-demo | done ([report](../reports/stage7-passports.md)) |
 | 8 Summaries | M-demo | done ([report](../reports/stage8-summaries.md)) |
 | 9 The Mind Map | M-demo | done ([report](../reports/stage9-mind-map.md)) |
 | 10 Hardening and end-to-end validation | M6 | planned |
 
-Nine of the eleven stages are done: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
+Nine of the eleven stages are done and Stage 5 is open. It has no work packages yet, so the items of its table stand for
+them, one of sixteen built whole: 82 % of the roadmap, counted in stages, not in effort. M-demo's gate passed on
 2026-12-10 ([report](../reports/mdemo-upload-to-map.md)). M-run adds no stage; its gate passed on 2026-12-11: a
 fresh clone reached a served map with summaries by the README's commands alone
 ([report](../reports/mrun-clone-to-map.md)). The demo kick-off adds no stage either; its gate passed on 2026-12-15:
@@ -176,10 +177,11 @@ statistics file each ([report](../reports/lifelong-demo.md)). A1–A2 Node descr
 is described from numbered sources in one call ([report](../reports/node-descriptions.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
-(Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which
-introduces the first new chunking, embedding and extractor profiles; `reanalyse` with the calibrated analytics
-profile, which also comes with Stage 5's corpus: until then a bound `analytics` profile is not changed, and a corpus
-that needs another takes a new corpus (PL-51); `repassport` with the passport's entity profile (A1–A2, PL-136).
+(Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the
+passport's entity profile (A1–A2, PL-136). `rebuild_corpus`, `reextract` and `reanalyse` are Stage 5's and not
+built. What they were to wait for has arrived without them: the live sets hold new chunking, embedding and extractor
+profiles (PL-97, PL-117, PL-118) and an analytics profile whose values come from experiments (PL-121). A corpus
+created before them reaches them as a new corpus, loaded again; a bound `analytics` profile is not changed (PL-51).
 
 ---
 
@@ -274,6 +276,74 @@ itself is needed only as a regression reference. The gate's run and its result:
 | **Integration requirements** | each new profile is introduced by the campaign that the change requires, rehearsed on the reference corpus |
 | **Validation** | the proposal's Phase 2 gates, quoted: extractor throughput of 150–300 chunks per second on one GPU; more than 95% of evidence completeness kept as the corpus grows past a million chunks; delta projection under 2 seconds for a 5,000-chunk batch. Plus: batch duration does not grow linearly with corpus size (Phase 1 gate); the retrieval gate of Stage 4 still holds on the evaluation set with the scale profiles. [Proposed, PL-110] A growth profile is adopted by the gate and the hold-out of [04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model). |
 | **Main risks** | approximate search changes concept membership in ways counts do not show; corpus-relative caps have ranges, not values; alias merging can harm precision. Each is adopted only on evidence from the retrieval suite. The proposal's sizing of one database node is an estimate until this stage measures it. |
+
+#### Where Stage 5 stands on 2026-12-24
+
+The milestones after M2 took from this stage what a live corpus in several languages needed first: where the models
+run, the profiles of a new corpus and their calibration. None of them built a mechanism that keeps a batch's cost
+from growing with the corpus, and no gate of the stage has been read at scale. The largest corpus loaded is the
+lifelong demonstration's, 48,846 chunks, against the million that the gates name.
+
+| # | Item | State | Where it shows | What remains, and whether it still matters |
+|---|---|---|---|---|
+| 1 | The extractor's GPU image | built | M-run: one model image for the extractor and the embeddings server (PL-96). Since then each open model also runs on a server of its own behind one address, the recommended placement (PL-122, PL-132) | nothing |
+| 2 | Calibration of a growth profile for an embedding model (PL-110) | built in part | the pipeline of [04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model) and its harness, `tools/topology`; the two profiles it chose, `qwen3-multilingual` and `gemini-multilingual`, centred by script (PL-121); script means that follow a corpus's current rows (PL-131) | the hold-out on a scale sample and the absolute health bounds (G-9): with the scale corpus |
+| 3 | The first calibrated `analytics` profile ([Stage 6](#stage-6-communities)) | built in part | `multilingual`, the model stack's default: its values chosen by experiment (PL-121), a bound on the top level's largest share (PL-124), a grain that follows the map's width (PL-128), the entity term's kernel (PL-129) at weight 0 (PL-123, PL-125) | the wanted level sizes, the owner's (A-2); level 1 against document labels as a check of the product (PL-53), today a measure of the harness |
+| 4 | `normalised` and `blocked` resolution, and what follows them: `merge` changes, `entity.consolidate`, `redirects`, `cooccurrence` (PL-27) | built in part | inside `exact`: a Cyrillic word is keyed by its lemma, so the case forms of a name are one entity (PL-113). The structural build refuses a `merge` change | suffixes, identifier keys and merging; an alias and a name written in two languages are still two entities. It matters once split entities are shown to cost a reader or the agent (OQ-2 of [its overview](../agent/00-agent-overview.md)) |
+| 5 | Adaptive chunker | not built | a second fixed-size profile instead, `multilingual`, 960 characters, held within the extractor's window when a corpus binds it (PL-118) | open; it comes with the parsers, when documents with structure arrive |
+| 6 | Language routing of the extractor | not built | one multilingual model reads every language (PL-117): every extractor profile's `routing` is empty and nothing writes a chunk's language | not needed while one model serves; it returns with a model for one language |
+| 7 | Automaton projection and the `lexical` retro-projection (PL-29) | not built | the resolver projects a batch's new forms onto every earlier chunk (`scan`) | **first**: the step that sets a batch's pace up to its run, and the gate the stage misses where it was read (below) |
+| 8 | `ann` and `sampled` growth modes, the centroid cache | not built | the growth worker refuses a profile that is not `exact`; all five growth profiles are | a growth job is the second step that grows, and the shorter branch so far (below); the [M1 report](../reports/m1-latent-parity.md) puts the need at 4,000 concepts, and the largest run holds 1,200 |
+| 9 | The per-corpus vector index and partitions, created at run time (PL-30) | not built | dense search is the exact scan; each partitioned table has its default partition only | needed for search before the map: at 31,869 chunks a warm scan takes 0.46 s and a cold one more than the API's 5 s limit ([M2 report](../reports/m2-prototype-parity.md)); the partitions come with it, and before the first corpus is removed |
+| 10 | Document parsers (I-1) | not built | ingestion takes plain text and Markdown | the formats are a product choice, the owner's |
+| 11 | Extractor optimisations: precision, runtime | not built | the library's defaults | only against the throughput gate, once the GPU it is read on is named (P-4) |
+| 12 | Corpus-relative caps (G-3) | not built | the structural build refuses a mode that is not `absolute` | the weakest case: where it was measured, the proposed scaling was less precise than the cap of 50 (PL-126), and the map's entity term now weighs a general entity down by its kernel instead of dropping it (PL-129) |
+| 13 | `reextract`, `rebuild_corpus`; per-batch `reresolve` jobs with kept staging | not built | the coordinator starts four kinds: `regrow`, `reresolve`, `restructure`, `repassport` | matters now: the profiles they would bring exist, and a corpus reaches them only as a new corpus |
+| 14 | `reanalyse` | not built | as above | matters now, and is the smallest of the campaigns: the only way a corpus created under `demo` takes `multilingual` |
+| 15 | Timers and the running limits of `claim_job` (PL-27) | not built | the timer's rule is written and tested, and the scheduler does not call it; the limits are two columns that no claim reads | timers follow consolidation, their first job type; the limits matter when several corpora share one model server |
+| 16 | The measurements: the curves of [11 §8](infrastructure/11-deployment-operations-ssd.md#8-capacity-and-benchmarks), the gates below on a scale corpus, the retrieval gate under the scale profiles | not done | the gate corpus, 31,869 passages, has no latent layer; no report holds a curve | needs the scale corpus (P-1) |
+
+**The gates, as far as they were read.** None is claimed: each figure is the nearest one on record.
+
+| Gate | Nearest measurement |
+|---|---|
+| extractor throughput of 150–300 chunks a second on one GPU | 58 texts a second on the host and 76 in the model image, the parity model on one 8 GB card ([report](../reports/stage3-fresh-extraction.md)); a median of 94 chunks a second a batch through the remote extractor's server, the multilingual model, on the lifelong run ([report](../reports/lifelong-demo.md), "The pace by step") |
+| more than 95 % of evidence completeness past a million chunks | not measured; on sets of 8 and of 36 topics the entities over the cap of 50 hold 8–14 % of the links ([04 §12](services/04-graph-ssd.md#12-open-questions-and-decisions), G-3) |
+| delta projection under 2 seconds for a 5,000-chunk batch | missed where read: at 31,869 chunks a batch of about 4,000 resolves in under 14 s and builds in under 7 s ([report](../reports/stage4-gate-corpus.md)); on the lifelong run a batch of about 880 chunks resolves in 71 s over 40,000 current chunks |
+| batch duration does not grow linearly with the corpus | it does: from a batch's seal to the end of its run a median of 25 s under 10,000 current chunks and 93 s over 40,000, and to the layout 41 s and 223 s |
+| hierarchy update under 10 s per 100,000 attractors (Stage 6) | 0.14 s at 387 concepts ([report](../reports/stage6-communities.md)); a whole analytics job, its input's export included, 5.8 s at 1,200 concepts on the lifelong run |
+| pre-warming under 40 minutes (Stage 8) | 33 summaries in 17.6 s ([report](../reports/stage8-summaries.md)); under version 3, 15 domains in 23 s ([report](../reports/node-descriptions.md)) |
+| expansion p95 under 10 ms (Stage 9) | two hops in about 48 ms on the reference corpus, accepted by the owner for this version; on the gate corpus of 31,869 passages, which has no latent layer, one hop 22–26 ms and two hops 64–73 ms through the proxy ([report](../reports/m2-prototype-parity.md)) |
+
+**What grows, by step.** The lifelong run's job journal, read by step ([report](../reports/lifelong-demo.md), "The pace
+by step"), names two costs. Up to the analytics run, entity resolution sets the pace: 4 s a batch under 10,000 current
+chunks and 71 s over 40,000, while extraction holds at 9 s and a growth job goes from 9 s to 39 s. After the run, the
+concept passports' refresh does: 11 s to 125 s, and the community passports and the layout wait for it. No item of this
+stage names that refresh. It is one run on one stack, a batch of about 880 chunks at every size.
+
+[Proposed] **The order this gives to what remains**, for the plan of M3:
+
+1. Bound the resolver's projection (item 7): the automaton or the `lexical` mode.
+2. Bound the concept passports' refresh, after reading what in it grows: its share of concepts refreshed a batch, or
+   the cost of one. It joins the table above when the owner accepts this order; until then the stage counts sixteen
+   items.
+3. `reanalyse` (item 14), then `reextract` and `rebuild_corpus` (item 13): existing corpora cannot take the profiles
+   that already ship.
+4. The vector index with its partitions (item 9).
+5. The growth modes (item 8), after reading what in a growth job takes the time, and before a run nears 4,000
+   concepts.
+6. On a product need only: parsers and the adaptive chunker (items 10 and 5), the merging profiles (item 4), the
+   extractor's optimisations (item 11). The caps (item 12) and the routing (item 6) wait for evidence that asks for
+   them.
+7. With what brings the need: the running limits (item 15) with the first deployment where several corpora share a model
+   server, the timers (item 15) with consolidation, which item 4 brings.
+
+What is left of the two calibrations (items 2 and 3) and the measurements (item 16) wait for the scale corpus.
+
+**Needs the owner or the operator:** a scale corpus (P-1), without which no gate stated per million chunks can be
+claimed; the GPU on which the throughput gate is read, now that the recommended placement runs the models on servers
+of their own (P-4); the acceptance of search and the map reading two vector spaces (G-8) and the absolute health
+bounds (G-9); the wanted level sizes (A-2).
 
 ### Stage 6. Communities
 
@@ -381,12 +451,12 @@ itself is needed only as a regression reference. The gate's run and its result:
 | Stage 2 | ADRs 0005, 0007 (accepted 2026-12-04) | owner |
 | Stage 3 | ADR 0004 (accepted 2026-12-04); the models that may run (decided 2026-12-06: the extractor's model and the evaluation's embedding model, locally; M2 calls no LLM) | owner |
 | Stage 4 | ADR 0010 (accepted 2026-12-04); the gate's measures, decided 2026-12-06: the Wikipedia measure is expansion parity on the reference corpus (IM-40), and "zero regression" on MuSiQue is no significant regression ([Stage 4](#stage-4-read-path-v0-and-the-retrieval-gate)); a BM25 score in SQL or a BM25 extension (O-3), decided 2026-12-07 after the lexical spike: a BM25 score in SQL (PL-42); identity provider for any shared environment (O-5; M2 has none, and its proxy carries fixed development identities); document-level access (C-1), decided 2026-12-06: corpus-level access only in this version (PL-37) | owner, operator |
-| Stage 5 | a scale corpus (P-1); GPU inventory (P-4); [Proposed, PL-110] the growth calibration's corpus and its reference baseline, where a frozen transform of the vectors lives (G-8) and the absolute health bounds (G-9) ([04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)) | owner, operator |
+| Stage 5 | a scale corpus (P-1); GPU inventory (P-4); the wanted level sizes (A-2); [Proposed, PL-110] the absolute health bounds (G-9) and the acceptance of search and the map reading two vector spaces (G-8), whose transform is built ([04 §3.3](services/04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)) | owner, operator |
 | Stage 6 | ADR 0006 (accepted 2026-12-04; the library check remains); in M-demo the demo profile's default, picked from the Stage 6 gate's grid (PL-54): decided 2026-12-08, level-2 resolution 0.5 (PL-77); wanted level sizes for the calibrated profile (Stage 5) | owner |
 | Stage 7 | ADR 0009 (the meaning of "Model Relationship and Reconciliation"), accepted 2026-12-07: reading C, the description service (PL-50) | owner |
 | Stage 8 | chat model and L-5 for chat, decided 2026-12-07: Claude Haiku through the Anthropic API, so summary contexts go to a hosted provider, and a corpus whose text may not leave binds no `summary` profile (PL-62); the provider's key | owner, operator |
 | Stage 10 | platform (O-4); recovery objectives (P-2) | operator |
-| any time | whether question answering is in scope (O-6) | owner |
+| any time | whether question answering is in scope (O-6); the design to decide on is [`docs/agent`](../agent/README.md) | owner |
 
 ---
 
@@ -444,8 +514,9 @@ gate, passed: [`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map
 |---|---|---|
 | Parity cannot be reached exactly because of numeric differences | Stage 2 | compare against a fresh prototype run on the same environment; if counts still differ, compare assignments batch by batch to find the first divergence before accepting any tolerance |
 | No scale corpus | Stage 5 and every proposal gate stated per million chunks | named as a prerequisite (P-1); without it M3 cannot be claimed |
+| A batch's time grows with the corpus | Stage 5: measured, a batch of about 880 chunks reached the map in 41 s under 10,000 chunks and in 223 s over 40,000 | the two steps that grow most are named first in [Stage 5's order](#where-stage-5-stands-on-2026-12-24) |
 | The proposal's estimates do not hold on real hardware | Stage 5 | each has a reconsideration trigger in ADR 0002 |
 | Parameters without validated values (caps, weights, resolutions, staleness) | Stages 5, 6, 8 | each is a profile parameter, calibrated in its stage; none is hard-coded |
 | The meaning of "Model Relationship and Reconciliation" differs from the reading taken | Stage 7 | ADR 0009; the cost of a different answer is bounded |
-| Scope growth into question answering | after Stage 9 | kept out explicitly (O-6) |
+| Scope growth into question answering | after Stage 9 | kept out explicitly (O-6): the agent is designed apart, in [`docs/agent`](../agent/README.md), and what of it is built was built for the map as well |
 | Access control per document | all read contracts | decided early: corpus-level access only in this version (C-1, 2026-12-06) |

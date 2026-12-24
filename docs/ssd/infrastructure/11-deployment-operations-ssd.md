@@ -110,7 +110,7 @@ of this section in the pull request that builds them.
 | Stage of the roadmap | Packaging | Why |
 |---|---|---|
 | Stages 0–4, and Stages 6–9 on the M-demo path before Stage 5 ([12 §2](../12-implementation-roadmap.md#2-stages-at-a-glance)) | a single node; one container image per service; the deployables of one service run in one container, [Proposed] as threads of one process (table below); PostgreSQL and a volume as blob store on the same node | proves contracts and parity with the fewest moving parts |
-| Stage 5 onwards | `entity-extractor` on GPU nodes of its own | the extractor is the longest GPU job |
+| Stage 5 onwards | `entity-extractor` on GPU nodes of its own; [Proposed, PL-132] on the single node the open models already run on servers of their own where an address names one, the recommended placement | the extractor is the longest GPU job |
 | Stage 8 onwards | `llm-gateway` and model servers deployed and scaled separately | provider independence |
 | Stage 10 | the production platform chosen by the operator (O-4) | — |
 
