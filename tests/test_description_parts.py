@@ -294,9 +294,11 @@ def test_a_domain_reads_the_descriptions_its_parts_have_and_is_upgraded_once_the
     assert stored[0]["title"] == "The first part" and not upgradable(domain)
     user = chat.bodies[0]["messages"][1]["content"]
     text = user.split("<source>\n")[1].split("\n</source>")[0]
-    kept = TEXT.replace(BY_FOUR[2], " " + BY_FOUR[2])
-    assert text == re.sub(r" \[1\]", "", kept)  # its own marks name its sources, not the domain's
-    assert re.search(r"^\[1\] The first part \(\d+% of the subject; its description\)$", user, re.MULTILINE)
+    kept = TEXT.replace(BY_FOUR[2], "[1] " + BY_FOUR[2].removesuffix(" [1]"))
+    named = [s["title"] for s in row(url, below[0])["sources"]]  # its own marks name its sources, not the domain's
+    assert "[1]" in kept and text == re.sub(r"\[(\d)\]", lambda of: f'"{named[int(of[1]) - 1]}"', kept)
+    head = r"^\[1\] The first part \(\d+% of the subject; its description, where a source is one of this part's own"
+    assert re.search(head + r" and none of these\)$", user, re.MULTILINE)
     for change in ("state = 'stale'", "state = 'fresh', summary_profile = 'summary:other@x'"):
         with connect(url) as admin:  # neither a stale text nor another profile's is read
             admin.execute(f"UPDATE description.summaries SET {change} WHERE node_ref = %s", (below[0],))

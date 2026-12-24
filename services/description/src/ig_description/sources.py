@@ -114,7 +114,7 @@ WITH counted AS ({COUNTED.format(item="n.entity_id", count="n.chunks", table="de
 ) {LEADING}"""
 RUN = "SELECT basis->>'run_id' FROM description.passports WHERE (corpus_id, node_ref) = (%s, %s)"
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a node without a title; a label's length
-MARKED = re.compile(r"[ \t]*\[\d+\]")  # a described part's own marks, which name its sources and not this node's
+MARKED = re.compile(r"(?:\[\d+\])+")  # a described part's own marks, which name its sources and not this node's
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
 Row = dict[str, Any]
 Fields = dict[str, str]  # of the user template
@@ -378,9 +378,14 @@ def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int) ->
     """A community's part as its source, read as its fresh description or as its passport."""
     ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
     if passport["described"]:
-        first, *rest = MARKED.sub("", passport["text"]).split("\n\n")
+        titles = [f'"{line(source["title"])}"' for source in passport["sources"]]  # a sentence may rest on its mark
+        named = MARKED.sub(
+            lambda of: ", ".join(titles[int(n) - 1] for n in re.findall(r"\d+", of[0])), passport["text"]
+        )
+        first, *rest = named.split("\n\n")
         pieces = [first, *(f"\n\n{paragraph}" for paragraph in rest)]
-        return Source(ref, passport["title"], share, None, figures + "its description", pieces, "description")
+        figures += "its description, where a source is one of this part's own and none of these"
+        return Source(ref, passport["title"], share, None, figures, pieces, "description")
     terms = ", ".join(t["term"] for t in passport["top_terms"]) or "none"
     pieces = [f"Terms: {terms}\nNames: {names(passport['entity_profile'], passport['top_entities'])}"]
     pieces += [f"{GAP}{text}" for text in worded(_shown(passport, chunks, "text"), floor)]

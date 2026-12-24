@@ -207,6 +207,12 @@ def test_a_node_s_names_say_when_their_counts_are_lower_bounds() -> None:
         assert sources.names(without, []) == "none"
 
 
+def test_a_part_s_description_names_its_own_sources_by_their_titles() -> None:
+    part = {"node_ref": "concept:1", "described": True, "title": "T", "text": "Of a lake.\n\n[1][2] meet; so says [2]."}
+    made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0)
+    assert "".join(made.pieces) == 'Of a lake.\n\n"One day", "Two" meet; so says "Two".'
+
+
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:
     material = "In 1994, 12.5 % of 3,000 came.\n[1] One\n2. Two"
     assert generate.unfounded("In 1994, 12.5 % of the 3,000 came [7].", material) == 0

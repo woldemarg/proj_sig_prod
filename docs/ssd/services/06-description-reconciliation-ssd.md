@@ -857,8 +857,9 @@ concepts, a level-2 community's level-1 communities. They are ranked by their me
 a community's sum of them, ties to the lower id, and the first `context.parts` are the sources; under
 `context.part_selection` `diverse` the first is, and each next is the one of the other listed parts with the lightest
 ties to those chosen. A source's share is its part of the community's memberships. A part whose summary is `fresh` under
-this profile is read as that text, less its own marks, which name its sources; any other is read as its passport: its
-top terms, its names by type and its representative chunks, those of fewer than `context.min_words` words passed over.
+this profile is read as that text, the title of a source in the place of each mark of its own, since a sentence may
+rest on its mark and the marks of the request are the node's (PL-143); any other is read as its passport: its top terms,
+its names by type and its representative chunks, those of fewer than `context.min_words` words passed over.
 The request and the row say which (`as`). Only the `context.parts` and `context.children` largest parts are looked at,
 nine as shipped. One of them without a passport, or with neither a title nor a top term to be named by, is left out and
 counted among the parts in neither list; when none is left, the community takes the documents of its representative

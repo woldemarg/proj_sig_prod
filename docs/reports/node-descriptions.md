@@ -269,3 +269,18 @@ neighbouring subject, which the repair corrects in most cases.
 
 **What this changes in the rules.** Nothing in the seven rules, the sample or the arms. The arms of version 3 run under
 the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 requests are in the ledger.
+
+### A second change, after the readers (2026-12-24)
+
+Both readers found one fault in the arm GN and in no other: a domain's text took the sources of its first part's
+description for its own. A description stands in its parent's request without its own marks, and the model often
+builds a sentence on a mark ("[1] describes …", 213 of 814 marks in the arm's 120 texts), so the parent read sentences
+without a subject and "the first source" of another node. The same request is written under the shipped values when a
+domain is rewritten from its parts' descriptions, so the fault is not the arm's alone. Now each mark is replaced by the
+title of its source, which the row stores, and the source's heading says that a source named there is the part's own
+(PL-143).
+
+**The rule for reading it, set before the run.** One more arm, G2, `a2-generate-titled`: the profile of GN, on the same
+17 nodes, from the top down. Two readers who have not read the others read G2 and P3 side by side under the same rules.
+The change was found on these nodes, so the figures say whether the fault is gone, not how often it would come back
+elsewhere. GN stays in the tables as it was.
