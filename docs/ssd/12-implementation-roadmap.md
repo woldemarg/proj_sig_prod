@@ -134,7 +134,8 @@ description's first paragraph with each node of `GET /map` and links its marks t
 lets a profile ask for the parts' descriptions to be written first, and a stream tell how many are done. The A2 gate
 held on 2026-12-24 after two corrections of what the model is asked (PL-143), in the same report. A2.7 lets a domain
 read the first paragraph of its parts' descriptions beside their passports (PL-144), and A2.8 makes version 3 the
-default of new corpora, as the owner decided on 2026-12-24 (PL-145).
+default of new corpora, as the owner decided on 2026-12-24 (PL-145). A2.9 no longer asks the model for a part that the
+sources of a node leave out where they leave out none (PL-146).
 
 **Status on 2026-12-24.**
 
