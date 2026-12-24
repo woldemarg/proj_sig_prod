@@ -578,12 +578,17 @@ question already uses.
    is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores what
    the mark stood for when it was checked: `inclusions[]` `{path, title, body, sources}`, one per note, copied with
    no model call. The sources go with the body because a row holds only the mark of its footnote, and what the mark
-   names is in the note's `sources`. The page and the export show that copy in the mark's place. A note is live: a
-   later turn may add rows to it, rename it, deprecate it or delete it, and none of that changes an answer already
-   stored. The note's sources met the rule of point 2 when it was written, so an included table adds no source that
-   was not checked. A list of hundreds of rows thus reaches the reader whole through an answer of a page, and no row
-   is copied by the model. On a small window it is the only way to answer with a long list: there a reply holds
-   3,000 tokens (section 3.2).
+   names is in the note's `sources`. The page and the export show that copy in the mark's place. Its size is
+   bounded by the workspace's: 200 notes of 8,000 characters each at the starting values
+   ([Memory §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200 rows in three or four
+   notes. The `answer` event and a turn's read carry the copies whole, so the page shows a table with no second
+   request. ponytail: a copy per answer and no bound of its own, so a table that grows over several turns is stored
+   once per answer; the read carries paths and the bodies come on request when a stored turn's size is measured to
+   matter. A note is live: a later turn may add rows to it, rename it, deprecate it or delete it, and none of that
+   changes an answer already stored. The note's sources met the rule of point 2 when it was written, so an included
+   table adds no source that was not checked. A list of hundreds of rows thus reaches the reader whole through an
+   answer of a page, and no row is copied by the model. On a small window it is the only way to answer with a long
+   list: there a reply holds 3,000 tokens (section 3.2).
 
 This checks that a source exists and was read. It does not check that the source says what the answer claims. That
 is judged on the reference flows ([Flows §7](05-reference-flows.md#7-how-the-flows-are-judged)) and, per answer, by
@@ -641,7 +646,7 @@ the reader, for whom every citation is one click from its text.
 | Aspect | `agent-api` |
 |---|---|
 | Runtime | CPU container |
-| Libraries | `langgraph`, the graph's runtime, pinned to one version (AG-15). Nothing built on it is a dependency: no agent layer, no provider integration, no `deepagents` |
+| Libraries | `langgraph`, the graph's runtime, pinned to one version (AG-15). Nothing built on it is a dependency: no agent layer, no provider integration, no `deepagents`. If RQ-9 takes MLflow, its tracing package is the second library, pinned likewise: in the image in every environment, and switched on only where a collector's address is set ([section 11.2](#112-a-turns-trace-and-mlflow)) |
 | Replicas | one or more; a turn runs in the replica that accepted it |
 | Configuration | `IG_AGENT_HTTP_HOST`, `IG_AGENT_HTTP_PORT`; `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_AGENT_TURN_CONCURRENCY`; `IG_AGENT_RETENTION`; `IG_AGENT_TURN_LEASE`. No `LANGSMITH_*` or `LANGCHAIN_*` variable is set in any environment: they are what switches the graph library's tracing on. `MLFLOW_DISABLE_TELEMETRY=true` in every environment, and the collector's address where tracing is on ([section 11.2](#112-a-turns-trace-and-mlflow)) |
 | Secrets | the database credential of the role `agent`; the service token it presents to navigation and to the gateway |
@@ -679,7 +684,7 @@ the graph tools to outside agents, is foreseen and not built
 
 | Level | Expectation |
 |---|---|
-| Unit | the loop against a scripted model: tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
+| Unit | the loop against a scripted model: tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
 | Integration | a turn against a fixture corpus with the stub model: steps and ledger stored, notes written, answer cited; two replicas, one turn per session; a cancelled turn stops |
 | Contract | the API and its stream against `agent.openapi.yaml`; the gateway's chat with tools against its contract, with the stub and with the provider's adapter |
 | Failure | navigation down, the gateway down, rate-limited and refusing; a tool error mid-turn; a process stopped mid-turn |
@@ -699,8 +704,7 @@ Acceptance criteria:
    counted at `context.chars_per_token`.
 7. A turn opens no connection other than to PostgreSQL, `navigation-api`, `llm-gateway` and, where tracing is on,
    the deployment's tracing store.
-8. No span of a turn's stored trace holds text of the corpus, of a prompt or of a completion, unless the filter was
-   lifted for that corpus.
+8. No span of a turn's stored trace holds text of the corpus, of a prompt or of a completion.
 9. The tool catalogue imports nothing of the loop, the workspace, the ledger or the graph library.
 
 Whether the answers are good is judged on the reference flows against a baseline
@@ -821,6 +825,7 @@ this repository has today, all under permissive licences (MIT, Apache 2.0, BSD; 
 Version 1.0 is of October 2025; three minor versions have followed, the last in December 2026. Its stated policy
 keeps a stable interface within a major version and removes one only in the next; within it, a stream's output has
 gained a newer form beside the default one. The pin moves on purpose, with the unit tests of section 10 as its check.
+The count is the graph library's alone: MLflow's tracing package, if RQ-9 takes it, adds 13 more (section 11.2).
 
 **What it gives, and when.** In the first version the graph is not less code than the loop written by hand: the nodes
 are the same functions. It gives the layout (a node per state, each tested alone, and a picture of the graph drawn
@@ -871,10 +876,10 @@ What follows for the agent:
   The gateway's client and the function that executes a tool call carry one mark each, so that a turn's trace shows
   its model calls with their token counts and its tool calls by name. The trace is tagged with the turn's and the
   session's id, so that a turn of section 5 and its trace name each other.
-- **Sizes, not text.** The filter is part of the service and is on in every environment: a span keeps names,
-  sizes, durations and token counts. This is the rule of 11 §6 and of section 4, not a choice made here. Where a
-  corpus's text may be held in the deployment's own traces, as a planted corpus's may when the flows are judged, the
-  filter is lifted for that corpus by configuration: the owner's, RQ-9.
+- **Sizes, not text.** The filter is part of the service and is on wherever tracing is, in every environment: a
+  span keeps names, sizes, durations and token counts. This is the rule of 11 §6 and of section 4, not a choice
+  made here, and the service has no setting that lifts it. Whether a corpus's text may ever be held in the
+  deployment's own traces, as a planted corpus's might when the flows are judged, is RQ-9: a yes amends 11 §6.
 - **Nothing else leaves.** `MLFLOW_DISABLE_TELEMETRY=true` is set in every environment. Criterion 7 of section 10
   counts the tracing store among the addresses a turn may reach, and no other.
 - **The store is not the agent's.** The architecture names a telemetry collector and its back ends
@@ -903,4 +908,4 @@ by hand, span by span.
 | RQ-6 | Profiles for small windows. | The values of section 3.2 for 64,000 and 32,000 tokens are computed from its rules and were not run. Not measured: the tools and the system text in tokens (5,000 assumed); `chars_per_token` for the route's model; the steps a flow takes between hand-offs; whether notes written within a reply of 3,000 tokens carry enough for the answer. Needed, in increment A5: the reference flows run on a route capped at each size. [Reference] The candidates of AG-9 have windows of a million tokens, as read on 2026-11-03, so a window of this size means another model; if it is served by an OpenAI-compatible server, the adapter of section 6.3 comes first. |
 | RQ-7 | One budget for short and long questions. | Open. The starting budget holds a question of a few dozen steps. Computed from the profile's bounds and not run: a list of 200 rows is about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)), a sweep of forty domains about 160 steps. Not measured: steps, hand-offs, tokens and seconds per row of a list. Needed, in increment A5: the roster and sweep questions of the planted corpus under the starting budget and under one higher in its steps, its seconds and its tokens. If one bound proves wrong for one of the two kinds, a turn's request names its depth and the profile holds a budget for each. |
 | RQ-8 | A stored state of a running turn. | Open; not in the first version ([section 11.1](#111-the-loops-runtime-library)). [Reference, S6] The library's saver for PostgreSQL writes a graph's state after every step into four tables of its own, which its own setup creates and migrates; by its documentation it writes the whole value of every key at each step, and it has no expiry: deleting is the caller's. To decide before it is used: (1) What is saved. The history is corpus text. Kept out of the saver it cannot be resumed (run, section 11.1), so a turn that is resumed either stores its history, encrypted and deleted when the turn ends, or starts again from its notes as a hand-off does, which needs no saver. (2) Who creates the tables: a schema change here is a migration in the one global order, so the saver's tables come as a migration of the `agent` schema and its own setup is not run. (3) How long: a turn's saved state is deleted when the turn ends, and with its session at the latest. Opened by a turn that must wait for its reader, or by turns long enough that losing one matters. |
-| RQ-9 | The back end of traces. | Open; the owner's. MLflow is the candidate ([section 11.2](#112-a-turns-trace-and-mlflow)). To decide: whether the deployment runs an MLflow server behind the telemetry collector, which is a deployable with a store of its own; and whether any corpus's text may be held in its traces, which lifts the filter for that corpus. Needed before the third gate inside increment A5: a failed run of a reference flow is read from its trace. |
+| RQ-9 | The back end of traces. | Open; the owner's. MLflow is the candidate ([section 11.2](#112-a-turns-trace-and-mlflow)). To decide: whether the deployment runs an MLflow server behind the telemetry collector, which is a deployable with a store of its own; and whether any corpus's text may be held in its traces. A yes amends the data-protection rule of [11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), which has no exception today, and names its bound: which corpora, and who sets it. Until then the filter has no switch. Needed before the third gate inside increment A5: a failed run of a reference flow is read from its trace. |

@@ -145,10 +145,12 @@ rests on the dates its text happens to state (L6 of [Flows §6.2](05-reference-f
 
 **A value of another form.** [Existing] The metadata is free JSON: ingestion checks its size and no key
 ([02 §6](../ssd/services/02-ingestion-ssd.md#6-interfaces-and-contracts)), and that stays so. The reading
-decides. A `date` counts only when it is a string of the form `YYYY-MM-DD`; any other value is no date, and its
-document is among the `undated`. A `kind` counts only when it is a string of at most 32 characters; any other value
-is no kind. The form is checked and a date is then compared as text, with no cast, so no value a loader wrote can
-fail a statement, and one badly written document cannot stop the turns of its corpus.
+decides. A `date` counts only when it is a string of the form `YYYY-MM-DD` with a month from `01` to `12` and a
+day from `01` to `31`; any other value is no date, and its document is among the `undated`. A `kind` counts only
+when it is a string of at most 32 characters; any other value is no kind. The form is checked by a pattern and a
+date is then compared as text, with no cast, so no value a loader wrote can fail a statement, and one badly written
+document cannot stop the turns of its corpus. A day its month does not have passes the pattern: it sorts inside its
+month, at most three days from a real date, so it cannot lead a list by years or stretch the corpus's span.
 
 **As the document stands, not as of the basis.** [Existing] A registration replaces a document's metadata at once,
 while the chunks of its new version become current only when their batch is sealed
@@ -707,7 +709,7 @@ server are one code path with two callers.
 
 | Level | Expectation |
 |---|---|
-| Unit | the scope's parser on the grammar and its bounds, a `text` clause's words and designations and an `any` clause among them; a clause read `within: document`, alone and as a branch of `any`, and the `dated` and `kind` clauses beside a document that carries neither, one whose `date` is of another form or is not a string, and one whose `kind` is an object or longer than its bound; the date order over several documents of one date, read in pages; `share` and `of_item` on hand-computed cases; the joining of adjacent chunks in an extract, overlap included; an extract read on with `from` and widened with `around`; the grouping of topics into communities in `find_nodes` |
+| Unit | the scope's parser on the grammar and its bounds, a `text` clause's words and designations and an `any` clause among them; a clause read `within: document`, alone and as a branch of `any`, and the `dated` and `kind` clauses beside a document that carries neither, one whose `date` is of another form, names a month 13 or is not a string, and one whose `kind` is an object or longer than its bound; the date order over several documents of one date, read in pages; `share` and `of_item` on hand-computed cases; the joining of adjacent chunks in an extract, overlap included; an extract read on with `from` and widened with `around`; the grouping of topics into communities in `find_nodes` |
 | Integration | each fragment's statement against a fixture corpus, with its plan checked for index use; a scope with a merged concept and with a split community resolves; a community outside the served run is `not_found`; `GET /status/documents` timed on a corpus of the reference corpus's number of documents |
 | Contract | the operations against the navigation contract file, committed before they are built, as PL-108 did for the node's documents |
 | Failure | a scope beyond the bounds; an unknown reference; a statement beyond the timeout |
