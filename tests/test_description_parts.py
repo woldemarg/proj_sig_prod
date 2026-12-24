@@ -121,6 +121,22 @@ def test_a_community_is_written_from_its_largest_parts_and_lists_the_next_ones(u
 
 
 @needs_database
+def test_a_stored_text_names_a_listed_part_by_its_title_where_the_model_put_its_number_in_brackets(
+    url: str, growth: str
+) -> None:
+    found = communities_of(url, summary=dict(SOURCED))
+    [(bound,)] = rows(url, "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE kind = 'summary'")
+    community, _, parts = max(found, key=lambda f: (f[2][0].startswith("concept"), len(f[2])))
+    assert len(parts) > SOURCED["context"]["parts"] == 3
+    text = paragraphs(*BY_FOUR[:3], BY_FOUR[3] + " [4]")
+    state, chat = written(url, community, SOURCED, (text, "stop"), profile=bound)
+    listed = chat.bodies[0]["messages"][1]["content"].split("\nOther parts:\n4. ")[1].split("\n")[0]
+    title = re.sub(r" \(\d+%\)$", "", listed)  # without its share, which is no part of its name
+    assert (state, len(chat.bodies)) == ("fresh", 1) and title != listed
+    assert row(url, community)["text"].endswith(f'{BY_FOUR[3]} ("{title}")')
+
+
+@needs_database
 def test_a_domain_s_parts_rank_by_their_memberships_and_not_by_their_concepts(url: str, growth: str) -> None:
     found = communities_of(url)
     domain, _, below = next(f for f in found if f[2][0].startswith("community") and len(f[2]) == 2)

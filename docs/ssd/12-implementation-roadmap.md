@@ -132,8 +132,9 @@ community's and a domain's from their parts, what joins them and what they leave
 when a source leaves its node, and lets the pre-warm write a domain again from what its parts have gained; A2.4 gives a
 description's first paragraph with each node of `GET /map` and links its marks to their sources in the panel; A2.5
 lets a profile ask for the parts' descriptions to be written first, and a stream tell how many are done. The A2 gate
-held on 2026-12-24 after two corrections of what the model is asked (PL-143), in the same report. Version 2 stays the
-default until the owner has read the sample.
+held on 2026-12-24 after two corrections of what the model is asked (PL-143), in the same report. A2.7 lets a domain
+read the first paragraph of its parts' descriptions beside their passports (PL-144). Version 2 stays the default
+until A2.8 makes version 3 that of new corpora, as the owner decided on 2026-12-24.
 
 **Status on 2026-12-24.**
 

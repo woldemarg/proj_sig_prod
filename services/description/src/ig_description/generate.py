@@ -346,12 +346,14 @@ def valid(
 
 def titled(body: str, count: int, listed: Sequence[str]) -> str:
     """A text in which a mark of a node `listed` after the `count` sources gives way to that node's title, in round
-    brackets: what the text says stands, and a mark names a source."""
+    brackets, or to nothing right after the title: what the text says stands, and a mark names a source."""
 
     def told(run: re.Match[str]) -> str:
         numbers = [int(n) for n in re.findall(r"\d+", run[2])]
         marks = "".join(f"[{n}]" for n in numbers if n <= count)
-        titles = "; ".join(f'"{listed[n - count - 1]}"' for n in numbers if n > count)
+        said = body[: run.start()].rstrip("\"'»”’")
+        named = [listed[n - count - 1] for n in dict.fromkeys(numbers) if n > count]
+        titles = "; ".join(f'"{title}"' for title in named if not said.endswith(title))
         return (run[1] + marks if marks else "") + (f" ({titles})" if titles else "")
 
     return RUNS.sub(told, body).strip()

@@ -379,7 +379,7 @@ def _shown(passport: Row, chunks: Mapping[int, Row], what: str) -> list[str]:
     return [chunks[m["chunk_id"]][what] for m in passport["medoid_chunks"] if m["chunk_id"] in chunks]
 
 
-def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int, whole: bool = True) -> Source:
+def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int, whole: bool) -> Source:
     """A community's part as its source, read as its passport or as its fresh description: `whole`, or its first
     paragraph and then the passport."""
     ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
@@ -399,7 +399,7 @@ def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int, wh
     pieces += [f"{GAP}{text}" for text in worded(_shown(passport, chunks, "text"), floor)]
     if lead:
         figures += "what it is about, then its terms, its names and passages"
-        pieces = [lead, f"\n\n{pieces[0]}", *pieces[1:]]
+        pieces[0] = f"{lead}\n\n{pieces[0]}"
         return Source(ref, passport["title"], share, None, figures, pieces, "description")
     figures += "not described yet: its terms, its names and passages"
     return Source(ref, label(passport | {"title": None}) or label(passport), share, None, figures, pieces, "passport")

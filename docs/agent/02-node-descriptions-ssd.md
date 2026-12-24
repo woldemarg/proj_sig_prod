@@ -77,7 +77,7 @@ Nothing here adds a deployable, a job type or an event.
 | ND-1 | A passport carries, per entity type, the number of distinct entities the node's chunks mention and the number of chunks that mention one, and the leading names of the type. No model is involved. |
 | ND-2 | The entity profile of a community is computed from its member concepts' stored counts, never from the chunks, as its terms are. |
 | ND-3 | A topic's description is written from the parts, inside the topic, of the documents that contribute most to it. |
-| ND-4 | A community's description is written from its largest parts, with its own passport and figures: a part's description when it has a fresh one, else the part's passport. A cold node costs one model call. Under the profile's `generate` option a missing part's description is written first. |
+| ND-4 | A community's description is written from its largest parts, with its own passport and figures: a part's description when it has a fresh one, of which a domain reads the first paragraph and the passport after it, else the part's passport. A cold node costs one model call. Under the profile's `generate` option a missing part's description is written first. |
 | ND-5 | Descriptions are generated in parallel, within the service's generation slots: nodes asked for together and, under `generate`, the parts of one node. |
 | ND-6 | A description opens with a lead paragraph that stands alone, and every later paragraph names the sources its statements come from. |
 | ND-7 | A description says what the sources have in common and, when they have little, says that. |
@@ -364,9 +364,10 @@ A community, of either level, is described from its parts.
    terms, its names by type, and its representative chunks (the passport's `medoid_chunks`), the passages version 2
    reads. The material says which of the two each source is, and the stored row keeps it (section 5.7). The sources take
    equal shares of the input bound, as a topic's extracts do. A description's own marks give way to the titles of its
-   sources, since a sentence may rest on its mark and the marks here are the community's. Under `context.missing_parts`
-   `generate` a part without a fresh description is described first (section 6), and gives its passport only when that
-   fails.
+   sources, since a sentence may rest on its mark and the marks here are the community's. A level-2 community reads the
+   first paragraph alone of a part's description, and then the part's passport: the whole of it made the domain's text
+   take one part's sources for its own (measured, PL-144). Under `context.missing_parts` `generate` a part without a
+   fresh description is described first (section 6), and gives its passport only when that fails.
 3. **Add what joins the parts**, computed and not guessed:
    - the terms and the names that at least two of the described parts hold, from their stored counts (`node_terms`,
      `node_entities`), the `context.shared` leading ones of each: terms by their weight in the community's passport,
@@ -551,7 +552,7 @@ The answer is parsed at its end, as today, and is valid when:
 |---|---|
 | shape | a title; a `Links:` line whose numbers are those of parts and neighbours; a lead and at least two paragraphs after it |
 | length | the first paragraph within `output.lead_chars`; the whole text within `output.body_chars` |
-| marks | every mark is the number of a source; every paragraph after the first, the last excepted, carries at least one. Several numbers in one bracket, `[1, 2]`, are stored as a mark each; any other bracket with a number in it, `[1-3]`, is a miss |
+| marks | every mark is the number of a source, and the bracketed number of a listed part or neighbour gives way to its title; every paragraph after the first, the last excepted, carries at least one. Several numbers in one bracket, `[1, 2]`, are stored as a mark each; any other bracket with a number in it, `[1-3]`, is a miss |
 | language | most of the text's letters are of `language.script`: the script check of version 2, against the profile and not the sources. When the profile gives `own` and `foreign`, the text also holds more letters of `own` than of `foreign` |
 
 A miss takes the one repair, which states it; a second miss is `content_rejected`
@@ -886,6 +887,6 @@ quality.
 | NQ-7 | A description for an entity. | Not planned: an entity has no passport ([06 §7.2](../ssd/services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts)). The agent's profile flow writes one as a note ([Flows §4](05-reference-flows.md#4-profile-one-named-entity)). |
 | NQ-8 | A description in each reader's language, or in the language of the question. | Not offered: the profile names one language per corpus (section 5.5), and changing it is a change of profile. A text per language asked for would multiply the stored texts and their cost; opened by a corpus whose readers do not share a language. |
 | NQ-9 | The name layer in the entity profile. | Not counted (section 4.1). Decided with TQ-1 of the [Toolset](01-toolset-ssd.md#12-open-questions): a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. |
-| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Needed: a domain that reads less of its parts' descriptions, read again on the same nodes; if descriptions then read clearly better for domains too, `generate` for the pre-warmed levels is worth its calls. The default stays `passport` until the owner has read the sample. |
+| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Read again after the gate, with a domain reading the first paragraph of its parts' descriptions and their passports (section 5.3): on 15 domains these texts read better than those from passports on 12 and the same on 3, so `generate` for the pre-warmed domains is worth considering at its cost, up to 13 calls a domain. The default is `passport`. |
 | NQ-11 | A worker of its own for the pre-warm, so that the passport jobs do not wait for it. | Not planned while the default pre-warm is one level's calls (section 6.2). Reopened by a profile that pre-warms far more, with its measured time. |
 | NQ-12 | The rank of a node's leading names. | `chunks` times `of_item`, from the measurement of section 4.3: a count, and the rank of DE-3, lead with more hubs and fewer of the node's own names. It measures which names lead, not whether a reader is helped: read on the cards in increment A1. An unchanged node keeps the `of_item` of its basis while the corpus grows around it. |

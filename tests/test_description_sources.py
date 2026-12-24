@@ -57,7 +57,7 @@ BY_FOUR = (LEAD, JOINED, PARTS, REST)
 TEXT = "\n\n".join(BY_FOUR)
 CLOSING = "\n\nTitle: Meetings by a lake\nLinks:"
 OUTPUT, LANGUAGE = SOURCED["output"], SOURCED["language"]
-NAMED = ["One (2) shore", "Two"]  # the titles, as the request shows them, of the nodes listed after two sources, 3 and 4
+NAMED = ["One (2) shore", "Two"]  # the titles in the request of the nodes listed after two sources, 3 and 4
 UK = {"tag": "uk", "name": "Ukrainian", "script": "CYRILLIC", "own": "іїєґ", "foreign": "ыэъё"}
 UKRAINIAN = "Двоє друзів щоразу повертаються до одного озера, і про кожну їхню зустріч є окрема розповідь того дня [1]."
 RUSSIAN = (
@@ -165,12 +165,15 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(*BY_FOUR) + " 5, 2", "`Links:` names 5, 2, not"),  # without brackets, which only a source has
         (TEXT + "\n\nLinks:", "no `Title:`"),
         # the bracketed number of a node listed after the sources gives way to its title, which is no mark of its own
-        (paragraphs(LEAD, JOINED, PARTS, REST + " [3]."), (TEXT + ' ("One [2] shore").'.replace("[2]", "(2)"), [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3]."), (TEXT + ' ("One (2) shore").', [])),
         (paragraphs(LEAD, JOINED, PARTS, REST + "[4, 3]"), (TEXT + ' ("Two"; "One (2) shore")', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3][4][3]"), (TEXT + ' ("One (2) shore"; "Two")', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " See «Two» [4]."), (TEXT + " See «Two».", [])),  # named already
+        (paragraphs(LEAD, JOINED, PARTS, REST + " See Two [4][3]."), (TEXT + ' See Two ("One (2) shore").', [])),
         (paragraphs(LEAD, JOINED + " [4][2]", PARTS, REST), (TEXT.replace(JOINED, JOINED + ' [2] ("Two")'), [])),
         (paragraphs("[4] " + LEAD, JOINED, PARTS, REST), ('("Two") ' + TEXT, [])),
         (paragraphs(LEAD, JOINED, PARTS, REST + " [3][5]"), "its text marks 5, and"),  # one of them is in no list
-        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its paragraphs 2 have no mark"),  # of a source
+        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its paragraphs 2, .+ no mark"),  # no source's
     ],
 )
 def test_a_description_is_valid_in_its_shape_with_marks_that_name_its_sources(
@@ -226,9 +229,9 @@ def test_a_node_s_names_say_when_their_counts_are_lower_bounds() -> None:
 
 def test_a_part_s_description_names_its_own_sources_by_their_titles() -> None:
     part = {"node_ref": "concept:1", "described": True, "title": "T", "text": "Of a lake.\n\n[1][2] meet; so says [2]."}
-    made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0)
+    made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0, whole=True)
     assert "".join(made.pieces) == 'Of a lake.\n\n"One day", "Two" meet; so says "Two".'
-    long = sources._part(part | {"sources": [{"title": "a" * 1000}, {"title": "Two"}]}, 0.5, {}, 0)
+    long = sources._part(part | {"sources": [{"title": "a" * 1000}, {"title": "Two"}]}, 0.5, {}, 0, whole=True)
     assert f'"{"a" * 100}", "Two" meet' in "".join(long.pieces)  # repeated at each mark, so it is cut as a label is
 
 
@@ -243,7 +246,8 @@ def test_a_domain_reads_the_first_paragraph_of_a_part_s_description_and_then_its
     part |= {"described": True, "sources": [{"title": "One"}, {"title": "Two"}], "entity_profile": None}
     part |= {"top_terms": [{"term": "lake"}], "top_entities": [{"form": "Ada"}], "medoid_chunks": [{"chunk_id": 7}]}
     made = sources._part(part, 0.5, {7: {"text": "They met."}}, 0, whole=False)
-    assert made.pieces == ['Of a lake "Two".', "\n\nTerms: lake\nNames: Ada", "\n[…]\nThey met."]
+    assert made.pieces == ['Of a lake "Two".\n\nTerms: lake\nNames: Ada', "\n[…]\nThey met."]
+    assert "Terms: la" in made.shown(1, 28)  # cut inside its terms, as a passport is, and not before them
     assert (made.title, made.read) == ("T", "description") and "its terms, its names" in made.figures
     bare = sources._part(part | {"described": False}, 0.5, {7: {"text": "They met."}}, 0, whole=False)
     assert bare.pieces == ["Terms: lake\nNames: Ada", "\n[…]\nThey met."] and bare.read == "passport"
