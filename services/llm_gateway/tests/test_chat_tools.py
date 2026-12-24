@@ -205,6 +205,7 @@ TURN = {
     ],
     "replay": {"role": "assistant", "content": []},
 }
+SAID = {"role": "assistant", "content": "a", "replay": TURN["replay"]}  # a turn in text, of a request with tools
 RESULTS = results(TURN)
 MORE = {"role": "user", "content": "More."}
 
@@ -214,11 +215,13 @@ MORE = {"role": "user", "content": "More."}
     [
         ({"messages": [MORE, TURN, RESULTS[0]]}, "call call-2 is not answered"),
         ({"messages": [MORE, TURN, RESULTS[0], MORE]}, "call call-2 is not answered"),
+        ({"messages": [MORE, TURN, RESULTS[0], MORE, RESULTS[1]]}, "call call-2 is not answered"),
         ({"messages": [MORE, TURN, *RESULTS, RESULTS[1]]}, "no call call-2 waits for an answer"),
         ({"messages": [MORE, TURN, RESULTS[0], RESULTS[1] | {"tool_call_id": "call-3"}]}, "no call call-3 waits"),
         ({"messages": [MORE, RESULTS[0]]}, "no call call-1 waits for an answer"),
         ({"messages": [MORE, {k: v for k, v in TURN.items() if k != "replay"}, *RESULTS]}, "goes back with its replay"),
         ({"messages": [MORE, TURN, *RESULTS], "tools": []}, "a history of tool calls needs its tools"),
+        ({"messages": [MORE, SAID, MORE], "tools": []}, "a history of tool calls needs its tools"),
         ({"messages": [MORE, {"role": "assistant", "content": "a"}]}, "ends with a user"),
         ({"stream": True}, "an answer with tools is not streamed"),
         ({"tools": [tool("odd", {"type": "object", "properties": {"a": {}}})]}, "the schema of tool odd"),
