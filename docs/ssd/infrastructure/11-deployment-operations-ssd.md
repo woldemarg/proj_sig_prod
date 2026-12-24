@@ -97,6 +97,14 @@ flowchart TB
 
 Only the reverse proxy is reachable from outside. `description-api` and `llm-gateway` are internal.
 
+[Proposed] A ninth service, the agent, is designed and not built (section 9 of its
+[Runtime](../../agent/04-agent-runtime-ssd.md)). It is a service of its own: one online deployable, `agent-api`,
+stateless and replicated, in its own container. Users reach it through the reverse proxy; it calls `navigation-api`
+and `llm-gateway`, and keeps its state in a schema `agent` of the same PostgreSQL. It reaches no model server and no
+blob store. A second deployable of the same service, a server that offers the graph tools to outside agents, is
+foreseen later (section 6.1 of its [Toolset](../../agent/01-toolset-ssd.md)). Both enter the diagram and the tables
+of this section in the pull request that builds them.
+
 ### 2.1 Reference packaging
 
 | Stage of the roadmap | Packaging | Why |

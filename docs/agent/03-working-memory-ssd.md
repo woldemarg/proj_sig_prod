@@ -132,6 +132,7 @@ describes the link as ended.[^c4410]
 | `status` | `draft` as written; `stable` once the turn's answer used it; `deprecated` when a later step contradicts it | the format |
 | `basis` | the epoch and the run the note was read from | an extension key |
 | `scope` | the scope a finding was drawn from ([Toolset §4](01-toolset-ssd.md#4-the-scope)), so the finding can be run again | an extension key |
+| `continues` | the path of the note this one goes on from, when a table outgrew one body | an extension key |
 
 Rules:
 
@@ -148,14 +149,21 @@ Rules:
 - **A count rests on the scope.** A statement of how many chunks, in which nodes, comes from `facet` or `map` and has
   no chunk to cite; nor has a statement that a part of the corpus holds nothing. Its evidence is the note's `scope`
   and `basis`, which let it be counted again, and the nodes and entities it names, which it cites as sources where
-  it names any. So a finding with a `scope` needs no other source, and a finding without one needs a source.
+  it names any. So a finding with a `scope` needs no other source, and a finding without one needs a source. A scope
+  with a `dated` or a `kind` clause reads the documents' metadata as it stands: its count is the same at its basis
+  only while no document of the scope was registered again ([Toolset §4.2](01-toolset-ssd.md#42-belonging)).
 - **A list gathered over many steps is one note.** An answer that is a list or a table (the items found, each with
   what was found about it) is kept as one `finding` whose body is a table: a row per item, each row with its
   footnote. Rows are added as they are confirmed, by `insert` at the end. A body that is full is continued in a
-  second note, which the first names; at 8,000 characters a body holds some 70 to 100 short rows. Forty notes of one
-  row each would serve the index and nothing else: after a hand-off, and at a budget's end, the answer is written
-  from the notes themselves, within a bound ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)), so what the answer
-  needs must sit in few of them.
+  second note, created with `continues` naming the first: the full note needs no further write, and the service
+  knows a table's notes and their order without reading a sentence. A note has at most one continuation, so a table
+  is a chain. At 8,000 characters a body holds some 70 to 100 short rows, and fewer rows of several columns. Forty
+  notes of one row each would serve the index and nothing else: after a hand-off, and at a budget's end, the answer
+  is written from the notes themselves, within a bound ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)), so what
+  the answer needs must sit in few of them.
+- **An answer keeps what it included.** The body of a table note that an answer includes is copied into the stored
+  answer ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). The note stays free to grow, to
+  be renamed or to be deprecated in a later turn, and no stored answer changes with it.
 - **A contradicted note is deprecated, not deleted**, and says what replaced it. The log then stays true and the
   answer leaves it out.
 - **No score.** The format keeps none, and a number the model made up for its own confidence would be read as a
@@ -176,7 +184,7 @@ One tool with a `command`:
 | Command | Input | Does |
 |---|---|---|
 | `view` | `path?` | without a path: the index. With one: the note as a file. `log.md`: the last steps. |
-| `create` | `path`, `type`, `title`, `description`, `body`, `resource?`, `tags?`, `sources?`, `scope?` | writes a new note; refused when the path exists |
+| `create` | `path`, `type`, `title`, `description`, `body`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note; refused when the path exists |
 | `str_replace` | `path`, `old`, `new`, `sources?` | replaces text of the body; `old` must occur exactly once |
 | `insert` | `path`, `line`, `text`, `sources?` | inserts text into the body at a line; `line` 0 is the start and `-1` the end, so a row is added without reading the note first |
 | `delete` | `path` | removes a note; `plan.md` cannot be removed |
@@ -190,6 +198,8 @@ One tool with a `command`:
 - **The front matter is not edited as text.** `create` takes its fields as arguments, and `str_replace` and `insert`
   may add `sources`; the service renders the YAML. A model cannot leave a note with front matter that does not parse.
 - `status` has two writers: the loop sets `stable`, and `deprecate` sets `deprecated`. No other command changes it.
+- `continues` is set by `create` and kept true by the service: when a note is renamed, the note that continues it
+  names its new path; when one is deleted, the note that continued it continues what the deleted one continued.
 - Every result is short: the path, what changed, and the note's index line when it changed. The whole index comes
   with an opening and not with every write: a workspace of 40 notes has an index of about 10,000 characters, and
   thirty writes would carry it thirty times. A refusal is an error with the rule
@@ -202,7 +212,8 @@ Validation, on every write:
 | Rule | Value |
 |---|---|
 | a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of lower-case letters, digits and hyphens, `.md`; `index.md` and `log.md` are reserved |
-| sizes | a description at most 200 characters; a body at most 8,000; a workspace at most 200 notes (starting values) |
+| sizes | a description at most 200 characters; a body at most 8,000; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
+| `continues` | names a note of the workspace of the same `type`, not `plan.md`, that no other note continues |
 | type rules | the table of section 4 |
 | sources | each `resource` meets the citation rule in the session's ledger (section 5); each footnote in the body names a source of the note |
 | scope | it parses by the grammar of [Toolset §4](01-toolset-ssd.md#4-the-scope), and every reference in it is in the session's ledger |
@@ -289,7 +300,7 @@ The session workspace is built so that the library is an addition: the same note
 
 | Level | Expectation |
 |---|---|
-| Unit | each command on a hand-built workspace, `insert` at the start, at a line and at the end; the validation table, one case per rule; a note rendered as a file and parsed back gives the same fields |
+| Unit | each command on a hand-built workspace, `insert` at the start, at a line and at the end; the validation table, one case per rule; a chain of three notes after a rename and after a deletion in its middle; a note rendered as a file and parsed back gives the same fields |
 | Integration | a write and its step commit together; two replicas see one workspace; a deleted session leaves no note |
 | Contract | the tool's schema; the export's JSON and archive |
 

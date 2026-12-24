@@ -25,6 +25,15 @@ stays this service's code, what of the library is left out, and what was run to 
 scripted model, nothing of the agent. [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow) says how a
 turn is traced in MLflow: by the graph, with text cut to sizes and MLflow's own telemetry off.
 
+Revised 2026-12-24 after the review of that day's revision, and on the owner's directions for the service's place.
+The review's points are settled in the documents: a stored answer keeps its own copy of a note it includes; a long
+table runs over several notes and is named once; a `date` or a `kind` of another form counts as none, and both are
+read as the document stands; the corpus's document facts have an operation of their own; the gate reads list
+precision and differences. The agent is a service of its own, in its own container, and reaches a model only
+through the gateway ([Runtime §9](04-agent-runtime-ssd.md#9-deployment-and-configuration)). Its graph tools are
+kept as one catalogue apart from the loop, so that a server of the Model Context Protocol can later offer them to
+outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)).
+
 ---
 
 ## What this set is for
@@ -128,8 +137,9 @@ The register with alternatives is [Overview §10](00-agent-overview.md#10-decisi
 | AG-11 | A guarded SQL tool | not offered; reopened only by questions the tools cannot answer |
 | AG-12 | A model with a small window | a turn fits its model's window by construction, with a profile per window size checked against the route's; 64,000 tokens is the smallest size with room to spare, 32,000 the floor |
 | AG-13 | A list of hundreds of rows, and a report built on lists | the same loop: the list from the entity layer, each row read from the text and kept in a table note that the answer includes; no relations extracted at indexing |
-| AG-14 | Time, and a document's kind | two keys of a document's metadata, `date` and `kind`, supplied by the loader; the scope filters by them and results show them |
+| AG-14 | Time, and a document's kind | two keys of a document's metadata, `date` and `kind`, supplied by the loader; the scope filters by them and results show them; read as the document carries them now, a value of another form counting as none |
 | AG-15 | What runs the loop | a graph of the LangGraph library inside the service: the graph, its state and its stream first; its fan-out, pause and saver when workers, a waiting turn or a stored turn are built. The ready agent loops built on it, its tracing and its hosted platform are not used. A turn's trace is taken by MLflow's tracing of the graph, with text cut to sizes |
+| AG-16 | The tools for outside agents | later, a server of the Model Context Protocol as a second deployable of the service; until then the graph tools are kept as one catalogue apart from the loop, so that the server adds a transport and no copy |
 
 ---
 

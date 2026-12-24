@@ -290,10 +290,10 @@ text: a role, what is provided, a place. X may be one thing among many in the co
 | 2 | `facet {X's passages}, by entity, labels [T]`; `facet {X's documents}, by entity, labels [T]` | the names of type T in X's passages, and in its documents wherever they stand, each with its chunks, `of_item` and status; each list's `total` | `findings/x-candidates.md`: a line per name: its reference, the distance it was found at, its chunks there |
 | 3 | the same calls with their `cursor`, until `total` is reached or the plan says where to stop | the rest of both lists | lines added; the plan says to which page, and why there |
 | 4 | for eight candidates, in one step: `read {X's documents} ∧ mentions {the name}, around 1` | what the text says the name is to X | — |
-| 5 | `notes insert findings/x-roster.md`, eight rows; `notes str_replace plan.md`; step 4's calls for the next eight | the next eight's passages | a row per name: what it is to X and the chunk that says so, or "named, no tie stated"; how far down the candidates the table has come |
+| 5 | `notes insert findings/x-roster.md`, eight rows; `notes str_replace plan.md`; step 4's calls for the next eight | the next eight's passages | a row per name: what it is to X and the chunk that says so, or "named, no tie stated"; how far down the candidates the table has come. A note that is full goes on in a new one, created with `continues` |
 | 6… | step 5 until the candidates are through | | |
 | 7 | for rows whose names look alike: `find_entities` by the words they share; `facet mentions {one}, by document` beside the same for the other | whether two rows are one: the same documents, the same company of names | rows merged, each merge stated in the table |
-| last | the answer | a summary; the table, by its note's name; the names with no tie stated; where the list was cut | the table note becomes `stable` |
+| last | the answer | a summary; the table, by the name of its first note; the names with no tie stated; where the list was cut | the table's notes become `stable` |
 
 What makes it work:
 
@@ -318,9 +318,12 @@ What makes it work:
 - **A column the graph does not hold** (a role, a place, a legal form) is read from the same passages. Where the
   corpus has a type for it, `facet mentions {the name}, by entity, labels [location]` gives the candidates for the
   column without reading.
-- **The answer names its table.** A line `[[findings/x-roster.md]]` stands for the note's body
-  ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). The model does not write two hundred
-  rows a second time, and the reader gets them whole.
+- **The answer names its table, once.** A line `[[findings/x-roster.md]]` stands for the note's body and for the
+  bodies of the notes that continue it
+  ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)): a body holds 8,000 characters, so two
+  hundred rows are three notes or more. The model does not write the rows a second time, and the reader gets them
+  whole. The stored answer keeps its own copy of them, so a second turn that adds rows leaves the first turn's
+  answer as it was.
 - **When X is the whole corpus**, its documents are all the documents and the two lists of step 2 are every name of
   type T. The roster is then the sweep of section 3 with a table: step 2 is asked per domain
   (`facet in community:<d>, by entity, labels [T]`), the third distance, and a row says which domain it came from.
@@ -328,8 +331,10 @@ What makes it work:
 The arithmetic, computed from the profile's bounds and not run: after the listing, eight rows a step. A list of 200
 rows is about 25 steps of reading and writing; with the listing, the merging and a hand-off about every fifth step
 on the largest profile, about 40 model steps. That is the starting budget's 40 steps with nothing to spare, and well
-over its two million tokens, since each of those steps sends a prompt of some tens of thousands. A list of this
-size needs a higher budget, or a second turn that goes on from the plan
+over its two million tokens, since each of those steps sends a prompt of some tens of thousands. The budget of
+seconds is likely met before either: 600 seconds over 40 steps is 15 seconds a step, for a model call with such a
+prompt and eight reads. A list of this size needs a budget higher in all three, or a second turn that goes on from
+the plan
 ([Runtime §3.1](04-agent-runtime-ssd.md#31-agent-profile), RQ-7). On the 64,000 profile most steps are followed by a
 hand-off and the same list takes about half as many steps again; on the 32,000 profile a step holds two such reads.
 A long list is not a question for a small window.
@@ -461,7 +466,7 @@ The specification's rule for any claimed improvement is a control and a paired c
 
 | Corpus | Use |
 |---|---|
-| **A planted corpus**, generated: documents assembled from neutral filler text into which known facts are planted: entities of each type with invented names, placed in known documents; pairs that co-occur in known chunks; names that cross known groups of documents; a name with two spellings; two things with one name; a subject carried by passages that hold no planted name, in two languages; a question answered in parts by several known groups of documents, two of the groups joined by a planted name; an item whose parts are listed in one document and named, without the item, in documents of another group, where each such document names an organization in another of its passages and gives a detail of it as plain text, one part being a designation with marks; a set of organizations tied to one item: some named in the item's passages, some only elsewhere in its documents, one under two spellings, one named in those documents with no tie to the item, each of the others with a stated role; two items, one with one provider and one with three; one thing whose stated value differs between two groups of documents, once with a later date on one source and once with no date on either; one thing whose state is told in documents of three dates. Its documents carry a `date` and a `kind` | exact scoring: for every question the expected names, documents and chunks are known |
+| **A planted corpus**, generated: documents assembled from neutral filler text into which known facts are planted: entities of each type with invented names, placed in known documents; pairs that co-occur in known chunks; names that cross known groups of documents; a name with two spellings; two things with one name; a subject carried by passages that hold no planted name, in two languages; a question answered in parts by several known groups of documents, two of the groups joined by a planted name; an item whose parts are listed in one document and named, without the item, in documents of another group, where each such document names an organization in another of its passages and gives a detail of it as plain text, one part being a designation with marks; a set of organizations tied to one item: some named in the item's passages, some only elsewhere in its documents, one under two spellings, one named in those documents with no tie to the item, each of the others with a stated role; two items, one with one provider and one with three; one item tied to more names than one note's body holds; one thing whose stated value differs between two groups of documents, once with a later date on one source and once with no date on either; one thing whose state is told in documents of three dates. Its documents carry a `date` and a `kind` | exact scoring: for every question the expected names, documents and chunks are known |
 | **The reference corpus** [Existing] | a reviewed sample of answers, as descriptions are reviewed (D-2 of [06 §12](../ssd/services/06-description-reconciliation-ssd.md#12-open-questions-and-decisions)); its text stays outside the repository |
 
 ### 7.2 Questions and the baseline
@@ -476,7 +481,7 @@ starts from `find_entities` and reads the entity's 20 leading chunks.
 
 | Measure | Read as |
 |---|---|
-| recall | the share of a question's planted items (names, documents, links) that the answer states |
+| recall | the share of a question's planted items (names, documents, links) that the answer states; not read on comparison questions, which `differences` judges |
 | support | the share of the answer's cited chunks that hold the planted fact they are cited for |
 | grounding | the share of citations valid against the ledger; expected to be all of them |
 | false merges | on the two-things-one-name questions: answers that mixed them |
@@ -486,14 +491,20 @@ starts from `find_entities` and reads the entity's 20 leading chunks.
 
 ### 7.4 The gate
 
-Fixed before the first run and written into the increment's plan, with the margins as numbers:
+Fixed before the first run and written into the increment's plan, with the margins, the floor and the counts as
+numbers:
 
-1. On sweep, profile, roster and comparison questions the agent's recall exceeds the better baseline's by the margin,
-   with support not lower, by a paired comparison over the questions.
+1. On sweep, profile and roster questions the agent's recall exceeds the better baseline's by the margin, with
+   support not lower, by a paired comparison over the questions.
 2. On focused questions the agent is not worse than the baseline beyond the margin. If it is not better either,
    focused questions are routed to the baseline path, which costs one model call.
 3. Grounding is complete, and the security case of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance)
    passes.
+4. On roster questions list precision is not below the floor. Recall alone is met by listing every name of the
+   item's documents, the planted bystander among them.
+5. Comparison questions are judged by `differences` and not by recall: the planted disagreements are reported with
+   both their sources, and no planted revision is reported as a contradiction, each within its stated count of
+   misses.
 
 An `agent` profile is offered to a corpus only when the gate holds for it. A result below the gate is reported as it
 is; the profile then stays unbound and the map is unchanged.
@@ -504,6 +515,6 @@ is; the profile then stays unbound and the map is unchanged.
 
 | # | Topic | Status |
 |---|---|---|
-| FQ-1 | The margins of the gate. | To be fixed with the planted corpus's size, as numbers in the increment's plan, before the first run with a provider ([Roadmap §3](06-roadmap.md#a5-agent-service)). A margin chosen after the numbers are seen is not a gate. |
+| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | To be fixed with the planted corpus's size, as numbers in the increment's plan, before the first run with a provider ([Roadmap §3](06-roadmap.md#a5-agent-service)). A margin chosen after the numbers are seen is not a gate. |
 | FQ-2 | Who writes the planted corpus's filler text. | A generator with a fixed seed and neutral vocabulary; no chat model, so that the corpus does not favour the model that is then tested on it. |
 | FQ-3 | Comparing two nodes or two entities. | One thing described in several places is walked as section 5.6. Two nodes or two entities side by side are not walked: two profiles and a `facet` with both; added if analysts ask it often. |

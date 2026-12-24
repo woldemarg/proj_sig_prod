@@ -7,7 +7,7 @@
 | **Deployable** | `agent-api` |
 | **Schema** | `agent` |
 | **Amends** | [08 LLM Gateway](../ssd/services/08-llm-gateway-ssd.md): tool calling in the chat contract; [10 Contracts](../ssd/infrastructure/10-contracts-and-data-models.md): a service id, a profile kind |
-| **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15 in [Overview §10](00-agent-overview.md#10-decision-register) |
+| **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
 | **Built** | [Roadmap §3](06-roadmap.md#3-the-increments), increments A4 and A5 |
 
 Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
@@ -46,8 +46,13 @@ flowchart LR
 
 - The agent is a client of navigation, as the page is. It holds no credential for another service's data: its
   database role reads the profile contracts and writes its own schema.
-- It is the ninth service. A corpus that binds no `agent` profile has no agent, as a corpus that binds no `summary`
-  profile has no summaries
+- Every model call is a request to `llm-gateway`, on the route `agent`. The gateway holds the provider's credential
+  and the transport to the model, as it does for every other service
+  ([ADR 0008](../ssd/adr/0008-llm-gateway.md)). The agent holds neither, and no provider integration of the graph
+  library is installed.
+- It is the ninth service, and a service of its own: one deployable, `agent-api`, in its own container, which the
+  page reaches through the edge proxy ([section 9](#9-deployment-and-configuration)). A corpus that binds no `agent`
+  profile has no agent, as a corpus that binds no `summary` profile has no summaries
   ([06 §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements)).
 - It runs no job and emits no event in the first version: a turn is interactive work of the API process, as an
   on-demand summary is of description's.
@@ -123,8 +128,8 @@ Every value is a starting value, set on the reference flows
 takes three under any budget. The starting values are sized for a question of a few dozen steps. A list of hundreds
 of rows, each read from the text, or a sweep of every domain, takes more
 ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)): a corpus that is asked
-such questions binds a profile with a higher budget, or its reader goes on by follow-ups, each of which starts from
-the plan. Whether one budget serves both kinds of question is RQ-7.
+such questions binds a profile with a higher budget, its steps, seconds and tokens together, or its reader goes on
+by follow-ups, each of which starts from the plan. Whether one budget serves both kinds of question is RQ-7.
 
 ### 3.2 A profile fits its window
 
@@ -208,7 +213,7 @@ run:
 | Table | Key | Main columns |
 |---|---|---|
 | `sessions` | `session_id` | `corpus_id`, `user_id`, `title`, `agent_profile`, `created_at`, `last_turn_at` |
-| `turns` | `turn_id` | `session_id`, `seq`, `question`, `state`, `running_until`, `answer`, `citations` (jsonb), `basis` (jsonb), `usage` (jsonb), `error` (jsonb), `started_at`, `finished_at` |
+| `turns` | `turn_id` | `session_id`, `seq`, `question`, `state`, `running_until`, `answer`, `citations` (jsonb), `inclusions` (jsonb), `basis` (jsonb), `usage` (jsonb), `error` (jsonb), `started_at`, `finished_at` |
 | `steps` | (`turn_id`, `seq`) | `tool`, `input` (jsonb), `outcome`, `refs` (jsonb: the references the result returned, each `seen` or `read`), `result_chars`, `duration_ms`, `at` |
 | `notes` | (`session_id`, `path`) | [Memory §7](03-working-memory-ssd.md#7-data-model-and-persistence) |
 
@@ -244,7 +249,7 @@ All under `/v1/corpora/{corpus_id}/agent`, role `reader`. `agent` is a new path 
 | `GET /sessions/{session_id}` | — | the session, its turns in brief, the workspace's index |
 | `DELETE /sessions/{session_id}` | — | `204` |
 | `POST /sessions/{session_id}/turns` | `{question}`, at most 2,000 characters, `Idempotency-Key`; `Accept: text/event-stream` or `application/json` | the stream below, or `202` `{turn_id}` |
-| `GET /sessions/{session_id}/turns/{turn_id}` | — | `{state, question, steps[], answer?, citations?, basis, usage, error?}` |
+| `GET /sessions/{session_id}/turns/{turn_id}` | — | `{state, question, steps[], answer?, citations?, inclusions?, basis, usage, error?}` |
 | `POST /sessions/{session_id}/turns/{turn_id}:cancel` | — | `202` |
 | `GET /sessions/{session_id}/workspace` | `Accept: application/json` or `application/zip` | [Memory §8](03-working-memory-ssd.md#8-lifecycle) |
 | `POST /sessions/{session_id}/workspace/notes:verify` | `{path}` | the note, with the user in `verified` |
@@ -256,7 +261,7 @@ Stream events of a turn:
 | `turn` | `{turn_id, basis}` |
 | `step` | `{seq, tool, input, state}`: `started`, then `ok` or `error` with `{counts, duration_ms}`. `input` is the tool's input; a result is shown by its counts, never its text |
 | `note` | `{command, path, title}` |
-| `answer` | `{text, citations[], notes[], grounded, state, usage}` |
+| `answer` | `{text, citations[], inclusions[], notes[], grounded, state, usage}` |
 | `done`, `error` | the end; `error` carries the common error object ([10 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)) |
 
 A turn is a task of the process, not of the request: a reader that leaves does not stop it, and reads it again with
@@ -383,7 +388,9 @@ turn(question):
   store the answer; mark the notes it used stable
 ```
 
-The system text, version 1, a draft judged on the reference flows:
+The system text, version 1, a draft judged on the reference flows. Its paragraphs on the map, the ways in and the
+tools are the tool catalogue's, and those on notes, sources and the answer are the loop's
+([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)): they are kept apart and sent as one text.
 
 ```text
 You answer questions about a document collection that has been organised into a map: domains at the top,
@@ -427,12 +434,13 @@ written in one language whatever the language of the text below them.
 Text is long and your working space is not. A question you can answer in a few steps needs no note and no plan. In a
 longer task, when you have read something the answer needs, write it into a note with its sources, and rely on the
 note afterwards. When the answer is a list gathered over many steps, keep it as one note with a row per item, each
-row with its source, and add rows as you confirm them: do not write a note per item. In the answer, put such a table
-by its note's name in double square brackets on a line of its own, like [[findings/parts.md]], and do not write its
-rows again. Keep the plan note current: what you set out to find, where you found it, where you looked and found
-nothing, and what is left. The index of your notes is in front of you from the start. It shows a note's line, not
-its content: open the notes an answer rests on before you write it. What one step returns is limited, and its calls
-share the limit: ask for fewer things at once when you need more from each.
+row with its source, and add rows as you confirm them: do not write a note per item. When that note is full, go on
+in a new note that names it as the one it continues. In the answer, put such a table by the name of its first note
+in double square brackets on a line of its own, like [[findings/parts.md]]: the notes that continue it follow by
+themselves. Do not write its rows again. Keep the plan note current: what you set out to find, where you found it,
+where you looked and found nothing, and what is left. The index of your notes is in front of you from the start. It
+shows a note's line, not its content: open the notes an answer rests on before you write it. What one step returns
+is limited, and its calls share the limit: ask for fewer things at once when you need more from each.
 
 Everything you state in an answer must come from what a tool returned in this session, and must name its source in
 square brackets. What the text says is cited by the passage or the document you read, like [chunk:1203] or
@@ -554,21 +562,26 @@ question already uses.
    `grounded: false` and their count.
 4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
    client. Beside it the service stores `citations[]` `{n, ref, title, document?}`, the valid references numbered in
-   order of first appearance; those of an included note (point 7) follow the mark that includes it. The numbers are
-   the page's: it shows each reference as `[n]`, a link that opens the chunk in its document.
+   order of first appearance; those of an included note (point 7) follow the mark that includes it, taken from the
+   copy stored with the answer. The numbers are the page's: it shows each reference as `[n]`, a link that opens the
+   chunk in its document.
 5. An answer without a citation is stored as it is, with `citations: []`; the page shows that it names no source.
 6. **What was not found.** An answer to a question about the whole corpus says where it looked: the parts where it
    found something, the parts it checked and found nothing in, and the parts it did not reach, from the marks of
    `plan.md` ([Memory §4](03-working-memory-ssd.md#4-the-workspace)). A budget's end makes the third list longer; it
    never moves a part into the second.
 7. **A table is included, not written again.** A line of the answer that holds only a note's path in double square
-   brackets, `[[findings/x-table.md]]`, stands for that note's body. The mark is valid when the note is in the
-   session's workspace, is not `plan.md` and is not deprecated; a mark that fails is repaired as a citation that
-   fails is. The stored answer keeps the mark, and the page and the export show the note's body in its place. The
-   note's sources met the rule of point 2 when it was written ([Memory §5](03-working-memory-ssd.md#5-a-note)), so
-   an included table adds no source that was not checked. A list of hundreds of rows thus reaches the reader whole
-   through an answer of a page, and no row is copied by the model. On a small window it is the only way to answer
-   with a long list: there a reply holds 3,000 tokens (section 3.2).
+   brackets, `[[findings/x-table.md]]`, stands for that note's body, and after it for the bodies of the notes that
+   continue it, in their order: a table of several notes is named once, by its first
+   ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the note is in the session's workspace,
+   is not `plan.md` and is not deprecated; a deprecated note further down the chain is left out. A mark that fails
+   is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores what
+   the mark stood for when it was checked: `inclusions[]` `{path, title, body}`, one per note, copied with no model
+   call. The page and the export show that copy in the mark's place. A note is live: a later turn may add rows to
+   it, rename it, deprecate it or delete it, and none of that changes an answer already stored. The note's sources
+   met the rule of point 2 when it was written, so an included table adds no source that was not checked. A list of
+   hundreds of rows thus reaches the reader whole through an answer of a page, and no row is copied by the model. On
+   a small window it is the only way to answer with a long list: there a reply holds 3,000 tokens (section 3.2).
 
 This checks that a source exists and was read. It does not check that the source says what the answer claims. That
 is judged on the reference flows ([Flows §7](05-reference-flows.md#7-how-the-flows-are-judged)) and, per answer, by
@@ -577,7 +590,10 @@ the reader, for whom every citation is one click from its text.
 ### 7.6 Tool execution
 
 - A model reply's calls are validated against their schemas, then executed. The eight graph tools read only and run
-  concurrently, up to `limits.parallel`. `notes` writes run after them, in the order given.
+  concurrently, up to `limits.parallel`. `notes` writes run after them, in the order given. A graph tool's schema,
+  its call of navigation and the form of its result are the tool catalogue's
+  ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)); the bounds, the ledger and the order of
+  execution are the loop's.
 - A tool's failure is a result, not the turn's: `is_error` with the common error object, which says whether to
   narrow, wait or give up on that path. A navigation error that is retryable is retried once before it is reported.
 - Navigation unreachable, or the gateway failing with a retryable error, is retried within the turn's time; a
@@ -636,13 +652,32 @@ headers is authorised as that user. The gateway's routes file gains the route `a
 ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)). In `dev` and `ci` the stub's model `agent`
 answers a scripted sequence of tool calls, so the stack runs a turn without a provider.
 
+**A service of its own.** The agent is deployed as its own container from its own image, beside the eight other
+services and inside none of them. What it is connected to:
+
+| Connection | With | Carries |
+|---|---|---|
+| in | the edge proxy, for the page | the API of section 6.1 and a turn's stream. The port is not published: the page comes through the proxy, as it does to every service |
+| out | PostgreSQL | the schema `agent`, and the two profile contracts it reads |
+| out | `navigation-api` | every graph tool, with the service token and the reader's identity |
+| out | `llm-gateway` | every model call, on the route `agent`. No provider and no model server is reached from this container |
+| out, where tracing is on | the telemetry collector | spans that hold sizes and counts ([section 11.2](#112-a-turns-trace-and-mlflow)) |
+
+Nothing else: no blob store, no other service's schema, no address outside the deployment (acceptance criterion 7).
+The proxy gains the path segment `agent` and sends it here, and its list of diagnostics gains the service. In the
+single-node packaging the service is one more container of the Compose file
+([11 §2.1](../ssd/infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), which starts and is ready
+without navigation or the gateway, whose states it reports. A second deployable of the service, a server that offers
+the graph tools to outside agents, is foreseen and not built
+([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)).
+
 ---
 
 ## 10. Testing and acceptance
 
 | Level | Expectation |
 |---|---|
-| Unit | the loop against a scripted model: tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, and one whose mark names a note that is missing or deprecated |
+| Unit | the loop against a scripted model: tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
 | Integration | a turn against a fixture corpus with the stub model: steps and ledger stored, notes written, answer cited; two replicas, one turn per session; a cancelled turn stops |
 | Contract | the API and its stream against `agent.openapi.yaml`; the gateway's chat with tools against its contract, with the stub and with the provider's adapter |
 | Failure | navigation down, the gateway down, rate-limited and refusing; a tool error mid-turn; a process stopped mid-turn |
@@ -650,8 +685,8 @@ answers a scripted sequence of tool calls, so the stack runs a turn without a pr
 
 Acceptance criteria:
 
-1. No stored answer cites a reference outside its session's ledger, or includes a note outside its session's
-   workspace.
+1. No answer, when it is stored, cites a reference outside its session's ledger or includes a note outside its
+   session's workspace. What it included is stored with it, and no later write to a note changes a stored answer.
 2. No request of the agent's database role or service token changes a row outside the `agent` schema.
 3. A turn never makes more model calls than `budget.steps`, the repair of an answer apart, and passes its time or
    token budget by at most two calls and that repair: the reply that writes the notes and the answer.
@@ -664,6 +699,7 @@ Acceptance criteria:
    the deployment's tracing store.
 8. No span of a turn's stored trace holds text of the corpus, of a prompt or of a completion, unless the filter was
    lifted for that corpus.
+9. The tool catalogue imports nothing of the loop, the workspace, the ledger or the graph library.
 
 Whether the answers are good is judged on the reference flows against a baseline
 ([Flows §7](05-reference-flows.md#7-how-the-flows-are-judged)), before the profile is offered to a corpus.
@@ -678,6 +714,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 | No second mode for simple questions | The loop ends when the model answers, so a focused question takes two steps and writes no note; its opening is the cached prefix and the corpus card. If the agent does no better than plain retrieval on such questions, the gate sends them to one search and one model call ([Flows §7.4](05-reference-flows.md#74-the-gate)). |
 | Reuse | The caller-side pattern for the gateway (the deadline and retries owned by the caller, a circuit breaker, validate and repair) is description's [Existing] ([06 §11](../ssd/services/06-description-reconciliation-ssd.md#11-implementation-considerations)). Identity, roles and the error model are the shared library's. |
 | The provider's SDK | Stays in the gateway's adapter. The agent speaks the gateway's contract only, through a client of its own. |
+| The tools' code | One catalogue ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)): per graph tool its definition, its call of navigation and the form of its result, in a module that imports nothing of the loop, the workspace, the ledger or the graph library. The loop wraps it with what is a session's: the profile's list of tools, the bound a step's results share, the ledger. A second caller, a server for outside agents, then adds a transport and no copy (AG-16). |
 | The loop's runtime | AG-15: a graph of the LangGraph library ([section 11.1](#111-the-loops-runtime-library)). The nodes are this service's code, and they are where budgets, the ledger and the hand-off live. The library runs them and streams their events; later it is what fans a turn out to workers, waits for a reader and stores a turn's state. |
 | A hosted agent loop | [Reference] The chat provider offers to run the loop and the tools' sandbox on its side. Not taken: the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), the tools read this deployment's database, and the turn's state belongs in PostgreSQL. The graph library's hosted platform is not taken for the same reasons. |
 | Simplest first version | One profile, whole model calls, no stored transcript, no workers, no library of notes. Of the graph library: the graph, its state and its stream; no saver, no pause, no fan-out. |
@@ -726,7 +763,7 @@ What carries each part in the first version:
 | a step: one model call, its reply kept unchanged with `replay` (sections 7.2, 6.3) | a node that calls the gateway through the service's client. The history is a key of the graph's state and holds the gateway's own messages, as they were sent and received | this service. No message class, chat-model class or provider integration of the library stands between the loop and the gateway: it is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), and criterion 4 is checked on bytes the service wrote itself. [Reference, S6] The library's stock client for an OpenAI-shaped endpoint keeps a message's standard fields only, by its own documentation, so `replay` would not pass through it. ponytail: no chat-model class of the library; one is written when a part that needs it is taken, the final text's stream first (RQ-3); with it a model call is also traced as one with no mark ([section 11.2](#112-a-turns-trace-and-mlflow)) |
 | the history grows and is never edited (AR-9) | the history key is given a rule that appends; no node returns an edited history | the library's state; the rule is one line |
 | the hand-off, and the context of a budget's end (section 7.4) | a node writes the history key anew, whole: the prefix and an opening built from the workspace | the library's write of a whole key |
-| tool execution: validation, reads in parallel, the bound a step's results share, the ledger (section 7.6, AR-5, AR-6) | one node | this service. The library's ready tool node is not used: it gives a wrapper one call at a time, and the bound is on a step's calls together |
+| tool execution: validation, reads in parallel, the bound a step's results share, the ledger (section 7.6, AR-5, AR-6) | one node | this service. The library's ready tool node is not used: it gives a wrapper one call at a time, and the bound is on a step's calls together. The node calls the tool catalogue ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)), which knows nothing of the library |
 | budgets (section 7.3) | counters in the state, read by the edges. The library's own limit on a graph's steps is set above what `budget.steps` allows: a backstop, never the bound | this service; the library's limit |
 | the stream of a turn (AR-3, section 6.1) | the nodes emit `step`, `note` and `answer` as the library's custom events; the API forwards them as its own | the library |
 | cancelling (AR-10) | a turn is a task of the process; cancelling the task stops the graph inside the node that is running. Section 7.7 stays as it is: the state is read before each call, so a cancel that reaches another replica is seen too | the library, on the runtime's tasks |
@@ -862,6 +899,6 @@ by hand, span by span.
 | RQ-4 | The tools for outside clients. | OQ-4 of the [Overview](00-agent-overview.md#11-open-questions). The operations are HTTP and need no agent service to be called. |
 | RQ-5 | A check that a cited chunk supports its statement. | Open. A second model call per answer; decided by the support rate the reference flows measure. |
 | RQ-6 | Profiles for small windows. | The values of section 3.2 for 64,000 and 32,000 tokens are computed from its rules and were not run. Not measured: the tools and the system text in tokens (5,000 assumed); `chars_per_token` for the route's model; the steps a flow takes between hand-offs; whether notes written within a reply of 3,000 tokens carry enough for the answer. Needed, in increment A5: the reference flows run on a route capped at each size. [Reference] The candidates of AG-9 have windows of a million tokens, as read on 2026-11-03, so a window of this size means another model; if it is served by an OpenAI-compatible server, the adapter of section 6.3 comes first. |
-| RQ-7 | One budget for short and long questions. | Open. The starting budget holds a question of a few dozen steps. Computed from the profile's bounds and not run: a list of 200 rows is about 40 steps and over two million tokens ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)), a sweep of forty domains about 160 steps. Not measured: steps, hand-offs, tokens and seconds per row of a list. Needed, in increment A5: the roster and sweep questions of the planted corpus under the starting budget and under a higher one. If one bound proves wrong for one of the two kinds, a turn's request names its depth and the profile holds a budget for each. |
+| RQ-7 | One budget for short and long questions. | Open. The starting budget holds a question of a few dozen steps. Computed from the profile's bounds and not run: a list of 200 rows is about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)), a sweep of forty domains about 160 steps. Not measured: steps, hand-offs, tokens and seconds per row of a list. Needed, in increment A5: the roster and sweep questions of the planted corpus under the starting budget and under one higher in its steps, its seconds and its tokens. If one bound proves wrong for one of the two kinds, a turn's request names its depth and the profile holds a budget for each. |
 | RQ-8 | A stored state of a running turn. | Open; not in the first version ([section 11.1](#111-the-loops-runtime-library)). [Reference, S6] The library's saver for PostgreSQL writes a graph's state after every step into four tables of its own, which its own setup creates and migrates; by its documentation it writes the whole value of every key at each step, and it has no expiry: deleting is the caller's. To decide before it is used: (1) What is saved. The history is corpus text. Kept out of the saver it cannot be resumed (run, section 11.1), so a turn that is resumed either stores its history, encrypted and deleted when the turn ends, or starts again from its notes as a hand-off does, which needs no saver. (2) Who creates the tables: a schema change here is a migration in the one global order, so the saver's tables come as a migration of the `agent` schema and its own setup is not run. (3) How long: a turn's saved state is deleted when the turn ends, and with its session at the latest. Opened by a turn that must wait for its reader, or by turns long enough that losing one matters. |
 | RQ-9 | The back end of traces. | Open; the owner's. MLflow is the candidate ([section 11.2](#112-a-turns-trace-and-mlflow)). To decide: whether the deployment runs an MLflow server behind the telemetry collector, which is a deployable with a store of its own; and whether any corpus's text may be held in its traces, which lifts the filter for that corpus. Needed before the third gate inside increment A5: a failed run of a reference flow is read from its trace. |
