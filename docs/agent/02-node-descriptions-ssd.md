@@ -215,10 +215,10 @@ A topic is described from documents: which, and what the request says of them, i
 - **A floor beside the share.** The sources are the documents of the highest share of the topic among those of which a
   fifth or more of the chunks lies in it: the documents that are, in good part, about this topic. When fewer pass, the
   list is filled by share alone.
-- **The floor counts chunks, not weight.** A chunk's weight is divided among up to three topics and a document spreads
-  over many, so few documents put a fifth of their weight into one topic. [Measured] On the corpus of section 11.1 a
-  document's chunks reach a median of 11 topics; three documents pass a floor of 0.2 in 51 % of the topics counted in
-  chunks and in 19 % counted in weight, and none passes in 26 % and in 60 %.
+- **The floor counts chunks, not weight.** A chunk's weight is divided among up to `top_k_assign` topics, three in every
+  shipped growth profile, and a document spreads over many, so few documents put a fifth of their weight into one topic.
+  [Measured] On the corpus of section 11.1 a document's chunks reach a median of 11 topics; three documents pass a floor
+  of 0.2 in 51 % of the topics counted in chunks and in 19 % counted in weight, and none passes in 26 % and in 60 %.
 - **The figures are material for the text.** A topic whose three sources hold 70 % of it and are each mostly about it is
   a tight one; a topic spread thinly over two hundred documents, none of which passes the floor, is a recurring theme
   or a loose grouping, and the description should read differently. The model is given the numbers to say which.
@@ -445,7 +445,7 @@ Built, and specified where the contracts are:
 | Area | Requirement |
 |---|---|
 | Cost | Bounded per node (section 5.4) and paid once per node and basis. To measure in use: the share of requests served from cache. |
-| Scalability | `node_entities` is bounded twice: by `entities.kept_per_node` rows per concept, 500 million at a hundred thousand topics, and, far below that, by three times the corpus's mention links, since a chunk activates at most three concepts. [Measured] 336,204 rows for the 1,172 concepts that mention an entity, beside 247,595 rows of `node_terms`. The concept passports' refresh is, after the analytics run, the step that grows most with a corpus ([report](../reports/lifelong-demo.md#the-pace-by-step)); that run came before the entity profile, whose own part in it is to be measured in [Stage 5](../ssd/12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24). |
+| Scalability | `node_entities` is bounded twice: by `entities.kept_per_node` rows per concept, 500 million at a hundred thousand topics, and, far below that, by `top_k_assign` times the corpus's mention links, since a chunk activates at most that many concepts, three in every shipped growth profile. [Measured] 336,204 rows for the 1,172 concepts that mention an entity, beside 247,595 rows of `node_terms`. The concept passports' refresh is, after the analytics run, the step that grows most with a corpus ([report](../reports/lifelong-demo.md#the-pace-by-step)); that run came before the entity profile, whose own part in it is to be measured in [Stage 5](../ssd/12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24). |
 | Security | A description carries more corpus text to the provider than a summary did; a corpus whose text may not leave binds no `summary` profile ([06 §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements)). |
 
 ---

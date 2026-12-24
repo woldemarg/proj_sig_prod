@@ -325,7 +325,8 @@ stage names that refresh. It is one run on one stack, a batch of about 880 chunk
 
 1. Bound the resolver's projection (item 7): the automaton or the `lexical` mode.
 2. Bound the concept passports' refresh, after reading what in it grows: its share of concepts refreshed a batch, or
-   the cost of one. It becomes an item of this stage.
+   the cost of one. It joins the table above when the owner accepts this order; until then the stage counts sixteen
+   items.
 3. `reanalyse` (item 14), then `reextract` and `rebuild_corpus` (item 13): existing corpora cannot take the profiles
    that already ship.
 4. The vector index with its partitions (item 9).
@@ -334,6 +335,10 @@ stage names that refresh. It is one run on one stack, a batch of about 880 chunk
 6. On a product need only: parsers and the adaptive chunker (items 10 and 5), the merging profiles (item 4), the
    extractor's optimisations (item 11). The caps (item 12) and the routing (item 6) wait for evidence that asks for
    them.
+7. With what brings the need: the running limits (item 15) with the first deployment where several corpora share a model
+   server, the timers (item 15) with consolidation, which item 4 brings.
+
+What is left of the two calibrations (items 2 and 3) and the measurements (item 16) wait for the scale corpus.
 
 **Needs the owner or the operator:** a scale corpus (P-1), without which no gate stated per million chunks can be
 claimed; the GPU on which the throughput gate is read, now that the recommended placement runs the models on servers

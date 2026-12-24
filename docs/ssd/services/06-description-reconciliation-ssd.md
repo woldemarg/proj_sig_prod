@@ -841,12 +841,12 @@ them runs ([07 §6.1](07-navigation-ssd.md#61-http-navigation-api-public-through
 `ig_common.documents`). Those with at least `context.document_floor` of their current chunks in the topic come first;
 the others fill the list up to `context.documents`, by share alone; the sources are numbered in the ranking's order. So
 they are the head of that list where its first documents pass the floor, and documents further down it where not. The
-floor counts chunks and not weight: a chunk's weight is divided among up to three topics, so by weight few documents
-pass. A source's text is the document's current chunks in the topic, in their order in it: an overlap of two chunks
-once, by their offsets, and chunks left out between two marked `[…]`. A node without a document to rank, its chunks
-weighing nothing, takes the documents of its first `context.chunks` representative chunks, the current ones, with a
-share of 0; so does a community with no part to be written from (below). A node with no such chunk either is `failed`
-(`not_found`), and no request is sent.
+floor counts chunks and not weight: a chunk's weight is divided among up to `top_k_assign` topics (3 in every shipped
+growth profile), so by weight few documents pass. A source's text is the document's current chunks in the topic, in
+their order in it: an overlap of two chunks once, by their offsets, and chunks left out between two marked `[…]`. A node
+without a document to rank, its chunks weighing nothing, takes the documents of its first `context.chunks`
+representative chunks, the current ones, with a share of 0; so does a community with no part to be written from (below).
+A node with no such chunk either is `failed` (`not_found`), and no request is sent.
 
 [Proposed, PL-139] *A community's sources* are its parts in the run its passport is based on: a level-1 community's
 concepts, a level-2 community's level-1 communities. They are ranked by their memberships, a concept's member count and
