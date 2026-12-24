@@ -223,6 +223,10 @@ test("the document's view marks the chunk, scrolls to it, and links only an http
     showDocument(panel, chunk(uri, section));
     assert.equal(find(panel, "a").length, 0, String(uri));
   }
+  const told = () => find(panel, "p")[0].textContent;
+  assert.equal(told(), "chunk 4 · part 1");
+  showDocument(panel, { ...chunk(null, section), retired: true }); // of a version the document has left
+  assert.equal(told(), "chunk 4 · part 1 · retired");
   showDocument(panel, chunk(null, null)); // no section: the chunk's own text, all of it marked
   assert.equal(find(panel, "mark")[0].textContent, "b\u{1F600}c");
   delete globalThis.document;

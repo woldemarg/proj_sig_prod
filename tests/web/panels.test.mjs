@@ -223,6 +223,8 @@ test("a description's marks open its sources, its line says how much of the node
   const buttons = (node) => (node.tag === "button" ? [node] : (node.children ?? []).flatMap(buttons));
   buttons(panel).find((mark) => mark.textContent === "[1]").onclick();
   assert.deepEqual(opened, ["concept:2", 7]);
+  const [, closed] = shown([{ ref: "document:d", title: "Text", share: 0.5 }]); // written before a source had its chunk
+  assert.deepEqual([closed.children.some((c) => c.tag === "button"), closed.children.includes("[1]")], [false, true]);
   assert.equal(shown([])[0].textContent, "current");
   const [earlier, whole] = shown(null); // an earlier version's text, without sources
   assert.equal(earlier.textContent, "current");

@@ -578,8 +578,10 @@ a description each mark `[n]` is a button titled by the source it names: a docum
 node, which the source names (`chunk_id`), and a part opens its own panel. Beside the state the panel says how many of
 the node's documents or parts it was written from and what share of the node they hold, the sum of the sources' shares,
 unless that is 0; for an `upgradable` text the button says that it is written again from the parts' descriptions. A mark
-that names no source, and a text without `sources`, are shown as they are. Opening another
-panel aborts the stream; the generation it started goes on and is stored (PL-91). The reverse proxy answers a request for an existing file of `web/`, and the root as
+that names no source or a document stored without its chunk, and a text without `sources`, are shown as they are. A
+document opens at the chunk the text was written from, also once a later version of the document has retired it, and the
+panel then says `retired`. Opening another panel aborts the stream; the generation it started goes on and is stored
+(PL-91). The reverse proxy answers a request for an existing file of `web/`, and the root as
 its `index.html`, without a token, before its refusal of an anonymous request: the files hold no secret. Every other
 path behaves as before: `/v1/` and the diagnostics refuse an anonymous request, and an unknown path is the proxy's
 `not_found`. Only a `GET` or `HEAD` takes that route, and its answers carry the security headers of 11 §6 (PL-82). The

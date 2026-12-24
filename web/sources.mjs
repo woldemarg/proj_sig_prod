@@ -109,7 +109,7 @@ export function showDocument(panel, chunk) {
   const page = el("p", undefined, { className: "text document" });
   page.append(before, mark, after);
   const parts = [];
-  const where = `chunk ${chunk.chunk_id} · part ${chunk.ordinal + 1}`;
+  const where = `chunk ${chunk.chunk_id} · part ${chunk.ordinal + 1}${chunk.retired ? " · retired" : ""}`;
   parts.push(el("h2", chunk.document.title), el("p", where, { className: "meta" }));
   const uri = chunk.document.source_uri;
   if (uri && /^https?:\/\//i.test(uri)) parts.push(el("a", uri, { href: uri, target: "_blank", rel: "noopener" }));
