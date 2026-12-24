@@ -19,6 +19,12 @@ thing described in several places, are walked as flows of their own
 [§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); what they ask of the tools is
 in [Toolset §4](01-toolset-ssd.md#4-the-scope) and [§5.6](01-toolset-ssd.md#56-read). Nothing of it was run.
 
+Revised 2026-12-24 for the loop's runtime: the loop is to run as a graph of the LangGraph library (AG-15).
+[Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) maps each part of the design onto it, and lists what
+stays this service's code, what of the library is left out, and what was run to check the fit: the library against a
+scripted model, nothing of the agent. [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow) says how a
+turn is traced in MLflow: by the graph, with text cut to sizes and MLflow's own telemetry off.
+
 ---
 
 ## What this set is for
@@ -123,6 +129,7 @@ The register with alternatives is [Overview §10](00-agent-overview.md#10-decisi
 | AG-12 | A model with a small window | a turn fits its model's window by construction, with a profile per window size checked against the route's; 64,000 tokens is the smallest size with room to spare, 32,000 the floor |
 | AG-13 | A list of hundreds of rows, and a report built on lists | the same loop: the list from the entity layer, each row read from the text and kept in a table note that the answer includes; no relations extracted at indexing |
 | AG-14 | Time, and a document's kind | two keys of a document's metadata, `date` and `kind`, supplied by the loader; the scope filters by them and results show them |
+| AG-15 | What runs the loop | a graph of the LangGraph library inside the service: the graph, its state and its stream first; its fan-out, pause and saver when workers, a waiting turn or a stored turn are built. The ready agent loops built on it, its tracing and its hosted platform are not used. A turn's trace is taken by MLflow's tracing of the graph, with text cut to sizes |
 
 ---
 

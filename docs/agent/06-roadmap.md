@@ -108,11 +108,11 @@ the same file twice.
 | | |
 |---|---|
 | **Specification** | [Runtime](04-agent-runtime-ssd.md), [Memory](03-working-memory-ssd.md), [Toolset §5](01-toolset-ssd.md#5-the-tools) |
-| **Builds** | the service, its schema and role; the loop, budgets, the ledger and the citation check; a note included in an answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream; the page's question panel with steps, answer, citations and workspace; the planted corpus and its questions |
+| **Builds** | the service, its schema and role; the loop as a graph of the LangGraph library ([Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)), budgets, the ledger and the citation check; a turn's trace, with text cut to sizes, where a collector is deployed ([Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow)); a note included in an answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream; the page's question panel with steps, answer, citations and workspace; the planted corpus and its questions |
 | **Gate** | the acceptance criteria of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance) and [Memory §11](03-working-memory-ssd.md#11-testing-and-acceptance); criterion 6 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance); the gate of [Flows §7.4](05-reference-flows.md#74-the-gate), whose margins (FQ-1) are numbers in the increment's plan before the first run with a provider |
 | **Tells us** | AG-9: steps, tokens and quality per model; whether one loop carries a sweep (AG-8); the tools and the system text in tokens, and the steps between hand-offs at each window size (RQ-6); steps and tokens per row of a list, and whether one budget serves short and long questions (RQ-7) |
-| **Needs decided** | AG-1, AG-6, AG-8, AG-13; AG-9 is decided by its result |
-| **Gates inside** | three, each passed before the next part is begun, so that a broken loop is found in its first week and not at the end. (1) The loop against the stub with two tools (`search`, `read`), which is the focused flow: the unit and failure rows of Runtime §10, and its criterion 6: on each starting profile a scripted model that asks for the most never sends a request past the window. (2) `notes`, the ledger, the citation check and the other tools: the criteria of Memory §11 and criterion 6 of Toolset §10. (3) The page, the planted corpus with its questions and margins, then the runs with a provider: the gate of Flows §7.4 |
+| **Needs decided** | AG-1, AG-6, AG-8, AG-13, AG-15; AG-9 is decided by its result |
+| **Gates inside** | three, each passed before the next part is begun, so that a broken loop is found in its first week and not at the end. (1) The loop against the stub with two tools (`search`, `read`), which is the focused flow: the unit and failure rows of Runtime §10, its criterion 6: on each starting profile a scripted model that asks for the most never sends a request past the window; and its criterion 7: a turn opens no connection but to the database, navigation and the gateway. (2) `notes`, the ledger, the citation check and the other tools: the criteria of Memory §11 and criterion 6 of Toolset §10. (3) The page, the planted corpus with its questions and margins, then the runs with a provider: the gate of Flows §7.4 |
 
 ### A6. Later
 
@@ -121,6 +121,7 @@ Each is opened by evidence from A5, not by this plan:
 | Item | Opened by |
 |---|---|
 | Workers per domain | a sweep that runs out of budget on a real corpus (AG-8) |
+| A stored state of a running turn | a turn that must wait for its reader, or turns long enough that losing one matters (RQ-8 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions)) |
 | A library of verified notes | analysts verifying notes and asking for them in the next session (AG-10) |
 | Streaming the final text | a reader's wait for the answer after the steps end (RQ-3) |
 | The tools for outside clients | a product decision (OQ-4) |
@@ -145,6 +146,8 @@ Each is opened by evidence from A5, not by this plan:
 | binding an `agent` profile to a corpus | AG-9, and the gate of [Flows §7.4](05-reference-flows.md#74-the-gate) | the owner, on the measurements |
 | A3 | AG-14: a document's `date` and `kind`, read from its metadata by the scope and shown in results | the owner |
 | A5 | AG-13: a list is answered by the same loop, from a table note that the answer includes | the owner |
+| A5 | AG-15: the loop runs as a graph of the LangGraph library; the first version takes the graph, its state and its stream only | the owner: stated as the direction on 2026-12-24, if the design fits the library |
+| the third gate inside A5 | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
 | loading a corpus that will be asked for lists and comparisons | its entity types, chosen from the kinds its questions list ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134); what its loader writes as a document's `date` and `kind`, and what it turns a source of rows into ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), A4 and A5) | the owner |
 
 A1 to A3 are worth building whatever is decided on AG-1: they are the description function and the read operations of
@@ -188,6 +191,7 @@ Every schema change is a new migration; none edits an earlier one.
 | Sources that are rows outweigh the prose. | Domains whose terms are a table's values; names marked with no sentence around them. | The loader's decision, outside this set: what such a source is turned into before it is chunked (A4). The agent's side is `kind`, which keeps such documents in a scope or out of it. |
 | The documents carry no date. | The corpus's facts: few or no dated documents. | A question of time is answered from what the text says of its own time, and says so (L6). |
 | Split names distort a list, and the counts made over it. | On the planted corpus, the rows an answer gives for one planted organization; on a real corpus, the merges a list needed. | OQ-2: a resolution profile that drops a name's legal form and keys a registry number ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)); it belongs to the `entity` service. |
+| The graph library changes under the loop, or one of the packages it brings has a fault. | An update of the pin breaks the unit tests of Runtime §10; an advisory against a package the service does not call. | The pin moves on purpose, and the first gate inside A5 runs those tests on the services' Python before anything is built on the graph. The nodes are functions of this service and the graph is a page: the loop of Runtime §7.2 can be run by hand again with no change to a node ([Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)). |
 
 ---
 

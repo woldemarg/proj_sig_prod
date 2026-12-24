@@ -39,10 +39,14 @@ level-2 community. A **node** is any of the three.
 | S3 | Two Microsoft Research posts: "GraphRAG: Unlocking LLM discovery on narrative private data" (2024-02-13) and "Introducing DRIFT Search" (2024-10-31) | section 5.1, 5.2 |
 | S4 | The Open Knowledge Format: a Google Cloud post (2026-06-12, version 0.1) and the specification's version 0.2 in the `knowledge-catalog` repository, whose copy is a frozen snapshot | section 5.3; [Memory](03-working-memory-ssd.md) |
 | S5 | Claude's developer documentation: the memory tool, context editing, compaction, tool use, prompt caching | section 5.4; [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
+| S6 | LangGraph: the library's documentation and repository, its packages as the package index lists them, and the source of version 1.3.6 as installed, read on 2026-12-24; that version run on the services' Python against a scripted model, with no network and no database. For the alternatives to it: their packages as the package index lists them on that day, and Pydantic AI's version 2.84 as installed, read and not run | section 5.5; [Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) |
+| S7 | MLflow: its packages as the package index lists them and the source of version 3.19.0 as installed, read on 2026-12-24; its tracing run on a graph of S6's library against a local store, with a scripted model and no server | [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow) |
 
-Limits of the evidence: S2 to S5 were read, not run. GraphRAG's paper was not read; where the documentation is silent
-this set says so. No measurement of an agent on this graph exists yet: every number about the agent is a starting
-value.
+Limits of the evidence: S2 to S5 were read, not run. S6 was read, and run for the checks that
+[Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) lists, with no provider and no database behind it; S7
+likewise, for [Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow). GraphRAG's paper was not read;
+where the documentation is silent this set says so. No measurement of an agent on this graph exists yet: every number
+about the agent is a starting value.
 
 ---
 
@@ -215,6 +219,24 @@ stable prefix.
 provider-neutral ([08](../ssd/services/08-llm-gateway-ssd.md)), so the loop reduces its context by its own rule
 ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
 
+### 5.5 LangGraph
+
+[Reference, S6] LangGraph is a library that runs an agent's loop as a graph: functions over one typed state, with
+edges chosen by the state. Around that it offers a stream of events from a running graph, a fan-out of one node's work
+to many with the results gathered, a pause that waits for a person, and a saver that stores the state after every step
+so that a run can be resumed. A ready agent loop with middleware, a larger ready agent and a hosted platform with a
+tracing service are built on it, as separate packages and services. [Reference, S7] MLflow's tracing follows a graph
+of it by one call, a span per node ([Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow)).
+
+**Taken:** the graph, its state and its stream, as the runtime of the loop (AG-15), and with them a turn's trace;
+later, when the need is shown, the fan-out for workers per domain, and the pause and the saver for a turn that waits
+or must survive a restart ([Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)).
+
+**Not taken:** the ready agent loops, whose rules for a long context (summarising, clearing old results) are the
+ones this set replaces with a hand-off through the notes; the library's message classes and provider integrations,
+since the gateway is the only path to a model; its long-term store, since notes are rows of the `agent` schema; its
+tracing service and its hosted platform, since corpus text leaves the deployment only for the gateway's provider.
+
 ---
 
 ## 6. The agent in one page
@@ -248,7 +270,8 @@ Three parts:
 
 The loop ([Runtime §7](04-agent-runtime-ssd.md#7-processing-logic)): the model reads the question, the corpus's top
 level and the workspace's index; it calls tools, in parallel where it can; it writes notes; it stops within a budget and
-answers from its notes, citing chunks and documents that a tool returned.
+answers from its notes, citing chunks and documents that a tool returned. It runs as a graph of the LangGraph library
+inside the service (AG-15).
 
 ---
 
@@ -321,6 +344,8 @@ Eight families of question. [Flows](05-reference-flows.md) walks one of each thr
 | AG-12 | A turn fits the window of its model by construction: one bound on the results of a step, a bounded opening, a hand-off through the notes, and the answer at a budget's end written from the notes. A profile is sized for a window and checked against the route's before a turn starts. | Proposed | a large-window model only, which lets the window choose the model; the provider's own clearing or summarising of old results, which ties the loop to one provider; cutting old results out of the history, which breaks the replayed turn (AR-9) | [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window), [§7.4](04-agent-runtime-ssd.md#74-context) |
 | AG-13 | A list, and a report built on lists, is answered by the same loop: the list is drawn from the entity layer page by page, each row's tie is read from the text, the rows are kept in a table note, and the answer includes the note. | Proposed | relations and attributes extracted by a chat model at indexing and queried as rows, which is a model call per chunk (K3, K4) and still reads what it did not foresee; a map-reduce over every chunk of a scope, whose cost grows with the scope and not with the answer; a report pipeline beside the agent, a second loop to build and to judge; a larger reply, which copies every row through the model | [Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding) |
 | AG-14 | A question of time, or of what kind a document is, rests on two keys of the document's metadata, `date` and `kind`, which the loader supplies. The scope filters by them, a result shows them, and documents can be listed newest first. | Proposed | dates as entities, which date a passage and not a document, and which the default extractor no longer marks ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-127); a date read from each document's text by a chat model at loading (K3); no notion of time, which leaves "what is current" to the wording of a search | [Toolset §4.2](01-toolset-ssd.md#42-belonging), [Flows §5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place) |
+
+| AG-15 | The loop runs as a graph of the LangGraph library inside `agent-api`. The first version takes the graph, its state and its stream; the fan-out, the pause and the saver are taken when workers, a waiting turn or a stored turn are built. The nodes, the gateway's client, tool execution and every store stay this service's code. A turn's trace is the graph's: taken by MLflow's tracing of the library, with text cut to sizes ([Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow)). | Proposed; the owner's direction of 2026-12-24, if the design fits the library, which the Runtime checks | the loop written by hand, this set's earlier choice: near equal for the first version, with a turn's trace marked by hand, while workers, a pause and a stored turn would each be written here; the library's ready agent loop or `deepagents`, whose own rules for a long context and own workspace would stand in place of this set's; Pydantic AI, a lighter library, whose ready loop would hold this set's rules as fittings and not as nodes; a durable-execution engine under a hand-written loop, which answers only a turn that survives a restart; a provider's own agent kit or hosted loop, against [ADR 0008](../ssd/adr/0008-llm-gateway.md) | [Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library) |
 
 An accepted decision that changes the architecture, as AG-1 does, becomes a decision record in
 [`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others, AG-4 and AG-5 among them, become a
