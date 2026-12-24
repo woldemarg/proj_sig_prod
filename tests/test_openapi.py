@@ -46,7 +46,19 @@ APIS: dict[str, Callable[[], FastAPI]] = {
     "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}
-KEYWORDS = "pattern enum const minimum maximum minLength maxLength minItems maxItems format default".split()
+KEYWORDS = {
+    "pattern",
+    "enum",
+    "const",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "format",
+    "default",
+}
 
 
 def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
