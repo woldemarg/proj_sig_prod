@@ -34,7 +34,6 @@ from pydantic import Field, PositiveFloat, model_validator
 
 from ig_llm_gateway import chat, vertex
 from ig_llm_gateway.wire import (
-    PUBLISHED,
     Caller,
     ChatChoice,
     ChatChunk,
@@ -665,7 +664,7 @@ def create(
         """What each route resolves to. Callers compare it with their bound profile at start-up."""
         return Routes(
             routes=[
-                RouteInfo(route=key, provider=route.backend, **route.model_dump(include=PUBLISHED))
+                RouteInfo(route=key, provider=route.backend, **route.model_dump(include=set(RouteInfo.model_fields)))
                 for key, route in config.routes.items()
                 if caller in route.callers
             ]

@@ -121,21 +121,9 @@ def inlined(model: type[BaseModel]) -> dict[str, Any]:
     return dict(resolved(schema))
 
 
-# what a caller reads of a route besides its key and provider: not its timeouts, concurrency, fallback or callers
-PUBLISHED = {
-    "capability",
-    "model",
-    "max_tokens",
-    "context_tokens",
-    "dimensions",
-    "normalize",
-    "query_prefix",
-    "passage_prefix",
-    "max_batch",
-}
-
-
 class RouteInfo(BaseModel):
+    """What a caller reads of a route: not its timeouts, concurrency, fallback or callers."""
+
     route: RouteKey
     capability: Literal["chat", "embeddings"]
     provider: str
