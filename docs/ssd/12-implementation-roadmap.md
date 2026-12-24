@@ -127,7 +127,8 @@ a concept's chunks mention each entity and counts its entities by type (migratio
 communities' profiles; A1.3 builds the `repassport` campaign, which brings an existing corpus's passports to a new
 profile without a call of a model; A1.4 shows them, on the map as a card of each node and in its panel as a table by
 type. The A1 gate held on 2026-12-23 ([report](../reports/node-descriptions.md)). A2.1 writes a topic's description from
-its documents under version 3 of the summary prompt, a profile that no corpus binds yet (migration 0040).
+its documents under version 3 of the summary prompt, a profile that no corpus binds yet (migration 0040);
+A2.2 writes a community's and a domain's from their parts, what joins them and what they leave out.
 
 **Status on 2026-12-20.**
 

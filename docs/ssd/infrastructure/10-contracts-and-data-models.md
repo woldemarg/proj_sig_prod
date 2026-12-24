@@ -389,7 +389,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `analytics_api.communities_v1` | `analytics` | `run_id`, `community_id`, `corpus_id`, `level`, `parent_id`, `size` (concepts), `memberships` (the sum of its concepts' member counts: a chunk in several of them counts in each; PL-52), `status`, `born_run`, `last_run` (`run_id`, `parent_id`, `size` and `memberships` are null for a community with no kept run) | `description`, `navigation` |
 | `analytics_api.community_members_v1` | `analytics` | `run_id`, `concept_id`, `corpus_id`, `community_id` (level 1) | `description`, `navigation` |
 | `analytics_api.community_edges_v1` | `analytics` | `run_id`, `level`, `community_lo`, `community_hi`, `corpus_id`, `weight` | `description`, `navigation` |
-| `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `navigation` |
+| `analytics_api.supergraph_edges_v1` | `analytics` | `run_id`, `concept_lo`, `concept_hi`, `corpus_id`, `weight`, `w_semantic`, `w_entity` | `description`, `navigation` |
 | `analytics_api.lineage_v1` | `analytics` | `run_id`, `ordinal`, `corpus_id`, `level`, `event` (`continuation`, `birth`, `expansion`, `contraction`, `merge`, `split`, `death`), `from_ids`, `to_ids`, `jaccard` | `description`, `navigation` |
 | `analytics_api.health_reports_v1` | `analytics` | `run_id`, `layer`, `marker`, `corpus_id`, `value` | `navigation` (operators) |
 | `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at`, `entity_profile` | `navigation` |

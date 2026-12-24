@@ -196,11 +196,11 @@ def test_a_description_is_in_the_one_language_its_profile_names(
 def test_a_node_s_names_say_when_their_counts_are_lower_bounds() -> None:
     label = {"label": "NAME", "entities": 2, "chunks": 5, "density": 0.5, "top": [{"form": "Ada"}, {"form": "Bo"}]}
     told = "2 names, 5 mentions; leading: Ada, Bo"
-    assert generate.names({"capped": False, "labels": [label]}, []) == f"\n- NAME: {told}"
-    assert generate.names({"capped": True, "labels": [label]}, []) == f"\n- NAME: at least {told}"
+    assert sources.names({"capped": False, "labels": [label]}, []) == f"\n- NAME: {told}"
+    assert sources.names({"capped": True, "labels": [label]}, []) == f"\n- NAME: at least {told}"
     for without in (None, {"capped": False, "labels": []}):  # a passport of a profile without `entities.per_label`
-        assert generate.names(without, [{"form": "Ada"}, {"form": "Bo"}]) == "Ada, Bo"
-        assert generate.names(without, []) == "none"
+        assert sources.names(without, [{"form": "Ada"}, {"form": "Bo"}]) == "Ada, Bo"
+        assert sources.names(without, []) == "none"
 
 
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:
@@ -244,15 +244,15 @@ def test_a_profile_of_version_3_names_its_language(config: dict[str, Any], right
 
 
 def written(
-    url: str, node: str, config: dict[str, Any], *answers: Any, refresh: bool = False
+    url: str, node: str, config: dict[str, Any], *answers: Any, refresh: bool = False, profile: str = "summary:v3@x"
 ) -> tuple[str | None, Chat]:
     """`node` claimed and generated under `config`: the state written, and the gateway that answered."""
     chat = Chat(*answers)
     with connect(url, "description") as conn:
         conn.autocommit = True
-        token = summaries.claim(conn, "c", node, "summary:v3@x", LEASE, COOLDOWN, refresh)
+        token = summaries.claim(conn, "c", node, profile, LEASE, COOLDOWN, refresh)
         assert token is not None
-        state = generate.generate(conn, "c", node, token, ("summary:v3@x", config), asked(chat), "on_demand")
+        state = generate.generate(conn, "c", node, token, (profile, config), asked(chat), "on_demand")
     return state, chat
 
 
@@ -352,7 +352,7 @@ def test_a_long_topic_s_request_stays_within_its_bound_and_ends_a_source_at_a_ch
     for bound, whole in ((20_000, 3), (6_000, 2), (3_000, 0)):  # one chunk of the first document, two of the second
         config["context"]["max_input_tokens"] = bound
         with connect(url, "description") as conn:
-            made = generate.context(conn, "c", node, config)
+            made = generate.context(conn, "c", node, ("summary:v3@x", config))
         assert made is not None
         spent = sum(generate.tokens(m["content"], config["context"]["chars_per_token"]) for m in made.messages)
         assert spent <= bound and made.messages[1]["content"].count("word end") == whole
@@ -485,4 +485,4 @@ def test_a_cold_topic_costs_one_call_for_two_readers_at_once_and_none_for_the_ne
         again = caller.post(f"/v1/corpora/c/nodes/{node}/summary", headers=JSON, json={}).json()["summary"]
     assert [a.status_code for a in answers] == [202, 202] and len(chat.bodies) == 1
     assert again["text"] == TEXT and again["upgradable"] is False
-    assert again["sources"] == [{"of_item": None} | s for s in row(url, node)["sources"]]
+    assert again["sources"] == [{"of_item": None, "as": None} | s for s in row(url, node)["sources"]]

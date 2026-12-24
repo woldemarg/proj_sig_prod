@@ -142,6 +142,20 @@ def test_each_state_answers_as_06_6_1_says_and_every_generation_closes_with_its_
 
 
 @needs_database
+def test_what_stood_for_a_source_is_answered_under_the_contract_s_name(url: str, growth: str) -> None:
+    node, profile = ready(url)
+    assert profile is not None
+    plant(url, node, "fresh", profile)
+    given = [{"ref": "concept:7", "title": "One", "share": 0.5, "as": "passport"}]
+    with connect(url, "description") as conn:
+        conn.execute("UPDATE description.summaries SET sources = %s", (Jsonb(given),))
+    with opened(url, Chat()) as caller:
+        whole = caller.post(path(node), headers=JSON, json={}).json()["summary"]["sources"]
+        streamed = parsed(caller.post(path(node), headers=STREAM, json={}).text)[0][1]["sources"]
+    assert [{k: v for k, v in s.items() if v is not None} for s in whole] == given == streamed
+
+
+@needs_database
 def test_a_call_without_navigation_s_token_or_name_is_refused(url: str, growth: str) -> None:
     node, _ = ready(url)
     with opened(url, Chat()) as caller:
