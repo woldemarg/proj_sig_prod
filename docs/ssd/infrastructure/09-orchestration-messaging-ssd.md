@@ -259,30 +259,29 @@ binding then in force: the pass that closes the campaign goes on to read above t
 reconcile pass, and no timer fires before Stage 5), so the campaign's hold on its corpus is complete, across a
 scheduler restart too. A job source added later MUST honour it.
 
-**Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind
-([10 §5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage 2 there is no extraction, resolution or
-structural build. The per-batch kinds `extractor`, `resolution`, `structural` and `growth` are bound before the first
-batch is sealed, and which of them a corpus binds is then fixed: `PUT /v1/corpora/{corpus_id}` refuses with
-`conflict` to bind one that was unbound, because the earlier batches would lack the stage, and to unbind one that was
-bound, because it could never be bound again. Such a corpus is rebuilt (`rebuild_corpus`, section 8; IM-16, IM-22).
-From the same point no bound per-batch profile is changed in place either: the earlier batches were processed under
-it, and the change is a campaign (`reextract`, `reresolve`, `restructure` or `regrow`, section 8), which rebinds the
-corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20). The request waits for the corpus's
-scheduler lock, so it reads the binding after any rebinding in progress and cannot undo it (PL-39).
-A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first batch:
-that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24).
-The kinds of the coalesced job types are bindable from the stages that run those jobs: `analytics` from Stage 6 and
-`passport` from Stage 7 (IM-17, PL-51). From Stage 7 every kind is bindable (PL-73).
-[Proposed, PL-51, PL-66] Once a corpus has a job of `analytics.detect_communities`, in any state, the request
-refuses with `conflict` to change its `analytics` profile, and once it has a job of `description.refresh_concepts`,
-to change its `passport` profile, as it refuses the per-batch kinds after a sealed batch: a job runs under the
-profile it was enqueued with, and the run or the passports it makes would fix a profile the corpus no longer
-binds. A kind that the request's `profiles` omits counts as a change, since an omitted kind is unbound; [Proposed,
-PL-98] a request without `profiles` changes no binding of an existing corpus (section 3.2). Those kinds change
-by a campaign (section 8): `passport` by `repassport`, `analytics` by `reanalyse`, which arrives with the calibrated
-analytics profile (Stage 5).
-`summary` and `layout` change freely: a summary of another profile than the bound one reads as stale, and the next
-layout is built under the new one.
+**Unbound stages.** A rule enqueues a job only if the corpus has a bound profile of the job type's profile kind ([10
+§5.1](10-contracts-and-data-models.md#51-job-type-catalogue)). A stage without a bound profile creates no jobs: in Stage
+2 there is no extraction, resolution or structural build. The per-batch kinds `extractor`, `resolution`, `structural`
+and `growth` are bound before the first batch is sealed, and which of them a corpus binds is then fixed: `PUT
+/v1/corpora/{corpus_id}` refuses with `conflict` to bind one that was unbound, because the earlier batches would lack
+the stage, and to unbind one that was bound, because it could never be bound again. Such a corpus is rebuilt
+(`rebuild_corpus`, section 8; IM-16, IM-22). From the same point no bound per-batch profile is changed in place either:
+the earlier batches were processed under it, and the change is a campaign (`reextract`, `reresolve`, `restructure` or
+`regrow`, section 8), which rebinds the corpus at its switch; the request refuses it with `conflict` (IM-34, PL-20). The
+request waits for the corpus's scheduler lock, so it reads the binding after any rebinding in progress and cannot undo
+it (PL-39). A bound `chunking` or `embedding` profile is never changed or unbound in place, before or after the first
+batch: that change is a new corpus (section 8), and the request refuses it with `conflict` (IM-24). The kinds of the
+coalesced job types are bindable from the stages that run those jobs: `analytics` from Stage 6 and `passport` from Stage
+7 (IM-17, PL-51). From Stage 7 every kind is bindable (PL-73). [Proposed, PL-51, PL-66] Once a corpus has a job of
+`analytics.detect_communities`, in any state, the request refuses with `conflict` to change its `analytics` profile, and
+once it has a job of `description.refresh_concepts`, to change its `passport` profile, as it refuses the per-batch kinds
+after a sealed batch: a job runs under the profile it was enqueued with, and the run or the passports it makes would fix
+a profile the corpus no longer binds. A kind that the request's `profiles` omits counts as a change, since an omitted
+kind is unbound; [Proposed, PL-98] a request without `profiles` changes no binding of an existing corpus (section 3.2).
+Those kinds change by a campaign (section 8): `passport` by `repassport`, `analytics` by `reanalyse`, which is Stage 5's
+and not built, so that a corpus takes the calibrated analytics profile only as a new corpus today. `summary` and
+`layout` change freely: a summary of another profile than the bound one reads as stale, and the next layout is built
+under the new one.
 
 ### 6.1 Trigger rules
 
@@ -515,11 +514,11 @@ Rules (PL-19 to PL-22):
    Documents registered or changed on the old corpus after `ingestion.copy_documents` has started may not be carried over; the
    operator stops registration on the old corpus for the campaign. [Open] Whether the campaign should enforce that.
 
-Stages 3 and 4 build `reresolve`, `restructure` and `regrow`. Re-keying or merging entities in a `reresolve`
-(a resolution profile that does not key as `exact` does), `reextract` and `rebuild_corpus` arrive with Stage 5;
-`reanalyse` arrives with the calibrated analytics profile (Stage 5), not with Stage 6, which binds the kind: until then
-a bound `analytics` profile does not change once it has been used (section 6; PL-51). `repassport` is built with the
-passport's entity profile, which existing corpora reach by it (PL-135, PL-136).
+Stages 3 and 4 build `reresolve`, `restructure` and `regrow`. Re-keying or merging entities in a `reresolve` (a
+resolution profile that does not key as `exact` does), `reextract`, `rebuild_corpus` and `reanalyse` are Stage 5's and
+not built ([12 §3](../12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24)): until `reanalyse` is, a bound
+`analytics` profile does not change once it has been used (section 6; PL-51). `repassport` is built with the passport's
+entity profile, which existing corpora reach by it (PL-135, PL-136).
 
 `regrow` reproduces the prototype's only mode of operation, a deterministic replay (lac:
 `v3_combined_graph/engine.py`, `replay`), as an explicit maintenance operation.

@@ -137,8 +137,8 @@ separate at the top level. 35 of the 63 groups hold less than 80 % of one genre.
 
 ## The pace
 
-Seconds from a batch's seal to the end of its analytics run (the layout's build and the switch to the served run come
-after, a few seconds), by the corpus's current chunks:
+Seconds from a batch's seal to the end of its analytics run, by the corpus's current chunks (the community passports,
+the layout's build and the switch to the served run come after: [by step](#the-pace-by-step), below):
 
 | Current chunks | Steps | Median, s | Largest, s |
 |---|---:|---:|---:|
@@ -152,6 +152,45 @@ The two largest values under 10,000 chunks are the first and third epochs (138 s
 2 h 58 min from the first seal to the last run's end, of which 23 minutes were the stop described below. The median
 time between two seals was 133 s: the documents' processing, the wait above (52 s at the median over the run), the
 step's statistics and its frame.
+
+### The pace by step
+
+Read on 2026-12-24 from the run's job journal, in a copy of its database: each job's seconds from its start to its
+end, as medians over the same steps, by the corpus's current chunks. A step's batch adds a median of 844 to 892
+chunks in every column, so the columns differ by the corpus's size and not by the batch's. One run on one stack: the
+values say which step grows, not what a step costs elsewhere.
+
+| Job of a batch | under 10,000 | 10,000 to 20,000 | 20,000 to 30,000 | 30,000 to 40,000 | over 40,000 |
+|---|---:|---:|---:|---:|---:|
+| `entity.extract` | 9.2 | 9.1 | 9.1 | 8.7 | 9.2 |
+| `entity.resolve` | 3.9 | 23.9 | 30.4 | 52.0 | 70.7 |
+| `graph.build_structural` | 0.5 | 0.6 | 0.6 | 1.3 | 2.3 |
+| `graph.grow_latent` | 9.2 | 11.9 | 21.8 | 23.4 | 39.4 |
+| `analytics.detect_communities` | 0.6 | 2.2 | 3.7 | 4.9 | 5.8 |
+| `description.refresh_concepts` | 11.4 | 26.4 | 47.8 | 57.5 | 124.8 |
+| `description.refresh_communities` | 3.2 | 6.6 | 7.6 | 7.7 | 8.0 |
+
+The epoch's publication and the layout's build take 0.1 s at every size. Seconds from the seal, as medians:
+
+| Reached | under 10,000 | 10,000 to 20,000 | 20,000 to 30,000 | 30,000 to 40,000 | over 40,000 |
+|---|---:|---:|---:|---:|---:|
+| the epoch | 23 | 37 | 46 | 63 | 86 |
+| the end of the analytics run | 25 | 41 | 50 | 69 | 93 |
+| the end of the concept passports' refresh | 36 | 64 | 93 | 124 | 212 |
+| the end of the layout's build | 41 | 72 | 104 | 134 | 223 |
+
+- **Up to the run, the resolver sets the pace.** Extraction, resolution and the structural build follow one another
+  and the growth runs beside them, so the epoch waits for the longer of the two branches. Extraction holds at about
+  9 s a batch (a median of 94 chunks a second over the 62 batches that added chunks, on the remote server), while
+  resolution grows from 4 s to 71 s: for a batch's new forms it reads every earlier chunk again
+  ([03 §7.3](../ssd/services/03-entity-ssd.md#73-resolution)). The growth takes four times longer at the end than at
+  the start and stays the shorter branch. The journal does not say what inside a growth job takes that time.
+- **After the run, the concept passports do.** The community passports start when the concept passports of the epoch are
+  written, and the layout follows them. That refresh grows by the most seconds of all steps, from 11 s to 125 s, and
+  wrote 307 and 318 of the 1,200 concepts' passports after the last two batches that added chunks. So the map switches
+  to a batch's run a median of 41 s after its seal under 10,000 chunks and 223 s over 40,000, of which 130 s come after
+  the analytics run. The first version of this report gave that tail as a few seconds, which holds only for the smallest
+  corpus (16 s).
 
 ## The islands' places
 

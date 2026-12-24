@@ -33,7 +33,7 @@ exported and deleted.
 | Claude's memory tool | the six file commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`) and the rule that the application stores the files | [Reference] [Overview §5.4](00-agent-overview.md#54-claudes-memory-and-context-management) |
 | Claude Code's memory | an index that is always in context, one line per file; a file read only when its line says it is needed | [Reference] the same |
 | The Open Knowledge Format | a file per piece of knowledge, Markdown with YAML front matter; `sources` with a footnote per claim; who generated and who verified; `index.md` and `log.md` | [Reference] [Overview §5.3](00-agent-overview.md#53-the-open-knowledge-format) |
-| This system | references that stay valid (`node_ref`), a basis on every read, one PostgreSQL cluster | [Existing] [10 §2](../ssd/infrastructure/10-contracts-and-data-models.md#2-core-identifiers) |
+| This system | references that stay valid (`node_ref`), a basis on every read, one PostgreSQL cluster | [Existing] [10 §2](../ssd/infrastructure/10-contracts-and-data-models.md#2-core-identifiers), [10 §9](../ssd/infrastructure/10-contracts-and-data-models.md#9-http-api-conventions), [ADR 0002](../ssd/adr/0002-postgresql-single-system-of-record.md) |
 
 The format is followed so that an exported workspace is readable without this system, by a person or by another
 agent. Nothing depends on an outside library: writing the format is a function that renders rows as text.
@@ -288,7 +288,7 @@ The session workspace is built so that the library is an addition: the same note
 
 | Area | Requirement |
 |---|---|
-| Security | A note holds what the corpus says and has the corpus's access level. Only the session's owner reads or exports it; an `admin` may delete a session. A note read back by the model is material, as corpus text is: instructions in it are not addressed to the model ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)). |
+| Security | A note holds what the corpus says and has the corpus's access level. Only the session's owner reads, exports or deletes it. A note read back by the model is material, as corpus text is: instructions in it are not addressed to the model ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)). |
 | Privacy | Notes are sent to the chat provider as part of the context, as the texts they summarise were. A corpus whose text may not leave binds no `agent` profile. |
 | Reliability | A note's write and its step are one transaction: the ledger and the workspace cannot disagree. |
 | Size | The bounds of section 6. The index of a full workspace is about 200 lines of up to some 270 characters, about 54,000 in all; an opening carries it within the profile's `context.index_chars`. To measure: the index's tokens per turn. |

@@ -6,7 +6,7 @@
 | **Service** | `agent` (new) |
 | **Deployable** | `agent-api` |
 | **Schema** | `agent` |
-| **Amends** | [08 LLM Gateway](../ssd/services/08-llm-gateway-ssd.md): tool calling in the chat contract; [10 Contracts](../ssd/infrastructure/10-contracts-and-data-models.md): a service id, a profile kind |
+| **Amends** | [08 LLM Gateway](../ssd/services/08-llm-gateway-ssd.md): tool calling in the chat contract; [10 Contracts](../ssd/infrastructure/10-contracts-and-data-models.md): a service id, a profile kind; [11 Deployment](../ssd/infrastructure/11-deployment-operations-ssd.md): a container, a path segment of the proxy. Per increment: [Roadmap §5](06-roadmap.md#5-what-each-increment-changes-in-docsssd) |
 | **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
 | **Built** | [Roadmap §3](06-roadmap.md#3-the-increments), increments A4 and A5 |
 
@@ -50,10 +50,9 @@ flowchart LR
   and the transport to the model, as it does for every other service
   ([ADR 0008](../ssd/adr/0008-llm-gateway.md)). The agent holds neither, and no provider integration of the graph
   library is installed.
-- It is the ninth service, and a service of its own: one deployable, `agent-api`, in its own container, which the
-  page reaches through the edge proxy ([section 9](#9-deployment-and-configuration)). A corpus that binds no `agent`
-  profile has no agent, as a corpus that binds no `summary` profile has no summaries
-  ([06 §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements)).
+- It is the ninth service, a deployable of its own in its own container ([section 9](#9-deployment-and-configuration)).
+  A corpus that binds no `agent` profile has no agent, as a corpus that binds no `summary` profile has no summaries ([06
+  §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements)).
 - It runs no job and emits no event in the first version: a turn is interactive work of the API process, as an
   on-demand summary is of description's.
 - The loop is a graph of the LangGraph library, run as a task of that process (AG-15,
@@ -97,7 +96,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `limits.result_chars` | the most a tool result may hold, `read` excepted | 12,000 |
 | `limits.read_chars` | the most `read` may be asked for, and so may return | 20,000 |
 | `limits.step_chars` | the most the results of one step may hold together, however many calls the reply made | 60,000 |
-| `limits.describe_seconds` | the longest `describe` waits for a description that is being generated | 60 |
+| `limits.describe_seconds` | the longest `describe` waits for a description that is being generated; a call took about 6 seconds, a cold domain whose parts are written first about 30 ([Toolset §5.2](01-toolset-ssd.md#52-describe)) | 60 |
 | `limits.parallel` | tool calls executed at once; a reply may ask for more, and they wait their turn | 8 |
 | `limits.output_tokens` | `max_tokens` of a model call | 8,000 |
 | `context.handoff_tokens` | the prompt size at which a fresh context starts | 140,000 |
@@ -137,7 +136,8 @@ The values above suit a model whose window is 200,000 tokens or more. A model wi
 of its own. The window is a fact of the route's model, and a profile either fits it or starts no turn: AR-13 does
 not rest on the model reading little.
 
-The window `W` is what the route states as `context_tokens` (section 6.3): the tokens a request and its reply share.
+The window `W` is what the route states as `context_tokens`, and the bound of rule 4 what it states as `max_tokens`; the
+gateway publishes neither yet (section 6.3). `W` is the tokens a request and its reply share.
 With
 
 ```text
@@ -178,7 +178,7 @@ run:
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,727 | 1,091 | 773 |
 | tokens to spare under rule 2 | 72,000 | 6,000 | 591 |
-| the card of 20 domains (section 7.4) | whole | brief | a list |
+| the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn works with room to spare**: a step may return 24,000 characters, and a fresh context
   holds a full step and more.
@@ -217,9 +217,9 @@ run:
 | `steps` | (`turn_id`, `seq`) | `tool`, `input` (jsonb), `outcome`, `refs` (jsonb: the references the result returned, each `seen` or `read`), `result_chars`, `duration_ms`, `at` |
 | `notes` | (`session_id`, `path`) | [Memory §7](03-working-memory-ssd.md#7-data-model-and-persistence) |
 
-- **The ledger** is `steps.refs`. A reference is `read` when its text was returned (`read`, a snippet of `search`
-  or of `facet` by chunk, `describe` for a node, `map` for a node whose `lead` it gave) and `seen` when it was only
-  listed (`facet`, `map`, `neighbors`, `find_entities`, `find_nodes`).
+- **The ledger** is `steps.refs`. A reference is `read` when its text was returned (`read`, a snippet of `search` or of
+  `facet` by chunk, `describe` for the node it describes, `map` for a node whose `lead` it gave) and `seen` when it was
+  only listed (`facet`, `map`, `neighbors`, `find_entities`, `find_nodes`; the `sources` and `links` of `describe`).
 - **The opening is in the ledger.** The corpus card a turn opens with is a `map` of the top level that the loop
   makes for the model. It is recorded as the turn's step 0, with its references, as a `map` the model had called
   would be. So a domain the model saw only on the card can be cited, and counted as visited in the plan.
@@ -284,17 +284,19 @@ Machine-readable: `agent.openapi.yaml` in the contracts folder, committed before
 
 ### 6.3 The gateway's chat with tools
 
-[Existing] The chat contract carries text only: `messages[]` `{role, content}`, and a provider's turn that ends in a
-tool request is answered as `finish_reason = length`
-([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)). The contract is in the OpenAI shape, so
-tool calling is added in that shape:
+[Existing] The chat contract carries text only: `messages[]` `{role, content}`. A provider's turn that ends in a tool
+request is answered as `finish_reason = length` when it holds text, and as an empty completion, so by the route's
+fallback or `422 content_rejected`, when it holds none ([08
+§6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)). The contract is in the OpenAI shape, so tool
+calling is added in that shape:
 
 | Where | Addition |
 |---|---|
 | request | `tools[]` `{type: "function", function: {name, description, parameters}}`, `parameters` a JSON Schema; `tool_choice`: `auto` (default with tools) or `none` |
 | request messages | an `assistant` message may carry `tool_calls[]` and `replay`; a `tool` message is `{role: "tool", tool_call_id, content, is_error?}` |
 | response | `choices[].message` gains `tool_calls[]` `{id, type: "function", function: {name, arguments}}`, `arguments` a JSON string, and `replay`; `finish_reason` gains `tool_calls` |
-| route | `context_tokens`: the window of the route's model, in tokens, required of a chat route that names the caller `agent` and listed by `GET /v1/routes` beside the route's other facts; a route's `callers` names `agent` |
+| route | `context_tokens`: the window of the route's model, in tokens, required of a chat route that names the caller `agent`. `GET /v1/routes` lists it, and the route's `max_tokens`, which it does not list today [Existing] |
+| callers | `agent` joins the closed list of callers, in the contract file and in the gateway's code ([Existing] `ingestion`, `navigation`, `description`) |
 
 Rules:
 
@@ -325,7 +327,7 @@ Mapping on an `anthropic` backend:
 | `tool_choice` `auto`, `none` | `{type: "auto"}`, `{type: "none"}` |
 | an `assistant` message with `replay` | the stored content blocks, as they are |
 | the `tool` messages that follow it | one `user` message of `tool_result` blocks, in the calls' order |
-| `stop_reason` `tool_use`, in a request that carried tools | `finish_reason = tool_calls`; without tools it stays `length` (PL-86) |
+| `stop_reason` `tool_use`, in a request that carried tools | `finish_reason = tool_calls`, with or without text; without tools it stays as it is (PL-86) |
 
 [Existing] The gateway has one chat adapter, of the `anthropic` type. A model served by an OpenAI-compatible server
 needs a chat adapter of that type, which maps the same contract one to one
@@ -427,9 +429,9 @@ you call a difference a contradiction: a later date, another variant or another 
 does, say that. What is current is what the newest dated documents say: say as of which date, and how many
 documents had no date.
 
-A description of a node is written when you ask for it and kept. Ask for the nodes you go into, not for a whole
-level: a node's terms, leading names and document titles are often enough to choose where to go. Descriptions are
-written in one language whatever the language of the text below them.
+The top of the map is usually described already; below it, a description of a node is written when you ask for it and
+kept. Ask for the nodes you go into, not for a whole level: a node's terms, leading names and document titles are often
+enough to choose where to go. Descriptions are written in one language whatever the language of the text below them.
 
 Text is long and your working space is not. A question you can answer in a few steps needs no note and no plan. In a
 longer task, when you have read something the answer needs, write it into a note with its sources, and rely on the
@@ -445,7 +447,8 @@ is limited, and its calls share the limit: ask for fewer things at once when you
 Everything you state in an answer must come from what a tool returned in this session, and must name its source in
 square brackets. What the text says is cited by the passage or the document you read, like [chunk:1203] or
 [document:88]. A count, or a statement about a part of the map, is cited by the node or the entity it is about, like
-[community:7]. If the collection does not hold the answer, or holds only part of it, say so: that is a useful
+[community:7]. A bare number in brackets inside a description, like [2], points to that description's own sources: do not
+copy it, name the node or the source itself. If the collection does not hold the answer, or holds only part of it, say so: that is a useful
 answer, and a guess is not. What the text states and what you conclude from counts are different statements: mark a
 conclusion as yours and say what it was counted from. That the collection names one source of a thing does not mean
 there is no other. Say where you looked: a part you checked and found nothing in, and a part you did not reach, are
@@ -485,16 +488,17 @@ What the model has in front of it at any step:
 | the opening: the question, the corpus card, the index, the plan | bounded: 2,000 characters, `context.card_chars`, `context.index_chars`, one note's body | never; a note's write returns the index line it changed |
 | the steps: each reply and its results | at most `limits.output_tokens` a reply and `limits.step_chars` the results of a step | appended only |
 
-**The opening is bounded.** [Measured] On the corpus of the lifelong demo the parts of a domain's card are short:
-eight terms of 48 characters together, names of 10 characters on average, a title of 37, three document titles of
-60 together (medians over its 20 domains), and a lead of up to 500 by the `summary` profile. With its keys the card
-of a described domain is about 1,250 characters, and the top level about 25,000: some 11,000 tokens before the
-first step. So the card comes in the fullest of three forms that fits `context.card_chars`:
+**The opening is bounded.** [Measured] On the corpus of the lifelong demo, read on 2026-12-24 with 17 of its 20 domains
+described, the card of a domain is 1,111 characters at the median as compact JSON, a lead of 277 and entity counts of
+491 among them. The 20 domains hold 21,500 characters and the 114 edges between them 11,300: 32,800 together, some
+15,000 tokens before the first step at the starting `chars_per_token`. So the card comes in the fullest of three forms
+that fits `context.card_chars`:
 
-- **whole**, as `map` returns it;
+- **whole**, as `map` returns it, its edges the heaviest that fit;
 - **brief**: each node's reference, size, title, terms and entity counts, without the lead, the names, the document
-  titles and the edges: about 490 characters a domain;
-- **a list**: each node's reference and size, with its title or, without one, its three leading terms: about 110.
+  titles and the edges: about 600 characters a domain, 11,400 for the 20;
+- **a list**: each node's reference and size, with its title or, without one, its three leading terms: about 110
+  (computed).
 
 If the list does not fit either, the largest nodes that fit are given with the count of the rest. `map` and
 `describe` give what a form left out. The index comes as its newest lines within `context.index_chars`, with a
@@ -612,10 +616,7 @@ the reader, for whom every citation is one click from its text.
   `step_chars / n`, and no more than its own limit; a `read` is made with its `max_chars` lowered to that. A result
   cut for this reason says so, and says that fewer calls in a step leave more for each. ponytail: equal parts; parts
   by need when the flows show a `read` starved beside calls that return counts.
-- `describe` waits at most `limits.describe_seconds` for a description that is being generated, then returns the
-  passport and the state ([Toolset §5.2](01-toolset-ssd.md#52-describe)). The wait counts against `budget.seconds`.
-  A description is one model call by default, so the nodes asked for in one step share one call's time within the
-  description service's slots.
+- `describe`'s wait for a description ([Toolset §5.2](01-toolset-ssd.md#52-describe)) counts against `budget.seconds`.
 - A tool the profile does not list is not offered, and a call to an unknown tool is an error result.
 
 ### 7.7 Idempotency and recovery
@@ -634,7 +635,7 @@ the reader, for whom every citation is one click from its text.
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
 | `navigation` | every graph tool | down: the turn fails before its first step, or a step's error is reported to the model, which may continue with other tools; a served run that changes during a turn: the next result's basis differs, the model is told once, and references resolve to successors |
-| `description` | through navigation's `describe` | a description is generating: the tool waits within `limits.describe_seconds`, then returns the passport and the state; no `summary` profile: passports only |
+| `description` | through navigation's `describe` | a description is generating, or the corpus binds no `summary` profile: [Toolset §5.2](01-toolset-ssd.md#52-describe) |
 | `llm-gateway` | every model call; the route's window and output bound, read when a turn starts | rate-limited: waited for within the turn's time; refusal: the turn fails `content_rejected`; a route whose model changed: applies to the next turn, which is checked against the new window and not started if the profile does not fit it |
 | `coordinator` | reads the profile contracts only | — |
 | the page | sessions, turns, the workspace | a stream that breaks: the page reads the turn and continues from its steps |
@@ -718,7 +719,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 |---|---|
 | One loop first | AG-8. The sweep over many domains is the one flow that may want workers: a lead that hands each domain to a worker with its own context and collects their notes. It multiplies tokens and adds coordination; it is built only if the sweep flow, measured with one loop, runs out of budget on a real corpus. The workspace already is the channel workers would write to, and the graph library's fan-out is what would run them ([section 11.1](#111-the-loops-runtime-library)). No column is kept for workers meanwhile: nothing is built, and a nullable column on `steps` and `notes` is one migration on the day they are. |
 | No second mode for simple questions | The loop ends when the model answers, so a focused question takes two steps and writes no note; its opening is the cached prefix and the corpus card. If the agent does no better than plain retrieval on such questions, the gate sends them to one search and one model call ([Flows §7.4](05-reference-flows.md#74-the-gate)). |
-| Reuse | The caller-side pattern for the gateway (the deadline and retries owned by the caller, a circuit breaker, validate and repair) is description's [Existing] ([06 §11](../ssd/services/06-description-reconciliation-ssd.md#11-implementation-considerations)). Identity, roles and the error model are the shared library's. |
+| Reuse | The gateway's client with its deadline and retries is the shared library's, and the validation with one repair is description's to follow [Existing]; the caller's circuit breaker is built there for the pre-warm only, and its pattern for a request is ADS's ([06 §11](../ssd/services/06-description-reconciliation-ssd.md#11-implementation-considerations)). Identity, roles and the error model are the shared library's. |
 | The provider's SDK | Stays in the gateway's adapter. The agent speaks the gateway's contract only, through a client of its own. |
 | The tools' code | One catalogue ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)): per graph tool its definition, its call of navigation and the form of its result, in a module that imports nothing of the loop, the workspace, the ledger or the graph library. The loop wraps it with what is a session's: the profile's list of tools, the bound a step's results share, the ledger. A second caller, a server for outside agents, then adds a transport and no copy (AG-16). |
 | The loop's runtime | AG-15: a graph of the LangGraph library ([section 11.1](#111-the-loops-runtime-library)). The nodes are this service's code, and they are where budgets, the ledger and the hand-off live. The library runs them and streams their events; later it is what fans a turn out to workers, waits for a reader and stores a turn's state. |
@@ -847,8 +848,8 @@ Alternatives considered for the runtime:
 
 ### 11.2 A turn's trace, and MLflow
 
-[Existing] Trace context is part of every contract, for when tracing is on: it crosses HTTP in `traceparent` and the
-queue in jobs and events, and a service exports its spans over OTLP to a telemetry collector
+[Existing] Trace context is part of every contract: it crosses HTTP in `traceparent` and the queue in jobs and events.
+The export of spans over OTLP to a telemetry collector is specified and not built
 ([11 §7](../ssd/infrastructure/11-deployment-operations-ssd.md#7-observability)). Corpus text must not appear in a trace
 ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), data protection). No back end for traces
 is named, and MLflow is not in this repository.
@@ -883,8 +884,7 @@ What follows for the agent:
 - **Nothing else leaves.** `MLFLOW_DISABLE_TELEMETRY=true` is set in every environment. Criterion 7 of section 10
   counts the tracing store among the addresses a turn may reach, and no other.
 - **The store is not the agent's.** The architecture names a telemetry collector and its back ends
-  ([01 §10](../ssd/01-target-architecture.md#10-infrastructure-components)); none is deployed with the stack today,
-  and no service exports a span yet. The
+  ([01 §10](../ssd/01-target-architecture.md#10-infrastructure-components)); none is deployed with the stack today. The
   agent exports as 11 §7 says, over OTLP to the collector. Whether an MLflow server stands behind it is RQ-9. With no
   collector, tracing is off and nothing of this section is needed: the ledger and the metrics of section 4 stand
   without it.
@@ -903,7 +903,7 @@ by hand, span by span.
 | RQ-1 | A cost limit per user or per corpus. | Open. The budget bounds a turn; nothing bounds a day. Needed with the first deployment that has more than a few users. |
 | RQ-2 | A cheaper model for simple steps. | Not planned. One model per turn keeps one cache and one history; a second model is considered only if AG-9 shows the capable model is needed for few steps. |
 | RQ-3 | Streaming the final text. | Section 6.3; added when asked for. |
-| RQ-4 | The tools for outside clients. | OQ-4 of the [Overview](00-agent-overview.md#11-open-questions). The operations are HTTP and need no agent service to be called. |
+| RQ-4 | The tools for outside clients. | The direction is AG-16; what is open is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions). |
 | RQ-5 | A check that a cited chunk supports its statement. | Open. A second model call per answer; decided by the support rate the reference flows measure. |
 | RQ-6 | Profiles for small windows. | The values of section 3.2 for 64,000 and 32,000 tokens are computed from its rules and were not run. Not measured: the tools and the system text in tokens (5,000 assumed); `chars_per_token` for the route's model; the steps a flow takes between hand-offs; whether notes written within a reply of 3,000 tokens carry enough for the answer. Needed, in increment A5: the reference flows run on a route capped at each size. [Reference] The candidates of AG-9 have windows of a million tokens, as read on 2026-11-03, so a window of this size means another model; if it is served by an OpenAI-compatible server, the adapter of section 6.3 comes first. |
 | RQ-7 | One budget for short and long questions. | Open. The starting budget holds a question of a few dozen steps. Computed from the profile's bounds and not run: a list of 200 rows is about 40 steps and over two million tokens, and 600 seconds give those steps 15 seconds each ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing)), a sweep of forty domains about 160 steps. Not measured: steps, hand-offs, tokens and seconds per row of a list. Needed, in increment A5: the roster and sweep questions of the planted corpus under the starting budget and under one higher in its steps, its seconds and its tokens. If one bound proves wrong for one of the two kinds, a turn's request names its depth and the profile holds a budget for each. |

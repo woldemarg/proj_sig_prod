@@ -595,7 +595,7 @@ packaging can lag.
 | Step | Packaging | What it proves |
 |---|---|---|
 | Stages 0–4 | one repository, one package per service, one container image per service; on a single node the deployables of one service run in one container ([11 §2.1](infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)) | schema ownership, contracts and parity |
-| Stage 5 onwards | `entity-extractor` runs as its own replicas on GPU nodes | independent GPU scaling |
+| Stage 5 onwards | `entity-extractor` runs as its own replicas on GPU nodes; [Proposed, PL-132] before it, the extractor's model on a server of its own behind one address, the recommended placement | independent GPU scaling |
 | Stage 6 onwards | `analytics-worker` runs on its own memory budget | isolation of memory-heavy runs |
 | Stage 8 onwards | `llm-gateway` and model endpoints are deployed and scaled separately | provider independence |
 | Stage 9 onwards | `navigation-api` replicas behind the proxy | interactive scaling |
@@ -653,4 +653,4 @@ These hold at every commit and are testable.
 | O-3 | BM25 scoring: the proposal names two extensions with different licences (permissive and AGPL) and different features (phrase search). Decided 2026-12-07 (PL-42): [the Stage 4 lexical spike](../reports/stage4-lexical-spike.md) found that PostgreSQL's built-in cover-density rank costs the bridge query recall beyond the owner's rule, and the owner chose a BM25 score computed in SQL: no extension, no licence question. Its document frequencies and lengths are counted on each call, with no table (PL-43). The contract of `lexical_search_v1` does not change. O-3 settles the scorer's form and that no extension is used, not the recall: the evaluation kit's BM25 rows used its `\w+` tokens, so WP4.4 measures BM25 on the `simple` configuration's lexemes on the development questions before the retrieval gate, and a miss of the owner's rule there returns the scorer to the owner. | Stage 4 (WP4.4); Stage 5 (retro-projection at scale) | decided |
 | O-4 | Deployment platform for production (single node with Compose, or a cluster). | Stage 10 | the operator's platform |
 | O-5 | Identity provider and the roles model. | Stage 4 for any shared environment | the operator's identity infrastructure |
-| O-6 | Is retrieval for question answering (answer synthesis, query routing) in scope? The proposal's Phase 4 includes it; the brief does not. | nothing in Stages 0–10; decides whether a further stage is added | the product owner |
+| O-6 | Is retrieval for question answering (answer synthesis, query routing) in scope? The proposal's Phase 4 includes it; the brief does not. | nothing in Stages 0–10; decides whether a further stage is added | the product owner; a design to decide on is [`docs/agent`](../agent/README.md) (its AG-1) |

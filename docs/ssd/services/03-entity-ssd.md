@@ -130,7 +130,7 @@ score. It needs no model files and no GPU; the `dev` and `ci` profile sets use i
 
 The proposal also names vector neighbours and vector similarity of names for `blocked`. They need name vectors and an
 embedding call, which this service does not have ([01 §5](../01-target-architecture.md#5-service-dependency-map));
-adding them adds `llm-gateway` to the resolver's dependencies and is decided when `blocked` is built (Stage 9).
+adding them adds `llm-gateway` to the resolver's dependencies and is decided when `blocked` is built (Stage 5).
 
 Projection parameters, in every profile: `max_form_words` (prototype: 6), minimum form length (prototype: more than two
 characters), exclusion of numeric forms (prototype: `NUMBER` pattern), the retro-projection mode (`scan` or
@@ -484,15 +484,15 @@ Sequence: the entity branch of [01 §9.1](../01-target-architecture.md#91-normal
 | External dependencies | PostgreSQL; the model files ([Proposed, PL-120] or the remote GLiNER server, whose route `IG_ENTITY_EXTRACTOR_URL` is a secret: the server checks no caller) | PostgreSQL |
 | Health | `/ready` after the model is loaded and a one-sentence inference succeeds | `/ready` when the database is reachable |
 
-[Proposed, PL-28] Until the GPU image of Stage 5, both run as worker threads of one container, `entity`, which holds the
-`stub` model; the real model is the package's `model` extra, and a model run on the GPU is a host process that reads
-the model files from a local cache, offline. Its configuration is `IG_ENTITY_MODEL` (an extractor profile of the set,
-by its name or its model's name; `stub` by default), `IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16)
-and `IG_ENTITY_POLL_SECONDS`; precision and runtime are the library's defaults, and the cache is the model hub
-library's own. The extractor library reads a bi-encoder's label encoder, or a model's own encoder, at the cache's
-`main`, without a revision: the start-up checks that `main` is the revision the profile pins (`labels_encoder`,
-`encoder`). `/ready` follows the start-up, which runs one sentence through the
-model before the workers start.
+[Proposed, PL-28] Both run as worker threads of one container, `entity`. On the stub stack it holds the `stub` model;
+the real model is the package's `model` extra, which the model image installs (PL-96, below), or is served by a remote
+server (PL-120). A process that runs the model reads its files from a local cache, offline. Its configuration is
+`IG_ENTITY_MODEL` (an extractor profile of the set, by its name or its model's name; `stub` by default),
+`IG_ENTITY_DEVICE`, `IG_ENTITY_BATCH_SIZE` (texts a portion, 16) and `IG_ENTITY_POLL_SECONDS`; precision and runtime are
+the library's defaults, and the cache is the model hub library's own. The extractor library reads a bi-encoder's label
+encoder, or a model's own encoder, at the cache's `main`, without a revision: the start-up checks that `main` is the
+revision the profile pins (`labels_encoder`, `encoder`). `/ready` follows the start-up, which runs one sentence through
+the model before the workers start.
 
 [Proposed, PL-64; replaced by PL-96] For M-demo's live corpus, extraction was a host run while the stack's entity
 process was stopped, in the corpus's own Compose project, so no recorded mention answered for a text the host did

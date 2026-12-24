@@ -1,7 +1,8 @@
 # AGENTS.md
 
 InsightGraph v4 rebuilds a dual-graph prototype as services on one PostgreSQL cluster. The specification is in
-`docs/ssd/` (start at `docs/ssd/README.md`); the current milestone's plan is `docs/plans/node-descriptions.md`.
+`docs/ssd/` (start at `docs/ssd/README.md`); the plans of the milestones are in
+`docs/plans/`, the last done `node-descriptions.md`, and what comes next is in `12-implementation-roadmap.md` §2 and §3.
 
 ## Rule 0: the gate
 
