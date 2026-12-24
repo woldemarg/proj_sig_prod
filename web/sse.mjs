@@ -1,6 +1,7 @@
 // A node's summary as its event stream gives it (06 §6.1, 07 §9): the events parsed from text as it comes, and the
-// panel's state after each. A generation opens with the held `summary`, or `meta`; its `delta`s are body text, which
-// the closing `summary` replaces; an `error` drops them and leaves the summary the stream opened with.
+// panel's state after each. A generation opens with the held `summary`, or `meta`; `progress` says how many texts are
+// done while the node's parts are written first; its `delta`s are body text, which the closing `summary` replaces; an
+// `error` drops them and leaves the summary the stream opened with.
 
 // A parser of an event stream (the server-sent events format): fed text in any pieces, it returns the events each
 // completes, as `{event, data}`; a line may end in CR, LF or both, even split between two pieces.
@@ -32,12 +33,20 @@ export function parser() {
 }
 
 // The panel's state before any event, holding the summary of the node's details when it has a text.
-export const held = (summary) => ({ summary: summary?.text ? summary : null, text: null, error: null, ended: false });
+export const held = (summary) => ({
+  summary: summary?.text ? summary : null,
+  text: null,
+  progress: null,
+  error: null,
+  ended: false,
+});
 
 export function summarised(state, event, data) {
   switch (event) {
     case "summary": // the held text a stream opens with, or the stored result that closes it
-      return { ...state, summary: data, text: null };
+      return { ...state, summary: data, text: null, progress: null };
+    case "progress":
+      return { ...state, progress: data };
     case "delta":
       return { ...state, text: (state.text ?? "") + data.text };
     case "error":

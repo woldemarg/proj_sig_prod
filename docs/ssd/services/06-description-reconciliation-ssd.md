@@ -253,7 +253,7 @@ bound by no corpus; the default stays version 2. Its parameters beside those abo
 | `context.documents` | a topic's source documents | 3 |
 | `context.document_floor` | the part of a document's current chunks that must be in the topic for the document to come first among the sources | 0.2 |
 | `context.parts`, `context.part_selection` | [Proposed, PL-139] how many of a community's parts are its sources, and how they are chosen: `largest`, or `diverse`, the largest first and each next the least tied to those chosen | 3, `largest` |
-| `context.missing_parts` | what stands for a source part without a fresh description: `passport`, its passport. `generate`, its description written first, is not built yet ([plan](../../plans/node-descriptions.md), A2.5) and reads as `passport` | `passport` |
+| `context.missing_parts` | what stands for a source part without a fresh description: `passport`, its passport, at no call. `generate`, its description, written first (section 7.5, PL-142) | `passport` |
 | `context.children` | further parts, listed by title after the sources | 6 |
 | `context.shared`, `context.rest` | the terms and the names listed as shared by the source parts, and as leading outside them, of each | 8, 8 |
 | `context.max_input_tokens` | as above; the instructions alone take about a fifth of it | 6,000 |
@@ -397,9 +397,16 @@ is in section 7.5):
 | `generating` (another caller holds an unexpired claim) | `meta` with `state: generating`, and a `summary` event with the earlier text if the row has one; the stream polls the row and ends as soon as it leaves `generating`: the closing `summary` event and `done` when it is `fresh`, or `stale` (a generation stores `stale` when the node's passport moved while it was written, §7.5), `error` when it is `failed` or `closed`; `error` (`upstream_timeout`) when the claim's time ends first | `200` with the earlier text and `state: generating`, else `202` |
 
 Stream events: `meta`, `summary` `{title, text, links, state, basis, generated_at, sources?, upgradable}`, `delta`
-`{text}`, `done`, `error` (the error object of [10
+`{text}`, `progress` `{done, of}`, `done`, `error` (the error object of [10
 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)). [Proposed, PL-138] `sources` and `upgradable` are
 the row's, as `summaries_v1` gives them (section 5).
+
+[Proposed, PL-142] `progress` comes before the first `delta`, only where the node's parts are written first (section
+7.5): how many of the texts are done, of all that this request needs, the node's own among them. One is sent before each
+level of parts, the first with none done, and one before the node's own call: 0, 9 and 12 of 13 for a domain with
+nothing described under it; a part the model declined is counted with them. Only the stream that started the writing carries it: the node is claimed the while, so any
+other request finds it `generating`, starts nothing, and a stream waits for the result as for another caller's claim.
+A stream that has nothing to say for 15 s sends a comment line, so that no reader's timeout ends it.
 
 [Proposed, PL-63] Order of events. `delta` events carry body text only: the closing `Title:` and `Links:` lines of the
 model's answer are held back line by line, so neither reaches a `delta` (section 7.5). Every generation closes with one
@@ -436,7 +443,8 @@ successors here even while the served map, whose run is older, still shows it as
 layout is served; that run's community refresh closes its summary (§7.3). A
 claimed node is generated on a thread of the description process with a connection of its own, at most
 `IG_DESCRIPTION_PREWARM_CONCURRENCY` at once; one that waits for a free place longer than its lease leaves after the
-deadline gives up, and its claim expires. A JSON request answers at once and the generation uses the whole call,
+deadline gives up, and its claim expires. As many domains at once, and as many level-1 communities, have their parts
+written first (section 7.5), each on one more connection; the next one waits for its turn in the same way. A JSON request answers at once and the generation uses the whole call,
 retried within the deadline; a stream relays it through the streamed call, which is sent again within the deadline
 on a retryable failure before any text and not after the first, and its repair is whole. The deadline bounds every
 call of a generation, its retries and its repair included: an attempt has what is left of it, a stream ends at its
@@ -450,7 +458,7 @@ it is an outcome a generation records (`not_found`, `rate_limited`, `content_rej
 `upstream_error`, `upstream_timeout`), and any other as `upstream_error`. A summary stored on demand appends
 `description.summaries.generated.v1` in its store's transaction (section 7.5, step 5): `count` 1, its node's
 reference, and the request's correlation id. Navigation forwards the request's `Accept`, the identity headers and the
-correlation id, waits up to 300 s for a quiet stream (beyond the default lease), and answers `dependency_unavailable`
+correlation id, waits up to 300 s for a quiet stream (which sends a comment line every 15 s, PL-142), and answers `dependency_unavailable`
 when description cannot be reached or refuses navigation's own token, which is the deployment's fault and not the
 reader's; every other answer comes back as description gave it, and the navigation contract declares its statuses.
 Node details read the contract views and answer without description. In `dev` and `ci` the stub's model `summary`
@@ -715,6 +723,12 @@ waits for the calls in flight and not for the job's list. Requests that never pa
 passport jobs of its worker: a worker of its own is not built while the shipped profile pre-warms one level. Before each
 claim the job reads its lease and its run again.
 
+[Proposed, PL-142] Under a profile whose `context.missing_parts` is `generate` the job first writes the parts its nodes
+are described from, and theirs, where they have no description to read: the topics, then the communities, then the
+nodes (section 7.5). Its checks hold before each of them, and its event names and counts them with the nodes. A part
+that another caller writes is waited for, and one that has failed for another caller as above stops the job after its
+level; a selected node that another caller holds is passed by, as under every profile.
+
 [Proposed, PL-107] The coordinator asks for the pre-warm only on a settled corpus
 ([09 §6.1](../infrastructure/09-orchestration-messaging-ssd.md#61-trigger-rules)); the check above stays for a run superseded
 while its job waits.
@@ -866,7 +880,23 @@ read as its passport, those of its representative chunks. A title is cut to 100 
 parts
 after the sources, `context.children` at most, are listed by title or top terms with their share, numbered between the
 sources and the neighbours; the figures say how many parts are in neither list and what they hold. One call writes a
-community whatever its parts have: nothing below it is written on its account.
+community whatever its parts have: nothing below it is written on its account, unless the profile asks for it.
+
+[Proposed, PL-142] *The parts first.* Under `context.missing_parts` `generate` the parts a community is described from,
+and those a part itself is described from, are written before it where they have no `fresh` description under this
+profile: the topics, then the level-1 communities, a level's calls side by side within the process's generation slots.
+Each is a generation of its own, claimed, stored and served as any other. So a domain with nothing described under it
+takes up to 1 + 3 + 9 calls under the shipped numbers, and a node none of whose parts is missing takes one. A node asked
+for on demand is claimed before its parts, so that its readers share one writing of them, and its claim is renewed
+before each part and as long as one is waited for; it takes a slot for its own call only, so a node and its parts never
+wait for each other, with one slot either. Two nodes, or a request and the pre-warm, that need the same part meet at its
+claim: the later one waits until it is written, and takes it up itself once that claim has ended without a text. A part that the
+model declined, now or earlier, or that has gone, is read as its passport. Any other failure is the gateway's, the
+provider's or the deployment's and would fail the next call too: after one among the node's calls no further part is
+claimed, no level is begun after one that holds such a part, whoever asked for it, and the node fails with that part's
+error, which its own cool-down then holds; so it does with `internal_error` when a part's generation breaks. When another `summary` profile is bound meanwhile, no further part is claimed
+either, and the node's claim is ended without an error, for its next reader to claim under that profile.
+`IG_DESCRIPTION_REQUEST_DEADLINE` bounds each generation and not their sum.
 
 *The request.* Beside the sources it holds the passport's top terms, its names by type (a line per label of the entity
 profile, or the top entities under a passport without one), the node's figures (how much of it the sources hold, with a

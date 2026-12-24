@@ -92,7 +92,9 @@ paths:
         §9, PL-88). `Accept: text/event-stream` streams the events below; `application/json` answers at once. Events,
         each a server-sent event whose name is its type: `meta` (`SummaryMeta`), `summary` (`Summary`: the text a stream
         opens with, and the stored text every generation closes with, which replaces what the deltas showed), `delta`
-        (`SummaryDelta`: body text only; the closing `Title:` and `Links:` lines never reach a delta), `done` (`{}`),
+        (`SummaryDelta`: body text only; the closing `Title:` and `Links:` lines never reach a delta), `progress`
+        (`SummaryProgress`: before the first `delta`, under a profile whose `context.missing_parts` is `generate`, while
+        the parts the node is described from are written first; only to the request that started it), `done` (`{}`),
         `error` (`ErrorResponse`, which ends the stream; the summary the stream opened with, if it sent one, stands).
         Errors: `invalid_request` (a malformed body or node reference), `unauthenticated`, `not_found` (an unknown node,
         or one whose status is not `active`, a community's being its identity's even while an older served map shows it;
@@ -374,6 +376,15 @@ components:
           oneOf:
             - $ref: '#/components/schemas/Passport'
             - type: 'null'
+    SummaryProgress:
+      type: object
+      description: >
+        The data of a `progress` event: how many of the texts a request writes are done, before each level of the node's
+        parts and before the node's own (06 §7.5).
+      required: [done, of]
+      properties:
+        done: { type: integer, minimum: 0 }
+        of: { type: integer, minimum: 2 }
     SummaryDelta:
       type: object
       description: The data of a `delta` event, body text as it comes.

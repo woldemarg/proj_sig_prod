@@ -271,10 +271,10 @@ JSON = {"Authorization": f"Bearer {TOKEN}", "X-Caller": "navigation"}
 
 
 def parsed(text: str) -> list[tuple[str, Any]]:
-    """A stream's events: each one's name and data."""
+    """A stream's events, its comments aside: each one's name and data."""
     found = []
     for block in text.split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in block.splitlines() if line)
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line.strip(":"))
         if fields:
             found.append((fields["event"], json.loads(fields["data"])))
     return found
@@ -291,7 +291,7 @@ def shape(events: list[tuple[str, Any]]) -> list[str]:
 
 def settled(url: str, node: str) -> dict[str, Any]:
     """The node's row once it has left `generating`."""
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60  # with its parts' own, under `generate`
     while (found := row(url, node))["state"] == "generating":
         assert time.monotonic() < deadline, "the generation did not end"
         time.sleep(0.05)

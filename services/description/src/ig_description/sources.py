@@ -13,7 +13,8 @@ A community's sources are its parts (`docs/agent/02` §5.3): the `context.parts`
 gives that; any other gives its passport: its terms, its names by type and its representative chunks. Beside them stand
 what joins the parts (the terms and the names two of them hold, their ties in the run's graph), what leads outside them,
 the other parts by title, the documents under the parts, and the figures. A community without a part to read takes the
-representative chunks' documents too."""
+representative chunks' documents too. Under `context.missing_parts` `generate` the parts without such a description are
+written before the node, and `missing` says which (PL-142)."""
 
 import itertools
 import re
@@ -25,7 +26,7 @@ from typing import Any
 
 import psycopg
 from ig_common import documents, forms
-from psycopg.rows import dict_row
+from psycopg.rows import dict_row, tuple_row
 
 GAP = "\n[…]\n"  # chunks of the document between two of the topic's that are not in the topic
 PLACED = """
@@ -55,7 +56,8 @@ WHERE m.run_id = %(run)s AND m.community_id IN (
 """
 PARTS = """
 SELECT p.node_ref, p.top_terms, p.top_entities, p.entity_profile, p.medoid_chunks, s.title, s.text, s.sources,
-       coalesce(s.state = 'fresh' AND s.summary_profile = %(profile)s, false) AS described
+       coalesce(s.state = 'fresh' AND s.summary_profile = %(profile)s, false) AS described,
+       coalesce(s.state = 'failed' AND s.error->>'code' = 'content_rejected', false) AS declined
 FROM description.passports p
 LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref) AND s.state <> 'closed'
 WHERE p.corpus_id = %(corpus)s AND p.node_ref = ANY(%(refs)s)
@@ -110,6 +112,7 @@ WITH counted AS ({COUNTED.format(item="n.entity_id", count="n.chunks", table="de
 ), scored AS (
     SELECT *, whole * whole_part AS whole_score, outside * outside_part AS outside_score FROM placed
 ) {LEADING}"""
+RUN = "SELECT basis->>'run_id' FROM description.passports WHERE (corpus_id, node_ref) = (%s, %s)"
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a node without a title; a label's length
 MARKED = re.compile(r"[ \t]*\[\d+\]")  # a described part's own marks, which name its sources and not this node's
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
@@ -228,24 +231,71 @@ def representative(
     return made, {"figures": figures}, []
 
 
-def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source], Fields, Listed]:
-    """The parts that the community `named` names is described from under the profile's `context`, what the prompt says
-    beside them, and its next largest parts; no source when no part has a passport to read."""
-    held = conn.execute(HELD, named).fetchall()
-    leaf = all(community == named["id"] for _, community, _ in held)  # level 1, whose parts are concepts
+@dataclass(frozen=True)
+class Parts:
+    """A community's parts in the run its passport is based on, by their ids."""
+
+    leaf: bool  # of level 1, whose parts are concepts
+    part_of: dict[int, int]  # each member concept's part
+    weights: Counter[int]  # the parts' memberships
+    ranked: list[int]  # the largest that can be read: the sources and those listed after them
+    passports: dict[int, Row]  # of the largest, with what their summaries' rows say
+    ties: dict[tuple[int, int], list[float]]
+    chosen: list[int]  # its sources
+
+
+def parts_of(conn: psycopg.Connection, named: Row, given: Row) -> Parts:
+    """The parts of the community `named` names, and which of them it is described from under the `context` `given`."""
+    rows = conn.cursor(row_factory=tuple_row)
+    held = rows.execute(HELD, named).fetchall()
+    leaf = all(community == named["id"] for _, community, _ in held)
     part_of = {concept: concept if leaf else community for concept, community, _ in held}
     weights = Counter[int]()
     for concept, _, count in held:
         weights[part_of[concept]] += count
-    whole = sum(weights.values()) or 1
     kind = "concept" if leaf else "community"
     ranked = sorted(weights, key=lambda part: (-weights[part], part))[: given["parts"] + given["children"]]
     found = _passports(conn, named, [f"{kind}:{p}" for p in ranked])
     passports = {int(ref.split(":")[1]): passport for ref, passport in found.items()}
     ranked = [p for p in ranked if p in passports and (passports[p]["title"] or passports[p]["top_terms"])]
     inside = named | {"inside": list(weights), "ranked": ranked}
-    ties = {(lo, hi): of for lo, hi, *of in conn.execute(CONCEPT_TIES if leaf else COMMUNITY_TIES, inside)}
-    parts = selected(ranked, given["parts"], ties, given["part_selection"] == "diverse")
+    ties = {(lo, hi): of for lo, hi, *of in rows.execute(CONCEPT_TIES if leaf else COMMUNITY_TIES, inside)}
+    chosen = selected(ranked, given["parts"], ties, given["part_selection"] == "diverse")
+    return Parts(leaf, part_of, weights, ranked, passports, ties, chosen)
+
+
+def missing(
+    conn: psycopg.Connection, corpus: str, nodes: Sequence[str], profile: tuple[str, dict[str, Any]]
+) -> list[list[str]]:
+    """What is written before `nodes` under a `profile` of version 3 whose `context.missing_parts` is `generate`: the
+    parts they are described from that have no description to read, and those parts' own, the topics and then the
+    communities. A part the model declined is not among them; it is read as its passport."""
+    profile_id, config = profile
+    below: dict[str, list[str]] = {"concept": [], "community": []}
+    asked = config.get("prompt", {}).get("version") == 3 and config["context"].get("missing_parts") == "generate"
+    waiting = list(nodes) if asked else []
+    while waiting:
+        kind, id_ = (node := waiting.pop(0)).split(":")
+        if kind == "concept":
+            continue
+        found = conn.cursor(row_factory=tuple_row).execute(RUN, (corpus, node)).fetchone()
+        if found is None:
+            continue
+        named = {"corpus": corpus, "id": int(id_), "run": found[0], "profile": profile_id}
+        parts = parts_of(conn, named, config["context"])
+        rows = [parts.passports[p] for p in parts.chosen]
+        refs = [r["node_ref"] for r in rows if not r["described"] and not r["declined"]]
+        below["concept" if parts.leaf else "community"] += refs
+        waiting += [] if parts.leaf else refs
+    return [list(dict.fromkeys(level)) for level in below.values() if level]
+
+
+def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source], Fields, Listed]:
+    """The parts that the community `named` names is described from under the profile's `context`, what the prompt says
+    beside them, and its next largest parts; no source when no part has a passport to read."""
+    of = parts_of(conn, named, given)
+    leaf, part_of, weights, ranked, passports = of.leaf, of.part_of, of.weights, of.ranked, of.passports
+    parts, whole, kind = of.chosen, sum(weights.values()) or 1, "concept" if leaf else "community"
     if not parts:
         return [], {}, []
     others = [p for p in ranked if p not in parts]
@@ -266,7 +316,7 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
         f" sources hold {sum(s.share for s in made):.0%} of the subject"
         + (f"; parts that are neither sources nor listed: {left}, with {unlisted / whole:.0%} of it" if left else ""),
         "shared": _led(leading, True) if len(parts) > 1 else "none: there is one source",
-        "ties": _tied(numbers, ties),
+        "ties": _tied(numbers, of.ties),
         "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
         "documents": _under(read, below, chunks, given["documents"]),
     }

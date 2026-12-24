@@ -169,10 +169,16 @@ test("a summary's part shows the streamed text, else the summary and its mark, t
   const refresh = () => {};
   showSummary(part, { summary: null, text: null, error: null, ended: false }, refresh);
   assert.deepEqual(shown(), ["asking for it…"]);
-  showSummary(part, { summary: stale, text: "New", error: null, ended: false }, refresh);
+  const progress = { done: 9, of: 13 };
+  const first = "its parts are written first: 9 of 13 texts are done";
+  showSummary(part, { summary: null, text: null, progress, error: null, ended: false }, refresh);
+  assert.deepEqual(shown(), ["asking for it…", first]);
+  showSummary(part, { summary: stale, text: null, progress, error: null, ended: false }, refresh);
+  assert.equal(shown().at(-1), first);
+  showSummary(part, { summary: stale, text: "New", progress, error: null, ended: false }, refresh);
   assert.deepEqual(shown(), ["being written…", "New"]);
   const error = { code: "upstream_error", message: "failed" };
-  showSummary(part, { summary: stale, text: null, error, ended: true }, refresh);
+  showSummary(part, { summary: stale, text: null, progress, error, ended: true }, refresh);
   const mark = "stale: the node has changed since it was written";
   assert.deepEqual(shown(), ["T", mark, "Old.", "No new summary: failed (upstream_error)", "Write it again"]);
   assert.equal(part.children.at(-1).onclick, refresh);
