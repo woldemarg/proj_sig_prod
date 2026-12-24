@@ -24,16 +24,18 @@ INSERT INTO description.summaries AS s (corpus_id, node_ref, state, summary_prof
 VALUES (%(corpus)s, %(node)s, 'generating', %(profile)s, clock_timestamp() + %(lease)s)
 ON CONFLICT (corpus_id, node_ref) DO UPDATE SET state = 'generating', generating_until = clock_timestamp() + %(lease)s
 WHERE {rule}
-RETURNING generating_until
+RETURNING generating_until, (SELECT a.run_id::text FROM description.applied a
+                             WHERE (a.corpus_id, a.stream) = (s.corpus_id, 'communities'))
 """
 UNWRITTEN = """s.state = 'stale' OR s.state = 'fresh' AND (%(refresh)s OR s.summary_profile <> %(profile)s)
    OR s.state = 'failed' AND s.updated_at + %(cooldown)s <= clock_timestamp()
    OR s.state = 'generating' AND s.generating_until <= clock_timestamp()"""
+# `summaries_v1`'s `upgradable` (migration 0040), which this repeats on the locked row: the view would read it as the
+# statement began, before a rewrite
 UPGRADABLE = """s.state = 'fresh' AND s.summary_profile = %(profile)s AND EXISTS (
         SELECT FROM jsonb_array_elements(s.sources) AS source
         JOIN description.summaries p ON (p.corpus_id, p.node_ref) = (s.corpus_id, source->>'ref')
         WHERE source->>'as' = 'passport' AND p.state = 'fresh' AND p.summary_profile = s.summary_profile)"""
-# `summaries_v1`'s `upgradable`, on the locked row: the view would read it as the statement began, before a rewrite
 # A `fresh` description of which a source is no longer part of the node: a topic's document without a chunk in it that
 # is current at the newest epoch, a community's part that is not among its parts in the run
 UNSOURCED = """
@@ -66,9 +68,9 @@ SET state = %(state)s, title = %(title)s, text = %(text)s, links = %(links)s, me
 """
 FAIL = f"""
 UPDATE description.summaries s SET error = %(error)s, generating_until = NULL, state = CASE
-    WHEN %(failed)s = 'fresh' AND EXISTS (  -- a refresh passed the row by since the claim
+    WHEN %(failed)s = 'fresh' AND NOT EXISTS (  -- a run's refresh has begun or ended since, and passed the row by
         SELECT FROM description.passports p
-        WHERE (p.corpus_id, p.node_ref) = (s.corpus_id, s.node_ref) AND p.updated_at > s.updated_at) THEN 'stale'
+        WHERE (p.corpus_id, p.node_ref, p.basis->>'run_id') = (s.corpus_id, s.node_ref, %(run)s)) THEN 'stale'
     ELSE %(failed)s END
 {NODE}
 """
@@ -79,6 +81,7 @@ class Claim(NamedTuple):
 
     until: dt.datetime
     failed: str = "failed"  # the state a failure leaves: `fresh` for an upgrade, whose earlier text is still true
+    run: str | None = None  # the last run whose refresh of the communities had ended at the claim
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,7 @@ def claim(
     cur = conn.cursor(row_factory=tuple_row)  # whatever the connection's own
     for rule, failed in ((UNWRITTEN, "failed"), (UPGRADABLE, "fresh"))[: 1 + upgrade]:
         if found := cur.execute(CLAIM.format(rule=rule), given).fetchone():
-            return Claim(found[0], failed)
+            return Claim(found[0], failed, found[1])
     return None
 
 
@@ -141,6 +144,8 @@ def unsourced(conn: psycopg.Connection, corpus: str, run: str | None, node: str 
 def fail(conn: psycopg.Connection, corpus: str, node: str, token: Claim, error: dict[str, Any]) -> bool:
     """The node's summary `failed` with `error`, its earlier text kept, if the claim `token` still holds; whether it
     did. The cool-down counts from this change (06 §7.5). An upgrade that failed leaves its row `fresh` with the
-    `error` beside its text, or `stale` when the node's passport has changed since the claim (PL-140)."""
+    `error` beside its text, or `stale` when the node's passport is of another run than the last one refreshed at the
+    claim: that run's refresh passes a `generating` row by (PL-140)."""
     given = {"corpus": corpus, "node": node, "claim": token.until, "failed": token.failed, "error": Jsonb(error)}
+    given["run"] = token.run
     return conn.execute(FAIL, given).rowcount == 1

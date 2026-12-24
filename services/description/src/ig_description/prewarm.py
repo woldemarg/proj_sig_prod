@@ -41,7 +41,8 @@ GOING = """
 SELECT r.current AND EXISTS (SELECT FROM pipeline_api.corpus_profiles_v1 b
                              WHERE (b.corpus_id, b.kind, b.profile_id) = (r.corpus_id, 'summary', %(profile)s))
     AND NOT EXISTS (SELECT FROM description.summaries d  -- the caller's circuit breaker (08 §7; PL-94)
-                    WHERE d.corpus_id = r.corpus_id AND d.node_ref = ANY(%(handed)s) AND d.state <> 'generating'
+                    WHERE d.corpus_id = r.corpus_id AND d.node_ref = ANY(%(handed)s)
+                        AND d.state NOT IN ('generating', 'closed')  -- whose error may be an earlier failure's
                         AND d.error->>'code' NOT IN ('content_rejected', 'not_found'))  -- the model's, the node's
 FROM analytics_api.runs_v1 r WHERE (r.run_id, r.corpus_id) = (%(run)s, %(corpus)s)
 """
@@ -116,6 +117,9 @@ def handler(generator: api.Generator) -> Callable[[Task], None]:
                     finally:
                         if node not in handed:
                             generator.slots.release()
+                else:
+                    continue
+            break  # a job that has stopped at one level asks for nothing at the next
 
         payload = {"origin": "prewarm", "count": len(stored), "summary_profile": profile_id}
         if len(stored) <= NAMED:

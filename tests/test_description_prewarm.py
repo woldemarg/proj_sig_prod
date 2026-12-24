@@ -285,8 +285,11 @@ def test_a_failure_of_the_gateway_stops_the_job_claiming_more_and_its_calls_carr
         return httpx.Response(status, json=down)
 
     monkeypatch.setattr(gateway, "PAUSE", 60.0)  # each call fails once: its pause would end past the deadline
-    assert prewarmed(url, generator(url, chat, concurrency=2))
+    made = generator(url, chat, concurrency=2)
+    slots = asking(made, monkeypatch)
+    assert prewarmed(url, made)
     found = summaries_of(url)
+    assert len(slots) == len(found) + 1  # the job ends there: no level above asks for a slot, or claims once more
     assert len(sent) == len(found) <= 2 and all(s == "failed" for s, _ in found.values())  # the slots, no more
     codes = rows(url, "SELECT DISTINCT error->>'code' FROM description.summaries")
     assert codes == [("upstream_error",)]  # the gateway's failure, never the node's own not_found
@@ -311,8 +314,9 @@ def test_a_node_whose_passport_went_before_it_was_asked_for_fails_alone(url: str
     assert found.pop(gone)[0] == "failed" and found == {n: ("fresh", "prewarm") for n in selected if n != gone}
 
 
-def test_a_node_that_failed_for_the_gateway_before_is_asked_again_and_stops_nothing_while_it_is_written(
-    url: str, growth: str
+@pytest.mark.parametrize("closing", [False, True], ids=["written", "closed meanwhile"])
+def test_a_node_that_failed_for_the_gateway_before_is_asked_again_and_its_old_error_stops_nothing(
+    url: str, growth: str, closing: bool
 ) -> None:
     grown(url, 4, analytics=dict(DEMO["config"]), summary=WARM | {"prewarm": {"levels": [1, 2], "top_n": TOP}})
     selected = warm(url, passported(url), (1, 2))
@@ -325,10 +329,14 @@ def test_a_node_that_failed_for_the_gateway_before_is_asked_again_and_stops_noth
 
     def slow(request: httpx.Request) -> httpx.Response:  # the first node is still written when the next is claimed
         time.sleep(0.5 if not ok.bodies else 0)
+        if closing and not ok.bodies:  # by another process's refresh: the row keeps the error of the earlier failure
+            with connect(url) as admin:
+                admin.execute("UPDATE description.summaries SET state = 'closed' WHERE node_ref = %s", selected[:1])
         return ok(request)
 
     assert prewarmed(url, generator(url, slow, concurrency=2, cooldown=dt.timedelta(0)))
-    assert summaries_of(url) == {n: ("fresh", "prewarm") for n in selected}
+    first = ("closed", None) if closing else ("fresh", "prewarm")
+    assert summaries_of(url) == {n: ("fresh", "prewarm") for n in selected} | {selected[0]: first}
 
 
 def test_a_node_is_claimed_only_once_a_generation_slot_shared_with_readers_is_free(url: str, growth: str) -> None:

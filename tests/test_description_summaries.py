@@ -107,20 +107,29 @@ def test_an_upgrade_takes_a_fresh_row_only_while_a_part_has_a_text_it_was_not_wr
 
 
 @pytest.mark.parametrize(
-    ("before", "refresh", "passported", "after"),
-    [("fresh", False, False, "fresh"), ("fresh", False, True, "stale"), ("fresh", True, True, "failed")]
-    + [("stale", False, True, "failed")],
+    ("before", "refresh", "refreshing", "after"),
+    [
+        ("fresh", False, None, "fresh"),
+        ("fresh", False, "since", "stale"),
+        ("fresh", False, "begun", "stale"),  # the passport was written, and the rows not yet turned, at the claim
+        ("fresh", True, "since", "failed"),
+        ("stale", False, "since", "failed"),
+    ],
 )
-def test_an_upgrade_that_fails_leaves_the_text_as_it_was_unless_the_node_s_passport_changed_meanwhile(
-    url: str, before: str, refresh: bool, passported: bool, after: str
+def test_an_upgrade_that_fails_leaves_the_text_as_it_was_unless_a_refresh_passed_the_row_by_meanwhile(
+    url: str, before: str, refresh: bool, refreshing: str | None, after: str
 ) -> None:
     profile = bind(url, summary={"stale_shift": 0.2})["summary"]
     plant(url, before, profile)
     put = "INSERT INTO description.passports (corpus_id, node_ref, top_terms, top_entities, medoid_chunks,"
     put += " member_count, members_sketch, basis, passport_profile) VALUES ('c', %s, '[]', '[]', '[]', 1, '{1}',"
-    put += " '{}', 'p')"
+    put += " %s, 'p')"
+    earlier, later = ({"epoch": n, "run_id": f"00000000-0000-0000-0000-00000000000{n}"} for n in (1, 2))
+    moves = "UPDATE description.passports SET basis = %s WHERE node_ref = 'concept:1'"
     with connect(url, "description") as conn:
-        conn.execute(put, ("concept:1",))
+        conn.execute(put, ("concept:1", Jsonb(later if refreshing == "begun" else earlier)))
+        applied = "INSERT INTO description.applied (corpus_id, stream, run_id) VALUES ('c', 'communities', %s)"
+        conn.execute(applied, (earlier["run_id"],))
         conn.execute(
             "INSERT INTO description.summaries (corpus_id, node_ref, state, summary_profile) VALUES ('c', 'concept:2',"
             " 'fresh', %s)",
@@ -130,9 +139,12 @@ def test_an_upgrade_that_fails_leaves_the_text_as_it_was_unless_the_node_s_passp
         conn.execute("UPDATE description.summaries SET sources = %s WHERE node_ref = 'concept:1'", (sources,))
     token = claimed(url, profile, upgrade=True, refresh=refresh)
     with connect(url, "description") as conn:
-        conn.execute(put, ("concept:3",))  # another node's
-        if passported:
-            conn.execute("UPDATE description.passports SET basis = '{\"epoch\": 2}' WHERE node_ref = 'concept:1'")
+        conn.execute(put, ("concept:3", Jsonb(later)))  # another node's
+        if refreshing:
+            conn.execute(moves, (Jsonb(later),))
+            conn.execute("UPDATE description.applied SET run_id = %s", (later["run_id"],))
+        else:  # the same run's passport again, as a campaign that recomputes them writes it: the node has not changed
+            conn.execute("UPDATE description.passports SET passport_profile = 'q' WHERE node_ref = 'concept:1'")
         assert token is not None and fail(conn, "c", "concept:1", token, ERROR)
         assert conn.execute(ROW + " WHERE node_ref = 'concept:1'").fetchone() == (
             after,

@@ -517,9 +517,10 @@ on the stored `state` alone (section 7.5).
 [Proposed, PL-140] A `fresh` description turns `stale` once one of its `sources` is no longer part of its node: a
 topic's document without a chunk in the topic that is current at the newest epoch, a community's topic or community
 that is not among its parts in the run applied, whether it ended, went dormant or moved. A chunk retired by a batch
-that is only sealed still counts: its document's next version joins the graph with the epoch that reads the batch. The refresh that sees the change applies the rule, set-based
-(sections 7.2 and 7.3), and so does the store when the passport moved on while the model wrote (section 7.5). The rule
-reads membership and not the source's own summary: a part whose description is written again, or that gains its first
+that is only sealed still counts: its document's next version joins the graph with the epoch that reads the batch. The
+refresh that sees the change applies the rule: for a topic in the transaction that writes its passport (section 7.2), for
+a run's communities in one statement (section 7.3). So does the store when the passport moved on while the model wrote
+(section 7.5). The rule reads membership and not the source's own summary: a part whose description is written again, or that gains its first
 one, leaves its parent as it is, whose text was true of it; the second makes the parent `upgradable` (section 5). A
 community written from the documents of its representative chunks keeps them, since those follow its passport. A row
 without `sources`, as version 2's are, is not touched.
@@ -568,7 +569,7 @@ Then, for every node touched: compare the summary's sketch with the new passport
 summary `stale`. [Proposed, PL-58] The test applies to a `fresh` summary, and `stale_shift` is read from the summary
 row's own profile (`summary_profile`, through `pipeline_api.profiles_v1`), so the test needs no `summary` binding.
 [Proposed, PL-140] A summary that stays `fresh` turns `stale` when a source document has no current chunk left in the
-concept (section 7.1).
+concept (section 7.1): one update by the row's key, in the transaction that writes its passport.
 Last, a set-based check repairs drift from any earlier failure: active concepts without a passport are recomputed,
 passports of concepts that are no longer active are removed. [Proposed, PL-136] A passport of another profile than the
 job's counts as none: so the one concept job of a `repassport`
@@ -682,7 +683,7 @@ an empty answer, or an answer invalid twice): the model would decline it at ever
 it again. A node whose passport went after it was selected fails alone (`not_found`); the gateway's own `not_found`,
 a route it lacks, is stored as `upstream_error`. Any other failure is the
 gateway's, the provider's or the deployment's (a refused key, a missing route, a spend limit, an outage) and would fail
-the next node too: once a node the job handed out has failed so, it claims no more, as the caller's circuit breaker (08
+the next node too: once a node the job handed out has failed so (one closed meanwhile aside), it claims no more, as the caller's circuit breaker (08
 §7), and the next run's job takes the rest. A node is claimed only once one of the process's generation slots is free,
 the `IG_DESCRIPTION_PREWARM_CONCURRENCY` slots that summaries asked for on demand take too, so that no claim spends its
 lease waiting. Before each claim the job reads whether its run is still current and its profile still bound: once
@@ -702,8 +703,10 @@ described gets its fuller text at a later run. The claim tests the row it locks,
 reader had written again while it waited in the job's list is not written a second time; the text then says
 `description` of that part, and no later job takes it for it. **A failed rewriting leaves the text `fresh`**, which is
 still true of its node, with the error beside it: the job claims no more after an error of the gateway's, as above, the
-next run's tries again, and one the model declined is not selected while the text is `fresh`. When the node's passport
-changed since the claim, the row turns `stale` instead. **The lowest level goes first**, and the next one starts once it
+next run's tries again, and one the model declined is not selected while the text is `fresh`. A refresh of the
+communities passes a `generating` row by, so the row turns `stale` instead when the node's passport is of another run
+than the last one refreshed at the claim. An upgrade whose claim expired, its process stopped, is taken over as any
+other claim, and its failure then reads `failed`. **The lowest level goes first**, and the next one starts once it
 is done, so a node is written from the descriptions the same job gave its parts, in one call.
 
 [Proposed, PL-140] **A request goes first**: the job takes a free slot only while no request waits for one, so a reader
