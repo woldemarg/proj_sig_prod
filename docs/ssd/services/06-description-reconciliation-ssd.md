@@ -908,7 +908,7 @@ last paragraph, which would speak of that part, another subject, how well the no
 marks of the two before it. The request is fitted as above, a source's text cut between two of its chunks, or inside the
 first one when that alone is over its share. The figures of a source that was cut stay its whole part in the node, which
 is what its `share` stores and what a reader sees as the text's coverage; they do not say how much of that part the
-request holds.
+request holds. A node covered whole gets its sentence also where a source was cut.
 
 *The answer* is a first paragraph that stands alone, the lead, and at least two more, separated by empty lines, then the
 two closing lines. It is valid when the lead and the whole text are within `output.lead_chars` and `output.body_chars`;

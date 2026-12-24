@@ -729,6 +729,11 @@ and the new one, and the first round's sentence left a node without a text.
 - **A node with one source** is told what suits several, *which of the sources* does not fit and marks *also where these
   share little*. That is 51 of the 137 nodes covered whole; the six asked for got a text at once, and no reader has
   judged them.
+- **Where a source is cut.** A node is covered whole by the count of its sources, also when their text is cut to fit the
+  request. Counted after the review, without a call: 5 of the 137, four domains and one topic, whose requests hold 49 to
+  81 % of the text; none of the 51 with one source. The four domains are among the seven read. Of their 12 texts none
+  has a wrong main statement and none makes a part up, where all four of P3 make one up. So the sentence is sent there
+  too. The topic's text is one of the two above that speak of an uncovered part.
 - **The wrong main statement.** The text with the wrong main statement misreads a source and invents a detail, and makes
   no part up. One reader alone calls the main statement of one more text of M wrong, and of one of P3.
 - **Cost.** 34 requests of the about 40 allowed, 874 of the 1,500 with those before: 24 for M and 10 for the others. A
