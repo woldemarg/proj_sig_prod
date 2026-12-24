@@ -908,11 +908,11 @@ topic's chunks and documents and how many of these pass the floor, or a communit
 neighbours, which are numbered after the sources and shown without brackets, since only a source is named by a mark. A
 source is `[n]`, its title, its figures, and its text between `<source>` and `</source>`; a document's title and a name
 are put on one line wherever the request holds them, their square brackets made round, since a number in them would read
-as a mark, and a closing tag inside them or the text loses its slash (section 4, Security). A line of the user template whose field the node's level does not have is left out: a topic has none of a
-community's four lines. The request is fitted as above, a source's text cut between two of its chunks, or inside the
-first one when that alone is over its share. The figures of a source that was cut stay its whole part in the node, which
-is what its `share` stores and what a reader sees as the text's coverage; they do not say how much of that part the
-request holds.
+as a mark, and a closing tag inside them or the text loses its slash (section 4, Security). A line of the user template
+whose field the node's level does not have is left out: a topic has none of a community's four lines. The request is
+fitted as above, a source's text cut between two of its chunks, or inside the first one when that alone is over its
+share. The figures of a source that was cut stay its whole part in the node, which is what its `share` stores and what a
+reader sees as the text's coverage; they do not say how much of that part the request holds.
 
 *The answer* is a first paragraph that stands alone, the lead, and at least two more, separated by empty lines, then the
 two closing lines. It is valid when the lead and the whole text are within `output.lead_chars` and `output.body_chars`;

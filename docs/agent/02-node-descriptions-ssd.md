@@ -360,21 +360,22 @@ A community, of either level, is described from its parts.
    edges to those already chosen, ties to the larger. It is for a community whose largest topics tell one story
    and whose smaller ones another (NQ-1). They are the **described parts** below: the parts this description is
    written from, whether or not each has a text of its own.
-2. **Read the parts**: a part whose description is `fresh` gives that description. Any other gives its passport: its
-   top terms, its names by type, and its representative chunks (the passport's `medoid_chunks`), the passages version
-   2 reads. The material says which of the two each source is, and the stored row keeps it (section 5.7). The
-   sources take equal shares of the input bound, as a topic's extracts do. A description's own marks give way to the
-   titles of its sources, since a sentence may rest on its mark and the marks here are the community's. Under `context.missing_parts` `generate`
-   a part without a fresh description is described first (section 6), and gives its passport only when that fails.
+2. **Read the parts**: a part whose description is `fresh` gives that description. Any other gives its passport: its top
+   terms, its names by type, and its representative chunks (the passport's `medoid_chunks`), the passages version 2
+   reads. The material says which of the two each source is, and the stored row keeps it (section 5.7). The sources take
+   equal shares of the input bound, as a topic's extracts do. A description's own marks give way to the titles of its
+   sources, since a sentence may rest on its mark and the marks here are the community's. Under `context.missing_parts`
+   `generate` a part without a fresh description is described first (section 6), and gives its passport only when that
+   fails.
 3. **Add what joins the parts**, computed and not guessed:
    - the terms and the names that at least two of the described parts hold, from their stored counts (`node_terms`,
      `node_entities`), the `context.shared` leading ones of each: terms by their weight in the community's passport,
      names by `chunks` times `of_item` in the community (section 4.3), each name with both figures, so that the
      model can tell a name that lives here from one that passes through every node;
-   - the ties between the described parts in the graph: for a level-1 community, the edges between its described
-     topics (`analytics_api.supergraph_edges_v1`), with their semantic and entity weights where the run weighs names; for a level-2 community, the
-     edges between its described communities (`analytics_api.community_edges_v1`); each beside the heaviest edge
-     inside the community, for scale.
+   - the ties between the described parts in the graph: for a level-1 community, the edges between its described topics
+     (`analytics_api.supergraph_edges_v1`), with their semantic and entity weights where the run weighs names; for a
+     level-2 community, the edges between its described communities (`analytics_api.community_edges_v1`); each beside
+     the heaviest edge inside the community, for scale.
 
    The ties are evidence that does not depend on shared words, and a corpus of several languages needs it: parts
    about one subject in two languages share few terms. [Measured] On the corpus of section 11.1, 86 % of the topics
@@ -451,8 +452,8 @@ described (17 domains, 45 communities, 133 topics).
 [Existing] For scale, version 2 measured about 1,050 to 1,300 input tokens and 220 output tokens per summary, and a
 summary complete in about 3 s ([report](../reports/mrun-summaries.md)). Version 3 reads up to 6,000 input tokens for a
 topic and writes about three times the text. [Measured] At the [A2 gate](../reports/node-descriptions.md) a text took
-4,200 to 4,700 input and 820 to 850 output tokens at each level and 6 s; a domain from cold took 6 s under `passport`
-and about 30 s under `generate`; the pre-warm of 15 domains took 23 s.
+under the shipped values, at the median of each level, 4,200 to 4,700 input and 820 to 850 output tokens and 6 s; a
+domain from cold took 6 s under `passport` and about 30 s under `generate`; the pre-warm of 15 domains took 23 s.
 
 ### 5.5 The prompt
 
@@ -566,9 +567,9 @@ ponytail: two letter sets per profile; a language detector when a corpus holds l
 
 One more check is **counted and not enforced** at first: every number in the text that is not a mark occurs in the
 material, a decimal comma read as a point. A number the material does not hold is the cheapest sign of an invented
-figure. It is recorded per generation by a metric and in the log, with the node's reference and no text, and is
-promoted to a validation rule only if the sample shows its misses are real. ponytail: a number check; a second-model check of each paragraph
-against its sources if the sample finds unsupported statements that carry no number.
+figure. It is recorded per generation by a metric and in the log, with the node's reference and no text, and is promoted
+to a validation rule only if the sample shows its misses are real. ponytail: a number check; a second-model check of
+each paragraph against its sources if the sample finds unsupported statements that carry no number.
 
 ### 5.7 What is stored
 
@@ -765,7 +766,7 @@ Failure scenarios are those of
 | Area | Requirement |
 |---|---|
 | Availability | The entity profile needs no model: with the gateway down the map shows types and names. |
-| Cost | Bounded per node (section 5.4) and paid once per node and basis. To measure before the profile is adopted: tokens per level; a pre-warm's total; the share of requests served from cache. |
+| Cost | Bounded per node (section 5.4) and paid once per node and basis. Tokens per level and a pre-warm's total are measured (section 5.4). To measure in use: the share of requests served from cache. |
 | Scalability | The profile's work follows the concepts that changed; a community's is a sum over stored rows, made for the communities of a run as their term sums are [Existing]. `node_entities` is bounded twice: by `entities.kept_per_node` rows per concept, 500 million at a hundred thousand topics, and, far below that, by three times the corpus's mention links, since a chunk activates at most three concepts. [Measured] 336,204 rows for the 1,172 concepts that mention an entity, beside 247,595 rows of `node_terms`. To measure with Stage 5: the community refresh's time against that size, for both tables, and the cap with it. A description's context does not grow with the node. |
 | Security | As [06 §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements): source text is delimited, the output is stored and served as plain text, prompts and completions are not logged. A description carries more corpus text to the provider than a summary did; a corpus whose text may not leave binds no `summary` profile. |
 | Observability | Added metrics: generations by level; parts read as a description and as a passport; parts generated per request; language-check misses; number-check misses; the profile's capped concepts. |
@@ -885,6 +886,6 @@ quality.
 | NQ-7 | A description for an entity. | Not planned: an entity has no passport ([06 §7.2](../ssd/services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts)). The agent's profile flow writes one as a note ([Flows §4](05-reference-flows.md#4-profile-one-named-entity)). |
 | NQ-8 | A description in each reader's language, or in the language of the question. | Not offered: the profile names one language per corpus (section 5.5), and changing it is a change of profile. A text per language asked for would multiply the stored texts and their cost; opened by a corpus whose readers do not share a language. |
 | NQ-9 | The name layer in the entity profile. | Not counted (section 4.1). Decided with TQ-1 of the [Toolset](01-toolset-ssd.md#12-open-questions): a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. |
-| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Needed: a domain that reads less of its parts' descriptions, read again on the same nodes; the default stays `passport` until then. |
+| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Needed: a domain that reads less of its parts' descriptions, read again on the same nodes; if descriptions then read clearly better for domains too, `generate` for the pre-warmed levels is worth its calls. The default stays `passport` until the owner has read the sample. |
 | NQ-11 | A worker of its own for the pre-warm, so that the passport jobs do not wait for it. | Not planned while the default pre-warm is one level's calls (section 6.2). Reopened by a profile that pre-warms far more, with its measured time. |
 | NQ-12 | The rank of a node's leading names. | `chunks` times `of_item`, from the measurement of section 4.3: a count, and the rank of DE-3, lead with more hubs and fewer of the node's own names. It measures which names lead, not whether a reader is helped: read on the cards in increment A1. An unchanged node keeps the `of_item` of its basis while the corpus grows around it. |

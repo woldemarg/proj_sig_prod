@@ -265,10 +265,10 @@ of the other communities. Each was asked for as the service asks, with one repai
 The model wrote the paragraph on what the sources share from the ties and the shared terms, which named the sources by
 plain numbers, and it wrote "the first source" in words. The rule of the marks stood thousands of tokens before its
 answer. The last wording is now the shipped `summary:v3` (PL-143). Of its 10 refused first answers in the two runs five
-had put other parts or neighbouring subjects in brackets, and the repair corrected three of the five.
+had put other parts or neighbouring subjects in brackets, and the repair corrected four of the five.
 
-"The first source" in words was made rarer and not removed: 13 of the 24 first answers as shipped have it, and 10 of 24
-in each run of the last wording, beside the marks. The prompt asks for numbers only; no check enforces it.
+"The first source" in words was not removed: 13 of the 24 first answers as shipped have it, and 10 of 24 in each run of
+the last wording, beside the marks. The prompt asks for numbers only; no check enforces it.
 
 **What this changes in the rules.** Nothing in the seven rules, the sample or the arms. The arms of version 3 run under
 the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 requests are in the ledger.
@@ -277,11 +277,11 @@ the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 re
 
 Both readers found one fault in the arm GN and in no other: a domain's text took the sources of its first part's
 description for its own. A description stood in its parent's request without its own marks, and the model often goes on
-from a mark ("[1] describes …": words follow it in 467 of the 814 places with marks in the arm's 120 texts), so the
-parent read sentences without a subject and "the first source" of another node. The same request is written under the shipped values when a
-domain is rewritten from its parts' descriptions, so the fault is not the arm's alone. Now each mark is replaced by the
-title of its source, which the row stores, and the source's heading says that a source named there is the part's own
-(PL-143).
+from a mark ("[1] describes …": a word follows in 444 of the 814 places with marks in the arm's 120 texts), so the
+parent read sentences without a subject and "the first source" of another node. The same request is written under the
+shipped values when a domain is rewritten from its parts' descriptions, so the fault is not the arm's alone. Now each
+mark is replaced by the title of its source, which the row stores, and the source's heading says that a source named
+there is the part's own (PL-143).
 
 **The rule for reading it, set before the run.** One more arm, G2, `a2-generate-titled`: the profile of GN, on the same
 17 nodes, from the top down. Two readers who have not read the others read G2 and P3 side by side under the same rules.
@@ -328,8 +328,10 @@ GN and G2 made 136 and 132 requests for their 17 nodes, against 19 of P5 and of 
   | numbers the request does not hold, as counted then | 14 | 13 | 11 | 4 | 0, counted as now |
 - *Refused after the repair*: 4 texts of the 97 asked for in the five arms of version 3, and one domain of 17 under the
   profile that stays bound. In four of these five the repaired answer still put the numbers of other parts or of
-  neighbouring subjects in brackets. One part of GN's and one of G2's were refused too, and were read as their
-  passports. A refused node stays without a text under the profile until its cool-down passes and a reader asks again.
+  neighbouring subjects in brackets. Among the parts written for GN and for G2 one each was refused, and is read as its
+  passport. A refused node stays without a text under the profile until its cool-down passes and a reader asks again,
+  and neither the pre-warm nor a community asks for it, under a later profile either: one topic whose text of version 2
+  was refused before this gate was passed over in both arms.
 - *Numbers the request does not hold*: 42 in the texts of P3, P5, DV and GN. All 20 that were read are in the request,
   written there with a decimal point and in the text with a comma. The count now reads the two alike, and 2 of the 42
   remain: one the text worked out rightly from a figure, and one with nothing behind it.
@@ -405,8 +407,8 @@ said how many texts were done. No error in the browser's console.
 
 **After the measurements** three small things were changed, and no arm was run again: a title in the place of a mark is
 cut at 100 characters, as the other labels of a request are, which touches 1 of the 363 titles stored in G2; square
-brackets in a title or a name become round ones, since a number in them would read as a mark, and no title in G2 had
-any; and the repair names wrong link numbers without brackets.
+brackets in the title of a source or of a document and in a name become round ones, since a number in them would read as
+a mark, and no title in G2 had any; and the repair names wrong link numbers without brackets.
 
 **What the reading suggests, for the owner to decide.** Version 3 as the default, with three parts, `largest` and
 `passport`, which are the shipped values. Two things are left for a further package: a domain could read less of its
