@@ -254,7 +254,8 @@ def _from_sources(
     made_from: tuple[list[int], dict[str, Any]],
 ) -> Context:
     """Version 3's context (06 §7.5, PL-138) of the node `named` names, given its passport's `fields`, representative
-    `chunks`, sketch and basis. A line of the user template whose field the node's level does not have is left out."""
+    `chunks`, sketch and basis. A line of the user template whose field the node does not have is left out, and that of
+    `rest` where the template has a sentence for a node its sources cover `whole`."""
     given, language = config["context"], config["language"]
     made, added, others = (sources.topic if concept else sources.community)(conn, named, given)
     if not made:
@@ -267,6 +268,8 @@ def _from_sources(
     fields = fields | added | {"parts": "\n".join(parts) or "none", "neighbours": "\n".join(rest) or "none"}
     prompt = {k: v.replace("{language}", language["name"]) for k, v in config["prompt"].items() if k != "version"}
     held = {*fields, "sources"}
+    if "whole" in fields and "{whole}" in prompt["user"]:  # asked what they leave out, the model makes it up (PL-146)
+        held.discard("rest")
     prompt["user"] = "\n".join(line for line in prompt["user"].split("\n") if held.issuperset(FIELD.findall(line)))
     messages = composed(prompt, fields, made, given["max_input_tokens"], given["chars_per_token"])
     refs, titles = [ref for ref, _, _ in every], [title for _, title, _ in every]

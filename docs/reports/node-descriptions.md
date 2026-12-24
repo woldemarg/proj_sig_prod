@@ -574,3 +574,70 @@ Otherwise the default stays the domains alone.
 
 **Budget.** 771 requests are left of the gate's 1,500; the estimate is 100. Reported beside: every question's counts,
 first answers refused, tokens, and the time the pre-warm's calls took.
+
+### Result (2026-12-24)
+
+**The requests** of all 1,276 nodes were built by both codes. The 1,139 of nodes not covered whole are equal to the
+byte. The other 137, of 16 communities and domains and of 121 topics, differ. Six of P3's seven requests equal the ones
+the code before builds today; in the seventh one title of a document is now cut at 100 characters.
+
+**The probe** of the last wording: 15 of 15 nodes got a text at the first answer. Eleven of them have one source, so the
+probe says little about marks.
+
+| Rule of the request, on the seven domains covered whole | P3 | N | Holds |
+|---|---|---|---|
+| 1. main statement wrong for both readers | 3 of 7 | 0 of the 6 written | yes |
+| 2. Q3 *no* for both readers | 5 of 7 | 0 of the 6 written | yes |
+| 3. a node without a text after its repair | | 1 | **no** |
+
+**By these rules the request is not kept, and whether it is kept all the same is the owner's to decide.** One domain has
+no text under N: both answers left the paragraph on what its sources share without a mark. The changed request may well
+be the cause. Its first answers were refused for that on 3 of the 7 domains covered whole, against none of the same 7
+under P3 and none of the 8 others, whose request did not change. Before the change a second refusal for a missing mark
+was rare: 1 of the gate's 97 texts of version 3, and none of the 29 texts of domains written for the check above. Under
+the changed request it is 1 of the 18 askings of a node with two or more sources: 4 of the probe, 7 of N and 7 of C,
+where the same domain got its text.
+
+*A likely reason*, not tested: the new sentence works against the system text, which stays the same for every node. That
+one says that the sources cover only a part, and asks for three paragraphs, the last on what is not covered; the
+sentence then speaks of *the third paragraph*, which is the fourth of the text. The model settles this in two ways:
+three of N's six texts hold three paragraphs after the first and three hold two, where P3's all hold three. In a text
+with two, the paragraph on what each source contributes comes last, where no mark is asked of it.
+
+**What the texts say of a part that is not there.** Rule 2 holds, and the fault is not gone altogether: one of N's six
+texts still speaks of a remainder, *partly* for both readers, and one of C's seven makes one up.
+
+**The pre-warm of `[1, 2]` does not become the default.** C has no wrong main statement and N one, on a domain not
+covered whole. But C reads better than N on 5 of the 14 domains that have both texts and worse on 8, where at least 8
+better and at most 3 worse were asked for. On the evidence, which may cost C a true statement, Q4 alone depends: without
+it C is better on 6 and worse on 6. In about half of the eight where C is worse, its text follows the first paragraph of
+a community's description and leaves out what else the community holds; the largest loss is mainly the part made up. The
+communities' texts were written from passports here, and from their topics' texts in the check above, where they did
+help.
+
+| Arm | Domains | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|---|
+| P3 | the seven | 10, 3, 1 | 11, 3, 0 | 2, 1, 11 | 0, 8, 6 | 5, 7, 2 |
+| N | the seven, 6 written | 10, 2, 0 | 12, 0, 0 | 10, 2, 0 | 8, 4, 0 | 8, 4, 0 |
+| C | the seven | 11, 3, 0 | 12, 2, 0 | 10, 2, 2 | 0, 14, 0 | 11, 3, 0 |
+| N | the eight | 11, 5, 0 | 10, 6, 0 | 10, 6, 0 | 1, 12, 3 | 8, 8, 0 |
+| C | the eight | 12, 4, 0 | 12, 4, 0 | 14, 2, 0 | 3, 13, 0 | 10, 6, 0 |
+
+The counts are yes, partly and no, of both readers together. They gave the same answer in 83 to 97 % of the cases by
+question and never opposite ones. The five answers added, N reads better than P3 on all six domains that have both. The
+two readers of the check above called five of the same seven texts of P3 wrong, and these two three: a count of wrong
+texts moves with who reads.
+
+- **Cost.** 111 requests, 840 of the 1,500 with those before: 33 for the two probes, 18 for N, 43 for the 42
+  communities of C and 17 for its domains.
+- **Refused at first**: 3 answers of N's 15, 2 of C's and 1 of the 42 communities, each for a paragraph without a mark.
+- **Space.** The sentence takes 360 characters of the request's budget. Two of the seven domains lost 779 and 919
+  characters of a source for it, since a source is cut between two of its passages.
+- **The `Links:` line** names more nodes on the domains covered whole: 4.0 under N and 5.9 under C on average, against
+  2.3 under P3.
+- **Time and tokens.** The 42 communities took 69 s with four calls side by side, 6.2 s and 4,715 input and 872 output
+  tokens each at the median. A domain covered whole took 5,283 and 777 under N, its repair counted.
+
+**One thing was changed after the review of this section**, in the code and not in the request: a profile registered
+before, whose template lacks the sentence, asks as it did, with *Outside the sources* saying that there is nothing. By
+that profile the requests of all 1,276 nodes are the same under both codes.

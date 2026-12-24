@@ -527,6 +527,10 @@ Other parts:
 Neighbouring subjects:
 {neighbours}
 
+The sources hold the whole subject ({whole}), so there is no part they do not cover: do not speak of one, nor of
+what else the terms, the names or the neighbouring subjects may point to. The third paragraph says instead how well
+the subject holds together: which of the sources, or what inside one of them, does not fit the rest, or that all of
+it fits.
 Write the description now, in {language}. Each time you speak of a source, write its mark, as [1], instead of
 words for it. The paragraph on what the sources share marks those that share it, as [1][2]. Name another part or
 a neighbouring subject by its title, without its number.
@@ -535,6 +539,13 @@ a neighbouring subject by its title, without its number.
 The last lines repeat the rule of the marks after the sources, thousands of tokens from the system text, and `Ties` and
 `Documents` name a source by its mark. [Measured] Without them the model left the paragraph on what the sources share
 without a mark in most answers ([the gate's report](../reports/node-descriptions.md#gate-a2-descriptions-of-version-3)).
+
+The sentence with `{whole}` is in the request only where the sources are all the parts of a community or all the
+documents of a topic, and `Outside the sources` only where they are not. [Measured] Asked about a part that is not
+there, the model makes one up: of seven domains covered whole five texts did; of the six written with the sentence none
+did, and one speaks of a remainder in part. The seventh was refused twice for a missing mark, so the sentence did not
+meet the rules set for it, and whether it stays is the owner's to decide ([the
+report](../reports/node-descriptions.md)).
 
 Each source is `[n] <title> (<its figures>)` and its text, delimited; a part read as its passport has its top terms for
 a title, is marked as not yet described, and its text is its names by type and its passages. The parts and the
@@ -887,6 +898,6 @@ quality.
 | NQ-7 | A description for an entity. | Not planned: an entity has no passport ([06 §7.2](../ssd/services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts)). The agent's profile flow writes one as a note ([Flows §4](05-reference-flows.md#4-profile-one-named-entity)). |
 | NQ-8 | A description in each reader's language, or in the language of the question. | Not offered: the profile names one language per corpus (section 5.5), and changing it is a change of profile. A text per language asked for would multiply the stored texts and their cost; opened by a corpus whose readers do not share a language. |
 | NQ-9 | The name layer in the entity profile. | Not counted (section 4.1). Decided with TQ-1 of the [Toolset](01-toolset-ssd.md#12-open-questions): a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. |
-| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Read again after the gate, with a domain reading the first paragraph of its parts' descriptions and their passports (section 5.3): on 15 domains these texts read better than those from passports on 12 and the same on 3, so `generate` for the pre-warmed domains is worth considering at its cost, up to 13 calls a domain. Decided (owner, 2026-12-24): the default is `passport`. |
+| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Read again after the gate, with a domain reading the first paragraph of its parts' descriptions and their passports (section 5.3): on 15 domains these texts read better than those from passports on 12 and the same on 3, so `generate` for the pre-warmed domains is worth considering at its cost, up to 13 calls a domain. The cheaper way, communities described from their topics' passports before the domains, did not help: better on 5 of 14 domains, worse on 8. Decided (owner, 2026-12-24): the default is `passport`. |
 | NQ-11 | A worker of its own for the pre-warm, so that the passport jobs do not wait for it. | Not planned while the default pre-warm is one level's calls (section 6.2). Reopened by a profile that pre-warms far more, with its measured time. |
 | NQ-12 | The rank of a node's leading names. | `chunks` times `of_item`, from the measurement of section 4.3: a count, and the rank of DE-3, lead with more hubs and fewer of the node's own names. It measures which names lead, not whether a reader is helped: read on the cards in increment A1. An unchanged node keeps the `of_item` of its basis while the corpus grows around it. |

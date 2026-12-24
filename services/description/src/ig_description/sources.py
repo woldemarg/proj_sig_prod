@@ -13,9 +13,10 @@ A community's sources are its parts (`docs/agent/02` §5.3): the `context.parts`
 gives that, and one of a domain only its first paragraph, before its passport, since the rest speaks of sources of its
 own that the domain would take for its (PL-144); any other gives its passport: its terms, its names by type and its
 representative chunks. Beside them stand what joins the parts (the terms and the names two of them hold, their ties in
-the run's graph), what leads outside them, the other parts by title, the documents under the parts, and the figures. A
-community without a part to read takes the representative chunks' documents too. Under `context.missing_parts`
-`generate` the parts without such a description are written before the node, and `missing` says which (PL-142)."""
+the run's graph), what leads outside them, the other parts by title, the documents under the parts, and the figures.
+Where the sources are the whole of a topic or a community, `whole` says so by their count (PL-146). A community without
+a part to read takes the representative chunks' documents too. Under `context.missing_parts` `generate` the parts
+without such a description are written before the node, and `missing` says which (PL-142)."""
 
 import itertools
 import re
@@ -323,11 +324,10 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
         + (f"; parts that are neither sources nor listed: {left}, with {unlisted / whole:.0%} of it" if left else ""),
         "shared": _led(leading, True) if len(parts) > 1 else "none: there is one source",
         "ties": _tied(numbers, of.ties),
+        "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
         "documents": _under(read, below, chunks, given["documents"]),
     }
-    if len(weights) > len(parts):
-        fields["rest"] = _led(leading, False)
-    else:  # asked about a part outside its sources, the model makes one up (PL-146)
+    if len(weights) == len(parts):
         fields["whole"] = f"parts: {len(parts)} of {len(weights)}"
     return made, fields, [(f"{kind}:{p}", line(label(passports[p])), f" ({weights[p] / whole:.0%})") for p in others]
 

@@ -235,7 +235,18 @@ def test_what_joins_the_parts_and_what_leads_outside_them_is_counted_from_their_
     count = len(parts)
     assert "Outside the sources" not in every
     assert f"\n\nThe sources hold the whole subject (parts: {count} of {count}), so there is no part" in every
-    assert "The sources hold the whole subject" not in user and "{" not in user
+    lines = SOURCED["prompt"]["user"].split("\n")
+    earlier = SOURCED["prompt"] | {"user": "\n".join(line for line in lines if "{whole}" not in line)}
+    config = SOURCED | {"prompt": earlier, "context": SOURCED["context"] | {"parts": 99}}
+    with connect(url, "description") as conn:  # a profile without the sentence asks as it did
+        as_before = generate.context(conn, "c", community, (PROFILE, config))
+    assert as_before is not None
+    as_before_user = as_before.messages[1]["content"]
+    assert section(as_before_user, "Outside the sources") == "none: the sources are the whole subject"
+    assert "The sources hold the whole subject" not in as_before_user
+    unlisted = asked_for(url, community, parts=1, children=0)  # its other parts are in neither list, and are there
+    for partly in (user, unlisted):
+        assert "The sources hold the whole subject" not in partly and "Outside the sources: terms: " in partly
     whole = asked_for(url, domain)  # its parts are communities, whose names are their topics'
     shared = section(whole, "Shared by the sources")
     assert "Away" not in shared and ("both" in shared) == (len(next(f[2] for f in found if f[0] == domain)) > 1)

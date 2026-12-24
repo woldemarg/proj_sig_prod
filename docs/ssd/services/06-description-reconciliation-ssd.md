@@ -862,16 +862,18 @@ figures given, so that a name that lives in the community leads one that passes 
 for every topic that holds it, so all of a name's mentions are its `mention_degree`, or its count in the community where
 that is more. *Ties between the sources*: the weights of their edges in the run, beside the heaviest edge between two
 parts of the community; the two terms of a weight (05 §3) are given where names weigh in one of these ties or in one
-between two of the listed parts, a level-1 community's. *Outside the sources*: the terms and the names that lead in the topics under no source, `context.rest` of
-each, by the same ranks. *Documents under the sources*: for each source the titles of at most `context.documents`
-documents its text was written from, by share, through its topics for a level-1 community: a topic that text read as a
-description stands for its own sources, as they are stored now, and one it read as a passport, or that stores none since
-a version before 3 wrote it again, for the documents of its representative chunks, in equal parts; for a source read as
-its passport, those of its representative chunks. A title is cut to 100 characters, as a node's label is. This line and
-the ties name a source by its mark, `[1]`, as the text is asked to (PL-143). The parts
-after the sources, `context.children` at most, are listed by title or top terms with their share, numbered between the
-sources and the neighbours; the figures say how many parts are in neither list and what they hold. One call writes a
-community whatever its parts have: nothing below it is written on its account, unless the profile asks for it.
+between two of the listed parts, a level-1 community's. *Outside the sources*: the terms and the names that lead in the
+topics under no source, `context.rest` of each, by the same ranks; a community all of whose parts are its sources has no
+such line where the template has a sentence for it, and otherwise a line that says so (PL-146). *Documents under the
+sources*: for each source the titles of at most `context.documents` documents its text was written from, by share,
+through its topics for a level-1 community: a topic that text read as a description stands for its own sources, as they
+are stored now, and one it read as a passport, or that stores none since a version before 3 wrote it again, for the
+documents of its representative chunks, in equal parts; for a source read as its passport, those of its representative
+chunks. A title is cut to 100 characters, as a node's label is. This line and the ties name a source by its mark, `[1]`,
+as the text is asked to (PL-143). The parts after the sources, `context.children` at most, are listed by title or top
+terms with their share, numbered between the sources and the neighbours; the figures say how many parts are in neither
+list and what they hold. One call writes a community whatever its parts have: nothing below it is written on its
+account, unless the profile asks for it.
 
 [Proposed, PL-142] *The parts first.* Under `context.missing_parts` `generate` the parts a community is described from,
 and those a part itself is described from, are written before it where they have no `fresh` description under this
@@ -899,10 +901,13 @@ source is `[n]`, its title, its figures, and its text between `<source>` and `</
 are put on one line wherever the request holds them, their square brackets made round, since a number in them would read
 as a mark; in a source's text a bracket that holds a number is made round too, and stays as it is otherwise. A closing
 tag inside any of them loses its slash (section 4, Security). A line of the user template whose field the node's level
-does not have is left out: a topic has none of a community's four lines. The request is fitted as above, a source's text
-cut between two of its chunks, or inside the first one when that alone is over its share. The figures of a source that
-was cut stay its whole part in the node, which is what its `share` stores and what a reader sees as the text's coverage;
-they do not say how much of that part the request holds.
+does not have is left out: a topic has none of a community's four lines. [Proposed, PL-146] A node that its sources
+cover whole, all the parts of a community or all the ranked documents of a topic, by their count and not by a rounded
+share, has one of its own after the neighbours: it says that there is no part the sources do not cover, and gives the
+last paragraph, which would speak of that part, another subject, how well the node holds together. The request is fitted
+as above, a source's text cut between two of its chunks, or inside the first one when that alone is over its share. The
+figures of a source that was cut stay its whole part in the node, which is what its `share` stores and what a reader
+sees as the text's coverage; they do not say how much of that part the request holds.
 
 *The answer* is a first paragraph that stands alone, the lead, and at least two more, separated by empty lines, then the
 two closing lines. It is valid when the lead and the whole text are within `output.lead_chars` and `output.body_chars`;
