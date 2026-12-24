@@ -142,16 +142,26 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(LEAD, JOINED, PARTS, REST * 40), "its text has"),
         (
             paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST),
-            r"its text marks \[3\], and its sources are 1 to 2",
+            "its text marks 3, and its sources are 1 to 2",
         ),
-        (paragraphs(LEAD, JOINED, PARTS, REST + " [0]"), r"its text marks \[0\]"),  # the last paragraph's too
-        (paragraphs(LEAD, JOINED, PARTS.replace(" [1]", ""), REST), r"its paragraphs \[3\] name no source"),
-        (paragraphs(LEAD, JOINED.replace(" [1]", ""), PARTS, REST), r"its paragraphs \[2\] name no source"),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [0]"), "its text marks 0, and"),  # the last paragraph's too
+        (
+            paragraphs(LEAD, JOINED, PARTS.replace(" [1]", ""), REST),
+            "its paragraphs 3, counted from the first one of the text, have no mark",
+        ),
+        (
+            paragraphs(LEAD, JOINED.replace(" [1]", ""), PARTS, REST),
+            "its paragraphs 2, counted from the first one of the text, have no mark",
+        ),
+        (
+            paragraphs(LEAD, *[JOINED.replace(" [1]", "")] * 2, REST),
+            "its paragraphs 2, 3, counted from the first one of the text, have no mark",
+        ),
         (paragraphs(LEAD, JOINED + " [1-9]", PARTS + " [^9]", REST), r"its text holds \[1-9\], \[\^9\]: a mark"),
         (paragraphs(LEAD, JOINED + " [source 1]", PARTS, REST), r"its text holds \[source 1\]"),
         (paragraphs(LEAD, JOINED + " […] [sic]", PARTS, REST), (TEXT.replace(JOINED, JOINED + " […] [sic]"), [])),
-        (paragraphs(*BY_FOUR) + " 2", r"`Links:` names \[2\], not in the list 3 to 4"),  # a source is no link
-        (paragraphs(*BY_FOUR) + " 5", r"`Links:` names \[5\]"),
+        (paragraphs(*BY_FOUR) + " 2", "`Links:` names 2, not in the list 3 to 4"),  # a source is no link
+        (paragraphs(*BY_FOUR) + " 5, 2", "`Links:` names 5, 2, not"),  # without brackets, which only a source has
         (TEXT + "\n\nLinks:", "no `Title:`"),
     ],
 )
@@ -161,7 +171,7 @@ def test_a_description_is_valid_in_its_shape_with_marks_that_name_its_sources(
     if isinstance(found, str):
         with pytest.raises(generate.Invalid, match=found) as raised:
             generate.sourced(text, "stop", 2, 2, OUTPUT, LANGUAGE)
-        assert raised.value.check == ("mark" if re.search("marks|a mark|holds|name no source", found) else None)
+        assert raised.value.check == ("mark" if re.search("marks|holds|no mark", found) else None)
     else:
         assert generate.sourced(text, "stop", 2, 2, OUTPUT, LANGUAGE) == ("Meetings by a lake", *found)
 
@@ -206,9 +216,24 @@ def test_a_node_s_names_say_when_their_counts_are_lower_bounds() -> None:
         assert sources.names(without, []) == "none"
 
 
+def test_a_part_s_description_names_its_own_sources_by_their_titles() -> None:
+    part = {"node_ref": "concept:1", "described": True, "title": "T", "text": "Of a lake.\n\n[1][2] meet; so says [2]."}
+    made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0)
+    assert "".join(made.pieces) == 'Of a lake.\n\n"One day", "Two" meet; so says "Two".'
+    long = sources._part(part | {"sources": [{"title": "a" * 1000}, {"title": "Two"}]}, 0.5, {}, 0)
+    assert f'"{"a" * 100}", "Two" meet' in "".join(long.pieces)  # repeated at each mark, so it is cut as a label is
+
+
+def test_a_number_in_brackets_in_a_title_or_a_text_of_the_corpus_is_no_mark_of_the_request() -> None:
+    made = sources.Source("document:1", "Volume [2]", 0.5, None, "a figure", ["Of a lake [7], [8, 9] and [a map]."])
+    shown = "[1] Volume (2) (a figure)\n<source>\nOf a lake (7), (8, 9) and [a map].\n</source>"
+    assert made.shown(1, 100) == shown
+
+
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:
     material = "In 1994, 12.5 % of 3,000 came.\n[1] One\n2. Two"
     assert generate.unfounded("In 1994, 12.5 % of the 3,000 came [7].", material) == 0
+    assert generate.unfounded("In 1994, 12,5 % of the 3.000 came [7].", material) == 0  # as other languages write them
     assert generate.unfounded("In 1995, 12 % of the 3,000 came [1].", material) == 2
 
 
@@ -332,7 +357,7 @@ def test_a_topic_is_written_from_its_documents_in_one_call_and_its_row_keeps_the
 @pytest.mark.parametrize(
     ("first", "said", "counted"),
     [
-        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its text marks [3]", "mark_misses"),
+        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its text marks 3, and", "mark_misses"),
         (paragraphs(UKRAINIAN, *[UKRAINIAN] * 4), "Cyrillic script, not in English", "language_misses"),
         (paragraphs(LEAD, REST), "2 paragraphs", None),
     ],

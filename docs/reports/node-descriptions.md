@@ -142,3 +142,284 @@ exact form. Its two names then stand side by side in a table and count apart. Th
 and nothing in this milestone changes it.
 
 **Open for the owner:** do the cards tell the domains apart? A2 starts on that answer.
+
+## Gate A2: descriptions of version 3
+
+### Rules (2026-12-24, before the first call of a model)
+
+**Corpus.** The same copy, with the passports the A1 gate left on it, migrated from 0039 to 0040; its stack is built
+from this milestone's branch. The gateway serves the shipped `summary` route with the deployment's key; every other
+route stays the stub's. The original stack is not touched.
+
+**Language.** The profiles of version 3 are Ukrainian copies of the shipped `summary:v3`: `language` is `tag` `uk`,
+`name` `Ukrainian`, `script` `CYRILLIC`, `own` `іїєґ`, `foreign` `ыэъё`. Everything else is the shipped profile's,
+except what an arm changes. They are registered through the coordinator.
+
+**Budget.** 1,500 requests of the provider, about 3 USD, counted from the gateway's own metrics into a ledger outside
+the repository; the script stops before a request that would pass it. The estimate is 320 requests.
+
+**Order.** A profile's id holds its name, so under a new name every earlier text reads `stale` and every node is cold.
+
+| Step | Bound `summary` profile | What is done |
+|---|---|---|
+| 1 | none: the binding is removed on the copy | a run on the unchanged graph, and a request for a summary |
+| 2 | `a2-count` | calls of a cold node of each level, of its repeat, and of two requests at once |
+| 3 | `a2-count-generate` | the same for a cold domain whose parts are written first |
+| 4 | the five arms below, in their order | every node of the arm, one after another, each text saved before the next arm |
+| 5 | `v3-uk`: the shipped values, with their pre-warm | a run, whose passports derive the pre-warm |
+| 6 | the same | a second run on the unchanged graph |
+
+The plan would enqueue the pre-warm by hand, since a rebind publishes no event. A run publishes one, so the pre-warm of
+step 5 is derived by the product's own rule, which is the stronger test. The run itself has to be made by hand: an
+epoch has one run, and an operator's request for another answers with that one. Its job is enqueued as the rule
+derives it, under the same analytics configuration by a new name, and every job after it comes from the events.
+(Corrected on 2026-12-24, before the first call to the model and after step 1, which makes none: these rules first had
+an operator's request make the run. Rule 3 was narrowed at the same time. It first asked `conflict` of any request; step
+1 had by then answered `conflict` for a node without a text and served one that has a text, as
+[06 §6.1](../ssd/services/06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) says, so the rule was brought to
+that wording with its answer known.)
+
+| Arm | Profile | Nodes | What differs from the shipped version 3 |
+|---|---|---|---|
+| V2 | `a2-version-2` | 29 | the shipped version 2, without a pre-warm |
+| P3 | `a2-passport` | 29 | nothing: three parts, `largest`, `passport` |
+| P5 | `a2-five` | 17 | `context.parts` 5 |
+| DV | `a2-diverse` | 17 | `context.part_selection` `diverse` |
+| GN | `a2-generate` | 17 | `context.missing_parts` `generate` |
+
+No arm pre-warms anything. The last three hold the communities and the domains alone, since a topic has no parts.
+**Within an arm the nodes are asked for from the top down**, domains, then communities, then topics, so that every text
+of every arm but GN is written from passports, and GN alone writes its parts first.
+
+**Sample.** Chosen by rule from the graph alone, before any text was written.
+
+- *Domains*: those with more than three communities, since three parts, five and `diverse` differ only there. There are
+  eight, and all are taken.
+- *Communities*: nine of those with more than three topics and at least ten memberships.
+- *Topics*: twelve of the active ones with at least ten chunks.
+- A node is *of two scripts* when its three sources differ in the script of most of their letters. A third of the
+  communities and of the topics are of two scripts. Within each group the nodes are ranked by size, and the ones in
+  the middle of as many equal ranges as are needed are taken.
+
+| Level | Eligible | Of two scripts | Taken | Of two scripts among them | Nodes, largest first |
+|---|---|---|---|---|---|
+| Domains | 8 | 3 | 8 | 3 | 125, 65, 31, 159, 181, 13, 21, 37 |
+| Communities | 59 | 31 | 9 | 3 | 133, 107, 205, 47, 11, 213, 35, 8, 216 |
+| Topics | 925 | 593 | 12 | 4 | 4279, 195, 2984, 1693, 2587, 2406, 1720, 107, 5797, 7466, 49, 2410 |
+
+The share of two scripts is the plan's. The corpus has more of them: over half of the eligible communities and nearly
+two thirds of the topics. The sample therefore shows less of the mixed case than a reader of the map meets.
+
+**The gate passes when all seven rules hold.**
+
+| # | Rule | Passes when |
+|---|---|---|
+| 1 | Criterion 3 | after each arm and at the end, every stored version 3 text has a source; every mark names one; every source was a part of the node at the text's basis: a document with a current chunk in the topic, or a part of the community in the run |
+| 2 | Criterion 4 | the second run turns no text stale, and its pre-warm makes no call |
+| 3 | Criterion 5 | with no `summary` profile bound the run completes, a request for a node without a text answers `conflict`, and the ledger records no call |
+| 4 | A cold node costs one call | one for a topic, a community and a domain; none for the repeat; one for two requests at once |
+| 5 | The parts first | a cold domain under `generate` costs one call for each text it rests on and one of its own (13 with three communities of three or more topics), and two requests at once cost the same |
+| 6 | The route's bound | the `summary` route's `max_tokens` is not below the profiles' `output.max_tokens` in any routes file |
+| 7 | The budget | the ledger holds at most 1,500 requests |
+
+A repair is a request of its own. Rules 4 and 5 count first requests; the repairs, which the rows' `usage` tells, are
+given beside them.
+
+**Read, and deciding nothing by itself.** The rules say whether version 3 works, not whether it reads better. Each text
+is read for the five questions of the [design §10](../agent/02-node-descriptions-ssd.md#10-testing-and-acceptance),
+answered yes, partly or no:
+
+| Question | Read as |
+|---|---|
+| Q1 Does it say what the node is about? | the first paragraph, against the sources |
+| Q2 Does it say what joins the parts, or that little does? | the second paragraph, against what the parts share and their ties |
+| Q3 Does it say what the sources leave out? | the last paragraph, against the parts not described |
+| Q4 Is every statement in a source? | each statement, against the source it marks, or for version 2 the request |
+| Q5 Would a reader choose well where to look next? | the reader's judgement |
+
+Two assistant readers read every text apart from each other, with the request it was written from, the arms' names
+hidden and their order shuffled within a node. A text of version 2 shows itself by its shape, so the reading is not
+blind to that. The report gives the counts of each answer, and for each pair of arms (P3 against V2; P5, DV and GN
+against P3) the nodes where the second reads better, the same and worse by question. **The owner then reads the sample
+and decides**: whether version 3 becomes the default, three or five parts, `largest` or `diverse`, `passport` or
+`generate`. No threshold is set: on 17 nodes one node would decide it.
+
+**Also reported:** tokens in and out and time per call, by level and arm; first answers that missed the language or a
+mark, and numbers the request does not hold, by arm, and how many of 20 such numbers are real misses; texts rejected
+after the repair; the pre-warm's time, and beside it version 2's, computed as its 37 nodes at the time per call of arm
+V2 over the four slots; titles whose script is not the profile's.
+
+### A change made before the arms (2026-12-24)
+
+**Step 2 found a fault in version 3.** A cold topic and a cold community took one call each, but both cold domains were
+refused twice and stayed without a text: a paragraph of theirs held no mark. No arm had run yet. The step's figures,
+from before the change, are 8 requests: one for each topic and community, two for each domain, none for a repeat.
+
+The fault was measured on 24 nodes that are not in the sample: the twelve domains it leaves out and the twelve largest
+of the other communities. Each was asked for as the service asks, with one repair, and nothing was stored.
+
+| The request | First answers accepted | Accepted after the repair | Refused first for no mark | Requests |
+|---|---|---|---|---|
+| as shipped | 5 of 24 | 13 of 24 | 17 | 43 |
+| the rule said more plainly in the system text and in the repair | 4 | 12 | 13 | 44 |
+| and marks in the request's ties and documents, the rule once more at its end | 16 | 23 | 3 | 32 |
+| and a neighbouring subject told apart from a part, and the language named at the end | 20 | 24 | 2 | 28 |
+| the same again | 18 | 22 | 2 | 30 |
+
+The model wrote the paragraph on what the sources share from the ties and the shared terms, which named the sources by
+plain numbers, and it wrote "the first source" in words. The rule of the marks stood thousands of tokens before its
+answer. The last wording is now the shipped `summary:v3` (PL-143). Of its 10 refused first answers in the two runs five
+had put other parts or neighbouring subjects in brackets, and the repair corrected four of the five.
+
+"The first source" in words was not removed: 13 of the 24 first answers as shipped have it, and 10 of 24 in each run of
+the last wording, beside the marks. The prompt asks for numbers only; no check enforces it.
+
+**What this changes in the rules.** Nothing in the seven rules, the sample or the arms. The arms of version 3 run under
+the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 requests are in the ledger.
+
+### A second change, after the readers (2026-12-24)
+
+Both readers found one fault in the arm GN and in no other: a domain's text took the sources of its first part's
+description for its own. A description stood in its parent's request without its own marks, and the model often goes on
+from a mark ("[1] describes …": a word follows in 444 of the 814 places with marks in the arm's 120 texts), so the
+parent read sentences without a subject and "the first source" of another node. The same request is written under the
+shipped values when a domain is rewritten from its parts' descriptions, so the fault is not the arm's alone. Now each
+mark is replaced by the title of its source, which the row stores, and the source's heading says that a source named
+there is the part's own (PL-143).
+
+**The rule for reading it, set before the run.** One more arm, G2, `a2-generate-titled`: the profile of GN, on the same
+17 nodes, from the top down. Two readers who have not read the others read G2 and P3 side by side under the same rules.
+The change was found on these nodes, so the figures say whether the fault is gone, not how often it would come back
+elsewhere. GN stays in the tables as it was.
+
+### Result (2026-12-24)
+
+**The gate holds: all seven rules**, under the prompt corrected after step 2. 629 of the 1,500 requests were made, with
+3.1 million tokens in and out together.
+
+| # | Rule | Read |
+|---|---|---|
+| 1 | Criterion 3 | no fault in any text: 29, 16, 16, 120 and 121 of the arms P3, P5, DV, GN and G2, 32 of the counts, 17 of the profile that stays bound: 16 domains, 15 by its pre-warm and one asked for on the page, and a topic asked for there |
+| 2 | Criterion 4 | the same 83 communities, no text turned stale, 0 requests; the same when read again after the arm G2 and the pre-warm that followed it |
+| 3 | Criterion 5 | the run completed without a pre-warm; `conflict` for a node without a text; 0 requests. A text stored before is still served |
+| 4 | A cold node costs one call | 1 for a topic, a community and a domain; 0 for the repeat; 1 for two requests at once |
+| 5 | The parts first | a domain resting on 12 texts: 13 calls and 1 repair; 0 for the repeat; for two requests at once 13 and 2 repairs |
+| 6 | The route's bound | 4,096 in every routes file that has the route; the profiles ask for 600 and 2,000 |
+| 7 | The budget | 629 of 1,500, equal to the gateway's own count |
+
+**Cost and time, medians by level.** GN and G2 count the node's own call; their time is the reader's wait for the parts
+as well, and for communities it is of the five that were cold: the other four had been written for a domain before.
+
+| Arm | Written | Tokens in, out: domain | community | topic | Seconds: domain, community, topic | Coverage: domain, community, topic |
+|---|---|---|---|---|---|---|
+| V2 | 29 of 29 | 1,645, 235 | 1,655, 253 | 1,244, 225 | 1.8, 1.9, 1.6 | – |
+| P3 | 29 of 29 | 4,676, 836 | 4,667, 821 | 4,230, 850 | 6.2, 6.3, 6.1 | 88 %, 55 %, 24 % |
+| P5 | 16 of 17 | 4,836, 842 | 4,785, 875 | – | 6.3, 6.2 | 100 %, 71 % |
+| DV | 16 of 17 | 4,720, 823 | 4,493, 876 | – | 5.8, 6.7 | 69 %, 40 % |
+| GN | 15 of 17 | 4,519, 864 | 4,527, 922 | – | 29.1, 16.6 | 92 %, 55 % |
+| G2 | 17 of 17 | 4,845, 790 | 4,948, 911 | – | 30.3, 12.3 | 88 %, 55 % |
+
+GN and G2 made 136 and 132 requests for their 17 nodes, against 19 of P5 and of DV.
+
+- *Language*: every title and every text of version 3 is in the profile's script. Under version 2, 21 of the 29 titles
+  are in Latin script and 8 in Cyrillic, whatever the reader's language.
+- *First answers that missed a check*, in the texts that were written:
+
+  | | P3, 29 | P5, 16 | DV, 16 | GN, 15 | G2, 17 |
+  |---|---:|---:|---:|---:|---:|
+  | the language | 1 | 0 | 0 | 0 | 0 |
+  | a mark | 3 | 1 | 1 | 0 | 1 |
+  | numbers the request does not hold, as counted then | 14 | 13 | 11 | 4 | 0, counted as now |
+- *Refused after the repair*: 4 texts of the 97 asked for in the five arms of version 3, and one domain of 17 under the
+  profile that stays bound. In four of these five the repaired answer still put the numbers of other parts or of
+  neighbouring subjects in brackets. Among the parts written for GN and for G2 one each was refused, and is read as its
+  passport. A refused node stays without a text under the profile until its cool-down passes and a reader asks again,
+  and neither the pre-warm nor a community asks for it, under a later profile either: one topic whose text of version 2
+  was refused before this gate was passed over in both arms.
+- *Numbers the request does not hold*: 42 in the texts of P3, P5, DV and GN. All 20 that were read are in the request,
+  written there with a decimal point and in the text with a comma. The count now reads the two alike, and 2 of the 42
+  remain: one the text worked out rightly from a figure, and one with nothing behind it.
+- *The pre-warm* of the final profile took 23 s for 15 domains, with one repair. Two domains were not due: their
+  texts had been refused minutes before. After the arm G2 it wrote seven of that arm's eight domains again in 20 s, and
+  the eighth is the one refused above. They were due because a node has one stored text: G2's, of another profile, had
+  taken the place of theirs. Each was written from three passports, since the parts' descriptions were G2's too, so
+  under the bound profile the owner reads texts made as P3's are. Version 2's, computed as the rules say, is 16 s for its 37 nodes, and 19 s with
+  the repairs that arm V2 needed.
+
+**The readers.** Two readers answered five questions on 105 texts. They gave the same answer in 90 to 93 % of the cases
+and never opposite ones; in the second reading, two others on 34 texts, in 85 to 97 %. All are one model, so their
+agreement is not that of two people. **An answer compares only within its reading**: the 17 texts of P3 that both
+readings hold got another answer in 120 of 340 comparisons, never an opposite one, and the second reading was the
+stricter. The arms were not wholly hidden either: beside version 2, five sources show P5, and parts given as
+descriptions show GN and G2. Yes, partly and no, of both readers together, the first reading:
+
+| Communities and domains | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|
+| V2, 17 nodes | 8, 16, 10 | 0, 14, 20 | 0, 2, 32 | 15, 15, 4 | 0, 15, 19 |
+| P3, 17 | 21, 13, 0 | 22, 12, 0 | 22, 12, 0 | 5, 29, 0 | 23, 11, 0 |
+| P5, 16 | 25, 7, 0 | 20, 12, 0 | 13, 13, 6 | 5, 25, 2 | 20, 12, 0 |
+| DV, 16 | 23, 7, 2 | 20, 12, 0 | 29, 3, 0 | 7, 24, 1 | 20, 12, 0 |
+| GN, 15 | 19, 9, 2 | 15, 13, 2 | 14, 12, 4 | 7, 12, 11 | 15, 8, 7 |
+| **Topics** | | | | | |
+| V2, 12 | 4, 15, 5 | 0, 9, 15 | 0, 5, 19 | 12, 2, 10 | 0, 15, 9 |
+| P3, 12 | 19, 5, 0 | 22, 2, 0 | 10, 14, 0 | 3, 21, 0 | 15, 9, 0 |
+
+The second reading:
+
+| | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|
+| P3, 8 domains | 5, 11, 0 | 11, 5, 0 | 8, 8, 0 | 0, 16, 0 | 4, 12, 0 |
+| G2, 8 domains | 11, 5, 0 | 8, 8, 0 | 9, 4, 3 | 2, 8, 6 | 10, 0, 6 |
+| P3, 9 communities | 8, 5, 5 | 7, 11, 0 | 12, 6, 0 | 2, 12, 4 | 6, 6, 6 |
+| G2, 9 communities | 18, 0, 0 | 13, 5, 0 | 10, 8, 0 | 4, 13, 1 | 13, 5, 0 |
+
+Nodes where the second arm reads better, the same and worse than the first, both readers' answers added with yes as 2,
+partly as 1 and no as 0; the last column adds the five questions, which the rules did not name:
+
+| Pair | Q1 | Q2 | Q3 | Q4 | Q5 | All five |
+|---|---|---|---|---|---|---|
+| P3 against V2, communities and domains | 12, 5, 0 | 17, 0, 0 | 17, 0, 0 | 2, 8, 7 | 17, 0, 0 | 17, 0, 0 |
+| P3 against V2, topics | 10, 1, 1 | 12, 0, 0 | 11, 1, 0 | 5, 1, 6 | 10, 2, 0 | 12, 0, 0 |
+| P5 against P3 | 4, 11, 1 | 5, 7, 4 | 1, 8, 7 | 2, 11, 3 | 2, 11, 3 | 7, 3, 6 |
+| DV against P3 | 3, 11, 2 | 5, 7, 4 | 5, 10, 1 | 4, 9, 3 | 3, 10, 3 | 9, 2, 5 |
+| GN against P3 | 4, 7, 4 | 5, 3, 7 | 2, 7, 6 | 3, 5, 7 | 4, 3, 8 | 6, 1, 8 |
+| G2 against P3, the second reading | 9, 7, 1 | 7, 5, 5 | 3, 10, 4 | 5, 8, 4 | 10, 3, 4 | 11, 0, 6 |
+
+- **Version 3 answers a reader's questions better than version 2, and is less strictly borne out by its sources.** Of
+  the 29 nodes it is better on 29 for what joins the parts (Q2), on 28 for what is left out (Q3), on 27 for where to look
+  next (Q5) and on 22 for what the node is about (Q1, worse on one topic). On whether every statement is in a source (Q4)
+  it is better on 7 and worse on 13. The five questions added together, a sum the rules did not name, are better on all
+  29. Version 2 does not say what the sources leave out, and seldom what joins the parts.
+- **It is not free of errors.** Most texts of version 3 hold a small statement that their source does not bear out
+  (Q4 *partly*: 50 of P3's 58 answers in the first reading, 28 of 34 in the second). A main statement was found wrong
+  in none of P3's texts by the first readers and in two of its nine communities by both of the second: a side subject
+  of a few passages taken for the whole. In P5 and DV it was found in one domain each. Version 2 says less and errs
+  less often on communities and domains, but on topics 10 of its 24 answers are *no*. The faults named most: a tie
+  between two sources misread, a theme claimed for all the sources, and names listed as left out that a source holds.
+- **Five parts and `diverse` change little.** Five sources read no better than three. `diverse` is ahead on nine nodes
+  and behind on five, and covers less of the node.
+- **Descriptions as sources help communities and not yet domains.** With the titles in the place of the marks G2 is
+  better than P3 on 7 communities and worse on 2, and on domains better on 4 and worse on 4. Where it is worse it is
+  wrong: both readers found a main statement wrong in three of the eight domains, and in none of P3's. Two of the three
+  still take the first part's own sources for theirs, the third gives one part the content of another, and one reader
+  saw such a mix in a community. What causes the rest of this fault is not established. So `generate` costs seven times
+  the calls of `passport` and is not better for the texts a map shows first.
+- **This concerns the shipped values too.** A domain is written from passports only while its parts have no
+  descriptions. Once readers have opened them, a new text of the domain, the pre-warm's rewrite included, is written
+  from their descriptions, as in G2.
+- **The titles take room.** In 7 of G2's 17 requests, 12 of the 49 described parts lost their last paragraph, on what
+  that part leaves out, to the bound of 6,000 tokens; in GN, without titles, none of 44 did.
+
+**The page**, opened on the copy in a browser without a window: a domain's mark opened its community, the community's
+mark its topic, and the topic's mark the document at the marked passage; "Back" returned. Under `generate` the panel
+said how many texts were done. No error in the browser's console.
+
+**After the measurements** three small things were changed, and no arm was run again: a title in the place of a mark is
+cut at 100 characters, as the other labels of a request are, which touches 1 of the 363 titles stored in G2; square
+brackets in the title of a source or of a document and in a name become round ones, since a number in them would read as
+a mark, and no title in G2 had any; and the repair names wrong link numbers without brackets.
+
+**What the reading suggests, for the owner to decide.** Version 3 as the default, with three parts, `largest` and
+`passport`, which are the shipped values. Two things are left for a further package: a domain could read less of its
+parts' descriptions than the whole, which is the fault above and comes first, and a bracketed number of a listed node
+could give way to its title in place of a refusal. Neither is built here.

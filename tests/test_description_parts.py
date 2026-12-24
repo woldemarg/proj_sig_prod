@@ -108,13 +108,16 @@ def test_a_community_is_written_from_its_largest_parts_and_lists_the_next_ones(u
     assert "neither sources" not in asked_for(url, community, parts=3, children=9)
     put = (
         "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile)"
-        " VALUES ('c', %s, %s, 'Titled', 'x', '[]', %s)"
+        " VALUES ('c', %s, %s, 'Titled [2]', 'x', '[]', %s)"
     )
     with connect(url) as admin:  # a closed text names its node nowhere, as a part or as a neighbour
         admin.execute(put, (parts[3], "closed", PROFILE))
         admin.execute(put, (parts[4], "stale", PROFILE))
-    lines = asked_for(url, community, parts=3, children=2).split("\nOther parts:\n")[1].split("\n")
-    assert "Titled" not in lines[0] and lines[1].startswith("5. Titled (")
+        admin.execute(put, (bridges[0], "fresh", PROFILE))
+    user = asked_for(url, community, parts=3, children=2)
+    lines = user.split("\nOther parts:\n")[1].split("\n")
+    assert "Titled" not in lines[0] and lines[1].startswith("5. Titled (2) (")  # brackets are for the sources' numbers
+    assert "\nNeighbouring subjects:\n6. Titled (2)\n" in user
 
 
 @needs_database
@@ -237,20 +240,20 @@ def test_the_ties_are_the_run_s_beside_its_heaviest_and_a_names_term_is_told_whe
         )
         for one, other, content, name in edges:
             admin.execute(put, (run, min(one, other), max(one, other), content + name, content, name))
-    told = "1 and 2: 0.50; 1 and 3: 0.25; 2 and 3: none; the heaviest between two parts of the subject: 0.75"
+    told = "[1][2] 0.50; [1][3] 0.25; [2][3] none; the heaviest between two parts of the subject: 0.75"
     assert section(asked_for(url, community), "Ties between the sources") == told
     two = section(asked_for(url, community, parts=2, children=0), "Ties between the sources")
-    assert two == "1 and 2: 0.50; the heaviest between two parts of the subject: 0.75"  # of two parts not listed
+    assert two == "[1][2] 0.50; the heaviest between two parts of the subject: 0.75"  # of two parts not listed
     untied = section(
         asked_for(url, community, part_selection="diverse", parts=2, children=2), "Ties between the sources"
     )
-    assert untied == "1 and 2: none; the heaviest between two parts of the subject: 0.75"
+    assert untied == "[1][2] none; the heaviest between two parts of the subject: 0.75"
     diverse = built(url, community, part_selection="diverse", parts=2, children=2).sources
     assert diverse is not None and [s["ref"] for s in diverse] == [parts[0], parts[3]]  # the only one untied to it
     with connect(url) as admin:
         admin.execute("UPDATE analytics.supergraph_edges SET w_semantic = 0.125, w_entity = weight - 0.125")
     told = section(asked_for(url, community), "Ties between the sources")
-    assert told.startswith("1 and 2: 0.50 (by content 0.12, by names 0.38); ") and "2 and 3: none;" in told
+    assert told.startswith("[1][2] 0.50 (by content 0.12, by names 0.38); ") and "[2][3] none;" in told
     domain, _, below = next(f for f in found if f[2][0].startswith("community") and len(f[2]) > 1)
     lo, hi = sorted(map(key, below[:2]))
     [(weight,)] = rows(
@@ -261,7 +264,7 @@ def test_the_ties_are_the_run_s_beside_its_heaviest_and_a_names_term_is_told_whe
         lo,
         hi,
     )
-    assert section(asked_for(url, domain), "Ties between the sources").startswith(f"1 and 2: {weight:.2f};")
+    assert section(asked_for(url, domain), "Ties between the sources").startswith(f"[1][2] {weight:.2f};")
 
 
 @needs_database
@@ -294,9 +297,11 @@ def test_a_domain_reads_the_descriptions_its_parts_have_and_is_upgraded_once_the
     assert stored[0]["title"] == "The first part" and not upgradable(domain)
     user = chat.bodies[0]["messages"][1]["content"]
     text = user.split("<source>\n")[1].split("\n</source>")[0]
-    kept = TEXT.replace(BY_FOUR[2], " " + BY_FOUR[2])
-    assert text == re.sub(r" \[1\]", "", kept)  # its own marks name its sources, not the domain's
-    assert re.search(r"^\[1\] The first part \(\d+% of the subject; its description\)$", user, re.MULTILINE)
+    kept = TEXT.replace(BY_FOUR[2], "[1] " + BY_FOUR[2].removesuffix(" [1]"))
+    named = [s["title"] for s in row(url, below[0])["sources"]]  # its own marks name its sources, not the domain's
+    assert "[1]" in kept and text == re.sub(r"\[(\d)\]", lambda of: f'"{named[int(of[1]) - 1]}"', kept)
+    head = r"^\[1\] The first part \(\d+% of the subject; its description, where a source is one of this part's own"
+    assert re.search(head + r" and none of these\)$", user, re.MULTILINE)
     for change in ("state = 'stale'", "state = 'fresh', summary_profile = 'summary:other@x'"):
         with connect(url) as admin:  # neither a stale text nor another profile's is read
             admin.execute(f"UPDATE description.summaries SET {change} WHERE node_ref = %s", (below[0],))
@@ -324,8 +329,8 @@ def test_the_documents_under_the_parts_are_those_their_texts_were_written_from(u
 
     def documents(node: str, **context: Any) -> list[list[str]]:
         lines = section(asked_for(url, node, **context), "Documents under the sources").split(" | ")
-        assert [line.split(": ", 1)[0] for line in lines] == [str(n) for n in range(1, len(lines) + 1)]
-        return [line.split(": ", 1)[1].split("; ") for line in lines]
+        assert [line.split(" ", 1)[0] for line in lines] == [f"[{n}]" for n in range(1, len(lines) + 1)]
+        return [line.split(" ", 1)[1].split("; ") for line in lines]
 
     assert [sorted(of) for of in documents(domain, documents=9)] == [titles[part] for part in below]
     put = (

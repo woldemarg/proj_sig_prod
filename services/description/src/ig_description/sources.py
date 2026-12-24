@@ -114,7 +114,9 @@ WITH counted AS ({COUNTED.format(item="n.entity_id", count="n.chunks", table="de
 ) {LEADING}"""
 RUN = "SELECT basis->>'run_id' FROM description.passports WHERE (corpus_id, node_ref) = (%s, %s)"
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a node without a title; a label's length
-MARKED = re.compile(r"[ \t]*\[\d+\]")  # a described part's own marks, which name its sources and not this node's
+ROUND = str.maketrans("[]", "()")  # square brackets are for the request's own marks
+NUMBERED = re.compile(r"\[[^\[\]]*\d[^\[\]]*\]")  # any bracket with a number in it, which a reader takes for a mark
+MARKED = re.compile(r"(?:\[\d+\])+")  # a described part's own marks, which name its sources and not this node's
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
 Row = dict[str, Any]
 Fields = dict[str, str]  # of the user template
@@ -127,8 +129,9 @@ def closed(text: str) -> str:
 
 
 def line(given: str) -> str:
-    """A title or a name of the corpus as the prompt holds it: one of several lines is no line of the prompt's own."""
-    return closed(" ".join(given.split()))
+    """A title or a name of the corpus as the prompt holds it: one of several lines is no line of the prompt's own, and
+    a number in its brackets is no mark."""
+    return closed(" ".join(given.translate(ROUND).split()))
 
 
 @dataclass(frozen=True)
@@ -152,7 +155,8 @@ class Source:
         pieces, or within the first one when that alone is longer."""
         whole = bisect_right(list(itertools.accumulate(map(len, self.pieces))), keep)
         text = "".join(self.pieces[:whole]) if whole else self.pieces[0][:keep]
-        return f"[{number}] {line(self.title)} ({self.figures})\n<source>\n{closed(text)}\n</source>"
+        text = NUMBERED.sub(lambda bracket: bracket[0].translate(ROUND), closed(text))
+        return f"[{number}] {line(self.title)} ({self.figures})\n<source>\n{text}\n</source>"
 
     def stored(self) -> dict[str, Any]:
         given = {"ref": self.ref, "title": self.title, "share": self.share, "of_item": self.of_item}
@@ -320,7 +324,7 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
         "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
         "documents": _under(read, below, chunks, given["documents"]),
     }
-    return made, fields, [(f"{kind}:{p}", f"{label(passports[p])} ({weights[p] / whole:.0%})") for p in others]
+    return made, fields, [(f"{kind}:{p}", f"{line(label(passports[p]))} ({weights[p] / whole:.0%})") for p in others]
 
 
 def selected(
@@ -378,9 +382,14 @@ def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int) ->
     """A community's part as its source, read as its fresh description or as its passport."""
     ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
     if passport["described"]:
-        first, *rest = MARKED.sub("", passport["text"]).split("\n\n")
+        titles = [f'"{line(s["title"])[:LABEL_CHARS]}"' for s in passport["sources"]]  # a sentence may rest on a mark
+        named = MARKED.sub(
+            lambda of: ", ".join(titles[int(n) - 1] for n in re.findall(r"\d+", of[0])), passport["text"]
+        )
+        first, *rest = named.split("\n\n")
         pieces = [first, *(f"\n\n{paragraph}" for paragraph in rest)]
-        return Source(ref, passport["title"], share, None, figures + "its description", pieces, "description")
+        figures += "its description, where a source is one of this part's own and none of these"
+        return Source(ref, passport["title"], share, None, figures, pieces, "description")
     terms = ", ".join(t["term"] for t in passport["top_terms"]) or "none"
     pieces = [f"Terms: {terms}\nNames: {names(passport['entity_profile'], passport['top_entities'])}"]
     pieces += [f"{GAP}{text}" for text in worded(_shown(passport, chunks, "text"), floor)]
@@ -398,7 +407,7 @@ def _led(leading: Mapping[str, Sequence[tuple[Any, ...]]], shared: bool) -> str:
 
 
 def _tied(numbers: Mapping[int, int], ties: Mapping[tuple[int, int], Sequence[float]]) -> str:
-    """The described parts' ties by their numbers, beside the heaviest inside the community; a tie's two terms where
+    """The described parts' ties by their marks, beside the heaviest inside the community; a tie's two terms where
     names weigh in one of them."""
     if len(numbers) < 2:
         return "none: there is one source"
@@ -408,7 +417,7 @@ def _tied(numbers: Mapping[int, int], ties: Mapping[tuple[int, int], Sequence[fl
         weight, semantic, entity = ties.get((a, b), (0, 0, 0))
         two = f" (by content {semantic:.2f}, by names {entity:.2f})" if by_names else ""
         lines.append((sorted((numbers[a], numbers[b])), f"{weight:.2f}{two}" if weight else "none"))
-    told = "; ".join(f"{a} and {b}: {said}" for (a, b), said in sorted(lines))
+    told = "; ".join(f"[{a}][{b}] {said}" for (a, b), said in sorted(lines))
     heaviest = max((weight for weight, *_ in ties.values()), default=0)
     return told + (f"; the heaviest between two parts of the subject: {heaviest:.2f}" if heaviest else "")
 
@@ -432,7 +441,7 @@ def _under(read: Sequence[Row], below: Mapping[str, Row], chunks: Mapping[int, R
     documents = [under(passport, passport["described"]) for passport in read]
     listed = [sorted(of, key=of.__getitem__, reverse=True)[:count] for of in documents]
     titles = ("; ".join(line(title)[:LABEL_CHARS] for title in of) or "none" for of in listed)
-    return " | ".join(f"{number}: {of}" for number, of in enumerate(titles, 1))
+    return " | ".join(f"[{number}] {of}" for number, of in enumerate(titles, 1))
 
 
 def _by_document(rows: Sequence[Row]) -> dict[Any, list[Row]]:

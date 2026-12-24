@@ -50,7 +50,7 @@ from ig_common.worker import JobFailed, envelope
 from psycopg.types.json import Jsonb
 
 from ig_description import passport, sources, summaries
-from ig_description.sources import Source, label, names, worded
+from ig_description.sources import NUMBERED, Source, label, names, worded
 
 log = logging.getLogger("ig_description.generate")
 PASSPORT = """
@@ -97,7 +97,6 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 MARK = re.compile(r"\[(\d+)\]")  # a source's number in a text of version 3
 MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # one or several numbers in any script's digits, stored as `[n]` each
-NUMBERED = re.compile(r"\[[^\[\]]*\d[^\[\]]*\]")  # any bracket with a number in it, which a reader takes for a mark
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 FIELD = re.compile(r"{(\w+)}")
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
@@ -258,7 +257,7 @@ def _from_sources(
         made, added, others = sources.representative(conn, named, given, chunks)
     refs = [ref for (ref,) in conn.execute(RELATED if concept else BRIDGED, named)]
     labels, _, _ = labelled(conn, named, refs)
-    neighbours = [(ref, labels[ref]) for ref in refs if labels.get(ref)]
+    neighbours = [(ref, sources.line(labels[ref])) for ref in refs if labels.get(ref)]
     listed = [f"{n}. {line}" for n, (_, line) in enumerate(others + neighbours, len(made) + 1)]
     parts, rest = listed[: len(others)], listed[len(others) :]
     fields = fields | added | {"parts": "\n".join(parts) or "none", "neighbours": "\n".join(rest) or "none"}
@@ -364,21 +363,27 @@ def sourced(
     if unread := [b for b in NUMBERED.findall(body) if not MARK.fullmatch(b)]:
         raise Invalid(f"its text holds {', '.join(unread)}: a mark is one source's number in brackets, as [1]", "mark")
     if outside := sorted({n for n in map(int, MARK.findall(body)) if not 1 <= n <= count}):
-        raise Invalid(f"its text marks {outside}, and its sources are 1 to {count}", "mark")
-    if bare := [n for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
-        raise Invalid(f"its paragraphs {bare} name no source in square brackets", "mark")
+        told = ", ".join(map(str, outside))  # without a list's brackets, which would read as a mark
+        raise Invalid(f"its text marks {told}, and its sources are 1 to {count}", "mark")
+    if bare := [str(n) for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
+        raise Invalid(
+            f"its paragraphs {', '.join(bare)}, counted from the first one of the text, have no mark: the number of"
+            " each source they speak of goes in square brackets after the statement, as [1]",
+            "mark",
+        )
     if outside := [n for n in numbers if not count < n <= count + listed]:
-        raise Invalid(f"`Links:` names {outside}, not in the list {count + 1} to {count + listed}")
+        told = ", ".join(map(str, outside))
+        raise Invalid(f"`Links:` names {told}, not in the list {count + 1} to {count + listed}")
     return title, body, numbers
 
 
 def unfounded(text: str, material: str) -> int:
-    """How many of a text's numbers, its marks aside, `material` does not hold as they are written: counted, not
-    refused (06 §7.5)."""
-    # ponytail: a small number passes by the list's numbering and a rounded one misses; a rule only once a read sample
-    # shows that the misses are real
-    held = set(NUMBER.findall(material))
-    return sum(n not in held for n in NUMBER.findall(MARK.sub("", text)))
+    """How many of a text's numbers, its marks aside, `material` does not hold, a comma read as a point, since a text's
+    language may write 0.5 as 0,5: counted, not refused (06 §7.5)."""
+    # ponytail: a small number passes by the list's numbering, a rounded or a derived one misses; a rule only once a
+    # read sample shows that the misses are real
+    held = set(NUMBER.findall(material.replace(",", ".")))
+    return sum(n not in held for n in NUMBER.findall(MARK.sub("", text).replace(",", ".")))
 
 
 def asked(client: httpx.Client, deadline: float, correlation: str | None = None) -> Ask:

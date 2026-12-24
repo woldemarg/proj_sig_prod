@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Accepted for building (AG-4, AG-5; owner, 2026-12-23): [plan](../plans/node-descriptions.md). Not built |
+| **Status** | Accepted for building (AG-4, AG-5; owner, 2026-12-23): [plan](../plans/node-descriptions.md). Built; version 3 is no corpus's default yet: [the gates](../reports/node-descriptions.md) |
 | **Owner** | `description` |
 | **Amends** | [06 Node Description Service](../ssd/services/06-description-reconciliation-ssd.md): the passport gains an entity profile; the summary becomes a description, version 3 of the `summary` profile |
 | **Decisions** | AG-4, AG-5 in [Overview §10](00-agent-overview.md#10-decision-register) |
@@ -360,20 +360,22 @@ A community, of either level, is described from its parts.
    edges to those already chosen, ties to the larger. It is for a community whose largest topics tell one story
    and whose smaller ones another (NQ-1). They are the **described parts** below: the parts this description is
    written from, whether or not each has a text of its own.
-2. **Read the parts**: a part whose description is `fresh` gives that description. Any other gives its passport: its
-   top terms, its names by type, and its representative chunks (the passport's `medoid_chunks`), the passages version
-   2 reads. The material says which of the two each source is, and the stored row keeps it (section 5.7). The
-   sources take equal shares of the input bound, as a topic's extracts do. Under `context.missing_parts` `generate`
-   a part without a fresh description is described first (section 6), and gives its passport only when that fails.
+2. **Read the parts**: a part whose description is `fresh` gives that description. Any other gives its passport: its top
+   terms, its names by type, and its representative chunks (the passport's `medoid_chunks`), the passages version 2
+   reads. The material says which of the two each source is, and the stored row keeps it (section 5.7). The sources take
+   equal shares of the input bound, as a topic's extracts do. A description's own marks give way to the titles of its
+   sources, since a sentence may rest on its mark and the marks here are the community's. Under `context.missing_parts`
+   `generate` a part without a fresh description is described first (section 6), and gives its passport only when that
+   fails.
 3. **Add what joins the parts**, computed and not guessed:
    - the terms and the names that at least two of the described parts hold, from their stored counts (`node_terms`,
      `node_entities`), the `context.shared` leading ones of each: terms by their weight in the community's passport,
      names by `chunks` times `of_item` in the community (section 4.3), each name with both figures, so that the
      model can tell a name that lives here from one that passes through every node;
-   - the ties between the described parts in the graph: for a level-1 community, the edges between its described
-     topics (`analytics_api.supergraph_edges_v1`), with their semantic and entity weights where the run weighs names; for a level-2 community, the
-     edges between its described communities (`analytics_api.community_edges_v1`); each beside the heaviest edge
-     inside the community, for scale.
+   - the ties between the described parts in the graph: for a level-1 community, the edges between its described topics
+     (`analytics_api.supergraph_edges_v1`), with their semantic and entity weights where the run weighs names; for a
+     level-2 community, the edges between its described communities (`analytics_api.community_edges_v1`); each beside
+     the heaviest edge inside the community, for scale.
 
    The ties are evidence that does not depend on shared words, and a corpus of several languages needs it: parts
    about one subject in two languages share few terms. [Measured] On the corpus of section 11.1, 86 % of the topics
@@ -449,8 +451,9 @@ described (17 domains, 45 communities, 133 topics).
 
 [Existing] For scale, version 2 measured about 1,050 to 1,300 input tokens and 220 output tokens per summary, and a
 summary complete in about 3 s ([report](../reports/mrun-summaries.md)). Version 3 reads up to 6,000 input tokens for a
-topic and writes about three times the text. To measure: tokens in and out per level, time to a domain's description
-from cold, and the pre-warm's time.
+topic and writes about three times the text. [Measured] At the [A2 gate](../reports/node-descriptions.md) a text took
+under the shipped values, at the median of each level, 4,200 to 4,700 input and 820 to 850 output tokens and 6 s; a
+domain from cold took 6 s under `passport` and about 30 s under `generate`; the pre-warm of 15 domains took 23 s.
 
 ### 5.5 The prompt
 
@@ -475,13 +478,16 @@ Write a first paragraph of two or three sentences that says what the subject is,
 itself, as an encyclopedia entry does. Then write three paragraphs, in this order, with an empty line between
 paragraphs. First, what the sources have in common: what holds the subject together. Second, what each source
 contributes and where the sources differ. Third, what the terms, the names and the other parts show about the
-part of the subject the sources do not cover, and whether a part does not fit the rest. After a statement taken
-from a source, put the source's number in square brackets, like [2]. Square brackets are for sources only: the
-number of another part or of a neighbouring subject belongs in the last line and nowhere else. State only what
-the material shows. Sources written in different languages may be about one subject: judge what they share by
-what they say and by how strongly they are tied, not by shared words. When the sources have little in common,
-say so plainly: a mixed subject described as mixed is more useful to the analyst than an invented theme. Write
-in {language}, and do not mention the material itself: no extracts, terms, lists, nodes or map.
+part of the subject the sources do not cover, and whether a part does not fit the rest; a neighbouring subject
+is a separate subject and not a part of this one. Name a source by its number in square brackets and never in
+words: put [2] after a statement taken from the second source, and [1][3] after what the first and the third
+share. The first and the second of these paragraphs each hold such marks. Square brackets are for sources only:
+the number of another part or of a neighbouring subject belongs in the last line and nowhere else. State only
+what the material shows. Sources written in different languages may be about one subject: judge what they share
+by what they say and by how strongly they are tied, not by shared words. When the sources have little in
+common, say so plainly: a mixed subject described as mixed is more useful to the analyst than an invented
+theme. Write in {language}, and do not mention the material itself: no sources, extracts, terms, lists, nodes
+or map.
 
 Then write a line that starts with Title: and gives a title of at most eight words in sentence case, and a last
 line that starts with Links: and gives the numbers of the other parts and neighbouring subjects your description
@@ -519,7 +525,15 @@ Other parts:
 
 Neighbouring subjects:
 {neighbours}
+
+Write the description now, in {language}. Each time you speak of a source, write its mark, as [1], instead of
+words for it. The paragraph on what the sources share marks those that share it, as [1][2]. Name another part or
+a neighbouring subject by its title, without its number.
 ```
+
+The last lines repeat the rule of the marks after the sources, thousands of tokens from the system text, and `Ties` and
+`Documents` name a source by its mark. [Measured] Without them the model left the paragraph on what the sources share
+without a mark in most answers ([the gate's report](../reports/node-descriptions.md#gate-a2-descriptions-of-version-3)).
 
 Each source is `[n] <title> (<its figures>)` and its text, delimited; a part read as its passport has its top terms for
 a title, is marked as not yet described, and its text is its names by type and its passages. The parts and the
@@ -552,10 +566,10 @@ in the other language. A language whose script it shares with no other language 
 ponytail: two letter sets per profile; a language detector when a corpus holds languages that no letters tell apart.
 
 One more check is **counted and not enforced** at first: every number in the text that is not a mark occurs in the
-material. A number the material does not hold is the cheapest sign of an invented figure. It is recorded per
-generation by a metric and in the log, with the node's reference and no text, and is promoted to a validation rule
-only if the sample shows its misses are real. ponytail: a number check; a second-model check of each paragraph
-against its sources if the sample finds unsupported statements that carry no number.
+material, a decimal comma read as a point. A number the material does not hold is the cheapest sign of an invented
+figure. It is recorded per generation by a metric and in the log, with the node's reference and no text, and is promoted
+to a validation rule only if the sample shows its misses are real. ponytail: a number check; a second-model check of
+each paragraph against its sources if the sample finds unsupported statements that carry no number.
 
 ### 5.7 What is stored
 
@@ -752,7 +766,7 @@ Failure scenarios are those of
 | Area | Requirement |
 |---|---|
 | Availability | The entity profile needs no model: with the gateway down the map shows types and names. |
-| Cost | Bounded per node (section 5.4) and paid once per node and basis. To measure before the profile is adopted: tokens per level; a pre-warm's total; the share of requests served from cache. |
+| Cost | Bounded per node (section 5.4) and paid once per node and basis. Tokens per level and a pre-warm's total are measured (section 5.4). To measure in use: the share of requests served from cache. |
 | Scalability | The profile's work follows the concepts that changed; a community's is a sum over stored rows, made for the communities of a run as their term sums are [Existing]. `node_entities` is bounded twice: by `entities.kept_per_node` rows per concept, 500 million at a hundred thousand topics, and, far below that, by three times the corpus's mention links, since a chunk activates at most three concepts. [Measured] 336,204 rows for the 1,172 concepts that mention an entity, beside 247,595 rows of `node_terms`. To measure with Stage 5: the community refresh's time against that size, for both tables, and the cap with it. A description's context does not grow with the node. |
 | Security | As [06 §4](../ssd/services/06-description-reconciliation-ssd.md#4-non-functional-requirements): source text is delimited, the output is stored and served as plain text, prompts and completions are not logged. A description carries more corpus text to the provider than a summary did; a corpus whose text may not leave binds no `summary` profile. |
 | Observability | Added metrics: generations by level; parts read as a description and as a passport; parts generated per request; language-check misses; number-check misses; the profile's capped concepts. |
@@ -863,7 +877,7 @@ quality.
 
 | # | Topic | Status |
 |---|---|---|
-| NQ-1 | Three sources at every level. | Starting value (OQ-3). Measured (section 11.1): three parts hold about half of a community and the nine topics under a domain under half of it. Needed: the sample on the largest corpus at hand, with `context.parts` at 3 and at 5 (a median of 0.49 and of 0.65 of a level-1 community), and with the parts chosen by size against chosen to differ (`context.part_selection`, section 5.3). |
+| NQ-1 | Three sources at every level. | Starting value (OQ-3). Measured (section 11.1): three parts hold about half of a community and the nine topics under a domain under half of it. Read at the [A2 gate](../reports/node-descriptions.md) on 17 communities and domains: five parts read no better than three, and parts chosen to differ (`context.part_selection`, section 5.3) little better than the largest. The values stay 3 and `largest` until the owner has read the sample. |
 | NQ-2 | The floor `context.document_floor` 0.2, counted in chunks. | Starting value, from the brief's "20–30 %". Measured (section 11.1): at 0.2 half the topics have three such documents and a quarter have none; at 0.3, 35 % and 42 %. Needed: the sample's reading of the topics described from documents under the floor. |
 | NQ-3 | Evidence from the graph for what joins the parts: the edges between a community's described parts, with their semantic and entity weights. | Taken (section 5.3, step 3), after the measurement of scripts in section 11.1: shared words alone would read a community of two languages as mixed. `analytics_api.supergraph_edges_v1` gains `description` as a consumer. |
 | NQ-4 | A check of each paragraph against its sources by a second call. | Open; decided by what the sample and the number check find. It doubles the calls. |
@@ -872,6 +886,6 @@ quality.
 | NQ-7 | A description for an entity. | Not planned: an entity has no passport ([06 §7.2](../ssd/services/06-description-reconciliation-ssd.md#72-passports-of-concepts-descriptionrefresh_concepts)). The agent's profile flow writes one as a note ([Flows §4](05-reference-flows.md#4-profile-one-named-entity)). |
 | NQ-8 | A description in each reader's language, or in the language of the question. | Not offered: the profile names one language per corpus (section 5.5), and changing it is a change of profile. A text per language asked for would multiply the stored texts and their cost; opened by a corpus whose readers do not share a language. |
 | NQ-9 | The name layer in the entity profile. | Not counted (section 4.1). Decided with TQ-1 of the [Toolset](01-toolset-ssd.md#12-open-questions): a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. |
-| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Needed: the sample of section 10 on the same communities and domains under both, read for the second and third questions, with tokens and time per node. If texts written from passports read clearly worse, the default returns to `generate` for the pre-warmed levels; a milder answer, the extracts of a part's leading documents beside its passport, costs input tokens and no calls. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is about the first reading of a node, not its lasting text. |
+| NQ-10 | One call from what exists, against the pyramid (`context.missing_parts`). | `passport` is the default, taken from the owner's review: a pre-warm kept small and a description paid for when asked. The brief describes the pyramid, kept as `generate`. Read at the [A2 gate](../reports/node-descriptions.md) on the same 17: descriptions as sources read better for communities and not for domains, where a text may take the sources of its first part for its own. A text written from passports is rewritten once its parts are described (`upgradable`, section 6.2), so the question is also about a domain's lasting text under `passport`. Needed: a domain that reads less of its parts' descriptions, read again on the same nodes; if descriptions then read clearly better for domains too, `generate` for the pre-warmed levels is worth its calls. The default stays `passport` until the owner has read the sample. |
 | NQ-11 | A worker of its own for the pre-warm, so that the passport jobs do not wait for it. | Not planned while the default pre-warm is one level's calls (section 6.2). Reopened by a profile that pre-warms far more, with its measured time. |
 | NQ-12 | The rank of a node's leading names. | `chunks` times `of_item`, from the measurement of section 4.3: a count, and the rank of DE-3, lead with more hubs and fewer of the node's own names. It measures which names lead, not whether a reader is helped: read on the cards in increment A1. An unchanged node keeps the `of_item` of its basis while the corpus grows around it. |
