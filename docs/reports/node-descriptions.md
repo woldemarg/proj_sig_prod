@@ -685,7 +685,8 @@ the sources, and tokens.
 
 ### Result of the second round (2026-12-24)
 
-**The request is kept: all three rules hold.** The requests of the 1,139 nodes not covered whole are equal to the byte.
+**The request is kept: all three rules hold.** The requests of the 1,139 nodes not covered whole, built again before the
+first call, are equal to the byte.
 
 | Rule | P3 | N | M | Holds |
 |---|---|---|---|---|
@@ -696,7 +697,10 @@ the sources, and tokens.
 
 Two more first answers of M were refused, one for a first paragraph of 513 characters where 500 are allowed and one for
 a missing title, and none of the ten others. Of M's 21 texts 20 hold three paragraphs after the first, where three of
-N's six do.
+N's six do; of the ten others seven, where five of the same nodes did in the probe. Six of the ten have one source,
+where a mark is seldom missed, so rule 3 rests on 25 askings: at the first sentence's rate, 1 of 18 without a text, none
+of 25 would be left without one by chance one time of four. The refusals tell more: 4 of the 14 askings of N and C
+against 1 of 21.
 
 | Arm | Texts | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
 |---|---|---|---|---|---|---|
@@ -707,18 +711,25 @@ N's six do.
 The counts are yes, partly and no, of both readers together. They gave the same answer in 82 to 100 % of the cases by
 question and never opposite ones.
 
-**M reads better than P3 and less well than N**, which no rule asks about. With two points for a yes and one for a
-partly over the five questions, ten at most, and the mean of a domain's texts, M is above P3 on all seven domains and
-below N on all six that N wrote. On these six the means are 4.8 for P3, 7.6 for M and 8.6 for N. N has one text of a
-domain and M three, which differ among themselves by up to three points; on five of the six at least one of M's three is
-as good as N's. So part of the gap may be the draw of N's single texts. The rest has two likely reasons, neither tested:
-the sentence is longer, 474 characters, and three of the seven domains lose 779 to 1,883 characters of their sources for
-it, where two lost 779 and 919; and nearly every text now has a paragraph on how well the node holds together, one more
-place to be wrong. The rules choose between the request before and the new one, and the first round's sentence left a
-node without a text.
+**M reads better than P3 and less well than N** over the five questions, which no rule asks about. With two points for a
+yes and one for a partly over the five questions, ten at most, and the mean of a domain's texts, M is above P3 on all
+seven domains and below N on all six that N wrote. On these six the means are 4.8 for P3, 7.6 for M and 8.6 for N, and 5
+of M's 18 texts are as good as N's one of the same domain. On what joins the parts, Q2, M is not better than P3 either:
+better on 2 domains, the same on 2 and worse on 3, and by the readers' notes some of its texts call a mixed domain
+whole. The gap has two likely reasons, neither tested: the sentence is longer, 475 characters, and three of the seven
+domains lose 779 to 1,883 characters of their sources for it, where two lost 779 and 919; and nearly every text now has
+a paragraph on how well the node holds together, one more place to be wrong. The rules choose between the request before
+and the new one, and the first round's sentence left a node without a text.
 
-- **What is left**: one text of M still speaks of a remainder, *partly* for both readers. The text with the wrong main
-  statement misreads a source and invents a detail, and makes no part up. One reader alone calls the main statement of
-  one more text of M wrong, and of one of P3.
+- **What is left**: six of M's 21 texts still mention the part that is not there, though the sentence says not to. One
+  describes it, *partly* for both readers on Q3; five say that there is none, which Q3 counts as a *yes*. Four of N's
+  six mention it too. Of the ten others, which nobody has read by the questions, two speak of a part their sources do
+  not cover as if there were one, and describe nothing of it. The system text may be the cause: it tells every node that
+  its sources cover only a part.
+- **A node with one source** is told what suits several, *which of the sources* does not fit and marks *also where these
+  share little*. That is 51 of the 137 nodes covered whole; the six asked for got a text at once, and no reader has
+  judged them.
+- **The wrong main statement.** The text with the wrong main statement misreads a source and invents a detail, and makes
+  no part up. One reader alone calls the main statement of one more text of M wrong, and of one of P3.
 - **Cost.** 34 requests of the about 40 allowed, 874 of the 1,500 with those before: 24 for M and 10 for the others. A
   domain took 4,453 tokens in and 723 out at the median, its repair counted.

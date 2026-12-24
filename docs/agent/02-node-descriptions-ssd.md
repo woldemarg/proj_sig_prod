@@ -296,7 +296,8 @@ A text of a few paragraphs, in one language (section 5.5):
    - **what joins**: what the sources have in common, or that they have little;
    - **the parts**: what each source contributes, and where the sources differ;
    - **the rest**: what the terms, the names and the listed parts show about the part of the node the sources do not
-     cover, a part that does not fit the others included.
+     cover, a part that does not fit the others included; where the sources are the whole node, how well it holds
+     together instead.
 
    A paragraph carries the marks `[n]` of what its statements come from, always a source.
    A listed part or a neighbour is named in the links, not marked.
@@ -542,9 +543,9 @@ without a mark in most answers ([the gate's report](../reports/node-descriptions
 
 The sentence with `{whole}` is in the request only where the sources are all the parts of a community or all the
 documents of a topic, and `Outside the sources` only where they are not. [Measured] Asked about a part that is not
-there, the model makes one up: of seven domains covered whole five texts did, and none of 21 written with the sentence
-([the report](../reports/node-descriptions.md)). Its last words are there because a sentence without them left one of
-the seven without a text, for a missing mark.
+there, the model makes one up: of seven domains covered whole six texts did, and of 21 written with the sentence one
+does in part, by the same readers ([the report](../reports/node-descriptions.md)). Its last words are there because a
+sentence without them left one of the seven without a text, for a missing mark.
 
 Each source is `[n] <title> (<its figures>)` and its text, delimited; a part read as its passport has its top terms for
 a title, is marked as not yet described, and its text is its names by type and its passages. The parts and the
