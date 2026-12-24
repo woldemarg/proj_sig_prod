@@ -160,6 +160,10 @@ Rules:
   answer leaves it out.
 - **No score.** The format keeps none, and a number the model made up for its own confidence would be read as a
   measurement. What a note rests on is its sources.
+- **A conclusion is marked.** A statement the agent drew from counts or from several sources (that an item has one
+  provider, that two sources differ) says so in its row or its sentence, and names the rows or the `scope` it was
+  drawn from. What a passage states is cited by its chunk, as before. The answer keeps the two apart
+  ([Runtime §7.2](04-agent-runtime-ssd.md#72-the-loop)).
 - **Text quoted from the corpus stays short.** A note says what was found and points at the chunk; the chunk is read
   again when the wording matters.
 
@@ -241,7 +245,8 @@ flowchart LR
   ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the
   answer is written from a context that holds the turn's notes whole, the most recently changed first.
 - **The answer cites what was read**, through a note or directly: a question answered in a few steps needs no note.
-  The notes an answer used become `stable`.
+  The notes an answer used become `stable`. A table note is included in the answer by its path and not written
+  again ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
 - **Export.** `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace` gives the index and the notes as
   JSON, or, asked for `application/zip`, the files of section 4 as an archive: a bundle another tool can read.
 - **Retention.** A session and its notes are deleted `IG_AGENT_RETENTION` after its last turn, or by its owner at

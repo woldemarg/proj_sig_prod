@@ -13,6 +13,12 @@ increments A1 and A2, are built by their [plan](../plans/node-descriptions.md) a
 Revised 2026-12-23 after five reviews and measurements on a real corpus
 ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)).
 
+Revised 2026-12-24 against a set of report questions. A list of everything of one kind tied to one thing, and one
+thing described in several places, are walked as flows of their own
+([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing),
+[§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); what they ask of the tools is
+in [Toolset §4](01-toolset-ssd.md#4-the-scope) and [§5.6](01-toolset-ssd.md#56-read). Nothing of it was run.
+
 ---
 
 ## What this set is for
@@ -58,7 +64,7 @@ docs/agent/
 ├── 02-node-descriptions-ssd.md   the passport's entity profile; a description written from documents or from parts
 ├── 03-working-memory-ssd.md      the workspace of notes an agent keeps while it works
 ├── 04-agent-runtime-ssd.md       the agent service: the loop, its API, the gateway's tool calling, budgets, grounding
-├── 05-reference-flows.md         six questions walked through tool by tool; the set's acceptance scenarios
+├── 05-reference-flows.md         eight questions walked through tool by tool; the set's acceptance scenarios
 └── 06-roadmap.md                 increments, gates, dependencies, what each changes in docs/ssd; a backlog of ideas
 ```
 
@@ -115,6 +121,8 @@ The register with alternatives is [Overview §10](00-agent-overview.md#10-decisi
 | AG-10 | Notes that outlive a session | open: a corpus library needs a staleness rule first |
 | AG-11 | A guarded SQL tool | not offered; reopened only by questions the tools cannot answer |
 | AG-12 | A model with a small window | a turn fits its model's window by construction, with a profile per window size checked against the route's; 64,000 tokens is the smallest size with room to spare, 32,000 the floor |
+| AG-13 | A list of hundreds of rows, and a report built on lists | the same loop: the list from the entity layer, each row read from the text and kept in a table note that the answer includes; no relations extracted at indexing |
+| AG-14 | Time, and a document's kind | two keys of a document's metadata, `date` and `kind`, supplied by the loader; the scope filters by them and results show them |
 
 ---
 

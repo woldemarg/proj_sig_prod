@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Status** | Proposed |
-| **Scope** | Six kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
+| **Scope** | Eight kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
 | **Depends on** | [Toolset](01-toolset-ssd.md), [Descriptions](02-node-descriptions-ssd.md), [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 
 Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
@@ -13,7 +13,7 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 ## 1. Purpose
 
 A tool set is right when the questions it was made for can be answered with it in few steps and without a tool made
-for one question. This document walks the six families of
+for one question. This document walks the eight families of
 [Overview §8](00-agent-overview.md#8-what-the-agent-is-for) through the nine tools, call by call. The walks are the
 design's test on paper, the scenarios of its acceptance, and the examples the system prompt's wording was checked
 against.
@@ -29,11 +29,12 @@ No flow is a script. The model chooses its calls; a flow shows that a short path
   ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)).
 - A scope is written short: `in community:7 ∧ mentions {5512, 871}` stands for
   `{"all": [{"in": ["community:7"]}, {"mentions": ["entity:5512", "entity:871"]}]}`
-  ([Toolset §4](01-toolset-ssd.md#4-the-scope)).
-- Step 0 of every flow is the opening the loop provides: the question, the corpus card (the top level of the map with
-  each domain's size, entity counts, terms, leading names and document titles, and its title and lead once it is
-  described; in a briefer form where the profile's bound is small), the workspace's index and the plan
-  ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
+  ([Toolset §4](01-toolset-ssd.md#4-the-scope)). A clause read at the level of the document is written
+  `mentions {5512} within document`.
+- Step 0 of every flow is the opening the loop provides: the question, the corpus card (the corpus's facts, then the
+  top level of the map with each domain's size, entity counts, terms, leading names and document titles, and its title
+  and lead once it is described; in a briefer form where the profile's bound is small), the workspace's index and the
+  plan ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
 
 ---
 
@@ -260,7 +261,8 @@ What makes it work:
   lists parts pages later: no chunk holds both, and step 3's count by entity misses the pair. Counting by document
   first, then asking what those documents name, finds it. The `own` order leads with the organizations that live in
   these documents and not with one that every document of the corpus names
-  ([Toolset §5.5](01-toolset-ssd.md#55-facet)).
+  ([Toolset §5.5](01-toolset-ssd.md#55-facet)). Where the documents are more than a clause lists, the same step is
+  one call: the `text` clause read `within document` ([Toolset §4.1](01-toolset-ssd.md#41-grammar)).
 - **Sharing a document is a lead.** Step 5 reads before a row is written: which of a document's organizations is
   tied to which part is in the text and nowhere else.
 - **One note grows by a row** ([Memory §5](03-working-memory-ssd.md#5-a-note)). The answer is a table, and it is
@@ -275,26 +277,148 @@ What makes it work:
 About eight model steps for up to 20 parts. A longer list is taken 20 at a time, steps 3 to 6 repeated, with the
 table note carrying the result from one batch to the next.
 
+### 5.5 Roster: everything of one kind that is tied to one thing
+
+**The question, in general form:** "Which organizations (or people, or products) do the documents tie to X, and what
+is each of them to it?" The answer is a list that may run to hundreds of rows, each with a statement read from the
+text: a role, what is provided, a place. X may be one thing among many in the corpus, or the subject of all of it.
+
+| Step | Calls | Gives | Written down |
+|---|---|---|---|
+| 0 | opening | the corpus's facts: its entity types, its dates and kinds; the domains | — |
+| 1 | `find_entities name=X` (and each other form the question gives); `find_nodes query=X, level 2`; `facet text {X's words}, by community, level 2` | X's entities; where X stands on the map, and how much of the map that is | `plan.md`: **X's passages**, the chunks linked to its entities or holding its words, as one `any` clause; **X's documents**, the same clause read `within document`; the type T asked for; whether X is one part of the corpus or all of it |
+| 2 | `facet {X's passages}, by entity, labels [T]`; `facet {X's documents}, by entity, labels [T]` | the names of type T in X's passages, and in its documents wherever they stand, each with its chunks, `of_item` and status; each list's `total` | `findings/x-candidates.md`: a line per name: its reference, the distance it was found at, its chunks there |
+| 3 | the same calls with their `cursor`, until `total` is reached or the plan says where to stop | the rest of both lists | lines added; the plan says to which page, and why there |
+| 4 | for eight candidates, in one step: `read {X's documents} ∧ mentions {the name}, around 1` | what the text says the name is to X | — |
+| 5 | `notes insert findings/x-roster.md`, eight rows; `notes str_replace plan.md`; step 4's calls for the next eight | the next eight's passages | a row per name: what it is to X and the chunk that says so, or "named, no tie stated"; how far down the candidates the table has come |
+| 6… | step 5 until the candidates are through | | |
+| 7 | for rows whose names look alike: `find_entities` by the words they share; `facet mentions {one}, by document` beside the same for the other | whether two rows are one: the same documents, the same company of names | rows merged, each merge stated in the table |
+| last | the answer | a summary; the table, by its note's name; the names with no tie stated; where the list was cut | the table note becomes `stable` |
+
+What makes it work:
+
+- **Three distances.** The same passage, the same document, the same part of the map: each wider one finds more and
+  ties less ([Toolset §4.1](01-toolset-ssd.md#41-grammar)). A name in X's passages is probably tied to X. A name
+  that shares only a document with it is a candidate until step 4 has read what the document says. The table keeps
+  the distance of every row, and the answer says it.
+- **The list is taken to its end, not read from its head.** `facet` says `total`. The `own` order brings first the
+  names that live in X's documents, and its tail is names with a single chunk there. Where the listing stops (a
+  page, a floor of two chunks) is a decision written into the plan and stated in the answer.
+- **A row is written from a passage.** That a name stands in X's documents is a lead (L12). Step 4 reads the
+  passages that hold it, each with a chunk before and after; "named, no tie stated" is a result and stays in the
+  table. A name with many passages there is searched, not read from the top: `search` with the question's own words
+  in the same scope, then `read` of its leading chunks.
+- **Candidates and rows are two notes.** The candidates are listed once, by reference. A row is appended when it is
+  confirmed, so each note grows at its end and neither is rewritten ([Memory §5](03-working-memory-ssd.md#5-a-note)).
+  A hand-off, or a budget's end, finds the table as far as it came and the plan saying where to go on.
+- **Aliases are merged on evidence, at the end.** One organization under two spellings is two rows until step 7.
+  A registration number read beside a name is a designation: a `text` clause with it reaches every passage that
+  names the organization by number, whatever spelling stands next to it
+  ([Toolset §4.2](01-toolset-ssd.md#42-belonging)). What the merging misses is L18.
+- **A column the graph does not hold** (a role, a place, a legal form) is read from the same passages. Where the
+  corpus has a type for it, `facet mentions {the name}, by entity, labels [location]` gives the candidates for the
+  column without reading.
+- **The answer names its table.** A line `[[findings/x-roster.md]]` stands for the note's body
+  ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). The model does not write two hundred
+  rows a second time, and the reader gets them whole.
+- **When X is the whole corpus**, its documents are all the documents and the two lists of step 2 are every name of
+  type T. The roster is then the sweep of section 3 with a table: step 2 is asked per domain
+  (`facet in community:<d>, by entity, labels [T]`), the third distance, and a row says which domain it came from.
+
+The arithmetic, computed from the profile's bounds and not run: after the listing, eight rows a step. A list of 200
+rows is about 25 steps of reading and writing; with the listing, the merging and a hand-off about every fifth step
+on the largest profile, about 40 model steps. That is the starting budget's 40 steps with nothing to spare, and well
+over its two million tokens, since each of those steps sends a prompt of some tens of thousands. A list of this
+size needs a higher budget, or a second turn that goes on from the plan
+([Runtime §3.1](04-agent-runtime-ssd.md#31-agent-profile), RQ-7). On the 64,000 profile most steps are followed by a
+hand-off and the same list takes about half as many steps again; on the 32,000 profile a step holds two such reads.
+A long list is not a question for a small window.
+
+**What each provides, and what has no second provider.** A second column is a second pass over the table. For an
+organization of the list, `facet {X's documents} ∧ mentions {the organization}, by entity, labels [product]` gives
+the products named beside it, and a part that is a designation is found as in the chain (section 5.4). Each pair
+goes into a second table: the item, who provides it, the chunk that says so. Two kinds of statement then answer
+"what can X not do without", and the answer keeps them apart. One is counted: the items for which the table holds
+one provider. It is a statement about the corpus, it is marked as derived, and a split name distorts it (L18, L19).
+The other is stated: `search` in X's passages for what the text itself calls without replacement, read and cited as
+text.
+
+### 5.6 Comparison: one thing described in more than one place
+
+**The question, in general form:** "X is described in several places. Do the descriptions agree?" The places may
+lie in different domains, in documents of different kinds written for different purposes. What is compared is a
+stated characteristic: a value, a composition, a state.
+
+| Step | Calls | Gives | Written down |
+|---|---|---|---|
+| 0 | opening | the corpus's facts; the domains | — |
+| 1 | `find_entities name=X`; `facet text {X's designations}, by community, level 2`; `find_nodes query="<X as the question describes it>"` | every way to X: its entities, its designations, its subject; the parts of the map where it stands | `plan.md`: X's passages, as one `any` clause; the characteristics, if the question names them |
+| 2 | `facet {X's passages}, by community, level 1`; `facet {X's passages}, by document, order date` | the communities that speak of X; its documents, newest first, each with its date and kind | the **places** to compare, each a scope: X's passages in one community, or in the documents of one kind or one period |
+| 3 | per place, all in one step: `search query="X <the characteristic>", scope {the place}`; or, where none is named, `read {the place}, around 1` | the passages of each place that state a characteristic of X | — |
+| 4 | `notes create findings/x-stated.md`; for a value that stands in a table: `read refs [the chunk], around 2`, and the rest of the table with `from` | the row with its heading | a row per source: the characteristic, the value as written with its unit, the document, its date and kind, the chunk |
+| 5 | for a characteristic that one place states and another does not: `search` its words in the other place's scope | the counterpart, or that none was found | rows added; "not found in this place", with the scope it was looked for in |
+| 6 | for each pair of rows that differ: `read refs [both chunks], around 1` | both passages together: the same thing, the same variant, the same unit? | `findings/x-differences.md`: both values, both sources, and what the passages give to explain the difference: a later date, another variant's designation, another unit, or nothing |
+| last | the answer | what agrees; each difference with both its sources and its reading; what one place states alone; the places not reached | the two notes become `stable` |
+
+What makes it work:
+
+- **Three ways to the same thing.** By its name, through the entity. By its designation, through the words of the
+  text. By its subject, through `find_nodes` and `search`: a second place that describes X in other words, under
+  another name, is reached only this way, and that it is the same thing is then a judgement the answer states.
+- **The map tells the places apart.** Two groups of documents that describe X for different purposes fall into
+  different communities, and `facet by community` shows them without a guess at what they are called. The
+  documents' kinds and dates divide them further.
+- **The values meet in a note, not in a context.** Each source is read where it lies and its value is written as a
+  row; the comparison is made over the rows. A hand-off between the reading of one place and of the next loses
+  nothing.
+- **A value is read with its heading.** A row of a table says little alone, and its heading may stand in the chunk
+  before it. `around` reads both; `from` reads a long table on
+  ([Toolset §5.6](01-toolset-ssd.md#56-read)).
+- **A date tells a revision from a contradiction**, where the documents carry dates. Where they do not, the answer
+  says that the two sources could not be put in order.
+- **A difference is stated with both its sources.** The service checks that both were read; the reader has each one
+  click away. Whether two passages contradict each other is the model's reading, and the check does not judge it
+  (RQ-5 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions)).
+- **An absence has a scope.** "Not found in this place" cites the scope it was looked for in, so it can be looked
+  for again ([Memory §5](03-working-memory-ssd.md#5-a-note)).
+
+About eight model steps for one thing with a handful of characteristics in two or three places.
+
+**What is current.** "What is the state of X now" is the same walk, with points in time for places. Step 2's order
+by date gives the newest documents that speak of X, and the rows of step 4 carry each document's date. The answer
+states, for each characteristic, what the newest dated source says and as of which day, what earlier sources said
+otherwise, and how many of X's documents carry no date and so were not placed (`undated`). On a corpus without
+dates the answer is drawn from what the text says of its own time, and says that its sources could not be put in
+order (L6).
+
+**Many things at once.** "Where do the documents disagree", asked of no one thing, is not one comparison. The
+candidates are the things that stand in two parts of the map: `facet in community:<a>, by entity` lists a domain's
+names with `of_item`, and a name with a large part of its chunks here and a large part elsewhere is described in
+both. Each is a comparison of its own, five to eight steps. A turn reaches a few; the plan lists the candidates,
+those compared and those not, and the answer gives both lists (L21).
+
 ---
 
 ## 6. What the walk shows
 
 ### 6.1 Coverage
 
-| Tool | Sweep | Profile | Overview | Focused | Follow-up | Chain |
-|---|---|---|---|---|---|---|
-| `map` | ● | | ● | | | |
-| `describe` | ● | ● | ● | | | |
-| `search` | ● (by question) | ● | | ● | ● | ● |
-| `find_entities` | | ● | | | | |
-| `find_nodes` | ● (by subject, by question) | | | | | ● |
-| `facet` | ● | ● | | ● | | ● |
-| `read` | ● | ● | | ● | ● | ● |
-| `neighbors` | ● | | | | | |
-| `notes` | ● | ● | | | ● | ● |
+| Tool | Sweep | Profile | Overview | Focused | Follow-up | Chain | Roster | Comparison |
+|---|---|---|---|---|---|---|---|---|
+| `map` | ● | | ● | | | | | |
+| `describe` | ● | ● | ● | | | | | |
+| `search` | ● (by question) | ● | | ● | ● | ● | ● | ● |
+| `find_entities` | | ● | | | | | ● | ● |
+| `find_nodes` | ● (by subject, by question) | | | | | ● | ● | ● |
+| `facet` | ● | ● | | ● | | ● | ● | ● |
+| `read` | ● | ● | | ● | ● | ● | ● | ● |
+| `neighbors` | ● | | | | | | | |
+| `notes` | ● | ● | | | ● | ● | ● | ● |
 
-Every tool is used by at least one flow and no flow needs a tenth. The chain adds none: it is `facet` and `read`
-over three kinds of scope (words, documents, entities). `facet` carries the two long flows: remove it and
+Every tool is used by at least one flow and no flow needs a tenth. The chain adds none: it is `facet` and `read` over
+three kinds of scope (words, documents, entities). The roster and the comparison add none either. They ask more of
+`facet` and `read`: a clause read at the level of the document, a document's date, a text read on and around
+([Toolset §4](01-toolset-ssd.md#4-the-scope), [§5.6](01-toolset-ssd.md#56-read)). `facet` carries the long flows: remove it and
 each would need four special tools (names of a type in a node, documents of an entity in a node, nodes of an entity,
 names beside an entity).
 
@@ -307,7 +431,7 @@ names beside an entity).
 | L3 | A type's `density` counts its mentions per chunk, not the chunks that hold it. | A few chunks full of names read like many chunks with one each; `facet` by `label` gives the exact chunks. | [Toolset §5.1](01-toolset-ssd.md#51-map) |
 | L4 | A link between two entities has no stored meaning. | Every link costs a `read`. | by design (K3); [Overview §5.1](00-agent-overview.md#51-graphrag) |
 | L5 | An entity's type is the label of its first mention. | A name typed wrongly once is counted under that type everywhere. [Measured] On one corpus 2.0 % of the entities have mentions of more than one type, and 2.8 % of the mentions carry another type than their entity's ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)); a corpus with types of its own may differ. The flows look a name up without a type and back a sweep by type with a sweep by subject. | OQ-1 of the [Overview](00-agent-overview.md#11-open-questions) |
-| L6 | No tool filters by time or by a document's metadata. | "What changed after a date" goes through `search` wording only. | TQ-3 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
+| L6 | A question of time rests on the dates a loader gave the documents. | With them a scope is held to a period and documents come newest first. A document without a date is outside every such scope and is counted apart. A corpus without dates answers "what is current" from what its text says of its own time, and says so. | [Toolset §4.2](01-toolset-ssd.md#42-belonging); section 5.6 |
 | L7 | A description covers three parts of a node: about half of a community's memberships on the measured corpus, and under half of a domain's. | An overview says what it did not describe; the agent must `map` the node to see the rest, or ask `find_nodes` with `parent` for a subject inside it. | NQ-1 of [Descriptions](02-node-descriptions-ssd.md#12-open-questions) |
 | L8 | A `text` clause matches the beginnings of words, in the language they are written in. | A subject is found across languages by `find_nodes` and `search`; its words only narrow. | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
 | L9 | `find_nodes` ranks by a question's vector, which is not yet shown to land where the answer lies. | Until measured, a subject sweep also runs `search` and compares the domains the two name. | TQ-6 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
@@ -317,6 +441,14 @@ names beside an entity).
 | L13 | A `text` clause holds 20 items and meets a designation only as it is written. | A long list is taken in batches. A code written in two ways is two items, and a way the model has not seen is missed. | [Toolset §4.2](01-toolset-ssd.md#42-belonging); TQ-9 |
 | L14 | A detail that is plain text (a number, an address) has no entity and no kind to search by. | It is found by reading passages narrowed by place. A detail far from every narrowing word or name is missed; the answer says for which items none was found. | section 5.4 |
 | L15 | On a model with a small window a flow is cut into contexts of a few steps each. | Steps are spent on hand-offs, and one step returns a few passages. The flows are run at each window size a profile is offered for. | [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window); RQ-6 |
+| L16 | A list is as complete as the entity layer and the pages read. | `facet` lists every entity of a type in a scope, page by page. A name the extractor missed is not among them (L11), and a kind of thing that has no type is listed only by reading. The answer says at what distance and to which page the list was taken. | section 5.5; [Toolset §5.1](01-toolset-ssd.md#51-map) |
+| L17 | What ties a row to the question is read, a row at a time. | A list of N rows, each with what it is to the subject, costs about N/8 steps on the largest profile and more on a smaller window. A list of hundreds is a turn with a higher budget, or several turns. | section 5.5; L4; RQ-7 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions) |
+| L18 | One organization under several spellings is several rows, and several providers of one item. | A count made over the table is distorted by a split name, towards "more than one". The flow merges rows on evidence and states each merge; what it misses is L2. | OQ-2 of the [Overview](00-agent-overview.md#11-open-questions) |
+| L19 | A conclusion drawn from counts is a statement about the corpus. | "One provider is named" is what the documents hold, not what exists. The answer marks such a statement as derived and names what it was counted from; what the text states is cited as text. | [Runtime §7.2](04-agent-runtime-ssd.md#72-the-loop), the system text; [Memory §5](03-working-memory-ssd.md#5-a-note) |
+| L20 | Two values are compared by the model, from the passages. | No tool compares, converts a unit or adds up cells. A difference is reported with both passages; whether it is a revision, another variant or a contradiction is read from their dates and designations and said as a judgement. | section 5.6; [Toolset §11](01-toolset-ssd.md#11-alternatives-considered) |
+| L21 | A check of every thing against every other is not one question. | A comparison takes five to eight steps a thing. "Where does the corpus contradict itself" is answered for the things a turn reaches, chosen by where they stand in two parts of the map, and the answer lists them. | section 5.6; AG-8 |
+| L22 | A document that gathers unrelated texts ties them all at the level of the document. | The middle distance then lists names that share a cover and nothing else. The read of each row tells; a section as the distance needs a parser that gives sections. | TQ-10 of the [Toolset](01-toolset-ssd.md#12-open-questions) |
+| L23 | A source that is rows (a table, a log, a data file) reaches the graph as the text it was turned into. | A row that lost its heading reads as bare values, and a name in it is marked with no sentence around it. `read` with `around` recovers a heading a few chunks away, not one a thousand rows up. | A4 of the [Overview](00-agent-overview.md#9-constraints-and-assumptions) |
 
 ---
 
@@ -329,7 +461,7 @@ The specification's rule for any claimed improvement is a control and a paired c
 
 | Corpus | Use |
 |---|---|
-| **A planted corpus**, generated: documents assembled from neutral filler text into which known facts are planted: entities of each type with invented names, placed in known documents; pairs that co-occur in known chunks; names that cross known groups of documents; a name with two spellings; two things with one name; a subject carried by passages that hold no planted name, in two languages; a question answered in parts by several known groups of documents, two of the groups joined by a planted name; an item whose parts are listed in one document and named, without the item, in documents of another group, where each such document names an organization in another of its passages and gives a detail of it as plain text, one part being a designation with marks | exact scoring: for every question the expected names, documents and chunks are known |
+| **A planted corpus**, generated: documents assembled from neutral filler text into which known facts are planted: entities of each type with invented names, placed in known documents; pairs that co-occur in known chunks; names that cross known groups of documents; a name with two spellings; two things with one name; a subject carried by passages that hold no planted name, in two languages; a question answered in parts by several known groups of documents, two of the groups joined by a planted name; an item whose parts are listed in one document and named, without the item, in documents of another group, where each such document names an organization in another of its passages and gives a detail of it as plain text, one part being a designation with marks; a set of organizations tied to one item: some named in the item's passages, some only elsewhere in its documents, one under two spellings, one named in those documents with no tie to the item, each of the others with a stated role; two items, one with one provider and one with three; one thing whose stated value differs between two groups of documents, once with a later date on one source and once with no date on either; one thing whose state is told in documents of three dates. Its documents carry a `date` and a `kind` | exact scoring: for every question the expected names, documents and chunks are known |
 | **The reference corpus** [Existing] | a reviewed sample of answers, as descriptions are reviewed (D-2 of [06 §12](../ssd/services/06-description-reconciliation-ssd.md#12-open-questions-and-decisions)); its text stays outside the repository |
 
 ### 7.2 Questions and the baseline
@@ -337,7 +469,7 @@ The specification's rule for any claimed improvement is a control and a paired c
 About ten questions per family on the planted corpus, written with the corpus and before any run of the agent.
 
 The baseline answers each with one `search` (`bridge`, the 20 leading chunks) and one call of the same model with
-the same instruction about sources: plain retrieval, no loop. For sweep and profile questions a second baseline
+the same instruction about sources: plain retrieval, no loop. For sweep, profile and roster questions a second baseline
 starts from `find_entities` and reads the entity's 20 leading chunks.
 
 ### 7.3 Measures
@@ -348,14 +480,16 @@ starts from `find_entities` and reads the entity's 20 leading chunks.
 | support | the share of the answer's cited chunks that hold the planted fact they are cited for |
 | grounding | the share of citations valid against the ledger; expected to be all of them |
 | false merges | on the two-things-one-name questions: answers that mixed them |
+| list precision | on roster questions: the share of the answer's rows that are planted members; the planted bystander among them counts against it |
+| differences | on comparison questions: the planted disagreements reported with both their sources; a planted revision reported as a contradiction counts against it |
 | cost | steps, tokens, seconds and hand-offs per answer, at each window size a profile is offered for |
 
 ### 7.4 The gate
 
 Fixed before the first run and written into the increment's plan, with the margins as numbers:
 
-1. On sweep and profile questions the agent's recall exceeds the better baseline's by the margin, with support not
-   lower, by a paired comparison over the questions.
+1. On sweep, profile, roster and comparison questions the agent's recall exceeds the better baseline's by the margin,
+   with support not lower, by a paired comparison over the questions.
 2. On focused questions the agent is not worse than the baseline beyond the margin. If it is not better either,
    focused questions are routed to the baseline path, which costs one model call.
 3. Grounding is complete, and the security case of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance)
@@ -372,4 +506,4 @@ is; the profile then stays unbound and the map is unchanged.
 |---|---|---|
 | FQ-1 | The margins of the gate. | To be fixed with the planted corpus's size, as numbers in the increment's plan, before the first run with a provider ([Roadmap §3](06-roadmap.md#a5-agent-service)). A margin chosen after the numbers are seen is not a gate. |
 | FQ-2 | Who writes the planted corpus's filler text. | A generator with a fixed seed and neutral vocabulary; no chat model, so that the corpus does not favour the model that is then tested on it. |
-| FQ-3 | A seventh family: comparing two nodes or two entities. | Not walked. It is two profiles and a `facet` with both; added if analysts ask it often. |
+| FQ-3 | Comparing two nodes or two entities. | One thing described in several places is walked as section 5.6. Two nodes or two entities side by side are not walked: two profiles and a `facet` with both; added if analysts ask it often. |

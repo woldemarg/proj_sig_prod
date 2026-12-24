@@ -111,6 +111,9 @@ flowchart TB
 | GA-7 | The gateway's chat has no tool calling: a turn that asks for a tool is answered as a cut-off answer. | [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | GA-8 | Nothing answers a question over several steps, and nothing keeps what was found between steps. | O-6, [01 §16](../ssd/01-target-architecture.md#16-open-questions) | [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 | GA-9 | A node cannot be found by its subject: the map lists a level, and search returns chunks. A subject that no entity type names has no way in but a search's leading chunks. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.9](01-toolset-ssd.md#59-find_nodes) |
+| GA-10 | Nothing filters or orders by a document's date or kind, and no answer shows them. | `documents_v1.metadata` is stored and read by no operation ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
+| GA-11 | A long document cannot be read past its first extract, nor a chunk together with its neighbours. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
+| GA-12 | Two things that share a document and no passage cannot be asked for together. | every read is by a node or by a chunk ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)) | [Toolset §4.1](01-toolset-ssd.md#41-grammar) |
 
 ---
 
@@ -231,10 +234,10 @@ flowchart LR
 
 Three parts:
 
-1. **Tools** ([Toolset](01-toolset-ssd.md)). Nine of them. Eight read the graph and are operations of `navigation`; one
-   writes the agent's notes. Most graph tools take a **scope**, a small filter that names a set of chunks (in these
-   nodes, mentioning these entities, using these words), and answer with counts first and identifiers the next call
-   can use.
+1. **Tools** ([Toolset](01-toolset-ssd.md)). Nine of them. Eight read the graph and are operations of `navigation`;
+   one writes the agent's notes. Most graph tools take a **scope**, a small filter that names a set of chunks (in
+   these nodes, mentioning these entities, using these words, in documents of this period), and answer with counts
+   first and identifiers the next call can use.
 2. **Descriptions** ([Descriptions](02-node-descriptions-ssd.md)). A node's passport gains its entity profile. A
    description is written in one model call: a concept's from its leading documents, a community's from its three
    largest concepts, a domain's from its three largest communities, each part read as its description when it has
@@ -267,7 +270,7 @@ answers from its notes, citing chunks and documents that a tool returned.
 
 ## 8. What the agent is for
 
-Six families of question. [Flows](05-reference-flows.md) walks one of each through the tools.
+Eight families of question. [Flows](05-reference-flows.md) walks one of each through the tools.
 
 | Family | The question | Starts from |
 |---|---|---|
@@ -276,6 +279,8 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | Profile | one named entity: where it occurs, with what, in which parts of the corpus | the registry |
 | Focused question | a fact that sits in a few chunks | search |
 | Chain | from one thing to what other documents tie to its parts, through text that holds no entity for them | search, and the words of the text |
+| Roster | everything of one kind that the documents tie to one thing, each with what it is to it: a list that may run to hundreds of rows | the entity layer, page by page; the text for each row |
+| Comparison | one thing described in several places or at several times: do the descriptions agree, and which is current | the thing's names, designations and subject; the documents' dates |
 | Follow-up | a further question in the same session | the workspace |
 
 ---
@@ -290,9 +295,11 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | C4 | Access is by corpus and role; a session belongs to the user who opened it. | C-1, [10 §12](../ssd/infrastructure/10-contracts-and-data-models.md#12-open-questions) |
 | C5 | A community is read in the served run, as the map reads it. | [07 §7.1](../ssd/services/07-navigation-ssd.md#71-which-run-is-on-the-map) |
 | C6 | One PostgreSQL cluster holds the agent's data, in a schema of its own. | [ADR 0002](../ssd/adr/0002-postgresql-single-system-of-record.md) |
-| A1 | A question is answered in minutes, not in a request's deadline; the page shows the steps as they happen. | this set |
+| A1 | A question is answered in minutes, and a long list or a sweep in tens of minutes, not in a request's deadline; the page shows the steps as they happen. | this set |
 | A2 | Entities stay as the resolution profile leaves them: the agent groups aliases itself and says so. | [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) |
 | A3 | The model of the agent's route may have a window of a few tens of thousands of tokens. A turn fits it by its profile, not by the model reading little. | AG-12; [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window) |
+| A4 | The graph holds what the text holds. A source's form (a table, a slide, a data file) reaches the tools as the text it was turned into, and a document's date and kind only as metadata its loader wrote. A corpus is taken to be mostly prose: a source that is rows is loaded so that a row keeps its headings, or as a description of itself; loaded as bare rows it forms topics of rows, and names with no sentence around them. How a source becomes text is outside this set. | [02 §3](../ssd/services/02-ingestion-ssd.md#3-functional-requirements), ING-4 and I-1 |
+| A5 | A corpus's entity types are chosen before it is loaded, from the kinds of thing its questions will list: a list is drawn from the entity layer, and a kind without a type is listed by reading only. [Existing] A new corpus may take up to 25 types of its own. | [03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134 |
 
 ---
 
@@ -312,6 +319,8 @@ Six families of question. [Flows](05-reference-flows.md) walks one of each throu
 | AG-10 | Notes that outlive their session, as a library of the corpus. | Open | to decide: who may promote a note, and how a note is marked when its nodes change | [Memory §9](03-working-memory-ssd.md#9-notes-beyond-a-session) |
 | AG-11 | No SQL tool. | Proposed | a read-only role with a timeout and a row limit: flexible, but the model must then hold the run, the growth run and the current-chunk rule itself, and a wrong join answers silently | [Toolset §11](01-toolset-ssd.md#11-alternatives-considered) |
 | AG-12 | A turn fits the window of its model by construction: one bound on the results of a step, a bounded opening, a hand-off through the notes, and the answer at a budget's end written from the notes. A profile is sized for a window and checked against the route's before a turn starts. | Proposed | a large-window model only, which lets the window choose the model; the provider's own clearing or summarising of old results, which ties the loop to one provider; cutting old results out of the history, which breaks the replayed turn (AR-9) | [Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window), [§7.4](04-agent-runtime-ssd.md#74-context) |
+| AG-13 | A list, and a report built on lists, is answered by the same loop: the list is drawn from the entity layer page by page, each row's tie is read from the text, the rows are kept in a table note, and the answer includes the note. | Proposed | relations and attributes extracted by a chat model at indexing and queried as rows, which is a model call per chunk (K3, K4) and still reads what it did not foresee; a map-reduce over every chunk of a scope, whose cost grows with the scope and not with the answer; a report pipeline beside the agent, a second loop to build and to judge; a larger reply, which copies every row through the model | [Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding) |
+| AG-14 | A question of time, or of what kind a document is, rests on two keys of the document's metadata, `date` and `kind`, which the loader supplies. The scope filters by them, a result shows them, and documents can be listed newest first. | Proposed | dates as entities, which date a passage and not a document, and which the default extractor no longer marks ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-127); a date read from each document's text by a chat model at loading (K3); no notion of time, which leaves "what is current" to the wording of a search | [Toolset §4.2](01-toolset-ssd.md#42-belonging), [Flows §5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place) |
 
 An accepted decision that changes the architecture, as AG-1 does, becomes a decision record in
 [`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others, AG-4 and AG-5 among them, become a
@@ -324,6 +333,6 @@ decision row (`PL-nn`) of the [traceability matrix](../ssd/traceability-matrix.m
 | # | Question | Blocks | Needed to resolve |
 |---|---|---|---|
 | OQ-1 | Does the entity's label serve as its type everywhere, or are per-link labels needed (one form read as two types)? | nothing; [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile) uses the entity's | [Measured] On one corpus 2.0 % of the entities with a mention have mentions of more than one label, 8.2 % of those mentioned in two chunks or more, and 2.8 % of the mentions carry another label than their entity's ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). The entity's label stands as the type. A distribution of labels per entity is not stored: it would be a change of the `entity` service, and the per-link labels are read by `graph` alone today. Meanwhile the flows look a name up without a type and back a sweep by type with a sweep by subject ([Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)). Reopened by a corpus, such as one with types of its own, where the count, repeated in increment A1, is several times that |
-| OQ-2 | Do aliases need merging before the profile flow is useful? | the quality of the profile flow | the `normalised` or `blocked` resolution profile of Stage 5, or a measured share of split entities |
+| OQ-2 | Do aliases need merging before the profile and roster flows are useful? | the quality of the profile flow; the roster flow's lists and every count made over them, where a split name reads as two providers (L18 of [Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)) | the `normalised` or `blocked` resolution profile of Stage 5, or a measured share of split entities: on the planted corpus, the rows an answer gives for one planted organization |
 | OQ-3 | Is a description from three parts enough? Measured on one corpus: three parts hold about half of a community, and the nine topics under a domain under half of it ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)). | the default of `context.parts` | a reviewed sample on the largest corpus at hand, at 3 and at 5 parts ([Descriptions §12](02-node-descriptions-ssd.md#12-open-questions)) |
 | OQ-4 | Are the agent's tools offered to outside clients, for example over the Model Context Protocol? | nothing; the operations are plain HTTP | a product decision; N-3 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions) asks the same of search |
