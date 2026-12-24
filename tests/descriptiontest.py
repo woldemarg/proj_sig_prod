@@ -1,4 +1,4 @@
-"""Helpers of the description service's job tests: the default passport profile, a corpus's texts and vectors, one
+"""Helpers of the description service's job tests: the default profiles, a corpus's texts and vectors, one
 job of a type by a description worker with the process's own handlers, planted summaries, and the gateway's chat
 route faked as its contract says."""
 
@@ -31,9 +31,10 @@ from pgtest import connect, role_url, rows
 from pipelinetest import bind, envelope, publish
 from psycopg.types.json import Jsonb
 
-[PASSPORT, SUMMARY_PROFILE, SOURCED_PROFILE] = profile_set("ig_description")
-SUMMARY: dict[str, Any] = SUMMARY_PROFILE["config"]
+[PASSPORT, SOURCED_PROFILE] = profile_set("ig_description")
 SOURCED: dict[str, Any] = SOURCED_PROFILE["config"]  # the prompt's version 3
+# the default before it, of version 2, which a corpus bound to it keeps
+SUMMARY: dict[str, Any] = json.loads(Path(__file__).with_name("summary_v2.json").read_text(encoding="utf-8"))
 LEASE, COOLDOWN = dt.timedelta(minutes=5), dt.timedelta(hours=1)
 REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 CONFIG: dict[str, Any] = PASSPORT["config"]

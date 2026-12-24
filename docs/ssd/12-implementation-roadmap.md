@@ -127,14 +127,14 @@ concept's chunks mention each entity and counts its entities by type (migration 
 communities' profiles; A1.3 builds the `repassport` campaign, which brings an existing corpus's passports to a new
 profile without a call of a model; A1.4 shows them, on the map as a card of each node and in its panel as a table by
 type. The A1 gate held on 2026-12-23 ([report](../reports/node-descriptions.md)). A2.1 writes a topic's description from
-its documents under version 3 of the summary prompt, a profile that no corpus binds yet (migration 0040); A2.2 writes a
+its documents under version 3 of the summary prompt, a profile of its own until A2.8 (migration 0040); A2.2 writes a
 community's and a domain's from their parts, what joins them and what they leave out; A2.3 turns a description `stale`
 when a source leaves its node, and lets the pre-warm write a domain again from what its parts have gained; A2.4 gives a
 description's first paragraph with each node of `GET /map` and links its marks to their sources in the panel; A2.5
 lets a profile ask for the parts' descriptions to be written first, and a stream tell how many are done. The A2 gate
 held on 2026-12-24 after two corrections of what the model is asked (PL-143), in the same report. A2.7 lets a domain
-read the first paragraph of its parts' descriptions beside their passports (PL-144). Version 2 stays the default
-until A2.8 makes version 3 that of new corpora, as the owner decided on 2026-12-24.
+read the first paragraph of its parts' descriptions beside their passports (PL-144), and A2.8 makes version 3 the
+default of new corpora, as the owner decided on 2026-12-24 (PL-145).
 
 **Status on 2026-12-24.**
 

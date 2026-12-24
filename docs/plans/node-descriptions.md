@@ -196,6 +196,7 @@ Four consequences, taken below:
 | 10 | A2.5 | The `generate` option and `progress` | code | M |
 | 11 | A2.6 | **A2 gate**, report, the default profile. Stop for the owner | measurement | M |
 | 12 | A2.7 | After the gate (owner, 2026-12-24): a domain reads its parts' first paragraphs; a listed node's title in place of its number | code + measurement | S |
+| 13 | A2.8 | Version 3 is the default of new corpora (owner, 2026-12-24) | code | S |
 
 ### A0. Design set aligned and committed; plan; roadmap row
 

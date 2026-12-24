@@ -47,7 +47,7 @@ from ig_llm_gateway import stub
 from pgtest import connect, held, needs_database, rows
 from psycopg.types.json import Jsonb
 
-RATIO = CONFIG["context"]["chars_per_token"]  # the default summary profile's
+RATIO = CONFIG["context"]["chars_per_token"]  # version 2's
 
 
 @pytest.mark.parametrize(
