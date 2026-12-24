@@ -47,13 +47,13 @@ flowchart LR
     A5 --> A6["A6 later:<br/>workers, library, outside clients"]
 ```
 
-After A1 two tracks run side by side: A2 and A3. A4 depends on neither and runs beside all three once AG-7 is
-accepted: held behind A3 it would only delay A5, which starts when A2, A3 and A4 are done.
+A1 and A2 are built ([Descriptions](02-node-descriptions-ssd.md), its header). What is left starts from them: A3 and
+A4 depend on nothing unbuilt and not on each other, so they run side by side, A4 once AG-7 is accepted; A5 starts
+when both are done.
 
-A2 and A3 both change `navigation.openapi.yaml` and the map's page: the map's nodes and a node's details in A2, four
-operations and the scoped search in A3. Each lands its change of the contract file first, as a commit of its own,
-and the other's branch is rebased onto it before either is merged. The two then build in parallel without resolving
-the same file twice.
+A3 and A4 change different services and different contract files: `navigation.openapi.yaml`, five operations and the
+scoped search, and `llm-gateway.openapi.yaml`. Each lands its change of the contract file first, as a commit of its
+own.
 
 ---
 

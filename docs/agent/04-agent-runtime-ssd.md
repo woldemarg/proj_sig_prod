@@ -400,8 +400,8 @@ nothing else, across the whole map.
 
 Work as an analyst would. Look before you read: the map and the descriptions of its nodes tell you where a subject
 lives, and counts tell you how much of it there is, so that you read only the text that matters. A scope names a
-part of the collection (inside these nodes, mentioning these entities, using these words); most tools take one, and
-the same scope can be counted, searched and read.
+part of the collection (inside these nodes, mentioning these entities, using these words, in documents of this
+period or kind); most tools take one, and the same scope can be counted, searched and read.
 
 There are three ways in. From a name: find its entity, then count and read where it occurs. From a subject that
 has no name: find the topics nearest to it, in whatever language they are written. From a word or a designation:
@@ -576,12 +576,14 @@ question already uses.
    ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the note is in the session's workspace,
    is not `plan.md` and is not deprecated; a deprecated note further down the chain is left out. A mark that fails
    is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores what
-   the mark stood for when it was checked: `inclusions[]` `{path, title, body}`, one per note, copied with no model
-   call. The page and the export show that copy in the mark's place. A note is live: a later turn may add rows to
-   it, rename it, deprecate it or delete it, and none of that changes an answer already stored. The note's sources
-   met the rule of point 2 when it was written, so an included table adds no source that was not checked. A list of
-   hundreds of rows thus reaches the reader whole through an answer of a page, and no row is copied by the model. On
-   a small window it is the only way to answer with a long list: there a reply holds 3,000 tokens (section 3.2).
+   the mark stood for when it was checked: `inclusions[]` `{path, title, body, sources}`, one per note, copied with
+   no model call. The sources go with the body because a row holds only the mark of its footnote, and what the mark
+   names is in the note's `sources`. The page and the export show that copy in the mark's place. A note is live: a
+   later turn may add rows to it, rename it, deprecate it or delete it, and none of that changes an answer already
+   stored. The note's sources met the rule of point 2 when it was written, so an included table adds no source that
+   was not checked. A list of hundreds of rows thus reaches the reader whole through an answer of a page, and no row
+   is copied by the model. On a small window it is the only way to answer with a long list: there a reply holds
+   3,000 tokens (section 3.2).
 
 This checks that a source exists and was read. It does not check that the source says what the answer claims. That
 is judged on the reference flows ([Flows §7](05-reference-flows.md#7-how-the-flows-are-judged)) and, per answer, by
@@ -762,7 +764,7 @@ What carries each part in the first version:
 |---|---|---|
 | a step: one model call, its reply kept unchanged with `replay` (sections 7.2, 6.3) | a node that calls the gateway through the service's client. The history is a key of the graph's state and holds the gateway's own messages, as they were sent and received | this service. No message class, chat-model class or provider integration of the library stands between the loop and the gateway: it is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), and criterion 4 is checked on bytes the service wrote itself. [Reference, S6] The library's stock client for an OpenAI-shaped endpoint keeps a message's standard fields only, by its own documentation, so `replay` would not pass through it. ponytail: no chat-model class of the library; one is written when a part that needs it is taken, the final text's stream first (RQ-3); with it a model call is also traced as one with no mark ([section 11.2](#112-a-turns-trace-and-mlflow)) |
 | the history grows and is never edited (AR-9) | the history key is given a rule that appends; no node returns an edited history | the library's state; the rule is one line |
-| the hand-off, and the context of a budget's end (section 7.4) | a node writes the history key anew, whole: the prefix and an opening built from the workspace | the library's write of a whole key |
+| the hand-off, and the context of a budget's end (section 7.4) | a node writes the history key anew, whole: the prefix and an opening built from the workspace | the library's write that replaces a key's value whatever its rule (`Overwrite`); a returned list alone would be appended. No rule of this service's own is written for it |
 | tool execution: validation, reads in parallel, the bound a step's results share, the ledger (section 7.6, AR-5, AR-6) | one node | this service. The library's ready tool node is not used: it gives a wrapper one call at a time, and the bound is on a step's calls together. The node calls the tool catalogue ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)), which knows nothing of the library |
 | budgets (section 7.3) | counters in the state, read by the edges. The library's own limit on a graph's steps is set above what `budget.steps` allows: a backstop, never the bound | this service; the library's limit |
 | the stream of a turn (AR-3, section 6.1) | the nodes emit `step`, `note` and `answer` as the library's custom events; the API forwards them as its own | the library |

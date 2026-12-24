@@ -161,9 +161,9 @@ Rules:
   notes of one row each would serve the index and nothing else: after a hand-off, and at a budget's end, the answer
   is written from the notes themselves, within a bound ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)), so what
   the answer needs must sit in few of them.
-- **An answer keeps what it included.** The body of a table note that an answer includes is copied into the stored
-  answer ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). The note stays free to grow, to
-  be renamed or to be deprecated in a later turn, and no stored answer changes with it.
+- **An answer keeps what it included.** A table note that an answer includes is copied, body and sources, into the
+  stored answer ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). The note stays free to
+  grow, to be renamed or to be deprecated in a later turn, and no stored answer changes with it.
 - **A contradicted note is deprecated, not deleted**, and says what replaced it. The log then stays true and the
   answer leaves it out.
 - **No score.** The format keeps none, and a number the model made up for its own confidence would be read as a
@@ -226,7 +226,7 @@ In the `agent` schema ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-pe
 
 | Table | Key | Main columns |
 |---|---|---|
-| `notes` | (`session_id`, `path`) | `corpus_id`, `type`, `title`, `description`, `front` (jsonb: resource, tags, sources, generated, verified, status, basis, scope), `body`, `lexemes` (generated, for `search`), `created_step`, `updated_step`, `created_at`, `updated_at` |
+| `notes` | (`session_id`, `path`) | `corpus_id`, `type`, `title`, `description`, `front` (jsonb: resource, tags, sources, generated, verified, status, basis, scope, continues), `body`, `lexemes` (generated, for `search`), `created_step`, `updated_step`, `created_at`, `updated_at` |
 
 - Rows, not files: the database is the system of record
   ([ADR 0002](../ssd/adr/0002-postgresql-single-system-of-record.md)), a second replica of the service sees the same

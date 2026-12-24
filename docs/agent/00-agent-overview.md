@@ -82,7 +82,9 @@ flowchart TB
   known form found in the chunk's words. An entity's degree gives it a status: `singleton`, `bridging` or `hub`.
 - **Every node has a passport**, computed without a model: top terms, top entities, representative chunks. A node may
   have a **summary**, a title and a short text written by a chat model, generated in advance for the top level and on
-  request below it ([06](../ssd/services/06-description-reconciliation-ssd.md)).
+  request below it ([06](../ssd/services/06-description-reconciliation-ssd.md)). Since increments A1 and A2 of this
+  set the passport also holds an entity profile by type, and on a new corpus the summary is a description of
+  version 3 ([Descriptions](02-node-descriptions-ssd.md)).
 - **States are named.** A read carries its `basis`, the epoch and the run it was computed from; the map serves one
   run, and a node that merged, split or retired resolves to its successors.
 
@@ -93,8 +95,8 @@ flowchart TB
 
 | Operation | Gives |
 |---|---|
-| `GET /map` | one level, or a node's children, with sizes, titles, top terms and edges |
-| `GET /nodes/{node_ref}` | a node's passport, summary, counts, parent, status, position |
+| `GET /map` | one level, or a node's children, with sizes, titles, top terms and edges; since A1 and A2 also a node's entity counts by type, the titles of its leading documents and its description's lead |
+| `GET /nodes/{node_ref}` | a node's passport (with its entity profile since A1), summary (with its sources since A2), counts, parent, status, position |
 | `GET /nodes/{node_ref}/children` | a community's parts; a concept's chunks by weight; an entity's chunks |
 | `GET /nodes/{node_ref}/documents` | a node's documents by their share of the node, and the node's share of each document |
 | `GET /nodes/{node_ref}/neighbors`, `GET /subgraph` | bounded walks over the relationships, one or two hops |
@@ -105,14 +107,17 @@ flowchart TB
 
 ### 3.3 What is missing for the questions of section 8
 
+GA-1 and GA-6 are closed in the code since increments A1 and A2 ([Descriptions](02-node-descriptions-ssd.md), its
+header); their rows stay as the record of what was missing. The others are open.
+
 | # | Gap | Evidence | Closed by |
 |---|---|---|---|
-| GA-1 | No statistics by entity type: a passport lists five entities without their labels, and nothing counts entities per node. | [06 §5](../ssd/services/06-description-reconciliation-ssd.md#5-data-model-and-persistence), `top_entities` | [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile) |
+| GA-1 | No statistics by entity type: a passport lists five entities without their labels, and nothing counts entities per node. | [06 §5](../ssd/services/06-description-reconciliation-ssd.md#5-data-model-and-persistence), `top_entities` | [Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile); built, A1 |
 | GA-2 | An entity cannot be found by its name: the registry is read only inside the bridge search. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search), step 3 | [Toolset §5.4](01-toolset-ssd.md#54-find_entities) |
 | GA-3 | A set of chunks cannot be counted over a dimension (its documents, its communities, the entities it holds), except a node's documents. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.5](01-toolset-ssd.md#55-facet) |
 | GA-4 | Search covers the whole corpus only; it cannot be held to a node or to the chunks of an entity. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search) | [Toolset §5.3](01-toolset-ssd.md#53-search) |
 | GA-5 | Texts are read one chunk at a time; a document's part inside a node cannot be read as one extract. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
-| GA-6 | A summary is three or four sentences from at most six passages near the centroid. It does not say what is grouped and why, and a community's text is not built from its parts' texts. | [06 §7.5](../ssd/services/06-description-reconciliation-ssd.md#75-generation-step-shared) | [Descriptions §5](02-node-descriptions-ssd.md#5-the-description) |
+| GA-6 | A summary is three or four sentences from at most six passages near the centroid. It does not say what is grouped and why, and a community's text is not built from its parts' texts. | [06 §7.5](../ssd/services/06-description-reconciliation-ssd.md#75-generation-step-shared) | [Descriptions §5](02-node-descriptions-ssd.md#5-the-description); built, A2 |
 | GA-7 | The gateway's chat has no tool calling: a turn that asks for a tool is answered as a cut-off answer. | [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | GA-8 | Nothing answers a question over several steps, and nothing keeps what was found between steps. | O-6, [01 §16](../ssd/01-target-architecture.md#16-open-questions) | [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 | GA-9 | A node cannot be found by its subject: the map lists a level, and search returns chunks. A subject that no entity type names has no way in but a search's leading chunks. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.9](01-toolset-ssd.md#59-find_nodes) |

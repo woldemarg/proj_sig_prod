@@ -26,13 +26,14 @@ scripted model, nothing of the agent. [Runtime §11.2](04-agent-runtime-ssd.md#1
 turn is traced in MLflow: by the graph, with text cut to sizes and MLflow's own telemetry off.
 
 Revised 2026-12-24 after the review of that day's revision, and on the owner's directions for the service's place.
-The review's points are settled in the documents: a stored answer keeps its own copy of a note it includes; a long
-table runs over several notes and is named once; a `date` or a `kind` of another form counts as none, and both are
-read as the document stands; the corpus's document facts have an operation of their own; the gate reads list
-precision and differences. The agent is a service of its own, in its own container, and reaches a model only
-through the gateway ([Runtime §9](04-agent-runtime-ssd.md#9-deployment-and-configuration)). Its graph tools are
+The review's points are settled in the documents: a stored answer keeps its own copy of a note it includes, body
+and sources; a long table runs over several notes and is named once; a `date` or a `kind` of another form counts as
+none, and both are read as the document stands; the corpus's document facts have an operation of their own; the
+gate reads list precision and differences. The agent is a service of its own, in its own container, and reaches a
+model only through the gateway ([Runtime §9](04-agent-runtime-ssd.md#9-deployment-and-configuration)). Its graph tools are
 kept as one catalogue apart from the loop, so that a server of the Model Context Protocol can later offer them to
-outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)).
+outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)). The set also
+says which of its amendments increments A1 and A2 have built, so that A3 starts from the map as it is served.
 
 ---
 
@@ -62,9 +63,10 @@ It answers open question O-6 of the specification, "is retrieval for question an
 
 Every document here but one has **Status: Proposed**: an untagged statement in it is [Proposed]. The exception is
 [Descriptions](02-node-descriptions-ssd.md), the approved basis of increments A1 and A2: its untagged statements are
-accepted for building, which does not say that they are built. Facts about the built system
-and about outside approaches are always tagged. Numbers follow the same rule: a measured value names its report, a
-starting value says it is one, and this set adds no performance target.
+accepted for building. Increments A1 and A2 have since been built from it, as its header says; one statement of it
+is known to be built where it is tagged [Existing] or [Measured]. Facts about the built system and about outside
+approaches are always tagged. Numbers follow the same rule: a measured value names its report, a starting value says
+it is one, and this set adds no performance target.
 
 ---
 
