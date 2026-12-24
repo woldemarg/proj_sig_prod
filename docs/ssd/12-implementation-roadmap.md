@@ -135,7 +135,7 @@ lets a profile ask for the parts' descriptions to be written first, and a stream
 held on 2026-12-24 after two corrections of what the model is asked (PL-143), in the same report. Version 2 stays the
 default until the owner has read the sample.
 
-**Status on 2026-12-20.**
+**Status on 2026-12-24.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -169,7 +169,9 @@ it, so new corpora on Qwen3 centre on their current rows ([report](../reports/ad
 demonstration adds no stage; its run was recorded on 2026-12-20: every saved text, 3,219 documents of four genres in
 three languages (one refused by the remote embedding server), loaded through the default stack in fifteen acts, one
 batch an epoch, with a retirement as the last, was served at each of its 63 epochs, a frame of the map and a
-statistics file each ([report](../reports/lifelong-demo.md)).
+statistics file each ([report](../reports/lifelong-demo.md)). A1–A2 Node descriptions adds no stage; its gates held on
+2026-12-23 (A1) and 2026-12-24 (A2): on a copy of that corpus every node's passport counts its names by type, and a node
+is described from numbered sources in one call ([report](../reports/node-descriptions.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `rebuild_corpus` and `reextract` with Stage 5, which

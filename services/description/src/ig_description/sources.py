@@ -115,6 +115,7 @@ WITH counted AS ({COUNTED.format(item="n.entity_id", count="n.chunks", table="de
 RUN = "SELECT basis->>'run_id' FROM description.passports WHERE (corpus_id, node_ref) = (%s, %s)"
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a node without a title; a label's length
 ROUND = str.maketrans("[]", "()")  # square brackets are for the request's own marks
+NUMBERED = re.compile(r"\[[^\[\]]*\d[^\[\]]*\]")  # any bracket with a number in it, which a reader takes for a mark
 MARKED = re.compile(r"(?:\[\d+\])+")  # a described part's own marks, which name its sources and not this node's
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
 Row = dict[str, Any]
@@ -154,7 +155,8 @@ class Source:
         pieces, or within the first one when that alone is longer."""
         whole = bisect_right(list(itertools.accumulate(map(len, self.pieces))), keep)
         text = "".join(self.pieces[:whole]) if whole else self.pieces[0][:keep]
-        return f"[{number}] {line(self.title)} ({self.figures})\n<source>\n{closed(text)}\n</source>"
+        text = NUMBERED.sub(lambda bracket: bracket[0].translate(ROUND), closed(text))
+        return f"[{number}] {line(self.title)} ({self.figures})\n<source>\n{text}\n</source>"
 
     def stored(self) -> dict[str, Any]:
         given = {"ref": self.ref, "title": self.title, "share": self.share, "of_item": self.of_item}
@@ -322,7 +324,7 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
         "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
         "documents": _under(read, below, chunks, given["documents"]),
     }
-    return made, fields, [(f"{kind}:{p}", f"{label(passports[p])} ({weights[p] / whole:.0%})") for p in others]
+    return made, fields, [(f"{kind}:{p}", f"{line(label(passports[p]))} ({weights[p] / whole:.0%})") for p in others]
 
 
 def selected(

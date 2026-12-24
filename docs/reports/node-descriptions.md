@@ -173,7 +173,11 @@ The plan would enqueue the pre-warm by hand, since a rebind publishes no event. 
 step 5 is derived by the product's own rule, which is the stronger test. The run itself has to be made by hand: an
 epoch has one run, and an operator's request for another answers with that one. Its job is enqueued as the rule
 derives it, under the same analytics configuration by a new name, and every job after it comes from the events.
-(Corrected on 2026-12-24, before the first call to the model: these rules first had an operator's request make it.)
+(Corrected on 2026-12-24, before the first call to the model and after step 1, which makes none: these rules first had
+an operator's request make the run. Rule 3 was narrowed at the same time. It first asked `conflict` of any request; step
+1 had by then answered `conflict` for a node without a text and served one that has a text, as
+[06 §6.1](../ssd/services/06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) says, so the rule was brought to
+that wording with its answer known.)
 
 | Arm | Profile | Nodes | What differs from the shipped version 3 |
 |---|---|---|---|
@@ -295,7 +299,7 @@ elsewhere. GN stays in the tables as it was.
 
 | # | Rule | Read |
 |---|---|---|
-| 1 | Criterion 3 | no fault in any text: 29, 16, 16, 120 and 121 of the arms P3, P5, DV, GN and G2, 32 of the counts, 17 of the profile that stays bound (16 domains and a topic) |
+| 1 | Criterion 3 | no fault in any text: 29, 16, 16, 120 and 121 of the arms P3, P5, DV, GN and G2, 32 of the counts, 17 of the profile that stays bound: 16 domains, 15 by its pre-warm and one asked for on the page, and a topic asked for there |
 | 2 | Criterion 4 | the same 83 communities, no text turned stale, 0 requests; the same when read again after the arm G2 and the pre-warm that followed it |
 | 3 | Criterion 5 | the run completed without a pre-warm; `conflict` for a node without a text; 0 requests. A text stored before is still served |
 | 4 | A cold node costs one call | 1 for a topic, a community and a domain; 0 for the repeat; 1 for two requests at once |
@@ -337,7 +341,9 @@ GN and G2 made 136 and 132 requests for their 17 nodes, against 19 of P5 and of 
   remain: one the text worked out rightly from a figure, and one with nothing behind it.
 - *The pre-warm* of the final profile took 23 s for 15 domains, with one repair. Two domains were not due: their
   texts had been refused minutes before. After the arm G2 it wrote seven of that arm's eight domains again in 20 s, and
-  the eighth is the one refused above. Version 2's, computed as the rules say, is 16 s for its 37 nodes, and 19 s with
+  the eighth is the one refused above. They were due because a node has one stored text: G2's, of another profile, had
+  taken the place of theirs. Each was written from three passports, since the parts' descriptions were G2's too, so
+  under the bound profile the owner reads texts made as P3's are. Version 2's, computed as the rules say, is 16 s for its 37 nodes, and 19 s with
   the repairs that arm V2 needed.
 
 **The readers.** Two readers answered five questions on 105 texts. They gave the same answer in 90 to 93 % of the cases
@@ -379,8 +385,11 @@ partly as 1 and no as 0; the last column adds the five questions, which the rule
 | GN against P3 | 4, 7, 4 | 5, 3, 7 | 2, 7, 6 | 3, 5, 7 | 4, 3, 8 | 6, 1, 8 |
 | G2 against P3, the second reading | 9, 7, 1 | 7, 5, 5 | 3, 10, 4 | 5, 8, 4 | 10, 3, 4 | 11, 0, 6 |
 
-- **Version 3 reads better than version 2 on all 29 nodes.** Version 2 does not say what the sources leave out, and
-  seldom what joins the parts.
+- **Version 3 answers a reader's questions better than version 2, and is less strictly borne out by its sources.** Of
+  the 29 nodes it is better on 29 for what joins the parts (Q2), on 28 for what is left out (Q3), on 27 for where to look
+  next (Q5) and on 22 for what the node is about (Q1, worse on one topic). On whether every statement is in a source (Q4)
+  it is better on 7 and worse on 13. The five questions added together, a sum the rules did not name, are better on all
+  29. Version 2 does not say what the sources leave out, and seldom what joins the parts.
 - **It is not free of errors.** Most texts of version 3 hold a small statement that their source does not bear out
   (Q4 *partly*: 50 of P3's 58 answers in the first reading, 28 of 34 in the second). A main statement was found wrong
   in none of P3's texts by the first readers and in two of its nine communities by both of the second: a side subject

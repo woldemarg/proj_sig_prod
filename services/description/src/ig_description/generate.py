@@ -50,7 +50,7 @@ from ig_common.worker import JobFailed, envelope
 from psycopg.types.json import Jsonb
 
 from ig_description import passport, sources, summaries
-from ig_description.sources import Source, label, names, worded
+from ig_description.sources import NUMBERED, Source, label, names, worded
 
 log = logging.getLogger("ig_description.generate")
 PASSPORT = """
@@ -97,7 +97,6 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 MARK = re.compile(r"\[(\d+)\]")  # a source's number in a text of version 3
 MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # one or several numbers in any script's digits, stored as `[n]` each
-NUMBERED = re.compile(r"\[[^\[\]]*\d[^\[\]]*\]")  # any bracket with a number in it, which a reader takes for a mark
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 FIELD = re.compile(r"{(\w+)}")
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
@@ -258,7 +257,7 @@ def _from_sources(
         made, added, others = sources.representative(conn, named, given, chunks)
     refs = [ref for (ref,) in conn.execute(RELATED if concept else BRIDGED, named)]
     labels, _, _ = labelled(conn, named, refs)
-    neighbours = [(ref, labels[ref]) for ref in refs if labels.get(ref)]
+    neighbours = [(ref, sources.line(labels[ref])) for ref in refs if labels.get(ref)]
     listed = [f"{n}. {line}" for n, (_, line) in enumerate(others + neighbours, len(made) + 1)]
     parts, rest = listed[: len(others)], listed[len(others) :]
     fields = fields | added | {"parts": "\n".join(parts) or "none", "neighbours": "\n".join(rest) or "none"}
@@ -368,8 +367,8 @@ def sourced(
         raise Invalid(f"its text marks {told}, and its sources are 1 to {count}", "mark")
     if bare := [str(n) for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
         raise Invalid(
-            f"its paragraphs {', '.join(bare)} have no mark: the number of each source they speak of goes in square"
-            " brackets after the statement, as [1]",
+            f"its paragraphs {', '.join(bare)}, counted from the first one of the text, have no mark: the number of"
+            " each source they speak of goes in square brackets after the statement, as [1]",
             "mark",
         )
     if outside := [n for n in numbers if not count < n <= count + listed]:

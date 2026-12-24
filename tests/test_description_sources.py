@@ -145,9 +145,18 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
             "its text marks 3, and its sources are 1 to 2",
         ),
         (paragraphs(LEAD, JOINED, PARTS, REST + " [0]"), "its text marks 0, and"),  # the last paragraph's too
-        (paragraphs(LEAD, JOINED, PARTS.replace(" [1]", ""), REST), "its paragraphs 3 have no mark"),
-        (paragraphs(LEAD, JOINED.replace(" [1]", ""), PARTS, REST), "its paragraphs 2 have no mark"),
-        (paragraphs(LEAD, *[JOINED.replace(" [1]", "")] * 2, REST), "its paragraphs 2, 3 have no mark"),
+        (
+            paragraphs(LEAD, JOINED, PARTS.replace(" [1]", ""), REST),
+            "its paragraphs 3, counted from the first one of the text, have no mark",
+        ),
+        (
+            paragraphs(LEAD, JOINED.replace(" [1]", ""), PARTS, REST),
+            "its paragraphs 2, counted from the first one of the text, have no mark",
+        ),
+        (
+            paragraphs(LEAD, *[JOINED.replace(" [1]", "")] * 2, REST),
+            "its paragraphs 2, 3, counted from the first one of the text, have no mark",
+        ),
         (paragraphs(LEAD, JOINED + " [1-9]", PARTS + " [^9]", REST), r"its text holds \[1-9\], \[\^9\]: a mark"),
         (paragraphs(LEAD, JOINED + " [source 1]", PARTS, REST), r"its text holds \[source 1\]"),
         (paragraphs(LEAD, JOINED + " […] [sic]", PARTS, REST), (TEXT.replace(JOINED, JOINED + " […] [sic]"), [])),
@@ -215,9 +224,10 @@ def test_a_part_s_description_names_its_own_sources_by_their_titles() -> None:
     assert f'"{"a" * 100}", "Two" meet' in "".join(long.pieces)  # repeated at each mark, so it is cut as a label is
 
 
-def test_a_number_in_brackets_in_a_title_is_no_mark_of_the_request() -> None:
-    made = sources.Source("document:1", "Volume [2]", 0.5, None, "a figure", ["Of a lake."])
-    assert made.shown(1, 100).startswith("[1] Volume (2) (a figure)")
+def test_a_number_in_brackets_in_a_title_or_a_text_of_the_corpus_is_no_mark_of_the_request() -> None:
+    made = sources.Source("document:1", "Volume [2]", 0.5, None, "a figure", ["Of a lake [7], [8, 9] and [a map]."])
+    shown = "[1] Volume (2) (a figure)\n<source>\nOf a lake (7), (8, 9) and [a map].\n</source>"
+    assert made.shown(1, 100) == shown
 
 
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:

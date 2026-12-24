@@ -108,13 +108,16 @@ def test_a_community_is_written_from_its_largest_parts_and_lists_the_next_ones(u
     assert "neither sources" not in asked_for(url, community, parts=3, children=9)
     put = (
         "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile)"
-        " VALUES ('c', %s, %s, 'Titled', 'x', '[]', %s)"
+        " VALUES ('c', %s, %s, 'Titled [2]', 'x', '[]', %s)"
     )
     with connect(url) as admin:  # a closed text names its node nowhere, as a part or as a neighbour
         admin.execute(put, (parts[3], "closed", PROFILE))
         admin.execute(put, (parts[4], "stale", PROFILE))
-    lines = asked_for(url, community, parts=3, children=2).split("\nOther parts:\n")[1].split("\n")
-    assert "Titled" not in lines[0] and lines[1].startswith("5. Titled (")
+        admin.execute(put, (bridges[0], "fresh", PROFILE))
+    user = asked_for(url, community, parts=3, children=2)
+    lines = user.split("\nOther parts:\n")[1].split("\n")
+    assert "Titled" not in lines[0] and lines[1].startswith("5. Titled (2) (")  # brackets are for the sources' numbers
+    assert "\nNeighbouring subjects:\n6. Titled (2)\n" in user
 
 
 @needs_database
@@ -240,7 +243,7 @@ def test_the_ties_are_the_run_s_beside_its_heaviest_and_a_names_term_is_told_whe
     told = "[1][2] 0.50; [1][3] 0.25; [2][3] none; the heaviest between two parts of the subject: 0.75"
     assert section(asked_for(url, community), "Ties between the sources") == told
     two = section(asked_for(url, community, parts=2, children=0), "Ties between the sources")
-    assert two == "1 and 2: 0.50; the heaviest between two parts of the subject: 0.75"  # of two parts not listed
+    assert two == "[1][2] 0.50; the heaviest between two parts of the subject: 0.75"  # of two parts not listed
     untied = section(
         asked_for(url, community, part_selection="diverse", parts=2, children=2), "Ties between the sources"
     )
