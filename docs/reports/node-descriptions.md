@@ -423,3 +423,41 @@ a mark, and no title in G2 had any; and the repair names wrong link numbers with
 `passport`, which are the shipped values. Two things are left for a further package: a domain could read less of its
 parts' descriptions than the whole, which is the fault above and comes first, and a bracketed number of a listed node
 could give way to its title in place of a refusal. Neither is built here.
+
+## After the gate: a domain reads its parts' first paragraphs (issue #362)
+
+The owner accepted the gate's result on 2026-12-24: version 3 becomes the default of new corpora with the shipped
+values, after a further package for the two faults named last. The package changes two things.
+
+- A domain's part that has a description gives its first paragraph, which says what the part is about, and then its
+  passport. The rest of the text, on what the part's own sources share and leave out, is no longer in the domain's
+  request. A community still reads its topics' descriptions whole.
+- A bracketed number of a node listed after the sources gives way to that node's title, and the answer is kept.
+
+### Rules (2026-12-24, before the first call of a model)
+
+**Corpus.** A second copy of the gate's database, so that the first keeps the texts the owner reads. The arm G2's
+descriptions of the parts are in it.
+
+**Nodes.** All domains with at least two communities: the eight of the sample, on which the fault was found, and the
+seven others, which no arm has read. The five domains of a single community are left out.
+
+**Arms.** Each domain is asked for as the service asks, with one repair.
+
+| Arm | What a domain's request holds of a part | Texts |
+|---|---|---|
+| P3 | its passport | the gate's for the sample; new ones for the seven |
+| W | its whole description, as until now | the gate's arm G2 for the sample; new ones for the seven |
+| L | its description's first paragraph, then its passport | new ones for all fifteen |
+
+W and L read the same descriptions of the parts, which are written first where a domain of the seven lacks them.
+
+**Reading.** Two assistant readers who have read none of the texts, by the gate's five questions and its instructions,
+with the arms' names hidden and their order shuffled within a node. A domain's main statement is *wrong* when both
+readers answer Q4 with *no*.
+
+**The change is kept when** L is wrong in no more of the fifteen domains than P3, and in fewer than W. Otherwise a
+domain reads its parts' passports alone.
+
+**Budget.** What is left of the gate's 1,500 requests; the estimate is 110. Reported beside: every question's counts,
+first answers refused, and how many answers of the gate's probe the second change would have kept.
