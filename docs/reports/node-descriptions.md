@@ -590,13 +590,13 @@ probe says little about marks.
 | 2. Q3 *no* for both readers | 5 of 7 | 0 of the 6 written | yes |
 | 3. a node without a text after its repair | | 1 | **no** |
 
-**By these rules the request is not kept, and whether it is kept all the same is the owner's to decide.** One domain has
-no text under N: both answers left the paragraph on what its sources share without a mark. The changed request may well
-be the cause. Its first answers were refused for that on 3 of the 7 domains covered whole, against none of the same 7
-under P3 and none of the 8 others, whose request did not change. Before the change a second refusal for a missing mark
-was rare: 1 of the gate's 97 texts of version 3, and none of the 29 texts of domains written for the check above. Under
-the changed request it is 1 of the 18 askings of a node with two or more sources: 4 of the probe, 7 of N and 7 of C,
-where the same domain got its text.
+**By these rules the request is not kept, and the owner was asked.** The owner's answer is the second round below. One
+domain has no text under N: both answers left the paragraph on what its sources share without a mark. The changed
+request may well be the cause. Its first answers were refused for that on 3 of the 7 domains covered whole, against none
+of the same 7 under P3 and none of the 8 others, whose request did not change. Before the change a second refusal for a
+missing mark was rare: 1 of the gate's 97 texts of version 3, and none of the 29 texts of domains written for the check
+above. Under the changed request it is 1 of the 18 askings of a node with two or more sources: 4 of the probe, 7 of N
+and 7 of C, where the same domain got its text.
 
 *A likely reason*, not tested: the new sentence works against the system text, which stays the same for every node. That
 one says that the sources cover only a part, and asks for three paragraphs, the last on what is not covered; the
@@ -682,3 +682,43 @@ cannot tell then.
 **Budget.** The owner allowed about 40 requests for this round; the estimate is 31 and the repairs. 840 of the 1,500 are
 used before it. Reported beside: every question's counts, the number of paragraphs, what the longer sentence takes from
 the sources, and tokens.
+
+### Result of the second round (2026-12-24)
+
+**The request is kept: all three rules hold.** The requests of the 1,139 nodes not covered whole are equal to the byte.
+
+| Rule | P3 | N | M | Holds |
+|---|---|---|---|---|
+| 1. main statement wrong for both readers | 3 of 7 | 0 of 6 | 1 of 21 | yes, at most 4 |
+| 2. Q3 *no* for both readers | 6 of 7 | 0 of 6 | 0 of 21 | yes, at most 2 |
+| 3. an asking without a text | 0 of 7 | 1 of 7 | 0 of 21, and 0 of the 10 others | yes, none |
+| 3. first answers refused for a paragraph without a mark | 0 of 7 | 3 of 7 | 1 of 21 | yes, at most 3 |
+
+Two more first answers of M were refused, one for a first paragraph of 513 characters where 500 are allowed and one for
+a missing title, and none of the ten others. Of M's 21 texts 20 hold three paragraphs after the first, where three of
+N's six do.
+
+| Arm | Texts | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|---|
+| P3 | 7 | 9, 4, 1 | 10, 4, 0 | 2, 0, 12 | 0, 7, 7 | 0, 13, 1 |
+| N | 6 | 12, 0, 0 | 10, 2, 0 | 10, 2, 0 | 2, 10, 0 | 9, 3, 0 |
+| M | 21 | 34, 8, 0 | 28, 14, 0 | 40, 2, 0 | 2, 37, 3 | 20, 22, 0 |
+
+The counts are yes, partly and no, of both readers together. They gave the same answer in 82 to 100 % of the cases by
+question and never opposite ones.
+
+**M reads better than P3 and less well than N**, which no rule asks about. With two points for a yes and one for a
+partly over the five questions, ten at most, and the mean of a domain's texts, M is above P3 on all seven domains and
+below N on all six that N wrote. On these six the means are 4.8 for P3, 7.6 for M and 8.6 for N. N has one text of a
+domain and M three, which differ among themselves by up to three points; on five of the six at least one of M's three is
+as good as N's. So part of the gap may be the draw of N's single texts. The rest has two likely reasons, neither tested:
+the sentence is longer, 474 characters, and three of the seven domains lose 779 to 1,883 characters of their sources for
+it, where two lost 779 and 919; and nearly every text now has a paragraph on how well the node holds together, one more
+place to be wrong. The rules choose between the request before and the new one, and the first round's sentence left a
+node without a text.
+
+- **What is left**: one text of M still speaks of a remainder, *partly* for both readers. The text with the wrong main
+  statement misreads a source and invents a detail, and makes no part up. One reader alone calls the main statement of
+  one more text of M wrong, and of one of P3.
+- **Cost.** 34 requests of the about 40 allowed, 874 of the 1,500 with those before: 24 for M and 10 for the others. A
+  domain took 4,453 tokens in and 723 out at the median, its repair counted.

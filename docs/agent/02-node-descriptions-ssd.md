@@ -542,10 +542,9 @@ without a mark in most answers ([the gate's report](../reports/node-descriptions
 
 The sentence with `{whole}` is in the request only where the sources are all the parts of a community or all the
 documents of a topic, and `Outside the sources` only where they are not. [Measured] Asked about a part that is not
-there, the model makes one up: of seven domains covered whole five texts did; of the six written with the sentence none
-did, and one speaks of a remainder in part. The seventh was refused twice for a missing mark, so the sentence did not
-meet the rules set for it, and whether it stays is the owner's to decide ([the
-report](../reports/node-descriptions.md)).
+there, the model makes one up: of seven domains covered whole five texts did, and none of 21 written with the sentence
+([the report](../reports/node-descriptions.md)). Its last words are there because a sentence without them left one of
+the seven without a text, for a missing mark.
 
 Each source is `[n] <title> (<its figures>)` and its text, delimited; a part read as its passport has its top terms for
 a title, is marked as not yet described, and its text is its names by type and its passages. The parts and the

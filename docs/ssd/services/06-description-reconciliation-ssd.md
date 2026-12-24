@@ -904,10 +904,11 @@ tag inside any of them loses its slash (section 4, Security). A line of the user
 does not have is left out: a topic has none of a community's four lines. [Proposed, PL-146] A node that its sources
 cover whole, all the parts of a community or all the ranked documents of a topic, by their count and not by a rounded
 share, has one of its own after the neighbours: it says that there is no part the sources do not cover, and gives the
-last paragraph, which would speak of that part, another subject, how well the node holds together. The request is fitted
-as above, a source's text cut between two of its chunks, or inside the first one when that alone is over its share. The
-figures of a source that was cut stay its whole part in the node, which is what its `share` stores and what a reader
-sees as the text's coverage; they do not say how much of that part the request holds.
+last paragraph, which would speak of that part, another subject, how well the node holds together, and asks for the
+marks of the two before it. The request is fitted as above, a source's text cut between two of its chunks, or inside the
+first one when that alone is over its share. The figures of a source that was cut stay its whole part in the node, which
+is what its `share` stores and what a reader sees as the text's coverage; they do not say how much of that part the
+request holds.
 
 *The answer* is a first paragraph that stands alone, the lead, and at least two more, separated by empty lines, then the
 two closing lines. It is valid when the lead and the whole text are within `output.lead_chars` and `output.body_chars`;
