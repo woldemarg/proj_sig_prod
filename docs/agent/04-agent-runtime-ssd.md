@@ -295,8 +295,8 @@ calling is added in that shape:
 | request | `tools[]` `{type: "function", function: {name, description, parameters}}`, `parameters` a JSON Schema; `tool_choice`: `auto` (default with tools) or `none` |
 | request messages | an `assistant` message may carry `tool_calls[]` and `replay`; a `tool` message is `{role: "tool", tool_call_id, content, is_error?}` |
 | response | `choices[].message` gains `tool_calls[]` `{id, type: "function", function: {name, arguments}}`, `arguments` a JSON string, and `replay`; `finish_reason` gains `tool_calls` |
-| route | `context_tokens`: the window of the route's model, in tokens, required of a chat route that names the caller `agent`. `GET /v1/routes` lists it, and the route's `max_tokens`, which it does not list today [Existing] |
-| callers | `agent` joins the closed list of callers, in the contract file and in the gateway's code ([Existing] `ingestion`, `navigation`, `description`) |
+| route | [Existing] `context_tokens`: the window of the route's model, in tokens, required of a chat route that names the caller `agent`. `GET /v1/routes` lists it, and the route's `max_tokens` |
+| callers | [Existing] `agent` is in the closed list of callers, in the contract file and in the gateway's code, beside `ingestion`, `navigation` and `description` |
 
 Rules:
 

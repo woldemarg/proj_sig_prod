@@ -30,9 +30,31 @@ from fastapi import Depends, FastAPI, Header, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ig_common import http
 from ig_common.http import ApiError
-from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, StringConstraints, model_validator
+from pydantic import Field, PositiveFloat, model_validator
 
 from ig_llm_gateway import chat, vertex
+from ig_llm_gateway.wire import (
+    PUBLISHED,
+    Caller,
+    ChatChoice,
+    ChatChunk,
+    ChatMessage,
+    ChatRequest,
+    ChatResponse,
+    ChatUsage,
+    ChunkChoice,
+    ChunkDelta,
+    Embedding,
+    EmbeddingsRequest,
+    EmbeddingsResponse,
+    EmbeddingsUsage,
+    InputType,
+    RouteInfo,
+    RouteKey,
+    Routes,
+    Strict,
+    inlined,
+)
 
 log = logging.getLogger("ig_llm_gateway")
 PROBE = "probe"  # the one input of a route's probe
@@ -40,18 +62,11 @@ PROBE_SECONDS = 5.0  # the pace at which a route that has not passed is probed a
 UNKNOWN = "_unknown"  # the route label of a request for no route: never a route key, so a caller adds no label
 VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")  # `${NAME}` in a string value of the routes file
 NAMES = {"key_variable", "callers"}  # values that name a variable: never expanded, so a slip cannot print a key
-RouteKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,62}$")]
-Caller = Literal["ingestion", "navigation", "description"]
-Text = Annotated[str, StringConstraints(min_length=1)]
 BEARER = HTTPBearer(
     scheme_name="serviceToken",
     description="A service token; the token's service must equal the X-Caller header.",
     auto_error=False,
 )
-
-
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
 
 class Backend(Strict):
@@ -95,6 +110,7 @@ class ChatRoute(Strict):
     max_concurrency: int = Field(ge=1)
     fallback: list[Fallback] = []
     max_tokens: int = Field(ge=1)  # the most a request may ask for (08 §4)
+    context_tokens: int | None = Field(default=None, ge=1)  # the model's window, which an agent plans its calls by
     effort: chat.Effort
     thinking: chat.Thinking
     callers: list[Caller]
@@ -103,6 +119,12 @@ class ChatRoute(Strict):
     def _thinking_off_up_to_high(self) -> ChatRoute:
         if self.thinking == "disabled" and self.effort in ("xhigh", "max"):
             raise ValueError("thinking can be disabled up to effort high")  # the provider refuses the pair
+        return self
+
+    @model_validator(mode="after")
+    def _an_agent_knows_the_window(self) -> ChatRoute:
+        if "agent" in self.callers and self.context_tokens is None:
+            raise ValueError("a route for agent needs context_tokens")
         return self
 
 
@@ -160,134 +182,6 @@ def load(path: Path, environ: Mapping[str, str]) -> Config:
         return Config.model_validate(parsed)
     except (OSError, ValueError) as error:  # a JSON or validation error is a ValueError
         raise SystemExit(f"the routes file is invalid: {error}") from None
-
-
-InputType = Literal["query", "passage"]
-
-
-class EmbeddingsRequest(Strict):
-    model: RouteKey
-    input: Text | Annotated[list[Text], Field(min_length=1)]
-    input_type: InputType
-
-
-class Embedding(BaseModel):
-    index: int = Field(ge=0)
-    embedding: list[float]
-
-
-class EmbeddingsUsage(BaseModel):
-    prompt_tokens: int = Field(ge=0)
-    total_tokens: int = Field(ge=0)
-
-
-class EmbeddingsResponse(BaseModel):
-    object: Literal["list"]
-    data: list[Embedding]
-    model: str
-    route: RouteKey
-    provider: str
-    dimensions: int = Field(ge=1)
-    usage: EmbeddingsUsage
-
-
-class ChatMessage(Strict):
-    role: Literal["system", "user", "assistant"]
-    content: str
-
-
-class ChatRequest(Strict):
-    model: RouteKey
-    messages: list[ChatMessage] = Field(min_length=1)
-    temperature: float | None = Field(default=None, ge=0, le=2)  # accepted and not sent (08 §6)
-    max_tokens: int | None = Field(default=None, ge=1)
-    stream: bool = False
-
-
-class ChatUsage(BaseModel):
-    prompt_tokens: int = Field(ge=0)
-    completion_tokens: int = Field(ge=0)
-    total_tokens: int = Field(ge=0)
-    cached_prompt_tokens: int | None = Field(default=None, ge=0)
-
-
-class ChatChoice(BaseModel):
-    index: int = Field(ge=0)
-    message: ChatMessage
-    finish_reason: Literal["stop", "length", "content_filter"]
-
-
-class ChatResponse(BaseModel):
-    id: str
-    object: Literal["chat.completion"]
-    created: int = Field(description="Unix time in seconds.")
-    model: str = Field(description="The provider model that answered.")
-    route: RouteKey
-    provider: str = Field(description="Name of the backend that answered.")
-    choices: list[ChatChoice] = Field(min_length=1)
-    usage: ChatUsage
-
-
-class ChunkDelta(BaseModel):
-    role: Literal["assistant"] | None = None
-    content: str | None = None
-
-
-class ChunkChoice(BaseModel):
-    index: int = Field(ge=0)
-    delta: ChunkDelta
-    finish_reason: Literal["stop", "length", "content_filter"] | None = None
-
-
-class ChatChunk(BaseModel):
-    """A chunk of a streamed completion (WP8.2), declared beside the completion so the contract holds one operation."""
-
-    id: str
-    object: Literal["chat.completion.chunk"]
-    created: int
-    model: str
-    route: RouteKey
-    provider: str
-    choices: list[ChunkChoice]
-    usage: ChatUsage | None = None
-
-
-def inlined(model: type[BaseModel]) -> dict[str, Any]:
-    """`model`'s JSON schema with its nested models written in place, for a media type outside the response model."""
-    schema = model.model_json_schema()
-    defs = schema.pop("$defs", {})
-
-    def resolved(node: Any) -> Any:
-        if isinstance(node, dict):
-            return (
-                resolved(defs[node["$ref"].rsplit("/", 1)[1]])
-                if "$ref" in node
-                else {key: resolved(value) for key, value in node.items()}
-            )
-        return [resolved(item) for item in node] if isinstance(node, list) else node
-
-    return dict(resolved(schema))
-
-
-# what a caller reads of a route besides its key and provider: not its timeouts, concurrency, fallback or callers
-PUBLISHED = {"capability", "model", "dimensions", "normalize", "query_prefix", "passage_prefix", "max_batch"}
-
-
-class RouteInfo(BaseModel):
-    route: RouteKey
-    capability: Literal["chat", "embeddings"]
-    provider: str
-    model: str
-    dimensions: int | None = Field(default=None, ge=1)
-    normalize: bool | None = None
-    query_prefix: str | None = None
-    passage_prefix: str | None = None
-    max_input_tokens: int | None = Field(default=None, ge=1)  # not checked before Stage 5 (plan), so never set yet
-    max_batch: int | None = Field(default=None, ge=1)
-
-
-class Routes(BaseModel):
-    routes: list[RouteInfo]
 
 
 @dataclass

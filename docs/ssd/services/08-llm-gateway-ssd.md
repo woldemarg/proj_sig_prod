@@ -115,9 +115,10 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 | `max_concurrency` | requests in flight; beyond it the gateway answers `429` |
 | `fallback` | chat only: further (`backend`, `model`) pairs |
 | `max_tokens` | chat only. [Proposed] The most a request may ask for; a request above it is `invalid_request`, so a caller cannot run up the provider's bill (section 4; PL-86) |
+| `context_tokens` | chat only. [Proposed, PL-160] The window of the route's model, in tokens, which `GET /v1/routes` lists beside `max_tokens`: an agent plans by both how much it may send and ask for. The gateway checks neither a request's size nor the number itself: it is the deployment's statement about its model. Required of a route that names the caller `agent` |
 | `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) |
 | `dimensions`, `normalize`, `query_prefix`, `passage_prefix`, `max_input_tokens`, `max_batch` | embeddings only |
-| `callers` | services allowed to use the route |
+| `callers` | services allowed to use the route: `ingestion`, `navigation`, `description` or, [Proposed, PL-160] ahead of its service, `agent` ([the agent's design](../../agent/04-agent-runtime-ssd.md)) |
 
 `query_prefix` and `passage_prefix` exist because several embedding models expect different instructions for
 questions and for passages. Keeping them in the route means `ingestion` and `navigation` cannot disagree.
@@ -196,7 +197,7 @@ service generates keeps the `422` the contract declares for chat, so the two sti
 |---|---|---|
 | `POST /v1/chat/completions` | `model` (route key), `messages[]` `{role, content}`, `temperature?`, `max_tokens?`, `stream?` | `id`, `created`, `model` (provider model), `route`, `provider`, `choices[]` `{index, message, finish_reason}`, `usage` |
 | `POST /v1/embeddings` | `model` (route key), `input` (string or array of strings), `input_type` (`query` or `passage`) | `data[]` `{index, embedding}`, `model`, `route`, `provider`, `dimensions`, `usage` |
-| `GET /v1/routes` | — | `routes[]` `{route, capability, provider, model, dimensions?, normalize?, query_prefix?, passage_prefix?, max_input_tokens?, max_batch?}` |
+| `GET /v1/routes` | — | `routes[]` `{route, capability, provider, model, max_tokens?, context_tokens?, dimensions?, normalize?, query_prefix?, passage_prefix?, max_input_tokens?, max_batch?}` |
 | `GET /health` | — | process is alive |
 | `GET /ready` | — | configuration valid and every embeddings route's probe passing: [Proposed, PL-96] a route that failed it, or whose backend a request could not reach, is probed again until it passes; [Proposed] a chat route has no probe (section 7, rule 1; PL-62) |
 | `GET /metrics` | — | Prometheus text format |
