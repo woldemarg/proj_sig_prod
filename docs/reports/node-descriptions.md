@@ -521,7 +521,8 @@ was wrong under P3 are among the seven covered whole, and none among the eight o
 communities are described, which the default pre-warm, of the domains alone, never waits for. Two changes are checked.
 
 - **The request.** Where the sources cover a node whole, its line *Outside the sources* gives way to a sentence that
-  asks for two paragraphs after the first one and not three. The request of every other node stays as it was.
+  gives the third paragraph after the first another subject: how well the node holds together, and nothing about a part
+  that is not there. The request of every other node stays as it was.
 - **The pre-warm.** `prewarm.levels` of the default profile is `[1, 2]`: the communities first, then the domains, one
   call each and nothing written for a topic.
 
@@ -535,6 +536,12 @@ this change and by the changed one, on the same copy. Those of nodes not covered
 **Probe.** Nodes that are not read afterwards: the five domains of a single community, the four communities covered
 whole, and six topics covered whole. It shows whether answers are accepted and how many paragraphs they hold. The new
 sentence may be reworded once on what the probe shows, before the arms are asked for.
+
+(Added on 2026-12-24, after the probe of the first wording and before any call for an arm.) The first wording asked for
+two paragraphs after the first one and not three. All 15 nodes of the probe got a text, 12 at once, but six still held a
+third paragraph, the four with more than one source among them: the system text asks for three, and the model follows
+it. The one rewording that is allowed keeps the three and gives the third another subject. So rule 2 below, which
+counted the paragraphs (*at most one text of N holds a third paragraph after the first*), counts by Q3 instead.
 
 **Nodes.** The fifteen domains of the check above, seven covered whole and eight not.
 
@@ -555,7 +562,8 @@ main statement is *wrong* when both readers answer Q4 with *no*.
 **The request is kept when**, of the seven domains covered whole,
 
 1. the main statement is wrong in at most half as many under N as under P3;
-2. at most one text of N holds a third paragraph after the first;
+2. Q3, which such a text passes by saying nothing of a part that is not there, is *no* for both readers in at most one
+   text of N;
 3. no node covered whole, of the probe's last wording and of N, stays without a text after its repair.
 
 With P3 wrong in fewer than two of the seven the reading cannot tell, and the owner decides.

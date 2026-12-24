@@ -234,7 +234,7 @@ def test_what_joins_the_parts_and_what_leads_outside_them_is_counted_from_their_
     every = asked_for(url, community, parts=99)  # nothing outside them, and no paragraph asked about it
     count = len(parts)
     assert "Outside the sources" not in every
-    assert f"\n\nThe sources hold the whole subject (parts: {count} of {count}), so no part of it is left" in every
+    assert f"\n\nThe sources hold the whole subject (parts: {count} of {count}), so there is no part" in every
     assert "The sources hold the whole subject" not in user and "{" not in user
     whole = asked_for(url, domain)  # its parts are communities, whose names are their topics'
     shared = section(whole, "Shared by the sources")

@@ -350,7 +350,7 @@ def test_a_topic_is_written_from_its_documents_in_one_call_and_its_row_keeps_the
     assert "Write in English" in system and "{" not in system
     assert not re.search(r"^(Shared|Ties|Outside|Documents) ", user, re.MULTILINE)  # a topic has none of them
     assert "Figures: 3 passages of 2 documents; the sources hold 100% of the subject; documents with at least" in user
-    assert "\n\nThe sources hold the whole subject (documents: 2 of 2), so no part of it is left" in user
+    assert "\n\nThe sources hold the whole subject (documents: 2 of 2), so there is no part" in user
     with connect(url) as conn:
         less = SOURCED | {"context": SOURCED["context"] | {"documents": 1}}
         partly = generate.context(conn, "c", node, ("less", less))
