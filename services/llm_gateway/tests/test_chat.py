@@ -492,7 +492,6 @@ def test_an_agent_s_route_says_its_model_s_window_and_answers_the_agent(provider
 @pytest.mark.parametrize(
     ("route", "refusal"),
     [
-        ({"backend": "embeddings"}, "needs a backend of type anthropic"),
         ({"fallback": [{"backend": "nope", "model": "m"}]}, "unknown backend nope"),
         ({"thinking": "disabled", "effort": "max"}, "disabled up to effort high"),
         ({"dimensions": 3}, "Extra inputs are not permitted"),
@@ -503,6 +502,10 @@ def test_an_agent_s_route_says_its_model_s_window_and_answers_the_agent(provider
 def test_a_chat_route_the_provider_or_the_file_cannot_serve_is_refused(route: dict[str, Any], refusal: str) -> None:
     with pytest.raises(pydantic.ValidationError, match=refusal):
         api.Config.model_validate(config("http://unused", **route))
+    routes = config("http://unused")
+    routes["backends"]["first"]["type"] = "vertex"
+    with pytest.raises(pydantic.ValidationError, match="needs a backend of type anthropic or openai"):
+        api.Config.model_validate(routes)
     routes = config("http://unused")
     routes["routes"]["emb"]["backend"] = "first"
     with pytest.raises(pydantic.ValidationError, match="needs a backend of type openai"):

@@ -20,10 +20,11 @@ import math
 import re
 import time
 from collections import Counter, defaultdict
-from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
+from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 import httpx
 from fastapi import Depends, FastAPI, Header, Request, Response, Security
@@ -32,7 +33,7 @@ from ig_common import http
 from ig_common.http import ApiError
 from pydantic import Field, PositiveFloat, model_validator
 
-from ig_llm_gateway import chat, vertex
+from ig_llm_gateway import chat, openai_chat, vertex
 from ig_llm_gateway.wire import (
     AssistantMessage,
     Caller,
@@ -141,8 +142,7 @@ class Config(Strict):
     @model_validator(mode="after")
     def _references_exist(self) -> Config:
         for key, route in self.routes.items():
-            # the anthropic type serves chat only, and an openai chat adapter arrives with a self-hosted chat server
-            kinds = ("anthropic",) if isinstance(route, ChatRoute) else ("openai", "vertex")
+            kinds = ("anthropic", "openai") if isinstance(route, ChatRoute) else ("openai", "vertex")
             names = [route.backend] + [other.backend for other in getattr(route, "fallback", [])]
             for name in names:
                 if name not in self.backends:
@@ -184,6 +184,14 @@ def load(path: Path, environ: Mapping[str, str]) -> Config:
         raise SystemExit(f"the routes file is invalid: {error}") from None
 
 
+class Attempt(NamedTuple):
+    """One attempt at a chat request on `backend`, whole or streamed, by the adapter of the backend's type."""
+
+    backend: str
+    complete: Callable[[], Awaitable[chat.Answer]]
+    streamed: Callable[[], AsyncGenerator[chat.Piece]]
+
+
 @dataclass
 class Record:
     """A request's log line and counters (08 §4), filled in as it runs and written once it ends."""
@@ -198,22 +206,6 @@ class Record:
     outcome: str = "internal_error"
     used: int = 0
     started: float = field(default_factory=time.monotonic)
-
-
-def _failure(response: httpx.Response, backend: str) -> ApiError:
-    """The error of 08 §6 for an OpenAI-compatible provider's answer that is not a success."""
-    status = response.status_code
-    if status == 429:
-        after = response.headers.get("Retry-After", "")
-        retry = {"Retry-After": after if after.isdigit() else "1"}
-        return ApiError("rate_limited", f"backend {backend} is rate limiting", headers=retry)
-    if status == 408:
-        return ApiError("upstream_timeout", f"backend {backend} timed out")
-    if status in (401, 403):
-        return ApiError("upstream_error", f"backend {backend} refused the gateway's key", retryable=False)
-    if 400 <= status < 500:
-        return ApiError("invalid_request", f"backend {backend} rejected the request", {"status": status})
-    return ApiError("upstream_error", f"backend {backend} failed")
 
 
 def _unit(vector: list[float]) -> list[float]:
@@ -275,7 +267,7 @@ class Gateway:
         except httpx.RequestError:
             raise ApiError("upstream_error", f"backend {route.backend} broke off the request") from None
         if not response.is_success:
-            raise _failure(response, route.backend)
+            raise openai_chat.failure(response, route.backend)
         try:  # the provider's model name, which may be more precise than the route's, and its usage
             answer = response.json()
             if backend.type == "vertex":  # in input order; the answer names no model
@@ -451,9 +443,35 @@ class Gateway:
             extra={"correlation_id": record.correlation_id, "trace_id": record.trace_id},
         )
 
-    def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[tuple[str, chat.Call]]]:
-        """Chat route `body.model` for `caller`, and its backends in order with what each is sent. A request with tools
-        has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule 3)."""
+    def attempt(self, backend: str, model: str, route: ChatRoute, body: ChatRequest) -> Attempt:
+        """The attempt at `body` on `backend`'s `model`, translated for its type: nothing is sent yet."""
+        timeouts = route.timeouts.model_dump()
+        if self.config.backends[backend].type == "openai":
+            base_url = self.config.backends[backend].base_url
+            server = openai_chat.Server(self.client, backend, base_url, self.keys[backend], timeouts)
+            sent = openai_chat.translated(model, body)
+            return Attempt(
+                backend, partial(openai_chat.complete, server, sent), partial(openai_chat.streamed, server, sent)
+            )
+        assert body.max_tokens is not None  # `prepared` refused it
+        system, messages = chat.translated(body.messages)
+        call = chat.Call(
+            model=model,
+            effort=route.effort,
+            thinking=route.thinking,
+            timeouts=timeouts,
+            system=system,
+            messages=messages,
+            max_tokens=body.max_tokens,
+            tools=chat.offered(body.tools),
+            choice=body.tool_choice,
+        )
+        sdk = self.chats[backend]
+        return Attempt(backend, partial(chat.complete, sdk, backend, call), partial(chat.streamed, sdk, backend, call))
+
+    def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[Attempt]]:
+        """Chat route `body.model` for `caller`, and the attempts at `body` on its backends in order. A request with
+        tools has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule 3)."""
         route = self.admitted(body.model, ChatRoute, caller)
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
@@ -461,22 +479,10 @@ class Gateway:
             raise ApiError("invalid_request", f"route {body.model} takes max_tokens up to {route.max_tokens}")
         if refusal := body.refusal():
             raise ApiError("invalid_request", refusal)
-        system, messages = chat.translated(body.messages)
         backends = [(route.backend, route.model)]
         if not body.tools:
             backends += [(other.backend, other.model) for other in route.fallback]
-        call = chat.Call(
-            model=route.model,
-            effort=route.effort,
-            thinking=route.thinking,
-            timeouts=route.timeouts.model_dump(),
-            system=system,
-            messages=messages,
-            max_tokens=body.max_tokens,
-            tools=chat.offered(body.tools),
-            choice=body.tool_choice,
-        )
-        return route, [(backend, replace(call, model=model)) for backend, model in backends]
+        return route, [self.attempt(backend, model, route, body) for backend, model in backends]
 
     def fall_back(self, key: str, backend: str, error: ApiError, last: bool, correlation_id: str) -> None:
         """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,
@@ -491,19 +497,19 @@ class Gateway:
         """The route's backends in order, the next one tried only after a failure that allows it (08 §7, rule 3)."""
         route, attempts = self.prepared(body, caller)
         with self.flight(body.model, route.max_concurrency):
-            for attempt, (backend, call) in enumerate(attempts, 1):
+            for number, attempt in enumerate(attempts, 1):
                 try:
-                    answer = await chat.complete(self.chats[backend], backend, call)
+                    answer = await attempt.complete()
                     break
                 except ApiError as error:
-                    self.fall_back(body.model, backend, error, attempt == len(attempts), correlation_id)
+                    self.fall_back(body.model, attempt.backend, error, number == len(attempts), correlation_id)
         return ChatResponse(
             id=answer.id,
             object="chat.completion",
             created=int(time.time()),
             model=answer.model,
             route=body.model,
-            provider=backend,
+            provider=attempt.backend,
             choices=[
                 ChatChoice(
                     index=0,
@@ -526,17 +532,19 @@ class Gateway:
         try:
             route, attempts = self.prepared(body, record.caller)
             with self.flight(body.model, route.max_concurrency):
-                for attempt, (backend, call) in enumerate(attempts, 1):
-                    pieces = current = chat.streamed(self.chats[backend], backend, call)
+                for number, attempt in enumerate(attempts, 1):
+                    pieces = current = attempt.streamed()
                     try:
                         piece = await anext(pieces)
                         break
                     except ApiError as error:
-                        self.fall_back(body.model, backend, error, attempt == len(attempts), record.correlation_id)
+                        self.fall_back(
+                            body.model, attempt.backend, error, number == len(attempts), record.correlation_id
+                        )
                 first = (("route", body.model), ("caller", record.caller))
                 self.counts["ig_gateway_first_token_seconds_total", first] += time.monotonic() - record.started
                 self.counts["ig_gateway_first_tokens_total", first] += 1
-                record.provider, record.model, created = backend, piece.model, int(time.time())
+                record.provider, record.model, created = attempt.backend, piece.model, int(time.time())
 
                 def chunk(delta: ChunkDelta, finish: Finish | None = None, usage: ChatUsage | None = None) -> str:
                     choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
@@ -546,7 +554,7 @@ class Gateway:
                         created=created,
                         model=piece.model,
                         route=body.model,
-                        provider=backend,
+                        provider=attempt.backend,
                         choices=[choice],
                         usage=usage,
                     )

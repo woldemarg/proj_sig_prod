@@ -94,7 +94,7 @@ Finish = Literal["stop", "length", "content_filter", "tool_calls"]
 class ChatRequest(Strict):
     model: RouteKey
     messages: list[ChatMessage] = Field(min_length=1)
-    temperature: float | None = Field(default=None, ge=0, le=2)  # accepted and not sent (08 §6)
+    temperature: float | None = Field(default=None, ge=0, le=2)  # an `anthropic` backend is not sent it (08 §6)
     max_tokens: int | None = Field(default=None, ge=1)
     stream: bool = False
     tools: list[Tool] = []
