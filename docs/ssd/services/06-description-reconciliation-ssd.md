@@ -922,12 +922,12 @@ most of its letters are of `language.script` and, when the profile gives `own` a
 than of the second, which is a count and not a ban, since a text may quote a title; every mark `[n]` is a source's
 number; every paragraph after the first, the last excepted, carries one; and `Links:` names only nodes listed after the
 sources: a community's other parts, and neighbours. The number of such a node in brackets is not refused: it gives way
-to the node's title, in quotes and round brackets, or to nothing where the text has just named the node so, and counts
-for no paragraph's mark (PL-144); the bounds of length are read before that. Several numbers in one bracket, `[1, 2]`,
-are stored as a mark each, and a number in another script's digits as `[n]`; any other bracket with a number in it, as
-`[1-3]`, is a miss, since a reader would take it for a mark and nothing resolves it. A miss takes the one repair, which
-states it, and the repair is held to the same rules, the language's too: version 3 has no node whose language is in
-doubt.
+to the node's title, in quotes and round brackets, or to nothing where the text has just named the node so, round
+brackets that the text itself put around such numbers going with them, and counts for no paragraph's mark (PL-144); the
+bounds of length are read before that. Several numbers in one bracket, `[1, 2]`, are stored as a mark each, and a number
+in another script's digits as `[n]`; any other bracket with a number in it, as `[1-3]`, is a miss, since a reader would
+take it for a mark and nothing resolves it. A miss takes the one repair, which states it, and the repair is held to the
+same rules, the language's too: version 3 has no node whose language is in doubt.
 
 *The row* stores the sources (section 5) and, in `usage`, `language_misses` and `mark_misses`, 1 when the first answer
 failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold, a

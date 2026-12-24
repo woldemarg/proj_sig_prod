@@ -170,6 +170,12 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(LEAD, JOINED, PARTS, REST + " [3][4][3]"), (TEXT + ' ("One (2) shore"; "Two")', [])),
         (paragraphs(LEAD, JOINED, PARTS, REST + " See «Two» [4]."), (TEXT + " See «Two».", [])),  # named already
         (paragraphs(LEAD, JOINED, PARTS, REST + " See Two [4][3]."), (TEXT + ' See Two ("One (2) shore").', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " See Two [4] [4]."), (TEXT + " See Two.", [])),  # one run
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3] [4]"), (TEXT + ' ("One (2) shore"; "Two")', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + ' See "Two" ([4]).'), (TEXT + ' See "Two".', [])),  # its own brackets
+        (paragraphs(LEAD, JOINED, PARTS, REST + " ([3], [4], [1])."), (TEXT + ' [1] ("One (2) shore"; "Two").', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3], [1] too."), (TEXT + ' ("One (2) shore"), [1] too.', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " ([1], [2]) [1] [2]"), (TEXT + " ([1], [2]) [1] [2]", [])),  # sources'
         (paragraphs(LEAD, JOINED + " [4][2]", PARTS, REST), (TEXT.replace(JOINED, JOINED + ' [2] ("Two")'), [])),
         (paragraphs("[4] " + LEAD, JOINED, PARTS, REST), ('("Two") ' + TEXT, [])),
         (paragraphs(LEAD, JOINED, PARTS, REST + " [3][5]"), "its text marks 5, and"),  # one of them is in no list

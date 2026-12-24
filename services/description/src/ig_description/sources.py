@@ -383,7 +383,6 @@ def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int, wh
     """A community's part as its source, read as its passport or as its fresh description: `whole`, or its first
     paragraph and then the passport."""
     ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
-    lead = ""
     if passport["described"]:
         titles = [f'"{line(s["title"])[:LABEL_CHARS]}"' for s in passport["sources"]]  # a sentence may rest on a mark
         named = MARKED.sub(
@@ -397,12 +396,13 @@ def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int, wh
     terms = ", ".join(t["term"] for t in passport["top_terms"]) or "none"
     pieces = [f"Terms: {terms}\nNames: {names(passport['entity_profile'], passport['top_entities'])}"]
     pieces += [f"{GAP}{text}" for text in worded(_shown(passport, chunks, "text"), floor)]
-    if lead:
-        figures += "what it is about, then its terms, its names and passages"
-        pieces[0] = f"{lead}\n\n{pieces[0]}"
-        return Source(ref, passport["title"], share, None, figures, pieces, "description")
-    figures += "not described yet: its terms, its names and passages"
-    return Source(ref, label(passport | {"title": None}) or label(passport), share, None, figures, pieces, "passport")
+    if not passport["described"]:
+        figures += "not described yet: its terms, its names and passages"
+        title = label(passport | {"title": None}) or label(passport)
+        return Source(ref, title, share, None, figures, pieces, "passport")
+    figures += "what it is about, then its terms, its names and passages"
+    pieces[0] = f"{lead}\n\n{pieces[0]}"
+    return Source(ref, passport["title"], share, None, figures, pieces, "description")
 
 
 def _led(leading: Mapping[str, Sequence[tuple[Any, ...]]], shared: bool) -> str:

@@ -98,7 +98,8 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 MARK = re.compile(r"\[(\d+)\]")  # a source's number in a text of version 3
 MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # one or several numbers in any script's digits, stored as `[n]` each
-RUNS = re.compile(r"([ \t]*)((?:\[\d+\])+)")  # marks that follow each other, and the space before them
+# marks that follow each other, with round brackets of the text's own around them, and the space before them
+RUNS = re.compile(r"([ \t]*)(?:\((?:\[\d+\][,; \t]*)+\)|\[\d+\](?:[ \t]*\[\d+\])*)")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 FIELD = re.compile(r"{(\w+)}")
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
@@ -349,7 +350,9 @@ def titled(body: str, count: int, listed: Sequence[str]) -> str:
     brackets, or to nothing right after the title: what the text says stands, and a mark names a source."""
 
     def told(run: re.Match[str]) -> str:
-        numbers = [int(n) for n in re.findall(r"\d+", run[2])]
+        numbers = [int(n) for n in re.findall(r"\d+", run[0])]
+        if max(numbers) <= count:
+            return run[0]
         marks = "".join(f"[{n}]" for n in numbers if n <= count)
         said = body[: run.start()].rstrip("\"'»”’")
         named = [listed[n - count - 1] for n in dict.fromkeys(numbers) if n > count]
