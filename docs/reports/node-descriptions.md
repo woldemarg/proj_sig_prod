@@ -511,3 +511,58 @@ system text does. It is read only after a refused answer, as five of the 95 text
 **Two small things were changed after the review of this section**, and no arm was run with them: where a part's space
 runs out, its terms are cut inside and no longer left out whole, which happened in no request of the check; and a listed
 node's title is not repeated right after the text has given it.
+
+## After the gate: a node its sources cover whole, and communities described in advance (issue #366)
+
+The check above left one fault: where the sources of a domain are the whole of it, the text still speaks of a part they
+do not cover, because the prompt asks for that paragraph whatever the figures say. All five domains whose main statement
+was wrong under P3 are among the seven covered whole, and none among the eight others. On this corpus the sources cover
+12 of 20 domains, 4 of 63 communities and 121 of 1,193 topics whole. It also found that a domain reads better once its
+communities are described, which the default pre-warm, of the domains alone, never waits for. Two changes are checked.
+
+- **The request.** Where the sources cover a node whole, its line *Outside the sources* gives way to a sentence that
+  asks for two paragraphs after the first one and not three. The request of every other node stays as it was.
+- **The pre-warm.** `prewarm.levels` of the default profile is `[1, 2]`: the communities first, then the domains, one
+  call each and nothing written for a topic.
+
+### Rules (2026-12-24, before the first call of a model)
+
+**Corpus.** The second copy of the check above, with the profile in the same language.
+
+**Before any call.** The requests of all communities and domains and of a sample of topics are built by the code before
+this change and by the changed one, on the same copy. Those of nodes not covered whole must be equal to the byte.
+
+**Probe.** Nodes that are not read afterwards: the five domains of a single community, the four communities covered
+whole, and six topics covered whole. It shows whether answers are accepted and how many paragraphs they hold. The new
+sentence may be reworded once on what the probe shows, before the arms are asked for.
+
+**Nodes.** The fifteen domains of the check above, seven covered whole and eight not.
+
+| Arm | What asks | Texts |
+|---|---|---|
+| P3 | the request before this change, from passports | the seven covered whole, as written for the check above |
+| N | the changed request, from passports | all fifteen, new |
+| C | the changed request, after the communities a domain is read from were described, each from its topics' passports in one call, as a pre-warm of `[1, 2]` writes them | all fifteen, new |
+
+A community below the profile's `prewarm.min_size` is not described for C, since the pre-warm passes it over.
+
+**Reading.** Two assistant readers who have read none of the texts, by the questions, the instructions and the evidence
+of the check above, with the arms' names hidden and their order shuffled within a node. The evidence holds the parts'
+passports and the descriptions of the parts that the check above wrote from their topics' texts, and not C's own, so
+that a fault C takes over from them is not hidden; this can cost C a statement that is true and not in the evidence. A
+main statement is *wrong* when both readers answer Q4 with *no*.
+
+**The request is kept when**, of the seven domains covered whole,
+
+1. the main statement is wrong in at most half as many under N as under P3;
+2. at most one text of N holds a third paragraph after the first;
+3. no node covered whole, of the probe's last wording and of N, stays without a text after its repair.
+
+With P3 wrong in fewer than two of the seven the reading cannot tell, and the owner decides.
+
+**The pre-warm of `[1, 2]` becomes the default when**, of the fifteen domains, the main statement is wrong in no more
+under C than under N, and C reads better than N, the five answers added, on at least eight and worse on at most three.
+Otherwise the default stays the domains alone.
+
+**Budget.** 771 requests are left of the gate's 1,500; the estimate is 100. Reported beside: every question's counts,
+first answers refused, tokens, and the time the pre-warm's calls took.

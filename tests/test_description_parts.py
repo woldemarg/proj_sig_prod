@@ -231,8 +231,11 @@ def test_what_joins_the_parts_and_what_leads_outside_them_is_counted_from_their_
     alone = asked_for(url, community, parts=1)
     assert section(alone, "Shared by the sources") == section(alone, "Ties between the sources")
     assert section(alone, "Shared by the sources") == "none: there is one source"
-    every = asked_for(url, community, parts=99)
-    assert section(every, "Outside the sources") == "none: the sources are the whole subject"
+    every = asked_for(url, community, parts=99)  # nothing outside them, and no paragraph asked about it
+    count = len(parts)
+    assert "Outside the sources" not in every
+    assert f"\n\nThe sources hold the whole subject (parts: {count} of {count}), so no part of it is left" in every
+    assert "The sources hold the whole subject" not in user and "{" not in user
     whole = asked_for(url, domain)  # its parts are communities, whose names are their topics'
     shared = section(whole, "Shared by the sources")
     assert "Away" not in shared and ("both" in shared) == (len(next(f[2] for f in found if f[0] == domain)) > 1)

@@ -217,7 +217,8 @@ def topic(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source
         f" {sum(s.share for s in made):.0%} of the subject; documents with at least {floor:.0%} of their passages in"
         f" it: {passing}"
     )
-    return made, {"figures": figures}, []
+    whole = {"whole": f"documents: {len(made)} of {len(ranked)}"} if len(made) == len(ranked) else {}
+    return made, {"figures": figures} | whole, []
 
 
 def representative(
@@ -322,9 +323,12 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
         + (f"; parts that are neither sources nor listed: {left}, with {unlisted / whole:.0%} of it" if left else ""),
         "shared": _led(leading, True) if len(parts) > 1 else "none: there is one source",
         "ties": _tied(numbers, of.ties),
-        "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
         "documents": _under(read, below, chunks, given["documents"]),
     }
+    if len(weights) > len(parts):
+        fields["rest"] = _led(leading, False)
+    else:  # asked about a part outside its sources, the model makes one up (PL-146)
+        fields["whole"] = f"parts: {len(parts)} of {len(weights)}"
     return made, fields, [(f"{kind}:{p}", line(label(passports[p])), f" ({weights[p] / whole:.0%})") for p in others]
 
 
