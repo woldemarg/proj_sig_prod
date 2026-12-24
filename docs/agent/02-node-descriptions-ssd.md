@@ -675,7 +675,8 @@ rests on passports. The pre-warm therefore also selects, among the nodes of its 
 communities readers and the agent have opened is, a run later, written from their texts; a domain nobody went into
 keeps its first text and costs nothing more. At most one call per pre-warmed node and run: the claim itself tests that
 a `fresh` row is still `upgradable`, so a node that a reader rewrote while it waited in the pre-warm's list is not
-written again.
+written again. A rewriting that fails leaves the text as it was. A pre-warm of several levels writes the lowest first,
+so that one job does not write a domain and then the parts it was to be written from.
 
 [Existing] A reader's request takes its generation slot from the same `IG_DESCRIPTION_PREWARM_CONCURRENCY` slots as
 the pre-warm, and the passport jobs of the same worker wait while the pre-warm runs
@@ -695,7 +696,7 @@ The states and the reconciliation tables stay
 |---|---|
 | a part's description is regenerated | the parent keeps its state: its text was true of the part when written, and the membership test (DE-7) is what says the parent has moved |
 | a part read as its passport gains a description | the parent keeps its state, for the same reason, and reads `upgradable` (section 5.7). The next pre-warm rewrites it if it is of a pre-warmed level; a reader or the agent who wants the fuller text sooner asks with `refresh`. One call either way |
-| a source is no longer part of the node | the node's `fresh` description becomes `stale`: for a community, when a source is not among its parts in the run just applied, whether it ended, went dormant or moved to another community; for a topic, when a source document has no current chunk left in it. The test is of membership and not of the source's own summary: a part read as its passport has no summary that could close, and one that moved stays active. Applied by the refresh that sees the change, set-based, with the reconciliation it already does |
+| a source is no longer part of the node | the node's `fresh` description becomes `stale`: for a community, when a source is not among its parts in the run just applied, whether it ended, went dormant or moved to another community; for a topic, when a source document has no chunk left in it that is current at the newest epoch. The test is of membership and not of the source's own summary: a part read as its passport has no summary that could close, and one that moved stays active. Applied by the refresh that sees the change, set-based, with the reconciliation it already does |
 
 A description under a version 2 profile has no sources and is not touched by the last two rules.
 

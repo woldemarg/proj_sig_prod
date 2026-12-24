@@ -2,15 +2,33 @@
 its fresh description or as its passport; what two of them hold and what leads outside them, counted from the member
 concepts' stored counts; their ties in the run's graph; the other parts by title; the documents under the parts; and a
 request that says how much of the community its sources hold. One call writes it whatever its parts have, and a text
-written from a passport can be written from more once that part has a description of its own."""
+written from a passport can be written from more once that part has a description of its own. A description of which a
+source is no longer one of the parts turns `stale` with the run that moved it (06 §7.1, PL-140), and `/metrics` counts
+what the stored texts were written from."""
 
 import re
+import uuid
 from typing import Any
 
+import httpx
+import ig_description.__main__ as description
 import pytest
-from descriptiontest import SOURCED, communities_of, key, row
-from ig_description import generate, sources
-from pgtest import connect, needs_database, rows
+from descriptiontest import (
+    SOURCED,
+    Chat,
+    communities_of,
+    described,
+    detected,
+    generator,
+    key,
+    planted,
+    row,
+    states,
+)
+from fastapi.testclient import TestClient
+from graphtest import schedule
+from ig_description import communities, generate, sources, summaries
+from pgtest import connect, needs_database, role_url, rows
 from psycopg.types.json import Jsonb
 from test_description_sources import BY_FOUR, TEXT, paragraphs, written
 
@@ -367,3 +385,124 @@ def test_a_community_whose_parts_have_no_passport_takes_its_representative_chunk
     made = built(url, community)
     assert made.sources and all(s["ref"].startswith("document:") and s["share"] == 0 for s in made.sources)
     assert not re.search(r"^(Shared|Ties|Outside|Documents) ", made.messages[1]["content"], re.MULTILINE)
+
+
+def rerun(url: str, *moves: tuple[str, str]) -> int:
+    """A run on an epoch that changes no concept, which finds each part of `moves` in the node beside it (the rows of
+    the runs before it are kept as they are), and its community passports; the descriptions it staled."""
+    planted(url, {})
+    assert detected(url)
+    with connect(url) as admin:
+        for part, to in moves:
+            table = (
+                "run_communities SET parent_id"
+                if part.startswith("community")
+                else "community_members SET community_id"
+            )
+            admin.execute(
+                f"UPDATE analytics.{table} = %s WHERE {part.split(':')[0]}_id = %s"
+                " AND run_id = (SELECT run_id FROM analytics.current_run)",
+                (key(to), key(part)),
+            )
+    schedule(url)
+    assert described(url)
+    schedule(url)
+    assert described(url, communities.JOB)
+    [(result,)] = rows(
+        url,
+        "SELECT result FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq DESC LIMIT 1",
+        communities.JOB,
+    )
+    return int(result["summaries_staled"])
+
+
+@needs_database
+def test_a_run_stales_the_communities_a_source_of_which_is_no_longer_their_part_and_no_other(
+    url: str, growth: str
+) -> None:
+    config = SOURCED | {"stale_shift": 1}  # no shift of its members stales a node
+    found = communities_of(url, summary=config)
+    [(bound,)] = rows(url, "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE kind = 'summary'")
+    parts = {node: below for node, _, below in found}
+    domain, other = (n for n, below in parts.items() if below[0].startswith("community"))
+    one, two, *_ = sorted((n for n, below in parts.items() if below[0].startswith("concept")), key=key)
+    answer = (paragraphs(*BY_FOUR), "stop")
+    for node in (domain, other, one, two, parts[one][0]):
+        assert written(url, node, config, answer, profile=bound)[0] == "fresh"
+    assert rerun(url) == 0 and set(states(url).values()) == {"fresh"}  # an unchanged graph (06 §10 criterion 4)
+    chunks = Jsonb([{"ref": f"document:{uuid.uuid4()}", "title": "T", "share": 0}])
+    with connect(url) as admin:
+        change = "UPDATE description.summaries SET sources = %s WHERE node_ref = %s"
+        admin.execute(change, (None, other))  # version 2's
+        admin.execute(change, (chunks, two))  # of representative chunks, which follow the passport and no run
+        admin.execute(  # another corpus's text, whose run this one is not
+            "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile,"
+            " sources) SELECT 'other', 'community:999999', state, title, text, links, summary_profile, sources"
+            " FROM description.summaries WHERE node_ref = %s",
+            (domain,),
+        )
+    part, topic = row(url, domain)["sources"][0]["ref"], row(url, one)["sources"][0]["ref"]
+    assert rerun(url, (part, other), (topic, two)) == 2
+    after = {domain: "stale", one: "stale", two: "fresh", other: "fresh", parts[one][0]: "fresh"}
+    assert states(url) == after | {"community:999999": "fresh"}
+    [(run_id,)] = rows(url, "SELECT run_id FROM analytics.current_run")
+    with connect(url, "description") as conn:
+        assert summaries.unsourced(conn, "c", run_id) == 0  # each once
+
+
+@needs_database
+@pytest.mark.parametrize(("left", "state"), [(True, "stale"), (False, "fresh")])
+def test_a_description_whose_source_left_while_it_was_written_is_stored_stale(
+    url: str, growth: str, left: bool, state: str
+) -> None:
+    found = communities_of(url)
+    community, other, *_ = ([n, *below] for n, _, below in found if below[0].startswith("concept") and len(below) > 3)
+    chat, config = Chat((paragraphs(*BY_FOUR), "stop")), SOURCED | {"stale_shift": 1}
+
+    def meanwhile(request: httpx.Request) -> httpx.Response:  # a later run's refresh passes the row by
+        rerun(url, *[(community[1], other[0])] * left)
+        return chat(request)
+
+    made = generator(url, meanwhile)
+    with connect(url, "description") as conn:
+        token = summaries.claim(conn, "c", community[0], PROFILE, made.lease, made.cooldown)
+    assert token is not None
+    assert made.generated("c", community[0], token, (PROFILE, config), "on_demand") == state
+    assert row(url, community[0])["state"] == state
+
+
+@needs_database
+def test_the_metrics_count_the_texts_by_level_their_parts_and_their_misses(url: str, growth: str) -> None:
+    found = communities_of(url)
+    community, _, parts = next(f for f in found if f[2][0].startswith("concept"))
+    domain = next(f[0] for f in found if community in f[2])
+    gone = "community:999999"
+    put = (
+        "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile, usage,"
+        " sources) VALUES ('c', %s, %s, 'T', %s, '[]', %s, %s, %s)"
+    )
+    missed = {"requests": 2, "language_misses": 1, "mark_misses": 0, "number_misses": 2}
+    read = [[{"ref": n, "title": "T", "share": 0.5, "as": how}] for n, how in ((parts[0], "description"),)]
+    read += [[{"ref": n, "title": "T", "share": 0.5, "as": "passport"} for n in (community, parts[1])]]
+    planted_rows = [
+        (parts[0], "fresh", "x", {"requests": 1}, None),  # version 2's text
+        (parts[1], "stale", "x", missed, [{"ref": "document:a", "title": "T", "share": 1}]),
+        (parts[2], "failed", None, None, None),  # no text yet
+        (community, "fresh", "x", missed, read[0]),
+        (domain, "fresh", "x", missed | {"language_misses": 0}, read[1]),
+        (gone, "closed", "x", missed, read[1]),
+        ("concept:999999", "closed", "x", missed, None),  # kept for the retention period, and no longer of the corpus
+    ]
+    rerun(url)  # the communities of an earlier run are not counted beside those of the current one
+    with connect(url) as admin:
+        for node, state, text, usage, of in planted_rows:
+            given = (usage and Jsonb(usage), of and Jsonb(of))
+            admin.execute(put, (node, state, text, PROFILE, *given))
+        capped = "UPDATE description.passports SET entity_profile = entity_profile || '{\"capped\": true}'"
+        admin.execute(capped + " WHERE node_ref = ANY(%s)", ([parts[0], community],))
+    with TestClient(description.create(role_url(url, "description"))) as client:
+        told = [line for line in client.get("/metrics").text.splitlines() if not line.startswith("#")]
+    counts = {"capped_concepts": 1, "language_misses": 2, "mark_misses": 0, "number_misses": 6}
+    counts |= {"parts_read_as_description": 1, "parts_read_as_passport": 2}
+    counts |= {"texts_level_0": 2, "texts_level_1": 1, "texts_level_2": 1}
+    assert told == [f'ig_description_{name}{{corpus_id="c"}} {count}' for name, count in counts.items()]

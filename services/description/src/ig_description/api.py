@@ -168,6 +168,28 @@ class SummaryAnswer(BaseModel):
     passport: Passport | None
 
 
+class Slots:
+    """The generations the process runs at once. A request goes first: pre-warming takes a free slot only when no
+    request waits for one (06 §7.4, PL-140)."""
+
+    def __init__(self, count: int) -> None:
+        self.free, self.requests, self.changed = count, 0, threading.Condition()
+
+    def acquire(self, timeout: float | None = None, request: bool = True) -> bool:
+        with self.changed:
+            self.requests += request
+            taken = self.changed.wait_for(lambda: self.free and (request or not self.requests), timeout)
+            self.requests -= request
+            self.free -= bool(taken)
+            self.changed.notify_all()  # the last request served lets pre-warming at the slots left
+            return bool(taken)
+
+    def release(self) -> None:
+        with self.changed:
+            self.free += 1
+            self.changed.notify_all()
+
+
 @dataclass(frozen=True)
 class Generator:
     """What a generation needs beside its node: the database at `url` (a generation connects on its own), the
@@ -182,16 +204,16 @@ class Generator:
     cooldown: dt.timedelta
     token: bytes
     concurrency: int = 4
-    slots: threading.Semaphore = field(init=False)
+    slots: Slots = field(init=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "slots", threading.Semaphore(self.concurrency))
+        object.__setattr__(self, "slots", Slots(self.concurrency))
 
     def generated(
         self,
         corpus: str,
         node: str,
-        token: dt.datetime,
+        token: summaries.Claim,
         profile: tuple[str, dict[str, Any]],
         origin: str,
         put: Callable[[str | None], None] | None = None,
@@ -212,7 +234,7 @@ class Generator:
         self,
         corpus: str,
         node: str,
-        token: dt.datetime,
+        token: summaries.Claim,
         profile: tuple[str, dict[str, Any]],
         put: Callable[[str | None], None] | None = None,
         correlation: str | None = None,

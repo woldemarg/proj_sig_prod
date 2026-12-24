@@ -4,7 +4,8 @@ its chunks in the topic, an overlap once and a gap marked, cut between chunks to
 answer is held to its shape, its lengths, the profile's language and marks that name sources; a miss takes one repair.
 The row stores the sources and the checks' counts; a node without a ranked document takes the documents of its
 representative chunks, one without text generates nothing, and neither does a profile without a language. Version 2's
-answer clears an earlier description's sources."""
+answer clears an earlier description's sources. A topic whose source has no current chunk in it any more turns `stale`
+at its refresh (06 §7.1, PL-140)."""
 
 import copy
 import re
@@ -23,8 +24,10 @@ from descriptiontest import (
     USAGE,
     Chat,
     asked,
+    described,
     generator,
     key,
+    planted,
     ready,
     row,
     settled,
@@ -486,3 +489,67 @@ def test_a_cold_topic_costs_one_call_for_two_readers_at_once_and_none_for_the_ne
     assert [a.status_code for a in answers] == [202, 202] and len(chat.bodies) == 1
     assert again["text"] == TEXT and again["upgradable"] is False
     assert again["sources"] == [{"of_item": None, "as": None} | s for s in row(url, node)["sources"]]
+
+
+@needs_database
+@pytest.mark.parametrize(
+    ("change", "state"),
+    [
+        ("UPDATE ingestion.chunks SET retired_batch_seq = 1 WHERE document_id = %s", "stale"),
+        ("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE document_id = %s", "fresh"),
+        ("DELETE FROM graph.chunk_concepts WHERE concept_id = {node} AND chunk_id IN ({chunks})", "stale"),
+        (
+            "DELETE FROM graph.chunk_concepts WHERE concept_id = {node} AND chunk_id IN ({chunks} ORDER BY 1 LIMIT 1)",
+            "fresh",
+        ),
+    ],
+    ids=["retired", "retired by a batch only sealed", "moved", "in part"],
+)
+def test_a_topic_turns_stale_once_a_source_has_no_current_chunk_in_it(
+    url: str, growth: str, change: str, state: str
+) -> None:
+    config = SOURCED | {"stale_shift": 1}  # no shift of its members stales it
+    node, profile = ready(url, config)
+    assert profile is not None
+    *_, (second, chunks, _) = spread(url, node)
+    assert chunks == 2 and written(url, node, config, (paragraphs(*BY_FOUR), "stop"), profile=profile)[0] == "fresh"
+    planted(url, {node: "members_changed"})
+    assert described(url) and row(url, node)["state"] == "fresh"  # a refresh of a topic that keeps its sources
+    of = "SELECT c.chunk_id FROM ingestion.chunks c JOIN graph.chunk_concepts m USING (chunk_id)"
+    of += f" WHERE c.document_id = %s AND m.concept_id = {key(node)}"
+    planted(url, {node: "members_changed"}, (change.format(node=key(node), chunks=of), (second.split(":")[1],)))
+    assert described(url)
+    [(result,)] = rows(
+        url,
+        "SELECT result FROM pipeline.jobs WHERE status = 'succeeded' AND job_type = %s"
+        " ORDER BY enqueue_seq DESC LIMIT 1",
+        "description.refresh_concepts",
+    )
+    assert (row(url, node)["state"], result["summaries_staled"]) == (state, int(state == "stale"))
+
+
+@needs_database
+def test_a_topic_whose_source_retired_while_it_was_written_is_stored_stale_alone(url: str, growth: str) -> None:
+    config = SOURCED | {"stale_shift": 1}
+    node, profile = ready(url, config)
+    assert profile is not None
+    *_, (second, *_) = spread(url, node)
+    chat = Chat((paragraphs(*BY_FOUR), "stop"))
+    with connect(url) as admin:  # a community's text of a part no run holds: the next community refresh's to stale
+        admin.execute(
+            "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile,"
+            " sources) VALUES ('c', 'community:999999', 'fresh', 'T', 'x', '[]', %s, %s)",
+            (profile, Jsonb([{"ref": "concept:999999", "title": "T", "share": 1, "as": "passport"}])),
+        )
+
+    def meanwhile(request: httpx.Request) -> httpx.Response:
+        retire = "UPDATE ingestion.chunks SET retired_batch_seq = 1 WHERE document_id = %s"
+        planted(url, {node: "members_changed"}, (retire, (second.split(":")[1],)))
+        assert described(url)
+        return chat(request)
+
+    made = generator(url, meanwhile)
+    with connect(url, "description") as conn:
+        token = summaries.claim(conn, "c", node, profile, made.lease, made.cooldown)
+    assert token is not None and made.generated("c", node, token, (profile, config), "on_demand") == "stale"
+    assert (row(url, node)["state"], row(url, "community:999999")["state"]) == ("stale", "fresh")
