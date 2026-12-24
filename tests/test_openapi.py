@@ -30,7 +30,13 @@ LATER = {
     "description": [],
     "ingestion": [],
     "llm-gateway": [],
-    "navigation": [],
+    "navigation": [
+        ("A3", "get /v1/corpora/{corpus_id}/status/documents"),
+        ("A3", "post /v1/corpora/{corpus_id}/chunks:facet"),
+        ("A3", "post /v1/corpora/{corpus_id}/chunks:read"),
+        ("A3", "post /v1/corpora/{corpus_id}/entities:search"),
+        ("A3", "post /v1/corpora/{corpus_id}/nodes:search"),
+    ],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),
@@ -40,7 +46,10 @@ APIS: dict[str, Callable[[], FastAPI]] = {
     "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}
-KEYWORDS = ("pattern", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "default")
+KEYWORDS = (
+    *("pattern", "enum", "const", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"),
+    *("format", "default"),
+)
 
 
 def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:

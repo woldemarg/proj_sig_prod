@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Proposed; the gateway's part, section 6.3 (AG-7), accepted on 2026-12-25 and being built by increment A4 ([plan](../plans/scope-and-tool-calling.md)) |
 | **Service** | `agent` (new) |
 | **Deployable** | `agent-api` |
 | **Schema** | `agent` |
@@ -300,24 +300,33 @@ calling is added in that shape:
 
 Rules:
 
-- **`replay` is opaque.** It is what the provider needs to receive again to continue the turn: on an `anthropic`
-  backend the assistant turn's content blocks as they came, thinking blocks included. The caller returns the
+- **`content` stays a string** in every message, empty when a turn holds tool calls alone.
+- **`replay` is opaque.** It is the provider's assistant turn as it came, and it goes back as it came: on an
+  `anthropic` backend the turn's content blocks, thinking blocks included; on an OpenAI-compatible one the message
+  object with every field the server sent, so a server's own reasoning field returns to it. The caller returns the
   assistant message unchanged, `replay` with it. [Reference] Current models check that a replayed history was not
   edited, and a thinking block is valid only in the conversation that produced it; this is why the loop is
   append-only (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
+- **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
+  replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
+  upstream error the caller may retry.
 - **Several calls in one turn.** The model may ask for several tools at once; the caller answers every one, in one
-  step, each `tool` message naming its call.
+  step, each `tool` message naming its call. A history that leaves a call of a turn unanswered, answers one twice or
+  answers one that was not made is `invalid_request`, naming the call: the provider would refuse it too.
 - **Whole answers first.** A request with `tools` is not streamed in the first version (`stream: true` with `tools`
   is `invalid_request`). The adapter reads the provider's answer as a stream and returns it whole, so a long step does
   not sit on a silent connection. ponytail: no streamed tool-call deltas; added when the final text's wait matters to
   a reader who already sees the steps.
-- **Schemas are enforced where the provider can.** The adapter marks each tool strict, so the arguments parse and fit
-  the schema; the caller validates them again.
-- **The prefix is cached.** The adapter asks the provider to cache the request's stable prefix. The caller keeps it
-  stable: the tools, then the system text, the same bytes for every call of a turn. [Existing] `usage` already
-  reports `cached_prompt_tokens`.
+- **Schemas are enforced where the provider can.** The `anthropic` adapter marks each tool strict, so the arguments
+  parse and fit the schema; the caller validates them again. An OpenAI-compatible server is not asked: which of them
+  enforce a schema differs, and the caller's validation is there anyway.
+- **The history is cached.** The `anthropic` adapter asks the provider to cache the whole request up to its last
+  block, and not the tools and the system text alone: since a history only grows, each request of a turn finds the one
+  before it in the cache. The caller keeps what it sent as it was: the tools, then the system text, then the history,
+  the same bytes for every call of a turn. An OpenAI-compatible server caches a prefix by itself. [Existing] `usage`
+  already reports `cached_prompt_tokens`.
 
 Mapping on an `anthropic` backend:
 
@@ -331,8 +340,8 @@ Mapping on an `anthropic` backend:
 
 [Existing] The gateway has one chat adapter, of the `anthropic` type. A model served by an OpenAI-compatible server
 needs a chat adapter of that type, which maps the same contract one to one
-([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration), backend types). It is not built; it is
-part of increment A4 when the agent's model is served that way (RQ-6).
+([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration), backend types). Increment A4 builds it beside
+the tools (the owner, 2026-12-24), so the choice of the agent's model (AG-9) waits for no adapter.
 
 ---
 

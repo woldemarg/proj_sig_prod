@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | A1 and A2 built, 2026-12-24; the rest Proposed |
+| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 accepted and in work since 2026-12-25; the rest Proposed |
 | **Scope** | The increments that build the node descriptions, the tools and the agent; their gates, order and dependencies; what each changes in `docs/ssd` |
 | **Depends on** | the decisions of [Overview §10](00-agent-overview.md#10-decision-register) |
 
@@ -12,9 +12,9 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 
 ## 1. Principles of the order
 
-1. **Each increment but one is useful without the next.** The entity profile and the descriptions improve the map
-   on their own. The read tools serve the page before any agent exists. The exception is A4: tool calling in the
-   gateway has no caller but the agent, and is built only for A5.
+1. **Each increment but one is useful without the next.** The entity profile and the descriptions improve the map on
+   their own. The read tools are operations any reader may call before any agent exists. The exception is A4: tool
+   calling in the gateway has no caller but the agent, and is built only for A5.
 2. **The cheapest evidence first.** The entity profile needs no model and shows at once whether entity types tell
    domains apart on a real corpus, which the sweep flow rests on.
 3. **A gate per increment**, stated before it starts, as the specification's stages have
@@ -31,8 +31,8 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 |---|---|---|---|---|---|
 | A1 | Entity profile in the passport | `description`, `navigation`, the page; `coordinator` with `repassport` | no | — | **built**; gate held 2026-12-23 |
 | A2 | Descriptions, version 3 | `description`, the page | the `summary` route | A1 | **built**; gate held 2026-12-24 |
-| A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function, the page | no | — (A1's `entity_counts` are on the map) | next; medium |
-| A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | next, beside A3; small, medium with a second chat adapter |
+| A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | in work ([plan](../plans/scope-and-tool-calling.md)); medium |
+| A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | in work, beside A3 (the same plan); medium, with the second chat adapter |
 | A5 | Agent service | `agent` (new), the page | the `agent` route | A3, A4 | large |
 | A6 | Later | | | A5 | — |
 
@@ -47,7 +47,7 @@ flowchart LR
 ```
 
 What is left depends on nothing unbuilt but A5 on A3 and A4. A3 and A4 do not depend on each other, so they run side
-by side: A3 once AG-2, AG-3, AG-11 and AG-14 are accepted, A4 once AG-7 is.
+by side; their decisions are accepted (section 4).
 
 A3 and A4 change different services and different contract files: `navigation.openapi.yaml`, five operations and the
 scoped search, and `llm-gateway.openapi.yaml`. Each lands its change of the contract file first, as a commit of its
@@ -82,22 +82,22 @@ own.
 | | |
 |---|---|
 | **Specification** | [Toolset §4–§6](01-toolset-ssd.md#4-the-scope) |
-| **Builds** | the scope's parser and its statement fragments, with `any`, designations, a clause read `within: document` and the `dated` and `kind` clauses; `POST /entities:search`, `POST /nodes:search`, `POST /chunks:facet` with the `own` order and an entity's `status`, `POST /chunks:read`, on from a chunk and around one; a document's date and kind in results, `order: date`, and the corpus's document facts on `GET /status/documents`; `scope` and `reach` in `POST /search`; ingestion's lexical function; the proxy's route for `entities`; the contract file first |
-| **Gate** | criteria 1 to 5 and 7 to 11 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance), the unchanged retrieval gate among them; latency of each facet dimension against scope size on the reference corpus. Criterion 6, the flows carried out by hand, is A5's: the flows call `describe`, which is A2's, and `notes`, which is A5's |
+| **Builds** | the scope's parser and its statement fragments, with `any`, designations, a clause read `within: document` and the `dated` and `kind` clauses; `POST /entities:search`, `POST /nodes:search`, `POST /chunks:facet` with the `own` order and an entity's `anchor_status`, `POST /chunks:read`, on from a chunk and around one; a document's date and kind in results, `order: date`, and the corpus's document facts on `GET /status/documents`; `scope` and `reach` in `POST /search`; ingestion's lexical function; the proxy's route for `entities`; the contract file first |
+| **Gate** | criteria 1 to 5 and 7 to 11 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance), the unchanged retrieval gate among them; latency of each facet dimension against scope size on the gate's corpus. Criterion 6, the flows carried out by hand, is A5's: the flows call `describe`, which is A2's, and `notes`, which is A5's |
 | **Tells us** | whether facets by entity over a whole corpus fit the statement timeout; the time of a scoped lexical ranking for a common word (TQ-2); how many of the name layer's links are the entity (TQ-1); whether a question lands on the topics that hold its answer (TQ-6), once the planted corpus exists |
-| **Needs decided** | AG-2, AG-3, AG-11, AG-14 |
-| **Also gives the page** | a name search over entities; "what else is here" for any selection; a document's part inside a node; a selection's documents by date |
+| **Decided** | AG-2, AG-3, AG-11, AG-14 (the owner, 2026-12-25) |
+| **What the page could take from it** | a name search over entities; "what else is here" for any selection; a document's part inside a node; a selection's documents by date. A3 builds the operations only; the page's use of them is not part of it (the owner, 2026-12-24) |
 
 ### A4. Tool calling in the gateway
 
 | | |
 |---|---|
 | **Specification** | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
-| **Builds** | `tools`, `tool_choice`, `tool_calls`, `tool` messages and `replay` in the chat contract; the provider adapter's mapping; a chat route's `context_tokens`, listed with the routes; the stub's scripted tool calls; the contract file first. [Existing] The gateway's one chat adapter is of the `anthropic` type: when the agent's model is served by an OpenAI-compatible server, a chat adapter of that type with the same mapping is part of this increment |
-| **Gate** | the gateway's contract tests with the stub; one recorded exchange of two tool rounds with the provider, replayed unchanged, accepted |
-| **Tells us** | whether the provider accepts the replayed turn as the adapter stores it, with thinking on |
-| **Needs decided** | AG-7; the backend type of the agent's model, which says whether the second adapter is built (AG-9, AG-12) |
-| **When** | beside A1 to A3, as soon as AG-7 is accepted. It needs no scope, facet or description, and nothing but A5 calls it |
+| **Builds** | `tools`, `tool_choice`, `tool_calls`, `tool` messages and `replay` in the chat contract; the provider adapter's mapping; a chat route's `context_tokens`, listed with the routes; the stub's scripted tool calls; the contract file first. a second chat adapter with the same mapping, for OpenAI-compatible servers, beside the one of the `anthropic` type (the owner, 2026-12-24) |
+| **Gate** | the gateway's contract tests with the stub, on both backend types; with the provider, thinking on: exchanges of two tool rounds and more, each turn replayed unchanged and accepted, the history read from the cache, in at most 240 requests ([plan](../plans/scope-and-tool-calling.md), A4.4) |
+| **Tells us** | whether the provider accepts the replayed turn as the adapter stores it, with thinking on; what a round costs and takes as the history grows; whether a model writes the scope's grammar, and whether the provider takes its schema as a strict tool |
+| **Decided** | AG-7 (the owner, 2026-12-25) |
+| **When** | beside A3. It needs no scope, facet or description, and nothing but A5 calls it |
 
 ### A5. Agent service
 
@@ -130,16 +130,14 @@ Each is opened by evidence from A5, not by this plan:
 
 ## 4. Decisions before work
 
-AG-4 and AG-5 are accepted and built. What waits:
+AG-4 and AG-5 are accepted and built; AG-2, AG-3, AG-7, AG-11 and AG-14 were accepted on 2026-12-25 and are being
+built. What waits:
 
 | Before | Decision | Whose |
 |---|---|---|
-| A3 | AG-2, AG-3, AG-11: the scope and the tools as navigation operations; no SQL tool | the owner |
-| A4 | AG-7: tool calling in the gateway's contract | the owner |
-| A4, A5 | AG-12: the window of the agent's model. A profile per window size is specified; 64,000 tokens is the smallest with room to spare and 32,000 the floor. The model's backend type decides whether A4 builds a second chat adapter | the owner |
+| A5 | AG-12: the window of the agent's model. A profile per window size is specified; 64,000 tokens is the smallest with room to spare and 32,000 the floor. | the owner |
 | A5 | AG-1: question answering by an agent is in scope (closes O-6); AG-6; AG-8 | the owner |
 | binding an `agent` profile to a corpus | AG-9, and the gate of [Flows §7.4](05-reference-flows.md#74-the-gate) | the owner, on the measurements |
-| A3 | AG-14: a document's `date` and `kind`, read from its metadata by the scope and shown in results | the owner |
 | A5 | AG-13: a list is answered by the same loop, from a table note that the answer includes | the owner |
 | A5 | AG-15: the loop runs as a graph of the LangGraph library; the first version takes the graph, its state and its stream only | the owner: stated as the direction on 2026-12-24, if the design fits the library |
 | A5 | AG-16: the graph tools kept as one catalogue apart from the loop, so that a server for outside agents can be added later without a copy | the owner: stated as the direction on 2026-12-24 |
@@ -159,8 +157,8 @@ their changes; section 3 names the sections.
 | Increment | Documents | Contract files |
 |---|---|---|
 | A3 | [07](../ssd/services/07-navigation-ssd.md) §3, §6.1, §7 (the scope, five operations, scoped search), §10; [02](../ssd/services/02-ingestion-ssd.md) §5 and §6.4 and [10](../ssd/infrastructure/10-contracts-and-data-models.md) §8 (the two metadata keys; one lexical function; `growth_runs_v1` gains the consumer `navigation`); [11](../ssd/infrastructure/11-deployment-operations-ssd.md) §6 (the proxy's route) | `navigation.openapi.yaml` |
-| A4 | [08](../ssd/services/08-llm-gateway-ssd.md) §3, §6, §10 | `llm-gateway.openapi.yaml`; the routes files |
-| A5 | a new service specification from [Runtime](04-agent-runtime-ssd.md) and [Memory](03-working-memory-ssd.md); 10 §1 (the service id), §3 (the profile kind), §8 (consumers of the profile contracts); 11 (the deployable, its role, the proxy's route; its §6 too, if RQ-9 allows a corpus's text in traces); [01](../ssd/01-target-architecture.md) (the service list; O-6 closed); the [traceability matrix](../ssd/traceability-matrix.md); a decision record for AG-1 in [`adr`](../ssd/adr/README.md); [12](../ssd/12-implementation-roadmap.md) | `agent.openapi.yaml` (new) |
+| A4 | [08](../ssd/services/08-llm-gateway-ssd.md) §3, §6, §7, §10 | `llm-gateway.openapi.yaml` |
+| A5 | a new service specification from [Runtime](04-agent-runtime-ssd.md) and [Memory](03-working-memory-ssd.md); 10 §1 (the service id), §3 (the profile kind), §8 (consumers of the profile contracts); 11 (the deployable, its role, the proxy's route; its §6 too, if RQ-9 allows a corpus's text in traces); [01](../ssd/01-target-architecture.md) (the service list; O-6 closed); the [traceability matrix](../ssd/traceability-matrix.md); a decision record for AG-1 in [`adr`](../ssd/adr/README.md); [12](../ssd/12-implementation-roadmap.md) | `agent.openapi.yaml` (new); the routes files, a route for the caller `agent` with its model's window (AG-9) |
 
 Every schema change is a new migration; none edits an earlier one.
 

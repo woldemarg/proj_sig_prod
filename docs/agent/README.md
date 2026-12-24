@@ -5,9 +5,11 @@ the map: it looks at how documents are grouped, how entities are spread over the
 writes down what it found, and moves on. It also keeps the design of the node descriptions, which the agent and the map
 share.
 
-**Status on 2026-12-24.** The node descriptions, increments A1 and A2, are built, and the owner accepted their
-decisions, AG-4 and AG-5 ([plan](../plans/node-descriptions.md), [gates](../reports/node-descriptions.md)). Nothing of
-the agent itself is: its tools, memory and runtime are Proposed. The set sits beside [`docs/ssd/`](../ssd/README.md),
+**Status on 2026-12-25.** The node descriptions, increments A1 and A2, are built, and the owner accepted their
+decisions, AG-4 and AG-5 ([plan](../plans/node-descriptions.md), [gates](../reports/node-descriptions.md)). The
+decisions under the read tools and the gateway's tool calling, AG-2, AG-3, AG-7, AG-11 and AG-14, are accepted, and
+increments A3 and A4 are in work ([plan](../plans/scope-and-tool-calling.md)). The agent's memory and runtime are
+Proposed. The set sits beside [`docs/ssd/`](../ssd/README.md),
 which specifies the graph the agent reads and everything that is built, and follows its conventions.
 
 | Date | Revision |
@@ -16,6 +18,7 @@ which specifies the graph the agent reads and everything that is built, and foll
 | 2026-12-23 | after five reviews and the measurements of [Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus) |
 | 2026-12-24 | report questions: lists and comparisons walked as flows ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); the loop's library (AG-15, [Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)); the tools for outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)). Nothing of it was run on a corpus |
 | 2026-12-24 | reconciled with `docs/ssd` after A1 and A2: what is built is specified there, and this set keeps the reasons and what is still to be built |
+| 2026-12-25 | the decisions of A3 and A4 accepted, and the design corrected where their plan, read against the code, found it wrong or silent: a designation's lexemes, the divisor of `of_item`, entities without a form, offsets within a section, topics newer than the served run ([Toolset §4](01-toolset-ssd.md#4-the-scope), [§5](01-toolset-ssd.md#5-the-tools)); no fallback with tools, the cached history, the second adapter ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) |
 
 ---
 
@@ -104,11 +107,11 @@ contract files in the pull request that builds it, and until then is a proposal 
 
 The register, with recommendations and alternatives, is [Overview §10](00-agent-overview.md#10-decision-register).
 
-| Accepted and built | Awaiting the owner | Open until measured or needed |
-|---|---|---|
-| AG-4 how a node is described; AG-5 entity statistics in the passport | AG-1 the agent in scope (O-6); AG-2, AG-3 its tools and where they live; AG-6 its working memory; AG-7 tool calling in the gateway; AG-8 one loop; AG-11 no SQL tool; AG-12 small windows; AG-13 long lists; AG-14 a document's date and kind; AG-15 the loop's library; AG-16 the tools for outside agents | AG-9 the route's chat model; AG-10 notes that outlive a session |
+| Accepted and built | Accepted, in work | Awaiting the owner | Open until measured or needed |
+|---|---|---|---|
+| AG-4 how a node is described; AG-5 entity statistics in the passport | AG-2, AG-3 the agent's tools and where they live; AG-7 tool calling in the gateway; AG-11 no SQL tool; AG-14 a document's date and kind | AG-1 the agent in scope (O-6); AG-6 its working memory; AG-8 one loop; AG-12 small windows; AG-13 long lists; AG-15 the loop's library; AG-16 the tools for outside agents | AG-9 the route's chat model; AG-10 notes that outlive a session |
 
-What comes next is A3 (the scope and the tools that read, on AG-2, AG-3, AG-11 and AG-14) and A4 (tool calling in the
+In work are A3 (the scope and the tools that read, on AG-2, AG-3, AG-11 and AG-14) and A4 (tool calling in the
 gateway, on AG-7), side by side ([Roadmap §2](06-roadmap.md#2-increments-at-a-glance)).
 
 ---
