@@ -254,7 +254,7 @@ bound by no corpus; the default stays version 2. Its parameters beside those abo
 | `context.document_floor` | the part of a document's current chunks that must be in the topic for the document to come first among the sources | 0.2 |
 | `context.max_input_tokens` | as above; the instructions alone take about a fifth of it | 6,000 |
 | `output.lead_chars`, `output.body_chars` | the length bounds of the first paragraph, and of the whole text | `[80, 500]`, `[400, 3500]` |
-| `language` | the one language of the corpus's descriptions: `tag`; `name`, which the prompt asks for; `script`, by its name in Unicode (`LATIN`), which most of the text's letters must be of; and optionally `own` and `foreign`, letters that only this language uses and letters that only another language of its script uses. `passages`, version 2's value, is refused: the coordinator registers no profile of version 3 or later without the first three ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)), and a generation under one registered another way is `failed` (`profile_mismatch`) without a request | English |
+| `language` | the one language of the corpus's descriptions: `tag`; `name`, which the prompt asks for; `script`, by its name in Unicode (`LATIN`), which most of the text's letters must be of; and optionally `own` and `foreign`, letters that only this language uses and letters that only another language of its script uses. `passages`, version 2's value, is refused: the coordinator registers no profile of version 3 or later without the first three, or with a `script` that no letter's name begins with ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)), and a generation under one registered another way is `failed` (`profile_mismatch`) without a request | English |
 | `prewarm` | as above | the top level alone: `[2]`, 0, 10 |
 
 `context.parts`, `context.part_selection`, `context.missing_parts`, `context.shared` and `context.rest` belong to a
@@ -807,16 +807,18 @@ between `<source>` and `</source>`; the title is put on one line, and a closing 
 slash (section 4, Security). A line of the user template whose field the node's level does not have is left out: a topic
 has no shared terms, no ties, no part outside its sources' terms and no documents under its sources. The request is
 fitted as above, a source's text cut between two of its chunks, or inside the first one when that alone is over its
-share.
+share. The figures of a source that was cut stay the document's part in the topic, which is what its `share` stores and
+what a reader sees as the text's coverage; they do not say how much of that part the request holds.
 
 *The answer* is a first paragraph that stands alone, the lead, and at least two more, separated by empty lines, then the
 two closing lines. It is valid when the lead and the whole text are within `output.lead_chars` and `output.body_chars`;
 most of its letters are of `language.script` and, when the profile gives `own` and `foreign`, it holds more of the first
 than of the second, which is a count and not a ban, since a text may quote a title; every mark `[n]` is a source's
 number; every paragraph after the first, the last excepted, carries one; and `Links:` names only neighbours. Several
-numbers in one bracket, `[1, 2]`, are stored as a mark each; any other bracket with a number in it, as `[1-3]`, is a
-miss, since a reader would take it for a mark and nothing resolves it. A miss takes the one repair, which states it, and the
-repair is held to the same rules, the language's too: version 3 has no node whose language is in doubt.
+numbers in one bracket, `[1, 2]`, are stored as a mark each, and a number in another script's digits as `[n]`; any
+other bracket with a number in it, as `[1-3]`, is a miss, since a reader would take it for a mark and nothing resolves
+it. A miss takes the one repair, which states it, and the repair is held to the same rules, the language's too: version
+3 has no node whose language is in doubt.
 
 *The row* stores the sources (section 5) and, in `usage`, `language_misses` and `mark_misses`, 1 when the first answer
 failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold. The

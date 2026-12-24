@@ -25,8 +25,10 @@ SELECT c.document_id, d.title, c.chunk_id, c.section_id, c.ordinal, c.char_start
 FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d USING (document_id)
 WHERE c.corpus_id = %(corpus)s AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
 """
-# A topic's documents without navigation's `document_share`, whose join reads every membership of all of them
-RANKED = f"SELECT document_id, title, chunks, share, current_chunks FROM ({documents.RANKED}) AS ranked"
+# A topic's documents without navigation's `document_share`, whose join reads every membership of all of them; in the
+# rank's order, which a subquery's own ORDER BY does not promise
+RANKED = f"""SELECT document_id, title, chunks, share, current_chunks FROM ({documents.RANKED}) AS ranked
+ORDER BY share DESC, document_id"""
 MEMBERS = f"""{PLACED}
     AND c.document_id = ANY(%(documents)s)
     AND EXISTS (SELECT FROM graph_api.chunk_concepts_v1 m

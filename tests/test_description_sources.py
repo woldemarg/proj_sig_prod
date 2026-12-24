@@ -126,6 +126,10 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(*BY_FOUR), (TEXT, [])),
         (paragraphs(*BY_FOUR) + " 4, 3, 4", (TEXT, [4, 3])),
         (paragraphs(LEAD, JOINED.replace("[1]", "[1, 2]"), PARTS, REST), (TEXT.replace("[1]", "[1][2]", 1), [])),
+        (
+            paragraphs(LEAD, JOINED.replace("[1]", "[\u0661]"), PARTS.replace("[1]", "[01, \u0662]"), REST),
+            (TEXT.replace(PARTS, PARTS.replace("[1]", "[1][2]")), []),
+        ),  # one spelling of a mark, in any script's digits
         (paragraphs(*BY_FOUR).replace("\n\n", "\r\n \r\n"), (TEXT, [])),
         (paragraphs(LEAD, JOINED, REST * 3), ("\n\n".join((LEAD, JOINED, REST * 3)), [])),  # two after the first
         (paragraphs(LEAD, " ".join((JOINED, PARTS, REST))), "2 paragraphs"),
@@ -222,6 +226,8 @@ def test_the_stub_s_summary_is_valid_under_version_3_too() -> None:
         ({"prompt": {"version": 4}}, False),
         ({"prompt": {"version": 3}, "language": {"tag": "en", "name": "English"}}, False),
         ({"prompt": {"version": 3}, "language": {"tag": "en", "name": "", "script": "LATIN"}}, False),
+        ({"prompt": {"version": 3}, "language": LANGUAGE | {"script": "LATN"}}, False),  # no letter's name begins so
+        ({"prompt": {"version": 3}, "language": LANGUAGE | {"script": "latin"}}, True),
         ({"prompt": {"version": 4}, "language": LANGUAGE}, False),  # none this release generates
         ({"prompt": {"version": 0}}, False),
         ({"prompt": {"version": "3"}, "language": LANGUAGE}, False),

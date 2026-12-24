@@ -97,7 +97,7 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 LABEL_TERMS, LABEL_CHARS = 3, 100  # the top terms that name a neighbour without a title; a label's length
 MARK = re.compile(r"\[(\d+)\]")  # a source's number in a text of version 3
-MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)+)\]")  # several in one bracket, stored as a mark each
+MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # one or several numbers in any script's digits, stored as `[n]` each
 NUMBERED = re.compile(r"\[[^\[\]]*\d[^\[\]]*\]")  # any bracket with a number in it, which a reader takes for a mark
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 FIELD = re.compile(r"{(\w+)}")
@@ -362,7 +362,7 @@ def sourced(
     """Version 3's answer (06 §7.5, PL-138) read against its `count` sources and the `listed` nodes numbered after
     them: its title, its paragraphs separated by an empty line and its link numbers, or `Invalid` naming what fails."""
     title, body, numbers = parsed(text, finish)
-    body = MARKS.sub(lambda several: "".join(f"[{n}]" for n in re.findall(r"\d+", several[1])), body)
+    body = MARKS.sub(lambda marks: "".join(f"[{int(n)}]" for n in re.findall(r"\d+", marks[1])), body)
     paragraphs = [p.strip() for p in re.split(r"\n[ \t\r]*\n", body) if p.strip()]
     body = "\n\n".join(paragraphs)
     if len(paragraphs) < 3:
