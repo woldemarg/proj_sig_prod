@@ -3,10 +3,13 @@ the bound one reads as `stale` in `summaries_v1`, and every change of a passport
 `updated_at` (PL-58), a write of the same values or of a request count alone none (PL-73). Rows are planted: the
 passport jobs write them from WP7.3, the generation from Stage 8."""
 
+from typing import Any
+
 import psycopg
 import pytest
 from pgtest import connect, needs_database, rows
 from pipelinetest import bind
+from psycopg.types.json import Jsonb
 
 pytestmark = needs_database
 STATES = "SELECT corpus_id, node_ref, state FROM description_api.summaries_v1 ORDER BY 1, 2"
@@ -53,6 +56,40 @@ def test_a_summary_of_another_profile_than_the_bound_one_reads_as_stale(url: str
         ("c", "concept:5", "failed"),
         ("c", "concept:6", "closed"),
     ]
+
+
+def test_a_fresh_description_is_upgradable_while_a_part_read_as_its_passport_has_a_fresh_one(url: str) -> None:
+    with connect(url) as admin:
+        admin.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 't')")
+    bound = bind(url, summary={"stale_shift": 0.2})["summary"]
+    other = bind(url, "d", "q", summary={})["summary"]
+    upgradable = "SELECT upgradable FROM description_api.summaries_v1 WHERE node_ref = 'community:9'"
+    source = {"ref": "concept:1", "title": "t", "share": 1.0}
+
+    def read(sources: list[dict[str, Any]] | None, part: str, whole: str = "fresh", of: str = bound) -> bool:
+        with connect(url) as admin:
+            admin.execute("DELETE FROM description.summaries")
+            summary(admin, "community:9", bound, whole)
+            if part != "absent":
+                summary(admin, "concept:1", of, part)
+            given = None if sources is None else Jsonb(sources)
+            admin.execute("UPDATE description.summaries SET sources = %s WHERE node_ref = 'community:9'", (given,))
+        [(found,)] = rows(url, upgradable)
+        return bool(found) if found is not None else pytest.fail("upgradable is null")
+
+    passport = [source | {"as": "passport"}]
+    assert read(passport, "fresh") is True
+    assert not any(read(passport, part) for part in ("absent", "stale", "generating", "failed", "closed"))
+    assert not read(passport, "fresh", of=other)  # written under another profile: it reads as stale
+    assert not any(read(passport, "fresh", whole) for whole in ("stale", "generating", "failed"))
+    assert not read([source | {"as": "description"}], "fresh")  # as a rewrite stores it
+    assert not read([source | {"ref": "concept:2", "as": "passport"}, source], "fresh")
+    assert not read(None, "fresh") and not read([], "fresh")  # an earlier version's summary
+    with connect(url) as admin, pytest.raises(psycopg.errors.CheckViolation):  # one such row would break every read
+        admin.execute("UPDATE description.summaries SET sources = 'null'")
+    with connect(url, "coordinator") as conn:
+        conn.execute("DELETE FROM pipeline.corpus_profiles WHERE corpus_id = 'c' AND kind = 'summary'")
+    assert not read(passport, "fresh")  # nothing is bound, so nothing would write it
 
 
 @pytest.mark.parametrize("table", ["passports", "summaries"])

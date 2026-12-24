@@ -25,6 +25,10 @@ EPOCH = """
 INSERT INTO graph.epochs (corpus_id, epoch, cause, through_batch_seq, growth_run, counts, thresholds)
 VALUES ('c', %s, 'batch', %s, %s, '{}', '{}')
 """
+MEMBERSHIP = (
+    "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
+    " VALUES ('c', %s, %s, 1, %s, 1)"
+)
 JOBS = "SELECT job_id::text, status, result, error FROM pipeline.jobs WHERE job_type = %s ORDER BY enqueue_seq"
 PASSPORT = """
 INSERT INTO description.passports (corpus_id, node_ref, top_terms, top_entities, medoid_chunks, member_count,
@@ -248,6 +252,23 @@ def corpus(url: str, serve: bool = True) -> SimpleNamespace:
     if serve:
         assert built(url, packed, r1, 1)[0] == "succeeded"
     return SimpleNamespace(**vars(g), **ids, r1=r1, packed=packed, summary=bound["summary"])
+
+
+def shared(url: str) -> SimpleNamespace:
+    """`corpus` with document `b` in k1 (b0 0.6) and k3 (b0 0.3, tied with a1 0.3), and a1 in k2 (0.85); heavier
+    memberships that do not count: b's retired b1 and document `u`'s unsealed chunk in k1, and a2 in `gone`, of the
+    retired growth run (in m2). Current weights: k1 a 1.9 (a0 0.9), b 0.6; k2 a 1.25 (a1 0.85); k3 a 0.3, b 0.3;
+    m1 (k1, k2) a 3.15, b 0.6, its heaviest chunk of `a` a1 by its sum 1.35 (a0's single 0.9 is larger); t1 (m1; m2)
+    a 3.45, b 0.9; each document's own weights a 3.45, b 0.9."""
+    m = corpus(url)
+    with connect(url) as admin:
+        admin.cursor().executemany(
+            MEMBERSHIP,
+            [(m.b0, m.k1, 0.6), (m.b0, m.k3, 0.3), (m.a1, m.k3, 0.3), (m.a1, m.k2, 0.85)]
+            + [(m.b1, m.k1, 5.0), (m.unsealed, m.k1, 5.0), (m.a2, m.gone, 9.0)],
+        )
+        ids = dict(admin.execute("SELECT external_id, document_id FROM ingestion.documents").fetchall())
+    return SimpleNamespace(**vars(m), doc_a=ids["a"], doc_b=ids["b"])
 
 
 def continued(url: str, run: str, epoch: int) -> str:

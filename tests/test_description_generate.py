@@ -27,6 +27,7 @@ from descriptiontest import (
     LEASE,
     REJECTED,
     SIZE,
+    SOURCED,
     USAGE,
     Chat,
     asked,
@@ -446,7 +447,7 @@ def medoids_of(url: str) -> dict[str, list[int]]:
 
 
 @needs_database
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_a_community_lists_its_largest_children_as_its_parts_before_its_bridges_or_after_them_under_version_1(
     url: str, growth: str, version: int
 ) -> None:
@@ -462,8 +463,11 @@ def test_a_community_lists_its_largest_children_as_its_parts_before_its_bridges_
         admin.execute("UPDATE description.summaries SET title = 'A titled node' WHERE node_ref = %s", (titled,))
     checked = 0
     for community, bridges, children in found:
-        made = built(url, community, V1 if version == 1 else CONFIG)
-        if version == 1:  # its children among its neighbours, after its bridges, each named by a title it has
+        made = built(url, community, {1: V1, 2: CONFIG, 3: SOURCED}[version])
+        if version == 3:  # its bridges alone, numbered after its sources
+            assert made.neighbours == bridges[:count] and made.fields["parts"] == "none"
+            assert not bridges or made.fields["neighbours"].startswith(f"{len(made.sources or []) + 1}. ")
+        elif version == 1:  # its children among its neighbours, after its bridges, each named by a title it has
             assert made.neighbours == bridges[:count] + children[:count] and made.fields["parts"] == "none"
         else:  # its parts first, named by their terms, then its bridges, in one numbering
             parts = children[:many]

@@ -30,8 +30,9 @@ from pgtest import connect, role_url, rows
 from pipelinetest import bind, envelope, publish
 from psycopg.types.json import Jsonb
 
-[PASSPORT, SUMMARY_PROFILE] = profile_set("ig_description")
+[PASSPORT, SUMMARY_PROFILE, SOURCED_PROFILE] = profile_set("ig_description")
 SUMMARY: dict[str, Any] = SUMMARY_PROFILE["config"]
+SOURCED: dict[str, Any] = SOURCED_PROFILE["config"]  # the prompt's version 3
 LEASE, COOLDOWN = dt.timedelta(minutes=5), dt.timedelta(hours=1)
 REJECTED = httpx.Response(422, json={"error": {"code": "content_rejected", "message": "declined", "retryable": False}})
 CONFIG: dict[str, Any] = PASSPORT["config"]

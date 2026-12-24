@@ -30,7 +30,7 @@ from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request, Response
-from ig_common import gateway, http
+from ig_common import documents, gateway, http
 from ig_common.http import Connection, CorpusId
 from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
@@ -77,7 +77,7 @@ READS = {
     "description_api.passports_v1": "node_ref corpus_id top_terms top_entities medoid_chunks basis passport_profile"
     " updated_at entity_profile",
     "description_api.summaries_v1": "node_ref corpus_id state title text links basis summary_profile generated_at"
-    " updated_at",
+    " updated_at sources upgradable",
     "navigation.served": "corpus_id run_id layout_profile",  # its own tables, from 0032 (PL-79)
     "navigation.layouts": "corpus_id run_id layout_profile status built_at metrics",
     "navigation.layout_nodes": "corpus_id run_id layout_profile node_ref level parent_ref x y r",
@@ -536,7 +536,7 @@ def get_node_documents(
     shown(conn, corpus, [ref], basis.run_id)
     most = min(limit or request.app.state.bounds[0], request.app.state.bounds[0])
     named = {"corpus": corpus, "run": basis.run_id, "type": ref[0], "id": ref[1], "cover": coverage, "limit": most + 1}
-    rows = conn.execute(served.DOCUMENTS, named).fetchall()
+    rows = conn.execute(documents.RANKED, named).fetchall()
     items = [NodeDocument(document=ChunkDocument(**row), **row) for row in rows[:most]]
     total = rows[0]["total"] if rows else 0
     return NodeDocuments(node_ref=node_ref, items=items, truncated=len(rows) > most, total=total, basis=basis)

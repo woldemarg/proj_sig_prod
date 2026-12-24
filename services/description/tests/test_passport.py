@@ -48,7 +48,7 @@ def test_terms_are_the_grams_of_the_word_list_line_by_line_without_those_that_ho
 
 
 def test_a_stop_word_in_any_case_form_is_not_counted_and_a_content_word_with_its_lemma_is() -> None:
-    [passport, _] = profile_set("ig_description")
+    [passport, *_] = profile_set("ig_description")
     stop = stop_words(passport["config"]["terms"], None)  # the default profile's union of its three lists
     for text, content in (
         ("The quens of their velto, and its quen", "quens velto quen"),
