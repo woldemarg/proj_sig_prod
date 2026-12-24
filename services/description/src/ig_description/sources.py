@@ -398,7 +398,7 @@ def _led(leading: Mapping[str, Sequence[tuple[Any, ...]]], shared: bool) -> str:
 
 
 def _tied(numbers: Mapping[int, int], ties: Mapping[tuple[int, int], Sequence[float]]) -> str:
-    """The described parts' ties by their numbers, beside the heaviest inside the community; a tie's two terms where
+    """The described parts' ties by their marks, beside the heaviest inside the community; a tie's two terms where
     names weigh in one of them."""
     if len(numbers) < 2:
         return "none: there is one source"
@@ -408,7 +408,7 @@ def _tied(numbers: Mapping[int, int], ties: Mapping[tuple[int, int], Sequence[fl
         weight, semantic, entity = ties.get((a, b), (0, 0, 0))
         two = f" (by content {semantic:.2f}, by names {entity:.2f})" if by_names else ""
         lines.append((sorted((numbers[a], numbers[b])), f"{weight:.2f}{two}" if weight else "none"))
-    told = "; ".join(f"{a} and {b}: {said}" for (a, b), said in sorted(lines))
+    told = "; ".join(f"[{a}][{b}] {said}" for (a, b), said in sorted(lines))
     heaviest = max((weight for weight, *_ in ties.values()), default=0)
     return told + (f"; the heaviest between two parts of the subject: {heaviest:.2f}" if heaviest else "")
 
@@ -432,7 +432,7 @@ def _under(read: Sequence[Row], below: Mapping[str, Row], chunks: Mapping[int, R
     documents = [under(passport, passport["described"]) for passport in read]
     listed = [sorted(of, key=of.__getitem__, reverse=True)[:count] for of in documents]
     titles = ("; ".join(line(title)[:LABEL_CHARS] for title in of) or "none" for of in listed)
-    return " | ".join(f"{number}: {of}" for number, of in enumerate(titles, 1))
+    return " | ".join(f"[{number}] {of}" for number, of in enumerate(titles, 1))
 
 
 def _by_document(rows: Sequence[Row]) -> dict[Any, list[Row]]:

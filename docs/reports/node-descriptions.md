@@ -244,3 +244,28 @@ and decides**: whether version 3 becomes the default, three or five parts, `larg
 mark, and numbers the request does not hold, by arm, and how many of 20 such numbers are real misses; texts rejected
 after the repair; the pre-warm's time, and beside it version 2's, computed as its 37 nodes at the time per call of arm
 V2 over the four slots; titles whose script is not the profile's.
+
+### A change made before the arms (2026-12-24)
+
+**Step 2 found a fault in version 3.** A cold topic and a cold community took one call each, but both cold domains were
+refused twice and stayed without a text: a paragraph of theirs held no mark. No arm had run yet. The step's figures,
+from before the change, are 8 requests: one for each topic and community, two for each domain, none for a repeat.
+
+The fault was measured on 24 nodes that are not in the sample: the twelve domains it leaves out and the twelve largest
+of the other communities. Each was asked for as the service asks, with one repair, and nothing was stored.
+
+| The request | First answers accepted | Accepted after the repair | Refused first for no mark | Requests |
+|---|---|---|---|---|
+| as shipped | 5 of 24 | 13 of 24 | 17 | 43 |
+| the rule said more plainly in the system text | 4 | 12 | 13 | 44 |
+| and marks in the request's ties and documents, the rule once more at its end | 16 | 23 | 3 | 32 |
+| and a neighbouring subject told apart from a part | 20 | 24 | 2 | 28 |
+| the same again | 18 | 22 | 2 | 30 |
+
+The model wrote the paragraph on what the sources share from the ties and the shared terms, which named the sources by
+plain numbers, and it wrote "the first source" in words. The rule of the marks stood thousands of tokens before its
+answer. The last wording is now the shipped `summary:v3` (PL-143). What is still refused is mostly a mark on a
+neighbouring subject, which the repair corrects in most cases.
+
+**What this changes in the rules.** Nothing in the seven rules, the sample or the arms. The arms of version 3 run under
+the corrected prompt, and steps 2 and 3 are counted under it. The probe's 177 requests are in the ledger.

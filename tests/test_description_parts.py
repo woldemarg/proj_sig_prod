@@ -237,20 +237,20 @@ def test_the_ties_are_the_run_s_beside_its_heaviest_and_a_names_term_is_told_whe
         )
         for one, other, content, name in edges:
             admin.execute(put, (run, min(one, other), max(one, other), content + name, content, name))
-    told = "1 and 2: 0.50; 1 and 3: 0.25; 2 and 3: none; the heaviest between two parts of the subject: 0.75"
+    told = "[1][2] 0.50; [1][3] 0.25; [2][3] none; the heaviest between two parts of the subject: 0.75"
     assert section(asked_for(url, community), "Ties between the sources") == told
     two = section(asked_for(url, community, parts=2, children=0), "Ties between the sources")
     assert two == "1 and 2: 0.50; the heaviest between two parts of the subject: 0.75"  # of two parts not listed
     untied = section(
         asked_for(url, community, part_selection="diverse", parts=2, children=2), "Ties between the sources"
     )
-    assert untied == "1 and 2: none; the heaviest between two parts of the subject: 0.75"
+    assert untied == "[1][2] none; the heaviest between two parts of the subject: 0.75"
     diverse = built(url, community, part_selection="diverse", parts=2, children=2).sources
     assert diverse is not None and [s["ref"] for s in diverse] == [parts[0], parts[3]]  # the only one untied to it
     with connect(url) as admin:
         admin.execute("UPDATE analytics.supergraph_edges SET w_semantic = 0.125, w_entity = weight - 0.125")
     told = section(asked_for(url, community), "Ties between the sources")
-    assert told.startswith("1 and 2: 0.50 (by content 0.12, by names 0.38); ") and "2 and 3: none;" in told
+    assert told.startswith("[1][2] 0.50 (by content 0.12, by names 0.38); ") and "[2][3] none;" in told
     domain, _, below = next(f for f in found if f[2][0].startswith("community") and len(f[2]) > 1)
     lo, hi = sorted(map(key, below[:2]))
     [(weight,)] = rows(
@@ -261,7 +261,7 @@ def test_the_ties_are_the_run_s_beside_its_heaviest_and_a_names_term_is_told_whe
         lo,
         hi,
     )
-    assert section(asked_for(url, domain), "Ties between the sources").startswith(f"1 and 2: {weight:.2f};")
+    assert section(asked_for(url, domain), "Ties between the sources").startswith(f"[1][2] {weight:.2f};")
 
 
 @needs_database
@@ -324,8 +324,8 @@ def test_the_documents_under_the_parts_are_those_their_texts_were_written_from(u
 
     def documents(node: str, **context: Any) -> list[list[str]]:
         lines = section(asked_for(url, node, **context), "Documents under the sources").split(" | ")
-        assert [line.split(": ", 1)[0] for line in lines] == [str(n) for n in range(1, len(lines) + 1)]
-        return [line.split(": ", 1)[1].split("; ") for line in lines]
+        assert [line.split(" ", 1)[0] for line in lines] == [f"[{n}]" for n in range(1, len(lines) + 1)]
+        return [line.split(" ", 1)[1].split("; ") for line in lines]
 
     assert [sorted(of) for of in documents(domain, documents=9)] == [titles[part] for part in below]
     put = (

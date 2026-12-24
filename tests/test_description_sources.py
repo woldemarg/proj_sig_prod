@@ -142,11 +142,12 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(LEAD, JOINED, PARTS, REST * 40), "its text has"),
         (
             paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST),
-            r"its text marks \[3\], and its sources are 1 to 2",
+            "its text marks 3, and its sources are 1 to 2",
         ),
-        (paragraphs(LEAD, JOINED, PARTS, REST + " [0]"), r"its text marks \[0\]"),  # the last paragraph's too
-        (paragraphs(LEAD, JOINED, PARTS.replace(" [1]", ""), REST), r"its paragraphs \[3\] name no source"),
-        (paragraphs(LEAD, JOINED.replace(" [1]", ""), PARTS, REST), r"its paragraphs \[2\] name no source"),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [0]"), "its text marks 0, and"),  # the last paragraph's too
+        (paragraphs(LEAD, JOINED, PARTS.replace(" [1]", ""), REST), "its paragraphs 3 have no mark"),
+        (paragraphs(LEAD, JOINED.replace(" [1]", ""), PARTS, REST), "its paragraphs 2 have no mark"),
+        (paragraphs(LEAD, *[JOINED.replace(" [1]", "")] * 2, REST), "its paragraphs 2, 3 have no mark"),
         (paragraphs(LEAD, JOINED + " [1-9]", PARTS + " [^9]", REST), r"its text holds \[1-9\], \[\^9\]: a mark"),
         (paragraphs(LEAD, JOINED + " [source 1]", PARTS, REST), r"its text holds \[source 1\]"),
         (paragraphs(LEAD, JOINED + " […] [sic]", PARTS, REST), (TEXT.replace(JOINED, JOINED + " […] [sic]"), [])),
@@ -161,7 +162,7 @@ def test_a_description_is_valid_in_its_shape_with_marks_that_name_its_sources(
     if isinstance(found, str):
         with pytest.raises(generate.Invalid, match=found) as raised:
             generate.sourced(text, "stop", 2, 2, OUTPUT, LANGUAGE)
-        assert raised.value.check == ("mark" if re.search("marks|a mark|holds|name no source", found) else None)
+        assert raised.value.check == ("mark" if re.search("marks|holds|no mark", found) else None)
     else:
         assert generate.sourced(text, "stop", 2, 2, OUTPUT, LANGUAGE) == ("Meetings by a lake", *found)
 
@@ -332,7 +333,7 @@ def test_a_topic_is_written_from_its_documents_in_one_call_and_its_row_keeps_the
 @pytest.mark.parametrize(
     ("first", "said", "counted"),
     [
-        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its text marks [3]", "mark_misses"),
+        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its text marks 3, and", "mark_misses"),
         (paragraphs(UKRAINIAN, *[UKRAINIAN] * 4), "Cyrillic script, not in English", "language_misses"),
         (paragraphs(LEAD, REST), "2 paragraphs", None),
     ],

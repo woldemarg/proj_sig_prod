@@ -364,9 +364,14 @@ def sourced(
     if unread := [b for b in NUMBERED.findall(body) if not MARK.fullmatch(b)]:
         raise Invalid(f"its text holds {', '.join(unread)}: a mark is one source's number in brackets, as [1]", "mark")
     if outside := sorted({n for n in map(int, MARK.findall(body)) if not 1 <= n <= count}):
-        raise Invalid(f"its text marks {outside}, and its sources are 1 to {count}", "mark")
-    if bare := [n for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
-        raise Invalid(f"its paragraphs {bare} name no source in square brackets", "mark")
+        told = ", ".join(map(str, outside))  # without brackets: a list's would read as a mark
+        raise Invalid(f"its text marks {told}, and its sources are 1 to {count}", "mark")
+    if bare := [str(n) for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
+        raise Invalid(
+            f"its paragraphs {', '.join(bare)} have no mark: the number of each source they speak of goes in square"
+            " brackets after the statement, as [1]",
+            "mark",
+        )
     if outside := [n for n in numbers if not count < n <= count + listed]:
         raise Invalid(f"`Links:` names {outside}, not in the list {count + 1} to {count + listed}")
     return title, body, numbers

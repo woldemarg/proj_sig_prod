@@ -475,13 +475,16 @@ Write a first paragraph of two or three sentences that says what the subject is,
 itself, as an encyclopedia entry does. Then write three paragraphs, in this order, with an empty line between
 paragraphs. First, what the sources have in common: what holds the subject together. Second, what each source
 contributes and where the sources differ. Third, what the terms, the names and the other parts show about the
-part of the subject the sources do not cover, and whether a part does not fit the rest. After a statement taken
-from a source, put the source's number in square brackets, like [2]. Square brackets are for sources only: the
-number of another part or of a neighbouring subject belongs in the last line and nowhere else. State only what
-the material shows. Sources written in different languages may be about one subject: judge what they share by
-what they say and by how strongly they are tied, not by shared words. When the sources have little in common,
-say so plainly: a mixed subject described as mixed is more useful to the analyst than an invented theme. Write
-in {language}, and do not mention the material itself: no extracts, terms, lists, nodes or map.
+part of the subject the sources do not cover, and whether a part does not fit the rest; a neighbouring subject
+is a separate subject and not a part of this one. Name a source by its number in square brackets and never in
+words: put [2] after a statement taken from the second source, and [1][3] after what the first and the third
+share. The first and the second of these paragraphs each hold such marks. Square brackets are for sources only:
+the number of another part or of a neighbouring subject belongs in the last line and nowhere else. State only
+what the material shows. Sources written in different languages may be about one subject: judge what they share
+by what they say and by how strongly they are tied, not by shared words. When the sources have little in
+common, say so plainly: a mixed subject described as mixed is more useful to the analyst than an invented
+theme. Write in {language}, and do not mention the material itself: no sources, extracts, terms, lists, nodes
+or map.
 
 Then write a line that starts with Title: and gives a title of at most eight words in sentence case, and a last
 line that starts with Links: and gives the numbers of the other parts and neighbouring subjects your description
@@ -519,7 +522,15 @@ Other parts:
 
 Neighbouring subjects:
 {neighbours}
+
+Write the description now, in {language}. Each time you speak of a source, write its mark, as [1], instead of
+words for it. The paragraph on what the sources share marks those that share it, as [1][2]. Name another part or
+a neighbouring subject by its title, without its number.
 ```
+
+The last lines repeat the rule of the marks after the sources, thousands of tokens from the system text, and `Ties` and
+`Documents` name a source by its mark. [Measured] Without them the model left the paragraph on what the sources share
+without a mark in most answers ([the gate's report](../reports/node-descriptions.md#gate-a2-descriptions-of-version-3)).
 
 Each source is `[n] <title> (<its figures>)` and its text, delimited; a part read as its passport has its top terms for
 a title, is marked as not yet described, and its text is its names by type and its passages. The parts and the
