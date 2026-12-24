@@ -321,6 +321,9 @@ def test_a_lexical_function_is_called_by_its_callers_only(url: str, function: st
         ("word", ["word", "Words"], ["sword", "wor"]),  # a word, by its beginning, in any case
         ("слово", ["Слово", "словом"], ["слов"]),
         ("AB-14", ["AB-14", "ab-14", "AB-14.02/C", "AB-14.03/C", "AB-14/C"], ["AB-15", "XAB-14", "AB 14", "AB-1"]),
+        ("AB-14", ["AB-14C", "AB-14.02.03", "AB-14-02", "AB 14.5"], ["AB 14C", "x/AB-14"]),  # split in another way
+        ("AB-14.02", ["AB-14.02C", "AB-14.02.1"], ["AB-14.2", "AB-14.03.1"]),
+        ("AB-CD-14", ["AB-CD-14", "AB-CD-14C"], ["AB-CD-15", "AB-CE-14"]),
         ("AB-14.02/C", ["AB-14.02/C"], ["AB-14.03/C", "AB 14.02 C", "AB-14.02"]),
         ("ab-cd", ["ab-cd", "ab-cde", "ab-cd-ef"], ["ab cd", "ab-ce", "abx-cd"]),  # indexed whole and in its parts
         ("14-14", ["14-14", "14-145"], ["145-14"]),  # its first part is also how it ends

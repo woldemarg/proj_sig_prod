@@ -4,7 +4,7 @@ holds. The fixture's tests hold navigation's statements to it, and the gate of i
 (docs/plans/scope-and-tool-calling.md, A3.7).
 
 It shares no statement and no function with the service. The words of a text are its lexemes, read from ingestion's
-table: no contract shows them, so the connection is an administrator's.
+table: no contract shows them, so the connection is an administrator's. `written` reads the texts instead.
 """
 
 import random
@@ -81,8 +81,9 @@ class Corpus:
         return {chunk for concept in concepts for chunk in self.weight.get(concept, ())}
 
     def holding(self, item: str) -> set[int]:
-        """The current chunks that hold a word beginning with `item`, or `item` as a designation: its lexemes at the
-        distances the index gives them, those that end it by their beginning."""
+        """The current chunks that hold a word beginning with `item`, or `item` as a designation: a lexeme that begins
+        with the whole of it, or its lexemes at the distances the index gives them, those that end it by their
+        beginning; a signed number that is the last also without its sign and before a point."""
         query = "SELECT at, lexeme FROM unnest(to_tsvector('simple', %s)), unnest(positions) at ORDER BY at"
         wanted = self.conn.execute(query, (item,)).fetchall()
         if not wanted:
@@ -100,15 +101,27 @@ class Corpus:
             (self.corpus, wanted[0][1]),
         ).fetchall()
 
+        series = f"{last[1:]}." if re.match("-[0-9]", last) else None
+
         def at_place(held: dict[str, str], place: int, lexeme: str, begins: bool) -> bool:
             there = held.get(str(place), "")
-            return there.startswith(lexeme) if begins else there == lexeme
+            unsigned = lexeme == last and series is not None and there.startswith(series)
+            return unsigned or (there.startswith(lexeme) if begins else there == lexeme)
 
         return {
             chunk
             for chunk, held in found
-            if any(all(at_place(held, int(start) + gap, w, begins) for gap, w, begins in parts) for start in held)
+            if any(word.startswith(lower) for word in held.values())
+            or any(all(at_place(held, int(start) + gap, w, begins) for gap, w, begins in parts) for start in held)
         }
+
+    def written(self, item: str) -> set[int]:
+        """The current chunks whose text holds `item` as it is written, letter case aside, where a word begins: told
+        from the text alone, so that it does not share a mistake with what reads the index. The two differ where the
+        index joins what stands before the item to it, as in a path or an address."""
+        query = f"SELECT chunk_id, text FROM ingestion_api.chunks_v1 WHERE {CURRENT}"
+        begins = re.compile(rf"(?<![^\W_]){re.escape(item)}", re.IGNORECASE)
+        return {chunk for chunk, text in self.conn.execute(query, (self.corpus,)) if begins.search(text)}
 
     def clause(self, clause: dict[str, Any]) -> set[int]:
         """The current chunks that satisfy one clause."""

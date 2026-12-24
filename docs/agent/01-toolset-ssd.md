@@ -123,12 +123,16 @@ as `AB-14.02/C`, at least three letters and digits in all. [Existing] The lexica
 marks, here into `ab`, `-14.02` and `/c`: no lexeme begins with the whole, and its pieces are too short or too common to
 look for one by one. A designation of letters alone is held whole and in parts: `ab-cd` is `ab-cd`, `ab` and `cd`. A
 designation is therefore matched as written: its lexemes at the distances the index gives them, and every lexeme that
-ends the designation, the whole one too, matched by its beginning. So `AB-14` meets `AB-14.02/C` and the rest of its
-series. [Measured] Thirteen cases tried on the index's own splitting all come out so: the designation meets itself, and
-meets neither a neighbouring one (`AB-14.03/C`) nor the same one written with spaces. That last case is the limit: a
-designation written in another way is another item of the clause, and the model lists the ways it has seen (TQ-9). A
-mark the index does not keep, such as an apostrophe, is not told from a space. A number written in groups is split and
-matched the same way.
+ends the designation, the whole one too, matched by its beginning. So `AB-14` meets `AB-14.02/C`. The rest of its series
+may be split in another way, and the rule follows it: `AB-14C` is one lexeme more, held whole, and is met by a lexeme
+that begins with the whole item; `AB-14.02.03` loses its sign, and is met by its number without the sign and before a
+point. [Measured] Of 805 forms made of 35 items and 23 continuations each item meets every one of its own, and it meets
+neither a neighbouring designation (`AB-14.03/C` for `AB-14.02/C`) nor the same one written with spaces. Two limits
+stay. A designation written in another way is another item of the clause, and the model lists the ways it has seen
+(TQ-9). And where the index joins what stands before a designation to it, as in a path (`x/AB-14`), the item does not
+begin the lexeme and is not met. A mark the index does not keep, such as an apostrophe, is not told from a space, nor is
+a sign before a number with a point in it: `AB-14` meets `AB 14.5`. A number written in groups is split and matched the
+same way.
 
 **At the level of the document.** With `within: document` a chunk satisfies a `mentions` or a `text` clause when a
 current chunk of its document does. Two such clauses hold for a chunk whose document satisfies each, in whatever

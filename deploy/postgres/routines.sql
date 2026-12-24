@@ -49,14 +49,20 @@ CREATE OR REPLACE FUNCTION ingestion_api.lexical_match_v1(corpus_id text, words 
 AS $function$
 DECLARE
     asked tsquery := (
-        SELECT string_agg('(' || i.phrase || ')', ' | ')::tsquery
+        SELECT string_agg('(' || i.phrase || ')'
+                          || CASE WHEN i.lexemes > 1
+                                  THEN ' | ' || array_to_tsvector(ARRAY[lower(w.word)])::text || ':*' ELSE '' END,
+                          ' | ')::tsquery
         FROM unnest(words) AS w (word) CROSS JOIN LATERAL (
             SELECT string_agg(
-                       coalesce(' <' || l.place - l.before || '> ', '') || array_to_tsvector(ARRAY[l.lexeme])::text
+                       coalesce(' <' || l.place - l.before || '> ', '') || '(' || array_to_tsvector(ARRAY[l.lexeme])::text
                            || CASE WHEN l.place = l.last
                                        OR length(l.lexeme) > length(l.final) AND right(lower(w.word), length(l.lexeme)) = l.lexeme
-                                   THEN ':*' ELSE '' END,
-                       '' ORDER BY l.place) AS phrase
+                                   THEN ':*' ELSE '' END
+                           || CASE WHEN l.place = l.last AND l.lexeme ~ '^-[0-9]'
+                                   THEN ' | ' || array_to_tsvector(ARRAY[substr(l.lexeme, 2) || '.'])::text || ':*' ELSE '' END
+                           || ')',
+                       '' ORDER BY l.place) AS phrase, count(*) AS lexemes
             FROM (SELECT t.lexeme, p.place, lag(p.place) OVER (ORDER BY p.place) AS before,
                          max(p.place) OVER () AS last, first_value(t.lexeme) OVER (ORDER BY p.place DESC) AS final
                   FROM unnest(to_tsvector('simple', w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l

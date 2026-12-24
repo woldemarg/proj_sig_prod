@@ -621,8 +621,9 @@ paths:
         (`reader`) What the corpus's documents say of themselves (docs/agent/01-toolset-ssd.md §5.1): how many hold a
         current chunk, how many of those carry a `date` and over which span, and of which kinds they are. A `date` and
         a `kind` are two keys of a document's metadata, read by the rules of a scope's `dated` and `kind` clauses: a
-        value of another form is none. A deleted document, or one whose first batch is not sealed, is not counted. The
-        numbers are those of the empty scope. No `ETag`: a registration changes the answer without a batch.
+        value of another form is none. A document whose first batch is not sealed, or a deleted one once the batch that
+        retires its chunks is, is not counted. The numbers are those of the empty scope. No `ETag`: a registration changes
+        the answer without a batch.
       security:
         - userId: []
           userRoles: []

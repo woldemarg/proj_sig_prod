@@ -296,7 +296,8 @@ def create_app(
         response.headers["X-Correlation-Id"] = correlation
         if operation := getattr(request.state, "operation", None):
             said = operation | {"status": response.status_code, "seconds": round(time.perf_counter() - began, 3)}
-            log.info("operation", extra={"operation": said, "correlation_id": correlation})
+            corpus_id = request.path_params.get("corpus_id")
+            log.info("operation", extra={"operation": said, "correlation_id": correlation, "corpus_id": corpus_id})
         return response
 
     @app.exception_handler(ApiError)

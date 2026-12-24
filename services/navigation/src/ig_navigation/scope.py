@@ -1,14 +1,19 @@
 """A scope: which part of a corpus an operation works on (07 §7.5; docs/agent/01-toolset-ssd.md §4). Its grammar, its
 references, and its statement.
 
-A scope is a set of current chunks, those that satisfy every one of its clauses. It compiles to the common table
-expressions a statement begins with, the last one `scope (chunk_id, document_id)`, read once and first whatever the
-tables' statistics say (`MATERIALIZED`). Each clause is constant text with bound parameters: nothing a request holds
-reaches a statement's text.
+A scope is a set of current chunks, those that satisfy every one of its clauses, and its statement is the algebra of
+sets that the grammar names: each clause lists its chunks, `all` is their INTERSECT, `any` a union, `not` an EXCEPT. A
+set operation hashes or sorts its inputs, so the time grows with what the clauses hold. A join of the same lists is the
+planner's to choose, and on a table without statistics, as after a first load, it loops over one for each row of the
+other: twenty seconds and more on 50,000 chunks.
+
+It compiles to the common table expressions a statement begins with, the last one `scope (chunk_id, document_id)`, read
+once and first (`MATERIALIZED`). Each clause is constant text with bound parameters: nothing a request holds reaches a
+statement's text.
 """
 
+import uuid
 from collections import defaultdict
-from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -29,7 +34,7 @@ def _sendable(text: str) -> str:
 
 
 def _item(text: str) -> str:
-    if sum(map(str.isalnum, text)) < 3:
+    if sum(ch.isalpha() or ch.isdecimal() for ch in text) < 3:  # what the index keeps: not `²`, nor `½`
         raise ValueError("an item has three letters or digits at least")
     return _sendable(text)
 
@@ -105,7 +110,13 @@ class Resolved(BaseModel):
 
 # The conditions of a current chunk (10 §8), on `chunks_v1` read alone or joined to what has none of its columns.
 CURRENT = "corpus_id = %(corpus)s AND batch_seq IS NOT NULL AND retired_batch_seq IS NULL"
-CHUNKS = f"SELECT chunk_id FROM ingestion_api.chunks_v1 WHERE {CURRENT} AND document_id"
+# The current chunks among `{chunks}`, and those of `{documents}`, each with its document: a look-up by index a row.
+# `OFFSET 0` keeps the planner from making a join of it.
+OF_CHUNKS = f"""({{chunks}}) x CROSS JOIN LATERAL (
+    SELECT chunk_id, document_id FROM ingestion_api.chunks_v1 WHERE {CURRENT} AND chunk_id = x.chunk_id OFFSET 0) k"""
+OF_DOCUMENTS = f"""({{documents}}) x CROSS JOIN LATERAL (
+    SELECT chunk_id, document_id FROM ingestion_api.chunks_v1
+    WHERE {CURRENT} AND document_id = x.document_id OFFSET 0) k"""
 # The corpus's documents, with the two keys of their metadata that have a meaning (02 §5). A value of another form is
 # none, told by a pattern and never by a cast, so that no value a loader wrote fails a statement; both compare by code
 # point.
@@ -119,7 +130,7 @@ DOCUMENTS = f"""(
 # The chunks that belong to the nodes `{ids}` of each kind, current or not: a community of level 2 through those under
 # it, in the served run.
 BELONGING = {
-    "document": f"{CHUNKS} = ANY({{ids}}::uuid[])",
+    "document": f"SELECT chunk_id FROM ingestion_api.chunks_v1 WHERE {CURRENT} AND document_id = ANY({{ids}}::uuid[])",
     "chunk": "SELECT unnest({ids}::bigint[]) AS chunk_id",
     "concept": "SELECT chunk_id FROM graph_api.chunk_concepts_v1"
     " WHERE corpus_id = %(corpus)s AND concept_id = ANY({ids}::bigint[])",
@@ -146,15 +157,13 @@ class Compiled:
     dated: bool
 
 
-def leaves(scope: Scope) -> Iterator[Leaf | Kind]:
-    """The scope's clauses with those inside `any` and `not` in their place, but for `dated`."""
-    for clause in scope.all:
-        if isinstance(clause, AnyOf):
-            yield from clause.any_
-        elif isinstance(clause, Not):
-            yield clause.not_
-        elif not isinstance(clause, Dated):
-            yield clause
+def leaves(clause: Leaf | Dated | Kind | AnyOf | Not) -> list[Leaf | Kind]:
+    """The clauses that list chunks and make up `clause`: itself, or those inside `any` and `not`."""
+    if isinstance(clause, AnyOf):
+        return list(clause.any_)
+    if isinstance(clause, Not):
+        return [clause.not_]
+    return [] if isinstance(clause, Dated) else [clause]
 
 
 def shape(scope: Scope) -> list[str]:
@@ -173,10 +182,10 @@ def shape(scope: Scope) -> list[str]:
     return [said(clause) for clause in scope.model_dump(by_alias=True, exclude_none=True)["all"]]
 
 
-def current(conn: http.Conn, corpus: str, run: Any, refs: list[str]) -> dict[str, list[str]]:
+def current(conn: http.Conn, corpus: str, run: uuid.UUID | None, refs: list[str]) -> dict[str, list[str]]:
     """The nodes each of `refs` is read as: itself, or a merged or split node's successors, followed to those that are
-    current. `not_found` for a reference that leads to none: an unknown node, a retired chunk, a community outside the
-    served run, a document without a current chunk."""
+    current. `not_found`, naming one, for a reference that leads to none: an unknown node, a retired chunk, a community
+    outside the served run, a document without a current chunk."""
     ids = [ref.removeprefix("document:") for ref in refs if ref.startswith("document:")]
     held = {row["ref"] for row in conn.execute(f"{HELD} = ANY(%(ids)s::uuid[])", {"corpus": corpus, "ids": ids})}
     nodes: dict[str, dict[str, Any]] = {}
@@ -186,30 +195,32 @@ def current(conn: http.Conn, corpus: str, run: Any, refs: list[str]) -> dict[str
         nodes |= {f"{kind}:{number}": row for (kind, number), row in found.items()}
         wave = {to for row in found.values() for to in row["redirect"] or []} - nodes.keys()
 
-    def followed(ref: str, seen: frozenset[str]) -> list[str]:
+    def live(ref: str) -> bool:
         row = nodes[ref]
-        if row["redirect"] and ref not in seen:
-            return [end for to in row["redirect"] for end in followed(to, seen | {ref})]
         gone = row["status"] in ("retired", "merged", "split")
-        return [] if gone or (row["type"] == "community" and row["counts"]["run_id"] != str(run)) else [ref]
+        return not gone and (row["type"] != "community" or row["counts"]["run_id"] == str(run))
 
     read = {}
     for ref in refs:
-        read[ref] = list(dict.fromkeys(followed(ref, frozenset()))) if ref in nodes else [ref] if ref in held else []
+        reached = [ref] if ref in nodes else []
+        for at in reached:  # it grows as it is read
+            reached += [to for to in nodes[at]["redirect"] or [] if to not in reached]
+        read[ref] = [ref] if ref in held else [at for at in reached if live(at)]
         if not read[ref]:
             raise http.ApiError("not_found", f"no node {ref} in the corpus, or none that is current")
     return read
 
 
-def compiled(conn: http.Conn, corpus: str, run: Any, scope: Scope) -> Compiled:
+def compiled(conn: http.Conn, corpus: str, run: uuid.UUID | None, scope: Scope) -> Compiled:
     """The scope's statement on the corpus's current chunks, its nodes read under the served run `run`.
 
-    With a `dated` clause it has two steps: `base`, the chunks of the other clauses with their document's date, and
-    `scope`, those within the range. The documents a range leaves out for want of a date are counted from `base`, and
-    no clause is read twice."""
-    refs = [ref for leaf in leaves(scope) for ref in getattr(leaf, "in_", getattr(leaf, "mentions", []))]
-    read = current(conn, corpus, run, list(dict.fromkeys(refs)))
+    With a `dated` clause it has two steps: `base`, the chunks of the other clauses, and `scope`, those of documents
+    within the range. The documents a range leaves out for want of a date are counted from `base`, and no clause is
+    read twice."""
     params: dict[str, Any] = {"corpus": corpus, "run": run}
+    named = [leaf for clause in scope.all for leaf in leaves(clause) if isinstance(leaf, In | Mentions)]
+    refs = [ref for leaf in named for ref in (leaf.in_ if isinstance(leaf, In) else leaf.mentions)]
+    read = current(conn, corpus, run, list(dict.fromkeys(refs)))
 
     def bound(value: Any) -> str:
         name = f"s{len(params)}"
@@ -223,49 +234,44 @@ def compiled(conn: http.Conn, corpus: str, run: Any, scope: Scope) -> Compiled:
             by[kind].append(key)
         return by
 
-    def rows(leaf: Leaf | Kind) -> tuple[str, str]:
-        """What a clause selects: the column it names, and the statement that lists its values."""
-        if isinstance(leaf, Kind):
-            return "document_id", f"SELECT document_id FROM {DOCUMENTS} d WHERE kind = ANY({bound(leaf.kind)}::text[])"
-        if isinstance(leaf, In):
-            chosen = [BELONGING[kind].format(ids=bound(keys)) for kind, keys in ids(leaf.in_).items()]
-            return "chunk_id", " UNION ALL ".join(chosen)
-        if isinstance(leaf, Mentions):
-            links = ["mention", "name"] if leaf.link == "any" else [leaf.link]
-            chunks = LINKED.format(ids=bound(ids(leaf.mentions)["entity"]), links=bound(links))
+    def chunks(clause: Leaf | Kind) -> str:
+        """The statement that lists the chunks of a clause."""
+        if isinstance(clause, Kind):
+            kinds = f"SELECT document_id FROM {DOCUMENTS} d WHERE kind = ANY({bound(clause.kind)}::text[])"
+            return f"SELECT k.chunk_id FROM {OF_DOCUMENTS.format(documents=kinds)}"
+        if isinstance(clause, In):
+            return " UNION ALL ".join(BELONGING[kind].format(ids=bound(keys)) for kind, keys in ids(clause.in_).items())
+        if isinstance(clause, Mentions):
+            links = ["mention", "name"] if clause.link == "any" else [clause.link]
+            found = LINKED.format(ids=bound(ids(clause.mentions)["entity"]), links=bound(links))
         else:
-            chunks = HOLDING.format(items=bound(leaf.text))
-        if leaf.within is None:
-            return "chunk_id", chunks
-        within = f"SELECT document_id FROM ingestion_api.chunks_v1 WHERE {CURRENT} AND chunk_id IN ({chunks})"
-        return "document_id", within
+            found = HOLDING.format(items=bound(clause.text))
+        if clause.within is None:
+            return found
+        documents = f"SELECT DISTINCT k.document_id FROM {OF_CHUNKS.format(chunks=found)}"
+        return f"SELECT k.chunk_id FROM {OF_DOCUMENTS.format(documents=documents)}"
 
-    def chunks_of(leaf: Leaf) -> str:
-        key, chosen = rows(leaf)
-        return chosen if key == "chunk_id" else f"{CHUNKS} IN ({chosen})"
-
-    where, ranges = [CURRENT], []
+    kept: list[str] = []
+    left: list[str] = []
+    ranges: list[str] = []
     for clause in scope.all:
         if isinstance(clause, Dated):
             low, high = clause.dated.from_ or "0000-00-00", clause.dated.to or "9999-99-99"
             ranges.append(f"date BETWEEN {bound(low)} AND {bound(high)}")  # a null is in no range
-        elif isinstance(clause, AnyOf):
-            where.append(f"c.chunk_id IN ({' UNION ALL '.join(map(chunks_of, clause.any_))})")
-        elif isinstance(clause, Not):
-            key, chosen = rows(clause.not_)
-            where.append(f"NOT EXISTS (SELECT FROM ({chosen}) x WHERE x.{key} = c.{key})")
         else:
-            key, chosen = rows(clause)
-            where.append(f"c.{key} IN ({chosen})")
-    chunks = "ingestion_api.chunks_v1 c"
+            of = " UNION ALL ".join(map(chunks, leaves(clause)))
+            (left if isinstance(clause, Not) else kept).append(f"({of})")
+    chosen = f"SELECT chunk_id, document_id FROM ingestion_api.chunks_v1 WHERE {CURRENT}"
+    if kept or left:
+        sets = " EXCEPT ".join([" INTERSECT ".join(kept or [f"(SELECT chunk_id FROM ({chosen}) c)"]), *left])
+        once = f"SELECT DISTINCT chunk_id FROM ({sets}) c"
+        chosen = f"SELECT k.chunk_id, k.document_id FROM {OF_CHUNKS.format(chunks=once)}"
+    ctes = f"scope AS MATERIALIZED ({chosen})"
     if ranges:
-        ctes = f"""base AS MATERIALIZED (
-            SELECT c.chunk_id, c.document_id, d.date FROM {chunks} JOIN {DOCUMENTS} d USING (document_id)
-            WHERE {" AND ".join(where)}
-        ), scope AS MATERIALIZED (SELECT chunk_id, document_id FROM base WHERE {" AND ".join(ranges)})"""
-    else:
-        chosen = " AND ".join(where)
-        ctes = f"scope AS MATERIALIZED (SELECT c.chunk_id, c.document_id FROM {chunks} WHERE {chosen})"
+        within = f"SELECT document_id FROM {DOCUMENTS} d WHERE {' AND '.join(ranges)}"
+        ctes = f"""base AS MATERIALIZED ({chosen}), scope AS MATERIALIZED (
+            SELECT chunk_id, document_id FROM base
+            INTERSECT SELECT k.chunk_id, k.document_id FROM {OF_DOCUMENTS.format(documents=within)})"""
     resolved = [Resolved.model_validate({"from": ref, "to": to}) for ref, to in read.items() if to != [ref]]
     return Compiled(ctes, params, resolved, bool(ranges))
 
@@ -273,7 +279,9 @@ def compiled(conn: http.Conn, corpus: str, run: Any, scope: Scope) -> Compiled:
 def sized(conn: http.Conn, scope: Compiled) -> ScopeSize:
     """The scope's chunks and their documents; with a `dated` clause, the documents of the other clauses that carry no
     date."""
-    undated = ", (SELECT count(DISTINCT document_id) FROM base WHERE date IS NULL) AS undated" if scope.dated else ""
-    counts = f"SELECT count(*) AS chunks, count(DISTINCT document_id) AS documents{undated} FROM scope"
-    [row] = conn.execute(f"WITH {scope.ctes} {counts}", scope.params).fetchall()
+    counts = "count(*) AS chunks, count(DISTINCT document_id) AS documents"
+    if scope.dated:
+        dateless = f"SELECT document_id FROM {DOCUMENTS} d WHERE date IS NULL"
+        counts += f", (SELECT count(*) FROM (SELECT document_id FROM base INTERSECT {dateless}) b) AS undated"
+    [row] = conn.execute(f"WITH {scope.ctes} SELECT {counts} FROM scope", scope.params).fetchall()
     return ScopeSize(**row)

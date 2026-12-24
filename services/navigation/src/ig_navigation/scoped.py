@@ -5,9 +5,11 @@ Each writes one line to the log: its name, status and seconds (`ig_common.http`)
 kinds of its clauses with their counts, its size, whether the answer was cut. No name of a corpus's reaches the log.
 """
 
-from typing import Annotated
+from collections.abc import Callable, Coroutine
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Request, Response
+from fastapi.routing import APIRoute
 from ig_common import http
 from ig_common.http import CorpusId
 from pydantic import BaseModel, Field
@@ -54,11 +56,20 @@ class DocumentFacts(BaseModel):
     other_kinds: Annotated[int, Field(ge=0)]
 
 
-async def _logged(request: Request) -> None:
-    request.state.operation = {"name": request.scope["route"].operation_id}
+class Logged(APIRoute):
+    """A route that writes the line, also of a request refused before its operation runs, as a body that is no JSON."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def logged(request: Request) -> Response:
+            request.state.operation = {"name": self.operation_id}
+            return await handle(request)
+
+        return logged
 
 
-router = APIRouter(prefix="/v1/corpora/{corpus_id}", dependencies=[Depends(_logged)])
+router = APIRouter(prefix="/v1/corpora/{corpus_id}", route_class=Logged)
 
 
 @router.get(

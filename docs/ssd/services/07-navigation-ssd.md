@@ -174,9 +174,9 @@ children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the he
 arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which WP9.4 serves; `/subgraph` walks
 every relation when the request names none (PL-80, PL-81).
 
-[Proposed, PL-108] The three operations above the last were contracted before they were built, so that the page of L2
-and L4 is built against their examples; L4 serves a node's documents and L2 the other two
-([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is made of: a
+[Proposed, PL-108] A node's documents, `GET /status/epochs` and `GET /status/entity-types` were contracted before they
+were built, so that the page of L2 and L4 is built against their examples; L4 serves a node's documents and L2 the other
+two ([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is made of: a
 document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks in the
 node over that sum for all the node's current chunks, a community's weights summed over its concepts in the served run
 (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the document's weights
@@ -201,10 +201,11 @@ service (`nodes`, `chunks`, `status`), so the proxy does not change.
 
 [Proposed, PL-149] `GET /status/documents` says what a corpus's documents say of themselves, which a reader needs to ask
 about a period or a kind: how many documents hold a current chunk, and how many chunks; how many of them carry a `date`,
-and the first and last of these; and the twelve kinds with most documents, with the number of the others. A deleted
-document and one whose first batch is not sealed hold no current chunk and are not counted, so the numbers are those of
-the scope without a clause (section 7.5), and the two keys are read as its clauses read them. It carries no `ETag`: a
-registration changes the answer without a batch. ponytail: it reads the corpus's chunks and documents on each request.
+and the first and last of these; and the twelve kinds with most documents, with the number of the others. A document
+whose first batch is not sealed, and a deleted one from the batch that retires its chunks on, hold no current chunk and
+are not counted, so the numbers are those of the scope without a clause (section 7.5), and the two keys are read as its
+clauses read them. It carries no `ETag`: a registration changes the answer without a batch. ponytail: it reads the
+corpus's chunks and documents on each request.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -513,25 +514,28 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
   `not` one of these or a kind. Every object of it refuses a key it does not know, so a misspelt clause is
   `invalid_request` and not a wider scope.
 - **References.** The nodes are read by the statement a node's details use. A merged or split one is followed to its
-  current successors, and the answer's `resolved` names both. `not_found` names the first reference that leads to no
-  current node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk.
+  current successors, and the answer's `resolved` names both. `not_found` names a reference that leads to no current
+  node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk.
 - **The statement.** A scope compiles to the common table expression an operation's statement begins with, `scope
-  (chunk_id, document_id)`. Each clause is a semi-join, or an anti-join under `not`, of constant text with bound
-  parameters. The expression is `MATERIALIZED`: it is read once and first whatever the tables' statistics say; joined
-  freely, tables without statistics have turned a lookup of 300 nodes into one of 8 seconds
-  ([report](../../reports/node-descriptions.md)).
-- **Dates.** With a `dated` clause there is one more step before it, `base`: the chunks of the other clauses with their
-  document's date. The documents a range leaves out for want of a date, `undated`, are counted there; a scope that had
-  already dropped them could not say how many they were.
+  (chunk_id, document_id)`. Each clause lists its chunks, in constant text with bound parameters, and the clauses are
+  put together as the sets they are: `INTERSECT` for `all`, a union for `any`, `EXCEPT` for `not`. The expression is
+  `MATERIALIZED`, so it is read once and first. A set operation hashes or sorts, so its time follows what the clauses
+  hold whatever the tables' statistics say; joined with the corpus's chunks instead, the same lists took over 20 seconds
+  on 50,000 chunks not analysed since their load, against 1.3 at most so. The price is that each clause is read whole,
+  also beside a narrower one.
+- **Dates.** With a `dated` clause there is one more step before it, `base`: the chunks of the other clauses. The
+  documents a range leaves out for want of a date, `undated`, are counted there; a scope that had already dropped them
+  could not say how many they were.
 - **A document's keys.** `date` counts when it has the form `YYYY-MM-DD` with a month and a day that exist in some year,
   `kind` when it is a string of 1 to 32 characters ([02 §5](02-ingestion-ssd.md#5-data-model-and-persistence)). Both
   are told by a pattern and compared as text by code point. There is no cast, so no value a loader wrote fails a
   statement.
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
-- **The log.** An operation that takes a scope, and `GET /status/documents`, write one line each: the operation, its
-  status and seconds, the kinds of the scope's clauses with how many references or words each holds, its size, and
-  whether the answer was cut. No reference, word or name of the corpus is in it.
+- **The log.** An operation that takes a scope, and `GET /status/documents`, write one line for each request, a refused
+  one included: the corpus's id, the operation, its status and seconds, the kinds of the scope's clauses with how many
+  references or words each holds, its size, and whether the answer was cut. No reference, word or name in the corpus is
+  in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.

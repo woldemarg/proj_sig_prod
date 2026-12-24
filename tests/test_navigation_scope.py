@@ -5,13 +5,16 @@ corpus's document facts, and the line an operation writes to the log."""
 import itertools
 import logging
 import random
-import re
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 import scopes
+import yaml
+from fastapi.routing import APIRoute
 from ig_common import http
 from ig_navigation import scope, scoped
 from ingestiontest import READER, add
@@ -22,13 +25,14 @@ from pydantic import ValidationError
 
 CHUNK, ENTITY = "chunk:1", "entity:1"
 WORDS = ["alp", "beta", "AB-14", "AB-14.02/C", "gam", "none"]
+CONTRACT = Path(__file__).parents[1] / "docs" / "ssd" / "contracts" / "navigation.openapi.yaml"
 
 
 def holding(url: str) -> SimpleNamespace:
     """`shared` with words in its texts, and documents whose metadata carries the two keys in every form: `a` a date
     and a kind, `b` a date of another form and a kind that is no string; `d1` to `d6` one chunk each, of concept k2."""
     m = shared(url)
-    texts = {m.a0: "alpha AB-14.02/C", m.a1: "beta gamma", m.a2: "Alphabet", m.b0: "beta AB-14", m.b1: "alpha beta"}
+    texts = {m.a0: "alpha AB-14.02/C", m.a1: "beta gamma", m.a2: "Alphabet", m.b0: "beta AB-14C", m.b1: "alpha beta"}
     keys: list[dict[str, Any]] = [
         {"date": "2024-02-30", "kind": "letter"},  # a day its month does not have sorts inside its month
         {"date": "2024-13-01", "kind": "k" * 33},  # no month 13; a kind too long
@@ -91,6 +95,7 @@ def read(url: str, run: str | None, asked: dict[str, Any]) -> tuple[set[int], di
         {"all": [{"text": ["word"] * 21}]},
         {"all": [{"text": ["ab"]}]},
         {"all": [{"text": ["a-/b"]}]},  # two letters and digits
+        {"all": [{"text": ["a²³"]}]},  # one the index keeps
         {"all": [{"text": ["two words"]}]},
         {"all": [{"text": ["wor\x00d"]}]},
         {"all": [{"text": ["w" * 101]}]},
@@ -173,6 +178,8 @@ def test_a_scope_s_chunks_are_those_of_a_count_without_the_service(url: str) -> 
             size |= {} if undated is None else {"undated": undated}
             assert read(url, m.r1, one) == (chunks, size, []), one
             sizes.append(len(chunks))
+        for word in WORDS:  # the index's words against the texts themselves
+            assert oracle.holding(word) == oracle.written(word), word
     assert sizes[0] == 10 and sizes[2:7] == [3, 4, 4, 10, 10]  # by hand: a0 to a2 and b0 in k1, the six in k2
     assert sizes[8:11] == [2, 2, 3]  # ada: mentioned in a0 and a1, named in a0 and b0
     assert sum(size > 0 for size in sizes[len(alone) :]) > 60  # the random ones are not empty for the most part
@@ -209,6 +216,11 @@ def test_a_merged_or_split_node_is_read_as_its_successors_and_said_so(url: str) 
     followed, _, resolved = read(url, m.r1, {"all": [{"in": [f"concept:{m.k4}"]}]})
     assert resolved == [{"from": f"concept:{m.k4}", "to": [f"concept:{m.k2}"]}]
     assert followed == {m.a0, m.a1, *m.extra}
+    with connect(url) as admin:  # two that lead to each other, and nowhere else, lead to no current one
+        admin.execute("UPDATE graph.concepts SET status = 'merged' WHERE concept_id = %s", (m.k2,))
+        admin.execute("INSERT INTO graph.concept_redirects VALUES (%s, %s, 'merge', 2)", (m.k2, m.k1))
+    with pytest.raises(http.ApiError, match=f"concept:{m.k4}"):
+        read(url, m.r1, {"all": [{"in": [f"concept:{m.k4}"]}]})
 
 
 @needs_database
@@ -282,9 +294,8 @@ def test_every_fragment_reads_by_an_index_on_tables_with_and_without_statistics(
         {"mentions": [f"entity:{m.ada}"], "within": "document"},
         {"text": ["alp"], "within": "document"},
     ]
-    clauses = [*leaves, *({"not": leaf} for leaf in leaves)]  # `kind` reads each of the corpus's documents
+    clauses = [*leaves, *({"not": leaf} for leaf in leaves)]  # `kind` and `dated` read each of the corpus's documents
     clauses += [{"any": list(pair)} for pair in itertools.pairwise(leaves)]
-    clauses += [{"dated": {"from": "2024-01-01"}}]
     for analysed in (False, True):
         if analysed:
             with connect(url) as admin:
@@ -297,6 +308,56 @@ def test_every_fragment_reads_by_an_index_on_tables_with_and_without_statistics(
                 found = scope.compiled(conn, "c", m.r1, asked)  # type: ignore[arg-type]
                 statements.append((str(clause), f"WITH {found.ctes} SELECT count(*) FROM scope", found.params))
         planned(url, statements)
+
+
+def grown(admin: psycopg.Connection) -> None:
+    """2,000 documents of five current chunks each beside what the corpus holds, on tables without statistics."""
+    [(profile, embedding)] = admin.execute(
+        "SELECT chunking_profile, embedding_profile FROM ingestion.document_versions LIMIT 1"
+    ).fetchall()
+    admin.execute(
+        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, metadata) SELECT 'c',"
+        " 'n' || g, 't', 1, jsonb_build_object('date', '2024-01-01', 'kind', 'k' || g % 20)"
+        " FROM generate_series(1, 2000) g",
+    )
+    admin.execute(
+        "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state,"
+        " chunking_profile, embedding_profile) SELECT document_id, 1, md5(external_id) || md5(external_id), 'ready',"
+        " %s, %s FROM ingestion.documents WHERE external_id LIKE 'n%%'",
+        (profile, embedding),
+    )
+    admin.execute(
+        "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal, section_id,"
+        " text, token_count, char_start, char_end, batch_seq) SELECT 'c', d.document_id, 1, %s, g,"
+        " (SELECT min(section_id) FROM ingestion.sections), 'common text', 1, 0, 1, 1"
+        " FROM ingestion.documents d, generate_series(1, 5) g WHERE d.external_id LIKE 'n%%'",
+        (profile,),
+    )
+
+
+@needs_database
+def test_no_clause_loops_over_the_corpus_on_tables_without_statistics(url: str) -> None:
+    """Broad clauses over 10,000 chunks, each inside a second: a join of the clause's list with the chunks, which the
+    planner takes for a few rows until the tables are analysed, takes several."""
+    m = holding(url)
+    with connect(url) as admin:
+        grown(admin)
+        admin.execute(
+            "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
+            " SELECT 'c', chunk_id, %s, 1, 0.5, 1 FROM ingestion.chunks WHERE text = 'common text'",
+            (m.k2,),
+        )
+    text, topic = {"text": ["common"]}, {"in": [f"community:{m.t1}"]}
+    clauses = [text, text | {"within": "document"}, {"any": [text, topic]}, {"kind": ["k1"]}, {"dated": {}}]
+    clauses += [{"not": text}, {"not": topic}, {"not": text | {"within": "document"}}]
+    with connect(url, "navigation_reader") as conn:
+        conn.row_factory = dict_row  # type: ignore[assignment]
+        conn.execute("SET statement_timeout = '1s'")
+        sizes = []
+        for clause in clauses:
+            asked = scope.Scope.model_validate({"all": [clause]})
+            sizes.append(scope.sized(conn, scope.compiled(conn, "c", m.r1, asked)).chunks)  # type: ignore[arg-type]
+    assert sizes == [10_000, 10_000, 10_010, 500, 10_004, 10, 0, 10]
 
 
 # The corpus's document facts.
@@ -351,24 +412,8 @@ def test_the_facts_are_read_in_time_on_a_corpus_of_the_reference_s_number_of_doc
     """2,000 documents of five chunks each: well inside the statement timeout, on tables without statistics too."""
     with connect(url) as admin:
         add(admin, "seed", [0])
-        admin.execute(
-            "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, metadata) SELECT 'c',"
-            " 'n' || g, 't', 1, jsonb_build_object('date', '2024-01-01', 'kind', 'k' || g % 20)"
-            " FROM generate_series(1, 2000) g",
-        )
-        admin.execute(
-            "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state,"
-            " chunking_profile, embedding_profile) SELECT d.document_id, 1, md5(d.external_id) || md5(d.external_id),"
-            " 'ready', v.chunking_profile, v.embedding_profile FROM ingestion.documents d,"
-            " ingestion.document_versions v WHERE d.external_id LIKE 'n%'",
-        )
-        admin.execute(
-            "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal,"
-            " section_id, text, token_count, char_start, char_end) SELECT 'c', d.document_id, 1, k.chunking_profile, g,"
-            " k.section_id, 'text', 1, 0, 1 FROM ingestion.documents d, ingestion.chunks k, generate_series(1, 5) g"
-            " WHERE d.external_id LIKE 'n%'",
-        )
         admin.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+        grown(admin)
     with client(url, timeout=2.0) as c:
         began = time.monotonic()
         found = c.get(f"{C}/status/documents", headers=READER).json()
@@ -389,5 +434,21 @@ def test_an_operation_writes_one_line_with_its_status_and_time(url: str, caplog:
     assert all(0 <= line["seconds"] < 60 for line in lines)
 
 
-def test_the_router_s_operations_are_the_contract_s_names() -> None:
-    assert all(re.fullmatch("[a-z]+[A-Z][A-Za-z]+", route.operation_id) for route in scoped.router.routes)  # type: ignore[attr-defined]
+@needs_database
+def test_a_request_refused_before_its_operation_has_its_line_too(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="ig_common.http"), client(url) as c:
+        assert c.get("/v1/corpora/%20/status/documents", headers=READER).status_code == 400
+        assert c.get(f"{C}/status/documents").status_code == 401
+    lines = [
+        (record.operation["status"], record.corpus_id) for record in caplog.records if hasattr(record, "operation")
+    ]
+    assert lines == [(400, " "), (401, "c")]
+
+
+def test_the_router_s_operations_are_named_as_in_the_contract() -> None:
+    """The name is the log line's."""
+    paths = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["paths"]
+    for route in scoped.router.routes:
+        assert isinstance(route, APIRoute)
+        [method] = route.methods
+        assert paths[route.path][method.lower()]["operationId"] == route.operation_id
