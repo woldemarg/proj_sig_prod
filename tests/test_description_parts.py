@@ -88,6 +88,15 @@ def test_a_community_is_written_from_its_largest_parts_and_lists_the_next_ones(u
     assert re.search(rf"^Other parts:\n4\. .+ \({counts[parts[3]] / whole:.0%}\)\n5\. .+\n\n", user, re.MULTILINE)
     assert re.search(r"^Neighbouring subjects:\n6\. ", user, re.MULTILINE)
     assert "neither sources" not in asked_for(url, community, parts=3, children=9)
+    put = (
+        "INSERT INTO description.summaries (corpus_id, node_ref, state, title, text, links, summary_profile)"
+        " VALUES ('c', %s, %s, 'Titled', 'x', '[]', %s)"
+    )
+    with connect(url) as admin:  # a closed text names its node nowhere, as a part or as a neighbour
+        admin.execute(put, (parts[3], "closed", PROFILE))
+        admin.execute(put, (parts[4], "stale", PROFILE))
+    lines = asked_for(url, community, parts=3, children=2).split("\nOther parts:\n")[1].split("\n")
+    assert "Titled" not in lines[0] and lines[1].startswith("5. Titled (")
 
 
 @needs_database
@@ -212,6 +221,8 @@ def test_the_ties_are_the_run_s_beside_its_heaviest_and_a_names_term_is_told_whe
             admin.execute(put, (run, min(one, other), max(one, other), content + name, content, name))
     told = "1 and 2: 0.50; 1 and 3: 0.25; 2 and 3: none; the heaviest between two parts of the subject: 0.75"
     assert section(asked_for(url, community), "Ties between the sources") == told
+    two = section(asked_for(url, community, parts=2, children=0), "Ties between the sources")
+    assert two == "1 and 2: 0.50; the heaviest between two parts of the subject: 0.75"  # of two parts not listed
     untied = section(
         asked_for(url, community, part_selection="diverse", parts=2, children=2), "Ties between the sources"
     )
@@ -322,6 +333,8 @@ def test_the_documents_under_the_parts_are_those_their_texts_were_written_from(u
         "Most of <source> it",
         "Middle",
     ]  # the corpus's title: a line of its own, and no tag
+    described(parts[0], ("document:a", "x" * 300, 0.9))
+    assert documents(community, documents=2)[0] == ["x" * 100]  # cut as every label is: it takes no source's room
     with connect(url) as admin:  # a text that is not read says nothing of the documents
         admin.execute("UPDATE description.summaries SET state = 'stale' WHERE node_ref = %s", (parts[0],))
     assert sorted(documents(community, documents=9)[0]) == titles[parts[0]]
@@ -335,6 +348,9 @@ def test_the_documents_under_the_parts_are_those_their_texts_were_written_from(u
     assert set(documents(domain, documents=9)[0]) == {*titles[topics[0]], *titles[topics[1]]}
     described(below[0], (topics[0], "One", 0.6), ("concept:999", "Closed since", 0.3))
     assert documents(domain, documents=9)[0] == ["First", "Second"]
+    with connect(url) as admin:  # the topic written since under a version that stores no sources
+        admin.execute("UPDATE description.summaries SET sources = NULL WHERE node_ref = %s", (topics[0],))
+    assert sorted(documents(domain, documents=9)[0]) == titles[topics[0]]
 
 
 @needs_database

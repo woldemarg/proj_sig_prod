@@ -50,7 +50,7 @@ from ig_common.worker import JobFailed, envelope
 from psycopg.types.json import Jsonb
 
 from ig_description import passport, sources, summaries
-from ig_description.sources import LABEL_CHARS, LABEL_TERMS, Source, names, worded
+from ig_description.sources import Source, label, names, worded
 
 log = logging.getLogger("ig_description.generate")
 PASSPORT = """
@@ -235,8 +235,8 @@ def labelled(
     terms, and its representative chunks."""
     labels, by_terms, chunks = {}, {}, {}
     for ref, title, top, medoids in conn.execute(LABELS, named | {"refs": refs}):
-        by_terms[ref] = ", ".join(t["term"] for t in top[:LABEL_TERMS])[:LABEL_CHARS]
-        labels[ref] = title[:LABEL_CHARS] if title else by_terms[ref]
+        by_terms[ref] = label({"title": None, "top_terms": top})
+        labels[ref] = label({"title": title, "top_terms": top})
         chunks[ref] = [m["chunk_id"] for m in medoids]
     return labels, by_terms, chunks
 

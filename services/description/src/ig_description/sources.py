@@ -57,12 +57,16 @@ PARTS = """
 SELECT p.node_ref, p.top_terms, p.top_entities, p.entity_profile, p.medoid_chunks, s.title, s.text, s.sources,
        coalesce(s.state = 'fresh' AND s.summary_profile = %(profile)s, false) AS described
 FROM description.passports p
-LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref)
+LEFT JOIN description.summaries s ON (s.corpus_id, s.node_ref) = (p.corpus_id, p.node_ref) AND s.state <> 'closed'
 WHERE p.corpus_id = %(corpus)s AND p.node_ref = ANY(%(refs)s)
 """
 TIES = """
-SELECT lo, hi, weight, w_semantic, w_entity FROM ({edges}) e WHERE lo = ANY(%(inside)s) AND hi = ANY(%(inside)s)
-"""  # the ties between a community's parts
+WITH ties AS (
+    SELECT lo, hi, weight, w_semantic, w_entity FROM ({edges}) e WHERE lo = ANY(%(inside)s) AND hi = ANY(%(inside)s)
+)
+SELECT * FROM ties
+WHERE lo = ANY(%(ranked)s) AND hi = ANY(%(ranked)s) OR weight = (SELECT max(weight) FROM ties)
+"""  # the ties between a community's `ranked` parts, and the heaviest between any two
 CONCEPT_TIES = TIES.format(
     edges="SELECT concept_lo AS lo, concept_hi AS hi, weight, w_semantic, w_entity"
     " FROM analytics_api.supergraph_edges_v1 WHERE run_id = %(run)s"
@@ -236,7 +240,7 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
     found = _passports(conn, named, [f"{kind}:{p}" for p in ranked])
     passports = {int(ref.split(":")[1]): passport for ref, passport in found.items()}
     ranked = [p for p in ranked if p in passports and (passports[p]["title"] or passports[p]["top_terms"])]
-    inside = named | {"inside": list(weights)}
+    inside = named | {"inside": list(weights), "ranked": ranked}
     ties = {(lo, hi): of for lo, hi, *of in conn.execute(CONCEPT_TIES if leaf else COMMUNITY_TIES, inside)}
     parts = selected(ranked, given["parts"], ties, given["part_selection"] == "diverse")
     if not parts:
@@ -363,7 +367,7 @@ def _under(read: Sequence[Row], below: Mapping[str, Row], chunks: Mapping[int, R
         """Those a node's text was `written` from, through its topics for a community; without such a text those of its
         representative chunks, alike."""
         found: dict[str, float] = defaultdict(float)
-        for source in node["sources"] if written else ():
+        for source in (node["sources"] or ()) if written else ():  # none: written since under another version
             if source["ref"].startswith("document:"):
                 found[source["title"]] += source["share"]
             elif topic := below.get(source["ref"]):  # one that has closed since has no passport
@@ -374,7 +378,8 @@ def _under(read: Sequence[Row], below: Mapping[str, Row], chunks: Mapping[int, R
 
     documents = [under(passport, passport["described"]) for passport in read]
     listed = [sorted(of, key=of.__getitem__, reverse=True)[:count] for of in documents]
-    return " | ".join(f"{number}: {'; '.join(map(line, of)) or 'none'}" for number, of in enumerate(listed, 1))
+    titles = ("; ".join(line(title)[:LABEL_CHARS] for title in of) or "none" for of in listed)
+    return " | ".join(f"{number}: {of}" for number, of in enumerate(titles, 1))
 
 
 def _by_document(rows: Sequence[Row]) -> dict[Any, list[Row]]:

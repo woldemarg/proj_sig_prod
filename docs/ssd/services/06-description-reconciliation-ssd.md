@@ -798,7 +798,7 @@ floor counts chunks and not weight: a chunk's weight is divided among up to thre
 pass. A source's text is the document's current chunks in the topic, in their order in it: an overlap of two chunks
 once, by their offsets, and chunks left out between two marked `[…]`. A node without a document to rank, its chunks
 weighing nothing, takes the documents of its first `context.chunks` representative chunks, the current ones, with a
-share of 0; so does a community none of whose parts has a passport. A node with no such chunk either is `failed`
+share of 0; so does a community with no part to be written from (below). A node with no such chunk either is `failed`
 (`not_found`), and no request is sent.
 
 [Proposed, PL-139] *A community's sources* are its parts in the run its passport is based on: a level-1 community's
@@ -808,7 +808,10 @@ a community's sum of them, ties to the lower id, and the first `context.parts` a
 ties to those chosen. A source's share is its part of the community's memberships. A part whose summary is `fresh` under
 this profile is read as that text, less its own marks, which name its sources; any other is read as its passport: its
 top terms, its names by type and its representative chunks, those of fewer than `context.min_words` words passed over.
-The request and the row say which (`as`). A part without a passport is left out.
+The request and the row say which (`as`). Only the `context.parts` and `context.children` largest parts are looked at,
+nine as shipped. One of them without a passport, or with neither a title nor a top term to be named by, is left out and
+counted among the parts in neither list; when none is left, the community takes the documents of its representative
+chunks.
 
 Four lines of the request are a community's own. *Shared by the sources*: the terms and the names that at least two of
 the sources hold, `context.shared` of each, counted over the whole community from its topics' stored `node_terms` and
@@ -817,12 +820,14 @@ keeps having none and being left out; names by their mentions times the part of 
 figures given, so that a name that lives in the community leads one that passes through every node. A chunk counts once
 for every topic that holds it, so all of a name's mentions are its `mention_degree`, or its count in the community where
 that is more. *Ties between the sources*: the weights of their edges in the run, beside the heaviest edge between two
-parts of the community; the two terms of a weight (05 §3) are given where names weigh in one of these ties, a level-1
-community's. *Outside the sources*: the terms and the names that lead in the topics under no source, `context.rest` of
+parts of the community; the two terms of a weight (05 §3) are given where names weigh in one of these ties or in one
+between two of the listed parts, a level-1 community's. *Outside the sources*: the terms and the names that lead in the topics under no source, `context.rest` of
 each, by the same ranks. *Documents under the sources*: for each source the titles of at most `context.documents`
 documents its text was written from, by share, through its topics for a level-1 community: a topic that text read as a
-description stands for its own sources, as they are stored now, and one it read as a passport for the documents of its
-representative chunks, in equal parts; for a source read as its passport, those of its representative chunks. The parts
+description stands for its own sources, as they are stored now, and one it read as a passport, or that stores none
+since a version before 3 wrote it again, for the documents of its representative chunks, in equal parts; for a source
+read as its passport, those of its representative chunks. A title is cut to 100 characters, as a node's label is. The
+parts
 after the sources, `context.children` at most, are listed by title or top terms with their share, numbered between the
 sources and the neighbours; the figures say how many parts are in neither list and what they hold. One call writes a
 community whatever its parts have: nothing below it is written on its account.
@@ -844,10 +849,10 @@ two closing lines. It is valid when the lead and the whole text are within `outp
 most of its letters are of `language.script` and, when the profile gives `own` and `foreign`, it holds more of the first
 than of the second, which is a count and not a ban, since a text may quote a title; every mark `[n]` is a source's
 number; every paragraph after the first, the last excepted, carries one; and `Links:` names only nodes listed after the
-sources: a community's other parts, and neighbours. Several numbers in one bracket, `[1, 2]`, are stored as a mark each;
-any other bracket with a number in it, as `[1-3]`, is a miss, since a reader would take it for a mark and nothing
-resolves it. A miss takes the one repair, which states it, and the repair is held to the same rules, the language's too:
-version 3 has no node whose language is in doubt.
+sources: a community's other parts, and neighbours. Several numbers in one bracket, `[1, 2]`, are stored as a mark each,
+and a number in another script's digits as `[n]`; any other bracket with a number in it, as `[1-3]`, is a miss, since a
+reader would take it for a mark and nothing resolves it. A miss takes the one repair, which states it, and the repair is
+held to the same rules, the language's too: version 3 has no node whose language is in doubt.
 
 *The row* stores the sources (section 5) and, in `usage`, `language_misses` and `mark_misses`, 1 when the first answer
 failed that check, and `number_misses`, how many numbers of the text, its marks aside, the request does not hold. The
