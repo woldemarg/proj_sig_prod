@@ -127,10 +127,10 @@ Gateway:
 
 1. GitHub milestone "A3–A4 Scope and tool calling", one epic, one issue per work package (Ukrainian), one branch
    `a34/<id>-<slug>` and one PR per issue (English). Two chains into `develop`, A3's and A4's: each PR based on
-   `develop`, the next branch built on the previous, rebased after each merge. The chains share three files, each a
-   one-line rebase: the status table of `docs/ssd/12-implementation-roadmap.md` §2, the layout table of `AGENTS.md`,
-   the report. The plan is copied to `docs/plans/scope-and-tool-calling.md`; the gates report in
-   `docs/reports/scope-and-tool-calling.md`.
+   `develop`, the next branch built on the previous, rebased after each merge. The chains share four files, each a small
+   rebase: the status table of `docs/ssd/12-implementation-roadmap.md` §2, the layout table of `AGENTS.md`, the report,
+   and the traceability matrix, where A3 takes `PL-149` to `PL-159` and A4 those from `PL-160`. The plan is copied to
+   `docs/plans/scope-and-tool-calling.md`; the gates report in `docs/reports/scope-and-tool-calling.md`.
 
 **A3**
 
@@ -266,6 +266,8 @@ Gateway:
 | 11 | A4.4 | **A4 gate**: the recorded exchange, and report | measurement | S |
 | 12 | A34.9 | The milestone closed in the documents | docs | S |
 
+A criterion named by its number alone is one of [Toolset §10](../agent/01-toolset-ssd.md#10-testing-and-acceptance).
+
 A3.1 to A3.7 are one chain from A0; A4.1 to A4.4 a second chain from A0; A34.9 follows both. A3.2 to A3.6 each
 need A3.1 and nothing of each other: they stand in one chain so that the owner merges without conflicts in the
 router and the contract file, and a package that has to wait is moved to the chain's end.
@@ -326,11 +328,10 @@ router and the contract file, and a package that has to wait is moved to the cha
   `anchor_status` as Toolset §5.5 on `develop` names it, `specificity`), label, chunk (`weight`, `snippet`, its
   document); `chunks`, `share`, `of_item` (decision 6); orders `chunks`, `of_item` (two chunks at least), `own`
   (the default with entities), `date` (newest first, dateless last, ties by reference); `total`, `truncated`.
-- **A key cursor of integers.** `of_item` and `own` are ratios. The cursor carries the last item's `chunks`, its
-  divisor and its reference, and the next page's condition computes the key from them by the statement's own
-  expression; no ratio is printed and read back, so two items a rounding apart are neither skipped nor repeated.
-  A cursor is not bound to a basis: each page says its own, as the children's pages do, and a reader that pages
-  sees a change.
+- **The cursor is a place in the list**, as the children's pages have it. Every page counts every item anyway, and one
+  rule serves every order: a key would have to carry a ratio, a date or a sum of weights. It holds because the order
+  is the same at each call: ratios come of integers, a chunk's weights are summed in one order, ties go by reference.
+  A cursor is not bound to a basis: each page says its own, and a reader that pages sees a change.
 - `scoped.py`: `POST /chunks:facet`; the settings of decision 15.
 - Docs: 07 §6.1, §7; the README where it lists what the API offers.
 - Tests: `share` and `of_item` on hand-computed cases, one a chunk in two concepts of one community, one an entity
@@ -354,11 +355,13 @@ router and the contract file, and a package that has to wait is moved to the cha
 - `ig_common/documents.py` gains `extract()` and `GAP` (decision 12).
 - `reading.py`, `POST /chunks:read`: references (chunks, documents), a scope, `from`, `around` 0 to 3, `max_chars`
   under its setting; one extract per document in `ordinal` order; the shared budget; `complete`, `next`, `left`.
-  - Windows of `around` that touch or overlap are merged by `ordinal` before the join, so no chunk comes twice.
+  - Windows of `around` that touch or overlap are merged by `ordinal` before the join, so no chunk comes twice. The
+    merged list is made first and is the same in every call; the budget, `from` and `next` move along it.
   - `from` needs exactly one document in `refs` and names a current chunk of it: otherwise `invalid_request`, or
     `not_found` for a chunk that is not there.
-  - `next` is the first chunk of the document, of the scope where there is one, that the extract did not reach;
-    a neighbour read for `around` is not skipped by it.
+  - `next` is the first chunk of that list that the extract did not reach.
+  - An extract holds whole chunks, its first also where its part of the budget is shorter; only a chunk longer than
+    the whole budget is cut (Toolset §5.6).
 - Tests: criteria 4 and 10; unit, a join with an overlap, with a gap, across two sections; two hits two chunks
   apart with `around: 2` give one run; read on by `next` with `around` returns every chunk of the scope once.
 
@@ -557,4 +560,4 @@ Roadmap §3 of `docs/agent` (A3 and A4 built, with what the gates told); 12 §2;
 | An OpenAI-compatible server refuses a field of its own message sent back | met when a server is named; the adapter then drops that field for it, stated in 08 |
 | The retrieval gate's inputs are no longer on the host | the comparison with `develop`'s image stands alone, and the report says the gate was not rerun |
 | The embeddings server is away at the gate | the lexical, facet and read rules do not need it; the dense ones are reported as not run |
-| Two chains touch the same three files | one-line rebases (decision 1) |
+| Two chains touch the same four files | small rebases (decision 1) |

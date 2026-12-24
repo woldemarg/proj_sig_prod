@@ -84,7 +84,7 @@ own.
 | **Specification** | [Toolset §4–§6](01-toolset-ssd.md#4-the-scope) |
 | **Builds** | the scope's parser and its statement fragments, with `any`, designations, a clause read `within: document` and the `dated` and `kind` clauses; `POST /entities:search`, `POST /nodes:search`, `POST /chunks:facet` with the `own` order and an entity's `anchor_status`, `POST /chunks:read`, on from a chunk and around one; a document's date and kind in results, `order: date`, and the corpus's document facts on `GET /status/documents`; `scope` and `reach` in `POST /search`; ingestion's lexical function; the proxy's route for `entities`; the contract file first |
 | **Gate** | criteria 1 to 5 and 7 to 11 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance), the unchanged retrieval gate among them; latency of each facet dimension against scope size on the gate's corpus. Criterion 6, the flows carried out by hand, is A5's: the flows call `describe`, which is A2's, and `notes`, which is A5's |
-| **Tells us** | whether facets by entity over a whole corpus fit the statement timeout; the time of a scoped lexical ranking for a common word (TQ-2); how many of the name layer's links are the entity (TQ-1); whether a question lands on the topics that hold its answer (TQ-6), once the planted corpus exists |
+| **Tells us** | whether facets by entity over a whole corpus fit the statement timeout; the time of a scoped lexical ranking for a common word (TQ-2); whether a sampled chunk's own text leads `find_nodes` to its topic. TQ-1 waits for a labelled sample, TQ-6 for the planted corpus |
 | **Decided** | AG-2, AG-3, AG-11, AG-14 (the owner, 2026-12-25) |
 | **What the page could take from it** | a name search over entities; "what else is here" for any selection; a document's part inside a node; a selection's documents by date. A3 builds the operations only; the page's use of them is not part of it (the owner, 2026-12-24) |
 
@@ -93,7 +93,7 @@ own.
 | | |
 |---|---|
 | **Specification** | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
-| **Builds** | `tools`, `tool_choice`, `tool_calls`, `tool` messages and `replay` in the chat contract; the provider adapter's mapping; a chat route's `context_tokens`, listed with the routes; the stub's scripted tool calls; the contract file first. a second chat adapter with the same mapping, for OpenAI-compatible servers, beside the one of the `anthropic` type (the owner, 2026-12-24) |
+| **Builds** | `tools`, `tool_choice`, `tool_calls`, `tool` messages and `replay` in the chat contract; the provider adapter's mapping; a chat route's `context_tokens`, listed with the routes; the stub's scripted tool calls; a second chat adapter with the same mapping, for OpenAI-compatible servers, beside the one of the `anthropic` type (the owner, 2026-12-24); the contract file first |
 | **Gate** | the gateway's contract tests with the stub, on both backend types; with the provider, thinking on: exchanges of two tool rounds and more, each turn replayed unchanged and accepted, the history read from the cache, in at most 240 requests ([plan](../plans/scope-and-tool-calling.md), A4.4) |
 | **Tells us** | whether the provider accepts the replayed turn as the adapter stores it, with thinking on; what a round costs and takes as the history grows; whether a model writes the scope's grammar, and whether the provider takes its schema as a strict tool |
 | **Decided** | AG-7 (the owner, 2026-12-25) |

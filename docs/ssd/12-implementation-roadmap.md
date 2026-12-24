@@ -175,7 +175,8 @@ three languages (one refused by the remote embedding server), loaded through the
 batch an epoch, with a retirement as the last, was served at each of its 63 epochs, a frame of the map and a
 statistics file each ([report](../reports/lifelong-demo.md)). A1–A2 Node descriptions adds no stage; its gates held on
 2026-12-23 (A1) and 2026-12-24 (A2): on a copy of that corpus every node's passport counts its names by type, and a node
-is described from numbered sources in one call ([report](../reports/node-descriptions.md)).
+is described from numbered sources in one call ([report](../reports/node-descriptions.md)). A3–A4 Scope and tool
+calling is in work by its [plan](../plans/scope-and-tool-calling.md) and adds no stage.
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

@@ -111,9 +111,6 @@ The register, with recommendations and alternatives, is [Overview §10](00-agent
 |---|---|---|---|
 | AG-4 how a node is described; AG-5 entity statistics in the passport | AG-2, AG-3 the agent's tools and where they live; AG-7 tool calling in the gateway; AG-11 no SQL tool; AG-14 a document's date and kind | AG-1 the agent in scope (O-6); AG-6 its working memory; AG-8 one loop; AG-12 small windows; AG-13 long lists; AG-15 the loop's library; AG-16 the tools for outside agents | AG-9 the route's chat model; AG-10 notes that outlive a session |
 
-In work are A3 (the scope and the tools that read, on AG-2, AG-3, AG-11 and AG-14) and A4 (tool calling in the
-gateway, on AG-7), side by side ([Roadmap §2](06-roadmap.md#2-increments-at-a-glance)).
-
 ---
 
 ## Conventions

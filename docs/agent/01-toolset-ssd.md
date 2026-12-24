@@ -79,10 +79,11 @@ clause := {"in": [node_ref, ...]}     the chunk belongs to at least one of these
 ```
 
 `link` defaults to `mention`. With `within: document` a `mentions` or a `text` clause holds for every chunk of a
-document that has one chunk satisfying it. A scope holds at most 8 clauses, a clause at most 200 references or 20
-words. `any` holds two to four clauses of the first three kinds and counts as one; `not` wraps a clause of the first
-three kinds or a `kind` clause. So a scope is a conjunction of disjunctions and nothing deeper. A `mentions` or a
-`text` clause inside `any` may carry `within: document` as it may outside it: each branch is read at its own level.
+document that has one chunk satisfying it. A scope holds at most 8 clauses, a clause at most 200 references or 20 words
+of 100 characters each. `any` holds two to four clauses of the first three kinds and counts as one; `not` wraps a clause
+of the first three kinds or a `kind` clause. So a scope is a conjunction of disjunctions and nothing deeper. A
+`mentions` or a `text` clause inside `any` may carry `within: document` as it may outside it: each branch is read at its
+own level.
 
 `any` exists for one need above all: the entity layer and the words of the text are two ways to the same passages,
 and neither is complete. An extractor misses mentions and types some unevenly; a form the registry never saw has no
@@ -191,8 +192,8 @@ profile, go into one `mentions` clause.
 - A reference to a merged or split node is replaced by its successors
   ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy), reference
   resolution); the answer carries `resolved: [{from, to: [...]}]`.
-- A reference to an unknown node, to a community outside the served run or to a retired node is `not_found`, naming
-  the reference. A malformed scope, or one beyond the bounds, is `invalid_request`.
+- A reference to an unknown node, to a community outside the served run, to a retired node or to a document without a
+  current chunk is `not_found`, naming the reference. A malformed scope, or one beyond the bounds, is `invalid_request`.
 - An answer to a request that carries a scope says `scope_size: {chunks, documents}`, the scope's current chunks and
   their documents, so the model sees at once that a scope is empty or far larger than it meant. With a `dated` clause
   the size also holds `undated`, the documents that satisfy the scope's other clauses and have no date, so the model
@@ -343,7 +344,7 @@ The registry by name. The way in for a question that starts from a name.
 | | |
 |---|---|
 | Input | `name`, `labels?`, `scope?`, `limit` |
-| Output | `items[]` `{entity_ref, name, label, status, redirect?, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis` |
+| Output | `scope_size?`, `resolved?`, `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis` |
 
 The name is brought to the shared word form (`words` in `ig_common.forms`), as a question's names are in the bridge
 search, so a name's case forms meet its form
@@ -385,7 +386,7 @@ The scope's chunks counted over one dimension. This is the tool that moves betwe
 | | |
 |---|---|
 | Input | `scope`, `by` (`document`, `concept`, `community`, `entity`, `label`, `chunk`), `level?` (1 or 2, with `community`; default 2), `labels?` (with `entity`), `link?` (with `entity` and `label`; default `mention`), `order?` (`chunks`, `of_item`, `own`, or `date` with `document`; default `own` with `entity`, else `chunks`), `limit`, `cursor?` |
-| Output | `scope_size`, `items[]`, `total`, `truncated`, `next_cursor`, `basis` |
+| Output | `scope_size`, `resolved`, `items[]`, `total`, `truncated`, `next_cursor`, `basis` |
 
 An item, by `by`:
 
@@ -416,8 +417,9 @@ Notes:
   communities, may sum to more than 1.
 - `by = label` gives, per entity type, the distinct entities and the linked chunks: the entity profile of a passport
   ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)) for a scope that is not a node.
-- `by = chunk` lists the scope itself, heaviest first: by the sum of the chunk's membership weights in the nodes the
-  scope names, else by its best link score to the entities the scope names, else by id.
+- `by = chunk` lists the scope itself, heaviest first: by the sum of the chunk's membership weights in the concepts and
+  communities the scope names, else by its best link score to the entities the scope names, else by id. A clause names
+  its references alone or inside `any`; a `not` names nothing.
 - Items come by `chunks` descending, then by reference; `order = of_item` ranks by `of_item` among items with at
   least two chunks in the scope, so that a single stray chunk does not lead the list.
 - `order = own` ranks by `chunks` times `of_item`: the items that are both large in the scope and mostly inside it. It
@@ -437,7 +439,7 @@ Text, on purpose and within a budget.
 | | |
 |---|---|
 | Input | `refs?` (chunks and documents), `scope?`, `from?` (a chunk), `around?` (0 to 3; default 0), `max_chars` |
-| Output | `extracts[]` `{document: {ref, title, date, kind}, chunks: [chunk_ref], text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
+| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
 
 - A **chunk** reference gives the chunk's text.
 - A **document** reference gives its current chunks in document order as one extract. With a `scope`, only the
@@ -447,20 +449,24 @@ Text, on purpose and within a budget.
   is "the part of the document that belongs to this topic".
 - A **scope** without references gives the scope's text as one extract per document, documents by their share of the
   scope.
-- **On from a chunk.** With one document in `refs`, `from` names the chunk its extract begins at, in the document's
-  order ([Existing] `chunks_v1.ordinal`). An extract that stops before its document's end carries `next`, the chunk
-  the document goes on with, and the same call with `from` set to it reads on. A long document, or a table that runs
-  over many chunks, is read to its end in as many calls as its length needs, each chunk once. With a `scope`, the
-  extract and `next` keep to the document's chunks inside it.
+- **On from a chunk.** With one document in `refs`, `from` names a chunk of it, and the extract begins there, in the
+  document's order ([Existing] `chunks_v1.ordinal`). An extract that stops before the last chunk it was to hold carries
+  `next`, the first one it did not reach, and the same call with `from` set to it reads on. A long document, or a table
+  that runs over many chunks, is read to its end in as many calls as its length needs, each chunk once. With a
+  `scope`, the extract holds the document's chunks inside it.
 - **With its neighbours.** `around` gives every chunk of the references, or of the scope, with that many chunks
   before and after it in its document, joined as one extract. A row of a table is then read with its heading, and a
   sentence with the paragraph before it, where the scope's names or words chose the one chunk and not the other. The
-  neighbours need not lie in the scope, and they count as read.
+  neighbours need not lie in the scope. A document's chunks and their neighbours are one list, made first and the same
+  in every call; the budget, `from` and `next` move along it, so a neighbour too comes once.
 
-The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the
-next. An extract cut short has `complete: false`; `left` counts what was not reached. `max_chars` has a maximum in
-configuration. The text is the corpus's, untrusted, and is returned as data
-([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
+The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the next.
+An extract holds whole chunks, its first one also where the part is shorter than it, as long as `max_chars` holds it; a
+document for which nothing is left has no extract. So a small budget over many documents gives some of them a passage
+each, and not all of them crumbs. One chunk is ever cut: the answer's first, when it alone is longer than `max_chars`.
+`complete` says that the extract reached the end of its list with no chunk cut; `left` counts the documents without an
+extract and the chunks not reached. `max_chars` has a maximum in configuration. The text is the corpus's, untrusted, and
+is returned as data ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
 
 ### 5.7 `neighbors`
 
@@ -488,7 +494,7 @@ The map by subject. The way in for a question that names no entity: a condition,
 | | |
 |---|---|
 | Input | `query`, `level?` (0, 1 or 2; default 0), `parent?` (a community: only the nodes under it), `limit` |
-| Output | `items[]` `{node_ref, level, title, top_terms, size, score, community?, domain?, concepts?}`, `mode_used`, `total`, `truncated`, `basis` |
+| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis` |
 
 A topic is ranked by the cosine of the question's vector to its centroid (`graph_api.concepts_v1`). It is the
 comparison by which the graph assigns a chunk to its topics [Existing]
@@ -509,8 +515,8 @@ nodes: it is the tool's way to ask "where inside this domain". The 50 are then c
 among the corpus's, a small community would show none.
 
 Only active topics are ranked; one left without a chunk is `dormant` [Existing]. A topic grown after the served run is
-in no community yet (section 4.2 reads a concept in the active growth run, a community in the served one): it is
-listed at level 0 without `community` and `domain`, and stands in no group and under no `parent`. A scope may name it.
+in no community yet (section 4.2 reads a concept in the active growth run, a community in the served one): it is listed
+at level 0 with a null `community` and `domain`, and stands in no group and under no `parent`. A scope may name it.
 
 It finds meaning, not words, and so reaches a subject in every language of the corpus, where a `text` clause reaches
 one language's words. The two combine: `find_nodes` for the topics, then `facet` and `read` in a scope of those
@@ -587,7 +593,7 @@ Every view named is one `navigation_reader` reads today [Existing]
 
 | Contract | Change | For |
 |---|---|---|
-| `ingestion_api.lexical_match_v1(corpus_id, words)` | new function → `chunk_id`: the current chunks that hold a word beginning with one of the words, or the lexemes of a designation standing together | a `text` clause |
+| `ingestion_api.lexical_match_v1(corpus_id, words)` | new function → `chunk_id`: the current chunks that hold a word beginning with one of the words, or a designation written as one of them (section 4.2) | a `text` clause |
 | `graph_api.growth_runs_v1` | `navigation` becomes a consumer | `find_nodes`: the centring of a question's vector |
 | `ingestion_api.documents_v1` | no column changes; the keys `date` and `kind` of `metadata` are given a meaning ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | the `dated` and `kind` clauses; a document's date and kind in a result |
 | `ingestion_api.chunks_v1` | unchanged; `ordinal` is read | `read` on from a chunk, and a chunk's neighbours |
@@ -722,7 +728,7 @@ languages, with synthetic dates and kinds written on the copy.
 7. Inside a scope, `search` in `lexical` mode returns the scope's chunks in the order of their scores in the corpus:
    the unscoped ranking, taken deep enough, kept to the scope.
 8. A `text` clause selects exactly the current chunks one of whose lexemes begins with one of its words, or that
-   hold a designation's lexemes adjacent and in order, counted from the table without the service.
+   hold a designation as section 4.2 matches it, counted from the table without the service.
 9. A clause read `within: document` selects exactly the current chunks of the documents that hold a current chunk
    satisfying the same clause without it, counted from the contract views without the service.
 10. `read` of one document, repeated with `from` set to each answer's `next` until none is given, returns every
@@ -755,7 +761,7 @@ languages, with synthetic dates and kinds written on the copy.
 |---|---|---|
 | TQ-1 | The default `link`. | `mention`, as the passport counts. Measured ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)): the name layer holds four times the pairs of the mention layer, and 63 % of the pairs it alone reaches come from one-word forms of hub entities; 5,285 of 44,066 chunks have a `name` link and no `mention` link. So `any` is not a little more recall: it is a far wider set of unknown precision. Needed: a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. Until then `mention` is the default and the model chooses `any` for a name of several words (section 5.4). |
 | TQ-2 | The time of a lexical ranking inside a scope. | The ranking itself is in the design (section 5.3, step 2). To measure: its time for a common word on the largest corpus at hand. |
-| TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses are built with the scope and measured on the first corpus that does. |
+| TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses are read at the gate on synthetic values (section 10). |
 | TQ-4 | A path between two nodes. | Not offered, as N-4 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions); two `facet` calls show what two nodes share. |
 | TQ-5 | The bounds: clauses, references and words per clause, `max_chars`, `limit`. | Starting values; set with the first measurements. |
 | TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | Open. A question is shorter than a passage, the embedding model treats a query and a passage differently, and the growth run centres by script. Needed on the planted corpus, under a run that centres and one that does not: for each question, the rank of the topics that hold its planted chunks, in each language, with the question embedded as a passage (the design) and as a query. If both rank them low, the fallback reuses the validated ranking: the dense search's leading candidates grouped by topic, bounded by its candidate count. |
