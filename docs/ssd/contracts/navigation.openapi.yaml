@@ -617,7 +617,6 @@ paths:
     get:
       tags: [operations]
       operationId: getDocumentFacts
-      x-implemented-in: A3
       description: >
         (`reader`) What the corpus's documents say of themselves (docs/agent/01-toolset-ssd.md §5.1): how many hold a
         current chunk, how many of those carry a `date` and over which span, and of which kinds they are. A `date` and
@@ -1473,8 +1472,8 @@ components:
     Kind:
       type: object
       description: >
-        The chunk's document is of one of these kinds: its metadata's `kind`, when that is a string of 32 characters at
-        most.
+        The chunk's document is of one of these kinds: its metadata's `kind`, when that is a string of 1 to 32
+        characters.
       required: [kind]
       additionalProperties: false
       properties:

@@ -77,6 +77,7 @@ flowchart LR
 | NAV-10 | A reference to a node that has been merged, split or retired resolves to its successors or to its terminal status. | Proposed |
 | NAV-11 | Compute a layout for every analytics run before that run is served on the map. | Intended (proposal §5: server-side precomputed layout) |
 | NAV-12 | Report corpus freshness: newest sealed batch, epoch, run, layout, and the pipeline's lag. | Proposed |
+| NAV-13 | Take one description of a part of a corpus, a scope, in every operation that counts, reads or searches a set of chunks (section 7.5). | Proposed (AG-2, accepted by the owner 2026-12-25) |
 
 ---
 
@@ -162,6 +163,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /nodes/{node_ref}/documents` | `coverage` (default 0.8), `limit` | `{node_ref, items[] {document, share, document_share, chunks, chunk_id}, truncated, total, basis}` |
 | `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` |
 | `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
+| `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -172,31 +174,37 @@ children, `PART_OF`, `BRIDGES`, a node's parent and passport, the map and the he
 arrives in Stage 8 (PL-59). [Proposed] WP9.3 serves them all but the map, which WP9.4 serves; `/subgraph` walks
 every relation when the request names none (PL-80, PL-81).
 
-[Proposed, PL-108] The last three operations were contracted before they were built, so that the page of L2 and L4 is
-built against their examples; L4 serves a node's documents and L2 the other two
-([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is
-made of: a document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks
-in the node over that sum for all the node's current chunks, a community's weights summed over its concepts in the
-served run (a level-2 community's through its level-1 communities); `document_share` divides the same sum by the
-document's weights in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads
-them (section 7.3). Each document names its chunk of highest weight in the node, its weights summed as the share sums
-them, which opens its text. The list stops once the shares reach `coverage` (0.8 by default) or at `limit`; `total`
-counts every document with a share. [Proposed, PL-138] The statement is the shared library's (`ig_common.documents`): a
-topic's description takes its sources from the same ranking ([06
-§7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)). A node whose current chunks weigh nothing
-lists no document, nor does a community outside the served run (NAV-10 gives the redirect); a concept lists its chunks' documents in any status, as its children
-do. ponytail: a node's documents add its memberships up on each request, a cost that grows with a community, and a
-listed document's `document_share` joins the corpus's memberships (about 5 ms at 25,000); a table of shares per run once
-either grows too large. A chunk's text in its document is `GET /chunks/{chunk_id}` with `context = section`: the
-section's text, the whole version's normalised text while a version has one section ([02
-§7.2](02-ingestion-ssd.md#72-ingestionprocess_document)). Its `Chunk` carries the chunk's `ordinal` and its offsets in
-that text, which count Unicode code points, the end excluded ([02
+[Proposed, PL-108] The three operations above the last were contracted before they were built, so that the page of L2
+and L4 is built against their examples; L4 serves a node's documents and L2 the other two
+([plan](../../plans/demo-kickoff.md)). A node's documents rank the documents a concept or a community is made of: a
+document's `share` is the sum of the membership weights (`graph_api.chunk_concepts_v1`) of its current chunks in the
+node over that sum for all the node's current chunks, a community's weights summed over its concepts in the served run
+(a level-2 community's through its level-1 communities); `document_share` divides the same sum by the document's weights
+in every concept, and is 0 when they are. Current chunks are sealed and not retired, as search reads them (section 7.3).
+Each document names its chunk of highest weight in the node, its weights summed as the share sums them, which opens its
+text. The list stops once the shares reach `coverage` (0.8 by default) or at `limit`; `total` counts every document with
+a share. [Proposed, PL-138] The statement is the shared library's (`ig_common.documents`): a topic's description takes
+its sources from the same ranking ([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)). A node
+whose current chunks weigh nothing lists no document, nor does a community outside the served run (NAV-10 gives the
+redirect); a concept lists its chunks' documents in any status, as its children do. ponytail: a node's documents add its
+memberships up on each request, a cost that grows with a community, and a listed document's `document_share` joins the
+corpus's memberships (about 5 ms at 25,000); a table of shares per run once either grows too large. A chunk's text in
+its document is `GET /chunks/{chunk_id}` with `context = section`: the section's text, the whole version's normalised
+text while a version has one section ([02 §7.2](02-ingestion-ssd.md#72-ingestionprocess_document)). Its `Chunk` carries
+the chunk's `ordinal` and its offsets in that text, which count Unicode code points, the end excluded ([02
 §5](02-ingestion-ssd.md#5-data-model-and-persistence)): a page highlights the chunk without joining chunks, and converts
 the offsets where its strings count UTF-16 units. The epochs read `graph_api.epochs_v1`, `ingestion_api.batches_v1` and
 `analytics_api.runs_v1`, newest first, each with the run the map serves on it, else a running one, else the latest
 finished; the cursor names the last listed epoch, so an epoch published meanwhile does not shift the pages. The entity
 types are the `labels` of the bound `extractor` profile. Every path sits under a segment the proxy already sends to this
 service (`nodes`, `chunks`, `status`), so the proxy does not change.
+
+[Proposed, PL-149] `GET /status/documents` says what a corpus's documents say of themselves, which a reader needs to ask
+about a period or a kind: how many documents hold a current chunk, and how many chunks; how many of them carry a `date`,
+and the first and last of these; and the twelve kinds with most documents, with the number of the others. A deleted
+document and one whose first batch is not sealed hold no current chunk and are not counted, so the numbers are those of
+the scope without a clause (section 7.5), and the two keys are read as its clauses read them. It carries no `ETag`: a
+registration changes the answer without a batch. ponytail: it reads the corpus's chunks and documents on each request.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -495,6 +503,39 @@ PL-59). [Proposed] From WP9.3 they read the served run, and reach nothing withou
 
 Path finding between two nodes is not offered in the first version (section 12, N-4).
 
+### 7.5 The scope
+
+[Proposed, PL-149] A scope says which part of a corpus an operation works on: a set of current chunks, written as
+clauses that must all hold. Its grammar, bounds and meaning are those of the
+[Toolset §4](../../agent/01-toolset-ssd.md); this section says how it is built (`ig_navigation.scope`).
+
+- **The request.** The schema is two levels deep, as the grammar is: `any` holds clauses of nodes, entities or words,
+  `not` one of these or a kind. Every object of it refuses a key it does not know, so a misspelt clause is
+  `invalid_request` and not a wider scope.
+- **References.** The nodes are read by the statement a node's details use. A merged or split one is followed to its
+  current successors, and the answer's `resolved` names both. `not_found` names the first reference that leads to no
+  current node: an unknown one, a retired chunk, a community outside the served run, a document without a current chunk.
+- **The statement.** A scope compiles to the common table expression an operation's statement begins with, `scope
+  (chunk_id, document_id)`. Each clause is a semi-join, or an anti-join under `not`, of constant text with bound
+  parameters. The expression is `MATERIALIZED`: it is read once and first whatever the tables' statistics say; joined
+  freely, tables without statistics have turned a lookup of 300 nodes into one of 8 seconds
+  ([report](../../reports/node-descriptions.md)).
+- **Dates.** With a `dated` clause there is one more step before it, `base`: the chunks of the other clauses with their
+  document's date. The documents a range leaves out for want of a date, `undated`, are counted there; a scope that had
+  already dropped them could not say how many they were.
+- **A document's keys.** `date` counts when it has the form `YYYY-MM-DD` with a month and a day that exist in some year,
+  `kind` when it is a string of 1 to 32 characters ([02 §5](02-ingestion-ssd.md#5-data-model-and-persistence)). Both
+  are told by a pattern and compared as text by code point. There is no cast, so no value a loader wrote fails a
+  statement.
+- **Words.** A clause of words is `ingestion_api.lexical_match_v1`
+  ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
+- **The log.** An operation that takes a scope, and `GET /status/documents`, write one line each: the operation, its
+  status and seconds, the kinds of the scope's clauses with how many references or words each holds, its size, and
+  whether the answer was cut. No reference, word or name of the corpus is in it.
+
+ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
+index on the two keys, or stored counts, when a corpus makes them slow.
+
 ---
 
 ## 8. Integration requirements
@@ -534,7 +575,7 @@ Sequence: the last steps of
 | Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
 | Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
-| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the two search functions (`EXECUTE` on `lexical_search_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
+| Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the lexical functions (`EXECUTE` on `lexical_search_v1` and `lexical_match_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 
@@ -713,6 +754,8 @@ Acceptance criteria:
 3. No response contains more than `max_nodes` nodes or `max_edges` edges.
 4. A `node_ref` of a merged concept and of a split community each resolve to their successors.
 5. With the gateway stopped, the map, node, chunk and lexical search endpoints all answer.
+6. [Proposed, PL-149] A scope's chunks, documents and `undated` equal a count made from the contract views without the
+   service, for every clause and for random scopes of one to four clauses (`tools/compose/scopes.py`).
 
 ---
 

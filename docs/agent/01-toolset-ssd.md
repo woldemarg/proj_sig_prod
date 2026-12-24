@@ -118,16 +118,17 @@ three of them. Matching the beginning of a word lets a stem meet its inflected f
 the same subject in another language: a `text` clause narrows by words, and a subject is found by its meaning with
 `find_nodes` and `search`.
 
-An item of a `text` clause may also be a **designation**: letters and digits with marks between them and no space,
-such as `AB-14.02/C`, at least three letters and digits in all. [Existing] The lexical index splits such a string
-at its marks, here into `ab`, `-14.02` and `/c`: no lexeme begins with the whole, and its pieces are too short or too
-common to look for one by one. A designation of letters alone is held whole and in parts: `ab-cd` is `ab-cd`, `ab` and
-`cd`. A designation is therefore matched as written: its lexemes at the distances the index gives them, and every
-lexeme that ends the designation, the whole one too, matched by its beginning. So `AB-14` meets `AB-14.02/C` and the
-rest of its series. [Measured] Thirteen cases tried on the index's own splitting all come out so: the designation
-meets itself, and meets neither a neighbouring one (`AB-14.03/C`) nor the same one written with spaces. That last case
-is the limit: a designation written in another way is another item of the clause, and the model lists the ways it has
-seen (TQ-9). A number written in groups is split and matched the same way.
+An item of a `text` clause may also be a **designation**: letters and digits with marks between them and no space, such
+as `AB-14.02/C`, at least three letters and digits in all. [Existing] The lexical index splits such a string at its
+marks, here into `ab`, `-14.02` and `/c`: no lexeme begins with the whole, and its pieces are too short or too common to
+look for one by one. A designation of letters alone is held whole and in parts: `ab-cd` is `ab-cd`, `ab` and `cd`. A
+designation is therefore matched as written: its lexemes at the distances the index gives them, and every lexeme that
+ends the designation, the whole one too, matched by its beginning. So `AB-14` meets `AB-14.02/C` and the rest of its
+series. [Measured] Thirteen cases tried on the index's own splitting all come out so: the designation meets itself, and
+meets neither a neighbouring one (`AB-14.03/C`) nor the same one written with spaces. That last case is the limit: a
+designation written in another way is another item of the clause, and the model lists the ways it has seen (TQ-9). A
+mark the index does not keep, such as an apostrophe, is not told from a space. A number written in groups is split and
+matched the same way.
 
 **At the level of the document.** With `within: document` a chunk satisfies a `mentions` or a `text` clause when a
 current chunk of its document does. Two such clauses hold for a chunk whose document satisfies each, in whatever
@@ -150,7 +151,7 @@ and a question of time then rests on the dates its text happens to state (L6 of 
 ([02 §6](../ssd/services/02-ingestion-ssd.md#6-interfaces-and-contracts)), and that stays so. The reading
 decides. A `date` counts only when it is a string of the form `YYYY-MM-DD` with a month from `01` to `12` and a
 day from `01` to `31`; any other value is no date, and its document is among the `undated`. A `kind` counts only
-when it is a string of at most 32 characters; any other value is no kind. The form is checked by a pattern and a
+when it is a string of 1 to 32 characters; any other value is no kind. The form is checked by a pattern and a
 date is then compared as text, with no cast, so no value a loader wrote can fail a statement, and one badly written
 document cannot stop the turns of its corpus. A day its month does not have passes the pattern: it sorts inside its
 month, at most three days from a real date, so it cannot lead a list by years or stretch the corpus's span.

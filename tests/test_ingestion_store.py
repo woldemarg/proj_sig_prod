@@ -259,7 +259,13 @@ def test_lexical_search_ranks_the_current_chunks_of_its_corpus_by_bm25(url: str)
     assert folded == found[:3]  # the configuration folds case
 
 
-def test_lexical_search_is_planned_for_its_question_and_takes_the_index_for_a_rare_word(url: str) -> None:
+@pytest.mark.parametrize(
+    ("call", "asked"),
+    [("lexical_search_v1('c', 'alpha', 5)", "'''alpha'''"), ("lexical_match_v1('c', ARRAY['alp'])", "'''alp'':*'")],
+)
+def test_a_lexical_function_is_planned_for_its_words_and_takes_the_index_for_a_rare_one(
+    url: str, call: str, asked: str
+) -> None:
     """The function plans its statement on each call with the question's words, which a generic plan cannot read (the
     Stage 4 lexical spike): a word that one chunk of 2,001 holds is found through the GIN index. The statement is never
     compiled, at any cost: compiling took about as long as an ordinary question's query (WP4.4)."""
@@ -268,7 +274,7 @@ def test_lexical_search_is_planned_for_its_question_and_takes_the_index_for_a_ra
         conn.execute(
             "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal,"
             " section_id, text, token_count, char_start, char_end) SELECT corpus_id, document_id, document_version,"
-            " chunking_profile, g, section_id, 'gamma delta', 1, 0, 1"
+            " chunking_profile, g, section_id, repeat('gamma delta ', 80), 1, 0, 1"
             " FROM ingestion.chunks, generate_series(1, 2000) g WHERE chunk_id = %s",
             (rare,),
         )
@@ -283,20 +289,65 @@ def test_lexical_search_is_planned_for_its_question_and_takes_the_index_for_a_ra
         conn.execute("SET plan_cache_mode = force_generic_plan")  # a cached plan of the statement would be generic
         conn.execute("SET jit_above_cost = 0")  # every statement of the session is compiled, unless it says otherwise
         conn.execute("SET ROLE navigation")
-        found = conn.execute("SELECT * FROM ingestion_api.lexical_search_v1('c', 'alpha', 5)").fetchall()
-    assert [chunk for chunk, _ in found] == [rare]
+        found = conn.execute(f"SELECT chunk_id FROM ingestion_api.{call}").fetchall()
+    assert found == [(rare,)]
     [plan] = [plan for plan in plans if "@@" in plan]
     assert "Bitmap Index Scan on chunks_default_lexemes_idx" in plan
-    assert "@@ '''alpha'''::tsquery" in plan  # the question's words, not a parameter of a generic plan
+    assert f"@@ {asked}::tsquery" in plan  # the question's words, not a parameter of a generic plan
     assert "JIT" not in plan
 
 
-def test_lexical_search_is_called_by_its_callers_only(url: str) -> None:
+@pytest.mark.parametrize(
+    ("function", "callers"),
+    [
+        ("lexical_search_v1(text, text, integer)", ["entity", "navigation", "navigation_reader"]),  # the API's role
+        ("lexical_match_v1(text, text[])", ["navigation", "navigation_reader"]),
+    ],
+)
+def test_a_lexical_function_is_called_by_its_callers_only(url: str, function: str, callers: list[str]) -> None:
     """It reads the table with its owner's rights, so only the roles of 10 §8 may call it, not PUBLIC."""
     allowed = rows(
         url,
-        "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND"
-        " has_function_privilege(rolname, 'ingestion_api.lexical_search_v1(text, text, integer)', 'EXECUTE')",
+        "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND has_function_privilege(rolname, %s, 'EXECUTE')",
         ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation", "navigation_reader"],
+        f"ingestion_api.{function}",
     )
-    assert sorted(role for (role,) in allowed) == ["entity", "navigation", "navigation_reader"]  # the API's role
+    assert sorted(role for (role,) in allowed) == callers
+
+
+@pytest.mark.parametrize(
+    ("item", "met", "missed"),
+    [
+        ("word", ["word", "Words"], ["sword", "wor"]),  # a word, by its beginning, in any case
+        ("слово", ["Слово", "словом"], ["слов"]),
+        ("AB-14", ["AB-14", "ab-14", "AB-14.02/C", "AB-14.03/C", "AB-14/C"], ["AB-15", "XAB-14", "AB 14", "AB-1"]),
+        ("AB-14.02/C", ["AB-14.02/C"], ["AB-14.03/C", "AB 14.02 C", "AB-14.02"]),
+        ("ab-cd", ["ab-cd", "ab-cde", "ab-cd-ef"], ["ab cd", "ab-ce", "abx-cd"]),  # indexed whole and in its parts
+        ("14-14", ["14-14", "14-145"], ["145-14"]),  # its first part is also how it ends
+        ("it's-3a", ["it's-3a", "it's-3ab"], ["it's-3b"]),  # a compound within it ends it too
+        ("a\\b'c", ["a\\b'c", "a b c"], ["a c b"]),  # marks of a query's syntax, which the index drops
+        ("①②③", [], ["①②③", "word"]),  # no lexeme: it meets nothing, and is no error
+    ],
+)
+def test_lexical_match_finds_a_word_s_beginning_and_a_designation_as_written(
+    url: str, item: str, met: list[str], missed: list[str]
+) -> None:
+    """02 §6.4: among the words of a text. An item that meets nothing takes nothing from the ones beside it."""
+    with connect(url, "ingestion") as conn:
+        chunks = add(conn, "a", [0] * (len(met) + len(missed)), texts=[f"lorem {text} ipsum" for text in met + missed])
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+    with connect(url, "navigation_reader") as conn:
+        found = conn.execute("SELECT chunk_id FROM ingestion_api.lexical_match_v1('c', %s)", ([item],)).fetchall()
+        beside = conn.execute("SELECT chunk_id FROM ingestion_api.lexical_match_v1('c', %s)", ([item, "nil"],))
+        assert sorted(found) == sorted(beside.fetchall()) == sorted((chunk,) for chunk in chunks[: len(met)])
+
+
+def test_lexical_match_reads_the_corpus_s_current_chunks(url: str) -> None:
+    """Neither a retired nor an unsealed chunk, nor another corpus's."""
+    with connect(url, "ingestion") as conn:
+        [kept, retired] = add(conn, "a", [0, 1], texts=["alpha", "alpha"])
+        add(conn, "o", [0], corpus="d", texts=["alpha"])
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1")
+        conn.execute("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE chunk_id = %s", (retired,))
+        add(conn, "u", [0], texts=["alpha"])
+    assert rows(url, "SELECT * FROM ingestion_api.lexical_match_v1('c', ARRAY['alp'])") == [(kept,)]
