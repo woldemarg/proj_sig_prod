@@ -10,11 +10,12 @@ a share of 0.
 
 A community's sources are its parts (`docs/agent/02` §5.3): the `context.parts` largest by memberships, or, under
 `part_selection` `diverse`, each next the least tied to those before it. A part with a fresh description of the profile
-gives that; any other gives its passport: its terms, its names by type and its representative chunks. Beside them stand
-what joins the parts (the terms and the names two of them hold, their ties in the run's graph), what leads outside them,
-the other parts by title, the documents under the parts, and the figures. A community without a part to read takes the
-representative chunks' documents too. Under `context.missing_parts` `generate` the parts without such a description are
-written before the node, and `missing` says which (PL-142)."""
+gives that, and one of a domain only its first paragraph, before its passport, since the rest speaks of sources of its
+own that the domain would take for its (PL-144); any other gives its passport: its terms, its names by type and its
+representative chunks. Beside them stand what joins the parts (the terms and the names two of them hold, their ties in
+the run's graph), what leads outside them, the other parts by title, the documents under the parts, and the figures. A
+community without a part to read takes the representative chunks' documents too. Under `context.missing_parts`
+`generate` the parts without such a description are written before the node, and `missing` says which (PL-142)."""
 
 import itertools
 import re
@@ -120,7 +121,7 @@ MARKED = re.compile(r"(?:\[\d+\])+")  # a described part's own marks, which name
 CLOSES = re.compile(r"<\s*/\s*source", re.IGNORECASE)
 Row = dict[str, Any]
 Fields = dict[str, str]  # of the user template
-Listed = list[tuple[str, str]]  # nodes named and not described: each one's reference and its line
+Listed = list[tuple[str, str, str]]  # nodes named and not described: each one's reference, title and share
 
 
 def closed(text: str) -> str:
@@ -308,7 +309,7 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
     shown = [m["chunk_id"] for p in (*read, *below.values()) for m in p["medoid_chunks"]]
     rows = conn.cursor(row_factory=dict_row).execute(REPRESENTATIVE, named | {"chunks": shown})
     chunks = {r["chunk_id"]: r for r in rows}
-    made = [_part(passports[p], weights[p] / whole, chunks, given["min_words"]) for p in parts]
+    made = [_part(passports[p], weights[p] / whole, chunks, given["min_words"], whole=leaf) for p in parts]
     numbers = {part: number for number, part in enumerate(parts, 1)}
     counts = named | {"shared": given["shared"], "rest": given["rest"], "level": 1 if leaf else 2}
     counts |= {"concepts": [f"concept:{c}" for c in part_of], "parts": [numbers.get(p) for p in part_of.values()]}
@@ -324,7 +325,7 @@ def community(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[So
         "rest": _led(leading, False) if len(weights) > len(parts) else "none: the sources are the whole subject",
         "documents": _under(read, below, chunks, given["documents"]),
     }
-    return made, fields, [(f"{kind}:{p}", f"{line(label(passports[p]))} ({weights[p] / whole:.0%})") for p in others]
+    return made, fields, [(f"{kind}:{p}", line(label(passports[p])), f" ({weights[p] / whole:.0%})") for p in others]
 
 
 def selected(
@@ -378,21 +379,28 @@ def _shown(passport: Row, chunks: Mapping[int, Row], what: str) -> list[str]:
     return [chunks[m["chunk_id"]][what] for m in passport["medoid_chunks"] if m["chunk_id"] in chunks]
 
 
-def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int) -> Source:
-    """A community's part as its source, read as its fresh description or as its passport."""
+def _part(passport: Row, share: float, chunks: Mapping[int, Row], floor: int, whole: bool = True) -> Source:
+    """A community's part as its source, read as its passport or as its fresh description: `whole`, or its first
+    paragraph and then the passport."""
     ref, figures = passport["node_ref"], f"{share:.0%} of the subject; "
+    lead = ""
     if passport["described"]:
         titles = [f'"{line(s["title"])[:LABEL_CHARS]}"' for s in passport["sources"]]  # a sentence may rest on a mark
         named = MARKED.sub(
             lambda of: ", ".join(titles[int(n) - 1] for n in re.findall(r"\d+", of[0])), passport["text"]
         )
-        first, *rest = named.split("\n\n")
-        pieces = [first, *(f"\n\n{paragraph}" for paragraph in rest)]
-        figures += "its description, where a source is one of this part's own and none of these"
-        return Source(ref, passport["title"], share, None, figures, pieces, "description")
+        lead, *rest = named.split("\n\n")
+        if whole:
+            pieces = [lead, *(f"\n\n{paragraph}" for paragraph in rest)]
+            figures += "its description, where a source is one of this part's own and none of these"
+            return Source(ref, passport["title"], share, None, figures, pieces, "description")
     terms = ", ".join(t["term"] for t in passport["top_terms"]) or "none"
     pieces = [f"Terms: {terms}\nNames: {names(passport['entity_profile'], passport['top_entities'])}"]
     pieces += [f"{GAP}{text}" for text in worded(_shown(passport, chunks, "text"), floor)]
+    if lead:
+        figures += "what it is about, then its terms, its names and passages"
+        pieces = [lead, f"\n\n{pieces[0]}", *pieces[1:]]
+        return Source(ref, passport["title"], share, None, figures, pieces, "description")
     figures += "not described yet: its terms, its names and passages"
     return Source(ref, label(passport | {"title": None}) or label(passport), share, None, figures, pieces, "passport")
 
