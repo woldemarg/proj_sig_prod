@@ -137,7 +137,7 @@ Each is opened by evidence from A5, not by this plan:
 |---|---|---|
 | A1 | AG-5: the passport stores an entity profile | the owner: accepted, 2026-12-23 |
 | A1 | `repassport` built in this increment: it is model-free and lets A1 and A2 be measured on the corpora that exist | the owner: accepted, 2026-12-23 |
-| A2 | AG-4: descriptions of version 3, replacing version 2 as the default. Within it: one call per node against the pyramid (NQ-10), the corpus's language, and what is pre-warmed | the owner: accepted as the basis of the build, 2026-12-23. The repository ships an English profile and the gate's corpus is bound to a Ukrainian one; version 3 becomes the default only on the owner's word at A2's gate |
+| A2 | AG-4: descriptions of version 3, replacing version 2 as the default. Within it: one call per node against the pyramid (NQ-10), the corpus's language, and what is pre-warmed | the owner: accepted as the basis of the build, 2026-12-23. The repository ships an English profile and the gate's corpus is bound to a Ukrainian one. After A2's gate version 3 is the default of new corpora: the owner, 2026-12-24 |
 | A3 | AG-2, AG-3, AG-11: the scope and the tools as navigation operations; no SQL tool | the owner |
 | A4 | AG-7: tool calling in the gateway's contract | the owner |
 | A4, A5 | AG-12: the window of the agent's model. A profile per window size is specified; 64,000 tokens is the smallest with room to spare and 32,000 the floor. The model's backend type decides whether A4 builds a second chat adapter | the owner |

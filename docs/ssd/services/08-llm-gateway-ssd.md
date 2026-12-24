@@ -389,21 +389,20 @@ Chat provider. [Proposed] In this version the `summary` route calls Claude Haiku
 block of environment variables, `IG_ANTHROPIC_API_KEY`, `IG_ANTHROPIC_MODEL` and `IG_ANTHROPIC_BASE_URL`, which the
 routes file names as `${NAME}` (section 3.1). A committed `env.sample` documents every variable the deployment reads;
 the real values live in an environment file that is never committed. The route starts at effort `low` with thinking
-`disabled`: the output is a title and a few sentences, and the proposal's target is a first token within half a
+`disabled`: the output was a title and a few sentences then, and the proposal's target is a first token within half a
 second. Stage 8 measured both settings of `thinking` on the reference corpus, the adaptive one under a larger cap, as
 two routes of the live runs' routes file, `summary` and `summary_adaptive` (PL-93,
 [report](../../reports/stage8-summaries.md)). Adaptive thinking thought on six of ten requests, and then wrote 1.5 to
 2.4 times the output tokens, and its first text came up to 2.3 times later, for summaries of the same shape. M-demo's
 gate repeated the comparison on five nodes: adaptive thinking thought on three, wrote 489 output tokens on average
 against 224, and its first text came after a median of 2.86 s against 1.04 s (the times in the gate's
-[report](../../reports/mdemo-upload-to-map.md); the tokens and the count of nodes that thought, from the samples
-outside the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); the
-texts had the same shape and the same faults, which come from the prompt and its context. [Proposed, PL-102] So
-`thinking` stays `disabled`, the question the owner left open at that gate is closed, and one chat route remains: `summary_adaptive` left with
-the live runs' routes files. In the Compose project's base file the `summary` route names the stub,
-which answers the Messages shape, so tests call no model. [Proposed, PL-138] Its text is a valid answer under the
-prompt's versions 2 and 3, in English: a profile of version 3 whose `language` is of another script fails its check
-on the stub, which is the check working.
+[report](../../reports/mdemo-upload-to-map.md); the tokens and the count of nodes that thought, from the samples outside
+the repository, in M-run's [plan](../../plans/mrun-clone-to-map.md)); the texts had the same shape and the same faults,
+which come from the prompt and its context. [Proposed, PL-102] So `thinking` stays `disabled`, the question the owner
+left open at that gate is closed, and one chat route remains: `summary_adaptive` left with the live runs' routes files.
+In the Compose project's base file the `summary` route names the stub, which answers the Messages shape, so tests call
+no model. [Proposed, PL-138] Its text is a valid answer under the prompt's versions 2 and 3, in English: a profile of
+version 3 whose `language` is of another script fails its check on the stub, which is the check working.
 
 ---
 

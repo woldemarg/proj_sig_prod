@@ -146,6 +146,8 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         served = json.loads(COMPOSE.with_name(routes).read_text(encoding="utf-8"))["routes"]
         wanted = {configs[pair]["route"] for pair in named.items() if "route" in configs[pair]}
         assert wanted <= served.keys(), (stack, wanted - served.keys())  # else its jobs wait for a route for ever
+        if summary := configs.get(("summary", named.get("summary"))):  # the route lets its longest answer through
+            assert summary["output"]["max_tokens"] <= served[summary["route"]]["max_tokens"], stack
     assert [stack for stack, named in defaults.items() if "summary" in named] == [
         "stub",
         "gemini with a key",
