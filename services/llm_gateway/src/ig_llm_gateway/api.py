@@ -34,10 +34,10 @@ from pydantic import Field, PositiveFloat, model_validator
 
 from ig_llm_gateway import chat, vertex
 from ig_llm_gateway.wire import (
+    AssistantMessage,
     Caller,
     ChatChoice,
     ChatChunk,
-    ChatMessage,
     ChatRequest,
     ChatResponse,
     ChatUsage,
@@ -47,6 +47,7 @@ from ig_llm_gateway.wire import (
     EmbeddingsRequest,
     EmbeddingsResponse,
     EmbeddingsUsage,
+    Finish,
     InputType,
     RouteInfo,
     RouteKey,
@@ -450,17 +451,28 @@ class Gateway:
         )
 
     def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[tuple[str, chat.Call]]]:
-        """Chat route `body.model` for `caller`, and its backends in order with what each is sent."""
+        """Chat route `body.model` for `caller`, and its backends in order with what each is sent. A request with tools
+        has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule 3)."""
         route = self.admitted(body.model, ChatRoute, caller)
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
         if body.max_tokens > route.max_tokens:
             raise ApiError("invalid_request", f"route {body.model} takes max_tokens up to {route.max_tokens}")
-        system, messages = chat.translated([(message.role, message.content) for message in body.messages])
-        backends = [(route.backend, route.model)] + [(other.backend, other.model) for other in route.fallback]
-        timeouts = route.timeouts.model_dump()
+        if refusal := body.refusal():
+            raise ApiError("invalid_request", refusal)
+        system, messages = chat.translated(body.messages)
+        tools = chat.strict(body.tools)
+        backends = [(route.backend, route.model)]
+        if not tools:
+            backends += [(other.backend, other.model) for other in route.fallback]
+        timeouts, cap = route.timeouts.model_dump(), body.max_tokens
         return route, [
-            (backend, chat.Call(model, route.effort, route.thinking, timeouts, system, messages, body.max_tokens))
+            (
+                backend,
+                chat.Call(
+                    model, route.effort, route.thinking, timeouts, system, messages, cap, tools, body.tool_choice
+                ),
+            )
             for backend, model in backends
         ]
 
@@ -493,7 +505,9 @@ class Gateway:
             choices=[
                 ChatChoice(
                     index=0,
-                    message=ChatMessage(role="assistant", content=answer.text),
+                    message=AssistantMessage(
+                        role="assistant", content=answer.text, tool_calls=answer.calls or None, replay=answer.replay
+                    ),
                     finish_reason=answer.finish,
                 )
             ],
@@ -522,7 +536,7 @@ class Gateway:
                 self.counts["ig_gateway_first_tokens_total", first] += 1
                 record.provider, record.model, created = backend, piece.model, int(time.time())
 
-                def chunk(delta: ChunkDelta, finish: chat.Finish | None = None, usage: ChatUsage | None = None) -> str:
+                def chunk(delta: ChunkDelta, finish: Finish | None = None, usage: ChatUsage | None = None) -> str:
                     choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
                     shaped = ChatChunk(
                         id=piece.id,

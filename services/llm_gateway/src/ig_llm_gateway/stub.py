@@ -18,6 +18,11 @@ the first word, `fail` sends an error event after it and `fail-first` before it,
 leaves, which sets `app.state.left`, and `recorded` replays `RECORDED`, the provider's own stream of one request,
 recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds the bodies of its latest Messages
 requests.
+
+The model `agent` runs a script of tool calls over a request's tools, told by the request alone (docs/agent/04 §9): one
+call of the first tool, once its result is there two calls in one turn, the first tool's and the last one's, then text;
+text at once where the request's choice is `none`. A call's arguments are its schema's least value (`filled`), and a
+turn leads with a thinking block where the request thinks.
 """
 
 import asyncio
@@ -56,6 +61,29 @@ def vector(text: str, dimensions: int) -> list[float]:
     return [value / norm for value in values]
 
 
+def filled(schema: dict[str, Any]) -> Any:
+    """The least value of the schema's form: an object's required properties, the first of several forms.
+    ponytail: no `$ref` and no pattern; added when a tool's schema has one."""
+    if options := schema.get("anyOf") or schema.get("oneOf"):
+        return filled(options[0])
+    if "const" in schema or "enum" in schema:
+        return schema["const"] if "const" in schema else schema["enum"][0]
+    if schema["type"] == "object":
+        return {name: filled(schema["properties"][name]) for name in schema.get("required", [])}
+    if schema["type"] == "array":
+        return [filled(schema["items"])] * schema.get("minItems", 0)
+    return {"string": "stub", "integer": 1, "number": 1.5, "boolean": True, "null": None}[schema["type"]]
+
+
+def scripted(tools: list[dict[str, Any]], rounds: int, seed: str) -> list[dict[str, Any]]:
+    """The `tool_use` blocks of the model `agent` after `rounds` answered turns."""
+    called = [tools[0]] if rounds == 0 else [tools[0], tools[-1]] if rounds == 1 else []
+    return [
+        {"type": "tool_use", "id": f"toolu_{seed}_{i}", "name": tool["name"], "input": filled(tool["input_schema"])}
+        for i, tool in enumerate(called)
+    ]
+
+
 def message(body: dict[str, Any]) -> dict[str, Any] | Response:
     """The Messages API's answer to `body`, as the module docstring describes it."""
     model, cap = body["model"], body["max_tokens"]
@@ -68,20 +96,31 @@ def message(body: dict[str, Any]) -> dict[str, Any] | Response:
         error = {"type": kind, "message": "the stub's error"} | ({"details": {"error_code": code[0]}} if code else {})
         retry = {"Retry-After": "7"} if status == "429" else None
         return JSONResponse({"type": "error", "error": error}, status_code=int(status), headers=retry)
-    read = " ".join([body.get("system") or ""] + [m["content"] for m in body["messages"]]).split()
+    parts = [body.get("system") or ""] + [m["content"] for m in body["messages"]]
+    blocks = [block for part in parts if isinstance(part, list) for block in part]
+    texts = [part for part in parts if isinstance(part, str)]
+    read = " ".join(texts + [block.get("text") or block.get("content") or "" for block in blocks]).split()
+    seed = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16]
+    calls = []
+    if model == "agent" and body.get("tools") and body["tool_choice"]["type"] == "auto":
+        turns = [m["content"] for m in body["messages"] if m["role"] == "user" and isinstance(m["content"], list)]
+        calls = scripted(body["tools"], len(turns), seed)
     content: list[dict[str, Any]] = []
-    thought = min(THINKING, cap) if model == "think" else 0
+    thinks = model == "think" or model == "agent" and body["thinking"]["type"] == "adaptive"
+    thought = min(THINKING, cap) if thinks else 0
     if thought:
-        content.append({"type": "thinking", "thinking": "", "signature": "stub"})
+        content.append({"type": "thinking", "thinking": "A thought.", "signature": "stub"})
     text = SUMMARY.format(words=len(read)) if model == "summary" else f"An answer to {len(read)} words."
-    reply = [] if model in ("refuse", "empty") else text.split(" ")  # a line break stays inside its word
+    reply = [] if model in ("refuse", "empty") or calls else text.split(" ")  # a line break stays inside its word
     kept = reply[: cap - thought]
     if kept:
         content.append({"type": "text", "text": " ".join(kept)})
     cut = len(kept) < len(reply) or thought == cap
     stop = "refusal" if model in ("refuse", "late-refusal") else "max_tokens" if cut else "end_turn"
+    if calls:
+        content, stop = content + calls, "tool_use"
     return {
-        "id": "msg_" + hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:16],
+        "id": f"msg_{seed}",
         "type": "message",
         "role": "assistant",
         "model": model,
@@ -107,11 +146,14 @@ def events(answer: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     out: list[tuple[str, dict[str, Any]]] = [("message_start", {"type": "message_start", "message": begun})]
     for index, block in enumerate(answer["content"]):
         if block["type"] == "thinking":
-            empty = block | {"signature": ""}
+            empty = block | {"thinking": "", "signature": ""}
             deltas = [
-                {"type": "thinking_delta", "thinking": "A thought."},
-                {"type": "signature_delta", "signature": "stub"},
+                {"type": "thinking_delta", "thinking": block["thinking"]},
+                {"type": "signature_delta", "signature": block["signature"]},
             ]
+        elif block["type"] == "tool_use":
+            empty, given = block | {"input": {}}, json.dumps(block["input"])
+            deltas = [{"type": "input_json_delta", "partial_json": part} for part in (given[:5], given[5:])]
         else:
             empty = block | {"text": ""}
             words = block["text"].split(" ")

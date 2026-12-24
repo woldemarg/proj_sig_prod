@@ -284,11 +284,8 @@ Machine-readable: `agent.openapi.yaml` in the contracts folder, committed before
 
 ### 6.3 The gateway's chat with tools
 
-[Existing] The chat contract carries text only: `messages[]` `{role, content}`. A provider's turn that ends in a tool
-request is answered as `finish_reason = length` when it holds text, and as an empty completion, so by the route's
-fallback or `422 content_rejected`, when it holds none ([08
-§6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)). The contract is in the OpenAI shape, so tool
-calling is added in that shape:
+[Existing] The chat contract is in the OpenAI shape, and tool calling is in that shape too ([08
+§6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) specifies it as built):
 
 | Where | Addition |
 |---|---|
@@ -302,11 +299,12 @@ Rules:
 
 - **`content` stays a string** in every message, empty when a turn holds tool calls alone.
 - **`replay` is opaque.** It is the provider's assistant turn as it came, and it goes back as it came: on an
-  `anthropic` backend the turn's content blocks, thinking blocks included; on an OpenAI-compatible one the message
-  object with every field the server sent, so a server's own reasoning field returns to it. The caller returns the
-  assistant message unchanged, `replay` with it. [Reference] Current models check that a replayed history was not
-  edited, and a thinking block is valid only in the conversation that produced it; this is why the loop is
-  append-only (AR-9) and why a turn stays on one route (AR-12).
+  `anthropic` backend a message with the turn's content blocks, thinking blocks included; on an OpenAI-compatible one
+  the message object with every field the server sent, so a server's own reasoning field returns to it. The caller
+  returns the assistant message unchanged, `replay` with it; a turn with calls and without its `replay` is
+  `invalid_request`. A turn that the cap cut (`length`) has no `replay` and no calls. [Reference] Current models check
+  that a replayed history was not edited, and a thinking block is valid only in the conversation that produced it;
+  this is why the loop is append-only (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
@@ -320,13 +318,17 @@ Rules:
   not sit on a silent connection. ponytail: no streamed tool-call deltas; added when the final text's wait matters to
   a reader who already sees the steps.
 - **Schemas are enforced where the provider can.** The `anthropic` adapter marks each tool strict, so the arguments
-  parse and fit the schema; the caller validates them again. An OpenAI-compatible server is not asked: which of them
-  enforce a schema differs, and the caller's validation is there anyway.
+  parse and fit the schema; the caller validates them again. [Reference] The provider enforces a part of JSON Schema: no
+  lengths, no maxima, no patterns. The adapter sends the reduced schema with those in the descriptions, by the SDK's own
+  reduction, so the tool catalogue keeps one schema for every backend and checks the full one. An OpenAI-compatible
+  server is not asked: which of them enforce a schema differs, and the caller's validation is there anyway.
 - **The history is cached.** The `anthropic` adapter asks the provider to cache the whole request up to its last
   block, and not the tools and the system text alone: since a history only grows, each request of a turn finds the one
   before it in the cache. The caller keeps what it sent as it was: the tools, then the system text, then the history,
-  the same bytes for every call of a turn. An OpenAI-compatible server caches a prefix by itself. [Existing] `usage`
-  already reports `cached_prompt_tokens`.
+  the same bytes for every call of a turn. The tools, with `none` as with `auto`, stay in every request. [Reference] A
+  change of `tool_choice` drops what is cached of the messages and keeps the tools and the system text, which the
+  adapter marks by themselves; the loop asks with `none` only over a fresh history (section 7.2), so nothing is lost
+  there. An OpenAI-compatible server caches a prefix by itself. [Existing] `usage` reports `cached_prompt_tokens`.
 
 Mapping on an `anthropic` backend:
 
@@ -334,7 +336,7 @@ Mapping on an `anthropic` backend:
 |---|---|
 | `tools[]` | `tools[]` `{name, description, input_schema, strict}` |
 | `tool_choice` `auto`, `none` | `{type: "auto"}`, `{type: "none"}` |
-| an `assistant` message with `replay` | the stored content blocks, as they are |
+| an `assistant` message with `replay` | the stored message of content blocks, as it is |
 | the `tool` messages that follow it | one `user` message of `tool_result` blocks, in the calls' order |
 | `stop_reason` `tool_use`, in a request that carried tools | `finish_reason = tool_calls`, with or without text; without tools it stays as it is (PL-86) |
 
