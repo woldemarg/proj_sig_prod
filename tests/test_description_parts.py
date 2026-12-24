@@ -121,6 +121,22 @@ def test_a_community_is_written_from_its_largest_parts_and_lists_the_next_ones(u
 
 
 @needs_database
+def test_a_stored_text_names_a_listed_part_by_its_title_where_the_model_put_its_number_in_brackets(
+    url: str, growth: str
+) -> None:
+    found = communities_of(url, summary=dict(SOURCED))
+    [(bound,)] = rows(url, "SELECT profile_id FROM pipeline_api.corpus_profiles_v1 WHERE kind = 'summary'")
+    community, _, parts = max(found, key=lambda f: (f[2][0].startswith("concept"), len(f[2])))
+    assert len(parts) > SOURCED["context"]["parts"] == 3
+    text = paragraphs(*BY_FOUR[:3], BY_FOUR[3] + " [4]")
+    state, chat = written(url, community, SOURCED, (text, "stop"), profile=bound)
+    listed = chat.bodies[0]["messages"][1]["content"].split("\nOther parts:\n4. ")[1].split("\n")[0]
+    title = re.sub(r" \(\d+%\)$", "", listed)  # without its share, which is no part of its name
+    assert (state, len(chat.bodies)) == ("fresh", 1) and title != listed
+    assert row(url, community)["text"].endswith(f'{BY_FOUR[3]} ("{title}")')
+
+
+@needs_database
 def test_a_domain_s_parts_rank_by_their_memberships_and_not_by_their_concepts(url: str, growth: str) -> None:
     found = communities_of(url)
     domain, _, below = next(f for f in found if f[2][0].startswith("community") and len(f[2]) == 2)
@@ -297,11 +313,18 @@ def test_a_domain_reads_the_descriptions_its_parts_have_and_is_upgraded_once_the
     assert stored[0]["title"] == "The first part" and not upgradable(domain)
     user = chat.bodies[0]["messages"][1]["content"]
     text = user.split("<source>\n")[1].split("\n</source>")[0]
+    before = built(url, domain, "summary:other@x").messages[1]["content"]  # its parts as their passports
+    assert text == f"{BY_FOUR[0]}\n\n{before.split('<source>' + chr(10))[1].split(chr(10) + '</source>')[0]}"
+    head = r"^\[1\] The first part \(\d+% of the subject; what it is about, then its terms, its names and passages\)$"
+    assert re.search(head, user, re.MULTILINE)
+    topics = next(of for node, _, of in found if node == below[0])
+    assert written(url, topics[0], SOURCED, (marked, "stop"), profile=bound)[0] == "fresh"
+    asked = built(url, below[0], bound).messages[1]["content"]  # a community reads a topic's description whole
     kept = TEXT.replace(BY_FOUR[2], "[1] " + BY_FOUR[2].removesuffix(" [1]"))
-    named = [s["title"] for s in row(url, below[0])["sources"]]  # its own marks name its sources, not the domain's
-    assert "[1]" in kept and text == re.sub(r"\[(\d)\]", lambda of: f'"{named[int(of[1]) - 1]}"', kept)
-    head = r"^\[1\] The first part \(\d+% of the subject; its description, where a source is one of this part's own"
-    assert re.search(head + r" and none of these\)$", user, re.MULTILINE)
+    named = [s["title"] for s in row(url, topics[0])["sources"]]  # its own marks name its sources, not the community's
+    assert re.sub(r"\[(\d)\]", lambda of: f'"{named[int(of[1]) - 1]}"', kept) in asked
+    head = r"^\[\d\] The first part \(\d+% of the subject; its description, where a source is one of this part's own"
+    assert re.search(head + r" and none of these\)$", asked, re.MULTILINE)
     for change in ("state = 'stale'", "state = 'fresh', summary_profile = 'summary:other@x'"):
         with connect(url) as admin:  # neither a stale text nor another profile's is read
             admin.execute(f"UPDATE description.summaries SET {change} WHERE node_ref = %s", (below[0],))

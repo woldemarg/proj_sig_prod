@@ -423,3 +423,91 @@ a mark, and no title in G2 had any; and the repair names wrong link numbers with
 `passport`, which are the shipped values. Two things are left for a further package: a domain could read less of its
 parts' descriptions than the whole, which is the fault above and comes first, and a bracketed number of a listed node
 could give way to its title in place of a refusal. Neither is built here.
+
+## After the gate: a domain reads its parts' first paragraphs (issue #362)
+
+The owner accepted the gate's result on 2026-12-24: version 3 becomes the default of new corpora with the shipped
+values, after a further package for the two faults named last. The package changes two things.
+
+- A domain's part that has a description gives its first paragraph, which says what the part is about, and then its
+  passport. The rest of the text, on what the part's own sources share and leave out, is no longer in the domain's
+  request. A community still reads its topics' descriptions whole.
+- A bracketed number of a node listed after the sources gives way to that node's title, and the answer is kept.
+
+### Rules (2026-12-24, before the first call of a model)
+
+**Corpus.** A second copy of the gate's database, so that the first keeps the texts the owner reads. The arm G2's
+descriptions of the parts are in it.
+
+**Nodes.** All domains with at least two communities: the eight of the sample, on which the fault was found, and the
+seven others, which no arm has read. The five domains of a single community are left out.
+
+**Arms.** Each domain is asked for as the service asks, with one repair.
+
+| Arm | What a domain's request holds of a part | Texts |
+|---|---|---|
+| P3 | its passport | the gate's for the sample; new ones for the seven |
+| W | its whole description, as until now | the gate's arm G2 for the sample; new ones for the seven |
+| L | its description's first paragraph, then its passport | new ones for all fifteen |
+
+W and L read the same descriptions of the parts, which are written first where a domain of the seven lacks them.
+
+**Reading.** Two assistant readers who have read none of the texts, by the gate's five questions and its instructions,
+with the arms' names hidden and their order shuffled within a node. A domain's main statement is *wrong* when both
+readers answer Q4 with *no*. (Added on 2026-12-24, when the texts were written and before any was read: the three texts
+of a domain are read against one body of evidence, P3's request and the parts' whole descriptions, so that the evidence
+does not tell the arms apart.)
+
+**The change is kept when** L is wrong in no more of the fifteen domains than P3, and in fewer than W. Otherwise a
+domain reads its parts' passports alone.
+
+**Budget.** What is left of the gate's 1,500 requests; the estimate is 110. Reported beside: every question's counts,
+first answers refused, and how many answers of the gate's probe the second change would have kept.
+
+### Result (2026-12-24)
+
+**The change is kept.** The main statement of a domain is wrong for both readers in 2 of the 15 domains under L, in 5
+under P3 and in 8 under W.
+
+| Arm | Main statement wrong | Q1 about | Q2 what joins | Q3 what is left out | Q4 in a source | Q5 where next |
+|---|---|---|---|---|---|---|
+| P3 | 5 of 15 | 16, 12, 2 | 19, 11, 0 | 10, 8, 12 | 1, 18, 11 | 10, 18, 2 |
+| W | 8 | 17, 12, 1 | 13, 17, 0 | 5, 9, 16 | 0, 13, 17 | 12, 8, 10 |
+| L | 2 | 26, 4, 0 | 25, 5, 0 | 16, 10, 4 | 4, 22, 4 | 26, 4, 0 |
+
+The counts are yes, partly and no, of both readers together. They gave the same answer in 87 to 96 % of the cases by
+question and never opposite ones. The total adds two unlike halves:
+
+| Domains | P3 | W | L |
+|---|---|---|---|
+| the 8 of the sample, on which the fault was found | 0 | 3 | 0 |
+| the 7 others, all of them covered whole by their sources | 5 | 5 | 2 |
+
+The rule holds on each. On the sample L repairs the fault of W. On the others the passports alone do badly too, and L is
+wrong least often. Domains where the second arm reads better, the same and worse, the answers added as at the gate:
+
+| Pair | Q1 | Q2 | Q3 | Q4 | Q5 | All five |
+|---|---|---|---|---|---|---|
+| L against P3 | 7, 6, 2 | 5, 8, 2 | 7, 7, 1 | 6, 9, 0 | 9, 6, 0 | 12, 3, 0 |
+| L against W | 6, 9, 0 | 8, 6, 1 | 10, 5, 0 | 8, 7, 0 | 7, 8, 0 | 13, 1, 1 |
+| W against P3 | 5, 4, 6 | 4, 3, 8 | 1, 10, 4 | 3, 6, 6 | 5, 4, 6 | 7, 0, 8 |
+
+- **What is left** is on the seven. Both of L's wrong domains, and four of P3's five, speak of a part the sources do not
+  cover although the sources are the whole domain: the prompt asks for that paragraph whatever the figures say. It is
+  not changed here.
+- **Cost.** 100 requests, 729 of the 1,500 with the gate's: 69 for the 66 descriptions of parts that seven of the
+  domains lacked, of which one was refused twice, and 31 for the texts. Over the seven domains a text took a median of
+  4,837 tokens in and 796 out under L, its repair counted, against 4,608 and 729 under W and 4,623 and 841 under P3. Two
+  first answers of L were refused there, for a paragraph without a mark, and none of W or P3; the other eight of L had
+  none.
+- **The bracketed number of a listed node**, read again on the stored answers of the gate's probe: 24 nodes were asked
+  twice under the prompt that was kept. Of these 48 first answers 43 are accepted where 38 were, and all 48 askings end
+  with a text where 46 did. No answer accepted before is refused now.
+
+**One sentence was changed after the reading**, and no arm was run with it: the repair asked for three paragraphs that
+name their sources in brackets, and now asks it of the first two and for no other number in square brackets, as the
+system text does. It is read only after a refused answer, as five of the 95 texts asked for in this check had.
+
+**Two small things were changed after the review of this section**, and no arm was run with them: where a part's space
+runs out, its terms are cut inside and no longer left out whole, which happened in no request of the check; and a listed
+node's title is not repeated right after the text has given it.

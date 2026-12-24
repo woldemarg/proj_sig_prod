@@ -57,6 +57,7 @@ BY_FOUR = (LEAD, JOINED, PARTS, REST)
 TEXT = "\n\n".join(BY_FOUR)
 CLOSING = "\n\nTitle: Meetings by a lake\nLinks:"
 OUTPUT, LANGUAGE = SOURCED["output"], SOURCED["language"]
+NAMED = ["One (2) shore", "Two"]  # the titles in the request of the nodes listed after two sources, 3 and 4
 UK = {"tag": "uk", "name": "Ukrainian", "script": "CYRILLIC", "own": "іїєґ", "foreign": "ыэъё"}
 UKRAINIAN = "Двоє друзів щоразу повертаються до одного озера, і про кожну їхню зустріч є окрема розповідь того дня [1]."
 RUSSIAN = (
@@ -141,8 +142,8 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(LEAD, "They meet [1].", "They part [2].", "So it is."), "its text has"),
         (paragraphs(LEAD, JOINED, PARTS, REST * 40), "its text has"),
         (
-            paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST),
-            "its text marks 3, and its sources are 1 to 2",
+            paragraphs(LEAD, JOINED.replace("[1]", "[5]"), PARTS, REST),
+            "its text marks 5, and its sources are 1 to 2",
         ),
         (paragraphs(LEAD, JOINED, PARTS, REST + " [0]"), "its text marks 0, and"),  # the last paragraph's too
         (
@@ -163,6 +164,22 @@ def test_a_source_is_cut_between_its_chunks_and_its_text_closes_nothing() -> Non
         (paragraphs(*BY_FOUR) + " 2", "`Links:` names 2, not in the list 3 to 4"),  # a source is no link
         (paragraphs(*BY_FOUR) + " 5, 2", "`Links:` names 5, 2, not"),  # without brackets, which only a source has
         (TEXT + "\n\nLinks:", "no `Title:`"),
+        # the bracketed number of a node listed after the sources gives way to its title, which is no mark of its own
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3]."), (TEXT + ' ("One (2) shore").', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + "[4, 3]"), (TEXT + ' ("Two"; "One (2) shore")', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3][4][3]"), (TEXT + ' ("One (2) shore"; "Two")', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " See «Two» [4]."), (TEXT + " See «Two».", [])),  # named already
+        (paragraphs(LEAD, JOINED, PARTS, REST + " See Two [4][3]."), (TEXT + ' See Two ("One (2) shore").', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " See Two [4] [4]."), (TEXT + " See Two.", [])),  # one run
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3] [4]"), (TEXT + ' ("One (2) shore"; "Two")', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + ' See "Two" ([4]).'), (TEXT + ' See "Two".', [])),  # its own brackets
+        (paragraphs(LEAD, JOINED, PARTS, REST + " ([3], [4], [1])."), (TEXT + ' [1] ("One (2) shore"; "Two").', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3], [1] too."), (TEXT + ' ("One (2) shore"), [1] too.', [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " ([1], [2]) [1] [2]"), (TEXT + " ([1], [2]) [1] [2]", [])),  # sources'
+        (paragraphs(LEAD, JOINED + " [4][2]", PARTS, REST), (TEXT.replace(JOINED, JOINED + ' [2] ("Two")'), [])),
+        (paragraphs("[4] " + LEAD, JOINED, PARTS, REST), ('("Two") ' + TEXT, [])),
+        (paragraphs(LEAD, JOINED, PARTS, REST + " [3][5]"), "its text marks 5, and"),  # one of them is in no list
+        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its paragraphs 2, .+ no mark"),  # no source's
     ],
 )
 def test_a_description_is_valid_in_its_shape_with_marks_that_name_its_sources(
@@ -170,10 +187,10 @@ def test_a_description_is_valid_in_its_shape_with_marks_that_name_its_sources(
 ) -> None:
     if isinstance(found, str):
         with pytest.raises(generate.Invalid, match=found) as raised:
-            generate.sourced(text, "stop", 2, 2, OUTPUT, LANGUAGE)
+            generate.sourced(text, "stop", 2, NAMED, OUTPUT, LANGUAGE)
         assert raised.value.check == ("mark" if re.search("marks|holds|no mark", found) else None)
     else:
-        assert generate.sourced(text, "stop", 2, 2, OUTPUT, LANGUAGE) == ("Meetings by a lake", *found)
+        assert generate.sourced(text, "stop", 2, NAMED, OUTPUT, LANGUAGE) == ("Meetings by a lake", *found)
 
 
 @pytest.mark.parametrize(
@@ -199,10 +216,10 @@ def test_a_description_is_in_the_one_language_its_profile_names(
     text = paragraphs(body, body, body)
     bounds = {"lead_chars": [10, 500], "body_chars": [10, 3500]}
     if wrong is None:
-        assert generate.sourced(text, "stop", 1, 0, bounds, language)[1] == "\n\n".join([body] * 3)
+        assert generate.sourced(text, "stop", 1, [], bounds, language)[1] == "\n\n".join([body] * 3)
     else:
         with pytest.raises(generate.Invalid, match=wrong) as raised:
-            generate.sourced(text, "stop", 1, 0, bounds, language)
+            generate.sourced(text, "stop", 1, [], bounds, language)
         assert raised.value.check == "language"
 
 
@@ -218,9 +235,9 @@ def test_a_node_s_names_say_when_their_counts_are_lower_bounds() -> None:
 
 def test_a_part_s_description_names_its_own_sources_by_their_titles() -> None:
     part = {"node_ref": "concept:1", "described": True, "title": "T", "text": "Of a lake.\n\n[1][2] meet; so says [2]."}
-    made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0)
+    made = sources._part(part | {"sources": [{"title": "One\nday"}, {"title": "Two"}]}, 0.5, {}, 0, whole=True)
     assert "".join(made.pieces) == 'Of a lake.\n\n"One day", "Two" meet; so says "Two".'
-    long = sources._part(part | {"sources": [{"title": "a" * 1000}, {"title": "Two"}]}, 0.5, {}, 0)
+    long = sources._part(part | {"sources": [{"title": "a" * 1000}, {"title": "Two"}]}, 0.5, {}, 0, whole=True)
     assert f'"{"a" * 100}", "Two" meet' in "".join(long.pieces)  # repeated at each mark, so it is cut as a label is
 
 
@@ -228,6 +245,18 @@ def test_a_number_in_brackets_in_a_title_or_a_text_of_the_corpus_is_no_mark_of_t
     made = sources.Source("document:1", "Volume [2]", 0.5, None, "a figure", ["Of a lake [7], [8, 9] and [a map]."])
     shown = "[1] Volume (2) (a figure)\n<source>\nOf a lake (7), (8, 9) and [a map].\n</source>"
     assert made.shown(1, 100) == shown
+
+
+def test_a_domain_reads_the_first_paragraph_of_a_part_s_description_and_then_its_passport() -> None:
+    part = {"node_ref": "community:1", "title": "T", "text": "Of a lake [2].\n\n[1] tells of a shore.\n\nNo more."}
+    part |= {"described": True, "sources": [{"title": "One"}, {"title": "Two"}], "entity_profile": None}
+    part |= {"top_terms": [{"term": "lake"}], "top_entities": [{"form": "Ada"}], "medoid_chunks": [{"chunk_id": 7}]}
+    made = sources._part(part, 0.5, {7: {"text": "They met."}}, 0, whole=False)
+    assert made.pieces == ['Of a lake "Two".\n\nTerms: lake\nNames: Ada', "\n[…]\nThey met."]
+    assert "Terms: la" in made.shown(1, 28)  # cut inside its terms, as a passport is, and not before them
+    assert (made.title, made.read) == ("T", "description") and "its terms, its names" in made.figures
+    bare = sources._part(part | {"described": False}, 0.5, {7: {"text": "They met."}}, 0, whole=False)
+    assert bare.pieces == ["Terms: lake\nNames: Ada", "\n[…]\nThey met."] and bare.read == "passport"
 
 
 def test_the_numbers_a_text_makes_up_are_counted_and_its_marks_are_not() -> None:
@@ -241,7 +270,7 @@ def test_the_stub_s_summary_is_valid_under_version_3_too() -> None:
     body = {"model": "summary", "max_tokens": 2000, "messages": [{"role": "user", "content": "a b"}]}
     answer = stub.message(body)
     assert isinstance(answer, dict)
-    title, text, links = generate.sourced(answer["content"][0]["text"], "stop", 1, 0, OUTPUT, LANGUAGE)
+    title, text, links = generate.sourced(answer["content"][0]["text"], "stop", 1, [], OUTPUT, LANGUAGE)
     assert (title, links) == ("A summary of 2 words", []) and text.count("\n\n") == 2
 
 
@@ -357,7 +386,7 @@ def test_a_topic_is_written_from_its_documents_in_one_call_and_its_row_keeps_the
 @pytest.mark.parametrize(
     ("first", "said", "counted"),
     [
-        (paragraphs(LEAD, JOINED.replace("[1]", "[3]"), PARTS, REST), "its text marks 3, and", "mark_misses"),
+        (paragraphs(LEAD, JOINED.replace("[1]", "[99]"), PARTS, REST), "its text marks 99, and", "mark_misses"),
         (paragraphs(UKRAINIAN, *[UKRAINIAN] * 4), "Cyrillic script, not in English", "language_misses"),
         (paragraphs(LEAD, REST), "2 paragraphs", None),
     ],

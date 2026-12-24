@@ -22,7 +22,8 @@ profile, the origin and the usage of both requests.
 Under the prompt's version 3 (PL-138) the request holds numbered sources (`sources`) in place of the passages, the
 names by type of the passport's entity profile and the node's figures; its other nodes are numbered after the sources.
 The answer is a first paragraph that stands alone and at least two more, whose marks `[n]` name sources, in the one
-language the profile names (`sourced`); its repair is held to the same rules. The row stores the sources, and in its
+language the profile names (`sourced`); its repair is held to the same rules. A mark of a node listed after the sources
+gives way to that node's title (`titled`, PL-144). The row stores the sources, and in its
 `usage` what the first answer missed and how many numbers of the text the request does not hold. A profile without a
 usable `language` generates nothing (`profile_mismatch`).
 
@@ -97,6 +98,8 @@ CLOSING = ("title:", "links:")
 LINE = re.compile(r"^[ \t*#_]*(title|links):(.*)$", re.IGNORECASE | re.MULTILINE | re.ASCII)  # no look-alike
 MARK = re.compile(r"\[(\d+)\]")  # a source's number in a text of version 3
 MARKS = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]")  # one or several numbers in any script's digits, stored as `[n]` each
+# marks that follow each other, with round brackets of the text's own around them, and the space before them
+RUNS = re.compile(r"([ \t]*)(?:\((?:\[\d+\][,; \t]*)+\)|\[\d+\](?:[ \t]*\[\d+\])*)")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 FIELD = re.compile(r"{(\w+)}")
 NO_PASSPORT = {"code": "not_found", "message": "the node has no passport", "retryable": False}
@@ -131,6 +134,7 @@ class Context:
     basis: dict[str, Any]  # and that passport's basis
     script: str | None  # the script most of the passages are written in, which the answer's must be; None: unchecked
     sources: list[dict[str, Any]] | None = None  # version 3's, as the row stores them
+    titles: Sequence[str] = ()  # version 3's: of each of `neighbours`
 
 
 def script(text: str) -> str | None:
@@ -257,16 +261,16 @@ def _from_sources(
         made, added, others = sources.representative(conn, named, given, chunks)
     refs = [ref for (ref,) in conn.execute(RELATED if concept else BRIDGED, named)]
     labels, _, _ = labelled(conn, named, refs)
-    neighbours = [(ref, sources.line(labels[ref])) for ref in refs if labels.get(ref)]
-    listed = [f"{n}. {line}" for n, (_, line) in enumerate(others + neighbours, len(made) + 1)]
+    every = others + [(ref, sources.line(labels[ref]), "") for ref in refs if labels.get(ref)]
+    listed = [f"{n}. {title}{share}" for n, (_, title, share) in enumerate(every, len(made) + 1)]
     parts, rest = listed[: len(others)], listed[len(others) :]
     fields = fields | added | {"parts": "\n".join(parts) or "none", "neighbours": "\n".join(rest) or "none"}
     prompt = {k: v.replace("{language}", language["name"]) for k, v in config["prompt"].items() if k != "version"}
     held = {*fields, "sources"}
     prompt["user"] = "\n".join(line for line in prompt["user"].split("\n") if held.issuperset(FIELD.findall(line)))
     messages = composed(prompt, fields, made, given["max_input_tokens"], given["chars_per_token"])
-    refs = [ref for ref, _ in others + neighbours]
-    return Context(messages, prompt, fields, made, refs, *made_from, None, [s.stored() for s in made])
+    refs, titles = [ref for ref, _, _ in every], [title for _, title, _ in every]
+    return Context(messages, prompt, fields, made, refs, *made_from, None, [s.stored() for s in made], titles)
 
 
 def closing(line: str) -> bool | None:
@@ -341,11 +345,29 @@ def valid(
     return title, body, numbers
 
 
+def titled(body: str, count: int, listed: Sequence[str]) -> str:
+    """A text in which a mark of a node `listed` after the `count` sources gives way to that node's title, in round
+    brackets, or to nothing right after the title: what the text says stands, and a mark names a source."""
+
+    def told(run: re.Match[str]) -> str:
+        numbers = [int(n) for n in re.findall(r"\d+", run[0])]
+        if max(numbers) <= count:
+            return run[0]
+        marks = "".join(f"[{n}]" for n in numbers if n <= count)
+        said = body[: run.start()].rstrip("\"'»”’")
+        named = [listed[n - count - 1] for n in dict.fromkeys(numbers) if n > count]
+        titles = "; ".join(f'"{title}"' for title in named if not said.endswith(title))
+        return (run[1] + marks if marks else "") + (f" ({titles})" if titles else "")
+
+    return RUNS.sub(told, body).strip()
+
+
 def sourced(
-    text: str, finish: str, count: int, listed: int, output: dict[str, Any], language: dict[str, str]
+    text: str, finish: str, count: int, listed: Sequence[str], output: dict[str, Any], language: dict[str, str]
 ) -> tuple[str, str, list[int]]:
-    """Version 3's answer (06 §7.5, PL-138) read against its `count` sources and the `listed` nodes numbered after
-    them: its title, its paragraphs separated by an empty line and its link numbers, or `Invalid` naming what fails."""
+    """Version 3's answer (06 §7.5, PL-138) read against its `count` sources and the nodes numbered after them, `listed`
+    by title: its title, its paragraphs separated by an empty line and its link numbers, or `Invalid` naming what
+    fails. Its lengths and its language are those of what the model wrote, before `titled`."""
     title, body, numbers = parsed(text, finish)
     body = MARKS.sub(lambda marks: "".join(f"[{int(n)}]" for n in re.findall(r"\d+", marks[1])), body)
     paragraphs = [p.strip() for p in re.split(r"\n[ \t\r]*\n", body) if p.strip()]
@@ -362,19 +384,20 @@ def sourced(
         raise Invalid(f"its text is not in {language['name']}", "language")
     if unread := [b for b in NUMBERED.findall(body) if not MARK.fullmatch(b)]:
         raise Invalid(f"its text holds {', '.join(unread)}: a mark is one source's number in brackets, as [1]", "mark")
-    if outside := sorted({n for n in map(int, MARK.findall(body)) if not 1 <= n <= count}):
+    last = count + len(listed)
+    if outside := sorted({n for n in map(int, MARK.findall(body)) if not 1 <= n <= last}):
         told = ", ".join(map(str, outside))  # without a list's brackets, which would read as a mark
         raise Invalid(f"its text marks {told}, and its sources are 1 to {count}", "mark")
-    if bare := [str(n) for n, p in enumerate(paragraphs[1:-1], 2) if not MARK.search(p)]:
+    if bare := [str(n) for n, p in enumerate(paragraphs[1:-1], 2) if not any(int(m) <= count for m in MARK.findall(p))]:
         raise Invalid(
             f"its paragraphs {', '.join(bare)}, counted from the first one of the text, have no mark: the number of"
             " each source they speak of goes in square brackets after the statement, as [1]",
             "mark",
         )
-    if outside := [n for n in numbers if not count < n <= count + listed]:
+    if outside := [n for n in numbers if not count < n <= last]:
         told = ", ".join(map(str, outside))
-        raise Invalid(f"`Links:` names {told}, not in the list {count + 1} to {count + listed}")
-    return title, body, numbers
+        raise Invalid(f"`Links:` names {told}, not in the list {count + 1} to {last}")
+    return title, "\n\n".join(titled(p, count, listed) for p in paragraphs), numbers
 
 
 def unfounded(text: str, material: str) -> int:
@@ -443,7 +466,7 @@ def generate(
         used.append(usage)
         if built.sources is not None:
             count = len(built.sources)
-            return sourced(text, finish, count, len(built.neighbours), config["output"], config["language"])
+            return sourced(text, finish, count, built.titles, config["output"], config["language"])
         return valid(text, finish, len(built.neighbours), config["output"]["body_chars"], written)
 
     def streamed(piece: str) -> None:
