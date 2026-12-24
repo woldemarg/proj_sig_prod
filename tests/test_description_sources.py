@@ -231,6 +231,9 @@ def test_the_stub_s_summary_is_valid_under_version_3_too() -> None:
         ({"prompt": {"version": 3}, "language": {"tag": "en", "name": "", "script": "LATIN"}}, False),
         ({"prompt": {"version": 3}, "language": LANGUAGE | {"script": "LATN"}}, False),  # no letter's name begins so
         ({"prompt": {"version": 3}, "language": LANGUAGE | {"script": "latin"}}, True),
+        ({"prompt": {"version": 3}, "language": LANGUAGE, "context": {"missing_parts": "generated"}}, False),
+        ({"prompt": {"version": 3}, "language": LANGUAGE, "context": {"part_selection": "smallest"}}, False),
+        ({"prompt": {"version": 3}, "language": LANGUAGE, "context": {"missing_parts": "generate"}}, True),
         ({"prompt": {"version": 4}, "language": LANGUAGE}, False),  # none this release generates
         ({"prompt": {"version": 0}}, False),
         ({"prompt": {"version": "3"}, "language": LANGUAGE}, False),

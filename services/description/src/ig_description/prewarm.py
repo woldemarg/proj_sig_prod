@@ -31,8 +31,9 @@ from collections.abc import Callable
 
 from ig_common.worker import Task
 
-from ig_description import api, sources, summaries
+from ig_description import sources, summaries
 from ig_description.generate import GENERATED
+from ig_description.generator import Generator
 
 JOB = "description.prewarm"
 NAMED = 100  # the event names its nodes when there are at most this many (10 §2)
@@ -70,7 +71,7 @@ ORDER BY h.level, h.size DESC, h.node_ref
 """
 
 
-def handler(generator: api.Generator) -> Callable[[Task], None]:
+def handler(generator: Generator) -> Callable[[Task], None]:
     """The job's handler, generating with `generator`'s gateway, deadline, lease and slots."""
 
     def prewarm(task: Task) -> None:
@@ -89,15 +90,20 @@ def handler(generator: api.Generator) -> Callable[[Task], None]:
         stored: list[str] = []
         handed: list[str] = []
 
+        goes = True
+
         def going() -> bool:  # not once there is a later run, another profile, or a failing gateway: a later job's
+            nonlocal goes
             task.check()
             [goes] = conn.execute(GOING, named | {"handed": handed}).fetchone() or [False]
-            return bool(goes)
+            return goes
 
         for level, wait in [(level, True) for level in below] + [(level, False) for level in chosen]:
             # a part is waited for, whoever writes it; a selected node that was one has its text by then
             stored += generator.several(conn, corpus, level, profiled, "prewarm", handed, going, correlation, wait)
             handed += level if wait else []  # a part that failed for another caller stops the job as its own does
+            if not goes:  # a job that has stopped at one level asks for nothing at the next
+                break
 
         payload = {"origin": "prewarm", "count": len(stored), "summary_profile": profile_id}
         if len(stored) <= NAMED:

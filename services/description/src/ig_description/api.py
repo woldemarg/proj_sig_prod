@@ -1,43 +1,34 @@
 """The summary endpoint (06 §6.1; plan WP8.5, decision 25), called by navigation only, with its service token.
 
 The answer follows the node's state as `summaries_v1` gives it (06 §6.1's table). A node that is to be generated is
-claimed in its row (`summaries.claim`), and the generation runs on a thread of the process with a connection of its
-own: a reader that leaves does not stop it, and a JSON answer is given at once while it goes on. Under a profile whose
-`context.missing_parts` is `generate` the generation first writes a community's parts that have no description, renewing
-its claim the while, and its stream tells how many of the texts are done, as `progress` events (PL-142). A stream
-relays the generation's body text as `delta` events, then the stored result: the closing `summary` and `done`, or the
-stored error as `error`. A stream that finds another caller's claim, or whose own claim was taken over, reads the row
-every `POLL` seconds until it leaves `generating`, or the claim's time ends (`upstream_timeout`). A node that is not
-`active` is `not_found` with its successors, whatever its row holds (06 §10 criterion 3)."""
+claimed in its row (`summaries.claim`) and handed to the process's `generator`: a reader that leaves does not stop it,
+and a JSON answer is given at once while it goes on. A stream tells how many of the texts are done, as `progress`
+events, where the generation writes the node's parts first (PL-142), and relays its body text as `delta` events, then
+the stored result: the closing `summary` and `done`, or the stored error as `error`. A stream that finds another
+caller's claim, or whose own claim was taken over, reads the row every `POLL` seconds until it leaves `generating`, or
+the claim's time ends (`upstream_timeout`). A node that is not `active` is `not_found` with its successors, whatever its
+row holds (06 §10 criterion 3)."""
 
 import asyncio
 import datetime as dt
-import functools
 import hmac
 import json
-import logging
 import queue
-import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-import httpx
-import psycopg
 from fastapi import APIRouter, Header, Path, Request, Security
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ig_common import http
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from ig_description import generate, sources, summaries
+from ig_description import sources, summaries
+from ig_description.generator import POLL, Generator, Piece
 
-log = logging.getLogger("ig_description.api")
-POLL = 0.5  # seconds between a waiting stream's reads of the row
 PIECES = 0.05  # seconds between a stream's looks for the generation's next piece
 QUIET = 15.0  # seconds a stream says nothing before it sends a comment, so that no reader's timeout ends it
 COMMENT = ":\n\n"  # a line of an event stream that is no event
@@ -49,13 +40,6 @@ OUTCOMES = {
     "upstream_error",
     "upstream_timeout",
 }
-FAULT = {"code": "internal_error", "message": "the generation failed; the log has its node", "retryable": True}
-CLIMBING = f"""
-SELECT EXISTS (SELECT FROM description.summaries {summaries.NODE})
-    AND EXISTS (SELECT FROM pipeline_api.corpus_profiles_v1 b
-                WHERE (b.corpus_id, b.kind, b.profile_id) = (%(corpus)s, 'summary', %(profile)s))
-    AND NOT EXISTS ({summaries.BROKEN})
-"""  # the node's claim holds, its profile is bound, and none of its parts' calls has failed for the gateway's reason
 STATUS = {
     "concept": """
 SELECT k.status, ARRAY(SELECT 'concept:' || r.to_concept_id FROM graph_api.concept_redirects_v1 r
@@ -179,233 +163,6 @@ class SummaryAnswer(BaseModel):
     state: State
     summary: Summary | None
     passport: Passport | None
-
-
-Piece = str | tuple[int, int] | None  # of a stream: body text, the texts done of all to write, or the end
-
-
-class Slots:
-    """The generations the process runs at once. A request goes first: pre-warming takes a free slot only when no
-    request waits for one (06 §7.4, PL-140)."""
-
-    def __init__(self, count: int) -> None:
-        self.free, self.requests, self.changed = count, 0, threading.Condition()
-
-    def acquire(self, timeout: float | None = None, request: bool = True) -> bool:
-        with self.changed:
-            self.requests += request
-            taken = self.changed.wait_for(lambda: self.free and (request or not self.requests), timeout)
-            self.requests -= request
-            self.free -= bool(taken)
-            self.changed.notify_all()  # the last request served lets pre-warming at the slots left
-            return bool(taken)
-
-    def release(self) -> None:
-        with self.changed:
-            self.free += 1
-            self.changed.notify_all()
-
-
-@dataclass(frozen=True)
-class Generator:
-    """What a generation needs beside its node: the database at `url` (a generation connects on its own), the
-    gateway's `client`, the `deadline` of its whole call in seconds, the claim's `lease` and the `cooldown` of a
-    failed row, navigation's service `token`, and the `concurrency` of generations, each of which holds a connection
-    (`IG_DESCRIPTION_PREWARM_CONCURRENCY`, 06 §7.4)."""
-
-    url: str
-    client: httpx.Client
-    deadline: float
-    lease: dt.timedelta
-    cooldown: dt.timedelta
-    token: bytes
-    concurrency: int = 4
-    slots: Slots = field(init=False)
-    climbs: dict[str, threading.Semaphore] = field(init=False)  # by its parts' kind: of the nodes that have theirs
-    # written first, a connection each. A domain waits for a community, whose own turn it does not hold up
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "slots", Slots(self.concurrency))
-        turns = {kind: threading.Semaphore(self.concurrency) for kind in ("concept", "community")}
-        object.__setattr__(self, "climbs", turns)
-
-    def generated(
-        self,
-        corpus: str,
-        node: str,
-        token: summaries.Claim,
-        profile: tuple[str, dict[str, Any]],
-        origin: str,
-        put: Callable[[str | None], None] | None = None,
-        correlation: str | None = None,
-    ) -> str | None:
-        """The node claimed with `token` generated by a caller that holds one of the `concurrency` slots, on demand and
-        by pre-warming alike: streamed to `put` when given, else whole. The state written, or None when the claim no
-        longer holds; an unexpected error is recorded as `failed` at once and raised."""
-        with psycopg.connect(self.url, autocommit=True) as conn:
-            try:
-                ask = generate.asked(self.client, time.monotonic() + self.deadline, correlation)
-                return generate.generate(conn, corpus, node, token, profile, ask, origin, put, correlation)
-            except Exception:  # recorded at once, so that the claim neither waits out its lease
-                summaries.fail(conn, corpus, node, token, FAULT)
-                raise
-
-    def several(
-        self,
-        conn: psycopg.Connection,
-        corpus: str,
-        nodes: Sequence[str],
-        profile: tuple[str, dict[str, Any]],
-        origin: str,
-        handed: list[str],
-        going: Callable[[], bool],
-        correlation: str | None = None,
-        wait: bool = False,
-    ) -> list[str]:
-        """`nodes` generated whole in their order, each claimed only once a slot is free for it, while `going` holds,
-        which is asked before each and as long as one is waited for; the ones claimed go into `handed`, and those stored
-        are returned. A node that failed within its cool-down is passed by, and one that fails is recorded in its row.
-        One that another caller holds is passed by too, or, to `wait`, taken up once that claim has ended. An error that
-        broke a generation is raised for a request, after the others: its row may not hold it."""
-        stored: list[str] = []
-        errors: list[Exception] = []
-
-        def kept(node: str, done: Future[str | None]) -> None:
-            self.slots.release()
-            try:
-                if done.result() in ("fresh", "stale"):
-                    stored.append(node)
-            except Exception as error:  # recorded in its row by the generation; the others go on (06 §7.4)
-                log.exception("a node was not generated", extra={"corpus_id": corpus, "node_ref": node})
-                errors.append(error)
-
-        def held() -> dict[str, bool]:  # the nodes another caller holds, and whether its claim still runs
-            found = conn.execute(summaries.HELD, (corpus, list(nodes)))
-            return {node: runs for node, runs in found if node not in handed}
-
-        beat, request = self.lease.total_seconds() / 4, origin == "on_demand"
-        while nodes:
-            with ThreadPoolExecutor(self.concurrency, thread_name_prefix=f"{origin} {corpus}") as pool:
-                for node in nodes:
-                    while not self.slots.acquire(beat, request):
-                        if not going():
-                            return stored
-                    made = None
-                    try:
-                        if not going():
-                            return stored
-                        token = summaries.claim(
-                            conn, corpus, node, profile[0], self.lease, self.cooldown, upgrade=not request
-                        )
-                        if token is None:
-                            continue
-                        made = pool.submit(
-                            self.generated, corpus, node, token, profile, origin, correlation=correlation
-                        )
-                        handed.append(node)
-                        made.add_done_callback(functools.partial(kept, node))
-                    finally:
-                        if made is None:
-                            self.slots.release()
-            if errors and request:
-                raise errors[0]
-            nodes = list(held()) if wait else []
-            while any(held().values()):
-                if not going():
-                    return stored
-                time.sleep(POLL)
-        return stored
-
-    def climbed(
-        self,
-        corpus: str,
-        node: str,
-        token: summaries.Claim,
-        profile: tuple[str, dict[str, Any]],
-        put: Callable[[Piece], None] | None,
-        correlation: str | None,
-        below: Sequence[Sequence[str]],
-    ) -> summaries.Claim | None:
-        """`below`, the claimed node's parts without a description, written level by level (06 §7.5, PL-142): the node's
-        claim, renewed the while, or None when the node is not to be written. It then failed with the error of a part
-        that failed for the gateway's reason, whoever asked for it; or its claim was let go for another profile bound
-        meanwhile, or is lost. `put`, when given, takes how many of the texts are done before each level and before the
-        node's own."""
-        turn = self.climbs[below[-1][0].split(":")[0]]
-        if not turn.acquire(timeout=self.spare):
-            raise TimeoutError("no turn to have parts written came in time")  # the claim then expires
-        try:
-            with psycopg.connect(self.url, autocommit=True) as conn:
-                handed: list[str] = []
-                named = {"corpus": corpus, "node": node, "profile": profile[0]}
-                done, of, renewed = 0, sum(map(len, below)) + 1, float("-inf")
-
-                def going() -> bool:
-                    nonlocal token, renewed
-                    if time.monotonic() - renewed > self.lease.total_seconds() / 4:  # not at each look: it is a write
-                        token = summaries.renew(conn, corpus, node, token, self.lease) or token
-                        renewed = time.monotonic()
-                    goes = conn.execute(CLIMBING, named | {"claim": token.until, "nodes": handed}).fetchone()
-                    return goes is not None and goes[0]
-
-                try:
-                    for level in [[], *below]:
-                        self.several(conn, corpus, level, profile, "on_demand", handed, going, correlation, wait=True)
-                        goes = going()
-                        asked = named | {"nodes": [*handed, *level]}
-                        if broken := conn.execute(summaries.BROKEN, asked).fetchone():
-                            summaries.fail(conn, corpus, node, token, broken[0])
-                            return None
-                        if not goes:
-                            summaries.renew(conn, corpus, node, token, dt.timedelta(0))  # the next reader's to claim
-                            return None
-                        done += len(level)
-                        if put is not None:
-                            put((done, of))
-                    return summaries.renew(conn, corpus, node, token, self.lease)
-                except Exception:
-                    summaries.fail(conn, corpus, node, token, FAULT)
-                    raise
-        finally:
-            turn.release()
-
-    @property
-    def spare(self) -> float:
-        """The seconds a claim leaves for a wait before its generation: the wait and the deadline are in the lease."""
-        return max(0.0, self.lease.total_seconds() - self.deadline)
-
-    def start(
-        self,
-        corpus: str,
-        node: str,
-        token: summaries.Claim,
-        profile: tuple[str, dict[str, Any]],
-        put: Callable[[Piece], None] | None = None,
-        correlation: str | None = None,
-        below: Sequence[Sequence[str]] = (),
-    ) -> None:
-        """The claimed node generated on demand on a thread of its own, after its parts to be written first, `below`,
-        once one of the `concurrency` slots is free: streamed when given `put`, which then takes the body text as it
-        comes and None at the end, else whole."""
-
-        def run() -> None:
-            try:
-                held = self.climbed(corpus, node, token, profile, put, correlation, below) if below else token
-                if held is None:
-                    return
-                if not self.slots.acquire(timeout=self.spare):
-                    raise TimeoutError("no generation was free in time")  # the claim then expires
-                try:
-                    self.generated(corpus, node, held, profile, "on_demand", put, correlation)
-                finally:
-                    self.slots.release()
-            except Exception:
-                log.exception("a generation failed", extra={"corpus_id": corpus, "node_ref": node})
-            finally:
-                if put is not None:
-                    put(None)
-
-        threading.Thread(target=run, name=f"summary {corpus} {node}", daemon=True).start()
 
 
 router = APIRouter()

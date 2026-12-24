@@ -22,8 +22,9 @@ from ig_common import gateway
 from ig_common.profiles import profile_set
 from ig_common.worker import Handler, Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import api, communities, concepts, generate, passport, summaries
+from ig_description import communities, concepts, generate, passport, summaries
 from ig_description.__main__ import HANDLERS
+from ig_description.generator import Generator
 from ig_graph import epochs
 from jsonschema import Draft202012Validator
 from pgtest import connect, role_url, rows
@@ -99,10 +100,10 @@ def planted(url: str, changes: dict[str, str], *statements: tuple[str, Any], sch
 
 def generator(
     url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta = COOLDOWN, lease: dt.timedelta = LEASE
-) -> api.Generator:
+) -> Generator:
     """Description's generations, their gateway answering by `chat`, each within five seconds."""
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(chat))
-    return api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
+    return Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
 
 
 def detected(url: str, handler: Handler | None = None, keep: int = 3) -> bool:

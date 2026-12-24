@@ -35,6 +35,7 @@ from graphtest import schedule
 from ig_description import __main__ as description
 from ig_description import api, prewarm, sources, summaries
 from ig_description.generate import GENERATED
+from ig_description.generator import FAULT, Generator
 from jsonschema import Draft202012Validator
 from loopback import serving
 from pgtest import connect, needs_database, rows
@@ -111,7 +112,7 @@ def test_the_parts_to_write_are_those_without_a_text_to_read_each_once_and_none_
 
 
 @contextlib.contextmanager
-def opened(made: api.Generator) -> Iterator[Callable[..., httpx.Response]]:
+def opened(made: Generator) -> Iterator[Callable[..., httpx.Response]]:
     """The description API over the generator `made`: a call for a node's summary."""
     with serving(description.create(made.url, made)) as address, httpx.Client(base_url=address, timeout=30) as caller:
         yield lambda node, headers=JSON, **body: caller.post(
@@ -259,6 +260,42 @@ def test_a_node_stays_claimed_while_its_parts_wait_for_a_slot_and_no_stream_of_i
     assert len(chat.bodies) == len(topics) + len(communities) + 1
 
 
+def test_a_node_stays_claimed_while_the_last_of_its_parts_are_written(url: str, growth: str) -> None:
+    domain, communities, topics = cold(url)
+    chat, gate = Chat(*[ANSWER] * 40), threading.Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        assert gate.wait(60)
+        return chat(request)
+
+    made = generator(url, answer, concurrency=len(topics), lease=dt.timedelta(seconds=6))
+    with opened(made) as ask:
+        assert ask(domain).json()["state"] == "generating"
+        until(lambda: len(rows(url, STATES)) == len(topics) + 1)  # the whole level is with the model
+        try:
+            renewed(url, domain)
+        finally:
+            gate.set()
+        assert settled(url, domain)["state"] == "fresh"
+    assert len(chat.bodies) == len(topics) + len(communities) + 1
+
+
+def test_a_node_whose_turn_does_not_come_is_given_up_without_a_call_and_gives_no_turn_back(
+    url: str, growth: str
+) -> None:
+    domain, *_ = cold(url)
+    chat = Chat(ANSWER)
+    made = generator(url, chat, concurrency=1, lease=dt.timedelta(seconds=6))
+    turn = made.climbs["community"]
+    assert turn.acquire(blocking=False)  # another domain's
+    with opened(made) as ask:
+        closing = parsed(ask(domain, STREAM).text)[-1]
+    assert (closing[0], closing[1]["error"]["code"]) == ("error", "upstream_timeout")
+    assert chat.bodies == [] and rows(url, STATES) == [(domain, "generating")]  # for its next reader to take over
+    turn.release()
+    assert [turn.acquire(blocking=False) for _ in range(2)] == [True, False]
+
+
 @pytest.mark.parametrize("why", LET_GO)
 def test_a_node_no_longer_to_be_written_is_let_go_without_another_call(url: str, growth: str, why: str) -> None:
     domain, *_ = cold(url)
@@ -374,12 +411,12 @@ def test_a_climb_that_breaks_is_recorded_and_its_stream_ends(
     def broken(*_: Any) -> None:
         raise RuntimeError("no connection")  # before a part's generation could record it
 
-    monkeypatch.setattr(api.Generator, "generated", broken)
+    monkeypatch.setattr(Generator, "generated", broken)
     chat = Chat(ANSWER)
     made = generator(url, chat, concurrency=1)
     with opened(made) as ask:
         assert shape(parsed(ask(domain, STREAM).text))[-1] == "error"
-    assert (row(url, domain)["error"], made.slots.free, chat.bodies) == (api.FAULT, 1, [])
+    assert (row(url, domain)["error"], made.slots.free, chat.bodies) == (FAULT, 1, [])
     assert made.climbs["community"].acquire(blocking=False)
 
 
@@ -450,14 +487,14 @@ def test_the_prewarm_goes_on_after_a_part_whose_generation_left_no_record(
 ) -> None:
     domain, _, topics = cold(url)
     schedule(url)
-    generated = api.Generator.generated
+    generated = Generator.generated
 
-    def broken(made: api.Generator, corpus: str, node: str, *rest: Any, **more: Any) -> str | None:
+    def broken(made: Generator, corpus: str, node: str, *rest: Any, **more: Any) -> str | None:
         if node == topics[0]:
             raise RuntimeError("no connection")
         return generated(made, corpus, node, *rest, **more)
 
-    monkeypatch.setattr(api.Generator, "generated", broken)
+    monkeypatch.setattr(Generator, "generated", broken)
     assert prewarmed(url, generator(url, Chat(*[ANSWER] * 80)))
     states = dict(rows(url, STATES))
     assert (states[topics[0]], states[domain]) == ("generating", "fresh")

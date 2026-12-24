@@ -258,7 +258,7 @@ bound by no corpus; the default stays version 2. Its parameters beside those abo
 | `context.shared`, `context.rest` | the terms and the names listed as shared by the source parts, and as leading outside them, of each | 8, 8 |
 | `context.max_input_tokens` | as above; the instructions alone take about a fifth of it | 6,000 |
 | `output.lead_chars`, `output.body_chars` | the length bounds of the first paragraph, and of the whole text | `[80, 500]`, `[400, 3500]` |
-| `language` | the one language of the corpus's descriptions: `tag`; `name`, which the prompt asks for; `script`, by its name in Unicode (`LATIN`), which most of the text's letters must be of; and optionally `own` and `foreign`, letters that only this language uses and letters that only another language of its script uses. `passages`, version 2's value, is refused: the coordinator registers no profile of version 3 or later without the first three, or with a `script` that no letter's name begins with ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)), and a generation under one registered another way is `failed` (`profile_mismatch`) without a request | English |
+| `language` | the one language of the corpus's descriptions: `tag`; `name`, which the prompt asks for; `script`, by its name in Unicode (`LATIN`), which most of the text's letters must be of; and optionally `own` and `foreign`, letters that only this language uses and letters that only another language of its script uses. `passages`, version 2's value, is refused: the coordinator registers no profile of version 3 or later without the first three, with a `script` that no letter's name begins with, or with another value of `context.part_selection` or `context.missing_parts` than the ones above ([09 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)), and a generation under one registered another way is `failed` (`profile_mismatch`) without a request | English |
 | `prewarm` | as above | the top level alone: `[2]`, 0, 10 |
 
 A corpus of another language registers a copy with its own `language`; a change of language is a change of profile,
@@ -443,9 +443,10 @@ successors here even while the served map, whose run is older, still shows it as
 layout is served; that run's community refresh closes its summary (§7.3). A
 claimed node is generated on a thread of the description process with a connection of its own, at most
 `IG_DESCRIPTION_PREWARM_CONCURRENCY` at once; one that waits for a free place longer than its lease leaves after the
-deadline gives up, and its claim expires. As many domains at once, and as many level-1 communities, have their parts
-written first (section 7.5), each on one more connection; the next one waits for its turn in the same way. A JSON request answers at once and the generation uses the whole call,
-retried within the deadline; a stream relays it through the streamed call, which is sent again within the deadline
+deadline gives up, and its claim expires, which ends its readers' streams with `upstream_timeout`. As many domains at
+once, and as many level-1 communities, have their parts written first (section 7.5), each on one more connection; the
+next one waits for its turn in the same way, and gives up in the same way. A JSON request answers at once and
+the generation uses the whole call, retried within the deadline; a stream relays it through the streamed call, which is sent again within the deadline
 on a retryable failure before any text and not after the first, and its repair is whole. The deadline bounds every
 call of a generation, its retries and its repair included: an attempt has what is left of it, a stream ends at its
 first line past it, and a gateway silent past it is `upstream_timeout`. A generation that breaks on an unexpected error records `failed` at once (`internal_error`,
@@ -886,16 +887,18 @@ community whatever its parts have: nothing below it is written on its account, u
 and those a part itself is described from, are written before it where they have no `fresh` description under this
 profile: the topics, then the level-1 communities, a level's calls side by side within the process's generation slots.
 Each is a generation of its own, claimed, stored and served as any other. So a domain with nothing described under it
-takes up to 1 + 3 + 9 calls under the shipped numbers, and a node none of whose parts is missing takes one. A node asked
-for on demand is claimed before its parts, so that its readers share one writing of them, and its claim is renewed
-before each part and as long as one is waited for; it takes a slot for its own call only, so a node and its parts never
-wait for each other, with one slot either. Two nodes, or a request and the pre-warm, that need the same part meet at its
-claim: the later one waits until it is written, and takes it up itself once that claim has ended without a text. A part that the
-model declined, now or earlier, or that has gone, is read as its passport. Any other failure is the gateway's, the
-provider's or the deployment's and would fail the next call too: after one among the node's calls no further part is
-claimed, no level is begun after one that holds such a part, whoever asked for it, and the node fails with that part's
-error, which its own cool-down then holds; so it does with `internal_error` when a part's generation breaks. When another `summary` profile is bound meanwhile, no further part is claimed
-either, and the node's claim is ended without an error, for its next reader to claim under that profile.
+takes up to 1 + 3 + 9 calls under the shipped numbers, 1 + n + n² with `context.parts` n, which has no upper limit of
+its own: the one who registers the profile chooses the cost. A node none of whose parts is missing takes one. A node
+asked for on demand is claimed before its parts, so that its readers share one writing of them, and its claim is renewed
+about every quarter of the lease while its parts are waited for or written; it takes a slot for its own call only, so a
+node and its parts never wait for each other, with one slot either. Two nodes, or a request and the pre-warm, that need
+the same part meet at its claim: the later one waits until it is written, and takes it up itself once that claim has
+ended without a text. A part that the model declined, now or earlier, or that has gone, is read as its passport. Any
+other failure is the gateway's, the provider's or the deployment's and would fail the next call too: after one among the
+node's calls no further part is claimed, no level is begun after one that holds such a part, whoever asked for it, and
+the node fails with that part's error, which its own cool-down then holds; so it does with `internal_error` when a
+part's generation breaks. When another `summary` profile is bound meanwhile, no further part is claimed either, and the
+node's claim is ended without an error, for its next reader to claim under that profile.
 `IG_DESCRIPTION_REQUEST_DEADLINE` bounds each generation and not their sum.
 
 *The request.* Beside the sources it holds the passport's top terms, its names by type (a line per label of the entity
