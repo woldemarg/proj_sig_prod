@@ -351,10 +351,11 @@ Mapping on an `anthropic` backend:
 | the `tool` messages that follow it | one `user` message of `tool_result` blocks, in the calls' order |
 | `stop_reason` `tool_use`, in a request that carried tools | `finish_reason = tool_calls`, with or without text; without tools it stays as it is (PL-86) |
 
-[Existing] The gateway has one chat adapter, of the `anthropic` type. A model served by an OpenAI-compatible server
-needs a chat adapter of that type, which maps the same contract one to one
-([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration), backend types). Increment A4 builds it beside
-the tools (the owner, 2026-12-24), so the choice of the agent's model (AG-9) waits for no adapter.
+[Existing] The gateway has a chat adapter of each type that serves chat. The `openai` one, for a model behind an
+OpenAI-compatible server, maps the same contract one to one
+([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts)); increment A4 built it beside the tools (the
+owner, 2026-12-24), so the choice of the agent's model (AG-9) waits for no adapter. It has met the stub only: no such
+server is named yet, and the first one is tried with two rounds of tools before a route relies on it.
 
 ---
 
