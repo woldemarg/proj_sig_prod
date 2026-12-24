@@ -162,15 +162,18 @@ the repository; the script stops before a request that would pass it. The estima
 
 | Step | Bound `summary` profile | What is done |
 |---|---|---|
-| 1 | none: the binding is removed on the copy | an operator's run on the unchanged graph, and a request for a summary |
+| 1 | none: the binding is removed on the copy | a run on the unchanged graph, and a request for a summary |
 | 2 | `a2-count` | calls of a cold node of each level, of its repeat, and of two requests at once |
 | 3 | `a2-count-generate` | the same for a cold domain whose parts are written first |
 | 4 | the five arms below, in their order | every node of the arm, one after another, each text saved before the next arm |
-| 5 | `v3-uk`: the shipped values, with their pre-warm | an operator's run, whose passports derive the pre-warm |
-| 6 | the same | a second operator's run on the unchanged graph |
+| 5 | `v3-uk`: the shipped values, with their pre-warm | a run, whose passports derive the pre-warm |
+| 6 | the same | a second run on the unchanged graph |
 
-The plan would enqueue the pre-warm by hand, since a rebind publishes no event. An operator's run publishes one, so
-the pre-warm of step 5 is derived by the product's own rule, which is the stronger test.
+The plan would enqueue the pre-warm by hand, since a rebind publishes no event. A run publishes one, so the pre-warm of
+step 5 is derived by the product's own rule, which is the stronger test. The run itself has to be made by hand: an
+epoch has one run, and an operator's request for another answers with that one. Its job is enqueued as the rule
+derives it, under the same analytics configuration by a new name, and every job after it comes from the events.
+(Corrected on 2026-12-24, before the first call to the model: these rules first had an operator's request make it.)
 
 | Arm | Profile | Nodes | What differs from the shipped version 3 |
 |---|---|---|---|
@@ -208,8 +211,8 @@ two thirds of the topics. The sample therefore shows less of the mixed case than
 | # | Rule | Passes when |
 |---|---|---|
 | 1 | Criterion 3 | after each arm and at the end, every stored version 3 text has a source; every mark names one; every source was a part of the node at the text's basis: a document with a current chunk in the topic, or a part of the community in the run |
-| 2 | Criterion 4 | the second operator's run turns no text stale, and its pre-warm makes no call |
-| 3 | Criterion 5 | with no `summary` profile bound the run completes, a request answers `conflict`, and the ledger records no call |
+| 2 | Criterion 4 | the second run turns no text stale, and its pre-warm makes no call |
+| 3 | Criterion 5 | with no `summary` profile bound the run completes, a request for a node without a text answers `conflict`, and the ledger records no call |
 | 4 | A cold node costs one call | one for a topic, a community and a domain; none for the repeat; one for two requests at once |
 | 5 | The parts first | a cold domain under `generate` costs one call for each text it rests on and one of its own (13 with three communities of three or more topics), and two requests at once cost the same |
 | 6 | The route's bound | the `summary` route's `max_tokens` is not below the profiles' `output.max_tokens` in any routes file |
