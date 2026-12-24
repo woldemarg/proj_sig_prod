@@ -641,3 +641,44 @@ texts moves with who reads.
 **One thing was changed after the review of this section**, in the code and not in the request: a profile registered
 before, whose template lacks the sentence, asks as it did, with *Outside the sources* saying that there is nothing. By
 that profile the requests of all 1,276 nodes are the same under both codes.
+
+### A second round: rules (2026-12-24, before its first call of a model)
+
+The owner asked for one more round with a clearer sentence. The new one speaks of *the last* of three paragraphs and not
+of *the third*, says that there are still three after the first, and asks for the marks of the two before the last, also
+where the sources share little. Nothing else in the request changes.
+
+**Before any call.** The requests of all nodes are built by the code before this package and by the changed one. Those of
+nodes not covered whole must be equal to the byte.
+
+**What is asked.** On the same copy, from passports, each asking as the service asks, with one repair:
+
+- arm M, the seven domains covered whole, three times each: 21 askings;
+- then the four communities covered whole and six topics of the first round's probe, once each: 10 askings.
+
+The wording is not changed after an answer is seen, and no arm is asked for again. When more than nine of the 21 are
+refused at first, the ten are not asked for, since rule 3 has failed by then.
+
+**Reading.** Two assistant readers who have read none of the texts, with the questions, the instructions and the evidence
+of the first round. They read the 21 texts of M among P3's seven and N's six, all under shuffled letters.
+
+**The request is kept when**
+
+1. the main statement is wrong for both readers in at most half as large a share of M's texts as of P3's;
+2. Q3 is *no* for both readers in at most 2 of M's texts;
+3. every one of the 31 askings ends with a text, and at most 3 of M's 21 first answers are refused for a paragraph
+   without a mark.
+
+The second half of rule 3 tells the two rates apart: at that of the requests before, 4 of 48 at the gate and 2 of 29 in
+the check of issue #362, it holds nine times of ten, and at that of the first round's sentence, 4 of the 14 askings of N
+and C, one time of ten. The first half is strict: at the rate before, 1 text of 126 refused twice for a missing mark, it
+fails by chance about one time of five.
+
+**When one of them fails** the sentence is taken out, a node covered whole is asked as it was before this package, and
+no other sentence is tried without the owner's word. The owner decides in two cases: when a single asking without a text
+is all that fails, for the chance above; and when P3 is wrong in fewer than two of its seven texts, since the reading
+cannot tell then.
+
+**Budget.** The owner allowed about 40 requests for this round; the estimate is 31 and the repairs. 840 of the 1,500 are
+used before it. Reported beside: every question's counts, the number of paragraphs, what the longer sentence takes from
+the sources, and tokens.

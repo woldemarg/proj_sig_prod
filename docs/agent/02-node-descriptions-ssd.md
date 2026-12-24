@@ -528,9 +528,9 @@ Neighbouring subjects:
 {neighbours}
 
 The sources hold the whole subject ({whole}), so there is no part they do not cover: do not speak of one, nor of
-what else the terms, the names or the neighbouring subjects may point to. The third paragraph says instead how well
-the subject holds together: which of the sources, or what inside one of them, does not fit the rest, or that all of
-it fits.
+what else the terms, the names or the neighbouring subjects may point to. Still write three paragraphs after the first
+one: the last says instead how well the subject holds together, which of the sources, or what inside one of them, does
+not fit the rest, or that all of it fits. The two before it hold marks of the sources, also where these share little.
 Write the description now, in {language}. Each time you speak of a source, write its mark, as [1], instead of
 words for it. The paragraph on what the sources share marks those that share it, as [1][2]. Name another part or
 a neighbouring subject by its title, without its number.
