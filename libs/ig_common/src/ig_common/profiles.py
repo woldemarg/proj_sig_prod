@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 SETS = ("profiles.json", "live.json")
 LANGUAGE = ("tag", "name", "script")
 VERSIONS = (1, 2, 3)  # of a summary profile's prompt, as this release generates them (06 §3.2)
+OPTIONS = {"part_selection": ("largest", "diverse"), "missing_parts": ("passport", "generate")}  # version 3's
 
 
 @functools.cache
@@ -25,7 +26,7 @@ def scripts() -> frozenset[str]:
 def refused(kind: str, config: dict[str, Any]) -> str | None:
     """Why a profile is not registered, or None (09 §3.2, PL-138): a `summary` profile's prompt is of a version this
     release knows, and one of version 3 names the one language of its texts, a `language` object with a `tag`, a `name`
-    and a `script` that some letter has (06 §3.2)."""
+    and a `script` that some letter has, and gives an option of its `context` a value it has (06 §3.2)."""
     if kind != "summary" or "prompt" not in config:
         return None
     prompt, language = config["prompt"], config.get("language")
@@ -40,6 +41,10 @@ def refused(kind: str, config: dict[str, Any]) -> str | None:
         return (
             f"`language.script` is the first word of its letters' Unicode names (`LATIN`), not {language['script']!r}"
         )
+    context = config.get("context")
+    for option, values in OPTIONS.items():  # any other value would be read as the first one, and nothing would say so
+        if isinstance(context, dict) and (given := context.get(option, values[0])) not in values:
+            return f"a summary profile's `context.{option}` is one of {values}, not {given!r}"
     return None
 
 

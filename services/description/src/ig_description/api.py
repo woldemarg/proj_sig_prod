@@ -1,40 +1,37 @@
 """The summary endpoint (06 §6.1; plan WP8.5, decision 25), called by navigation only, with its service token.
 
 The answer follows the node's state as `summaries_v1` gives it (06 §6.1's table). A node that is to be generated is
-claimed in its row (`summaries.claim`), and the generation runs on a thread of the process with a connection of its
-own: a reader that leaves does not stop it, and a JSON answer is given at once while it goes on. A stream relays the
-generation's body text as `delta` events, then the stored result: the closing `summary` and `done`, or the stored
-error as `error`. A stream that finds another caller's claim, or whose own claim was taken over, reads the row every
-`POLL` seconds until it leaves `generating`, or the claim's time ends (`upstream_timeout`). A node that is not
-`active` is `not_found` with its successors, whatever its row holds (06 §10 criterion 3)."""
+claimed in its row (`summaries.claim`) and handed to the process's `generator`: a reader that leaves does not stop it,
+and a JSON answer is given at once while it goes on. A stream tells how many of the texts are done, as `progress`
+events, where the generation writes the node's parts first (PL-142), and relays its body text as `delta` events, then
+the stored result: the closing `summary` and `done`, or the stored error as `error`. A stream that finds another
+caller's claim, or whose own claim was taken over, reads the row every `POLL` seconds until it leaves `generating`, or
+the claim's time ends (`upstream_timeout`). A node that is not `active` is `not_found` with its successors, whatever its
+row holds (06 §10 criterion 3)."""
 
 import asyncio
 import datetime as dt
 import hmac
 import json
-import logging
 import queue
-import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass, field
+from collections.abc import AsyncIterator
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-import httpx
-import psycopg
 from fastapi import APIRouter, Header, Path, Request, Security
 from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ig_common import http
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from ig_description import generate, summaries
+from ig_description import sources, summaries
+from ig_description.generator import POLL, Generator, Piece
 
-log = logging.getLogger("ig_description.api")
-POLL = 0.5  # seconds between a waiting stream's reads of the row
 PIECES = 0.05  # seconds between a stream's looks for the generation's next piece
+QUIET = 15.0  # seconds a stream says nothing before it sends a comment, so that no reader's timeout ends it
+COMMENT = ":\n\n"  # a line of an event stream that is no event
 OUTCOMES = {
     "not_found",
     "rate_limited",
@@ -43,7 +40,6 @@ OUTCOMES = {
     "upstream_error",
     "upstream_timeout",
 }
-FAULT = {"code": "internal_error", "message": "the generation failed; the log has its node", "retryable": True}
 STATUS = {
     "concept": """
 SELECT k.status, ARRAY(SELECT 'concept:' || r.to_concept_id FROM graph_api.concept_redirects_v1 r
@@ -169,98 +165,6 @@ class SummaryAnswer(BaseModel):
     passport: Passport | None
 
 
-class Slots:
-    """The generations the process runs at once. A request goes first: pre-warming takes a free slot only when no
-    request waits for one (06 §7.4, PL-140)."""
-
-    def __init__(self, count: int) -> None:
-        self.free, self.requests, self.changed = count, 0, threading.Condition()
-
-    def acquire(self, timeout: float | None = None, request: bool = True) -> bool:
-        with self.changed:
-            self.requests += request
-            taken = self.changed.wait_for(lambda: self.free and (request or not self.requests), timeout)
-            self.requests -= request
-            self.free -= bool(taken)
-            self.changed.notify_all()  # the last request served lets pre-warming at the slots left
-            return bool(taken)
-
-    def release(self) -> None:
-        with self.changed:
-            self.free += 1
-            self.changed.notify_all()
-
-
-@dataclass(frozen=True)
-class Generator:
-    """What a generation needs beside its node: the database at `url` (a generation connects on its own), the
-    gateway's `client`, the `deadline` of its whole call in seconds, the claim's `lease` and the `cooldown` of a
-    failed row, navigation's service `token`, and the `concurrency` of generations, each of which holds a connection
-    (`IG_DESCRIPTION_PREWARM_CONCURRENCY`, 06 §7.4)."""
-
-    url: str
-    client: httpx.Client
-    deadline: float
-    lease: dt.timedelta
-    cooldown: dt.timedelta
-    token: bytes
-    concurrency: int = 4
-    slots: Slots = field(init=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "slots", Slots(self.concurrency))
-
-    def generated(
-        self,
-        corpus: str,
-        node: str,
-        token: summaries.Claim,
-        profile: tuple[str, dict[str, Any]],
-        origin: str,
-        put: Callable[[str | None], None] | None = None,
-        correlation: str | None = None,
-    ) -> str | None:
-        """The node claimed with `token` generated by a caller that holds one of the `concurrency` slots, on demand and
-        by pre-warming alike: streamed to `put` when given, else whole. The state written, or None when the claim no
-        longer holds; an unexpected error is recorded as `failed` at once and raised."""
-        with psycopg.connect(self.url, autocommit=True) as conn:
-            try:
-                ask = generate.asked(self.client, time.monotonic() + self.deadline, correlation)
-                return generate.generate(conn, corpus, node, token, profile, ask, origin, put, correlation)
-            except Exception:  # recorded at once, so that the claim neither waits out its lease
-                summaries.fail(conn, corpus, node, token, FAULT)
-                raise
-
-    def start(
-        self,
-        corpus: str,
-        node: str,
-        token: summaries.Claim,
-        profile: tuple[str, dict[str, Any]],
-        put: Callable[[str | None], None] | None = None,
-        correlation: str | None = None,
-    ) -> None:
-        """The claimed node generated on demand on a thread of its own once one of the `concurrency` slots is free:
-        streamed when given `put`, which then takes the body text as it comes and None at the end, else whole."""
-
-        def run() -> None:
-            try:
-                wait = max(0.0, self.lease.total_seconds() - self.deadline)  # the wait and the deadline in the lease
-                if not self.slots.acquire(timeout=wait):
-                    raise TimeoutError("no generation was free in time")  # the claim then expires
-                try:
-                    self.generated(corpus, node, token, profile, "on_demand", put, correlation)
-                finally:
-                    self.slots.release()
-            except Exception:
-                log.exception("a generation failed", extra={"corpus_id": corpus, "node_ref": node})
-            finally:
-                if put is not None:
-                    put(None)
-
-        threading.Thread(target=run, name=f"summary {corpus} {node}", daemon=True).start()
-
-
 router = APIRouter()
 ANSWERS: dict[int | str, dict[str, Any]] = {
     200: {"content": {"text/event-stream": {"schema": {"type": "string"}}}},
@@ -333,11 +237,14 @@ def get_summary(
         if row is not None and row["state"] == "closed":
             raise http.ApiError("not_found", f"{node_ref} has no current summary")
         before = summary(row)  # PL-88: a stale row without text answers as absent does
-        token = None
+        token, below = None, list[list[str]]()
         if not (row is not None and row["state"] == "fresh" and not refresh):
             if bound is not None:
                 lease, cooldown = generator.lease, generator.cooldown
-                token = summaries.claim(conn, corpus, node_ref, bound["profile_id"], lease, cooldown, refresh)
+                with conn.transaction():
+                    token = summaries.claim(conn, corpus, node_ref, bound["profile_id"], lease, cooldown, refresh)
+                    if token is not None:
+                        below = sources.missing(conn, corpus, [node_ref], (bound["profile_id"], bound["config"]))
                 if token is None:
                     row = conn.execute(ROW, named).fetchone()
             elif before is None and (row is None or row["state"] != "generating"):
@@ -348,8 +255,9 @@ def get_summary(
         assert bound is not None
         profile = (bound["profile_id"], bound["config"])
         shown = None if before is None else summary(row, "generating" if row["state"] == "failed" else None)
+        pieces: queue.Queue[Piece] = queue.Queue()
+        generator.start(corpus, node_ref, token, profile, pieces.put if stream else None, correlation, below)
         if not stream:
-            generator.start(corpus, node_ref, token, profile, correlation=correlation)
             answer = SummaryAnswer(
                 corpus_id=corpus,
                 node_ref=node_ref,
@@ -358,8 +266,6 @@ def get_summary(
                 passport=passport,
             )
             return JSONResponse(answer.model_dump(mode="json"), status_code=200 if shown else 202)
-        pieces: queue.Queue[str | None] = queue.Queue()
-        generator.start(corpus, node_ref, token, profile, pieces.put, correlation)
         opening = [
             event("summary", shown) if shown else event("meta", {"state": "generating", "passport": _dump(passport)})
         ]
@@ -395,24 +301,33 @@ def _dump(passport: Passport | None) -> dict[str, Any] | None:
 async def _generation(
     request: Request,
     opening: list[str],
-    pieces: queue.Queue[str | None],
+    pieces: queue.Queue[Piece],
     named: dict[str, Any],
     passport: Passport | None,
     correlation: str,
 ) -> AsyncIterator[str]:
-    """The stream of a generation this request started: its body text as it comes, then the stored result. It holds
-    no worker thread while it waits, so open streams do not stall the process's other routes."""
+    """The stream of a generation this request started: how many texts are done while its parts are written, its body
+    text as it comes, then the stored result. It holds no worker thread while it waits, so open streams do not stall
+    the process's other routes."""
     for opened in opening:
         yield opened
+    said = time.monotonic()
     while True:
         try:
             piece = pieces.get_nowait()
         except queue.Empty:
+            if time.monotonic() - said > QUIET:
+                said = time.monotonic()
+                yield COMMENT
             await asyncio.sleep(PIECES)
             continue
+        said = time.monotonic()
         if piece is None:
             break
-        yield event("delta", {"text": piece})
+        if isinstance(piece, str):
+            yield event("delta", {"text": piece})
+        else:
+            yield event("progress", dict(zip(("done", "of"), piece, strict=True)))
     async for closed in _waited(request, [], named, passport, correlation):
         yield closed
 
@@ -430,6 +345,7 @@ async def _waited(
     holds no worker thread."""
     for opened in opening:
         yield opened
+    said = time.monotonic()
     while True:
         found, now = await asyncio.to_thread(_read, request, named)
         row = found or {"state": None}  # no row: as a closed one
@@ -439,6 +355,9 @@ async def _waited(
             yield event("done", {})
             return
         if state == "generating" and row["generating_until"] > now:
+            if time.monotonic() - said > QUIET:
+                said = time.monotonic()
+                yield COMMENT
             await asyncio.sleep(POLL)
             continue
         if state == "failed":

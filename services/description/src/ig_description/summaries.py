@@ -66,6 +66,18 @@ SET state = %(state)s, title = %(title)s, text = %(text)s, links = %(links)s, me
     generated_at = clock_timestamp(), generating_until = NULL, error = NULL
 {NODE}
 """
+OUTAGE = "d.error->>'code' NOT IN ('content_rejected', 'not_found')"  # not the model's nor the node's own reason
+BROKEN = f"""
+SELECT d.error FROM description.summaries d
+WHERE d.corpus_id = %(corpus)s AND d.node_ref = ANY(%(nodes)s) AND d.state = 'failed' AND {OUTAGE} LIMIT 1
+"""
+HELD = """
+SELECT node_ref, generating_until > clock_timestamp() FROM description.summaries
+WHERE corpus_id = %s AND node_ref = ANY(%s) AND state = 'generating'
+"""
+RENEW = f"""
+UPDATE description.summaries SET generating_until = clock_timestamp() + %(lease)s {NODE} RETURNING generating_until
+"""
 FAIL = f"""
 UPDATE description.summaries s SET error = %(error)s, generating_until = NULL, state = CASE
     WHEN %(failed)s = 'fresh' AND NOT EXISTS (  -- a run's refresh has begun or ended since, and passed the row by
@@ -119,6 +131,13 @@ def claim(
         if found := cur.execute(CLAIM.format(rule=rule), given).fetchone():
             return Claim(found[0], failed, found[1])
     return None
+
+
+def renew(conn: psycopg.Connection, corpus: str, node: str, token: Claim, lease: dt.timedelta) -> Claim | None:
+    """The claim `token` for another `lease` from now, or None when it no longer holds."""
+    given = {"corpus": corpus, "node": node, "claim": token.until, "lease": lease}
+    found = conn.cursor(row_factory=tuple_row).execute(RENEW, given).fetchone()
+    return None if found is None else token._replace(until=found[0])
 
 
 def store(

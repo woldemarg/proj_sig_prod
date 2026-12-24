@@ -572,7 +572,8 @@ are tested by `node --test` in the gate's `contracts` stage (`tests/web`), the r
 on streams cut anywhere, a broken one included. A node's panel asks for the summary of an active concept or community
 as a stream when it opens (06 §6.1): the body text shows as it comes, marked as being written, and the closing
 `summary` replaces it; an `error`, or a stream that breaks or ends without `done`, drops that text, shows again the
-summary the stream opened with, if any, and says why no new one came. A held summary shows with its state (`stale`
+summary the stream opened with, if any, and says why no new one came. While the node's parts are written first the
+panel says how many of the texts are done ([Proposed, PL-142]). A held summary shows with its state (`stale`
 among them), and once a stream has ended the panel offers to write the summary again (`refresh`). [Proposed, PL-141] In
 a description each mark `[n]` is a button titled by the source it names: a document opens at its heaviest chunk in the
 node, which the source names (`chunk_id`), and a part opens its own panel. Beside the state the panel says how many of

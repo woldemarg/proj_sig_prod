@@ -22,8 +22,9 @@ from ig_common import gateway
 from ig_common.profiles import profile_set
 from ig_common.worker import Handler, Worker
 from ig_coordinator.rules import EPOCH
-from ig_description import api, communities, concepts, generate, passport, summaries
+from ig_description import communities, concepts, generate, passport, summaries
 from ig_description.__main__ import HANDLERS
+from ig_description.generator import Generator
 from ig_graph import epochs
 from jsonschema import Draft202012Validator
 from pgtest import connect, role_url, rows
@@ -99,10 +100,10 @@ def planted(url: str, changes: dict[str, str], *statements: tuple[str, Any], sch
 
 def generator(
     url: str, chat: Any, concurrency: int = 4, cooldown: dt.timedelta = COOLDOWN, lease: dt.timedelta = LEASE
-) -> api.Generator:
+) -> Generator:
     """Description's generations, their gateway answering by `chat`, each within five seconds."""
     client = gateway.client("http://gateway", "t", "description", httpx.MockTransport(chat))
-    return api.Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
+    return Generator(role_url(url, "description"), client, 5.0, lease, cooldown, TOKEN.encode(), concurrency)
 
 
 def detected(url: str, handler: Handler | None = None, keep: int = 3) -> bool:
@@ -271,10 +272,10 @@ JSON = {"Authorization": f"Bearer {TOKEN}", "X-Caller": "navigation"}
 
 
 def parsed(text: str) -> list[tuple[str, Any]]:
-    """A stream's events: each one's name and data."""
+    """A stream's events, its comments aside: each one's name and data."""
     found = []
     for block in text.split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in block.splitlines() if line)
+        fields = dict(line.split(": ", 1) for line in block.splitlines() if line.strip(":"))
         if fields:
             found.append((fields["event"], json.loads(fields["data"])))
     return found
@@ -291,7 +292,7 @@ def shape(events: list[tuple[str, Any]]) -> list[str]:
 
 def settled(url: str, node: str) -> dict[str, Any]:
     """The node's row once it has left `generating`."""
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60  # with its parts' own, under `generate`
     while (found := row(url, node))["state"] == "generating":
         assert time.monotonic() < deadline, "the generation did not end"
         time.sleep(0.05)

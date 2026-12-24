@@ -592,13 +592,13 @@ stored as today; `usage` sums the node's own requests, not its parts'.
 
 The generation step of
 [06 §7.5](../ssd/services/06-description-reconciliation-ssd.md#75-generation-step-shared), with another context and,
-under `generate` only, one step before the claim:
+under `generate` only, one step before the context:
 
 ```text
 describe(node):
-  0. only under context.missing_parts = generate:
-     for each described part without a fresh description, in parallel:  describe(part)
   1. claim the node                                  (as today; a lost claim waits or returns)
+     only under context.missing_parts = generate, the claim renewed meanwhile:
+     for each described part without a fresh description, in parallel:  describe(part)
   2. build the context                               (section 5.2 or 5.3: a part gives its fresh
                                                       description, else its passport)
   3. call the gateway, route summary                 (holding a generation slot for the call only)
@@ -612,8 +612,8 @@ retries and repair included.
 
 Under `generate`, four more rules:
 
-- **Parts before the claim.** A node claimed first would spend its lease waiting for its parts. The node is claimed
-  only when its parts are settled, so a claim is held for one call, as today.
+- **One writing for all readers.** The node is claimed before its parts and its claim is renewed while they are
+  written, so a second reader of a cold domain waits for the first one's writing and starts none.
 - **A slot for the call only.** A node waiting for its parts holds none of the process's generation slots
   (`IG_DESCRIPTION_PREWARM_CONCURRENCY`), so a parent and its parts never wait for each other. Nine topics of a cold
   domain run as many at a time as there are slots, and two requests that need the same part meet at its claim.

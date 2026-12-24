@@ -37,8 +37,9 @@ from descriptiontest import (
 from graphtest import schedule
 from ig_common import gateway
 from ig_common.worker import Worker
-from ig_description import api, communities, passport, prewarm, summaries
+from ig_description import communities, passport, prewarm, summaries
 from ig_description.generate import GENERATED
+from ig_description.generator import Generator, Slots
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import logged_events
 from psycopg.types.json import Jsonb
@@ -83,7 +84,7 @@ def warm(url: str, run_id: str, levels: tuple[int, ...] = (2,), floor: int = 0) 
     return [n[0] for n in chosen if n[2] >= floor]
 
 
-def prewarmed(url: str, made: api.Generator) -> bool:
+def prewarmed(url: str, made: Generator) -> bool:
     """One pre-warm job, if one is claimable, by a description worker that validates its jobs and events."""
     handlers = {prewarm.JOB: prewarm.handler(made)}
     with Worker(role_url(url, "description"), "description", handlers, validate=validate) as worker:
@@ -457,7 +458,7 @@ def test_an_upgrade_that_fails_keeps_the_text_and_one_the_model_declined_is_not_
     assert kinds == {"description" if down else "passport"} and again.bodies == []
 
 
-def asking(made: api.Generator, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+def asking(made: Generator, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
     """Whether each slot taken from `made` is asked for as a reader's request."""
     kinds, acquire = list[bool](), made.slots.acquire
 
@@ -499,7 +500,7 @@ def test_a_request_takes_the_next_free_slot_before_the_job(
 
 
 def test_the_job_takes_a_slot_no_request_waits_for() -> None:
-    slots, order = api.Slots(2), []
+    slots, order = Slots(2), []
     assert slots.acquire(timeout=0) and slots.acquire(timeout=0, request=False)
     assert not slots.acquire(timeout=0) and not slots.requests  # a request that gave up is not waited for
 

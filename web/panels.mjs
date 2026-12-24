@@ -96,7 +96,7 @@ function coverage(sources) {
 // A summary's part of the panel in a state of sse.mjs: the text as it streams, else the summary held with its mark and
 // what it was written from, the error a stream ended with, and `refresh` offered once it has ended, which writes an
 // `upgradable` one from what its parts have gained; `go` opens a source.
-export function showSummary(part, { summary, text, error, ended }, refresh, go) {
+export function showSummary(part, { summary, text, progress, error, ended }, refresh, go) {
   const shown = [el("h3", "Summary")];
   const meta = (line) => el("p", line, { className: "meta" });
   if (text !== null) shown.push(meta("being written…"), el("p", text, { className: "text" }));
@@ -105,6 +105,8 @@ export function showSummary(part, { summary, text, error, ended }, refresh, go) 
     shown.push(el("h4", summary.title), meta(summary.sources?.length ? `${mark} · ${coverage(summary.sources)}` : mark));
     shown.push(written(summary, go));
   } else if (!ended) shown.push(meta("asking for it…"));
+  if (progress && text === null && !ended)
+    shown.push(meta(`its parts are written first: ${progress.done} of ${progress.of} texts are done`));
   if (error) shown.push(meta(`No new summary: ${error.message} (${error.code})`));
   const again = summary?.upgradable ? "Write it again from its parts' descriptions" : "Write it again";
   if (ended && refresh) shown.push(button(again, refresh));

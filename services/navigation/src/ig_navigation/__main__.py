@@ -21,7 +21,7 @@ from pydantic import PositiveInt
 from ig_navigation import api, layout
 
 log = logging.getLogger("ig_navigation")
-SUMMARY_TIMEOUT = 300.0  # seconds a summary's answer may be silent: beyond description's default claim of 120 s
+SUMMARY_TIMEOUT = 300.0  # seconds a summary's answer may be silent: a waiting stream says something every 15 s
 
 
 class Settings(settings.Settings):
@@ -59,7 +59,7 @@ def main() -> None:
             config.llm_gateway_url, config.service_token, "navigation", timeout=config.navigation_search_deadline
         ),
         config.navigation_search_candidates,
-        httpx.AsyncClient(  # a waiting stream may be quiet until the claim's time ends
+        httpx.AsyncClient(
             base_url=config.description_api_url,
             headers={"Authorization": f"Bearer {config.service_token}", "X-Caller": "navigation"},
             timeout=httpx.Timeout(SUMMARY_TIMEOUT, connect=5.0),
