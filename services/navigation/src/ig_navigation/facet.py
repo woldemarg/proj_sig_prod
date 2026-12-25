@@ -166,6 +166,8 @@ def statement(scope: Compiled, asked: FacetRequest, offset: int, limit: int) -> 
     from `offset` on, `limit` at most."""
     by, order = asked.by, asked.order or next(iter(ORDERS[asked.by]), None)
     own = OWN[by] if order in ("of_item", "own") else "NULL::bigint"  # else counted for the page alone
+    if by != "chunk" and not asked.scope.all:
+        own = "chunks"  # the scope is every current chunk, and holds each item whole
     kept = ["true"]
     if order == "of_item":
         kept.append("chunks >= 2")

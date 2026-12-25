@@ -593,7 +593,8 @@ items and a page of them (`ig_navigation.facet`).
   of one community is one of the community's, a chunk linked to an entity by both links one of the entity's. An item's
   own chunks, by which `of_item` divides, are the chunks of a scope that names the item, listed by the scope's own
   fragments (section 7.5), so the two are counted alike and the ratio never passes 1. A community's `size` and an
-  entity's `mention_degree` count something else and are not used.
+  entity's `mention_degree` count something else and are not used. A scope without a clause is every current chunk: there
+  an item's own chunks are those it counts, and they are not counted twice.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
 - **No join the planner could turn into a loop.** On tables without statistics it does, as section 7.5 says, so an
