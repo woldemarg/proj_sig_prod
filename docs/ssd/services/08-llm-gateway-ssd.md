@@ -49,7 +49,7 @@ that a question is embedded with the model the corpus was embedded with.
 ```mermaid
 flowchart LR
     ING["ingestion-worker"] -->|"embeddings (passage)"| GW["llm-gateway"]
-    NAV["navigation-api"] -->|"embeddings (query)"| GW
+    NAV["navigation-api"] -->|"embeddings (query, passage)"| GW
     DW["description-worker"] -->|"chat"| GW
     DA["description-api"] -->|"chat, streamed"| GW
     GW -->|"OpenAI-compatible HTTP"| E1["embedding model server"]
@@ -399,7 +399,7 @@ Rules:
 | Caller | Route | Use | When the gateway fails |
 |---|---|---|---|
 | `ingestion-worker` | `embedding` (`passage`) | chunk vectors, in batches | the job retries with back-off; documents stay `processing` |
-| `navigation-api` | `embedding` (`query`) | one vector per search | lexical fallback |
+| `navigation-api` | `embedding` (`query`; `passage` for topics by subject, PL-154) | one vector per search | lexical fallback |
 | `description-worker` | `summary` | pre-warming | the node is skipped and reported |
 | `description-api` | `summary`, streamed | on-demand summaries | the passport is returned with an error |
 

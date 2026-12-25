@@ -103,26 +103,29 @@ def _counted(by: By, columns: str, source: str) -> str:
         i.chunks::float8 / coalesce(i.own, {OWN[by]}) AS of_item FROM {source}"""
 
 
-def _described(kind: By) -> str:
-    """A node's title and terms, as the map shows them."""
+def described(kind: By) -> str:
+    """The title and terms of the node `i.key`, as the map shows them."""
     of = f"WHERE corpus_id = %(corpus)s AND node_ref = '{kind}:' || i.key"
     return f"""(SELECT title FROM description_api.summaries_v1 {of}) AS title,
         coalesce((SELECT jsonb_path_query_array(top_terms, '$[*].term') FROM description_api.passports_v1 {of}), '[]')
             AS top_terms"""
 
 
-SHOWN: dict[By, str] = {
-    "document": _counted("document", "title, date, kind", f"{DOCUMENTS} d WHERE document_id = i.key"),
-    "concept": _counted(
-        "concept",
-        f"0 AS level, member_count AS size, {_described('concept')}",
+# What an item shows of the node `i.key`, and where that is read.
+NODE: dict[By, tuple[str, str]] = {
+    "concept": (
+        f"0 AS level, member_count AS size, {described('concept')}",
         "graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND concept_id = i.key",
     ),
-    "community": _counted(
-        "community",
-        f"level, memberships AS size, {_described('community')}",
+    "community": (
+        f"level, memberships AS size, {described('community')}",
         "analytics_api.communities_v1 WHERE run_id = %(run)s AND community_id = i.key",
     ),
+}
+SHOWN: dict[By, str] = {
+    "document": _counted("document", "title, date, kind", f"{DOCUMENTS} d WHERE document_id = i.key"),
+    "concept": _counted("concept", *NODE["concept"]),
+    "community": _counted("community", *NODE["community"]),
     "entity": _counted(
         "entity",
         "canonical_form AS name, label, anchor_status, specificity",

@@ -31,9 +31,7 @@ LATER = {
     "description": [],
     "ingestion": [],
     "llm-gateway": [],
-    "navigation": [
-        ("A3", "post /v1/corpora/{corpus_id}/nodes:search"),
-    ],
+    "navigation": [],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),

@@ -167,6 +167,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 | `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
 | `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -228,6 +229,12 @@ most `IG_NAVIGATION_MAX_NODES` extracts; `next` of an extract is where the same 
 those of the [Toolset §5.6](../../agent/01-toolset-ssd.md); section 7.8 says how the text is chosen and joined. A
 request with neither `refs` nor a scope, and `from` without one document alone in `refs`, are `invalid_request`; a
 retired chunk, and a `from` of another document, are `not_found`.
+
+[Proposed, PL-154] `POST /nodes:search` finds topics, or with `level` 1 or 2 the communities that hold them, by subject:
+the way in for a question that names no entity. The answer is at most as many nodes as a facet's page, and has no
+cursor. `parent` keeps it to one community's topics; a merged or split one is read as its successors, which `resolved`
+names, one outside the served run is `not_found`, and a `level` that is not below the parent's is `invalid_request`.
+The rules are those of the [Toolset §5.9](../../agent/01-toolset-ssd.md); section 7.9 says how the question is read.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -355,7 +362,7 @@ Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model
 |---|---|---|
 | consumes job | `navigation.build_layout` | scope: run; input `{run_id, based_on_epoch}`; result `{run_id, levels, nodes, layout_profile}` |
 | emits | `navigation.layout.built.v1` | the result, appended in the transaction that sets the layout `ready` and switches `served` |
-| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
+| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query`, and `passage` for topics by subject (section 7.9) | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | calls | `description-api` | [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) |
 | reads | every `*_api` contract of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) | |
 
@@ -657,6 +664,25 @@ word index on the forms when a registry is too large for that.
 ponytail: a scope of a whole corpus lists every chunk of it to read the first few documents; a cut of the list by
 document when a corpus makes that slow.
 
+### 7.9 Topics by subject
+
+[Proposed, PL-154] The topics the question would join if it were a passage (`ig_navigation.nodes`).
+
+- **The question is prepared as growth prepares a chunk**: embedded with `input_type: passage`, then less the mean of
+  its script that the active growth run centres by, the run's own or else its profile's
+  ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)), through the shared library's
+  `ig_common.centring`. Search (section 7.3) embeds a question as a query, since it compares it with single passages.
+- **The ranking** is the cosine to the centroid of every active topic, ties by reference; a dormant topic, which no
+  chunk holds, is not ranked. A topic grown since the served run comes with a null `community` and `domain`.
+- **Communities** come by their best topic's score. `concepts` counts a community's topics among the 50 leading ones,
+  which a `parent` narrows to its own. A topic in no community counts among the 50 and stands in no group.
+- **Without a vector** (section 8) the same topics are ranked by the share of the question's words, as lemmas
+  (`ig_common.forms`), that a topic's title and top terms hold; one that holds none is left out, and `mode_used` is
+  `lexical`. The communities are grouped as above.
+
+ponytail: each search compares the question with every active centroid, about a thousand on the largest corpus so far;
+an index when a corpus holds too many topics for that.
+
 ---
 
 ## 8. Integration requirements
@@ -664,7 +690,7 @@ document when a corpus makes that slow.
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
 | all data services | read contracts | a contract view missing a column the API expects fails the start-up check, not a request |
-| `llm-gateway` | query embedding | unavailable or slow beyond the request deadline: lexical fallback, reported in the response |
+| `llm-gateway` | the embedding of a question, for search and for the topics by subject (PL-154) | unavailable or slow beyond the request deadline: lexical fallback, reported in the response |
 | `description-api` | summary on demand | unavailable: `503 dependency_unavailable` for the summary; the node details endpoint is unaffected |
 | `analytics` | a run triggers a layout | covered by section 7.1; [Proposed] a served run that analytics has pruned is answered as no served run (PL-59) |
 | `coordinator` | the layout job; `pipeline_api` for status | [Proposed] The web application polls `GET /status` for progress; the coordinator's `events:stream` is not used before Stage 10 (PL-59) |
@@ -675,7 +701,7 @@ A start-up check compares the corpus's `embedding` profile with what the gateway
 `profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] In place of the
 start-up check, the comparison runs with each `hybrid` or `bridge` search, before its question is embedded, since
 corpora are bound after start-up. A search is answered by `lexical` when the route does not match, when the gateway
-fails or answers outside its contract (a vector that is not finite among it), or when it does not answer within
+fails or answers outside its contract (a vector that is not finite or is zero among it), or when it does not answer within
 `IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests. The
 search holds no database connection while it waits. The status endpoint reports what the database shows, an unbound
 or centring profile, and not the route (PL-45). [Proposed] The same holds
@@ -888,6 +914,8 @@ Acceptance criteria:
 10. [Proposed, PL-153] A scoped search in `lexical` mode returns the scope's chunks in the order of their scores in the
     corpus; in the other modes its seeds are the scope's, and with `reach: scope` no result lies outside it. Without a
     scope the answers are those of the release before, but for each result's `document`.
+11. [Proposed, PL-154] A question whose vector, centred as the active growth run centres a chunk's, is a topic's centroid
+    finds that topic first; no dormant topic is found, and with a `parent` none outside it.
 
 ---
 

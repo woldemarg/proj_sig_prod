@@ -539,8 +539,10 @@ use a word would not be met. The lexical way to nodes reads every chunk instead:
 concept` or `by: community`, counts where the words occur, exactly. A term of art, a code or a designation is found
 that way, and a subject by `find_nodes`; a question that has both uses both.
 
-When the question cannot be embedded, the ranking is by the question's words in the nodes' titles and top terms, and
-the answer says `mode_used: lexical`, as search does.
+A `level` must be below the `parent`'s; another is `invalid_request`, since nothing of it lies under the parent.
+
+When the question cannot be embedded, the topics are ranked by the share of the question's words that their titles and
+top terms hold, those that hold none left out, and the answer says `mode_used: lexical`, as search does.
 
 Reads [Existing] `graph_api.concepts_v1`, `analytics_api.community_members_v1`, `analytics_api.communities_v1`,
 `description_api.passports_v1`, `description_api.summaries_v1`; and `graph_api.growth_runs_v1`, of which `navigation`
