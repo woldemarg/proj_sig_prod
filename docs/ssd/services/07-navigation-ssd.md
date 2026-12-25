@@ -352,7 +352,9 @@ Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGA
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
 retryable (PL-44). [Proposed, PL-150] The same connections plan every statement for the parameters of its request
 (`plan_cache_mode = force_custom_plan`): the plan that a connection may otherwise keep for any parameters, once it has
-run a statement ten times, took an entity facet from one second to over twenty.
+run a statement ten times, took an entity facet from one second to over twenty. Nor do they compile a statement
+(`jit = off`): the compiler is started by a plan's estimated cost, and of the 1.3 s of a facet by community over one
+chunk it took 1.2.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model).
 
@@ -593,7 +595,8 @@ items and a page of them (`ig_navigation.facet`).
   of one community is one of the community's, a chunk linked to an entity by both links one of the entity's. An item's
   own chunks, by which `of_item` divides, are the chunks of a scope that names the item, listed by the scope's own
   fragments (section 7.5), so the two are counted alike and the ratio never passes 1. A community's `size` and an
-  entity's `mention_degree` count something else and are not used.
+  entity's `mention_degree` count something else and are not used. A scope without a clause is every current chunk: there
+  an item's own chunks are those it counts, and they are not counted twice.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
 - **From the scope outwards.** The scope is made first; an entity's links and what an item is are looked up from it by an
@@ -610,11 +613,12 @@ items and a page of them (`ig_navigation.facet`).
   else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
   comes last.
 
-ponytail: over a whole corpus of 45,000 chunks with 1,000 topics and 250,000 links to 25,000 entities, a facet takes
-one second at most, and by entity under both links two. The memberships read whole cost a third of a second, for a
-narrow scope too. An item's own chunks are counted at each call, a page's or, where the order divides by them, every
-item's, so a facet by entity grows with the links. Stored counts by topic, community and entity type when a corpus
-makes that slow.
+ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second or two at most, but by entity type
+up to 2.7 s, and by entity, under `name` or both links, it passes the timeout now and then
+([times](../../reports/scope-operations.md)). The memberships read
+whole cost a third of a second, for a narrow scope too. An item's own chunks are counted at each call, a page's or,
+where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts of each
+item's own chunks, an entity's by link, when a corpus makes that slow.
 
 ### 7.7 Entities by name
 
@@ -622,7 +626,8 @@ makes that slow.
 
 - **Two sides.** The name is read as the registry reads a mention ([03 §3.2](03-entity-ssd.md#32-resolution-profiles)):
   its leading article and the marks around it are dropped, so that a name copied from a text meets the entity made of
-  it. Its words, in the form that entities, texts and questions share (`ig_common.forms`), are held against the corpus's
+  it; a form that itself begins as an article does ("a b", of a name "A/B") is met by the name's words with it. Its
+  words, in the form that entities, texts and questions share (`ig_common.forms`), are held against the corpus's
   forms: equal, `exact`; every word whole and in any order, `words`; every word the beginning of one of the form's,
   `prefix`. The name itself, as written and as the registry reads it, letter case aside, is held against the entities'
   own names, an `exact` match too: a name longer than six words, shorter than the profile's bound or all digits has no
@@ -916,6 +921,10 @@ Acceptance criteria:
     scope the answers are those of the release before, but for each result's `document`.
 11. [Proposed, PL-154] A question whose vector, centred as the active growth run centres a chunk's, is a topic's centroid
     finds that topic first; no dormant topic is found, and with a `parent` none outside it.
+
+Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
+`tools/compose/scope_gate.py`: every answer holds them, but a facet by entity is now and then cancelled at the timeout
+of section 6.1 ([report](../../reports/scope-operations.md)).
 
 ---
 

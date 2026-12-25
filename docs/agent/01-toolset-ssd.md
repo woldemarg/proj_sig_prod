@@ -357,8 +357,8 @@ the shared word form (`canon` and `words` in `ig_common.forms`). So a name copie
 case forms do ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)), but for a form the dictionary reads
 as another word. Three matches, in this order:
 
-- `exact`: a form of the entity equals the name's words, or the entity's own name equals the name, as written or as the
-  registry reads it, letter case aside;
+- `exact`: a form of the entity equals the name's words, with its leading article or without, or the entity's own name
+  equals the name, as written or as the registry reads it, letter case aside;
 - `words`: a form holds every word of the name as a whole word, in any order;
 - `prefix`: every word of the name begins a word of a form, so a stem or a shortened name meets its longer forms.
 

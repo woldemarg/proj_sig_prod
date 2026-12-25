@@ -7,8 +7,8 @@ listed by the scope's own fragments: both numbers count a chunk once and alike, 
 The scope is made first, and an entity's links and what an item is are looked up from it by an index. The memberships in
 topics come from a view that joins the topics; a look-up for each chunk left that join to the planner, which made a loop
 over the corpus of it: they are read whole beside the scope and kept where it holds their chunk. ponytail: a third of a
-second for 45,000 chunks, for a narrow scope too. Every item's own chunks are counted at each call where the order needs
-them, a page's otherwise; stored counts when a corpus makes that slow.
+second for 45,000 chunks, for a narrow scope too. Inside a scope with a clause every item's own chunks are counted at
+each call where the order needs them, a page's otherwise; stored counts when a corpus makes that slow.
 """
 
 from typing import Annotated, Any, Literal
@@ -176,7 +176,10 @@ def statement(scope: Compiled, asked: FacetRequest, offset: int, limit: int) -> 
     """The statement of a facet of `scope`, and its parameters: one row of `scope_size`, `total` and `items`, those
     from `offset` on, `limit` at most."""
     by, order = asked.by, asked.order or next(iter(ORDERS[asked.by]), None)
-    own = OWN[by] if order in ("of_item", "own") else "NULL::bigint"  # else counted for the page alone
+    if by != "chunk" and not asked.scope.all:
+        own = "chunks"  # the scope is every current chunk, and holds each item whole
+    else:
+        own = OWN[by] if order in ("of_item", "own") else "NULL::bigint"  # else counted for the page alone
     kept = ["true"]
     if order == "of_item":
         kept.append("chunks >= 2")
