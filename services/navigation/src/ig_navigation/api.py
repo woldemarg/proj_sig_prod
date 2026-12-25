@@ -34,10 +34,11 @@ from ig_common import documents, gateway, http
 from ig_common.http import Connection, CorpusId
 from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from ig_navigation import expand, search, served
 from ig_navigation.expand import NODE_REF, NodeRef, NodeStatus, Relation, parsed, shown
+from ig_navigation.scope import DocumentBrief, Resolved, Scope, ScopeSize, Strict, compiled, sendable
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
@@ -294,11 +295,13 @@ class EntityTypes(BaseModel):
     labels: list[str]
 
 
-class SearchRequest(BaseModel):
-    query: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+class SearchRequest(Strict):
+    query: Annotated[str, StringConstraints(min_length=1, max_length=2000), AfterValidator(sendable)]
     mode: search.Mode
     k: Annotated[int, Field(ge=1, le=100)] = 10
     explain: bool = False
+    scope: Scope | None = None
+    reach: search.Reach | None = None
 
 
 class SearchScores(BaseModel):
@@ -314,12 +317,16 @@ class SearchResult(BaseModel):
     role: Literal["seed", "bridge", "base"]
     via: list[NodeRef] | None = None
     snippet: str
+    document: DocumentBrief
+    in_scope: bool | None = None
     scores: SearchScores | None = None
 
 
 class SearchResponse(BaseModel):
     results: list[SearchResult]
     mode_used: search.Mode
+    scope_size: ScopeSize | None = None
+    resolved: list[Resolved] | None = None
     basis: Basis
 
 
@@ -719,10 +726,12 @@ def get_health_report(
     "/search",
     tags=["search"],
     response_model=SearchResponse,
-    response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request
+    response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request, what a scope adds with a scope
     responses=http.errors(400, 401, 403, 404),
 )
 def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
+    if body.reach and (body.scope is None or body.mode != "bridge"):
+        raise http.ApiError("invalid_request", "`reach` goes with a scope, in the bridge mode")
     pool = request.app.state.pool
 
     def bound(conn: http.Conn, kind: str) -> dict[str, Any]:
@@ -740,20 +749,26 @@ def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: 
         longest = bound(conn, "resolution").get("config", {}).get("max_form_words")
         [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
         profile = embedding.get("profile_id")
-        hits = search.find(conn, corpus, body.query, mode, query, profile, longest, candidates, body.k)
+        scope = compiled(conn, corpus, basis["run_id"], body.scope) if body.scope else None
+        hits, size = search.find(
+            conn, corpus, body.query, mode, query, profile, longest, candidates, body.k, scope, body.reach or "scope"
+        )
         named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
-        snippets = {row["chunk_id"]: row["snippet"] for row in conn.execute(search.SNIPPETS, named)}
+        passages = {row["chunk_id"]: row for row in conn.execute(search.SNIPPETS, named)}
     results = []
     for rank, hit in enumerate(hits, 1):
-        result = SearchResult(
-            chunk_id=hit.chunk_id, score=hit.score, rank=rank, role=hit.role, snippet=snippets[hit.chunk_id]
-        )
+        result = SearchResult(**passages[hit.chunk_id], score=hit.score, rank=rank, role=hit.role)
         if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
             result.via = [f"entity:{entity}" for entity in hit.via]
+        if scope:
+            result.in_scope = hit.in_scope
         if body.explain:
             result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
         results.append(result)
-    return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
+    answer = SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
+    if scope and size:
+        answer.scope_size, answer.resolved = ScopeSize(**size), scope.resolved
+    return answer
 
 
 def create(

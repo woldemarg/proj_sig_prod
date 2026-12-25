@@ -1,7 +1,8 @@
 """Search (07 §7.3, §8; plan WP4.6): the `hybrid`, `bridge` and `lexical` modes. On a generated corpus written into the
-contracts' tables: every mode against the prototype's ranking on the service's candidates, the bridge's reach, the
-guards, the fallback to `lexical`, the response. On the reference corpus built through the service path: the bridge
-step's chunks for the 200 recorded seed sets, and the ranking of their stand-in queries (criterion 1 of 07 §10)."""
+contracts' tables: every mode against the prototype's ranking on the service's candidates, over the corpus and inside a
+scope (plan A3.5), the bridge's reach, the guards, the fallback to `lexical`, the response. On the reference corpus
+built through the service path: the bridge step's chunks for the 200 recorded seed sets, and the ranking of their
+stand-in queries (criterion 1 of 07 §10)."""
 
 import json
 import random
@@ -20,11 +21,14 @@ from graphtest import ABSOLUTE
 from ig_common import gateway
 from ig_common.forms import word_grams
 from ig_navigation import api, search
-from ingestiontest import DIMENSIONS, FIXTURE, JOURNAL, READER, ROUTED, Gateway, add
+from ig_navigation.scope import Scope, compiled
+from ingestiontest import DIMENSIONS, EMBEDDING, FIXTURE, JOURNAL, READER, ROUTED, Gateway, add
 from jsonschema import Draft202012Validator
+from navigationtest import planned
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import PROFILE, bind
 from psycopg.rows import dict_row
+from scopetest import grown, holding
 
 C = "/v1/corpora/c"
 WORDS = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
@@ -62,6 +66,12 @@ def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
             [(profiles["embedding"], str(v.tolist()), chunk) for v, chunk in zip(drawn, every, strict=True)],
         )
         stored = dict(admin.execute("SELECT chunk_id, vector::text FROM ingestion.chunk_vectors").fetchall())
+        admin.execute(  # and of another profile, each chunk the vector of another, which no search reads
+            "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector)"
+            " SELECT v.corpus_id, v.chunk_id, 'embedding:other', w.vector FROM ingestion.chunk_vectors v"
+            " JOIN ingestion.chunk_vectors w ON w.chunk_id = %s - v.chunk_id",
+            (chunks[0] + chunks[-1],),
+        )
         x = np.array([json.loads(stored[chunk]) for chunk in chunks])  # as stored, in single precision
 
         def entity(corpus: str, key: str, form: str) -> int:
@@ -115,22 +125,33 @@ def unit(v: np.ndarray) -> np.ndarray:
     return v / np.linalg.norm(v)
 
 
-def expected(g: SimpleNamespace, text: str, q: np.ndarray, lex: dict[int, float], mode: str, n: int) -> list[Any]:
+def expected(
+    g: SimpleNamespace,
+    text: str,
+    q: np.ndarray,
+    lex: dict[int, float],
+    mode: str,
+    n: int,
+    inside: np.ndarray | None = None,
+    anywhere: bool = False,
+) -> list[Any]:
     """The prototype's ranking on the service's candidates, the lexical spike's model with zeros outside the list:
     `bm25_fusion` and the bridge query (`residual_ranking` of `EntityGraph.bridges`); `(chunk, score, role, via)` of
-    every chunk ranked, ties by chunk id."""
+    every chunk ranked, ties by chunk id. Of a scope, the rows `inside`: the same over them alone, with their corpus's
+    lexical scores, and its bridges among them or `anywhere`."""
     chunk = np.array(g.chunks)
+    kept = np.ones(len(chunk), dtype=bool) if inside is None else inside
 
     def order(scores: np.ndarray) -> list[int]:
         return sorted(np.flatnonzero(np.isfinite(scores)), key=lambda i: (-scores[i], chunk[i]))
 
-    lexical = np.array([lex.get(c, 0.0) for c in g.chunks])
+    lexical = np.array([lex.get(c, 0.0) for c in g.chunks]) * kept
     listed = order(np.where(lexical > 0, lexical, -np.inf))[:n]
     if mode == "lexical":
         return [(chunk[i], lexical[i], "base", None) for i in listed]
     dense = g.x @ q
     candidates = np.zeros(len(chunk), dtype=bool)
-    candidates[listed + order(dense)[:n]] = True
+    candidates[listed + order(np.where(kept, dense, -np.inf))[:n]] = True
     inside = np.zeros(len(chunk))
     inside[listed] = lexical[listed] / lexical.max() if listed else 0.0
     base = np.where(candidates, dense + (0.3 if mode == "hybrid" else 0.1) * inside, -np.inf)
@@ -139,7 +160,7 @@ def expected(g: SimpleNamespace, text: str, q: np.ndarray, lex: dict[int, float]
     seeds = order(base)[:2]
     asked = np.array([form in word_grams(text) for _, form in g.entities])
     names = g.bridging[seeds].any(axis=0) & ~asked
-    bridged = g.bridging[:, names].any(axis=1)
+    bridged = g.bridging[:, names].any(axis=1) & (kept | anywhere)
     bridged[seeds] = True
     base = np.where(candidates, base, np.where(bridged, dense, -np.inf))
     residual = q - (g.x[seeds] @ q)[:, None] * g.x[seeds]
@@ -404,7 +425,14 @@ def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str
             share = (parts["lexical"] or 0.0) / max(lexical.values())
             assert r["score"] == pytest.approx(parts["dense"] + 0.1 * share + (parts["bonus"] or 0.0))
             assert parts["lexical"] == lexical.get(r["chunk_id"]) or r["role"] == "bridge"
-        for refused in [{"k": 0}, {"k": 101}, {"query": ""}, {"query": "a" * 2001}, {"mode": "dense"}]:
+        for refused in [
+            {"k": 0},
+            {"k": 101},
+            {"query": ""},
+            {"query": "a" * 2001},
+            {"query": "a\0"},
+            {"mode": "dense"},
+        ]:
             body = {"query": "alpha", "mode": "hybrid"} | refused
             answer = c.post(f"{C}/search", json=body, headers=READER)
             assert answer.status_code == 400 and answer.json()["error"]["code"] == "invalid_request", refused
@@ -418,6 +446,118 @@ def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str
         conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = %s", (chunk,))
     [hit] = once(client(url), "word", "lexical")["results"]
     assert hit["snippet"] == long[:200]
+
+
+# Inside a scope.
+
+
+@needs_database
+@pytest.mark.parametrize("n", [2, 200])
+def test_a_scope_is_searched_as_a_corpus_of_its_chunks(url: str, n: int) -> None:
+    """Criterion 7 of docs/agent/01-toolset-ssd.md §10: scopes of a third of the corpus, of three chunks, of one and of
+    all, each in every mode and reach, against the model over the scope's rows; at two candidates a list, where the
+    corpus's own two best are mostly outside the scope."""
+    g = generated(url)
+    draw = np.random.default_rng(2)
+    fake, seeds_moved, outside, unlisted = Gateway(), 0, 0, 0
+    with client(url, fake, n) as c:
+        for size in (13, 3, 1, len(g.chunks)):
+            inside = np.isin(np.arange(len(g.chunks)), draw.permutation(len(g.chunks))[:size])
+            scope = {"all": [{"in": [f"chunk:{g.chunks[i]}" for i in np.flatnonzero(inside)]}]}
+            for text in ("alpha kappa", "Lambda Mu beta nu", "omega"):
+                q = unit(draw.normal(size=DIMENSIONS))
+                fake.vector = lambda _, q=q: q.tolist()
+                lex = lexical_scores(url, text)
+                for mode, reach in [(m, {}) for m in ("hybrid", "bridge", "lexical")] + [
+                    ("bridge", {"reach": "scope"}),
+                    ("bridge", {"reach": "corpus"}),
+                ]:
+                    found = asked(c, text, mode, scope=scope, **reach)
+                    want = expected(g, text, q, lex, mode, n, inside, reach == {"reach": "corpus"})
+                    got = [(r["chunk_id"], r["role"], r.get("via")) for r in found["results"]]
+                    via = [None if w[3] is None else [f"entity:{e}" for e in w[3]] for w in want]
+                    assert got == [(w[0], w[2], v) for w, v in zip(want, via, strict=True)], (size, text, mode, reach)
+                    assert [r["score"] for r in found["results"]] == pytest.approx([w[1] for w in want], abs=1e-6)
+                    held = set(np.array(g.chunks)[inside])
+                    assert [r["in_scope"] for r in found["results"]] == [w[0] in held for w in want]
+                    assert found["scope_size"] == {"chunks": size, "documents": 1} and found["resolved"] == []
+                    outside += sum(not r["in_scope"] for r in found["results"])
+                    if mode == "bridge":
+                        best = expected(g, text, q, lex, mode, n)
+                        seeds_moved += {w[0] for w in best[:2]} != {r["chunk_id"] for r in found["results"][:2]}
+                    first = sorted(lex, key=lambda chunk: (-lex[chunk], chunk))[:n]
+                    unlisted += mode == "lexical" and any(r["chunk_id"] not in first for r in found["results"])
+    assert seeds_moved and outside  # the scope's own two best, and a bridge out of it
+    assert unlisted or n > len(g.chunks)  # a hit that the corpus's candidates do not hold
+
+
+@needs_database
+def test_a_result_names_its_document_and_a_scope_only_adds_to_the_answer(url: str) -> None:
+    m = holding(url)
+    asks = {"query": "alpha beta", "mode": "lexical"}
+    with client(url) as c:
+        plain = asked(c, "alpha beta", "lexical")
+        assert set(plain) == {"results", "mode_used", "basis"}
+        assert all("in_scope" not in r for r in plain["results"])
+        documents = {r["chunk_id"]: r["document"] for r in plain["results"]}
+        assert documents[m.a0] == {"ref": f"document:{m.doc_a}", "title": "t", "date": "2024-01-15", "kind": "report"}
+        assert documents[m.b0] == {"ref": f"document:{m.doc_b}", "title": "t", "date": None, "kind": None}
+
+        merged = asked(c, "alpha beta", "bridge", scope={"all": [{"in": [f"concept:{m.k4}"]}]}, reach="corpus")
+        assert merged["mode_used"] == "lexical"  # no gateway: the scope's lexical list
+        assert {r["chunk_id"] for r in merged["results"]} == {m.a0, m.a1, m.b0}
+        assert merged["resolved"] == [{"from": f"concept:{m.k4}", "to": [f"concept:{m.k1}"]}]
+        assert merged["scope_size"] == {"chunks": 4, "documents": 2} and merged["basis"]["run_id"] == m.r1
+        dated = asked(c, "alpha beta", "lexical", scope={"all": [{"dated": {"from": "2024-01-01"}}]})
+        assert dated["scope_size"] == {"chunks": 4, "documents": 2, "undated": 6}
+        served = asked(c, "alpha beta", "lexical", scope={"all": [{"in": [f"community:{m.m1}"]}]})
+        assert served["scope_size"]["chunks"] == 10  # its community read in the served run
+        nothing = asked(c, "alpha beta", "lexical", scope={"all": [{"text": ["absent"]}]})
+        assert (nothing["results"], nothing["scope_size"]) == ([], {"chunks": 0, "documents": 0})
+
+        for wrong, status in [
+            ({"scop": {"all": []}}, 400),  # a misspelt scope is no search of the corpus
+            ({"scope": {"al": []}}, 400),
+            ({"scope": {}, "reach": "corpus"}, 400),  # in another mode
+            ({"mode": "bridge", "reach": "corpus"}, 400),  # without a scope
+            ({"mode": "bridge", "scope": {}, "reach": "all"}, 400),
+            ({"scope": {"all": [{"in": ["concept:999"]}]}}, 404),
+        ]:
+            answer = c.post(f"{C}/search", json=asks | wrong, headers=READER)
+            code = {400: "invalid_request", 404: "not_found"}[status]
+            assert (answer.status_code, answer.json()["error"]["code"]) == (status, code), wrong
+
+
+@needs_database
+def test_a_scoped_search_reads_by_index_and_a_whole_corpus_in_time(url: str) -> None:
+    m = holding(url)
+    with connect(url, "navigation_reader") as conn:
+        conn.row_factory = dict_row
+        clauses = {"all": [{"in": [f"community:{m.t1}"]}, {"dated": {"from": "2024-01-01"}}]}
+        inside = compiled(conn, "c", m.r1, Scope.model_validate(clauses))
+    named = {"text": "alpha", "n": 5, "query": "[1,0,0,0]", "profile": EMBEDDING, "seeds": [m.a0], "grams": []}
+    params = inside.params | named | {"probes": ["[1,0,0,0]"]}
+    planned(url, [("listed", search.listed(inside, True), params), ("bridge", search.bridging(inside), params)])
+    bound = bind(url, embedding=ROUTED, resolution=RESOLUTION)["embedding"]
+    with connect(url) as admin:
+        grown(admin, 6000)
+        admin.execute(
+            "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector)"
+            " SELECT 'c', chunk_id, %s, '[1,0,0,0]' FROM ingestion.chunks WHERE corpus_id = 'c' ON CONFLICT DO NOTHING",
+            (bound,),
+        )
+    fake = Gateway()
+    fake.vector = lambda _: [0.6, 0.8, 0.0, 0.0]
+    reader = role_url(url, "navigation_reader")
+    with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake))) as c:  # 30,000 chunks, tables without statistics
+        for scope in ({}, {"all": [{"text": ["common"]}]}):
+            found = asked(c, "common text", "bridge", scope=scope, reach="corpus")
+            assert found["mode_used"] == "bridge" and len(found["results"]) == 100
+    same = [chunk for (chunk,) in rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE text = 'common text'")]
+    with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake), 10)) as c:  # ten candidates of one score each
+        for query, mode in (("common text", "lexical"), ("absent", "hybrid")):  # of each list alone
+            found = asked(c, query, mode, k=5, scope={"all": [{"text": ["common"]}]})
+            assert [r["chunk_id"] for r in found["results"]] == sorted(same)[:5]
 
 
 # The reference corpus.

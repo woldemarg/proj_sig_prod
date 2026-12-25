@@ -21,6 +21,7 @@ from ig_navigation.scope import (
     CURRENT,
     DOCUMENTS,
     ChunkRef,
+    DocumentBrief,
     DocumentRef,
     EntityRef,
     Resolved,
@@ -69,13 +70,6 @@ class DocumentFacts(BaseModel):
     dated: DatedDocuments
     kinds: list[KindCount]
     other_kinds: Annotated[int, Field(ge=0)]
-
-
-class DocumentBrief(BaseModel):
-    ref: DocumentRef
-    title: str
-    date: str | None
-    kind: str | None
 
 
 class Counted(BaseModel):

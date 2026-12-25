@@ -156,7 +156,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, ordinal, char_start, char_end, document, section, concepts[], entities[], retired}`, `basis` |
-| `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
+| `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?, scope?, reach?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet, document: {ref, title, date, kind}}`, `mode_used`, `basis`; with a scope also `scope_size`, `resolved` and each result's `in_scope` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
@@ -304,12 +304,13 @@ run's by default. A marker's `value` is null where it cannot be computed. A run 
 markers (pruned, or never finished) and a corpus without a served run are `not_found`. The report carries no
 validator (PL-80).
 
-Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; `via` names a
-bridge's entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's
-score: `dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge
-adds, 1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score
-is `dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score, plus `bonus`; a
-`lexical` score is `lexical` (PL-45).
+Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; [Proposed, PL-153] its
+`document` is the chunk's, with the two keys of its metadata read as a scope reads them; `via` names a bridge's
+entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's score:
+`dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge adds,
+1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score is
+`dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score (inside a scope, the
+scope's best), plus `bonus`; a `lexical` score is `lexical` (PL-45).
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
@@ -488,6 +489,17 @@ question; `n` is 200 (`IG_NAVIGATION_SEARCH_CANDIDATES`) until the gate's develo
 dense and bridge search are refused for the corpus's embedding profile (section 8); the response then has
 `mode_used = lexical`.
 
+[Proposed, PL-153] **Inside a scope** (section 7.5) the ranking is the same, over the scope's chunks as if they were the
+corpus. Its candidates come from one statement: the exact cosine to each of its vectors, the best `n`; and the corpus's
+lexical ranking, every hit of it and not its best `n`, of which the scope's best `n` are kept, since the corpus's best
+for a common word mostly lie outside a narrow scope. A lexical score is the one the corpus gives, counted over the
+corpus's statistics, and its share is of the scope's best. The seeds are the scope's best two. A bridge lies in the
+scope; with `reach: corpus` it may lie anywhere, and `in_scope` says whether it does, so that a search which starts
+inside one domain finds what its names lead to in another. `reach` without a scope, or in another mode, is
+`invalid_request`. Since then the request is refused for a key it does not know: `scope` misspelt would search the
+corpus. ponytail: each scoped search scores every hit of the corpus and reads the scope's vectors one by one; a lexical
+function that takes the scope's condition, and a vector index, when that is too slow.
+
 ### 7.4 Bounded expansion
 
 `/neighbors` and `/subgraph` are fixed SQL statements over the read contracts: a recursive query with a depth limit,
@@ -557,10 +569,10 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
   statement.
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
-- **The log.** An operation that takes a scope, and `GET /status/documents`, write one line for each request, a refused
-  one included: the corpus as the request names it, by its id or an alias, the operation, its status and seconds, the
-  kinds of the scope's clauses with how many references or words each holds, its size, and whether the answer was cut.
-  No reference, word or name in the corpus is in it.
+- **The log.** Each operation of `ig_navigation.scoped` writes one line for each request, a refused one included;
+  search, which takes a scope too, writes none. The line holds the corpus as the request names it, by its id or an
+  alias, the operation, its status and seconds, the kinds of the scope's clauses with how many references or words each
+  holds, its size, and whether the answer was cut. No reference, word or name in the corpus is in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.
@@ -873,6 +885,9 @@ Acceptance criteria:
    `chunks` equals the count of criterion 6's scope.
 9. [Proposed, PL-152] No reading is longer than its `max_chars`; read on by `next`, a document gives each current chunk
    once, in order, and no extract repeats an overlap of its chunks.
+10. [Proposed, PL-153] A scoped search in `lexical` mode returns the scope's chunks in the order of their scores in the
+    corpus; in the other modes its seeds are the scope's, and with `reach: scope` no result lies outside it. Without a
+    scope the answers are those of the release before, but for each result's `document`.
 
 ---
 

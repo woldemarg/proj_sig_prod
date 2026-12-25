@@ -107,6 +107,15 @@ class ScopeSize(BaseModel):
     undated: Annotated[int | None, Field(ge=0, exclude_if=lambda value: value is None)] = None
 
 
+class DocumentBrief(BaseModel):
+    """A document as an answer names it (`BRIEF`)."""
+
+    ref: DocumentRef
+    title: str
+    date: str | None
+    kind: str | None
+
+
 class Resolved(BaseModel):
     from_: Annotated[expand.NodeRef, Field(alias="from")]
     to: list[expand.NodeRef]
