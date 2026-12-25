@@ -14,12 +14,13 @@ works, **what it does written out as one continuous canvas in the manner of Clau
 highlighted with a short account of what it was asked and what came back, the model's intermediate reasoning
 between calls, and the final answer in the same flow.
 
-**Outcome.** A corpus that binds an `agent` profile shows a Chat tab on its map. A reader asks; the canvas fills as
-the agent works; the answer cites passages one click from their text; a follow-up goes on in the same session. The
-service is the ninth, in its own container, reaching models only through the gateway and the graph only through
-navigation. A measured gate on a synthetic corpus says whether the agent beats plain retrieval, on two models.
-What the agent's tools need first, an entity's stored chunk counts (A5.0), another run has built: pull request
-#403, open at this writing. This plan builds none of it and reads gate 2 with it in.
+**Outcome.** A corpus that binds an `agent` profile shows a Chat tab on its map. A reader asks; the canvas fills as the
+agent works; the answer cites passages one click from their text; a follow-up goes on in the same session. The service
+is the ninth, in its own container, reaching models only through the gateway and the graph only through navigation. A
+measured gate on a synthetic corpus says whether the agent beats plain retrieval, on two models. What the agent's tools
+need first, an entity's stored chunk counts (A5.0), another run has built: pull request #403. It was open when this plan
+was written and approved, and the text below speaks of it so; it merged the same day, before this plan's first pull
+request. This plan builds none of it.
 
 | Asked for | Built by |
 |---|---|
@@ -61,11 +62,10 @@ library fails its first test. Only the owner merges.
 
 A3 and A4 are closed there: PRs #399, #400 and #402 merged on 2026-12-25; the one PR open is #403, A5.0's. Earlier
 versions of this plan were read on trees behind it: the first on a local `develop` at `ea3477b`, the third at `0835f39`,
-before
-#402. What the three merges changed is navigation's `api.py`, `entities.py` and `facet.py`, the gate's tools, and
-documents; #402 changed the Toolset (the scope's operations are called built), the Runtime (the repeat of a reply
-that is no answer, and criterion 3) and the two roadmaps. Every fact below was read in a file they left alone, or
-read again at `cc2b6c7`.
+before #402. What the three merges changed is navigation's `api.py`, `entities.py` and `facet.py`, the gate's tools, and
+documents; #402 changed the Toolset (the scope's operations are called built), the Runtime (the repeat of a reply that
+is no answer, and criterion 3) and the two roadmaps. Every fact below was read in a file they left alone, or read again
+at `cc2b6c7`.
 
 - **The gateway returns a turn with tools whole.** `stream: true` with `tools` is refused (`ig_llm_gateway/wire.py`);
   the `anthropic` adapter already reads the provider as a stream inside (`chat.complete`) and hands back the final

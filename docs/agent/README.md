@@ -5,14 +5,13 @@ the map: it looks at how documents are grouped, how entities are spread over the
 writes down what it found, and moves on. It also keeps the design of the node descriptions, which the agent and the map
 share.
 
-**Status on 2026-12-25.** Increments A1 to A4 are built: the node descriptions
-([plan](../plans/node-descriptions.md), [gates](../reports/node-descriptions.md)), and the read operations of a scope
-and the gateway's tool calling ([plan](../plans/scope-and-tool-calling.md); the gates of
-[A3](../reports/scope-operations.md) and [A4](../reports/scope-and-tool-calling.md)). Each gate left one rule unmet:
-the owner closed A4's on 2026-12-25 on a condition for the agent's loop, and A3's, the timeout, was mended by a package
-of its own, A5.0 ([Roadmap §3](06-roadmap.md#3-the-increments)). The agent's memory and runtime are Proposed. The set
-sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built, and
-follows its conventions.
+**Status on 2026-12-25.** Increments A1 to A4 are built: the node descriptions ([plan](../plans/node-descriptions.md),
+[gates](../reports/node-descriptions.md)), and the read operations of a scope and the gateway's tool calling
+([plan](../plans/scope-and-tool-calling.md); the gates of [A3](../reports/scope-operations.md) and
+[A4](../reports/scope-and-tool-calling.md)). Each gate left one rule unmet: the owner closed A4's on 2026-12-25 on a
+condition for the agent's loop, and A3's, the timeout, was mended by a package of its own, A5.0 ([Roadmap
+§3](06-roadmap.md#3-the-increments)). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the
+agent reads and everything that is built, and follows its conventions.
 
 The owner accepted the design of the agent, its memory and its runtime on 2026-12-25, with
 [the plan of increment A5](../plans/agent-service.md): what those documents mark as proposed is being built, and is not
@@ -23,10 +22,10 @@ built yet.
 | 2026-12-22 | the first iteration |
 | 2026-12-23 | after five reviews and the measurements of [Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus) |
 | 2026-12-24 | report questions: lists and comparisons walked as flows ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); the loop's library (AG-15, [Loop §1](07-loop-library.md#1-the-loops-runtime-library)); the tools for outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)). Nothing of it was run on a corpus |
-| 2026-12-25 | the agent accepted ([ADR 0012](../ssd/adr/0012-question-answering-agent.md)): the set brought to [the plan of A5](../plans/agent-service.md) and to the gateway and navigation as built. The model's own lines are shown and stored, the answer is streamed once the loop works, and a follow-up sees the earlier turns. The loop's library and the trace have a document of their own, [Loop](07-loop-library.md) |
 | 2026-12-24 | reconciled with `docs/ssd` after A1 and A2: what is built is specified there, and this set keeps the reasons and what is still to be built |
 | 2026-12-25 | the decisions of A3 and A4 accepted, and the design corrected where their plan, read against the code, found it wrong or silent: a designation's lexemes, the divisor of `of_item`, entities without a form, offsets within a section, topics newer than the served run ([Toolset §4](01-toolset-ssd.md#4-the-scope), [§5](01-toolset-ssd.md#5-the-tools)); no fallback with tools, the cached history, the second adapter ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) |
 | 2026-12-25 | A3 and A4 built: what is built is specified in `docs/ssd`, their gates' measurements stand beside the questions they answer ([Roadmap §3](06-roadmap.md#3-the-increments)) |
+| 2026-12-25 | the agent accepted ([ADR 0012](../ssd/adr/0012-question-answering-agent.md)): the set brought to [the plan of A5](../plans/agent-service.md) and to the gateway and navigation as built. The model's own lines are shown and stored, the answer is streamed once the loop works, and a follow-up sees the earlier turns. The loop's library and the trace have a document of their own, [Loop](07-loop-library.md) |
 
 ---
 
