@@ -215,13 +215,13 @@ profile, go into one `mentions` clause.
 
 | Tool | Returns for a scope | Operation |
 |---|---|---|
-| [`map`](#51-map) | the top level, or a node's parts, with passports in brief | `GET /map` (extended, built); without `parent` also `GET /status/documents` (new) and `GET /status/entity-types` |
+| [`map`](#51-map) | the top level, or a node's parts, with passports in brief | `GET /map` (extended, built); without `parent` also `GET /status/documents` (new, built) and `GET /status/entity-types` |
 | [`describe`](#52-describe) | a node's description and passport | `POST /nodes/{node_ref}/summary`, `GET /nodes/{node_ref}` |
-| [`search`](#53-search) | chunks ranked for a question | `POST /search` (extended) |
-| [`find_entities`](#54-find_entities) | entities by name | `POST /entities:search` (new) |
-| [`find_nodes`](#59-find_nodes) | topics and communities by subject | `POST /nodes:search` (new) |
-| [`facet`](#55-facet) | counts of the scope over one dimension | `POST /chunks:facet` (new) |
-| [`read`](#56-read) | text, within a budget | `POST /chunks:read` (new) |
+| [`search`](#53-search) | chunks ranked for a question | `POST /search` (extended, built) |
+| [`find_entities`](#54-find_entities) | entities by name | `POST /entities:search` (new, built) |
+| [`find_nodes`](#59-find_nodes) | topics and communities by subject | `POST /nodes:search` (new, built) |
+| [`facet`](#55-facet) | counts of the scope over one dimension | `POST /chunks:facet` (new, built) |
+| [`read`](#56-read) | text, within a budget | `POST /chunks:read` (new, built) |
 | [`neighbors`](#57-neighbors) | a node's neighbours by relationship | `GET /nodes/{node_ref}/neighbors`, `GET /subgraph` |
 | [`notes`](#58-notes) | the workspace | the agent's own store ([Memory](03-working-memory-ssd.md)) |
 
@@ -259,7 +259,7 @@ entities: it is found by its subject and its words, and listed by reading: `find
 topics, on with `from`. `kinds` holds the twelve kinds with most documents and `other_kinds` the number of the rest, so
 the line is bounded whatever a loader wrote. In a card the facts are one line, kept in each of its forms.
 
-The document facts are read from `GET /status/documents`, a new operation beside `GET /status/entity-types`.
+The document facts are read from `GET /status/documents`, an operation beside `GET /status/entity-types`.
 [Existing] The page polls `GET /status` for progress ([07
 §8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)), and that read is one row of watermarks. The
 document facts are a count over every document's metadata: the agent asks for it once at an opening, and the poll never
@@ -559,20 +559,20 @@ All under `/v1/corpora/{corpus_id}`, role `reader`, conventions of
 
 | Method and path | Status | Change |
 |---|---|---|
-| `POST /search` | extended | the request gains `scope` and `reach`, and refuses a key it does not know; a result gains `document`, whose `date` and `kind` are the metadata's, and keeps its `chunk_id`, by which the page opens it. With a scope a result also says `in_scope`, and the answer `scope_size` and `resolved` |
-| `POST /entities:search` | new | section 5.4 |
-| `POST /nodes:search` | new | section 5.9 |
-| `POST /chunks:facet` | new | section 5.5 |
-| `POST /chunks:read` | new | section 5.6 |
-| `GET /status/documents` | new | the corpus's document facts: their number, how many carry a date and over which span, and their kinds (section 5.1). `GET /status` does not change |
+| `POST /search` | extended, built | the request gains `scope` and `reach`, and refuses a key it does not know; a result gains `document`, whose `date` and `kind` are the metadata's, and keeps its `chunk_id`, by which the page opens it. With a scope a result also says `in_scope`, and the answer `scope_size` and `resolved` |
+| `POST /entities:search` | new, built | section 5.4 |
+| `POST /nodes:search` | new, built | section 5.9 |
+| `POST /chunks:facet` | new, built | section 5.5 |
+| `POST /chunks:read` | new, built | section 5.6 |
+| `GET /status/documents` | new, built | the corpus's document facts: their number, how many carry a date and over which span, and their kinds (section 5.1). `GET /status` does not change |
 
 `GET /map`, `GET /nodes/{node_ref}` and `POST /nodes/{node_ref}/summary` serve the tools as A1 and A2 left them
 [Existing] ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)).
-[Existing] Results there name a chunk by `chunk_id` and a document by `document_id`; the new operations and the tools
-give references (T5), and the tool makes them from the ids of the operations that exist.
+[Existing] Results there name a chunk by `chunk_id` and a document by `document_id`; the operations of
+the table that are new give references (T5), and a tool makes them from the ids of the others.
 
-The four new `POST` operations take their input as a JSON body, as `POST /search` does, since a scope does not fit a
-query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET /status/documents` takes the
+The four `POST` operations that are new take their input as a JSON body, as `POST /search` does, since a scope does not
+fit a query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET /status/documents` takes the
 corpus from its path, as the other status reads do. `entities` is a new path segment: the edge proxy's navigation route
 has it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security)). `chunks:facet`, `chunks:read`,
 `nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and `status`, which the proxy already sends
@@ -686,7 +686,7 @@ server are one code path with two callers.
 | Cost | A facet by `entity` reads the links of the scope's chunks and, where its order divides by them, all of each entity's; by `concept` or `community` it reads the corpus's memberships whole. ponytail: counts per node are stored with the passport ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)); a scope that is not a node is counted on each request; stored counts of each entity's own chunks, by link, are the next package ([Roadmap, A5.0](06-roadmap.md#a50-stored-degrees-of-an-entity)): under `name` or both links a facet by `entity` passes the timeout now and then on 44,000 chunks. [Measured] Latency of each `by` against the scope's size: [the gate's report](../reports/scope-operations.md#times). A clause `within: document` reads the links, or the lexical matches, of whole documents: for an entity that most documents mention it is the corpus, which `scope_size` shows at once. |
 | Security | Fixed statements, bound parameters, no query language from a client ([07 §4](../ssd/services/07-navigation-ssd.md#4-non-functional-requirements)). The operations run under `navigation_reader`, which writes nothing. Text leaves through `read`, `search` and `describe` only. |
 | Consistency | A request reads one snapshot, as every navigation read does (PL-44); its basis and its counts agree. |
-| Observability | One JSON log line per request of a new operation: the operation, its status and seconds, the scope's shape (the kinds of its clauses and the counts of their references, never a name), its size, whether the answer was cut short. Counters by operation are left to Stage 10, which adds them to every service's API at once: none has them today [Existing]. |
+| Observability | One JSON log line per request of a scope's operation: the operation, its status and seconds, the scope's shape (the kinds of its clauses and the counts of their references, never a name), its size, whether the answer was cut short. Counters by operation are left to Stage 10, which adds them to every service's API at once: none has them today [Existing]. |
 | Caching | The new `POST` operations carry no `ETag`, and `GET /status/documents` carries none: a registration changes its answer without a batch. `map` and node details keep theirs. |
 
 ---
@@ -713,8 +713,10 @@ languages, with synthetic dates and kinds written on the copy.
    mentioned entity for its own name; a name's case forms in the
    three languages of [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) meet the same entity.
 4. `read` never returns more than `max_chars`, and no extract repeats an overlap of its chunks.
-5. Without a scope, `search` answers exactly as before the change: the retrieval gate of
-   [07 §10](../ssd/services/07-navigation-ssd.md#10-testing-and-acceptance-criteria) is run again and holds.
+5. Without a scope, `search` answers exactly as before the change: in every field that existed the answers equal those
+   of the release before it, on the same database. [Measured] 600 searches, equal. The retrieval gate of [07
+   §10](../ssd/services/07-navigation-ssd.md#10-testing-and-acceptance-criteria) was not run again, its saved questions
+   being gone ([report](../reports/scope-operations.md)).
 6. Each flow of [Flows](05-reference-flows.md) can be carried out by hand with the operations alone. Checked once
    every operation the flows call exists: descriptions and the workspace come in other increments
    ([Roadmap §3](06-roadmap.md#3-the-increments)).
@@ -754,7 +756,7 @@ languages, with synthetic dates and kinds written on the copy.
 |---|---|---|
 | TQ-1 | The default `link`. | `mention`, as the passport counts. Measured ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)): the name layer holds four times the pairs of the mention layer, and 63 % of the pairs it alone reaches come from one-word forms of hub entities; 5,285 of 44,066 chunks have a `name` link and no `mention` link. So `any` is not a little more recall: it is a far wider set of unknown precision. Needed: a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. Until then `mention` is the default and the model chooses `any` for a name of several words (section 5.4). |
 | TQ-2 | The time of a lexical ranking inside a scope. | The ranking itself is in the design (section 5.3, step 2). [Measured] Over 44,066 chunks, for the same eight words: 0.25 s at the median inside a small scope against 0.19 s without one, 0.44 s against 0.33 s over more than 10,000 chunks; for the commonest word 0.20 s against 0.17 s, and 0.38 s against 0.17 s ([report](../reports/scope-operations.md#times)). |
-| TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses are read at the gate on synthetic values (section 10). |
+| TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses were read at the gate on synthetic values (section 10). |
 | TQ-4 | A path between two nodes. | Not offered, as N-4 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions); two `facet` calls show what two nodes share. |
 | TQ-5 | The bounds: clauses, references and words per clause, `max_chars`, `limit`. | Starting values; set with the first measurements. |
 | TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | Open. A question is shorter than a passage, the embedding model treats a query and a passage differently, and the growth run centres by script. Needed on the planted corpus, under a run that centres and one that does not: for each question, the rank of the topics that hold its planted chunks, in each language, with the question embedded as a passage (the design) and as a query. If both rank them low, the fallback reuses the validated ranking: the dense search's leading candidates grouped by topic, bounded by its candidate count. |
