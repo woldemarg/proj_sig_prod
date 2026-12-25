@@ -21,6 +21,7 @@ from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, SHIPPED, Model, calls, extra
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
+from ig_agent.results import LEAST
 from ig_agent.transcript import Usage
 from ingestiontest import READER
 from pgtest import connect, needs_database, role_url, rows
@@ -299,6 +300,8 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
         assert refused(asked(client, session), 409, "conflict")["details"] == {"kind": "agent"}
         rebound(url, **fine | {"tools": ["search", "map"], "prompt": {"version": 9}})
         assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools"]
+        rebound(url, **fine | {"context": fine["context"] | {"card_chars": 2 * LEAST - 1}})  # less than any form of it
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["context.card_chars"]
         rebound(url, **fine | {"tools": ["search", "read"]})  # nothing would carry a turn into a fresh context
         assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["tools"]
         rebound(url, **fine)

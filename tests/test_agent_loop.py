@@ -201,6 +201,29 @@ def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.Mo
     assert said.endswith(prompt.BUDGET) and prompt.CROWDED not in said
 
 
+@pytest.mark.parametrize(("seconds", "wait"), [(600, 30), (20, 20)])
+def test_a_call_waits_for_a_description_no_longer_than_its_bound_and_the_turn(
+    seconds: int, wait: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, waits, kept = loop.catalogue.run, list[float](), Kept()
+
+    def waited(
+        graph: Any, name: str, given: Any, corpus: str, reader: Any, bound: int, wait: float = 0, *of: Any
+    ) -> Any:
+        waits.append(wait)
+        assert name == "map" or of == (kept.look,)  # a turn that is cancelled leaves the wait
+        return run(graph, name, given, corpus, reader, bound, wait, *of)
+
+    monkeypatch.setattr(loop, "clock", lambda: 0.0)
+    monkeypatch.setattr(loop.catalogue, "run", waited)
+    turned(
+        Model(LOOK, says("An answer.")),
+        profile(budget={"seconds": seconds}, limits={"describe_seconds": 30}),
+        kept=kept,
+    )
+    assert waits == [0, wait]  # the first reads the map, which nothing writes
+
+
 def test_a_model_whose_server_counts_no_tokens_runs_no_turn() -> None:
     model = Model(LOOK)
 

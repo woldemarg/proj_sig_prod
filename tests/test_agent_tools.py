@@ -31,7 +31,7 @@ from agenttest import (
     valid,
 )
 from ig_agent import catalogue, loop, navigation, nodes, prompt
-from ig_agent.results import LEAST, Result
+from ig_agent.results import LEAST, Result, fitted, spelt
 from ig_agent.transcript import StepRef, ToolStep
 
 Asked = list[tuple[str, str, dict[str, Any]]]  # each request: its method, the end of its path, its body or parameters
@@ -152,6 +152,15 @@ def test_the_map_comes_in_the_fullest_form_that_its_bound_holds() -> None:
     shown = len(said["nodes"])
     assert 0 < shown < 20 and said["cut"] == f"{shown} of 20 nodes fit: the largest" and "borders" not in said
     assert [ref for ref, _ in refs(result)] == [f"community:{n}" for n in range(1, shown + 1)]
+
+
+def test_a_cut_result_holds_the_most_its_bound_allows() -> None:
+    items = [{"name": "n" * (1 + n % 7)} for n in range(160)]
+    for bound in range(200, 2500):
+        content, shown = fitted({"of": "all"}, "items", items, bound)
+        more = json.loads(content)
+        more["items"].append(items[shown])
+        assert len(content) <= bound < len(spelt(more)) + 5  # room is kept for the number of those shown at its longest
 
 
 def test_what_a_corpus_calls_its_types_is_not_taken_for_a_reference() -> None:
@@ -284,6 +293,7 @@ def test_a_description_that_cannot_be_written_says_why_and_the_passport_stands()
 
     result, said, _ = called(refuses, "describe", node_ref="community:7")
     assert (said["state"], said["why"]) == ("absent", "it is conflict") and result.error is None
+    assert not result.refs[0]["read"]  # its own text was not read, whatever its passport says
     for refresh, why in ((False, None), (True, "it is conflict")):  # beside a text only where another was asked for
         stands = lambda path, _: (409, "conflict") if path.endswith("summary") else detail()  # noqa: E731
         _, said, _ = called(stands, "describe", node_ref="community:7", refresh=refresh)

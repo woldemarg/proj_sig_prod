@@ -284,7 +284,7 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[Res
     elif of_notes(call):
         result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     else:
-        wait = max(0.0, min(limits.describe_seconds, turn.ends - began))
+        wait = min(limits.describe_seconds, turn.ends - began)
         result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, turn.store.look)
     return result, round((clock() - began) * 1000)
 
