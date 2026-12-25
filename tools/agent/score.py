@@ -7,15 +7,17 @@ its sources and of its Markdown, and with each table that the answer includes in
 - A name is stated where its words are begun, in their order, by words that stand next to one another, nothing but
   spaces or a hyphen between them; any one of its spellings will do. A number, a date or a designation is stated whole.
 - Several names together (a link, a part with its number) are stated where one sentence, table row or list item states
-  them all. An item of a list is read with the items it lies under.
+  them all. Each is read with what it stands under: the headings above it, the last line that leads to it (one that is
+  bold throughout or ends in a colon) and, of a list, the items it lies under.
 - A document is given by a mark that names it or one of the chunks where the fact stands.
 
 **Support.** A mark of a chunk or a document in a sentence, item or row that states a planted item holds where it names
-that item's document or a chunk of it where the fact stands. A mark beside no planted item is left out.
+that item's document or a chunk of it where the fact stands. A mark beside no planted item is left out. Where the items
+are documents, which no words state, every mark is judged; a topic has no source to be judged by.
 
 **The rows of a roster** are its table's rows, less the heading, and its list's items. An item under one that states a
-name is a part of it; one that states none and has items under it is their heading. A row that states a member, and not
-the bystander, is a member's; any other counts against.
+name is a part of it; one that states none and has items under it is their heading; one that is a mark alone is no row.
+A row that states a member, and not the bystander, is a member's; any other counts against.
 """
 
 import re
@@ -32,6 +34,7 @@ REF = r"(?:(?:chunk|entity|concept|community):\d+|document:[0-9a-f-]{36})"
 MARK = re.compile(rf"\[({REF}(?:\s*,\s*{REF})*)\]")
 ENDS = re.compile(rf"[.!?…]+[\"'»”)]*(?:\s*{MARK.pattern})*(?=\s|$)")
 ITEM = re.compile(r"([ \t]*)(?:[-*+•]|\d+[.)])\s+(.*)")
+LEAD = re.compile(r"(\*\*|__)[^*_]+\1:?|.*:")
 RULED = re.compile(r"\s*\|?[\s:|-]*-[\s:|-]*\|?\s*")  # the line between a table's heading and its rows
 MONTHS = [
     ("january", "січня"), ("february", "лютого"), ("march", "березня"), ("april", "квітня"), ("may", "травня"),
@@ -41,8 +44,8 @@ MONTHS = [
 
 
 class Unit(NamedTuple):
-    """A sentence, a table row or a list item: its text, that of an item after those it lies under; the references of
-    its own marks; how deep an item lies, from 1, and 0 for a row; and None for a sentence."""
+    """A sentence, a table row or a list item: its text, after what it stands under; the references of its own marks;
+    how deep an item lies, from 1, and 0 for a row; and None for a sentence and for an item that is a mark alone."""
 
     text: str
     refs: list[str]
@@ -69,56 +72,64 @@ def bare(text: str) -> str:
     return re.sub(r"[*_`]", "", MARK.sub(" ", text))
 
 
-def sentences(paragraph: str) -> Iterator[Unit]:
+def sentences(paragraph: str) -> Iterator[str]:
     start = 0
     for end in [*(one.end() for one in ENDS.finditer(paragraph)), len(paragraph)]:
         if said := paragraph[start:end].strip():
-            yield Unit(bare(said), refs(said))
+            yield said
         start = end
 
 
 def units(text: str) -> list[Unit]:
     """The sentences, rows and items of a folded text, in their order."""
-    found, lines = list[Unit](), text.split("\n")
-    above = list[tuple[int, str]]()  # the items a line lies under, each its indent and its text
-    plain = list[str]()
+    found, lines, plain = list[Unit](), text.split("\n"), list[str]()
+    above = list[tuple[int, str]]()  # what a line stands under, each its rank and its text: a heading's rank is below
+    # 0, the less the higher it is, a lead's is 0 and an item's is over it, by its indent
 
-    def closed() -> None:
-        found.extend(sentences(" ".join(plain)))
+    def under(rank: int) -> None:
+        """What was read as plain text ends, and so does what a line of `rank` does not stand under."""
+        for said in sentences(" ".join(plain)):
+            held(said)
         plain.clear()
+        above[:] = [one for one in above if one[0] < rank]
+
+    def held(said: str, depth: int | None = None) -> None:
+        found.append(Unit(" ".join([*(one for _, one in above), bare(said)]), refs(said), depth))
 
     for n, line in enumerate(lines):
         if mark := ITEM.fullmatch(line):
-            closed()
-            indent = len(mark[1])
-            above = [one for one in above if one[0] < indent] + [(indent, bare(mark[2]))]
-            found.append(Unit(" ".join(said for _, said in above), refs(line), len(above)))
+            under(rank := len(mark[1]) + 1)
+            depth = sum(one[0] > 0 for one in above) + 1
+            held(mark[2], depth if re.search(r"\w", bare(mark[2])) else None)
+            above.append((rank, bare(mark[2])))
         elif line.lstrip().startswith("|"):
-            closed()
-            above.clear()
+            under(1)
             heading = n + 1 < len(lines) and "|" in lines[n + 1] and RULED.fullmatch(lines[n + 1])
             if not heading and not RULED.fullmatch(line):
-                found.append(Unit(bare(line), refs(line), 0))
-        elif above and line.strip() and line[0] in " \t":  # an item goes on
+                held(line, 0)
+        elif above and above[-1][0] > 0 and line.strip() and line[0] in " \t":  # an item goes on
             above[-1] = (above[-1][0], f"{above[-1][1]} {bare(line.strip())}")
-            found[-1] = Unit(" ".join(said for _, said in above), [*found[-1].refs, *refs(line)], len(above))
-        elif line.strip() and not line.startswith("#"):
-            above.clear()
+            found[-1] = Unit(" ".join(said for _, said in above), [*found[-1].refs, *refs(line)], found[-1].depth)
+        elif line.startswith("#") or LEAD.fullmatch(MARK.sub("", line).strip()):
+            under(rank := len(line) - len(line.lstrip("#")) - 7 if line.startswith("#") else 0)
+            for said in sentences(line.lstrip("# ")):
+                held(said)
+            above.append((rank, bare(line.lstrip("# "))))
+        elif line.strip():
+            if not plain:
+                under(1)
             plain.append(line)
-        else:
-            closed()
-            if line.strip():
-                above.clear()
-                found += sentences(line.lstrip("# "))
-    closed()
+        elif plain:
+            under(1)
+    under(1)
     return found
 
 
 def stated(named: Json, text: str) -> bool:
     """Whether a unit's text states a name of the truth."""
     for form in named["forms"]:
-        if named.get("exact"):
-            pattern = rf"(?<![\w.,]){re.escape(folded(form[0]))}(?!\w|[.,]\d)"
+        if named.get("exact"):  # a unit may stand at a number without a space
+            pattern = rf"(?<![\w.,]){re.escape(folded(form[0]))}(?!{r'\d' if form[0].isdigit() else r'\w'}|[.,]\d)"
         else:
             pattern = r"(?<!\w)" + r"\w*[\s-]+".join(re.escape(folded(stem)) for stem in form)
         if re.search(pattern, text):
@@ -169,13 +180,13 @@ def score(question: Json, names: Json, where: Where, answer: Json) -> Json:
         return {ref for fact in item["facts"] for ref in where[fact]}
 
     def states(item: Json, unit: Unit) -> bool:
-        return bool(item["state"]) and all(stated(names[key], unit.text) for key in item["state"])
+        return all(stated(names[key], unit.text) for key in item["state"])
 
     held = [any(states(one, unit) for unit in found) if one["state"] else bool(bear(one) & given) for one in items]
     judged = supported = 0
     for unit in found:
         cited = [ref for ref in unit.refs if ref.startswith(("chunk:", "document:"))]
-        if cited and (near := [one for one in items if states(one, unit)]):
+        if cited and (near := [one for one in items if one["facts"] and states(one, unit)]):
             holding = {ref for one in near for ref in bear(one)}
             judged, supported = judged + len(cited), supported + sum(ref in holding for ref in cited)
     result: Json = {"recall": [sum(held), len(held)] if question["items"] else None, "support": [supported, judged]}

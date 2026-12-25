@@ -44,6 +44,8 @@ def told(text: str, *inclusions: Any, state: str = "a", family: str = "profile",
         ("v", "It holds 417.5 litres.", False),
         ("v", "It holds 5,417 litres.", False),
         ("v", "It holds little [chunk:417].", False),  # a mark is no number of the answer's
+        ("v", "It holds 417L.", True),
+        ("v", "It holds 4178.", False),
         ("p", "The part is `KD-14.021/C`.", True),
         ("p", "The part is KD-14.021/CB.", False),
         ("p", "The part is KD\u201114.021/C.", True),  # a hyphen that breaks no line
@@ -68,7 +70,15 @@ def test_a_name_is_stated_by_its_words_and_a_number_whole(name: str, text: str, 
         ("- Buyers\n  - Orvel Works\n  - Tasdin Merok", False),
         ("- Orvel Works\n  went on with Tasdin Merok", True),
         ("Orvel Works took it\nfrom Tasdin Merok.", True),
-        ("# Orvel Works\nTasdin Merok gave it.", False),
+        ("# Orvel Works\nTasdin Merok gave it.", True),  # what stands under a heading is read with it
+        ("## Orvel Works\n### Links\n- from Tasdin Merok", True),
+        ("## Orvel Works\n## Links\n- from Tasdin Merok", False),
+        ("# Orvel Works\n\n| who |\n|---|\n| Tasdin Merok |", True),
+        ("**Orvel Works**\n\n- from Tasdin Merok", True),  # and under a line that leads to it
+        ("Orvel Works has one source [chunk:1]:\n- Tasdin Merok", True),
+        ("**Orvel Works**\n**Others**\n- Tasdin Merok", False),
+        ("**Orvel Works**\n# Others\n- Tasdin Merok", False),
+        ("**Orvel** Works stands alone\n\n- Tasdin Merok", False),
         ("Orvel Works took it\n\nfrom Tasdin Merok.", False),
     ],
 )
@@ -90,6 +100,7 @@ def test_two_names_are_tied_by_one_sentence_row_or_item(text: str, is_stated: bo
         ("Orvel Works took it [chunk:1]. So it is [chunk:9].", [1, 1]),
         ("- Orvel Works\n  took it [chunk:1]", [1, 1]),
         ("- Orvel Works [chunk:1]\n  - Tasdin Merok [chunk:2]", [2, 2]),  # each mark once, with what it stands beside
+        ("# Orvel Works [chunk:9]\nIt took it [chunk:1].", [1, 2]),
     ],
 )
 def test_a_mark_is_judged_beside_what_it_is_cited_for(text: str, support: list[int]) -> None:
@@ -113,7 +124,14 @@ def test_a_document_is_given_by_its_mark_or_a_chunks() -> None:
     question = {"family": "sweep", "items": items}
     text = f"There [chunk:1], and there [{D2}]."
     assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["recall"] == [3, 3]
-    assert score.score(question, NAMES, WHERE, {"text": "There [chunk:3].", "inclusions": []})["recall"] == [1, 3]
+    measured = score.score(question, NAMES, WHERE, {"text": "There [chunk:3], or there [chunk:9].", "inclusions": []})
+    assert measured["recall"] == [1, 3] and measured["support"] == [1, 2]  # and every mark is judged
+
+
+def test_a_topic_has_no_source_to_be_held_against() -> None:
+    question = {"family": "overview", "items": [{"state": ["a"], "facts": []}]}
+    measured = score.score(question, NAMES, WHERE, {"text": "- Orvel Works [chunk:1]", "inclusions": []})
+    assert measured["recall"] == [1, 1] and measured["support"] == [0, 0]
 
 
 @pytest.mark.parametrize(
@@ -126,6 +144,8 @@ def test_a_document_is_given_by_its_mark_or_a_chunks() -> None:
         ("- Orvel Works\n  - role: buyer\n- Tasdin Merok", [2, 2]),  # a detail of a row is no row
         ("- Buyers:\n  - Orvel Works\n  - Somebody\n- Sellers:\n  - Tasdin Merok", [2, 3]),  # a heading neither
         ("1. Orvel Works\n2) Somebody", [1, 2]),
+        ("### Orvel Works\n- role: buyer\n- since: spring\n### Somebody\n- role: none", [2, 3]),
+        ("- Orvel Works\n\nSources:\n- [chunk:1]\n- [chunk:2]", [1, 1]),  # an item that is a mark alone is no row
         ("Orvel Works and Tasdin Merok.", [0, 0]),
     ],
 )

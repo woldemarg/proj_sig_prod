@@ -5,6 +5,7 @@ import json
 import random
 import re
 from collections import Counter, defaultdict
+from pathlib import Path
 from typing import Any
 
 import planted
@@ -90,6 +91,8 @@ def test_a_name_is_stated_by_each_of_its_spellings_and_no_number_is_planted_twic
     names = corpus[1]["names"].values()
     twice = [one for one in names if "other" in one]
     assert len(twice) == 12 and all(stated(one, folded(one[form])) for one in twice for form in ("form", "other"))
+    said = "\n".join(one["text"] for one in corpus[0])
+    assert all(one["form"] in said and one["other"] in said for one in twice)
     exact = [one["form"] for one in names if one.get("exact")]
     assert len(exact) == len(set(exact)) > 100
 
@@ -104,7 +107,7 @@ def test_no_planted_word_begins_another_or_a_word_of_the_vocabularies(corpus: Bu
             words += [word for form in one["forms"] for word in form] if twins[one["form"]] == 1 else []
     assert sorted(twins.values())[-3:] == [1, 2, 2]  # the two things of one name
     assert len(words) == len(set(words)) > 500
-    ordered = sorted([*words, *planted.vocabulary()])
+    ordered = sorted([*words, *planted.VOCABULARY])
     wrong = [(a, b) for a, b in zip(ordered, ordered[1:], strict=False) if b.startswith(a) and {a, b} & set(words)]
     assert not wrong
 
@@ -136,3 +139,41 @@ def test_a_part_of_a_whole_and_a_name_without_a_tie_stand_where_the_flow_looks_f
             [bystander] = [names[key]["form"] for key in one["bystanders"]]
             assert all(names[one["about"]]["form"] in texts[document] for document in of)
             assert sum(bystander in texts[document] for document in of) == 1 and len(one["items"]) >= 15
+            named = {key for item in one["items"] for key in item["state"]} | {one["about"], *one["bystanders"]}
+            others = [name["form"] for key, name in names.items() if key not in named and name["label"] != "topic"]
+            assert not any(other in texts[document] for document in of for other in others)  # `this machine` is one
+            for item in one["items"]:  # a passage that does not name it is held with the one of its document that does
+                read = [truth["facts"][fact] for fact in item["facts"]]
+                naming = {
+                    at["document"]
+                    for at in read
+                    if names[one["about"]]["form"] in texts[at["document"]][at["start"] : at["end"]]
+                }
+                assert {at["document"] for at in read} == naming
+    long = max(len(one["items"]) for one in truth["questions"] if one["family"] == "roster")
+    assert long >= 100  # more rows than one note's body holds
+
+
+def test_a_name_that_two_things_bear_is_asked_about_in_the_trade_of_its_own_documents(corpus: Built) -> None:
+    documents, truth = corpus
+    titles, titled = {one["external_id"]: one["title"] for one in documents}, 0
+    for one in truth["questions"]:
+        if one.get("by") != "same name":
+            continue
+        of = {titles[truth["facts"][fact]["document"]].split(",")[0] for item in one["items"] for fact in item["facts"]}
+        [trade] = {key for words in WORDS.values() for key, group in words["groups"].items() if group["title"] in of}
+        titled += planted.trade_of(trade, one["language"]) in one["question"]
+    assert titled == 2
+
+
+def test_a_state_only_grows(corpus: Built) -> None:
+    _, truth = corpus
+    for one in truth["questions"]:
+        if one.get("by") == "state":
+            told = [int(truth["names"][side["value"]]["form"]) for side in one["sides"]]
+            assert told == sorted(told)
+
+
+def test_the_files_are_the_same_bytes_on_any_host(tmp_path: Path) -> None:
+    planted.main("dev", str(tmp_path))
+    assert all(b"\r" not in (tmp_path / f"{name}.json").read_bytes() for name in ("documents", "truth"))

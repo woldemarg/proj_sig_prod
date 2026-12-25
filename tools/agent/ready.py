@@ -7,6 +7,7 @@
 deployment's profiles, registers each document with its day and kind, seals them and waits until their map is served.
 `check` prints counts, no name of the corpus's, and exits 1 where one of these does not hold:
 
+- the corpus's current documents are those that were written, and none of an earlier draw;
 - the served map has at least the design's number of domains;
 - every planted sentence stands whole in one current chunk, or in two that overlap;
 - of the names in those sentences, the design's share are linked to an entity of that name in that chunk;
@@ -118,15 +119,16 @@ def check(url: str, corpus: str, directory: Path) -> bool:
         )
     given, least = where(truth["facts"], current), DESIGN["checks"]
     whole = sum(bool(refs) for refs in given.values())
+    same = {one[0] for one in current} == {one["external_id"] for one in documents}
     held, every = linked(truth, documents, given, links)
     wrong = scored(truth, given)
-    print(f"{len({one[0] for one in current})} of {len(documents)} documents, {len(current)} chunks, {domains} domains")
+    print(f"{len(documents)} documents, {'all' if same else 'NOT those'} of the corpus's; {domains} domains")
     print(f"{whole} of {len(given)} planted sentences in a chunk; {held} of {every} names linked, {held / every:.3f}")
     print(f"{len(truth['questions'])} questions, the scorer wrong on {wrong or 'none'}")
-    held_all = domains >= least["domains"] and whole == len(given) and held / every >= least["linked"] and not wrong
+    mapped = domains >= least["domains"] and held / every >= least["linked"]
     kept = {key: sorted(refs) for key, refs in given.items()}
     (directory / "where.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
-    return held_all
+    return same and mapped and whole == len(given) and not wrong
 
 
 def main(what: str, corpus: str, directory: str) -> int:

@@ -111,7 +111,8 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     assert ready.check("url", "c", tmp_path)
     assert json.loads((tmp_path / "where.json").read_text()) == {"f1": ["chunk:1", "document:d"]}
     assert "Orvel" not in capsys.readouterr().out
-    for query, rows in ((ready.DOMAINS, [(3,)]), (ready.LINKED, []), (ready.CURRENT, [])):
+    earlier = [("one", "d", 1, 0, 42), ("zero", "e", 2, 0, 9)]  # a document of an earlier draw
+    for query, rows in ((ready.DOMAINS, [(3,)]), (ready.LINKED, []), (ready.CURRENT, []), (ready.CURRENT, earlier)):
         kept, answers[query] = answers[query], rows
         assert not ready.check("url", "c", tmp_path)
         answers[query] = kept

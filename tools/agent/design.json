@@ -4,8 +4,8 @@
   "entity_types": ["organization", "person", "location", "device", "vessel", "festival", "award", "publication"],
   "sizes": {
     "sweep_names": 24, "sweep_documents": 26, "sweep_trades": 6,
-    "profile_links": 12, "profile_others": 6, "profile_passing": 10,
-    "roster_papers": 5, "roster_long": 14, "chain_parts": 8
+    "profile_links": 12, "profile_others": 6, "profile_passing": 26,
+    "roster_papers": 5, "roster_long": 34, "chain_parts": 8
   },
   "questions": {"sweep": 10, "profile": 10, "roster": 10, "focused": 10, "comparison": 10, "chain": 6, "follow-up": 6, "overview": 4},
   "checks": {"domains": 4, "linked": 0.8, "revisions": 3},
