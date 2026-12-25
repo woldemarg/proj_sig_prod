@@ -373,7 +373,7 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
     found = Ledger(turn.store.refs()).checked(state["reply"]["content"])
     if found.failed and not state["failed"]:
         return Command(goto="repair", update={"failed": found})
-    if state["failed"] and not found.text.strip():  # the marks alone came back
+    if state["failed"] and found.bare:  # the marks came back without their answer
         found = state["failed"]
     given = Answer(
         text=found.text,
@@ -388,15 +388,18 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
 
 
 def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """The answer written once more by a model that is told which of its marks failed. Where that gives no answer, the
-    one there is stays."""
+    """The answer written once more by a model that is told which of its marks failed. Where that gives none, or the
+    gateway fails, the first one stays."""
     turn, failed = runtime.context, state["failed"]
     assert failed
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "repair", {"failed": len(failed.failed)}))
-    faults = catalogue.clipped(failed.faults(), REPAIR - len(prompt.REPAIR))
+    faults = catalogue.clipped(failed.faults(), REPAIR - FRAME - len(prompt.REPAIR))
     history = [*state["history"], {"role": "user", "content": prompt.REPAIR.format(faults=faults)}]
     cap = longer(turn, state["size"] + turn.tokens(REPAIR), 0)  # the answer may have needed as much
-    change = final(runtime, state, history, cap, 0)
+    try:
+        change = final(runtime, state, history, cap, 0)
+    except ApiError:  # of the gateway: an answer is not lost for its marks
+        return {}
     return change if answers(change["reply"]) else {"usage": change["usage"]}
 
 

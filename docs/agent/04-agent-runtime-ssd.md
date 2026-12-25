@@ -345,11 +345,12 @@ Rules:
   text is asked for once more.
 - **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, or when the cap cut it:
   in each empty one that the gate saw the model had thought until the cap. Either way the reply is left out and the same
-  request goes once more, its message still last, for a cut one with the higher cap of the rule above. There is no other
-  repeat beside this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply
-  is no answer either, an answer and a repair differ. Without an answer there is nothing to store: the turn fails,
-  retryable, and the notes it wrote stay. Without a repair the first answer is there: that is the second miss of section
-  7.5, and it is stored ungrounded.
+  request goes once more, its message still last, for a cut one with the higher cap of the rule above, which a repair
+  has from its start, since the answer it writes again may have needed it. There is no other repeat beside this one. It
+  is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply is no answer either, an
+  answer and a repair differ. Without an answer there is nothing to store: the turn fails, retryable, and the notes it
+  wrote stay. Without a repair the first answer is there: that is the second miss of section 7.5, and it is stored
+  ungrounded.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -676,15 +677,17 @@ question already uses.
 3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
    gave it, it is no reference), in 1,200 characters at the most, and answers again with `tool_choice = none`; the
    message says so, and a reply that is no answer is asked for once more (section 6.3). A second miss is a repaired
-   answer that fails the check again, or no repaired answer at all: the failing marks are removed from the last answer
-   there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by itself;
-   those of a bracket that hold stay in it.
-4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
-   client. Beside it the service stores `citations[]` `{n, ref, title, document?, chunk_id?}`, the valid references
-   numbered in order of first appearance. `chunk_id` is the chunk a reader opens: the chunk itself, or for a document
-   the first of its chunks the session read; a node or an entity has none and is opened as such; those of an included
-   note (point 7) follow the mark that includes it, taken from the copy stored with the answer. The numbers are the
-   page's: it shows each reference as `[n]`, a link that opens the chunk in its document.
+   answer that fails the check again, or no repaired answer at all, because the reply was none, held its marks without
+   the answer, or the gateway failed: an answer is not lost for its marks. The failing marks are removed from the last
+   answer there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by
+   itself; those of a bracket that hold stay in it.
+4. The stored `answer` keeps the references where the model wrote them, those of one bracket separated by a comma and a
+   space: they stay valid in an export and for another client. Beside it the service stores `citations[]` `{n, ref,
+   title, document?, chunk_id?}`, the valid references numbered in order of first appearance. `chunk_id` is the chunk a
+   reader opens: the chunk itself, or for a document the first of its chunks the session read; a node or an entity has
+   none and is opened as such; those of an included note (point 7) follow the mark that includes it, taken from the copy
+   stored with the answer. The numbers are the page's: it shows each reference as `[n]`, a link that opens the chunk in
+   its document.
 5. An answer without a citation is stored as it is, with `citations: []`; the page shows that it names no source.
 6. **What was not found.** An answer to a question about the whole corpus says where it looked: the parts where it
    found something, the parts it checked and found nothing in, and the parts it did not reach, from the marks of

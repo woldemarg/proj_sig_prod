@@ -280,26 +280,26 @@ ponytail: the bound on the turns at once is the process's; it becomes the deploy
 `ig_agent.ledger` holds one rule ([the Runtime, §7.5](../../agent/04-agent-runtime-ssd.md)). The ledger is the `refs` of
 the session's steps, those of its earlier turns first: every reference a tool gave, and whether its text was given too.
 
-- **A mark** is a pair of square brackets that is meant as a source, by what stands in it outside a bracket of its own:
-  a reference, well formed or not (`[chunk:12]`, `[chunk 12]`), a footnote's id (`[^1]`), or numbers alone (`[3]`,
-  `[12034, 7]`). Any other bracket is text: a link, a word, a note's path, numbers that all have a year's four digits,
-  and one that its paragraph does not close. The brackets are read in one pass, so a mark inside another or over two
-  lines is not missed, and the time grows with the length alone.
+- **A mark** is a pair of square brackets that is meant as a source, by what stands in it outside a bracket of its own.
+  It names a reference, well formed or not (`[chunk:12]`, `[see chunk:12]`), or it holds nothing but references without
+  their colon, footnotes' ids and numbers (`[chunk 12]`, `[^1]`, `[3, 12034]`). Any other bracket is text: a link, a
+  word, a note's path, numbers that all have a year's four digits, and one that its paragraph does not close. The
+  brackets are read in one pass, so a mark inside another or over two lines is not missed, and the time grows with the
+  length alone.
 - **It holds** part by part, between commas. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its
   reason, in 1,200 characters at the most, and writes the answer again, with the highest cap that the window leaves,
   since the answer may have needed it. What fails after that is taken out: a bracket keeps the references that hold, one
-  that keeps none goes with the space before it, and a footnote's own line goes whole. The answer is stored with
-  `grounded: false` and `removed`, their number. Where a repair holds nothing but marks that failed, the first answer is
-  kept, less its own.
+  that keeps none goes with the space before it. The answer is stored with `grounded: false` and `removed`, their
+  number. Where a repair says nothing beside its marks, or the gateway fails it, the first answer is kept, less its own.
 - **`citations`** numbers the references that hold in the order they come first. A chunk or a document has its
   document's title and the chunk that a reader opens, which for a document is the first of its chunks that the session
   read.
 
-The check says that a source exists and was read, not that it says what the answer claims. Two limits are known: a
-bracket of numbers in a piece of code (`row[0]`) is taken for a mark, and a chunk's bare number between 1000 and 2999
-for a year.
+The check says that a source exists and was read, not that it says what the answer claims. Three limits are known: a
+bracket of numbers in a piece of code (`row[0]`) or in an interval (`[0, 10]`) is taken for a mark, a chunk's bare
+number between 1000 and 2999 for a year, and the line that defines a footnote keeps its text when its mark goes.
 
 ---
 

@@ -450,8 +450,24 @@ def test_a_second_miss_is_stored_without_its_marks() -> None:
     answer = kept.answer
     assert answer and (answer.text, answer.grounded, answer.removed) == ("A is so, or so.", False, 2)
     assert (answer.citations, len(model.sent)) == ([], 3)
-    _, kept = turned(Model(LOOK, UNREAD, says("[chunk:9]")))  # nothing is left of it
-    assert kept.answer and (kept.answer.text, kept.answer.removed) == ("A is so, and B [chunk:1].", 1)
+    for marks_alone in ("[chunk:9]", "[chunk:2]."):
+        _, kept = turned(Model(LOOK, UNREAD, says(marks_alone)))
+        assert kept.answer and (kept.answer.text, kept.answer.removed) == ("A is so, and B [chunk:1].", 1)
+
+
+def test_an_answer_is_not_lost_where_the_gateway_fails_its_repair() -> None:
+    script = Model(LOOK, UNREAD)
+
+    def failing(body: dict[str, Any], until: float) -> dict[str, Any]:
+        if len(script.sent) == 2:
+            raise ApiError(502, "upstream_error", "the model is out of reach", retryable=True)
+        return script(body, until)
+
+    kept, client = Kept(), navigation.Navigation(graph(small))
+    [*_] = loop.run(loop.Turn("q", "c", READER, profile(), 200_000, MOST, failing, client, kept))
+    answer = kept.answer
+    assert answer and (answer.text, answer.grounded, answer.removed) == ("A is so, and B [chunk:1].", False, 1)
+    assert kept.usage.calls == 2
 
 
 @pytest.mark.parametrize("nothing", [CUT, EMPTY])
@@ -484,7 +500,7 @@ def test_what_a_repair_is_told_of_is_bounded() -> None:
     model = Model(LOOK, says(" ".join(f"[chunk:{n}{'0' * 200}]" for n in range(9, 99))), READ)
     turned(model)
     said = model.sent[-1]["messages"][-1]["content"]
-    assert len(said) <= REPAIR and "leave out" in said and "…" in said
+    assert len(said) + loop.FRAME <= REPAIR and "leave out" in said and "…" in said
 
 
 # The window (§3.2).

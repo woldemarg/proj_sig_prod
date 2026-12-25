@@ -11,9 +11,9 @@ from ig_agent.catalogue import clipped
 from ig_agent.transcript import Citation, StepRef
 
 FORMED = re.compile(REFERENCE)
-# What a bracket that is meant as a source holds: a reference, well formed or not, or a footnote's id; or numbers alone,
-# as an article numbers its sources, which have not the four digits of a year.
-NAMED = re.compile(r"\b(?:chunk|entity|concept|community|document)(?::\S|\W{1,2}\d)|^\^", re.IGNORECASE)
+KIND = r"\b(?:chunk|entity|concept|community|document)"
+NAMED = re.compile(rf"{KIND}:(?:\S|\s+\S{{0,40}}\d)", re.IGNORECASE)  # a reference, well formed or not
+NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\^.*|\d+", re.IGNORECASE)  # one without its kind or its colon; a footnote
 YEAR = re.compile(r"[12]\d{3}")
 TOKEN = re.compile(r"(?P<gap>\n[ \t]*\n)|[\[\]\n]|[^\[\]\n]+")
 UNREAD, UNKNOWN, UNFORMED = "not read", "given by no tool", "no reference"  # why a mark fails
@@ -23,29 +23,20 @@ def parts(inside: str) -> list[str]:
     return [one for part in inside.split(",") if (one := part.strip())]
 
 
-def meant(own: str, link: bool) -> bool:
-    """Whether a bracket is a mark, by what it holds outside the brackets within it: the text of a link or the path of a
-    note is none, and nor is a word or a year."""
-    held = parts(own)
-    if held and all(FORMED.search(one) for one in held):
-        return True
-    if link or own.strip().endswith(".md"):
-        return False
-    numbers = all(one.isdecimal() for one in held) and not all(YEAR.fullmatch(one) for one in held)
-    return numbers or NAMED.search(own.strip()) is not None
-
-
 def marks(text: str) -> list[tuple[int, int]]:
-    """Where the marks of `text` begin and end, in their order. A bracket within one is a part of it; one that its
-    paragraph does not close is text."""
+    """Where the marks of `text` begin and end, in their order: the brackets that name a reference, outside the brackets
+    within them, and those of numbers alone, but for years and for the text of a link. A bracket within a mark is a part
+    of it; one that its paragraph does not close is text."""
     found: list[tuple[int, int]] = []
     opened: list[tuple[int, list[str]]] = []
     for token in TOKEN.finditer(text):
         if token[0] == "[":
             opened.append((token.start(), []))
         elif token[0] == "]" and opened:
-            start, own = opened.pop()
-            if meant("".join(own), text.startswith("(", token.end())):
+            start, pieces = opened.pop()
+            own, link = "".join(pieces), text.startswith("(", token.end())
+            numbers = all(NUMBERED.fullmatch(one) for one in parts(own)) and not all(map(YEAR.fullmatch, parts(own)))
+            if NAMED.search(own) or (numbers and not link):
                 while found and found[-1][0] > start:
                     found.pop()
                 found.append((start, token.end()))
@@ -61,6 +52,7 @@ class Checked:
     text: str  # its marks in one form, less what failed
     citations: list[Citation]
     failed: list[tuple[str, str]]  # each part of a mark that failed, and why
+    bare: bool  # it says nothing beside its marks
 
     def faults(self) -> str:
         """The marks that failed by why they did, each once and none at length, for the model that wrote them."""
@@ -96,21 +88,17 @@ class Ledger:
         return Citation(n=n, ref=ref, title=one.title, document=one.document, chunk_id=chunk)
 
     def checked(self, text: str) -> Checked:
-        left, end = list[str](), 0
         cited, failed = dict[str, None](), list[tuple[str, str]]()
+        said, left, end = list[str](), list[str](), 0
         for start, stop in marks(text):
-            left.append(text[end:start])
             named = parts(text[start + 1 : stop - 1])
             faults = {ref: why for ref in named if (why := self.fault(ref))}
             kept = [ref for ref in named if ref not in faults]
             failed.extend(faults.items())
             cited.update(dict.fromkeys(kept))
-            if kept:
-                left.append(f"[{', '.join(kept)}]")
-            elif text[stop : stop + 1] == ":" and start and text[start - 1] == "\n":  # a footnote's own line
-                stop = (text + "\n").index("\n", stop)
-            else:
-                left[-1] = left[-1].rstrip(" \t")
+            said.append(text[end:start])
+            left += [said[-1], f"[{', '.join(kept)}]"] if kept else [said[-1].rstrip(" \t")]
             end = stop
-        left.append(text[end:])
-        return Checked("".join(left), [self.citation(n, ref) for n, ref in enumerate(cited, 1)], failed)
+        said.append(text[end:])
+        citations = [self.citation(n, ref) for n, ref in enumerate(cited, 1)]
+        return Checked("".join([*left, said[-1]]), citations, failed, not re.search(r"\w", "".join(said)))

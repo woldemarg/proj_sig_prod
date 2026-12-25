@@ -1,5 +1,6 @@
 """What a text may cite (docs/agent/04 §7.5; plan A5.6): what a mark is, when it holds, and what is left of a text."""
 
+import re
 import time
 import uuid
 
@@ -57,6 +58,9 @@ def test_a_mark_is_numbered_as_it_comes_first_with_what_a_reader_opens() -> None
         ("[chunk:999 [sic [sic]]]", "chunk:999 [sic [sic]]", "no reference"),
         ("[chunk:999](https://a.b/c)", "chunk:999", "not read"),
         ("[ chunk:\n5]", "chunk:\n5", "no reference"),
+        ("[chunk:X]", "chunk:X", "no reference"),
+        ("[see chunk:3 and more](https://a.b/c)", "see chunk:3 and more", "no reference"),
+        ("[chunk:  [chunk:5]999]", "chunk:  [chunk:5]999", "no reference"),
     ],
 )
 def test_a_mark_that_names_nothing_read_or_no_reference_alone_fails_and_is_taken_out(
@@ -75,6 +79,9 @@ def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
     found = LEDGER.checked("A statement [chunk:3, 4]. Another [1, 2]. A third [chunk:998,\nchunk:4,].")
     assert found.text == "A statement [chunk:3]. Another. A third [chunk:4]."
     assert found.failed == [(n, "no reference") for n in "412"] + [("chunk:998", "not read")]
+    found = LEDGER.checked("A statement [chunk:999, x.md], another [chunk:3, p. 4](https://a.b/c).")
+    assert found.text == "A statement, another [chunk:3](https://a.b/c)."
+    assert found.failed == [("chunk:999", "not read"), ("x.md", "no reference"), ("p. 4", "no reference")]
 
 
 def test_what_a_mark_leaves_is_no_mark_that_nobody_checked() -> None:
@@ -85,15 +92,34 @@ def test_what_a_mark_leaves_is_no_mark_that_nobody_checked() -> None:
     assert LEDGER.checked(found.text).failed == []
 
 
-def test_a_footnote_that_a_text_defines_goes_with_its_line() -> None:
-    found = LEDGER.checked("Fact.[^1]\n\n[^1]: chunk:5, on A\nThe rest: [chunk:3]: and more.")
-    assert found.text == "Fact.\n\n\nThe rest: [chunk:3]: and more."
-    assert [name for name, _ in found.failed] == ["^1"] * 2
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A [Note: document 12 gives another value, 40 [chunk:3].] B",
+        "| range | source |\n| [0, 10) | document 12 |\n| (10, 20] | [chunk:3] |",
+        "- the range [0, 10) holds [chunk:3]\n- document 12 gives more\n- then (10, 20] holds [chunk:4]",
+        "Found:\n[chunk:3]: A is larger than B.",
+    ],
+)
+def test_a_statement_beside_a_mark_or_around_it_is_kept(text: str) -> None:
+    found = LEDGER.checked(text)
+    assert (found.text, found.failed) == (text, []) and found.citations[0].ref == "chunk:3"
+    unread = text.replace("chunk:3", "chunk:5")
+    assert LEDGER.checked(unread).text == re.sub(r" ?\[chunk:5\]", "", unread)
+
+
+def test_a_text_that_says_nothing_beside_its_marks_is_told_apart() -> None:
+    assert [LEDGER.checked(one).bare for one in ("[chunk:3], [chunk:5].\n", "[chunk:3] A", "A.")] == [
+        True,
+        False,
+        False,
+    ]
 
 
 def test_a_text_is_checked_in_time_that_grows_with_its_length() -> None:
     began = time.perf_counter()
-    for text in (" " * 200_000, "[" * 200_000, "[1 " * 60_000 + "]" * 60_000, "[a[b]" * 40_000, "[chunk " * 30_000):
+    lines, kinds = "[^1]: chunk:9\n" * 40_000, f"[{'chunk: ' * 40_000}]"
+    for text in (" " * 200_000, "[" * 200_000, "[1 " * 60_000 + "]" * 60_000, "[a[b]" * 40_000, lines, kinds):
         LEDGER.checked(text)
     assert time.perf_counter() - began < 10
 
