@@ -22,19 +22,22 @@ from langgraph.types import Overwrite
 from ig_agent import catalogue, prompt
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.profile import Profile
-from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, Usage, WordsStep
+from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, Usage, WordsStep, storable
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
 KEPT = 2  # of `budget.steps`, the calls that a turn keeps for its end: the reply that writes the notes, and the answer
 LATE = 60.0  # seconds in which a call after the turn's time, as an answer's is, may be tried again
 OWN = 600  # of the characters of a step's results, those kept for the loop's own lines
+FRAME = 120  # characters around a result's content: its role, the id of its call
 NOT_RUN = catalogue.Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
 
 
 class Store(Protocol):
-    """Where a running turn is kept. Each of the two raises, and nothing is kept, once the turn no longer runs."""
+    """Where a running turn is kept. Each of the three raises, and nothing is kept, once the turn no longer runs."""
+
+    def look(self) -> None: ...  # asked before a call begins
 
     def put(self, steps: list[Step], usage: Usage, basis: Basis | None) -> None: ...
 
@@ -76,6 +79,16 @@ class Turn:
         """What so many characters are estimated at: not fewer than they take (§7.4)."""
         return round(characters / self.profile.context.chars_per_token)
 
+    def held(self, calls: int) -> int:
+        """Of so many calls of a reply, those whose results the step's bound holds: each takes `LEAST` characters at
+        the least, and one that is not run its refusal. Negative where it does not hold as many refusals (§7.6)."""
+        refused = FRAME + len(NOT_RUN.content)
+        return min(calls, (self.room - calls * refused) // (catalogue.LEAST - len(NOT_RUN.content)))
+
+    @property
+    def room(self) -> int:
+        return self.profile.limits.step_chars - OWN
+
     @property
     def ends(self) -> float:
         return self.began + self.profile.budget.seconds
@@ -96,7 +109,8 @@ class Turn:
     def near(self, usage: Usage) -> set[str]:
         """The budgets of which the share that the model is told at is spent."""
         budget = self.profile.budget
-        return {n for n, left in self.left(usage).items() if left <= getattr(budget, n) * (1 - budget.notice)}
+        all_of = {name: getattr(budget, name) for name in ("steps", "seconds", "tokens")}
+        return {n for n, left in self.left(usage).items() if all_of[n] - left >= all_of[n] * budget.notice}
 
     def mark(self, usage: Usage, code: str, details: dict[str, Any]) -> MarkStep:
         return MarkStep.model_validate({"seq": next(self.seq), "call": usage.calls, "code": code, "details": details})
@@ -113,12 +127,13 @@ def answers(reply: Message) -> bool:
 
 
 def nothing(reply: Message) -> bool:
-    """Whether the reply neither answers nor calls: the cap cut it, or it is empty."""
+    """Whether the reply neither answers nor calls."""
     return not answers(reply) and not reply.get("tool_calls")
 
 
-def cut(reply: Message) -> bool:
-    return bool(reply["finish_reason"] == "length")
+def why(reply: Message) -> str:
+    """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, or it is empty."""
+    return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], "empty")
 
 
 def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step) -> None:
@@ -129,13 +144,18 @@ def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step
 
 def asked(runtime: Runtime[Turn], state: State, history: list[Message], choice: str, cap: int) -> dict[str, Any]:
     """The model's reply to `history`, as a change of the state. Its words are kept as rows, its reasoning and what
-    stands beside its calls; those of a reply that is nothing are not."""
+    stands beside its calls; those of a reply that is nothing are not, and one whose calls cannot each have a result
+    is nothing."""
     turn, usage = runtime.context, state["usage"]
     messages = [{"role": "system", "content": turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "tools": turn.tools, "tool_choice": choice}
     told = turn.ask(body | {"max_tokens": cap}, max(turn.ends, clock() + LATE))
     [first], took = told["choices"], told["usage"]
+    if not took["prompt_tokens"]:  # a turn is bounded by what the gateway counts
+        raise ApiError("upstream_error", "the server of the route's model counts no tokens", retryable=False)
     reply = first["message"] | {"finish_reason": first["finish_reason"]}
+    if turn.held(len(reply.get("tool_calls") or [])) < 0:
+        reply = {"role": "assistant", "content": "", "finish_reason": "crowded"}
     usage = Usage(
         model=told["model"],
         calls=usage.calls + 1,
@@ -161,9 +181,9 @@ def longer(turn: Turn, size: int, kept: int) -> int:
 
 
 def parsed(call: Message) -> dict[str, Any] | None:
-    """A call's arguments, or None where they are no JSON object."""
+    """A call's arguments as they are kept, or None where they are no JSON object that can be."""
     try:
-        given = json.loads(call["function"]["arguments"])
+        given = storable(json.loads(call["function"]["arguments"]))
     except ValueError, RecursionError:
         return None
     return given if isinstance(given, dict) else None
@@ -183,8 +203,12 @@ def ended(step: ToolStep, result: catalogue.Result, took: int = 0) -> ToolStep:
 
 
 def ran(turn: Turn, call: Message, bound: int) -> tuple[catalogue.Result, int]:
-    """What a call came to, within `bound` characters, and its milliseconds."""
+    """What a call came to, within `bound` characters, and its milliseconds. One whose turn is out of time is not
+    begun, so that a step ends soon after it."""
     began, limits, name, given = clock(), turn.profile.limits, call["function"]["name"], parsed(call)
+    turn.store.look()
+    if began > turn.ends:
+        return NOT_RUN, 0
     if name not in turn.profile.tools:
         result = catalogue.failed("unknown_tool", f"the tools are {', '.join(turn.profile.tools)}", bound)
     elif given is None:
@@ -198,15 +222,14 @@ def ran(turn: Turn, call: Message, bound: int) -> tuple[catalogue.Result, int]:
 def results(runtime: Runtime[Turn], state: State) -> list[catalogue.Result]:
     """What the last reply's calls came to, in their order, a few run at once. They share the step's bound in equal
     parts, and where there are more than it holds of the smallest, the last are not run (§7.6)."""
-    turn, limits, usage, basis = runtime.context, runtime.context.profile.limits, state["usage"], state["basis"]
+    turn, usage, basis = runtime.context, state["usage"], state["basis"]
     calls, steps = state["reply"]["tool_calls"], begun(turn, state["reply"], usage.calls)
-    room, short = limits.step_chars - OWN, len(NOT_RUN.content)
-    held = max(0, min(len(calls), (room - len(calls) * short) // (catalogue.LEAST - short)))
-    share = (room - (len(calls) - held) * short) // max(1, held)
+    held = turn.held(len(calls))
+    share = (turn.room - len(calls) * FRAME - (len(calls) - held) * len(NOT_RUN.content)) // max(1, held)
     found = [NOT_RUN] * len(calls)
     for step in steps[:held]:
         runtime.stream_writer(step)
-    with ThreadPoolExecutor(limits.parallel) as pool:
+    with ThreadPoolExecutor(turn.profile.limits.parallel) as pool:
         waited = {pool.submit(ran, turn, call, share): n for n, call in enumerate(calls[:held])}
         try:
             for done in as_completed(waited):
@@ -224,7 +247,7 @@ def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: lis
     """The next request: `more` appended, and the loop's own `lines` after it. Where a budget ended, or a fresh context
     is due, they say that the next reply is to write the notes."""
     turn, usage, change = runtime.context, state["usage"], dict[str, Any]()
-    size = state["size"] + turn.tokens(sum(len(message["content"]) for message in more))
+    size = state["size"] + turn.tokens(sum(len(message["content"]) + FRAME for message in more))
     marks = []
     if over := turn.over(usage):
         change["last"] = "budget"
@@ -272,23 +295,23 @@ def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 def again(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """A reply that was nothing is asked for once more, as a step like any other: a cut one with a higher cap, that
-    leaves room for the results of its calls, an answer and its repair; an empty one after a line of the loop's own."""
-    turn, limits, short = runtime.context, runtime.context.profile.limits, cut(state["reply"])
+    leaves room for the results of its calls, an answer and its repair; another after a line of the loop's own."""
+    turn, limits, reason = runtime.context, runtime.context.profile.limits, why(state["reply"])
     if state["missed"]:
         raise no_answer()
-    mark = turn.mark(state["usage"], "again", {"reason": "cut" if short else "empty"})
-    keep(runtime, state["usage"], state["basis"], mark)
-    change = onward(state, runtime, [], [] if short else [prompt.EMPTY])
+    keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", {"reason": reason}))
+    lines = {"cut": [], "empty": [prompt.EMPTY], "crowded": [prompt.CROWDED]}[reason]
+    change = onward(state, runtime, [], lines)
     kept = turn.tokens(limits.step_chars) + 2 * limits.output_tokens
-    return change | {"missed": True, "cap": longer(turn, change["size"], kept) if short else limits.output_tokens}
+    cap = longer(turn, change["size"], kept) if reason == "cut" else limits.output_tokens
+    return change | {"missed": True, "cap": cap}
 
 
 def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The results of the last reply's calls, each naming its call, and whether the graph moved on meanwhile."""
     turn, usage, before = runtime.context, state["usage"], state["basis"]
-    found, lines = results(runtime, state), list[str]()
-    if NOT_RUN in found:
-        lines.append(prompt.CROWDED)
+    found, calls = results(runtime, state), state["reply"]["tool_calls"]
+    lines = [prompt.CROWDED] if turn.held(len(calls)) < len(calls) else []
     read = [Basis.model_validate(result.basis) for result in found if result.basis]
     basis = max(read, key=lambda one: one.epoch or 0, default=before)
     if before and basis and basis != before:
@@ -296,7 +319,7 @@ def tools(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         lines.append(prompt.MOVED)
     more = [
         {"role": "tool", "tool_call_id": call["id"], "content": result.content, "is_error": result.error is not None}
-        for call, result in zip(state["reply"]["tool_calls"], found, strict=True)
+        for call, result in zip(calls, found, strict=True)
     ]
     return onward(state | {"basis": basis}, runtime, more, lines) | {"basis": basis}
 
@@ -320,10 +343,9 @@ def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     history = [{"role": "user", "content": f"{prompt.QUESTION.format(question=turn.question)}\n\n{prompt.ANSWER}"}]
     change = asked(runtime, state, history, "none", output)
     if not answers(change["reply"]):
-        short = cut(change["reply"])
-        mark = turn.mark(change["usage"], "again", {"reason": "cut" if short else "empty"})
-        keep(runtime, change["usage"], state["basis"], mark)
-        cap = longer(turn, change["size"], output) if short else output
+        reason = why(change["reply"])
+        keep(runtime, change["usage"], state["basis"], turn.mark(change["usage"], "again", {"reason": reason}))
+        cap = longer(turn, change["size"], output) if reason == "cut" else output
         change = asked(runtime, state | {"usage": change["usage"]}, history, "none", cap)
         if not answers(change["reply"]):
             raise no_answer()

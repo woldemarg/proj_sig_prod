@@ -179,8 +179,9 @@ def _connection(request: Request) -> Iterator[Conn]:
         yield conn
 
 
-# Routes declare the identity first: a request without one is refused before a connection opens.
-Connection = Annotated[Conn, Depends(_connection)]
+# Routes declare the identity first: a request without one is refused before a connection opens. The connection goes
+# back when the route returns, so an answer that is a stream holds none while it is read.
+Connection = Annotated[Conn, Depends(_connection, scope="function")]
 USER = APIKeyHeader(name="X-User-Id", scheme_name="userId", auto_error=False)
 USER_ROLES = APIKeyHeader(name="X-User-Roles", scheme_name="userRoles", auto_error=False)
 

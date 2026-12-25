@@ -242,7 +242,7 @@ def test_a_node_stays_claimed_while_its_parts_wait_for_a_slot_and_no_stream_of_i
     url: str, growth: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     domain, communities, topics = cold(url)
-    monkeypatch.setattr(api, "QUIET", 0.1)
+    monkeypatch.setattr(api.http, "QUIET", 0.1)
     chat, found = Chat(*[ANSWER] * 40), list[str]()
     made = generator(url, chat, concurrency=1, lease=dt.timedelta(seconds=6))
     with opened(made) as ask:
@@ -256,7 +256,8 @@ def test_a_node_stays_claimed_while_its_parts_wait_for_a_slot_and_no_stream_of_i
         made.slots.release()
         for reader in readers:
             reader.join()
-    assert all(shape(parsed(stream))[-1] == "done" and api.COMMENT in stream for stream in found) and len(found) == 2
+    assert len(found) == 2
+    assert all(shape(parsed(stream))[-1] == "done" and api.http.COMMENT in stream for stream in found)
     assert len(chat.bodies) == len(topics) + len(communities) + 1
 
 

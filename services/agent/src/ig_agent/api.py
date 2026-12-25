@@ -147,10 +147,15 @@ def get_session(who: Reader, corpus_id: CorpusId, session_id: uuid.UUID, conn: C
 @router.delete(
     "/sessions/{session_id}", tags=["sessions"], status_code=204, responses=http.errors(400, 401, 403, 404, 503)
 )
-def delete_session(who: Reader, corpus_id: CorpusId, session_id: uuid.UUID, conn: Connection) -> None:
+def delete_session(who: Reader, corpus_id: CorpusId, session_id: uuid.UUID, conn: Connection, request: Request) -> None:
     query = f"DELETE FROM agent.sessions {OWNED}"
     if conn.execute(query, (session_id, http.corpus(conn, corpus_id), who)).rowcount == 0:
         raise http.ApiError("not_found", f"no session {session_id}")
+    request.app.state.turns.deleted(session_id)
+
+
+def _routes(request: Request) -> Any:
+    return request.app.state.turns.routes()
 
 
 @router.post(
@@ -163,6 +168,7 @@ def ask_question(
     who: Reader,
     corpus_id: CorpusId,
     session_id: uuid.UUID,
+    routes: Annotated[Any, Depends(_routes)],  # before the connection, which it is not to hold
     conn: Connection,
     request: Request,
     body: TurnRequest,
@@ -176,7 +182,7 @@ def ask_question(
 
     def run() -> TurnAccepted:
         owned(conn, corpus, session_id, who, "FOR UPDATE")
-        begun.append(running.begin(conn, corpus, session_id, reader, body.question))
+        begun.append(running.begin(conn, corpus, session_id, reader, body.question, routes))
         return TurnAccepted(turn_id=begun[0].kept.turn_id)
 
     asked = {"ask_question": [corpus, str(session_id)], "question": body.question}

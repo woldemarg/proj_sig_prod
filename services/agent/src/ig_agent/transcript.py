@@ -3,6 +3,7 @@ makes them, the store keeps them and a stream carries them, all in these shapes,
 showed."""
 
 import datetime as dt
+import math
 import uuid
 from typing import Annotated, Any, Literal
 
@@ -12,14 +13,20 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 State = Literal["running", "answered", "failed", "cancelled"]
 SHOWN = 4000  # characters of a reply's words that a row keeps
+DEPTH = 32  # levels of a call's arguments, three times what the deepest scope takes
 
 
-def storable(value: Any) -> Any:
-    """What a model wrote, less what no JSON of the database holds: a NUL, and half of a surrogate pair."""
+def storable(value: Any, depth: int = DEPTH) -> Any:
+    """What a model wrote, less what no JSON of the database holds: a NUL, and half of a surrogate pair. A `ValueError`
+    for a number that is not finite, and for a value nested deeper than `depth`."""
+    if isinstance(value, dict | list) and not depth:
+        raise ValueError("nested too deep")
     if isinstance(value, dict):
-        return {storable(key): storable(one) for key, one in value.items()}
+        return {storable(key): storable(one, depth - 1) for key, one in value.items()}
     if isinstance(value, list):
-        return [storable(one) for one in value]
+        return [storable(one, depth - 1) for one in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("not finite")
     return value.replace("\0", "\ufffd").encode(errors="replace").decode() if isinstance(value, str) else value
 
 

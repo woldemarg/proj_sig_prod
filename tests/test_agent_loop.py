@@ -36,10 +36,13 @@ class Kept:
         self.answer: Answer | None = None
         self.writes, self.stop = 0, stop
 
-    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None) -> None:
-        self.writes += 1
+    def look(self) -> None:
         if self.writes == self.stop:
             raise Stopped
+
+    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None) -> None:
+        self.look()
+        self.writes += 1
         self.steps, self.usage, self.basis = self.steps + steps, usage, basis
 
     def answered(self, answer: Answer) -> None:
@@ -191,6 +194,9 @@ def test_the_steps_are_never_passed_and_the_model_is_told_once_before_they_end()
     assert [mark[:2] for mark in marks(kept)] == [(2, "notice")]
     assert marks(kept)[0][2]["steps_left"] == 8 and "8 replies" in model.sent[2]["messages"][-1]["content"]
     assert kept.answer and not kept.answer.partial
+    model = Model(*[LOOK] * 33, says("An answer."))  # a share that no binary fraction holds
+    _, kept = turned(model, profile(budget={"steps": 40, "notice": 0.8}))
+    assert marks(kept)[0][:2] == (32, "notice")
 
 
 @pytest.mark.parametrize("budget", ["seconds", "tokens"])
@@ -212,6 +218,34 @@ def test_an_answer_in_place_of_the_notes_is_the_answer() -> None:
     model = Model(LOOK, says("An answer."))
     _, kept = turned(model, profile(budget={"steps": 3}))
     assert len(model.sent) == 2 and kept.answer == Answer(text="An answer.", partial=True)
+
+
+def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(loop, "clock", lambda: now[0])
+
+    def slow(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        now[0] += 60.0
+        return found()
+
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), EMPTY, says("What there is."))
+    _, kept = turned(model, profile(budget={"seconds": 100}, limits={"parallel": 1}), slow)
+    told = [step.error and step.error.code for step in kept.steps if isinstance(step, ToolStep)]
+    assert told == [None, None, "not_run", "not_run", "not_run"]
+    said = model.sent[1]["messages"][-1]["content"]
+    assert said.endswith(prompt.BUDGET) and prompt.CROWDED not in said
+
+
+def test_a_model_whose_server_counts_no_tokens_runs_no_turn() -> None:
+    model = Model(LOOK)
+
+    def uncounted(body: dict[str, Any], until: float) -> dict[str, Any]:
+        return model(body) | {"usage": {"prompt_tokens": 0, "completion_tokens": 0}}
+
+    kept, client = Kept(), navigation.Navigation(graph(small))
+    with pytest.raises(ApiError, match="counts no tokens") as failure:
+        [*_] = loop.run(loop.Turn("q", "c", READER, profile(), 200_000, MOST, uncounted, client, kept))
+    assert (failure.value.code, failure.value.retryable, len(model.sent)) == ("upstream_error", False, 1)
 
 
 # The hand-off (§7.4).
@@ -251,7 +285,7 @@ def test_the_results_of_a_step_share_its_bound_in_the_order_of_the_calls() -> No
     turned(model, given, long, window=32_000)
     results = model.sent[1]["messages"][-4:]
     assert [one["tool_call_id"] for one in results] == ["t0", "t1", "t2", "t3"]
-    assert all(900 < len(one["content"]) <= 1350 for one in results) and "make fewer calls" in results[0]["content"]
+    assert all(900 < len(one["content"]) <= 1230 for one in results) and "make fewer calls" in results[0]["content"]
     model = Model(calls(("read", {"refs": ["chunk:1"]})), says("An answer."))  # alone it may take its own bound
     turned(model, profile(), lambda path, body: extract("y" * min(body["max_chars"], 30_000)))
     assert 12_000 < len(model.sent[1]["messages"][-1]["content"]) <= 20_000
@@ -278,26 +312,37 @@ def test_the_calls_of_a_step_run_together_and_each_has_its_own_result() -> None:
 
 def test_calls_past_the_room_of_a_step_are_not_run_and_the_model_is_told() -> None:
     given = profile("window-32k")
-    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(40)]), says("An answer."))
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(10)]), says("An answer."))
     _, kept = turned(model, given, lambda path, body: found(30), window=32_000)
-    results = model.sent[1]["messages"][-40:]
-    assert sum(len(one["content"]) for one in results) <= given.limits.step_chars
+    results = model.sent[1]["messages"][-10:]
+    assert sum(len(json.dumps(one, ensure_ascii=False)) for one in results) <= given.limits.step_chars
     run = [one for one in results if not one["is_error"]]
     assert len(run) == 4 and results[:4] == run
     assert results[-1]["content"].endswith(prompt.CROWDED) and '"not_run"' in results[-2]["content"]
-    assert [step.outcome for step in kept.steps if isinstance(step, ToolStep)] == ["ok"] * 4 + ["error"] * 36
+    assert [step.outcome for step in kept.steps if isinstance(step, ToolStep)] == ["ok"] * 4 + ["error"] * 6
+
+
+def test_a_reply_with_more_calls_than_a_step_can_answer_is_left_out_and_asked_for_again() -> None:
+    many = lambda n: calls(*[("search", {"query": "q"})] * n)  # noqa: E731
+    model = Model(many(37), many(36), says("An answer."))  # 5,400 characters, of which each takes 148 at the least
+    _, kept = turned(model, profile("window-32k"), window=32_000)
+    assert marks(kept) == [(1, "again", {"reason": "crowded"})]
+    assert [m["content"] for m in model.sent[1]["messages"][2:]] == [prompt.CROWDED]
+    assert len(model.sent[2]["messages"]) == 3 + 1 + 36
+    assert len([step for step in kept.steps if isinstance(step, ToolStep)]) == 36
 
 
 def test_a_call_that_cannot_be_made_is_a_result() -> None:
-    wrong = ("{", "[1]", "[" * 100_000, {})
+    deep = '{"query":' + "[" * 40 + "]" * 40 + "}"
+    wrong = ("{", "[1]", "[" * 100_000, deep, '{"query": "q", "k": NaN}', '{"query": "q", "k": 1e999}', {})
     model = Model(calls(("map", {}), *(("search", given) for given in wrong)), says("An answer."))
     _, kept = turned(model)
-    results = [json.loads(one["content"])["error"] for one in model.sent[1]["messages"][-5:]]
-    assert [one["code"] for one in results] == ["unknown_tool"] + ["invalid_arguments"] * 4
-    assert "search, read" in results[0]["message"] and "JSON object" in results[1]["message"]
+    results = [json.loads(one["content"])["error"] for one in model.sent[1]["messages"][-8:]]
+    assert [one["code"] for one in results] == ["unknown_tool"] + ["invalid_arguments"] * 7
+    assert "search, read" in results[0]["message"] and all("JSON object" in one["message"] for one in results[1:-1])
     steps = [step for step in kept.steps if isinstance(step, ToolStep)]
     assert sorted((step.seq, step.tool, step.outcome) for step in steps) == [
-        (0, "map", "error"), *((n, "search", "error") for n in range(1, 5))
+        (0, "map", "error"), *((n, "search", "error") for n in range(1, 8))
     ]  # fmt: skip
 
 
@@ -320,21 +365,22 @@ def test_what_a_model_writes_is_kept_as_the_database_takes_it_and_no_longer_than
     think, said, call = kept.steps
     assert isinstance(think, WordsStep) and isinstance(said, WordsStep) and isinstance(call, ToolStep)
     assert (len(think.text), len(said.text), "\0" in said.text) == (4000, 4000, False)
-    assert call.input == {"query": "a\ufffdb?"} and call.error and call.error.code == "invalid_arguments"
+    assert call.input == {"query": "a\ufffdb?"} and call.outcome == "ok"  # and is so asked of the tool
     assert model.sent[1]["messages"][2]["content"] == "x\0" * 3000  # the history keeps it whole
 
 
 def test_a_turn_that_was_stopped_begins_no_other_call() -> None:
-    asked_of: list[dict[str, Any]] = []
+    asked_of, kept = list[dict[str, Any]](), Kept()
 
-    def slow(path: str, body: dict[str, Any]) -> dict[str, Any]:
+    def stops(path: str, body: dict[str, Any]) -> dict[str, Any]:
         asked_of.append(body)
+        kept.stop = kept.writes  # its reader cancels as the first call runs
         return found()
 
-    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(30)]), says("An answer."))
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), says("An answer."))
     with pytest.raises(Stopped):
-        turned(model, profile(limits={"parallel": 1}), slow, Kept(stop=2))  # at the first result
-    assert len(asked_of) < 30 and len(model.sent) == 1
+        turned(model, profile(limits={"parallel": 1}), stops, kept)
+    assert (len(asked_of), len(model.sent)) == (1, 1)
 
 
 # The window (§3.2).
@@ -368,21 +414,20 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str) -> 
     sizes = []
 
     def characters(body: dict[str, Any]) -> int:
-        """What the model is sent: the texts, not the JSON around them."""
-        said = [
-            m["content"] + "".join(c["function"]["arguments"] for c in m.get("tool_calls") or [])
-            for m in body["messages"]
-        ]
-        return sum(map(len, said)) + len(json.dumps(body["tools"], ensure_ascii=False))
+        """What the model is sent: each text, and the JSON around it."""
+        said = [len(m["content"]) + len(json.dumps(m | {"content": ""})) for m in body["messages"]]
+        return sum(said) + len(json.dumps(body["tools"], ensure_ascii=False))
 
     def greedy(body: dict[str, Any], until: float) -> dict[str, Any]:
         prompt_tokens = round(characters(body) / rate)
         sizes.append(prompt_tokens + body["max_tokens"])
-        turn = len(sizes)
-        said = "z" * round(body["max_tokens"] * rate - 400)
-        many = [("read", {"refs": ["chunk:1"], "max_chars": 10**6})] * (1 + turn % 5)
-        reply = calls(*many, say=said) if body["tool_choice"] == "auto" else says(said)
-        reply = CUT if turn % 11 == 0 else reply
+        turn, most = len(sizes), body["max_tokens"] * rate - 400
+        read = ("read", {"refs": ["chunk:1"], "max_chars": 10**6})
+        each = len(json.dumps(calls(read)["message"]["tool_calls"][0]))
+        many = [1, 4, 30, round(most // each)][turn % 4]  # as many as a step answers, and as a reply can hold
+        said = "z" * round(most - many * each)
+        reply = calls(*[read] * many, say=said) if body["tool_choice"] == "auto" else says(said)
+        reply = CUT if turn % 12 == 5 else reply  # never beside a reply of too many calls, which is none either
         message = {"role": "assistant"} | {k: v for k, v in reply["message"].items() if v is not None}
         usage = {"prompt_tokens": prompt_tokens, "completion_tokens": body["max_tokens"]}
         return {

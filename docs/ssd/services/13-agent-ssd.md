@@ -121,8 +121,8 @@ index keeps one `running` turn to a session. Checks tie a turn's `answer`, `erro
 session's deletion takes its turns and their steps with it.
 
 A step's `seq` is given when it begins and its row is written when it ends, so of calls that run together the rows are
-not written in order; a turn is read by `seq`. A NUL or half of a surrogate pair, which a model can write and the
-database's JSON cannot hold, is stored as the replacement character. A `think` or a `say` is stored up to 4,000
+not written in order; a turn is read by `seq`. A model can write what the database's JSON cannot hold: a NUL is stored
+as the replacement character, half of a surrogate pair as a question mark. A `think` or a `say` is stored up to 4,000
 characters; the model gets its words back whole.
 
 The service runs no job, so AGT-4's sweep is made when a session is opened, over the whole deployment, in that request's
@@ -150,9 +150,9 @@ the list is read anew. `/health`, `/ready`, `/metrics` and `/diagnostics` are th
 
 **A turn's events** are named and shaped in the contract (`askQuestion`): `turn` at once, then a row of the transcript
 each (`think`, `say`, `step`, `mark`; a call's also as it begins), the `answer`, and `done` or `error`. Every stream
-starts from the first event. The process that runs the turn sends them as they are made, to any number of readers; for
-a turn that runs elsewhere or has ended they are read from the database, every two seconds while it runs. A comment line
-comes after fifteen seconds without an event.
+starts from the first event. The process that runs the turn sends them as they are made, to any number of readers, none
+of whom holds a connection of the database while they wait; for a turn that runs elsewhere or has ended they are read
+from the database, every two seconds while it runs. A comment line comes after fifteen seconds without an event.
 
 ---
 
@@ -215,7 +215,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 |---|---|---|
 | `opened` | begins a history: the first of a turn, or the one after a hand-off | `model` |
 | `model` | one request with `tool_choice: auto` | `check` with an answer; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
-| `again` | leaves the reply out and asks once more, a second time in a row the turn fails (`upstream_error`, `reason` `no_answer`) | `model` |
+| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
 | `tools` | runs the reply's calls and appends their results | `model` |
 | `notes` | takes the reply that was to write the notes. There are none before A5.7, so its calls are `not_run` | `opened` after a hand-off, `answer` at a budget's end |
 | `answer` | the request with `tool_choice: none` from a context of its own, repeated once where its reply is no answer | `check` |
@@ -224,23 +224,27 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **What the model is sent** begins with the tools and the system text, the same bytes in every request, and after them
   grows and is never edited, so that a provider's cache holds it. A reply goes back as it came, with its `replay` and
   without its `reasoning`, which is a reader's.
-- **A request is measured before it is sent**: the last one as the gateway counted it, its reply, and what was appended
-  since at the profile's `chars_per_token`. Past `context.handoff_tokens` the next reply is to write the notes, and a
-  fresh context follows.
+- **A request after the first of a context is measured before it is sent**: the last one as the gateway counted it, its
+  reply, and what was appended since at the profile's `chars_per_token`; the first is within the window by the profile's
+  rules (section 3.1). A server that counts no tokens cannot serve a turn (`upstream_error`). Past
+  `context.handoff_tokens` the next reply is to write the notes, and a fresh context follows.
 - **The loop's own lines** (`ig_agent.prompt`) stand at the end of the last result of a step, never in a message of
-  their own after it ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)): what is left of the budgets once the
-  notice share of any is spent, that calls were not run, that the graph moved on, and the request to write the notes.
+  their own after it, and are a message where a reply was left out and there is no result ([08
+  §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)): what is left of the budgets once the notice share of any is
+  spent, that calls were not run, that the graph moved on, and the request to write the notes.
 - **The budgets** are read before each request with `auto`. Of the steps two are kept, for the reply that writes the
   notes and for the answer, so `budget.steps` and one repeat of the answer's request are the most a turn takes before
-  A5.6 adds the repair. A call begun before the turn's time ended is waited for; one begun after it, as the answer's
-  may be, may still be tried again for a minute.
+  A5.6 adds the repair. A call begun before the turn's time ended is waited for, and of a step's calls none is begun
+  after it; a request begun after it, as the answer's may be, may still be tried again for a minute.
 - **The calls of a reply** run together, `limits.parallel` at once, and share `limits.step_chars` in equal parts, less
-  600 characters for the loop's own lines; a call takes no more than `limits.read_chars` (`read`) or
-  `limits.result_chars` (any other). Where a part would be less than the 1,000 characters that a result may need, the
-  calls that find no room are not run: each has a result that says so, and the model is told to ask for fewer. A call
-  of a tool that the profile does not offer, or whose arguments are no JSON object, is a result with an error too.
+  600 characters for the loop's own lines and 120 for the frame of each result; a call takes no more than
+  `limits.read_chars` (`read`) or `limits.result_chars` (any other). Where a part would be less than the 1,000
+  characters that a result may need, the calls that find no room are not run: each has a result that says so, and the
+  model is told to ask for fewer. A call of a tool that the profile does not offer, or whose arguments are no JSON
+  object, or one nested deeper than 32 levels or with a number that is not finite, is a result with an error too.
 - **A failure of a tool is the model's to deal with**, navigation out of reach among them; the turn goes on. A failure
-  of the gateway that the turn's time does not outlast ends the turn, with its code.
+  of the gateway that the turn's time does not outlast ends the turn, with its code; one that would read as the reader's
+  fault, such as a refused service token, is `internal_error`.
 - **The basis** of a turn is the newest epoch and run that a result named. When it changes during the turn, a `mark`
   and a line to the model say so.
 
@@ -248,19 +252,21 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 
 `ig_agent.turns` runs a turn on a thread of its own, begun by a request and not owned by it.
 
-1. **Asked.** In one transaction, which holds the session's row: a turn of the session that a stopped process left is
-   ended; another that runs refuses this one; the profile and the route's window are read (`GET /v1/routes`,
-   `dependency_unavailable` where the gateway cannot be reached or serves no such route, `details.route` naming it) and
-   checked; the row is written as `running`; a place of the process is taken. A repeated `Idempotency-Key` returns the
-   first turn. A request that fails gives its place back.
+1. **Asked.** The gateway's routes are read first (`GET /v1/routes`), before the request takes a connection of the
+   database, so that a silent gateway holds none. Then in one transaction, which holds the session's row: a turn of the
+   session that a stopped process left is ended; another that runs refuses this one; the profile is read and checked
+   against its route's window (`dependency_unavailable` where the gateway could not be reached or serves no such route,
+   `details.route` naming it); the row is written as `running`; a place of the process is taken. A repeated
+   `Idempotency-Key` returns the first turn. A request that fails gives its place back.
 2. **Run.** A step's row and the turn's `usage` and `basis` are written together, and only while the turn's state is
    `running`. A turn is run by one process alone, so its state is the whole fence: once it is cancelled, deleted with
-   its session, or ended by its lease, the thread's next write finds nothing to write, and the thread stops. A write
-   follows every reply of the model and every result, so no call begins after that.
+   its session, or ended by its lease, the thread's next write finds nothing to write, and the thread stops. The state
+   is also read before each call, of the model with each repeat that the gateway's client makes, and of a tool; so no
+   call begins after that.
 3. **Kept alive.** A second thread renews `running_until` every third of `IG_AGENT_TURN_LEASE`, whatever the first one
    waits for. It leaves off when the turn is over, or when the turn has run past its time by six calls of the model at
    their longest: the one in flight and the five that may follow it. So a thread that hangs is in the end taken for
-   dead.
+   dead, and its readers are let go. ponytail: it keeps its place in the process until a restart.
 4. **Ended.** The answer, or the error, is written with the state. A turn whose lease has passed is ended `failed`
    (`internal_error`, `reason` `interrupted`, `finished_at` the end of the lease) by the next request that reads or uses
    its session. A process that stops finishes no turn: there is nothing to resume, and the reader asks again (RQ-8 of

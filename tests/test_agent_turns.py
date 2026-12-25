@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 from agenttest import BASIS, EMPTY, LOOK, Model, calls, graph, says, small, valid
 from fastapi.testclient import TestClient
@@ -38,6 +39,9 @@ def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/routes":
+            if callable(routes):
+                routes()
+                return httpx.Response(200, json=ROUTES)
             return routes if isinstance(routes, httpx.Response) else httpx.Response(200, json=routes)
         answer = chat(json.loads(request.content))
         return httpx.Response(answer.pop("status", 200), json=answer)
@@ -96,6 +100,11 @@ def events(answer: httpx.Response) -> list[tuple[str, dict[str, Any]]]:
             name, data = block.split("\n")
             told.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
     return told
+
+
+def ended_state(url: str, turn: str) -> str:
+    [(state,)] = rows(url, "SELECT state FROM agent.turns WHERE turn_id = %s", turn)
+    return str(state)
 
 
 def refused(answer: httpx.Response, status: int, code: str) -> dict[str, Any]:
@@ -220,6 +229,42 @@ def test_a_session_runs_one_turn_and_the_service_as_many_as_it_allows(url: str, 
         assert ended(client, session, turn)["state"] == "answered"
 
 
+def test_readers_of_streams_hold_no_connection_of_the_database(
+    url: str, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent, "POOL_SIZE", 2)
+    held, key, told = Held(says("An answer.")), {"Idempotency-Key": "k"}, list[str]()
+    with served(url, held) as client:
+        turn = begun(client, session, **key)
+        assert held.inside.wait(20)
+        read = lambda: told.append(events(asked(client, session, **STREAM, **key))[-1][0])  # noqa: E731
+        readers = [threading.Thread(target=read) for _ in range(4)]
+        for reader in readers:
+            reader.start()
+        time.sleep(0.5)
+        assert client.get(f"{SESSIONS}/{session}/turns/{turn}").json()["state"] == "running"
+        held.go.set()
+        assert ended(client, session, turn)["state"] == "answered"
+        for reader in readers:
+            reader.join(20)
+    assert told == ["done"] * 4
+
+
+def test_a_gateway_that_is_slow_with_its_routes_holds_no_connection_either(
+    url: str, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent, "POOL_SIZE", 1)
+    inside, go = threading.Event(), threading.Event()
+    with served(url, Model(says("An answer.")), lambda: (inside.set(), go.wait(20))) as client:
+        told: list[str] = []
+        reader = threading.Thread(target=lambda: told.append(begun(client, session)))
+        reader.start()
+        assert inside.wait(20) and client.get(f"{SESSIONS}/{session}").json()["turns"] == []
+        go.set()
+        reader.join(20)
+        assert ended(client, session, told[0])["state"] == "answered"
+
+
 def test_a_repeated_key_joins_the_turn_as_it_runs(url: str, session: str) -> None:
     held, key, told = Held(LOOK, says("An answer.")), {"Idempotency-Key": "k"}, list[tuple[str, dict[str, Any]]]()
     with served(url, held) as client:
@@ -251,6 +296,22 @@ def test_a_cancelled_turn_stops_before_its_next_call_and_keeps_its_steps(url: st
         assert cancelled.json()["state"] == "answered"
 
 
+def test_a_cancelled_turn_does_not_go_on_asking_a_gateway_that_refused_it(url: str, session: str) -> None:
+    refusals, seen = list[dict[str, Any]](), threading.Event()
+
+    def busy(body: dict[str, Any]) -> dict[str, Any]:
+        refusals.append(body)
+        seen.set()
+        return {"status": 429, "error": {"code": "rate_limited", "message": "m", "retryable": True}}
+
+    with served(url, busy, at_once=1) as client:
+        turn = begun(client, session)
+        assert seen.wait(20)
+        client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel")
+        before = len(refusals)
+    assert len(refusals) <= before + 1 and ended_state(url, turn) == "cancelled"  # one may have been on its way
+
+
 def test_the_reader_of_a_stream_is_told_of_a_cancel_and_of_a_deleted_session_at_once(url: str, session: str) -> None:
     held = Held(says("An answer."))
     with served(url, held) as client:
@@ -266,8 +327,8 @@ def test_the_reader_of_a_stream_is_told_of_a_cancel_and_of_a_deleted_session_at_
                 assert client.post(f"{SESSIONS}/{session}/turns/{turn}{end}").status_code == 202
             else:
                 assert client.delete(f"{SESSIONS}/{session}").status_code == 204
-                held.go.set()  # its thread finds the turn gone when the call in flight returns
-            reader.join(20)
+            reader.join(20)  # the call in flight has not returned
+            assert not reader.is_alive()
             held.go.set()
             name, data = told[-1]
             assert (name, data["state"] if name == "done" else data["error"]["code"]) == last
@@ -276,6 +337,8 @@ def test_the_reader_of_a_stream_is_told_of_a_cancel_and_of_a_deleted_session_at_
 @pytest.mark.parametrize(
     ("script", "code", "reason", "retryable"),
     [
+        ([{"status": 401, "error": {"code": "unauthenticated", "message": "m", "retryable": False}}],
+         "internal_error", None, False),  # the service's own token, and nothing of the reader's
         ([LOOK, EMPTY, EMPTY], "upstream_error", {"reason": "no_answer"}, True),
         ([LOOK, {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}],
          "content_rejected", None, False),
@@ -299,7 +362,23 @@ def test_a_failed_turn_says_why_and_keeps_its_steps(
     assert name == "error" and data["error"] == stored["error"]
     error = data["error"]
     assert (error["code"], error.get("details"), error["retryable"]) == (code, reason, retryable)
-    assert stored["state"] == "failed" and [step["kind"] for step in stored["steps"]][:1] == ["tool"]
+    assert stored["state"] == "failed" and any(step["kind"] == "tool" for step in stored["steps"]) == (LOOK in script)
+
+
+def test_a_turn_that_the_database_does_not_keep_fails_and_its_words_reach_no_log(
+    url: str, session: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refuses(*_: Any) -> None:
+        raise psycopg.DataError("invalid input: a word of the corpus")
+
+    monkeypatch.setattr(turns.Kept, "put", refuses)
+    with served(url, Model(LOOK)) as client:
+        name, data = events(asked(client, session, **STREAM))[-1]
+        assert (name, data["error"]["code"], data["error"]["retryable"]) == ("error", "internal_error", True)
+        monkeypatch.setattr(turns.Kept, "failed", refuses)  # nor that it failed
+        name, data = events(asked(client, session, **STREAM))[-1]
+        assert name == "error" and "was not kept" in data["error"]["message"]
+    assert caplog.text.count("DataError") == 3 and "a word of the corpus" not in caplog.text
 
 
 def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_again(
@@ -331,12 +410,14 @@ def test_a_step_that_waits_longer_than_the_lease_is_not_taken_for_dead(url: str,
 
 def test_a_turn_far_past_its_time_loses_its_lease(url: str, session: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(turns, "CALLS_AFTER", -10)  # as if all of its time had passed
-    held = Held(LOOK, says("An answer."))
+    held, told = Held(LOOK, says("An answer.")), list[tuple[str, dict[str, Any]]]()
     with served(url, held, lease=0.3) as client:
-        turn = begun(client, session)
+        reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM))))
+        reader.start()
         assert held.inside.wait(20)
-        time.sleep(0.6)
-        stored = ended(client, session, turn)
+        reader.join(20)  # its thread has not returned
+        assert told[-1][0] == "error" and told[-1][1]["error"]["details"] == {"reason": "interrupted"}
+        stored = ended(client, session, told[0][1]["turn_id"])
         assert (stored["state"], stored["error"]["details"]) == ("failed", {"reason": "interrupted"})
         held.go.set()
     assert rows(url, "SELECT count(*) FROM agent.steps") == [(0,)] and len(held.model.sent) == 1  # and writes no more

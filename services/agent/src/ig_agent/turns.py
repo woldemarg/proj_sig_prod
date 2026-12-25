@@ -33,6 +33,7 @@ log = logging.getLogger("ig_agent.turns")
 CALL = 300.0  # seconds that a call of the model may take: more than the gateway gives its provider
 CALLS_AFTER = 6  # a turn's time over, the call in flight and the five that may follow it (docs/agent/04 §7.3)
 ROUTES = 5.0  # seconds to read the gateway's routes in, before a turn starts
+FAILURES = ("dependency_unavailable", "upstream_error", "upstream_timeout", "rate_limited", "content_rejected")
 LOOK, POLL = 0.05, 2.0  # seconds between a stream's looks at a turn of this process, and at one in the database
 BOUND = """
 SELECT b.profile_id, p.config
@@ -87,6 +88,9 @@ def read(conn: Conn, session: uuid.UUID, turn_id: uuid.UUID) -> Turn | None:
     return Turn.model_validate(row | {"steps": [one["step"] for one in steps]})
 
 
+Routes = list[dict[str, Any]] | ApiError
+
+
 def gone(turn_id: uuid.UUID) -> ApiError:
     return ApiError("not_found", f"no turn {turn_id}")
 
@@ -100,8 +104,14 @@ class Kept:
     """A running turn's row and its steps (`loop.Store`)."""
 
     pool: ConnectionPool[Conn]
+    session: uuid.UUID
     turn_id: uuid.UUID
     usage: Usage = field(default_factory=Usage)
+
+    def look(self) -> None:
+        with self.pool.connection() as conn:
+            if conn.execute(RUNNING, (self.session,)).fetchone() != {"turn_id": self.turn_id}:
+                raise Stopped
 
     def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None) -> None:
         self.usage = usage
@@ -140,6 +150,26 @@ def told(row: loop.Step | Answer) -> str:
     return http.event(row.model_dump_json(), kind)
 
 
+def fitting(name: str, config: dict[str, Any], routes: Routes) -> tuple[Profile, int, int]:
+    """The profile, and the window and the longest reply of the route it names; `conflict` where this release does not
+    know its shape, or it does not fit the window (docs/agent/04 §3.2)."""
+    try:
+        profile = Profile.model_validate(config)
+    except ValidationError as error:
+        keys = [".".join(map(str, one["loc"])) for one in error.errors()]
+        raise ApiError("conflict", f"this release cannot run the profile {name}", {"keys": keys}) from None
+    if isinstance(routes, ApiError):
+        raise routes
+    route: dict[str, Any] = next((one for one in routes if one["route"] == profile.route), {})
+    window, most = route.get("context_tokens"), route.get("max_tokens")
+    if not window or not most:
+        message = f"the gateway serves the agent no route {profile.route}"
+        raise ApiError("dependency_unavailable", message, {"route": profile.route})
+    if rule := profile.unfit(window, most, loop.fixed(profile)):
+        raise ApiError("conflict", f"the profile {name} does not fit the window of the route's model", rule)
+    return profile, window, most
+
+
 class Turns:
     def __init__(
         self,
@@ -153,49 +183,39 @@ class Turns:
         self.slots = threading.BoundedSemaphore(concurrency)
         self.running: dict[uuid.UUID, Running] = {}
 
-    def begin(self, conn: Conn, corpus: str, session: uuid.UUID, reader: Reader, question: str) -> Running:
+    def routes(self) -> Routes:
+        """The gateway's routes, or why they could not be read, for a turn that then may not begin. They are read
+        before a request takes a connection of the database, so that a silent gateway holds none."""
+        until = time.monotonic() + ROUTES
+        try:
+            found: Routes = gateway.request(self.gateway, "GET", "/v1/routes", deadline=until, bounded=True)["routes"]
+        except JobFailed as failure:
+            return ApiError("dependency_unavailable", f"the gateway's routes could not be read: {failure}")
+        return found
+
+    def begin(
+        self, conn: Conn, corpus: str, session: uuid.UUID, reader: Reader, question: str, routes: Routes
+    ) -> Running:
         """A turn of the session, kept as `running` in the caller's transaction, which holds the session's row. It has
         a slot of the process, and is started once that transaction has committed."""
         interrupted(conn, session)
         if other := conn.execute(RUNNING, (session,)).fetchone():
             raise ApiError("conflict", "a turn of the session is running", {"turn_id": str(other["turn_id"])})
         row = bound(conn, corpus)
-        profile, window, most = self._fitting(row["profile_id"], row["config"])
+        profile, window, most = fitting(row["profile_id"], row["config"], routes)
         values = (session, question, row["profile_id"], Jsonb(Usage().model_dump()), reader.correlation_id, self.lease)
         [begun] = conn.execute(BEGUN, values).fetchall()
         conn.execute(USED, (question, session))
-        kept = Kept(self.pool, begun["turn_id"])
+        kept = Kept(self.pool, session, begun["turn_id"])
 
         def ask(body: dict[str, Any], until: float) -> dict[str, Any]:
-            headers = {"X-Correlation-Id": reader.correlation_id}
-            return gateway.request(self.gateway, "POST", "/v1/chat/completions", body, headers=headers, deadline=until)
+            headers, path = {"X-Correlation-Id": reader.correlation_id}, "/v1/chat/completions"
+            return gateway.request(self.gateway, "POST", path, body, headers=headers, deadline=until, before=kept.look)
 
         turn = loop.Turn(question, corpus, reader, profile, window, most, ask, self.navigation, kept)
         if not self.slots.acquire(blocking=False):
             raise ApiError("rate_limited", "as many turns run as the service allows")
         return Running(kept, turn)
-
-    def _fitting(self, name: str, config: dict[str, Any]) -> tuple[Profile, int, int]:
-        """The profile, and the window and the longest reply of the route it names; `conflict` where this release does
-        not know its shape, or it does not fit the window (docs/agent/04 §3.2)."""
-        try:
-            profile = Profile.model_validate(config)
-        except ValidationError as error:
-            keys = [".".join(map(str, one["loc"])) for one in error.errors()]
-            raise ApiError("conflict", f"this release cannot run the profile {name}", {"keys": keys}) from None
-        until = time.monotonic() + ROUTES
-        try:
-            routes = gateway.request(self.gateway, "GET", "/v1/routes", deadline=until, bounded=True)["routes"]
-        except JobFailed as failure:
-            raise ApiError("dependency_unavailable", f"the gateway's routes could not be read: {failure}") from None
-        route: dict[str, Any] = next((one for one in routes if one["route"] == profile.route), {})
-        window, most = route.get("context_tokens"), route.get("max_tokens")
-        if not window or not most:
-            message = f"the gateway serves the agent no route {profile.route}"
-            raise ApiError("dependency_unavailable", message, {"route": profile.route})
-        if rule := profile.unfit(window, most, loop.fixed(profile)):
-            raise ApiError("conflict", f"the profile {name} does not fit the window of the route's model", rule)
-        return profile, window, most
 
     def start(self, running: Running) -> None:
         self.running[running.kept.turn_id] = running
@@ -213,8 +233,12 @@ class Turns:
             state = "stopped"
         except ApiError as failure:
             error = failure
-        except JobFailed as failure:
-            error = ApiError(failure.code, str(failure), retryable=failure.retryable)
+        except JobFailed as failure:  # one that would read as the reader's own fault is the service's
+            code = failure.code if failure.code in FAILURES else "internal_error"
+            error = ApiError(code, str(failure), retryable=failure.retryable)
+        except psycopg.Error as failure:  # its message may quote what was to be kept
+            log.error("a turn's rows were not kept: %s", type(failure).__name__, extra=context)
+            error = ApiError("internal_error", "the turn could not be kept")
         except Exception:
             log.exception("a turn failed", extra=context)
             error = ApiError("internal_error", "the turn failed; the log has its correlation id")
@@ -222,8 +246,11 @@ class Turns:
             if error:
                 state = f"failed: {error.code}"
                 kept.failed(http.error_body(error, correlation)["error"])
-        except Stopped, psycopg.Error:
-            log.warning("a turn's failure was not kept: its lease will end it", exc_info=True, extra=context)
+        except Stopped:
+            state = "stopped"
+        except psycopg.Error as failure:
+            message = "a turn's failure was not kept (%s): its lease will end it"
+            log.warning(message, type(failure).__name__, extra=context)
         finally:
             running.over.set()
             del self.running[kept.turn_id]
@@ -233,7 +260,8 @@ class Turns:
 
     def _beat(self, running: Running) -> None:
         """Renews the turn's lease, whatever a step of it waits for, until it is over, or so long past its time that
-        its thread is taken for hung."""
+        its thread is taken for hung. Then its readers are let go once the lease has ended. ponytail: such a thread
+        keeps its slot; the process's restart frees it."""
         until = running.turn.ends + CALLS_AFTER * (CALL + loop.LATE)
         while not running.over.wait(self.lease / 3) and loop.clock() < until:
             try:
@@ -241,6 +269,8 @@ class Turns:
                     conn.execute(RENEWED, (self.lease, running.kept.turn_id))
             except psycopg.Error:
                 log.warning("a turn's lease was not renewed; the next beat tries again", exc_info=True)
+        running.over.wait(self.lease)
+        running.over.set()
 
     def cancel(self, conn: Conn, session: uuid.UUID, turn_id: uuid.UUID) -> TurnState | None:
         """The turn's state now, `cancelled` where it ran. Its thread finds that before its next call; its readers are
@@ -251,6 +281,12 @@ class Turns:
         if row["state"] == "cancelled" and (running := self.running.get(turn_id)):
             running.over.set()
         return TurnState(**row)
+
+    def deleted(self, session: uuid.UUID) -> None:
+        """Lets go the readers of a turn whose session was deleted; its thread finds that before its next call."""
+        for running in [*self.running.values()]:
+            if running.kept.session == session:
+                running.over.set()
 
     def _read(self, session: uuid.UUID, turn_id: uuid.UUID) -> Turn | None:
         with self.pool.connection() as conn:

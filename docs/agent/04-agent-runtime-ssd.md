@@ -210,7 +210,7 @@ run:
 | Reliability | A turn has a lease that the process renews by a heartbeat, whatever a step waits for (section 7.7). A process that stops leaves a turn whose lease ends; it then reads as failed and retryable, and the notes it wrote stay. |
 | Scalability | `agent-api` is stateless between requests except for the turns it is running; replicas share the database. A turn is tied to the process that runs it. |
 | Performance | No target. To measure per reference flow: steps, tool time, model time, tokens in and out and read from the provider's cache, time to the answer. |
-| Observability | Metrics: turns by outcome; steps per turn; tool calls by tool and outcome; tool and model latency; tokens by turn; budget ends by kind; answers by grounding outcome; hand-offs. Logs: one line per step with tool, outcome, duration and correlation id. Traces: not in the first version ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). |
+| Observability | Metrics: turns by outcome. Logs: one line per turn at its end, with its state, seconds, model, calls and tokens and its correlation id ([13 §4](../ssd/services/13-agent-ssd.md)). The rest is read from the rows a turn keeps: its calls by tool, outcome and duration, its budget ends, hand-offs and repairs, whether the answer is grounded. ponytail: no line and no metric per step, whose row says the same; when a dashboard asks for one. Traces: not in the first version ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)). |
 
 ---
 
@@ -417,7 +417,7 @@ stateDiagram-v2
     [*] --> running: question accepted
     running --> answered: final text, sources checked
     running --> answered: a budget ended, answer from the notes (partial)
-    running --> failed: gateway or navigation unavailable, model declined, no answer twice, lease ended
+    running --> failed: gateway unavailable, model declined, no answer twice, lease ended
     running --> cancelled: the owner cancelled
     answered --> [*]
     failed --> [*]
@@ -432,6 +432,7 @@ A failed turn says why in its `error`, by the catalogue's codes
 |---|---|---|---|
 | the gateway stays out of reach for the turn's time | `dependency_unavailable` | — | yes |
 | the gateway's own error | its code: `upstream_error`, `upstream_timeout`, `rate_limited`, or `content_rejected` where the model declined | — | as the gateway says |
+| a server that counts no tokens of a request: a turn is bounded by them | `upstream_error` | — | no |
 | two replies in a row that are no answer | `upstream_error` | `no_answer` | yes |
 | the lease ended: the process that ran the turn stopped | `internal_error` | `interrupted` | yes |
 | anything else | `internal_error` | — | yes |
@@ -454,7 +455,8 @@ turn(question):
   last := none                                                      # or handoff, or budget
   repeat:
       reply := gateway.chat(history, tools, tool_choice = auto)     # one step
-      void := reply is cut, or holds neither a call nor text        # no answer; section 6.3
+      void := reply is cut, or holds neither a call nor text,       # no answer; section 6.3
+               or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:  break               # the answer
       if last is not none:                                          # this reply was to write the notes
@@ -467,7 +469,7 @@ turn(question):
           history := prefix + [a new opening]; last := none; continue
       if void:
           the second in a row fails the turn, retryable; the next step asks again: after a cut reply with a higher
-          cap, after an empty one with a line of the loop's own
+          cap, after another with a line of the loop's own
       else:
           results := execute every call, read-only ones in parallel,    # section 7.6
                      the results together within limits.step_chars
@@ -726,13 +728,17 @@ the reader, for whom every citation is one click from its text.
   extract is one item, and cutting at its boundary would drop the text that was asked for. Its result is bounded by its
   own `max_chars`, at most `limits.read_chars`, the JSON around the text included, and an extract that did not fit says
   `complete: false`.
-- **The results of a step share `limits.step_chars`.** 600 characters of it are kept for the loop's own lines. Each of
-  a reply's `n` calls may return at most an equal part of the rest, and no more than its own limit; a `read` is made
+- **The results of a step share `limits.step_chars`.** 600 characters of it are kept for the loop's own lines, and 120
+  for each result's frame: its role and the id of its call. Each of a reply's `n` calls may return at most an equal
+  part of the rest, and no more than its own limit; a `read` is made
   with its `max_chars` lowered to that. A result cut for this reason says so. No part is less than the 1,000 characters
   that a result may need: of a reply with more calls than the step holds such parts, the last are not run, each has a
-  result that says so, and the model is told to ask for fewer at once. ponytail: equal parts; parts by need when the
+  result that says so, and the model is told to ask for fewer at once. A reply with more calls than the bound holds
+  even such refusals (36 at 6,000 characters) is no answer: it is left out and asked for again (section 6.3), since a
+  history with a call unanswered is refused. ponytail: equal parts; parts by need when the
   flows show a `read` starved beside calls that return counts.
-- `describe`'s wait for a description ([Toolset §5.2](01-toolset-ssd.md#52-describe)) counts against `budget.seconds`.
+- A call of a step is not begun once the turn's time is over, nor once the turn no longer runs. `describe`'s wait for a
+  description ([Toolset §5.2](01-toolset-ssd.md#52-describe)) counts against `budget.seconds`.
 - A tool the profile does not list is not offered, and a call to an unknown tool is an error result.
 
 ### 7.7 Idempotency and recovery
@@ -742,7 +748,7 @@ the reader, for whom every citation is one click from its text.
 | opening a session, asking a question | `Idempotency-Key` | the same session or turn is returned |
 | a turn | `turns.running_until` | renewed by a heartbeat beside the turn every third of `IG_AGENT_TURN_LEASE`, as the job worker keeps a job's; a step is written only while the turn is still `running`. One process alone runs a turn, so its state is the fence and no owner is stored. The heartbeat leaves off when the turn has run past `budget.seconds` by six calls of the model at their longest, the one in flight and the five of section 7.3, so a hung thread is in the end taken for dead. Once the lease has passed, the turn reads as `failed`, retryable |
 | a note's write | the step | the write and its step commit together |
-| a cancelled turn | `state` | every write of a step finds it, and one follows each reply and each result, so no call begins after it; it is read also between the pieces of a reply that is streamed. What the call in flight brings is not stored |
+| a cancelled turn | `state` | it is read before each call of the model, a repeat among them, and before each call of a tool, and every write of a step finds it too; so no call begins after it. It is read also between the pieces of a reply that is streamed. What the call in flight brings is not stored |
 
 ---
 
