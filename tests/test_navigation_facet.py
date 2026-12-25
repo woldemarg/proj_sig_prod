@@ -243,7 +243,8 @@ def test_dates_come_newest_first_and_a_tie_by_reference(url: str) -> None:
 def test_a_facet_beyond_its_dimension_is_refused(url: str, body: dict[str, Any]) -> None:
     corpus(url)
     with client(url) as c:
-        answer = c.post(URL, headers=READER, content=json.dumps({"scope": {}} | body))  # escaped, half a pair too
+        sent = json.dumps({"scope": {}} | body)  # escaped: the client itself would not send half a pair
+        answer = c.post(URL, headers=READER | {"Content-Type": "application/json"}, content=sent)
     assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_request")
 
 
