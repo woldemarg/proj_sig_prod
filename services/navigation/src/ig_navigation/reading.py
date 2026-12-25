@@ -15,25 +15,11 @@ from typing import Annotated, Any
 
 from ig_common import http
 from ig_common.documents import extract
-from pydantic import Field, StringConstraints
+from ig_common.scope import REFERENCES, ChunkRef, ReadRef, Scope, Strict
+from pydantic import Field
 
 from ig_navigation.expand import parsed
-from ig_navigation.scope import (
-    BRIEF,
-    CURRENT,
-    DOCUMENTS,
-    OF_CHUNKS,
-    OF_DOCUMENTS,
-    REFERENCES,
-    UUID,
-    ChunkRef,
-    Compiled,
-    Scope,
-    Strict,
-    current,
-)
-
-ReadRef = Annotated[str, StringConstraints(pattern=f"^(chunk:[1-9][0-9]*|document:{UUID})$")]
+from ig_navigation.scope import BRIEF, CURRENT, DOCUMENTS, OF_CHUNKS, OF_DOCUMENTS, Compiled, current
 
 
 class ReadRequest(Strict):

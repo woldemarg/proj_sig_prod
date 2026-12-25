@@ -181,6 +181,8 @@ def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url
         def release(fault: Any) -> httpx.Client:
             return httpx.Client(base_url="http://api", transport=Altered(api, "/search", fault), headers=READER)
 
+        alike = compared(lambda answer: None, lambda answer: None)["wrong"]  # both name it
+        assert alike["no document"] == alike["lexical"] == 0
         found = compared(older, lambda answer: None)
         assert found["results"] and found["wrong"]["no document"] == found["wrong"]["lexical"] == 0
         assert found["wrong"]["another mode"] == 10  # this API has no gateway: `hybrid` and `bridge` fell back

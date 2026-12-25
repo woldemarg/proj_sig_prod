@@ -16,20 +16,10 @@ makes that slow.
 from typing import Annotated, Any, Literal
 
 from ig_common import http
+from ig_common.scope import Label, Scope, Strict
 from pydantic import Field
 
-from ig_navigation.scope import (
-    BELONGING,
-    BRIEF,
-    DOCUMENTS,
-    OF_CHUNKS,
-    OF_LINK,
-    UNDER,
-    Compiled,
-    Label,
-    Scope,
-    Strict,
-)
+from ig_navigation.scope import BELONGING, BRIEF, DOCUMENTS, OF_CHUNKS, OF_LINK, UNDER, Compiled
 
 By = Literal["document", "concept", "community", "entity", "label", "chunk"]
 Order = Literal["chunks", "of_item", "own", "date"]

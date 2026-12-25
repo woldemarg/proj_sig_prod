@@ -11,10 +11,9 @@ import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response, StreamingResponse
 from ig_common import http
+from ig_common.scope import NodeRef
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
-
-from ig_navigation.expand import NodeRef
 
 router = APIRouter()
 OBJECT = {"schema": {"type": "object"}}

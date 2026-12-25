@@ -32,13 +32,14 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, Header, Path, Query, Request, Response
 from ig_common import documents, gateway, http
 from ig_common.http import Connection, CorpusId
+from ig_common.scope import NODE_REF, NodeRef, Scope, Strict, sendable
 from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from ig_navigation import expand, search, served
-from ig_navigation.expand import NODE_REF, NodeRef, NodeStatus, Relation, parsed, shown
-from ig_navigation.scope import DocumentBrief, Resolved, Scope, ScopeSize, Strict, compiled, sendable
+from ig_navigation.expand import NodeStatus, Relation, parsed, shown
+from ig_navigation.scope import DocumentBrief, Resolved, ScopeSize, compiled
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one

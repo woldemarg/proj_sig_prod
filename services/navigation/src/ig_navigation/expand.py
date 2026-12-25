@@ -12,10 +12,9 @@ same order, nearest hop first.
 import math
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Any, Literal, get_args
+from typing import Any, Literal, get_args
 
 from ig_common import http
-from pydantic import StringConstraints
 
 Relation = Literal["ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED", "BRIDGES", "PART_OF"]
 RELATIONS: tuple[Relation, ...] = get_args(Relation)
@@ -237,8 +236,6 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (
 ) e ON true LEFT JOIN navigation.served s ON s.corpus_id = %(corpus)s
 """
 
-NODE_REF = r"^(chunk|entity|concept|community):[1-9][0-9]*$"
-NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
 NodeStatus = Literal["active", "merged", "split", "dormant", "retired"]
 BIGINT = 2**63 - 1  # the largest id
 Ref = tuple[str, int]  # a node's type and id

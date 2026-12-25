@@ -16,13 +16,13 @@ import numpy as np
 from ig_common import http
 from ig_common.centring import centred
 from ig_common.forms import words
+from ig_common.scope import CommunityRef, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints
 
 from ig_navigation.expand import parsed, shown
 from ig_navigation.facet import NODE, described
-from ig_navigation.scope import Resolved, Strict, current, sendable
+from ig_navigation.scope import Resolved, current
 
-CommunityRef = Annotated[str, StringConstraints(pattern="^community:[1-9][0-9]*$")]
 LEADING = 50  # the best topics, among which a community's are counted
 
 

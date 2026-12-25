@@ -12,23 +12,13 @@ from fastapi import APIRouter, Request, Response
 from fastapi.routing import APIRoute
 from ig_common import http
 from ig_common.http import CorpusId
+from ig_common.scope import ChunkRef, CommunityRef, DocumentRef, EntityRef, NodeRef
 from pydantic import BaseModel, Field
 
 from ig_navigation import entities, expand, facet, nodes, reading
 from ig_navigation.api import Basis, Reader, Snapshot, bound, embedded, place, snapshot
-from ig_navigation.expand import NodeRef, NodeStatus
-from ig_navigation.scope import (
-    CURRENT,
-    DOCUMENTS,
-    ChunkRef,
-    DocumentBrief,
-    DocumentRef,
-    EntityRef,
-    Resolved,
-    ScopeSize,
-    compiled,
-    shape,
-)
+from ig_navigation.expand import NodeStatus
+from ig_navigation.scope import CURRENT, DOCUMENTS, DocumentBrief, Resolved, ScopeSize, compiled, shape
 
 # What the corpus's documents say of themselves, over those that hold a current chunk: the documents of the scope
 # without a clause. Twelve kinds are listed, the rest counted.
@@ -155,8 +145,8 @@ class NodeMatch(BaseModel):
     top_terms: list[str]
     size: int
     score: float
-    community: nodes.CommunityRef | None
-    domain: nodes.CommunityRef | None
+    community: CommunityRef | None
+    domain: CommunityRef | None
     concepts: int | None
 
 
