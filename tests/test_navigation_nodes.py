@@ -3,6 +3,8 @@ question is compared with and how it is prepared, the topics the served run does
 
 import json
 import logging
+import re
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -102,6 +104,13 @@ def test_a_community_stands_by_its_best_topic_and_counts_its_topics_among_the_le
     assert [g["id"] for g in nodes.ranked(tied, 1)] == [7, 8, 9]
 
 
+def test_every_view_that_a_statement_names_is_among_those_checked_at_the_start() -> None:
+    sources = Path(nodes.__file__).parent.glob("*.py")
+    named = {view for source in sources for view in re.findall(r"\b\w+_api\.\w+_v\d+\b", source.read_text("utf-8"))}
+    functions = {call.partition("(")[0] for call in api.CALLS}
+    assert named - functions == {view for view in api.READS if "_api." in view}
+
+
 # By meaning.
 
 
@@ -130,6 +139,7 @@ def test_topics_come_by_their_cosine_each_with_where_it_stands_in_the_served_run
             "score": pytest.approx(1), "community": m1, "domain": t1, "concepts": None,
         }  # fmt: skip
         assert found["basis"] == {"epoch": 3, "run_id": m.r1}
+        assert [find(c, limit=n)["truncated"] for n in (4, 5)] == [True, False]  # the list of five is not cut at five
 
         fake.vector = lambda _: [0.0, 1.0, 0.0, 0.0]  # on the dormant k3
         assert refs(find(c))[0] == f"concept:{m.k2}" and f"concept:{m.k3}" not in refs(find(c))
