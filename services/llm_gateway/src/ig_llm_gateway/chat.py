@@ -201,7 +201,7 @@ async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
         return answered(await sdk.messages.create(**call.arguments()), backend, tools=False)
     except anthropic.APIError as error:
         raise failure(error, backend) from None
-    except ValueError, LookupError, AttributeError, TypeError, AssertionError, RuntimeError:  # what the SDK trips on
+    except ValueError, LookupError, AttributeError, TypeError, AssertionError:  # what the SDK trips on
         raise shapeless(backend) from None
 
 

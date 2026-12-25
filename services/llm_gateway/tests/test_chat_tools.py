@@ -185,6 +185,9 @@ def test_a_request_with_tools_sends_them_strict_with_their_choice_and_marks_what
     assert sent["cache_control"] == marker  # the history, up to the last block
     assert sent["system"] == [{"type": "text", "text": "Use the tools.", "cache_control": marker}]  # with `none` too
 
+    _, [bare] = ask(ASK | {"messages": [MORE]})
+    assert "system" not in bare  # an empty text has no block to mark
+
     _, [plain] = ask({k: v for k, v in ASK.items() if k != "tools"})
     assert plain["system"] == "Use the tools."
     assert not {"tools", "tool_choice", "cache_control"} & plain.keys()  # a text chat is sent as it was
@@ -222,12 +225,15 @@ MORE = {"role": "user", "content": "More."}
         ({"messages": [MORE, {k: v for k, v in TURN.items() if k != "replay"}, *RESULTS]}, "goes back with its replay"),
         ({"messages": [MORE, TURN, *RESULTS], "tools": []}, "a history of tool calls needs its tools"),
         ({"messages": [MORE, SAID, MORE], "tools": []}, "a history of tool calls needs its tools"),
+        ({"messages": [MORE, RESULTS[0], MORE], "tools": []}, "a history of tool calls needs its tools"),
         ({"messages": [MORE, {**TURN, "replay": {}}, *RESULTS]}, "goes back with its replay"),
         ({"messages": [MORE, TURN, *RESULTS, {"role": "system", "content": "s"}]}, "system messages come before"),
         ({"messages": [MORE, {"role": "assistant", "content": "a"}]}, "ends with a user"),
         ({"stream": True}, "an answer with tools is not streamed"),
         ({"tools": [tool("odd", {"type": "object", "properties": {"a": {}}})]}, "the schema of tool odd"),
         ({"tools": [tool("odd", {"type": ["object", "null"]})]}, "the schema of tool odd"),
+        ({"tools": [tool("odd", {"type": "object", "properties": 5})]}, "the schema of tool odd"),
+        ({"tools": [tool("odd", {"type": "object", "properties": {"a": 5}})]}, "the schema of tool odd"),
     ],
 )
 def test_a_history_or_a_tool_the_provider_would_refuse_is_invalid_and_reaches_no_provider(
@@ -321,11 +327,14 @@ def test_a_call_whose_input_is_no_object_prints_nothing_of_it(recwarn: pytest.Wa
     assert call.function.arguments == "[1, 2]" and not recwarn.list
 
 
-@pytest.mark.parametrize("kept", [(), ("message_start", "content_block_delta", "message_delta", "message_stop")])
+@pytest.mark.parametrize(
+    "kept",
+    [(), ("message_start", "content_block_delta", "message_delta", "message_stop"), ("message_delta", "message_stop")],
+)
 def test_a_stream_the_sdk_cannot_put_together_is_an_upstream_error(
     ask: Ask, monkeypatch: pytest.MonkeyPatch, kept: tuple[str, ...]
 ) -> None:
-    """No event at all, and a part of a block that never began."""
+    """No event at all, a part of a block that never began, and an end without a beginning."""
     events = stub.events
     monkeypatch.setattr(stub, "events", lambda answer: [event for event in events(answer) if event[0] in kept])
     response, _ = ask()
