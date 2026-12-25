@@ -32,3 +32,17 @@ of calls were read. At most 25 requests a model for a value, 50 in all.
 | 5 | The adapter's first meeting with `claude-sonnet-5-5`: no replayed turn is refused, every turn goes back as it came, every request but an exchange's first reads the cache, every exchange ends in a text | the adapter stands as it is; a rule that fails is mended before the agent's loop is run on that model |
 
 **Reported, deciding nothing:** the exchanges whose text gives the right answer, seconds a request, tokens, the cost.
+
+### A sixth rule (2026-12-25, after both models were read and before its first call)
+
+**Why.** `claude-sonnet-5-5` answered every question, and at effort `medium` thought in none of its 15 turns: the
+questions are easy. Rule 5 holds as it is written, but the adapter has not yet sent one of that model's own thinking
+blocks back, with its signature and with the display that the gateway now asks for. The agent's questions are harder, so
+that would first happen inside the loop.
+
+**Run.** The same block on `claude-sonnet-5-5` with the route's effort at `high`, at most 19 requests, so that the
+probe stays within its 50. Nothing about the default is decided by it.
+
+| # | Rule | Passes when |
+|---|---|---|
+| 6 | A thinking block of that model goes back and is taken | at least one turn sent back holds one, equal to what came, and rule 5 holds. If no turn thinks at that effort either, the first live exchange of that model before gate 3 reads it |
