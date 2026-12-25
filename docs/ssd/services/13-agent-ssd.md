@@ -342,7 +342,8 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches
   it, a footnote's mark written as the reference it stands for, and `citations` numbers the marks of the copies where
   they stand. A deprecated note is left out. The mark of a note that is not there or is the plan, or that has nothing
-  left to stand for, fails as a source's does.
+  left to stand for, fails as a source's does, and so does a note's mark that shares its line with anything else: the
+  rows it was to show are nowhere in such an answer. A path there that names no note of the session is text.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under

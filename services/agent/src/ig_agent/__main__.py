@@ -21,7 +21,7 @@ log = logging.getLogger("ig_agent")
 POOL_SIZE = 8
 POOL_WAIT = 5.0  # seconds a request waits for a connection before it is dependency_unavailable
 STOP = 5  # seconds from a signal to stop until the streams that are still open are left; Docker kills after ten
-SCHEMA_VERSION = 46  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 47  # the last migration this release reads; `/ready` needs the database at it or beyond
 METRICS = """
 SELECT 'sessions' AS name, corpus_id, count(*) AS n FROM agent.sessions GROUP BY 2
 UNION ALL SELECT 'turns_' || t.state, s.corpus_id, count(*)

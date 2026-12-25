@@ -415,6 +415,25 @@ def test_a_mark_of_a_note_that_cannot_be_included_fails() -> None:
     assert not found.bare and space.checked("[[findings/none.md]]\n[chunk:1]", LEDGER)[0].bare
 
 
+@pytest.mark.parametrize("line", ["So: {}", "- {}", "**{}**", "{}.", "{} [chunk:1]", "  {} {}", "| {} |"])
+def test_a_mark_of_a_note_that_shares_its_line_fails(line: str) -> None:
+    mark, space = "[[findings/x.md]]", made({})
+    found, copies = space.checked(f"A [chunk:1].\n{line.replace('{}', mark)}", LEDGER)
+    assert not copies and mark not in found.text
+    assert found.failed == [("findings/x.md", "not alone on its line")] * line.count("{}")
+    found, copies = space.checked(f"{mark}\n{line.replace('{}', mark)}", LEDGER)  # beside one that stands alone
+    assert [one.path for one in copies] == ["findings/x.md"] and found.text.startswith(f"{mark}\n")
+    assert len(found.failed) == line.count("{}")
+
+
+def test_a_mark_that_shares_its_line_and_cannot_be_included_says_so() -> None:
+    found, copies = made({}).checked("See [[plan.md]], and [[findings/none.md]].", LEDGER)
+    assert found.failed == [("plan.md", "no note to include")] and not copies
+    assert found.text == "See , and [[findings/none.md]]."  # no note of the session: text
+    found, copies = made({}).checked("[[a.md]] [[findings/x.md]]", LEDGER)  # that text, alone where the other was
+    assert found.text.strip() == "[[a.md]]" == workspace.whole(found.text, copies).strip()
+
+
 def test_a_mark_of_a_note_is_read_on_the_line_that_a_failed_source_leaves() -> None:
     found, copies = made({}).checked("So [chunk:1].\n\n[[findings/x.md]] [chunk:9]\n[[plan.md]] [3]", LEDGER)
     assert found.text == "So [chunk:1].\n\n[[findings/x.md]]\n" and [one.path for one in copies] == ["findings/x.md"]
