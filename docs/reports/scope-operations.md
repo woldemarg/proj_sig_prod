@@ -219,8 +219,8 @@ By the scope's size, stored: 0.03 s at the median and 0.24 s at the most up to 1
 0.2 s together for the median batch of this corpus, of 16,444 changes, and 0.6 s for the largest, of 62,696. The builds
 of the release before had taken 0.7 s at the median and 4.6 s at the most.
 
-**Rule 1 read again**, whole: 263 scopes, 2,954 pages, 155,233 items, no difference in a count, a share, an `of_item`, an
-order or a total, and no request cancelled, with test runs beside it on the same host.
+**Rule 1 read again**, whole: 263 scopes, 2,954 pages, 155,233 items, no difference in a count, a share, an `of_item`,
+an order or a total, and no request cancelled, with test runs beside it on the same host.
 
 **What this does not change.** A facet by entity type divides by nothing, so no stored number helps it, and it is now
 the slowest: over the same widest scopes and under both links 3.2 s at the median and 4.1 s at the most, one at a time;
