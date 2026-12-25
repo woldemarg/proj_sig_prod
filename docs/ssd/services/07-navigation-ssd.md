@@ -327,7 +327,9 @@ summaries per read; a per-corpus change counter when a corpus holds too many nod
 
 Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGATION_STATEMENT_TIMEOUT`, set on the
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
-retryable (PL-44).
+retryable (PL-44). [Proposed, PL-150] The same connections plan every statement for the parameters of its request
+(`plan_cache_mode = force_custom_plan`): the plan that a connection may otherwise keep for any parameters, once it has
+run a statement ten times, took an entity facet from one second to over twenty.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model).
 
@@ -560,10 +562,11 @@ items and a page of them (`ig_navigation.facet`).
   entity's `mention_degree` count something else and are not used.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
-- **Look-ups, not joins.** What a chunk belongs to and what an item is are read by an index, a row at a time, for the
-  reason of section 7.5: on tables without statistics the planner turns the join into a loop over the corpus. So the
-  time follows the scope and not the corpus. A topic's community and an entity's type are looked up once for each and
-  not for each of its chunks.
+- **No join the planner could turn into a loop.** On tables without statistics it does, as section 7.5 says, so an
+  entity's links and what an item is are read by an index, a row at a time, and a topic's community and an entity's type
+  once for each and not for each of its chunks. The memberships in topics come from a view that itself joins the topics
+  (`chunk_concepts_v1`); looked up for each chunk, they left the planner that join, and it read every topic for every
+  chunk, on analysed tables too. They are therefore read whole beside the scope's chunks, and those of the scope kept.
 - **Order and pages.** Every order ends in the item's number, so it is total. A cursor is a place in the list, as the
   children's pages have it (section 6.1): each page is counted anew on its own basis, and a reader that sees `basis`
   change begins again. A cursor of the last item's counts would save nothing, since each page counts and orders the
@@ -573,10 +576,11 @@ items and a page of them (`ig_navigation.facet`).
   else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
   comes last.
 
-ponytail: over a whole corpus of 45,000 chunks, a facet by topic or community takes one to two seconds, and up to five,
-the statement timeout, on tables never analysed; the other dimensions take at most one. An item's own chunks are
-counted at each call, a page's or, where the order divides by them, every item's. Stored counts by topic, community and
-entity type when a corpus makes that slow.
+ponytail: over a whole corpus of 45,000 chunks with 1,000 topics and 250,000 links to 25,000 entities, a facet takes
+one second at most, and by entity under both links two. The memberships read whole cost a third of a second, for a
+narrow scope too. An item's own chunks are counted at each call, a page's or, where the order divides by them, every
+item's, so a facet by entity grows with the links. Stored counts by topic, community and entity type when a corpus
+makes that slow.
 
 ---
 

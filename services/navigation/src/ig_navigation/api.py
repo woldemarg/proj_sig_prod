@@ -772,7 +772,10 @@ def create(
     from ig_navigation import scoped, summary  # they read this module's types
 
     milliseconds = max(1, round(statement_timeout * 1000))
-    options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
+    # A statement is planned for each request's parameters. The plan that a connection may keep for any of them, once it
+    # has run the statement ten times, took over twenty seconds for an entity facet that takes one.
+    ours = f"-c statement_timeout={milliseconds} -c plan_cache_mode=force_custom_plan"
+    options = f"{conninfo_to_dict(url).get('options') or ''} {ours}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
     logged: list[str] = []
 

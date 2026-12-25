@@ -1,6 +1,7 @@
 """`POST /chunks:facet` (07 §7.6; docs/agent/01-toolset-ssd.md §5.5; plan A3.2): each dimension by hand and against the
 oracle of `tools/compose/scopes.py`, its orders read in pages, its refusals, its plans and its time."""
 
+import json
 import logging
 import random
 from typing import Any
@@ -24,7 +25,7 @@ EVERY: list[dict[str, Any]] = [  # each dimension with each of its orders and op
     {"by": "community"},
     *({"by": "entity", "link": link} for link in ("mention", "name", "any")),
     *({"by": "entity", "link": "any", "order": order} for order in ("chunks", "of_item")),
-    {"by": "entity", "labels": ["kind", "none"]},
+    {"by": "entity", "labels": ["a-type", "Ж", "none"]},
     {"by": "entity", "labels": ["none"]},
     *({"by": "label", "link": link} for link in ("mention", "name", "any")),
     {"by": "chunk"},
@@ -65,8 +66,10 @@ def test_an_item_shows_what_it_is_and_counts_each_chunk_once(url: str) -> None:
     with client(url) as c:
 
         def items(**body: Any) -> list[dict[str, Any]]:
-            found: list[dict[str, Any]] = asked(c, {"scope": inside} | body)["items"]
-            return found
+            found = asked(c, {"scope": inside} | body)
+            assert found["basis"] == {"epoch": 3, "run_id": m.r1}
+            listed: list[dict[str, Any]] = found["items"]
+            return listed
 
         assert items(by="document") == [document | {"chunks": 3, "share": 1.0, "of_item": 1.0}]
         [k1, k2, k3] = items(by="concept")
@@ -83,7 +86,7 @@ def test_an_item_shows_what_it_is_and_counts_each_chunk_once(url: str) -> None:
         assert (t1["ref"], t1["level"], t1["chunks"], t1["of_item"]) == (f"community:{m.t1}", 2, 3, 0.3)
 
         both = {entity["name"]: entity for entity in items(by="entity", link="any")}
-        shown = {"ref": f"entity:{m.ada}", "name": "Ada", "label": "kind", "anchor_status": "bridging"}
+        shown = {"ref": f"entity:{m.ada}", "name": "Ada", "label": "a-type", "anchor_status": "bridging"}
         assert both["Ada"] == shown | {"specificity": both["Ada"]["specificity"], "chunks": 2} | {
             "share": 2 / 3,
             "of_item": 2 / 3,
@@ -92,8 +95,9 @@ def test_an_item_shows_what_it_is_and_counts_each_chunk_once(url: str) -> None:
             ("Bo", 1, 1.0),
             ("Ada", 1, 0.5),
         ]
-        assert items(by="label") == [{"label": "kind", "entities": 4, "chunks": 3}]
-        assert items(by="label", link="name") == [{"label": "kind", "entities": 2, "chunks": 2}]
+        types = [(item["label"], item["entities"], item["chunks"]) for item in items(by="label")]
+        assert types == [("Ж", 2, 3), ("B-type", 1, 2), ("a-type", 1, 2)]  # a tie by code points
+        assert [item["label"] for item in items(by="label", link="name")] == ["B-type", "a-type"]
 
 
 @needs_database
@@ -222,6 +226,7 @@ def test_dates_come_newest_first_and_a_tie_by_reference(url: str) -> None:
         {"by": "entity", "labels": []},
         {"by": "entity", "labels": ["kind"] * 26},
         {"by": "entity", "labels": ["a\0b"]},
+        {"by": "entity", "labels": ["\ud800"]},
         {"by": "document", "link": "any"},
         {"by": "concept", "order": "date"},
         {"by": "label", "order": "own"},
@@ -238,7 +243,7 @@ def test_dates_come_newest_first_and_a_tie_by_reference(url: str) -> None:
 def test_a_facet_beyond_its_dimension_is_refused(url: str, body: dict[str, Any]) -> None:
     corpus(url)
     with client(url) as c:
-        answer = c.post(URL, headers=READER, json={"scope": {}} | body)
+        answer = c.post(URL, headers=READER, content=json.dumps({"scope": {}} | body))  # escaped, half a pair too
     assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_request")
 
 
@@ -314,7 +319,8 @@ def test_every_facet_reads_by_an_index_on_tables_with_and_without_statistics(url
 
 @needs_database
 def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url: str) -> None:
-    """The whole of 30,000 chunks on tables without statistics, by every dimension, each inside three seconds."""
+    """The whole of 30,000 chunks, three of a thousand topics each, on tables without statistics, by every dimension:
+    each inside three seconds."""
     m = holding(url)
     with connect(url) as admin:
         grown(admin, 6000)
@@ -325,11 +331,22 @@ def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url:
                 " WHERE text = 'common text' ORDER BY chunk_id OFFSET %s",
                 (concept, less),
             )
+        admin.execute(
+            "WITH grown AS (INSERT INTO graph.concepts (corpus_id, growth_run, run_ordinal, centroid, member_count,"
+            " created_batch_seq, updated_batch_seq, status) SELECT 'c', %s, 100 + g, '[1,0,0,0]', 90, 1, 1, 'active'"
+            " FROM generate_series(1, 1000) g RETURNING concept_id, run_ordinal)"
+            " INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight,"
+            " assigned_batch_seq) SELECT 'c', chunk_id, concept_id, 1, 0.5, 1"
+            " FROM ingestion.chunks CROSS JOIN generate_series(0, 2) n"
+            " JOIN grown ON run_ordinal = 101 + (chunk_id * (n + 1) + n) %% 1000 WHERE text = 'common text'"
+            " ON CONFLICT DO NOTHING",
+            (m.run,),
+        )
         [(last,)] = admin.execute("SELECT max(chunk_id) FROM ingestion.chunks WHERE text = 'common text'").fetchall()
-    with client(url, timeout=3.0) as c:
+    with client(url, max_nodes=1100, timeout=3.0) as c:
         for body in EVERY:
             for clauses in ([], [{"text": ["common"]}]):
-                asked(c, body | {"scope": {"all": clauses}})
+                asked(c, body | {"limit": 50, "scope": {"all": clauses}})
         body = {"by": "concept", "order": "of_item", "scope": {"all": [{"not": {"in": [f"chunk:{last}"]}}]}}
         items = {item["ref"]: item for item in asked(c, body)["items"]}
         order = [ref for ref in items if ref in (f"concept:{m.k2}", f"concept:{m.k3}")]

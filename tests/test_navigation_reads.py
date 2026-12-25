@@ -468,6 +468,7 @@ def test_a_statement_past_the_timeout_is_cancelled_and_answered_as_a_retryable_u
     with TestClient(api.create(own, 50, 50, 0.2)) as c:
         with c.app.state.pool.connection() as conn:  # type: ignore[attr-defined]
             assert conn.execute("SHOW statement_timeout").fetchone() == {"statement_timeout": "200ms"}
+            assert conn.execute("SHOW plan_cache_mode").fetchone() == {"plan_cache_mode": "force_custom_plan"}
             assert conn.execute("SHOW work_mem").fetchone() == {"work_mem": "7MB"}
             with pytest.raises(psycopg.errors.QueryCanceled):
                 conn.execute("SELECT pg_sleep(2)")

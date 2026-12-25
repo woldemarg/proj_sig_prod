@@ -30,6 +30,7 @@ REFERENCES, WORDS = 200, 20  # at most in a clause
 def sendable(text: str) -> str:
     if "\0" in text:  # no text of the database holds one
         raise ValueError("a text holds no NUL character")
+    text.encode()  # nor half of a surrogate pair, which raises a ValueError too
     return text
 
 

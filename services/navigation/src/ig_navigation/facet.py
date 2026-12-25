@@ -4,12 +4,12 @@ One statement answers a request with one row: the scope's size, the number of it
 them in the order asked. An item's own chunks, by which `of_item` divides, are the chunks of a scope that names it,
 listed by the scope's own fragments: both numbers count a chunk once and alike, so the ratio never passes 1.
 
-What a chunk belongs to and what an item is are looked up by an index, a row at a time (`OFFSET 0`), for the scope's
-reason: a join is the planner's to choose, and it chooses badly on tables without statistics. So the time follows the
-scope and not the corpus. ponytail: the topics of a whole corpus of 45,000 chunks take one to two seconds, four to five
-on tables without statistics; its memberships read whole beside the scope, as `items` weighs a chunk, take a third of
-one, at that price for a narrow scope too. Every item's own chunks are counted at each call where the order needs them,
-a page's otherwise; stored counts when a corpus makes that slow.
+No step is a join that the planner could turn into a loop over the corpus, as it does on tables without statistics. An
+entity's links and what an item is are looked up by an index, a row at a time (`OFFSET 0`). The memberships in topics
+come from a view that joins the topics, so a look-up for each chunk would leave that join to the planner: they are read
+whole beside the scope and kept where it holds their chunk. ponytail: a third of a second for 45,000 chunks, for a
+narrow scope too. Every item's own chunks are counted at each call where the order needs them, a page's otherwise;
+stored counts when a corpus makes that slow.
 """
 
 from typing import Annotated, Any, Literal
@@ -44,13 +44,19 @@ class FacetRequest(Strict):
     cursor: str | None = None
 
 
-# The nodes that a chunk `s` of the scope belongs to.
+# The scope's chunks with the nodes that each belongs to.
 NODES: dict[By, str] = {
-    "document": "SELECT s.document_id AS node",
-    "concept": "SELECT concept_id AS node FROM graph_api.chunk_concepts_v1"
-    " WHERE corpus_id = %(corpus)s AND chunk_id = s.chunk_id",
-    "entity": """SELECT entity_id AS node FROM graph_api.chunk_entities_v1
-        WHERE corpus_id = %(corpus)s AND chunk_id = s.chunk_id AND link_type = ANY(%(links)s::text[])""",
+    "document": "SELECT chunk_id, document_id AS node FROM scope",
+    "concept": """SELECT chunk_id, unnest(nodes) AS node FROM (
+            SELECT chunk_id, array_agg(node) FILTER (WHERE node IS NOT NULL) AS nodes FROM (
+                SELECT chunk_id, NULL::bigint AS node FROM scope UNION ALL
+                SELECT chunk_id, concept_id FROM graph_api.chunk_concepts_v1 WHERE corpus_id = %(corpus)s
+            ) r GROUP BY chunk_id HAVING bool_or(node IS NULL)
+        ) c""",
+    "entity": """SELECT s.chunk_id, l.node FROM scope s CROSS JOIN LATERAL (
+            SELECT entity_id AS node FROM graph_api.chunk_entities_v1
+            WHERE corpus_id = %(corpus)s AND chunk_id = s.chunk_id AND link_type = ANY(%(links)s::text[]) OFFSET 0
+        ) l""",
 }
 # The dimensions whose items are groups of nodes: of what nodes, and the group of one, null for a concept in none.
 GROUPS: dict[By, tuple[By, str]] = {
@@ -108,8 +114,8 @@ SHOWN: dict[By, str] = {
     ),
     "entity": _counted(
         "entity",
-        "canonical_form AS name, label, coalesce(anchor_status, 'singleton') AS anchor_status, specificity",
-        "entity_api.entities_v1 LEFT JOIN graph_api.entity_nodes_v1 USING (corpus_id, entity_id)"
+        "canonical_form AS name, label, anchor_status, specificity",
+        "entity_api.entities_v1 JOIN graph_api.entity_nodes_v1 USING (corpus_id, entity_id)"
         " WHERE corpus_id = %(corpus)s AND entity_id = i.key",
     ),
     "label": "SELECT i.key AS label, i.nodes AS entities, i.chunks",
@@ -149,8 +155,7 @@ def items(scope: Compiled, by: By) -> str:
             ) r GROUP BY chunk_id HAVING bool_or(inside)"""
     of, group = GROUPS.get(by, (by, "node"))  # a node's group is looked up once, not for each of its chunks
     return f"""SELECT key, count(DISTINCT chunk_id) AS chunks, count(DISTINCT node) AS nodes FROM (
-            SELECT node, {group} AS key, array_agg(s.chunk_id) AS chunks
-            FROM scope s CROSS JOIN LATERAL ({NODES[of]} OFFSET 0) m GROUP BY node OFFSET 0
+            SELECT node, {group} AS key, array_agg(chunk_id) AS chunks FROM ({NODES[of]}) m GROUP BY node OFFSET 0
         ) n CROSS JOIN LATERAL unnest(n.chunks) AS chunk_id WHERE key IS NOT NULL GROUP BY key"""
 
 

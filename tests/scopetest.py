@@ -12,8 +12,9 @@ WORDS = ["alp", "beta", "AB-14", "AB-14.02/C", "gam", "none"]
 
 
 def holding(url: str) -> SimpleNamespace:
-    """`shared` with words in its texts, and documents whose metadata carries the two keys in every form: `a` a date
-    and a kind, `b` a date of another form and a kind that is no string; `d1` to `d6` one chunk each, of concept k2."""
+    """`shared` with words in its texts, entities of three types, and documents whose metadata carries the two keys in
+    every form: `a` a date and a kind, `b` a date of another form and a kind that is no string; `d1` to `d6` one chunk
+    each, of concept k2."""
     m = shared(url)
     texts = {m.a0: "alpha AB-14.02/C", m.a1: "beta gamma", m.a2: "Alphabet", m.b0: "beta AB-14C", m.b1: "alpha beta"}
     keys: list[dict[str, Any]] = [
@@ -28,6 +29,8 @@ def holding(url: str) -> SimpleNamespace:
         extra = [add(conn, f"d{n}", [0], texts=["gamma"], metadata=keys[n - 1])[0] for n in range(1, 7)]
         conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = ANY(%s)", (extra,))
     with connect(url) as admin:
+        for entity, label in ((m.ada, "a-type"), (m.bo, "B-type"), (m.cy, "Ж"), (m.hub, "Ж")):
+            admin.execute("UPDATE entity.entities SET label = %s WHERE entity_id = %s", (label, entity))
         for chunk, text in texts.items():
             admin.execute("UPDATE ingestion.chunks SET text = %s WHERE chunk_id = %s", (text, chunk))
         for name, metadata in (
