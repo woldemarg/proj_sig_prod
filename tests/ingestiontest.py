@@ -50,14 +50,16 @@ def add(
     state: str = "ready",
     corpus: str = "c",
     texts: Sequence[str] | None = None,
+    metadata: dict[str, Any] | None = None,
 ) -> list[int]:
     """Version `version` of document `external_id`, its current one, in `state`, with a chunk per axis, of `texts` if
-    given; their ids by ordinal. The ids descend with the ordinal, so an order by id is not the order of `position`."""
+    given, and the document's `metadata`; their ids by ordinal. The ids descend with the ordinal, so an order by id is
+    not the order of `position`."""
     [(document,)] = conn.execute(
-        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
-        " VALUES (%s, %s, 't', %s) ON CONFLICT (corpus_id, external_id)"
+        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, metadata)"
+        " VALUES (%s, %s, 't', %s, %s) ON CONFLICT (corpus_id, external_id)"
         " DO UPDATE SET current_version = excluded.current_version RETURNING document_id",
-        (corpus, external_id, version),
+        (corpus, external_id, version, json.dumps(metadata or {})),
     ).fetchall()
     digest = hashlib.sha256(f"{external_id}/{version}".encode()).hexdigest()
     conn.execute(
