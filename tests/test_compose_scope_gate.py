@@ -37,7 +37,7 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
     with connect(url) as admin, client(url, 200, 200) as api:
         api.headers.update(READER)
         admin.execute(  # a chunk longer than the least budget, which cuts it
-            "UPDATE ingestion.chunks SET text = 'beta ' || repeat('gamma ', 60) WHERE chunk_id = %s", (m.a1,)
+            "UPDATE ingestion.chunks SET text = text || repeat(' gamma', 60) WHERE chunk_id = %s", (m.a0,)
         )
         admin.execute(  # each text at a place of its own, as the fixture's replaced texts are not
             "UPDATE ingestion.chunks SET char_start = ordinal * 1000, char_end = ordinal * 1000 + length(text)"
