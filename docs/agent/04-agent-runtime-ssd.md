@@ -309,6 +309,11 @@ Rules:
   this is why the loop is append-only (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
+- **`none` is said, not only set.** A request with `none` ends in a message that says that no tool can be called and asks
+  for the answer: the opening of a budget's end (section 7.4) and the repair (section 7.5) both do. [Measured] After a
+  round of tools `none` alone gave no whole answer in 3 exchanges of 10, the model thinking until the cap cut it; with
+  such a message, and on such an opening, it gave one in 20 of 20
+  ([report](../reports/scope-and-tool-calling.md)).
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -329,10 +334,11 @@ Rules:
   the full one. An OpenAI-compatible server is not asked: which of them enforce a schema differs, and the caller's
   validation is there anyway.
 - **Not every tool can be strict.** [Reference] The provider bounds the strict tools of a request together: 24 optional
-  parameters and 16 that are a union, in its models up to version 5.5. [Measured] One scope holds 12 and 3, so on such a
-  model a catalogue with a scope in three tools or more is refused when all are strict, if the provider counts the
-  parameters of nested objects, which its reference does not say. The catalogue names the tools that are; A4's gate
-  measures what strictness earns, and whether such a catalogue is taken.
+  parameters and 16 that are a union, in its models up to version 5.5. [Measured] One scope holds 12 and 3, nested ones
+  counted. The provider took a scope in one strict tool and refused it in two, the grammar being too large. Strictness
+  earned nothing: the model wrote a scope that parses 24 times of 24 with it and without it, the one asked for 22 and 23
+  times ([report](../reports/scope-and-tool-calling.md)). So the catalogue sends every tool that takes a scope with
+  `strict: false`, and the others strict.
 - **The history is cached.** The `anthropic` adapter asks the provider to cache the whole request up to its last
   block, and not the tools and the system text alone: since a history only grows, each request of a turn finds the one
   before it in the cache. The caller keeps what it sent as it was: the tools, then the system text, then the history,
@@ -547,14 +553,14 @@ Four things keep the rest small, in this order:
    question, the corpus card, the current index, the plan and the log's last ten entries. The earlier history is
    dropped whole, never edited.
 
-**A budget's end is a hand-off into a context without tools.** The same request goes out when a budget is spent,
-and when `budget.steps` leaves two calls (section 7.3). The reply that follows writes the notes. The answer is then
-asked for with `tool_choice = none` on a new history: the prefix, the question, the plan, the index, and the notes
-this turn wrote or changed, whole, the most recently changed first, as many as fit `context.notes_chars`. A note
-that did not fit is named. So an answer at a bound is written with its notes in front of the model, their sources
-included, and not from their index lines; and what the last step returned is noted before it is dropped. An answer
-the model gives on its own, after a hand-off, has only what it opened: the system text asks it to open the notes
-the answer rests on.
+**A budget's end is a hand-off into a context without tools.** The same request goes out when a budget is spent, and
+when `budget.steps` leaves two calls (section 7.3). The reply that follows writes the notes. The answer is then asked
+for with `tool_choice = none` on a new history: the prefix, the question, the plan, the index, a line that no tool can
+be called and the answer is wanted now, and the notes this turn wrote or changed, whole, the most recently changed
+first, as many as fit `context.notes_chars`. A note that did not fit is named. So an answer at a bound is written with
+its notes in front of the model, their sources included, and not from their index lines; and what the last step returned
+is noted before it is dropped. An answer the model gives on its own, after a hand-off, has only what it opened: the
+system text asks it to open the notes the answer rests on.
 
 **Why a turn fits.** The estimate errs high as long as `context.chars_per_token` is not above the text's real
 ratio, which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only
@@ -585,8 +591,8 @@ question already uses.
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
 3. A citation that fails, or a bracket that is no reference, takes one repair: the model is told which, and answers
-   again with `tool_choice = none`. After a second miss the failing marks are removed and the answer is stored with
-   `grounded: false` and their count.
+   again with `tool_choice = none`; the message says so (section 6.3). After a second miss the failing marks are removed
+   and the answer is stored with `grounded: false` and their count.
 4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
    client. Beside it the service stores `citations[]` `{n, ref, title, document?}`, the valid references numbered in
    order of first appearance; those of an included note (point 7) follow the mark that includes it, taken from the

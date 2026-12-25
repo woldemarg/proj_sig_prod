@@ -70,6 +70,23 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
     wires = sorted((out / "wire").glob("*.json"))
     assert len(wires) == 184 and "x-api-key" not in wires[0].read_text().lower()
 
+    sent = [json.loads(path.read_text())["request"] for path in sorted(wires, key=lambda path: int(path.stem))]
+    assert [sum(tool["strict"] for tool in one["tools"]) for one in sent if len(one["tools"]) == 4] == [4, 0, 2]
+    last = [json.dumps(one["messages"][-1]) for one in sent if one["tool_choice"]["type"] == "none"]
+    assert ["No tool can be called" in message for message in last[-30:]] == [False, True, True] * 10
+
+    with (out / "ended.jsonl").open("a") as file:  # a bare end decides nothing, one that was asked for does
+        file.write(json.dumps({"block": "E5", "arm": "bare", "ended": False, "right": False}) + "\n")
+    rounds.judged(out)
+    assert "holds  every answer asked for without tools is a whole text (20 of 20)" in capsys.readouterr().out
+    with (out / "ended.jsonl").open("a") as file:
+        file.write(json.dumps({"block": "E5", "arm": "told", "ended": False, "right": False}) + "\n")
+        file.write(json.dumps({"block": "E4", "text": None, "right": False}) + "\n")
+    rounds.judged(out)
+    said = capsys.readouterr().out
+    assert "FAILS  every answer asked for without tools is a whole text (20 of 21)" in said
+    assert "FAILS  every exchange of E1, E2, E4 ends in a text (32 of 33)" in said
+
     path = out / "wire" / "2.json"  # a turn that went back changed
     wire = json.loads(path.read_text())
     wire["request"]["messages"][1]["content"][0]["signature"] = "another"

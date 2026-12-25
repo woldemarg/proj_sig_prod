@@ -258,7 +258,8 @@ and the route's timeouts. What it sends and refuses:
 - [Proposed, PL-161] With tools: each tool as a strict one, so that the provider holds the arguments to its schema,
   unless the caller says otherwise. [Reference] The provider bounds what the strict tools of a request hold together: 24
   optional parameters and 16 that are a union in its models up to version 5.5, a limit without a number in later ones;
-  past it the request is `invalid_request`. It enforces a part of JSON Schema only; the SDK's own reduction closes every
+  past it the request is `invalid_request`. [Measured, PL-163] A scope of the navigation contract is taken in one strict
+  tool of a request and refused in two. The provider enforces a part of JSON Schema only; the SDK's own reduction closes every
   object, writes `oneOf` as `anyOf` and moves what is left, a length, a maximum or a pattern, into the description
   beside it, where the model reads it. A schema that the reduction cannot express is `invalid_request`, naming the tool.
   A turn's `replay` is `{role, content}` with the turn's content blocks, thinking and its signature included, and is

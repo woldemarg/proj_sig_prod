@@ -369,7 +369,9 @@ components:
           type: string
           enum: [auto, none]
           default: auto
-          description: Read with `tools`. No tool can be forced.
+          description: >
+            Read with `tools`. No tool can be forced. With `none` the messages say so too, and ask for the answer: a
+            model that still wants a tool may otherwise think until `max_tokens` cuts it.
     ChatUsage:
       type: object
       required: [prompt_tokens, completion_tokens, total_tokens]
