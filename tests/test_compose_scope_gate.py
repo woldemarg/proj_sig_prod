@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Any
 
 import httpx
+import pytest
 import scope_gate
 import scopes
 from fastapi.testclient import TestClient
@@ -54,7 +55,7 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             gate = scope_gate.Gate(scope_gate.Api(http, "c"), admin, "c", scopes)
             return scope_gate.BLOCKS[block](gate), gate.api
 
-        for block in ("facets", "documents", "names", "reading", "search", "reported", "timed"):
+        for block in ("facets", "documents", "names", "inside", "reading", "search", "reported", "timed"):
             found, asked = read(block)
             assert not any(found["wrong"].values()), (block, found)
             assert not asked.failed and not asked.broken and asked.seconds, (block, asked.told())
@@ -62,6 +63,8 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             assert block != "names" or found["form"]["exact beside"] == 0
             json.dumps(found | asked.told())
             assert block != "reported" or found["words"]["items"]
+            assert block != "reading" or found["with neighbours"]
+            assert not scope_gate.failing(block, found, asked)
         assert asked.told()["seconds"]["/status/documents"]["to 100"][0] == 5
 
         def of_first(**change: Any) -> Any:
@@ -71,7 +74,8 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
 
             return fault
 
-        assert read("burst", scopes=4)[0]["wrong"]["another mode"]  # this API has no gateway: `bridge` fell back
+        found, asked = read("burst", scopes=4)  # this API has no gateway: `bridge` and `hybrid` fell back
+        assert +found["wrong"] == {"another mode": found["searches"]} and found["results"] and not asked.failed
 
         def blanked(answer: dict[str, Any]) -> None:
             for extract in answer["extracts"]:
@@ -95,31 +99,50 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             for extract in answer["extracts"]:
                 extract["text"] = extract["text"][:-1]
 
+        def spaced(answer: dict[str, Any]) -> None:  # past the budget, the same but for spaces, and `chars` as it was
+            for extract in answer["extracts"]:
+                extract["text"] += " " * 30_000
+
+        def up_to_the_first(answer: dict[str, Any]) -> None:  # with `around`, of an extract its first neighbour alone
+            for extract in answer["extracts"]:
+                answer["left"]["chunks"] += len(extract["chunks"]) - 1
+                del extract["chunks"][1:]
+
         for block, path, fault, under in (
             ("facets", ":facet", of_first(chunks=99), "items"),
             ("facets", ":facet", of_first(of_item=1.5), "items"),
             ("facets", ":facet", lambda answer: answer["items"].extend(answer["items"][-1:]), "items"),
             ("facets", ":facet", lambda answer: answer.update(total=answer["total"] + 1), "items"),
             ("facets", ":facet", lambda answer: answer["scope_size"].update(documents=99), "scope size"),
+            ("facets", ":facet", lambda answer: answer["scope_size"].update(undated=99), "scope size"),
             ("documents", ":facet", of_first(chunks=99), "documents"),
             ("documents", "/documents", lambda answer: answer.update(total=99), "documents"),
             ("names", "entities:search", of_first(match="words"), "form"),
             ("names", "entities:search", lambda answer: answer["items"].clear(), "own name"),
+            ("inside", "entities:search", of_first(chunks=99), "chunks"),
+            ("inside", "entities:search", lambda answer: answer["items"].clear(), "own name"),
             ("reading", ":read", of_first(text="other"), "text"),
             ("reading", ":read", shortened, "text"),
             ("reading", ":read", blanked, "text"),
             ("reading", ":read", nothing_given, "chunks of a scope"),
             ("reading", ":read", of_first(chunks=[]), "chunks of a document"),
             ("reading", ":read", reversed_chunks, "chunks of a scope"),
+            ("reading", ":read", reversed_chunks, "chunks of a document"),
+            ("reading", ":read", up_to_the_first, "no chosen chunk"),
             ("reading", ":read", lambda answer: answer.update(chars=10**6), "over the budget"),
+            ("reading", ":read", spaced, "over the budget"),
             ("reading", ":read", lambda answer: answer["left"].update(chunks=99), "chunks of a scope"),
+            ("reading", ":read", lambda answer: answer["left"].update(documents=99), "chunks of a scope"),
             ("search", "/search", of_first(score=99.0), "results"),
             ("search", "/search", of_first(in_scope=False), "outside"),
+            ("burst", "/search", of_first(in_scope=False), "in_scope"),
+            ("burst", "/search", of_first(chunk_id=0), "outside"),
         ):
-            found, _ = read(block, path, fault, 30 if fault is blanked else 4)
-            assert found["wrong"][under], (block, under, found)
-        _, asked = read("facets", ":facet", lambda answer: answer.pop("basis"), 1)
+            found, asked = read(block, path, fault, 30 if fault in (blanked, up_to_the_first) else 4)
+            assert found["wrong"][under] and scope_gate.failing(block, found, asked), (block, under, found)
+        found, asked = read("facets", ":facet", lambda answer: answer.pop("basis"), 1)
         assert set(asked.broken) == asked.seconds.keys() - {"/status"}
+        assert not any(found["wrong"].values()) and scope_gate.failing("reported", found, asked)
 
 
 def test_a_refused_request_is_kept_with_its_code() -> None:
@@ -127,6 +150,8 @@ def test_a_refused_request_is_kept_with_its_code() -> None:
     asked = scope_gate.Api(httpx.Client(base_url="http://api", transport=refused), "c")
     assert asked.ask("/chunks:facet", {"scope": {}}, "facet by x") is None
     assert asked.told()["failed"] == {"facet by x: dependency_unavailable": 1}
+    right: dict[str, Any] = {"wrong": Counter()}
+    assert scope_gate.failing("facets", right, asked) and not scope_gate.failing("timed", right, asked)
 
 
 def test_a_scope_drawn_around_a_chunk_refers_to_what_the_chunk_belongs_to_or_mentions(url: str) -> None:
@@ -171,7 +196,13 @@ def test_the_marks_of_a_copy_are_dates_and_kinds_and_values_that_are_neither(url
             "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
             " SELECT 'c', 'n' || g, 't', 1 FROM generate_series(1, 400) g"
         )
-        marked = admin.execute(scope_gate.MARKS, ("c",)).rowcount
+        [(own,)] = admin.execute(
+            "SELECT count(*) FROM ingestion.documents WHERE corpus_id = 'c' AND metadata ?| ARRAY['date', 'kind']"
+        ).fetchall()
+        with pytest.raises(SystemExit, match=f"^{own} documents"):  # a corpus with keys of its own keeps them
+            scope_gate.mark(admin, "c")
+        admin.execute("UPDATE ingestion.documents SET metadata = metadata - 'date' - 'kind' WHERE corpus_id = 'c'")
+        marked = scope_gate.mark(admin, "c")
         rows = admin.execute("SELECT metadata FROM ingestion.documents WHERE external_id LIKE 'n%'").fetchall()
     assert marked >= 400
     days = Counter(scopes.day(metadata) is not None if "date" in metadata else None for (metadata,) in rows)
