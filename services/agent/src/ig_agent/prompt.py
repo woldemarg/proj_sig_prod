@@ -73,8 +73,8 @@ its first note in double square brackets alone on a line, [[findings/table.md]]:
 notes that continue it. Do not repeat them.
 
 Cite where a statement comes from, right after it, by the reference as a tool gave it, in square brackets: [chunk:1203],
-or several at once, [chunk:1203, chunk:88]. Cite only what you have read, in a note as in an answer. What you say of
-a part of the map, or by a count, is cited by its node or its entity, [community:7].""",
+or [chunk:1203, chunk:88]. Cite only what you have read, in a note as in an answer, and a note's footnote, [^s1], by the
+reference it stands for. A count or a part of the map is cited by its node or entity, [community:7].""",
         ),
         (
             ("describe",),
