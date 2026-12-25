@@ -352,7 +352,9 @@ Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGA
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
 retryable (PL-44). [Proposed, PL-150] The same connections plan every statement for the parameters of its request
 (`plan_cache_mode = force_custom_plan`): the plan that a connection may otherwise keep for any parameters, once it has
-run a statement ten times, took an entity facet from one second to over twenty.
+run a statement ten times, took an entity facet from one second to over twenty. Nor do they compile a statement
+(`jit = off`): the compiler is started by a plan's estimated cost, and of the 1.3 s of a facet by community over one
+chunk it took 1.2.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model).
 

@@ -1,5 +1,5 @@
-"""The gate of increment A3 (docs/reports/scope-and-tool-calling.md): the operations of a scope, asked through the proxy
-as a reader, against counts made from the contract views by `scopes`.
+"""The gate of increment A3 (docs/reports/scope-operations.md): the operations of a scope, asked through the proxy as a
+reader, against counts made from the contract views by `scopes`.
 
     IG_API_URL=<proxy> IG_API_TOKEN=<reader's> IG_ADMIN_DATABASE_URL=<administrator> \\
         python scope_gate.py <corpus> <block> ...
@@ -200,6 +200,8 @@ def documents(g: Gate) -> dict[str, Any]:
         while cursor is not None and own is not None:
             asked = {"scope": {"all": [{"in": [ref]}]}, "by": "document", "limit": PAGE} | cursor
             page = g.api.ask("/chunks:facet", asked, "facet of a node by document")
+            if page is None:
+                break
             counted |= {item["ref"]: item["chunks"] for item in page["items"]}
             if page["next_cursor"] is None:
                 break
