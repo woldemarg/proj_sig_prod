@@ -64,11 +64,11 @@ the bounds of a tool's result and of a step, what an opening may hold, and the r
 those of [the Runtime, §3.1](../../agent/04-agent-runtime-ssd.md). The service registers three at its
 start (`profiles.json`), one for each size of the model's window:
 
-| Name | For a route whose `context_tokens` is |
+| Name | The largest that fits a route whose `context_tokens` is |
 |---|---|
 | `window-200k` | 200,000 or more |
-| `window-64k` | 64,000 |
-| `window-32k` | 32,000 |
+| `window-64k` | 64,000 or more |
+| `window-32k` | 32,000 or more |
 
 None is in a deployment's default set, so a corpus has no agent until an operator binds one (`PUT
 /v1/corpora/{corpus_id}`, [09
@@ -82,7 +82,7 @@ comes in a profile of another id.
 
 | Aspect | Requirement |
 |---|---|
-| Isolation | the role `agent` changes no row outside the schema `agent`, and reads no schema that holds a corpus's text |
+| Isolation | the role `agent` changes no row outside the schema `agent`, but to register its profiles, and reads no schema that holds a corpus's text |
 | Privacy | a session holds a reader's words. It is shown to that reader alone and is in no log or metric |
 | Metrics | `ig_agent_sessions{corpus_id}`: the sessions kept |
 
@@ -145,7 +145,7 @@ ahead of the turn that calls them.
 |---|---|
 | Runtime | CPU container of its own, from its own image |
 | Library | `langgraph`, the graph's runtime, pinned, in this service alone ([Loop §1](../../agent/07-loop-library.md)) |
-| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, 90 days unless set |
+| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set |
 | Database role | `agent`: all rights on the schema `agent`; `SELECT` on `pipeline_api`; `EXECUTE` on `pipeline.register_profile` and on no other function of the queue |
 | Health | `/ready` when the database is reachable and migrated. Navigation and the gateway are not asked: a turn says which of them it cannot reach |
 

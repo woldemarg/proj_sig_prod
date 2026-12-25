@@ -73,9 +73,9 @@ being appended; only the creation of new jobs waits. When it restarts it continu
 
 ### 3.1 Database functions (used by every service)
 
-All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it
-(every service runs workers and registers its default profiles) and has no other privilege on the schema (IM-18).
-They run with the rights of the coordinator's migration role, and no other role may execute them.
+All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it (every
+service registers its default profiles, and every one but `agent` runs workers) and has no other privilege on the schema
+(IM-18). They run with the rights of the coordinator's migration role, and no other role may execute them.
 
 - **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
   value (such as an invalid uuid) or a broken table constraint (such as an unknown corpus) raises PostgreSQL's own

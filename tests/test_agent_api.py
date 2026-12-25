@@ -96,7 +96,7 @@ def test_every_operation_needs_the_reader_and_refuses_what_the_contract_does_not
         for method, path in (("GET", SESSIONS), ("POST", SESSIONS), ("GET", f"{SESSIONS}/{uuid.uuid4()}")):
             refused(client.request(method, path, headers={"X-User-Id": ""}), 401, "unauthenticated")
             refused(client.request(method, path, headers={"X-User-Roles": "none"}), 403, "forbidden")
-        for body in ({"title": ""}, {"title": "a" * 201}, {"name": "a"}):
+        for body in ({"title": ""}, {"title": "a" * 201}, {"title": "a\x00"}, {"name": "a"}):
             refused(client.post(SESSIONS, json=body), 400, "invalid_request")
         for query in ("limit=0", "limit=101", "cursor=1", f"cursor=1.{uuid.uuid4()}0"):
             refused(client.get(f"{SESSIONS}?{query}"), 400, "invalid_request")
@@ -119,7 +119,9 @@ def test_the_list_goes_by_last_use_page_by_page_and_two_used_at_once_are_each_li
         made = [opened(client, title) for title in "abcde"]
         with connect(url, "agent") as conn:  # `a` had a turn last; `c` and `d` were opened in one microsecond
             conn.execute("UPDATE agent.sessions SET last_turn_at = now() + interval '1 hour' WHERE title = 'a'")
-            conn.execute("UPDATE agent.sessions SET created_at = '2026-01-01' WHERE title IN ('c', 'd')")
+            at = "UPDATE agent.sessions SET created_at = %s WHERE title = ANY(%s)"
+            conn.execute(at, ("2026-01-01T00:00:00.123456Z", ["c", "d"]))
+            conn.execute(at, ("2026-01-01T00:00:00.123457Z", ["b"]))
         tied = sorted(made[2:4], reverse=True)
         listed: list[str] = []
         cursor, pages = "", 0
@@ -133,7 +135,11 @@ def test_the_list_goes_by_last_use_page_by_page_and_two_used_at_once_are_each_li
 def test_opening_a_session_deletes_those_unused_for_the_time_a_session_is_kept(url: str) -> None:
     bound(url)
     with served(url) as client:
-        kept, unused, asked = opened(client, "kept"), opened(client, "unused"), opened(client, "asked")
+        kept, asked = opened(client, "kept"), opened(client, "asked")
+        with connect(url, "coordinator") as conn:
+            conn.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 'test')")
+        bind(url, "d", agent={"route": "agent"})  # the sweep is of the deployment, whoever opens a session and where
+        unused = client.post("/v1/corpora/d/agent/sessions", headers=OTHER).json()["session_id"]
         with connect(url, "agent") as conn:
             old = "UPDATE agent.sessions SET created_at = now() - %s WHERE session_id = ANY(%s::uuid[])"
             conn.execute(old, (RETENTION + dt.timedelta(minutes=1), [unused, asked]))

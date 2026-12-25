@@ -33,7 +33,7 @@ Reader = Annotated[str, Depends(http.role("reader"))]
 class SessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    title: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    title: Annotated[str, Field(min_length=1, max_length=200, pattern=r"^[^\x00]*$")] | None = None
 
 
 class SessionCreated(BaseModel):
@@ -77,12 +77,10 @@ class Session(SessionBrief):
 router = APIRouter(prefix="/v1/corpora/{corpus_id}/agent", tags=["sessions"])
 
 
-def bound(conn: Conn, corpus: str) -> str:
-    """The corpus's `agent` profile; `conflict` where it binds none: such a corpus has no agent."""
-    row = conn.execute(BOUND, (corpus,)).fetchone()
-    if row is None:
+def bound(conn: Conn, corpus: str) -> None:
+    """`conflict` where the corpus binds no `agent` profile: such a corpus has no agent."""
+    if conn.execute(BOUND, (corpus,)).fetchone() is None:
         raise http.ApiError("conflict", f"corpus {corpus} binds no agent profile", details={"kind": "agent"})
-    return str(row["profile_id"])
 
 
 @router.get("/sessions", responses=http.errors(400, 401, 403, 404, 503))

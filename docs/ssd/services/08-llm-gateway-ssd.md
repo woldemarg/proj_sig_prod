@@ -469,8 +469,8 @@ left open at that gate is closed, and one chat route remains: `summary_adaptive`
 `IG_ANTHROPIC_MODEL`'s unless set, and states the window `IG_AGENT_CONTEXT_TOKENS`, 200,000 unless set. Its thinking is
 `adaptive` at effort `medium`, since the work is a choice of calls and not a rewriting; its `max_tokens` is 16,384,
 twice what the largest agent profile asks for, so that a reply the cap cut can be asked for again with a higher one;
-four requests at once are as many as the turns a process of the agent runs. A deployment without the provider's key has
-no such route.
+four requests at once are as many as the turns a process of the agent runs. A deployment of the real models without the
+provider's key has no such route; in the Compose project's base file it names the stub's model `agent`.
 
 In the Compose project's base file the `summary` route names the stub, which answers the Messages shape, so tests call
 no model. [Proposed, PL-138] Its text is a valid answer under the prompt's versions 2 and 3, in English: a profile of

@@ -5,8 +5,10 @@ restarted."""
 import datetime as dt
 import logging
 import sys
+from typing import Annotated
 
 import psycopg
+import pydantic
 import uvicorn
 from fastapi import FastAPI
 from ig_common import http, logs, settings
@@ -25,7 +27,8 @@ class Settings(settings.Settings):
     database_url: settings.Secret
     agent_http_host: str = "127.0.0.1"  # a container sets 0.0.0.0, behind the proxy
     agent_http_port: settings.Port = 8087
-    agent_retention: settings.Seconds = 90 * 86400.0  # a session is kept so long after its last turn
+    # A session is kept so long after its last turn, in seconds: an hour to a century, since what it deletes is gone.
+    agent_retention: Annotated[float, pydantic.Field(ge=3600, le=100 * 365 * 86400)] = 90 * 86400.0
 
 
 def create(url: str, retention: dt.timedelta) -> FastAPI:

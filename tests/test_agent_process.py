@@ -39,6 +39,12 @@ def test_the_process_needs_its_database() -> None:
         settings.load(agent.Settings, {})
 
 
+@pytest.mark.parametrize("seconds", ["90", "1e12"])  # days taken for seconds; more than a date can go back
+def test_a_retention_that_would_delete_what_is_used_or_that_no_date_holds_refuses_the_start(seconds: str) -> None:
+    with pytest.raises(settings.SettingsError, match="IG_AGENT_RETENTION is invalid"):
+        settings.load(agent.Settings, {"IG_DATABASE_URL": UNREACHABLE, "IG_AGENT_RETENTION": seconds})
+
+
 @needs_database
 def test_the_process_serves_on_loopback_and_registers_a_profile_for_each_window_the_same_twice(
     db_url: str, monkeypatch: pytest.MonkeyPatch

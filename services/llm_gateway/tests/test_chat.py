@@ -540,7 +540,9 @@ def test_every_routes_file_of_the_compose_project_loads(path: Path) -> None:
     named = set(api.VARIABLE.findall(path.read_text(encoding="utf-8")))
     raw = json.loads(path.read_text(encoding="utf-8"))
     named |= {backend["key_variable"] for backend in raw["backends"].values()} | set(raw["callers"].values())
-    assert api.load(path, {name: f"value-{name}" for name in named}).routes
+    values = {name: f"value-{name}" for name in named} | {"IG_AGENT_CONTEXT_TOKENS": "200000"}
+    routes = api.load(path, values).routes
+    assert routes and all(route.context_tokens == 200000 for name, route in routes.items() if name == "agent")
 
 
 def test_a_stream_is_the_completion_in_chunks_of_the_contract_with_the_usage_last_then_done(chat: Any) -> None:
