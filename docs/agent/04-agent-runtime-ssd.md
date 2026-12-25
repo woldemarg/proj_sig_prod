@@ -319,9 +319,9 @@ Rules:
   is `invalid_request`). The adapter reads the provider's answer as a stream and returns it whole, so a long step does
   not sit on a silent connection. ponytail: no streamed tool-call deltas; added when the final text's wait matters to
   a reader who already sees the steps.
-- **The system text comes first.** With `tools`, a `system` message after another one is `invalid_request`: it would
-  change the prefix of every later request. A line of the loop's own, such as the budget notice, ends the `content` of
-  the last result. [Reference] A message of its own after the results of tools teaches the model to end its turn there.
+- **The system text comes first.** With `tools`, the `system` messages come before the others: one after a message of
+  another role is `invalid_request`, since it would change the prefix of every later request. A line of the loop's own,
+  such as the budget notice, ends the `content` of the last result. [Reference] A message of its own after the results of tools teaches the model to end its turn there.
 - **Schemas are enforced where the provider can.** The `anthropic` adapter marks a tool strict unless its `strict` is
   false, so the arguments parse and fit the schema; the caller validates them again. The provider enforces a part of
   JSON Schema: [Reference] no lengths and no maxima. The adapter sends the reduced schema with those, and the patterns,
