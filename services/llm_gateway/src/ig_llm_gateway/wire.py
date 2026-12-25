@@ -175,23 +175,6 @@ class ChatChunk(BaseModel):
     usage: ChatUsage | None = None
 
 
-def inlined(model: type[BaseModel]) -> dict[str, Any]:
-    """`model`'s JSON schema with its nested models written in place, for a media type outside the response model."""
-    schema = model.model_json_schema()
-    defs = schema.pop("$defs", {})
-
-    def resolved(node: Any) -> Any:
-        if isinstance(node, dict):
-            return (
-                resolved(defs[node["$ref"].rsplit("/", 1)[1]])
-                if "$ref" in node
-                else {key: resolved(value) for key, value in node.items()}
-            )
-        return [resolved(item) for item in node] if isinstance(node, list) else node
-
-    return dict(resolved(schema))
-
-
 class RouteInfo(BaseModel):
     """What a caller reads of a route: not its timeouts, concurrency, fallback or callers."""
 
