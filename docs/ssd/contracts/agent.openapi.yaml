@@ -185,11 +185,10 @@ paths:
         (`Turn`, as it stands when the stream opens, without steps), `think` and `say` (`WordsStep`), `step`
         (`ToolStep`: with `outcome` `started` when a call begins, then the same `seq` whole), `mark` (`MarkStep`),
         `answer` (`Answer`), and last `done` (`TurnEnd`: the turn is `answered` or `cancelled`) or `error`
-        (`ErrorResponse`: it is `failed`). From package A5.11 also `delta` (`TurnDelta`: text of a reply as it is
-        written; the reply's own `think`, `say` or `answer` event replaces it, and so does a `mark` of the same `call`
-        with the code `again` or `repair`, which takes it back; text that nothing has replaced when `done` or `error`
-        comes is dropped, since the stored turn does not hold it). A reader ignores an event it does not know. A
-        comment line comes after 15 seconds without an event. Errors before the turn starts: `invalid_request`,
+        (`ErrorResponse`: it is `failed`). Between them `delta` (`TurnDelta`: text of a reply as it is written): a draft
+        that the stored turn does not hold. It stands until the next event of another name, which takes its place: the
+        reply's own `think`, `say` or `answer`, a `mark` that takes it back (`again`, `repair`), or the turn's end. A
+        reader ignores an event it does not know. A comment line comes after 15 seconds without an event. Errors before the turn starts: `invalid_request`,
         `not_found`, `conflict` (a turn of the session is running, `details` giving its `turn_id`; the corpus binds no
         `agent` profile, `details` giving the `kind`; the release cannot run the profile, `details` naming its `keys`;
         the profile does not fit the window of the route's model, `details` naming the `rule` with its numbers; or the
@@ -644,7 +643,9 @@ components:
         code: { type: string, enum: [notice, budget, handoff, again, repair, basis] }
         details:
           type: object
-          description: The mark's numbers, such as `steps_left` of a notice or `failed` of a repair.
+          description: >
+            The mark's numbers, such as `steps_left` of a notice or `failed` of a repair; of `again`, the `reason`: the
+            reply was `cut` by its cap, `empty`, `crowded` with calls, or `broken` off.
     Answer:
       type: object
       description: >
