@@ -110,6 +110,13 @@ test("the application sets no string as markup and runs no string as code", () =
   assert.doesNotMatch(page, /<script(?![^>]*\bsrc=)|\son\w+=|\sstyle=|<style/, "inline script or style in the page");
 });
 
+test("every element the application asks the page for by a name is there", () => {
+  const page = readFileSync(new URL("index.html", WEB), "utf8");
+  const asked = [...readFileSync(new URL("app.mjs", WEB), "utf8").matchAll(/\$\("([\w-]+)"\)/g)].map((m) => m[1]);
+  assert.ok(asked.length > 20);
+  assert.deepEqual(asked.filter((id) => !page.includes(` id="${id}"`)), []);
+});
+
 test("every module of the page parses, the one no test imports included", () => {
   for (const name of readdirSync(WEB).filter((name) => name.endsWith(".mjs"))) {
     const { status, stderr } = spawnSync(process.execPath, ["--check", fileURLToPath(new URL(name, WEB))]);

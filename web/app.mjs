@@ -1,9 +1,10 @@
 // The Mind Map (07 §9, PL-61, PL-101): asks once for a role token and keeps it for the browser session only; opens on
 // the corpora, `#<corpus>` on its served map, asking for a community's children as its
-// circle grows, and `#<corpus>/documents` on its documents and files added; polls the list, the documents or the
-// corpus's status.
+// circle grows, `#<corpus>/chat` on the same map with the agent's chat beside it, a session named after it, and
+// `#<corpus>/documents` on its documents and files added; polls the list, the documents or the corpus's status.
 
 import { client } from "./api.mjs";
+import { place } from "./chat.mjs";
 import {
   entityTypes,
   fresh,
@@ -33,6 +34,7 @@ import { held, read } from "./sse.mjs";
 import { epochLine, showEpochs, showTypes, STRIP } from "./epochs.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
 import { count, demoId, refusal, row, showCorpora, size, titles } from "./start.mjs";
+import { talk } from "./talk.mjs";
 
 const $ = (id) => document.getElementById(id);
 const canvas = $("map");
@@ -53,6 +55,7 @@ let generation = 0; // moves when the map is dropped or a session starts: an ans
 let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
 const visited = []; // the panels shown before this one, each a way to show it again, the latest last
 let current = null; // the way to show the panel again
+let chat = null; // the chat of the corpus whose map is open
 let reading = null; // the panel's summary stream: another panel, a refresh or a new session aborts it
 let listing = null; // the start view's session
 let filing = null; // the documents view's session; `end` ends every view's at once
@@ -142,9 +145,12 @@ async function showing(request, show, returning = false) {
     if (ticket !== shown) return;
     unread(); // the panel's stream ends only when another panel takes its place, not when the request for it fails
     const inside = panel.contains(document.activeElement); // asked from the panel, not from the map
+    const beside = $("chat").contains(document.activeElement); // or from the chat, which the panel now covers
     if (!returning && current && visited.push(current) > HISTORY) visited.shift();
     current = () => showing(request, show, true);
     show(answer);
+    side("panel");
+    if (beside) $("tab-panel").focus();
     if (visited.length) {
       const back = Object.assign(button("← Back", () => visited.pop()()), { className: "back" });
       panel.prepend(back);
@@ -259,16 +265,22 @@ function header(token, corpus, shown) {
     if (id === shown) $(id).setAttribute("aria-current", "page");
     else $(id).removeAttribute("aria-current");
   }
-  const here = () => location.hash.slice(1).split("/")[0] === corpus;
+  const here = () => place(location.hash).corpus === corpus;
   const one = client(token, corpus);
-  one.corpus().then(({ title }) => here() && ($("corpus-title").textContent = title), () => {}); // the view's to show
+  const record = ({ title, profiles }) => {
+    if (!here()) return;
+    $("corpus-title").textContent = title;
+    if (profiles.agent) $("tab-chat").hidden = false;
+  };
+  one.corpus().then(record, () => {}); // the view's to show
   one.types().then(({ labels }) => here() && showTypes($("types"), labels), () => {});
 }
 
 // Ends the view's session, whichever it is: its poll stops, and its answers and requests in flight are dropped.
 function end() {
   for (const dialog of document.querySelectorAll("dialog")) dialog.close();
-  api = listing = filing = null;
+  chat?.close();
+  api = listing = filing = chat = null;
   drop();
   shown += 1;
   forget();
@@ -283,15 +295,19 @@ function openList(token, note = "") {
   refresh(mine);
 }
 
-function openMap(token, corpus) {
+function openMap(token, corpus, front) {
   end(); // and nothing of a map before: its panel, selection and view, and its answers still in flight
   api = client(token, corpus);
   selected = null;
   view = null;
   panel.replaceChildren(...blank.cloneNode(true).childNodes);
+  $("tab-chat").hidden = true; // until the corpus's record names an agent, or its chat is asked for
+  $("ask").reset();
+  chat = Object.assign(talk({ log: $("turns"), form: $("ask") }, { api, go, kept: kept(corpus), told, failed }), { corpus });
   header(token, corpus, "tab-map");
   $("status").textContent = "";
   views("mapped");
+  side(front); // before the map is fitted: the pane is as wide as the side in front needs
   resize();
   render();
   poll(api);
@@ -309,11 +325,59 @@ function signIn(message) {
 function route() {
   const token = sessionStorage.getItem("token");
   if (!token) return signIn("");
-  const [corpus, part] = location.hash.slice(1).split("/"); // as typed: one that is not a corpus's id is refused
-  if (corpus && part === "documents") openFiles(token, corpus);
-  else if (corpus) openMap(token, corpus);
-  else openList(token);
+  const { corpus, view: part, session } = place(location.hash); // as typed: what is not a corpus's id is refused
+  if (!corpus) return openList(token);
+  if (part === "documents") return openFiles(token, corpus);
+  const front = part === "chat" ? "chat" : "panel";
+  if (chat?.corpus !== corpus) openMap(token, corpus, front); // the map stays as it is when its chat is asked for
+  chat.open(session);
+  side(front);
 }
+
+// The chat's session of a corpus, kept with the token: signing out clears both.
+const kept = (corpus, key = `chat ${corpus}`) => ({
+  get: () => sessionStorage.getItem(key),
+  set: (id) => sessionStorage.setItem(key, id),
+  remove: () => sessionStorage.removeItem(key),
+});
+
+const told = {
+  busy: (on) => ($("tab-chat").textContent = on ? "Chat · answering" : "Chat"),
+  session: () => chat && !$("chat").hidden && side("chat"), // the address names it
+};
+
+// Brings one of the pane's two sides to the front, `panel` or `chat`; the address says which.
+function side(front) {
+  for (const id of ["panel", "chat"]) {
+    $(id).hidden = id !== front;
+    $(`tab-${id}`).ariaSelected = String(id === front);
+    $(`tab-${id}`).tabIndex = id === front ? 0 : -1;
+  }
+  if (!chat) return;
+  const session = chat.session();
+  const part = front === "chat" ? `/chat${session ? `/${session}` : ""}` : "";
+  history.replaceState(null, "", `#${chat.corpus}${part}`);
+  if (front !== "chat") return;
+  $("tab-chat").hidden = false;
+  chat.front();
+}
+for (const id of ["panel", "chat"]) $(`tab-${id}`).addEventListener("click", () => side(id));
+$("sides").addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(event.key) || $("tab-chat").hidden) return;
+  const other = $("panel").hidden ? "panel" : "chat";
+  side(other);
+  $(`tab-${other}`).focus();
+});
+$("ask").addEventListener("submit", (event) => {
+  event.preventDefault();
+  chat?.ask();
+});
+$("ask").stop.addEventListener("click", () => chat?.stop());
+$("ask").question.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  chat?.ask();
+});
 
 $("sign-in").addEventListener("submit", (event) => {
   event.preventDefault();
