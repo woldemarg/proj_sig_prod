@@ -59,21 +59,26 @@ chunks that a word of a scope selects by the index are not those whose text hold
 
 ## Result (2026-12-25)
 
-**All nine rules hold on the corrected build. Two did not at the first reading**, and each fault was in this milestone's
-own code: rule 8, by one request of 2,954, and rule 4, by 48 forms of 91,750. Each was corrected with a test that failed
-first, the stand was built anew, and the rule was read again ([PL-155](../ssd/traceability-matrix.md)). No rule was
-changed, and no difference in a count, a text or a ranking was met in any run.
+**Eight of the nine rules hold on the corrected build. Rule 8, the timeout, does not hold reliably.** It failed at the
+first reading, held at the second and failed at the last: 2 facets by entity of 2,954 were cancelled at five seconds.
+The counts are right; the time is short for a facet by entity over a wide scope ([below](#rule-8-at-the-last-reading)).
+What would mend it is a design of its own, stored counts, and it is left to the owner.
+
+Two rules met a fault of this milestone's own code at their first reading: rule 8, by one request of 2,954, and rule 4,
+by 48 forms of 91,750. Each fault was corrected with a test that failed first, the stand was built anew, and the rule
+was read again ([PL-155](../ssd/traceability-matrix.md)). No rule was changed, and no difference in a count, a text or a
+ranking was met in any run.
 
 | # | Rule | Read | Holds |
 |---|---|---|---|
 | 1 | A facet counts right | 263 scopes, 200 of them with a chunk; 2,954 pages, 155,233 items: no difference, no `of_item` above 1 | yes |
 | 2 | A scope is what its clauses say | the same 2,954 answers | yes |
 | 3 | A node's documents | 283 nodes, 19,842 documents: of each node its number of documents, and one by one the first 200 that its own operation lists | yes |
-| 4 | A name finds its entity | first 91,702 of 91,750 forms, then all of them; all 89,952 own names both times | yes, at the second reading |
+| 4 | A name finds its entity | first 91,702 of 91,750 forms, then all of them; all 89,952 own names both times (entities that share a name are asked for once). No form and no name is too long to ask | yes, at the second reading |
 | 5 | A reading is whole and within its budget | 200 documents read on in 1,404 answers, 263 scopes; 2,632 extracts | yes |
 | 6 | A scoped search in `lexical` mode | 263 searches, 8,753 results | yes |
 | 7 | A search without a scope | 600 searches, 32,341 results, equal to the older release's | yes |
-| 8 | The timeout | first 1 request of 2,954 facets cancelled; then none of any block, and none of 526 `bridge` searches | yes, at the second reading |
+| 8 | The timeout | first 1 request of 2,954 facets cancelled; then none of any block, and none of 526 `bridge` searches; at the last reading 2 of 2,954 facets, both by entity | **no** |
 | 9 | The contract | every answer | yes |
 
 **Rule 8, the first reading.** A facet by community over a wide scope was cancelled at five seconds, and one that
@@ -103,7 +108,8 @@ Seconds through the proxy, one request at a time: the median, and the most in br
 
 The scopes' rows take the links as they were drawn, and both links only up to 20,000 chunks.
 
-- **The facet by entity has little room left.** Its worst case under rule 1 took 4.5 of the five seconds.
+- **The facet by entity has no room left.** Its worst case under rule 1 took 4.5 of the five seconds in this run, and
+  passed them in [the last](#rule-8-at-the-last-reading).
 - **What rule 1 leaves out does pass the timeout now and then**: facets under both links over wide scopes that have a
   clause, one at a time, over five of the drawn scopes and over all 44,066 chunks. By entity, 1 request of 24 was
   cancelled, and those that divide by an entity's own chunks took 4.2 to 4.8 s at the median; by entity type, 2.6 to
@@ -132,7 +138,50 @@ The scopes' rows take the links as they were drawn, and both links only up to 20
   clause read `within: document`, its three documents; the longest of them read on by `next` in seven answers, each of
   its 32 chunks once; a search inside the same scope stays in it.
 
+### Read again after the review (2026-12-25)
+
+The review of this package's pull request found that the tool read less than the criteria named beside the rules, and
+that part of the service was corrected after the runs above. The tool was extended, the stand was built from the
+corrected branch, and the parts that the changes touch were read again on the same 263 scopes. The rules stand as
+committed.
+
+| Read | What is new in it | Result |
+|---|---|---|
+| Rule 5, the scopes' texts | each scope with 0 to 3 neighbours, held to the chunks and neighbours that the views give, in order; `left` counts documents too; each extract holds a chunk that was chosen | no difference in 2,635 extracts, 186 of them with neighbours |
+| Rule 4 inside a scope | an entity that the scope mentions is asked by its own name, and what comes counts its chunks as the facet by entity does | no difference over 263 scopes |
+| Rule 8 and the other modes of a search | in `bridge` and `hybrid` mode nothing outside the scope comes, but the bridges of a search that may reach the corpus; each result says whether it lies inside | 789 searches, 23,119 results, none wrong and none refused; 6,542 bridges outside, each marked so |
+| Rules 1 to 3 and 6 | nothing: the facet's statement lost three fences, and a scope's words are split anew | no difference in 2,952 pages, 154,833 items, 283 nodes and 263 searches; 2 more pages, both by entity, were cancelled at the timeout |
+| Rule 7 | nothing: a question's vector is held to have a direction | 600 searches, 32,341 results, equal to the older release's |
+
+The review of the reading itself had found, on a small corpus, an extract that ended with neighbours alone, before the
+first chunk that was asked for. That was corrected before this reading.
+
+### Rule 8 at the last reading
+
+Two pages of one facet by entity, over a scope of 3,950 chunks and under both links, were cancelled at five seconds. To
+see whether that was chance, the 440 requests by entity of rule 1 were sent twice more, one at a time: **4 of 440 were
+cancelled each time**, over scopes of 1,653 to 44,052 chunks, all of them under `name` or both links.
+
+- **Where the time goes.** The statements of five such requests, run at the database without the service, took 1.4 to
+  4.6 s, and 60 to 90 % of it went to counting each entity's own chunks: 350,000 to 810,000 look-ups of whether a linked
+  chunk is current. The widest scopes are thus within half a second of the timeout on a quiet database.
+- **What is not explained.** The same request takes up to three times longer at one reading than at another: the facet
+  over 3,950 chunks took 1.9 to 2.1 s when it was timed alone. The host ran other programs too. What slowed it was not
+  found.
+- **It is not the correction.** The statement with its three former fences and without them took the same time over 48
+  scopes of 1,000 chunks and more.
+- **Counting all entities in one pass would not mend it**: 2.0 s for the links by `name` and 2.5 s for both, against
+  the 2.4 to 3.1 s that the look-ups take over a wide scope.
+
+So a facet by entity under `name` or both links may be refused with `dependency_unavailable`, and a caller may ask
+again, count by `mention`, or order by `chunks`. None of the 146 requests by `mention` was cancelled in either pass. The
+design's answer is stored counts of each entity's own chunks by link ([Toolset
+§9](../agent/01-toolset-ssd.md#9-non-functional-requirements)).
+
 ### What it does not say
+
+The order of a node's documents under rule 3 is not compared, only the documents and their counts. A name is asked as
+the registry holds it, in no other case form. Both are tests on the fixture's corpus.
 
 One corpus, of 44,066 chunks, on a stand that served nothing else; this package's tests ran on the same host beside the
 second run, so its times are not of a quiet machine. Dates and kinds are made up. The order of the topics found for a
