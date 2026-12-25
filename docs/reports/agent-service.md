@@ -46,3 +46,34 @@ probe stays within its 50. Nothing about the default is decided by it.
 | # | Rule | Passes when |
 |---|---|---|
 | 6 | A thinking block of that model goes back and is taken | at least one turn sent back holds one, equal to what came, and rule 5 holds. If no turn thinks at that effort either, the first live exchange of that model before gate 3 reads it |
+
+### Results (2026-12-25)
+
+46 requests that were answered, 0.15 USD at list prices. A first run sent 20 requests that the provider refused, since
+the tool was given no valid key; it measured nothing and is not counted.
+
+| Over the turns of calls | `claude-haiku-5-5`, `medium` | `claude-sonnet-5-5`, `medium` | `claude-sonnet-5-5`, `high` |
+|---|---|---|---|
+| exchanges, requests | 5, 16 | 5, 15 | 5, 15 |
+| turns of calls | 11 | 10 | 10 |
+| hold a thinking block | 7 | 0 | 0 |
+| of them, show it in `reasoning` | 7 | – | – |
+| hold text beside the calls | 8 | 5 | 7 |
+| hold either | 9 | 5 | 7 |
+| exchanges that gave the right answer | 5 of 5 | 5 of 5 | 5 of 5 |
+| seconds a request, median and most | 2.5, 3.8 | 1.9, 2.9 | 1.9, 3.3 |
+| USD | 0.006 | 0.088 | 0.056 |
+
+| # | Read | |
+|---|---|---|
+| 1 | not met by either model: 7 of 11 turns, and none | rules 2 and 3 decide |
+| 2 | does not apply: no turn held a thinking block without its text | `updates` is not asked for, and no beta header is sent |
+| 3 | applies to both: where a model thought, it showed it | `summarized` stands, and the canvas rests on `content` for the other turns |
+| 4 | both models take one value | `summarized` is the default in the gateway's code, for a request with tools on a route that thinks |
+| 5 | holds: 10 of 10 replays accepted, 15 of 15 turns sent back as they came, 10 of 10 later requests read the cache, 5 of 5 exchanges ended in a text | the adapter stands |
+| 6 | not met: at `high` no turn thought either. The other parts of rule 5 hold again | a thinking block of `claude-sonnet-5-5` sent back is read in that model's first live exchange, before gate 3 |
+
+**What it means for the page.** On easy questions a turn often has nothing to show beside its calls: 2 of 11 turns on the
+first model, 5 and 3 of 10 on the second. Both said a sentence before the first set of calls and tended to leave it out
+before the second, though the system text asks for one before "a set of tool calls". The agent's system text (A5.8) says
+that the later sets have one too, and gate 2 counts it. A turn that has neither shows its calls alone, which is no error.
