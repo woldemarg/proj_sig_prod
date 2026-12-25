@@ -59,6 +59,7 @@ FAILED = 'event: error\ndata: {"error": {"code": "rate_limited", "message": "cut
         (httpx.Response(200, text=chunk(None, "length", USAGE) + "data: [DONE]\n\n"), ("", "length", USAGE)),
         (httpx.Response(200, text=chunk("Hel") + FAILED), ("rate_limited", True)),  # the event's own error
         (httpx.Response(200, text=chunk("Hel") + chunk("lo.")), ("upstream_error", True)),  # no last chunk
+        (httpx.Response(200, text=chunk("Hel") + chunk(None, "stop")), ("upstream_error", True)),  # one without usage
         (
             httpx.Response(422, json={"error": {"code": "content_rejected", "message": "no", "retryable": False}}),
             ("content_rejected", False),
@@ -109,10 +110,23 @@ def test_a_retryable_failure_before_any_text_is_sent_again_and_one_after_it_is_n
     assert (raised.value.code, answers) == ("rate_limited", [busy])  # text had come: one attempt
 
 
+def test_a_request_is_sent_again_after_pauses_that_double_and_is_announced_each_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
+    answers, pauses, begun = [busy, busy, busy, httpx.Response(200, json={"ok": True})], list[float](), list[int]()
+    monkeypatch.setattr(gateway.time, "sleep", pauses.append)
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answers.pop(0)))
+    said = gateway.request(
+        client, "POST", "/x", {}, deadline=time.monotonic() + 60, before=lambda: begun.append(len(answers))
+    )
+    assert (said, pauses, begun) == ({"ok": True}, [0.5, 1.0, 2.0], [4, 3, 2, 1])
+
+
 def test_a_streamed_turn_gives_what_it_shows_and_then_its_closing_chunk_and_is_not_asked_again_once_it_showed() -> None:
     message = {"role": "assistant", "content": "Hello.", "replay": {"role": "assistant"}}
     last = json.loads(chunk(None, "stop", USAGE).removeprefix("data: "))
-    last["choices"][0] |= {"message": message}
+    last["choices"][0] |= {"message": message, "delta": {"role": "assistant"}}  # as a server that streams no turn sends
     thought = chunk().replace('"delta": {}', '"delta": {"role": "assistant", "reasoning": "So."}')
     busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
     good = httpx.Response(200, text=thought + chunk("Hello.") + f"data: {json.dumps(last)}\n\ndata: [DONE]\n\n")

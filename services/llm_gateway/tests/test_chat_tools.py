@@ -215,8 +215,14 @@ def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(
 
     def provider(request: httpx2.Request) -> httpx2.Response:
         sent.append(json.loads(request.content)["messages"])
-        lines = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in next(answers))
+        events = [one for event in next(answers) for one in (event, *empty(event))]
+        lines = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
         return httpx2.Response(200, text=lines, headers={"content-type": "text/event-stream"})
+
+    def empty(event: dict[str, Any]) -> list[dict[str, Any]]:  # a piece of no text, as the recorded thinking has
+        if event.get("content_block", {}).get("type") != "text":
+            return []
+        return [{"type": "content_block_delta", "index": event["index"], "delta": {"type": "text_delta", "text": ""}}]
 
     def played(base_url: str, key: str) -> anthropic.AsyncAnthropic:
         carried = httpx2.AsyncClient(transport=httpx2.MockTransport(provider))
@@ -228,7 +234,10 @@ def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(
         for results in [*rest[1::2], None]:
             body = ASK | {"messages": history, "stream": stream}
             response = client.post("/v1/chat/completions", headers=AS_AGENT, json=body)
-            answer = streamed(response)[1] if stream else response.json()
+            shown, answer = streamed(response) if stream else ([], response.json())
+            assert all(
+                delta.get("content") for delta in shown[:-1]
+            )  # nothing is shown before there is something to show
             [choice], message = answer["choices"], answer["choices"][0]["message"]
             ends.append((choice["finish_reason"], len(message.get("tool_calls", []))))
             usage.append(answer["usage"])

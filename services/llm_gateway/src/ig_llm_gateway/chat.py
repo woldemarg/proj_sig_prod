@@ -229,7 +229,7 @@ async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
                 if event.type == "text" and event.text:
                     said = events.current_message_snapshot
                     yield Piece(said.id, said.model, event.text)
-                elif event.type == "thinking" and event.thinking and call.tools:
+                elif event.type == "thinking" and event.thinking:  # shown for a request with tools alone
                     said = events.current_message_snapshot
                     yield Piece(said.id, said.model, "", reasoning=event.thinking)
             message = await events.get_final_message()
