@@ -178,7 +178,8 @@ def test_an_answer_includes_a_table_as_long_as_a_workspace_holds() -> None:
 
 def test_the_model_is_told_when_the_graph_moved_on_since_its_notes() -> None:
     old = note("findings/t.md", "A [chunk:1].", basis=Basis(epoch=2, run_id=None))
-    for held, told in ((earlier(old), True), (earlier(note("findings/t.md", "A.", basis=Basis(**BASIS))), False)):
+    new = note("findings/u.md", "A.", basis=Basis(**BASIS))  # the newest basis among the notes counts
+    for held, told in ((earlier(old), True), (earlier(new, old), False)):
         model = Model(LOOK, says("An answer."))
         _, kept = turned(model, kept=held)
         assert (prompt.MOVED in model.sent[1]["messages"][-1]["content"]) == told

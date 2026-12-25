@@ -226,6 +226,9 @@ def test_a_chain_keeps_its_order_when_a_note_of_it_is_renamed_or_deleted() -> No
     assert order() == ["a", "c"] and space.notes["findings/c.md"].continues == "findings/a.md"
     did(space, "delete", path="findings/a.md")
     assert space.notes["findings/c.md"].continues is None
+    did(space, "view", path="findings/c.md")
+    did(space, "delete", path="findings/c.md")
+    assert not space.at_hand(3000)  # nothing is left of what was written, opened and deleted
 
 
 def test_a_note_is_renamed_within_its_folder_and_to_a_free_path() -> None:
