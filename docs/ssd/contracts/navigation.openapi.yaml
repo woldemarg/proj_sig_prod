@@ -650,11 +650,11 @@ paths:
     post:
       tags: [search]
       operationId: searchEntities
-      x-implemented-in: A3
       description: >
-        (`reader`) Entities by name (docs/agent/01-toolset-ssd.md §5.4). The name is brought to the shared word form,
-        and matches in this order: `exact`, a form of the entity equals the name's words, or the entity's own name
-        equals the name as written, letter case aside; `words`, a form holds every word of the name as a whole word, in
+        (`reader`) Entities by name (docs/agent/01-toolset-ssd.md §5.4). The name loses its leading article and
+        the marks around it, as a mention does in the registry, is brought to the shared word form, and matches in this
+        order: `exact`, a form of the entity equals the name's words, or the entity's own name equals the name, letter
+        case aside; `words`, a form holds every word of the name as a whole word, in
         any order; `prefix`, every word of the name begins a word of a form. Within a match, entities come by
         `mention_degree`, highest first, then by id. With a `scope`, `chunks` counts the scope's chunks linked to the
         entity by a `mention`, and an entity with none is left out; without one it is the `mention_degree`. An entity

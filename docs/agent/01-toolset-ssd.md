@@ -351,19 +351,20 @@ The registry by name. The way in for a question that starts from a name.
 | Input | `name`, `labels?`, `scope?`, `limit` |
 | Output | `scope_size?`, `resolved?`, `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis` |
 
-The name is brought to the shared word form (`words` in `ig_common.forms`), as a question's names are in the bridge
-search, so a name's case forms meet its form
-([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)). Three matches, in this order:
+The name is read as the registry reads a mention: without a leading article and the marks around it, then brought to
+the shared word form (`canon` and `words` in `ig_common.forms`). So a name copied from a text meets its form, as its
+case forms do ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)), but for a form the dictionary reads
+as another word. Three matches, in this order:
 
-- `exact`: a form of the entity equals the name's words, or the entity's own name equals the name as written, letter
-  case aside;
+- `exact`: a form of the entity equals the name's words, or the entity's own name equals the name, as written or as the
+  registry reads it, letter case aside;
 - `words`: a form holds every word of the name as a whole word, in any order;
 - `prefix`: every word of the name begins a word of a form, so a stem or a shortened name meets its longer forms.
 
 The second half of `exact` is for the entities no form leads to. [Existing] The registry's contract shows the forms
 that name projection uses: long enough, of six words at most, not a number. [Measured] On the lifelong demonstration's
 corpus 1,165 of 89,963 mentioned entities (1.3 %) have none, most of them longer than six words. ponytail: that half
-takes the name as written, not its lemmas.
+takes the name's letters, not its lemmas.
 
 Within a match, entities come by `mention_degree` descending, then by id. `name` is the canonical form; `label` the
 entity's type. With a `scope`, `chunks` counts the scope's chunks linked to the entity by a `mention`, and entities

@@ -14,20 +14,9 @@ them, a page's otherwise; stored counts when a corpus makes that slow.
 from typing import Annotated, Any, Literal
 
 from ig_common import http
-from pydantic import AfterValidator, Field
+from pydantic import Field
 
-from ig_navigation.scope import (
-    BELONGING,
-    DOCUMENTS,
-    LINKED,
-    OF_CHUNKS,
-    OF_LINK,
-    UNDER,
-    Compiled,
-    Scope,
-    Strict,
-    sendable,
-)
+from ig_navigation.scope import BELONGING, DOCUMENTS, LINKED, OF_CHUNKS, OF_LINK, UNDER, Compiled, Label, Scope, Strict
 
 By = Literal["document", "concept", "community", "entity", "label", "chunk"]
 Order = Literal["chunks", "of_item", "own", "date"]
@@ -47,7 +36,7 @@ class FacetRequest(Strict):
     scope: Scope
     by: By
     level: Literal[1, 2] | None = None
-    labels: Annotated[list[Annotated[str, AfterValidator(sendable)]] | None, Field(min_length=1, max_length=25)] = None
+    labels: Annotated[list[Label] | None, Field(min_length=1, max_length=25)] = None
     link: Literal["mention", "name", "any"] | None = None
     order: Order | None = None
     limit: Annotated[int | None, Field(ge=1)] = None

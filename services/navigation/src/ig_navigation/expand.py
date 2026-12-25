@@ -239,6 +239,7 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (
 
 NODE_REF = r"^(chunk|entity|concept|community):[1-9][0-9]*$"
 NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
+NodeStatus = Literal["active", "merged", "split", "dormant", "retired"]
 BIGINT = 2**63 - 1  # the largest id
 Ref = tuple[str, int]  # a node's type and id
 Edge = tuple[Relation, Ref, Ref]  # relation, source, target

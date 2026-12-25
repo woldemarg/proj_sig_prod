@@ -33,7 +33,6 @@ LATER = {
     "llm-gateway": [],
     "navigation": [
         ("A3", "post /v1/corpora/{corpus_id}/chunks:read"),
-        ("A3", "post /v1/corpora/{corpus_id}/entities:search"),
         ("A3", "post /v1/corpora/{corpus_id}/nodes:search"),
     ],
 }

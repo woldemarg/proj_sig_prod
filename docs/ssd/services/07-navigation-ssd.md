@@ -165,6 +165,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
+| `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -213,6 +214,11 @@ entity, entity type or chunk. What an item shows, its three numbers and the orde
 [Toolset §5.5](../../agent/01-toolset-ssd.md); section 7.6 says how they are counted. An option that the dimension does
 not have, an order it does not know and a cursor this API did not give are `invalid_request`. A page holds `limit`
 items, all that the setting allows when it is left out, and never more than `IG_NAVIGATION_MAX_NODES`.
+
+[Proposed, PL-151] `POST /entities:search` finds entities by name, in a corpus or in a scope: the way in for a question
+that starts from a name. The answer is candidates in the order of the [Toolset §5.4](../../agent/01-toolset-ssd.md), at
+most as many as a facet's page, and has no cursor: a name that meets more is a name to narrow, by its words, by `labels`
+or by a scope. Section 7.7 says how a name is matched.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -582,6 +588,29 @@ narrow scope too. An item's own chunks are counted at each call, a page's or, wh
 item's, so a facet by entity grows with the links. Stored counts by topic, community and entity type when a corpus
 makes that slow.
 
+### 7.7 Entities by name
+
+[Proposed, PL-151] One statement, as a facet's (`ig_navigation.entities`).
+
+- **Two sides.** The name is read as the registry reads a mention ([03 §3.2](03-entity-ssd.md#32-resolution-profiles)):
+  its leading article and the marks around it are dropped, so that a name copied from a text meets the entity made of
+  it. Its words, in the form that entities, texts and questions share (`ig_common.forms`), are held against the corpus's
+  forms: equal, `exact`; every word whole and in any order, `words`; every word the beginning of one of the form's,
+  `prefix`. The name itself, as written and as the registry reads it, letter case aside, is held against the entities'
+  own names, an `exact` match too: a name longer than six words, shorter than the profile's bound or all digits has no
+  form that the contract shows ([03 §3.2](03-entity-ssd.md#32-resolution-profiles)). An entity comes once, by its best
+  match. A name without a letter or a digit has no words and meets own names alone.
+- **Lemmas.** A Cyrillic word meets another by its lemma, which is taken from the word alone. A case form that the
+  dictionary reads as another word, an adjective's as a verb's, does not meet the name; its `prefix` match on a stem
+  does.
+- **Inside a scope** `chunks` is the count of a facet by entity over `mention` links (section 7.6), by its own
+  statement; an entity that no chunk of the scope mentions is left out. Without one it is the `mention_degree`.
+- **An entity that the graph has not linked**, new since the last epoch, has the degrees 0 and is a `singleton`. A
+  merged one is listed under its own forms with the entity it became in `redirect`.
+
+ponytail: each search reads the corpus's forms and own names whole, about a tenth of a second for 90,000 entities; a
+word index on the forms when a registry is too large for that.
+
 ---
 
 ## 8. Integration requirements
@@ -804,6 +833,9 @@ Acceptance criteria:
    service, for every clause and for random scopes of one to four clauses (`tools/compose/scopes.py`).
 7. [Proposed, PL-150] For the same scopes, a facet by every dimension equals that count in its items, `chunks`, `share`
    and `of_item`, no `of_item` passes 1, and a list read page by page neither repeats nor leaves out an item.
+8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
+   found by its own name, but for a name longer than the 200 characters that a request may hold; inside a scope,
+   `chunks` equals the count of criterion 6's scope.
 
 ---
 

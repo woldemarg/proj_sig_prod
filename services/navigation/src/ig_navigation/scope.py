@@ -49,6 +49,7 @@ DocumentRef = Annotated[str, StringConstraints(pattern=f"^document:{UUID}$")]  #
 IsoDate = Annotated[str, StringConstraints(pattern=DAY)]
 Item = Annotated[str, StringConstraints(min_length=3, max_length=100, pattern=r"^\S+$"), AfterValidator(_item)]
 Word = Annotated[str, StringConstraints(min_length=1, max_length=32), AfterValidator(sendable)]
+Label = Annotated[str, AfterValidator(sendable)]  # an entity type
 
 
 class Strict(BaseModel):
