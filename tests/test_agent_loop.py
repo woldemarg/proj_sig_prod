@@ -149,7 +149,8 @@ def test_a_reply_that_breaks_off_is_taken_back_and_asked_for_once_more() -> None
     given, kept = turned(model)
     assert model.sent[2] == model.sent[1] and kept.answer
     assert marks(kept) == [(2, "again", {"reason": "broken"})] and kept.usage.calls == 2  # it is no other call
-    assert {one.call for one in given if isinstance(one, TurnDelta)} == {2}
+    pieces = [one for one in given if isinstance(one, TurnDelta)]
+    assert {one.call for one in pieces} == {2} and "".join(one.text for one in pieces) == "The first woAn answer."
     assert turned(Model(CUT, BROKEN, says("An answer.")))[1].answer  # nor a second reply that is no answer
     for last, sent, code in (
         (BROKEN, 3, "upstream_error"),
@@ -157,8 +158,8 @@ def test_a_reply_that_breaks_off_is_taken_back_and_asked_for_once_more() -> None
         (says("I", "declined"), 2, "content_rejected"),  # and here nothing would change
     ):
         with pytest.raises(JobFailed) as failed:
-            turned(model := Model(LOOK, last))
-        assert (failed.value.code, len(model.sent)) == (code, sent)
+            turned(model := Model(LOOK, last), kept=(kept := Kept()))
+        assert (failed.value.code, len(model.sent), kept.usage.calls) == (code, sent, 1)
 
 
 @pytest.mark.parametrize("second", [CUT, EMPTY])
