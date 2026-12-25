@@ -11,6 +11,7 @@ from ig_agent.transcript import Answer, State, ToolStep
 from ig_agent.workspace import INCLUDED, PLAN, Workspace, entry
 
 LAST = 10  # calls of the log that a fresh context is shown, as many of them as fit
+TITLED = 40  # characters of a part that its title takes
 
 
 class Earlier(NamedTuple):
@@ -57,23 +58,24 @@ def kept(
     """What every context has; `log` is the calls before it, where a turn goes on or ends in a fresh one."""
     return [
         prompt.QUESTION.format(question=question),
-        part("Your notes, index.md", notes.index(context.index_chars - 40), context.index_chars),
+        part("Your notes, index.md", notes.index(context.index_chars - TITLED), context.index_chars),
         part("Your plan, plan.md", notes.notes[PLAN].body, NOTE),
         part("Earlier in this conversation", recalled(earlier, context.recall_chars), context.recall_chars),
-        part("Your last calls", first([*map(entry, log)], LOG_TAIL - 40), LOG_TAIL),
+        part("Your last calls", first([*map(entry, log)], LOG_TAIL - TITLED), LOG_TAIL),
     ]
 
 
 def opening(
-    question: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
+    question: str, card: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
 ) -> str:
-    """The first message of a context."""
-    return "\n\n".join(filter(None, kept(question, notes, earlier, log, context)))
+    """The first message of a context; `card` is the top of the map."""
+    asked, *others = kept(question, notes, earlier, log, context)
+    return "\n\n".join(filter(None, [asked, part("The top of the map", card, context.card_chars), *others]))
 
 
 def closing(
     question: str, notes: Workspace, earlier: Iterable[Earlier], log: Iterable[ToolStep], context: Context
 ) -> str:
     """The message that the answer at a budget's end is written from."""
-    at_hand = part("Your notes", notes.at_hand(context.notes_chars - 40), context.notes_chars)
+    at_hand = part("Your notes", notes.at_hand(context.notes_chars - TITLED), context.notes_chars)
     return "\n\n".join(filter(None, [*kept(question, notes, earlier, log, context), at_hand, prompt.ANSWER]))

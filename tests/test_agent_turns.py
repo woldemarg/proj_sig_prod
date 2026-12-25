@@ -121,7 +121,7 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
         first = asked(client, session, **STREAM, **{"Idempotency-Key": "k"})
         told = events(first)
         names = [name for name, _ in told]
-        assert names == ["turn", "think", "say", "step", "step", "step", "step", "answer", "done"]
+        assert names == ["turn", "step", "step", "think", "say", "step", "step", "step", "step", "answer", "done"]
         schemas = {"turn": "Turn", "think": "WordsStep", "say": "WordsStep", "step": "ToolStep"}
         for name, data in told:
             valid("agent", (schemas | {"answer": "Answer", "done": "TurnEnd"})[name], data)
@@ -131,13 +131,13 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
 
         stored = ended(client, session, opened["turn_id"])
         rows_ = [data for name, data in told if name in schemas and name != "turn" and data.get("outcome") != "started"]
-        assert sorted(rows_, key=lambda row: row["seq"]) == stored["steps"] and len(stored["steps"]) == 4
+        assert sorted(rows_, key=lambda row: row["seq"]) == stored["steps"] and len(stored["steps"]) == 5
         assert stored["answer"] == dict(told)["answer"] and stored["state"] == end["state"] == "answered"
         assert (end["usage"], end["basis"], end["finished_at"]) == (stored["usage"], BASIS, stored["finished_at"])
         assert (stored["question"], stored["error"]) == ("What is said of A?", None)
 
         again = events(asked(client, session, **STREAM, **{"Idempotency-Key": "k"}))
-        assert [name for name, _ in again] == ["turn", "think", "say", "step", "step", "answer", "done"]
+        assert [name for name, _ in again] == ["turn", "step", "think", "say", "step", "step", "answer", "done"]
         assert again[0][1] == stored | {"steps": []} and [data for _, data in again[1:-1]] == [
             *stored["steps"], stored["answer"]
         ]  # fmt: skip
@@ -169,7 +169,7 @@ def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, s
 
         other = client.post(SESSIONS, json={}, headers={"Idempotency-Key": "s"}).json()["session_id"]
         turn = ended(client, other, begun(client, other))
-        assert [step["code"] for step in turn["steps"]] == ["repair"] and turn["usage"]["calls"] == 2
+        assert [step.get("code") for step in turn["steps"]] == [None, "repair"] and turn["usage"]["calls"] == 2
         answer = turn["answer"]
         assert (answer["text"], answer["citations"]) == ("So it is.", [])
         assert (answer["grounded"], answer["removed"]) == (False, 2)
@@ -214,7 +214,8 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
         files = zipfile.ZipFile(io.BytesIO(packed.content))
         assert sorted(files.namelist()) == ["findings/t.md", "index.md", "log.md", "plan.md"]
         assert files.read("findings/t.md").decode().endswith("| a[^s] |\n| b |\n\n[^s]: chunk:1\n")
-        assert [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()] == ["notes", "notes", "read"]
+        logged = [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()]
+        assert logged == ["notes", "map", "notes", "read", "map"]  # the newest first
 
         refused(client.get(path, headers=OTHER), 404, "not_found")
         refused(client.get(path.replace(session, str(uuid.uuid4()))), 404, "not_found")
@@ -236,7 +237,8 @@ def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: 
         assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), ("One?", False)]
         packed = client.get(f"{SESSIONS}/{other}/workspace", headers={"Accept": "application/zip"})
     files = zipfile.ZipFile(io.BytesIO(packed.content))
-    assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"] and not files.read("log.md").strip()
+    assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"]
+    assert files.read("log.md").decode().count("\n") == 1  # its card alone
 
 
 def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, session: str) -> None:
@@ -250,7 +252,7 @@ def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, sess
         turn = ended(client, session, begun(client, session))
         with connect(url) as conn:
             conn.execute("GRANT UPDATE ON agent.notes TO agent")
-    assert turn["state"] == "failed" and [step.get("tool") for step in turn["steps"]] == [None, "read"]
+    assert turn["state"] == "failed" and [step.get("tool") for step in turn["steps"]] == ["map", None, "read"]
     assert rows(url, "SELECT count(*) FROM agent.notes") == [(2,)]
 
 
@@ -393,7 +395,8 @@ def test_a_cancelled_turn_stops_before_its_next_call_and_keeps_its_steps(url: st
     assert len(held.model.sent) == 1
     with served(url, held.model) as client:
         stored = ended(client, session, turn)
-        assert (stored["state"], stored["steps"], stored["answer"], stored["error"]) == ("cancelled", [], None, None)
+        assert (stored["state"], stored["answer"], stored["error"]) == ("cancelled", None, None)
+        assert [step["tool"] for step in stored["steps"]] == ["map"]  # what was there before the call
         assert client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel").json()["state"] == "cancelled"  # as it is
         done = ended(client, session, begun(client, session))
         cancelled = client.post(f"{SESSIONS}/{session}/turns/{done['turn_id']}:cancel")
@@ -502,7 +505,8 @@ def test_a_failed_turn_says_why_and_keeps_its_steps(
     assert name == "error" and data["error"] == stored["error"]
     error = data["error"]
     assert (error["code"], error.get("details"), error["retryable"]) == (code, reason, retryable)
-    assert stored["state"] == "failed" and any(step["kind"] == "tool" for step in stored["steps"]) == (LOOK in script)
+    tools = [step["tool"] for step in stored["steps"] if step["kind"] == "tool"]
+    assert stored["state"] == "failed" and tools == ["map", *(["search"] if LOOK in script else [])]
 
 
 def test_a_turn_that_the_database_does_not_keep_fails_and_its_words_reach_no_log(
@@ -560,7 +564,7 @@ def test_a_turn_far_past_its_time_loses_its_lease(url: str, session: str, monkey
         stored = ended(client, session, told[0][1]["turn_id"])
         assert (stored["state"], stored["error"]["details"]) == ("failed", {"reason": "interrupted"})
         held.go.set()
-    assert rows(url, "SELECT count(*) FROM agent.steps") == [(0,)] and len(held.model.sent) == 1  # and writes no more
+    assert rows(url, "SELECT seq FROM agent.steps") == [(0,)] and len(held.model.sent) == 1  # and writes no more
 
 
 def test_a_turn_whose_process_stopped_is_ended_by_the_next_request_on_its_session(url: str, session: str) -> None:

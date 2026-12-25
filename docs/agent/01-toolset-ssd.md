@@ -222,11 +222,12 @@ profile, go into one `mentions` clause.
 | [`find_nodes`](#59-find_nodes) | topics and communities by subject | `POST /nodes:search` (new, built) |
 | [`facet`](#55-facet) | counts of the scope over one dimension | `POST /chunks:facet` (new, built) |
 | [`read`](#56-read) | text, within a budget | `POST /chunks:read` (new, built) |
-| [`neighbors`](#57-neighbors) | a node's neighbours by relationship | `GET /nodes/{node_ref}/neighbors`, `GET /subgraph` |
+| [`neighbors`](#57-neighbors) | a node's neighbours | `GET /nodes/{node_ref}/neighbors` |
 | [`notes`](#58-notes) | the workspace | the agent's own store ([Memory](03-working-memory-ssd.md)) |
 
-`map`, `describe` and `find_nodes` take a node or none, not a scope: they read what is stored for nodes. The other
-graph tools take a scope.
+`map`, `describe`, `find_nodes` and `neighbors` take a node or none, not a scope: they read what is stored for nodes.
+The other graph tools take a scope. The tables below give the operation's answer; what the model is shown of it is [13
+§7.1](../ssd/services/13-agent-ssd.md#71-the-tools).
 
 ### 5.1 `map`
 
@@ -234,14 +235,15 @@ Orientation. The top of the hierarchy, or the parts of one node.
 
 | | |
 |---|---|
-| Input | `parent?` (a community's `node_ref`; without it, the top level), `limit?` |
+| Input | `parent?` (a community's `node_ref`; without it, the top level) |
 | Output | `corpus?`, `nodes[]` `{node_ref, level, size, title, lead, top_terms, entity_counts, entity_counts_partial, documents, summary_state}`, `edges[]` `{source, target, weight}`, `truncated`, `basis` |
 
 [Existing] `GET /map` gives all of it but `corpus`, and [07
 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) defines the fields;
-the tool sends no `bbox`. How the model reads them: `entity_counts` answers "where are the entities of this type
-concentrated" for a whole level in one call; `entities` grows with a node, and `density`, the type's mentions per chunk
-of the node, is the figure to compare nodes by; `edges` are `BRIDGES` between the returned nodes, heaviest first.
+the tool sends no `bbox` and no `limit`: the bound of its result chooses among three forms, as for the card. How the
+model reads them: `entity_counts` answers "where are the entities of this type concentrated" for a whole level in one
+call; `entities` grows with a node, and `density`, the type's mentions per chunk of the node, is the figure to compare
+nodes by; `edges` are `BRIDGES` between the returned nodes, heaviest first.
 
 **A map without descriptions.** [Existing] A node has a `title` and a `lead` only once it is described: by default the
 domains are, in advance, and nothing below them; under a profile of version 2, or a corpus that binds none, there is no
@@ -308,7 +310,9 @@ writes the parts first (`generate`) about 30 ([gates](../reports/node-descriptio
 text under the shipped profile, and may return before it when several domains are asked together under the other.
 [Existing] In a corpus that binds no `summary` profile a node without a text is refused as `conflict` ([06
 §6.1](../ssd/services/06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only));
-the tool turns that into the passport with `state: absent`, and the agent works from passports and text.
+the tool turns that into the passport with `state: absent` and the reason (`why`), and the agent works from passports
+and text. A text that is there is given whatever the request came to, and the reason only where the model asked for
+another.
 
 ### 5.3 `search`
 
@@ -393,7 +397,7 @@ The scope's chunks counted over one dimension. This is the tool that moves betwe
 
 | | |
 |---|---|
-| Input | `scope`, `by` (`document`, `concept`, `community`, `entity`, `label`, `chunk`), `level?` (1 or 2, with `community`; default 2), `labels?` (with `entity`), `link?` (with `entity` and `label`; default `mention`), `order?` (`chunks`, `of_item`, `own`, or `date` with `document`; default `own` with `entity`, else `chunks`; none with `chunk`), `limit`, `cursor?` |
+| Input | `scope?` (left out, the whole corpus), `by` (`document`, `concept`, `community`, `entity`, `label`, `chunk`), `level?` (1 or 2, with `community`; default 2), `labels?` (with `entity`), `link?` (with `entity` and `label`; default `mention`), `order?` (`chunks`, `of_item`, `own`, or `date` with `document`; default `own` with `entity`, else `chunks`; none with `chunk`), `limit`, `cursor?` |
 | Output | `scope_size`, `resolved`, `items[]`, `total`, `truncated`, `next_cursor`, `basis` |
 
 An item, by `by`:
@@ -486,14 +490,15 @@ A node's links in the graph.
 
 | | |
 |---|---|
-| Input | `node_ref`, `relation` (a relationship name of [10 §2.1](../ssd/infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit`; or `seeds`, `hops`, `relations` |
+| Input | `node_ref`, `limit` |
 | Output | `nodes[]`, `edges[]`, `truncated`, `basis` |
 
-[Existing] as built ([07 §7.4](../ssd/services/07-navigation-ssd.md#74-bounded-expansion)). The agent's uses: `BRIDGES`
-from a community, to learn which domains border it; `RELATED_TO` from a concept; `CO_MENTIONED` from an entity, which
-has no weight, so `facet` by `entity` over the entity's chunks is the weighted form of the same question. Each node's
-title or name comes with the answer, as its `label` (T5): a chunk's document and an entity's form do today, and a
-concept's and a community's title from increment A5 on.
+[Existing] as built ([07 §7.4](../ssd/services/07-navigation-ssd.md#74-bounded-expansion)). The node's kind says which
+link is meant: `BRIDGES` from a community, to learn which ones border it; `RELATED_TO` from a concept; `CO_MENTIONED`
+from an entity, which has no weight, so `facet` by `entity` over the entity's chunks is the weighted form of the same
+question. Each node's title or name comes with the answer, as its `label` (T5). A walk over other links or of more than
+one step (`GET /subgraph`) is not offered: `facet` in a scope and `read` lead from a node to its entities, documents and
+text.
 
 ### 5.8 `notes`
 
@@ -662,14 +667,15 @@ server are one code path with two callers.
 ## 8. What a tool result looks like to the model
 
 1. **Short and flat.** A result is JSON of at most the profile's `result_chars` ([Runtime
-   §3.1](04-agent-runtime-ssd.md#31-agent-profile)); the agent trims `limit` to keep it so and says what it trimmed.
-   `read` is the one exception: its text is bounded by its own `max_chars`, and its result by the profile's
+   §3.1](04-agent-runtime-ssd.md#31-agent-profile)); the catalogue cuts a listing at an item and says how many of how
+   many fit; a page of `facet` is asked for again as long as what fits, so that its cursor goes on from the last item
+   shown. `read` is the one exception: its text is bounded by its own `max_chars`, and its result by the profile's
    `read_chars`. The results of one step together stay within the profile's `step_chars`, so a call made beside many
    others returns less ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)).
 2. **Counts open it**: `scope_size`, `total`, `truncated`; and of a listing that is cut how many of its items fit.
-3. **References are ready to use**, with the name beside each. No vector, hash or internal sequence is returned.
-   A document comes with its `date` and `kind` where its metadata holds them (section 4.2), null where it does not:
-   the model sees how recent a source is, and of what sort, without asking.
+3. **References are ready to use**: an item names itself in `ref`, with its name or title beside it. No vector, hash or
+   internal sequence is returned. A document comes with its `date` and `kind` where its metadata holds them (section
+   4.2), null where it does not: the model sees how recent a source is, and of what sort, without asking.
 4. **A failure is the common error object**
    ([10 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)), with what to do: a scope too large to
    answer in time says to narrow it; an unknown reference names itself.

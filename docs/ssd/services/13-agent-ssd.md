@@ -88,10 +88,11 @@ A turn takes its profile and the route's window as they are when it starts, and 
 cannot run (`conflict`, `details.keys` naming the keys that it cannot: `prompt.version`, or `tools` where one is not
 known or `notes` is not among them) or that fails one of the four rules of the window ([the Runtime,
 §3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
-(`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. With the three
-tools and version 1 of the text, which take 10,956 characters or 4,980 tokens as the profiles estimate, all three fit;
-the least room is 227 tokens, under rule 1 in `window-32k`. Every profile offers `notes`: what a turn leaves a context
-with is in them.
+(`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. Every profile
+offers `notes`: what a turn leaves a context with is in them. The two for the larger windows offer all nine tools, which
+take 19,715 characters with version 1 of the text, or 8,961 tokens as the profiles estimate. With them `window-32k`
+would fail rule 2, so it offers `search`, `read`, `find_entities` and `notes`, and the text leaves out the paragraphs on
+the others: 12,247 characters, 5,567 tokens. All three fit; the least room is 24 tokens, under rule 2 in `window-32k`.
 
 ---
 
@@ -177,28 +178,44 @@ same tools for another agent would copy nothing of it.
 
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
-| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `scope_size` and `resolved` (with a scope), `mode_used` | `results`: `chunk_ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
-| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `scope_size` and `resolved` (with a scope), `chars`, `truncated`, `left` | `extracts`: the document, `chunks`, `complete`, `next`, the text |
+| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `mode_used` | `results`: `ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
+| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `chunks`, `complete`, `next`, the text |
+| `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
+| `find_nodes` | `POST /nodes:search` | `mode_used`, `total` | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
+| `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |
+| `map` | `GET /map`; for the top also `GET /status/documents` and `GET /status/entity-types` | `corpus` (the top): its documents, chunks, dates, kinds and types of entity | `nodes`, and `borders` between them, the strongest first |
+| `describe` | `POST /nodes/{node_ref}/summary`, then `GET /nodes/{node_ref}` | the node's title, size, place and state | the `text`, its `sources` by the numbers of its marks, `coverage`, `links`; `terms`, `passages` and `entities` of the passport |
+| `neighbors` | `GET /nodes/{node_ref}/neighbors` | `relation` | `nodes`: `ref`, `title`, `size`, `weight` |
+
+`scope_size` and `resolved` come first wherever a scope or a `parent` is given. An item names itself in `ref`, and what
+a node is called is its title or, without one, its three leading terms.
 
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
   enforced. A call that breaks it is not sent, and is told the first three wrong fields and what each takes. A clause of
   a scope is read as the form whose one key it holds, so its error is that form's alone. A tool that takes a scope is
-  sent `strict: false` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
+  sent `strict: false` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)); the four that take none are strict,
+  and hold nothing that a provider refuses there: a bound on a number is said in words and held here.
 - **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
   the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
   and the others refer to that one.
 - **The bound.** A result, a failure among them, is one line of JSON of at most the characters it is called with, which
-  are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many fit and what makes room. Of
-  the references read as others, each with all it became, a result shows the first ones, at most twenty and at most a
-  quarter of its bound, and their number; a document's title is cut at 200 characters. A reading is not cut: navigation
-  is asked for nine tenths of the bound, the rest being for the JSON around the text, and where that takes more, as
-  around many short extracts, for less, three times at most and the last time for less than half in proportion, since
-  the JSON around one text does not shrink with it (`too_large` where even that does not fit). So `left` and `next` say
-  where to read on, and where the room and not the model's own `max_chars` ended the reading, `cut` says that fewer
-  calls leave more. In one case the rest of a text is not reached so: navigation cuts a first chunk that is longer than
-  the whole budget and goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is
-  to be read alone with more room.
+  are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many fit and what makes room; a
+  page of `facet` is asked for again as long as what fits, three times at most, so that its cursor goes on from the last
+  item shown. `map` comes in the fullest of three forms that fits, and a description loses the names of its entities
+  first, then its passages and entities, then all but its text, and only then a part of that. Of the references read as
+  others, each with all it became, a result shows the first ones, at most twenty and at most a quarter of its bound, and
+  their number; a document's title is cut at 200 characters. A reading is not cut: navigation is asked for nine tenths
+  of the bound, the rest being for the JSON around the text, and where that takes more, as around many short extracts,
+  for less, three times at most and the last time for less than half in proportion, since the JSON around one text does
+  not shrink with it (`too_large` where even that does not fit). So `left` and `next` say where to read on, and where
+  the room and not the model's own `max_chars` ended the reading, `cut` says that fewer calls leave more. In one case
+  the rest of a text is not reached so: navigation cuts a first chunk that is longer than the whole budget and goes on
+  after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is to be read alone with more
+  room.
+- **A description that is not there is written on request**, and the tool waits for it: it reads the node again every
+  two seconds, for as long as `limits.describe_seconds` and the turn's time allow. Then the node answers by its passport
+  with `state: generating`, and so does one whose text cannot be written, with `why`.
 - **Beside the text for the model** a result has its sizes by name, the epoch and the run it was computed from, and the
   references it gave, each once, with whether its text was given too, for which it may be cited (a chunk that `search`
   lists is `read`, for its snippet; [Runtime §5](../../agent/04-agent-runtime-ssd.md)): what a turn's step shows, and
@@ -219,7 +236,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 
 | Node | Does | Goes on to |
 |---|---|---|
-| `opened` | begins a history, the first of a turn or the one after a hand-off, from the question and the notes (section 7.5) | `model` |
+| `opened` | begins a history, the first of a turn or the one after a hand-off, from the question, the top of the map and the notes (section 7.5) | `model` |
 | `model` | one request with `tool_choice: auto` | `check` with an answer; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
 | `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
 | `tools` | runs the reply's calls and appends their results | `model` |
@@ -253,8 +270,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **A failure of a tool is the model's to deal with**, navigation out of reach among them; the turn goes on. A failure
   of the gateway that the turn's time does not outlast ends the turn, with its code; one that would read as the reader's
   fault, such as a refused service token, is `internal_error`.
-- **The basis** of a turn is the newest epoch and run that a result named. When it changes during the turn, or the first
-  one is not that of the session's newest note, a `mark` and a line to the model say so.
+- **The basis** of a turn is the newest epoch and run that a result named. When it changes during the turn, or the one
+  that the turn opens with is not that of the session's newest note, a `mark` and a line to the model say so.
 
 ### 7.3 A turn's life
 
@@ -329,14 +346,16 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   with the rule and changes nothing. The refusal's code says which kind it was: `unread`, `unsourced`, `too_long`,
   `conflict`, `not_found` or `invalid_arguments`. A reference in the body is listed among the `sources` by itself; the
   model names a source only for a footnote.
-- **A context opens** with the question, the index of the notes, the plan and the session's earlier turns, each within
-  what the window's rules count for it (section 3.1). Of the index the newest lines that fit, and the number of the
-  older notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its
-  answer at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and
-  as many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused.
-- **An answer at a budget's end** is written from the same, the last calls among them, and the notes themselves within
-  `context.notes_chars`: whole, those the turn wrote, the last one first, and after them those it opened; what does not
-  fit is named.
+- **A context opens** with the question, the top of the map, the index of the notes, the plan and the session's earlier
+  turns, each within what the window's rules count for it (section 3.1). The top is what the tool `map` gives without a
+  `parent`, read once in a turn and kept as its first step, so that an answer may cite what it named; where it could not
+  be read, its place says why and the turn goes on. Of the index the newest lines that fit, and the number of the older
+  notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its answer
+  at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and as
+  many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused.
+- **An answer at a budget's end** is written from the same but the map, the last calls among them, and the notes
+  themselves within `context.notes_chars`: whole, those the turn wrote, the last one first, and after them those it
+  opened; what does not fit is named.
 - **A table is included** by a line of the answer that holds a note's path in double square brackets. It stands for the
   note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches
   it, a footnote's mark written as the reference it stands for, and `citations` numbers the marks of the copies where

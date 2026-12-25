@@ -16,9 +16,10 @@ from ig_common.scope import Ref, Scope, Strict
 from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, ValidationError, WithJsonSchema
 
 from ig_agent import catalogue
-from ig_agent.catalogue import Described, Result, clipped, spelt
+from ig_agent.catalogue import Described
 from ig_agent.ledger import UNKNOWN, Checked, Ledger
 from ig_agent.profile import NOTE
+from ig_agent.results import Result, clipped, failed, fitted, spelt
 from ig_agent.transcript import Basis, Generated, Inclusion, NoteType, Source, StepRef, StoredNote, ToolStep
 
 PLAN, INDEX, LOG = "plan.md", "index.md", "log.md"
@@ -364,9 +365,9 @@ class Workspace:
             now = self._after(asked, was, basis)
             now = now and sound(now, ledger)
         except ValidationError as error:
-            return catalogue.failed("invalid_arguments", catalogue.told(error), bound)
+            return failed("invalid_arguments", catalogue.told(error), bound)
         except ApiError as error:
-            return catalogue.failed(error.code, error.message, bound)
+            return failed(error.code, error.message, bound)
         self._put(was, now)
         done = {"path": asked.path, "done": DONE[asked.command]}
         if now is None:
@@ -461,7 +462,7 @@ class Workspace:
             if all(word in "\n".join(rows).casefold() for word in words):
                 first = next((row for row in rows if any(word in row.casefold() for word in words)), note.title)
                 found.append({"path": note.path, "title": note.title, "line": clipped(first, 200)})
-        content, fit = catalogue.fitted({}, "notes", found, bound)
+        content, fit = fitted({}, "notes", found, bound)
         return Result(content, {"notes": fit})
 
     def _view(self, asked: View, log: Callable[[], Iterable[ToolStep]], bound: int) -> Result:

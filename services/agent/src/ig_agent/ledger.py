@@ -9,7 +9,7 @@ from types import MappingProxyType
 
 from ig_common.scope import REFERENCE
 
-from ig_agent.catalogue import clipped
+from ig_agent.results import clipped
 from ig_agent.transcript import Citation, StepRef
 
 FORMED = re.compile(REFERENCE)
@@ -72,13 +72,13 @@ class Checked:
 
 class Ledger:
     def __init__(self, refs: Iterable[StepRef]) -> None:
-        self.given: dict[str, StepRef] = {}  # under a document the first of its chunks, here and in `read`
-        self.read: dict[str, StepRef] = {}
+        self.given: dict[str, StepRef] = {}  # each as it came first with a title, under a document the first such chunk
+        self.read: dict[str, StepRef] = {}  # the same of those whose text was given
         for one in refs:
             for ref in filter(None, (one.ref, one.document)):
-                self.given.setdefault(ref, one)
-                if one.read:
-                    self.read.setdefault(ref, one)
+                for held in (self.given, self.read) if one.read else (self.given,):
+                    if ref not in held or (one.title and not held[ref].title):
+                        held[ref] = one
 
     def fault(self, ref: str) -> str | None:
         """Why `ref` cannot be cited, if it cannot: what a text says takes its reading, and what the graph says of a

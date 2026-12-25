@@ -14,6 +14,7 @@ import httpx
 import pytest
 import yaml
 from ig_agent import catalogue, navigation
+from ig_agent.results import LEAST
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -71,7 +72,13 @@ def test_the_catalogue_imports_nothing_of_the_loop() -> None:  # criterion 9
     said = subprocess.run(
         [sys.executable, "-c", script.format(names=names)], capture_output=True, text=True, check=True
     )
-    assert set(said.stdout.split()) == {"ig_agent", "ig_agent.catalogue", "ig_agent.navigation"}
+    assert set(said.stdout.split()) == {
+        "ig_agent",
+        "ig_agent.catalogue",
+        "ig_agent.navigation",
+        "ig_agent.nodes",
+        "ig_agent.results",
+    }
 
 
 def keys(schema: Any) -> Iterator[str]:
@@ -202,7 +209,7 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
     assert (said["scope_size"], said["resolved"]) == (*sizes.values(),)
     seed, bridge, _ = said["results"]
     assert seed == {
-        "chunk_ref": "chunk:12",
+        "ref": "chunk:12",
         "rank": 12,
         "score": 0.083,
         "role": "seed",
@@ -230,14 +237,13 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
 def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
     whole, _ = asked(hits(30), "search", {"query": "q", "k": 30})
     assert len(whole.content) > 9000 and whole.counts["results"] == 30 and "cut" not in json.loads(whole.content)
-    for bound in (len(whole.content), len(whole.content) - 1, 3000, 40):
+    for bound in (len(whole.content), len(whole.content) - 1, 3000):
         result, _ = asked(hits(30), "search", {"query": "q", "k": 30}, bound)
         said, shown = json.loads(result.content), result.counts["results"]
-        given = [one["chunk_ref"] for one in said["results"]]
+        given = [one["ref"] for one in said["results"]]
         assert given == [ref["ref"] for ref in result.refs] == [f"chunk:{n}" for n in range(1, shown + 1)]
         assert said.get("cut", "").startswith(f"{shown} of 30 fit") == (bound < len(whole.content))
-        assert len(result.content) <= bound or not shown
-        assert bound < 3000 or len(result.content) > bound - 500  # as many as fit
+        assert bound - 500 < len(result.content) <= bound  # as many as fit
 
 
 def test_references_read_as_others_are_told_of_up_to_a_number() -> None:
@@ -261,7 +267,7 @@ def test_nothing_that_comes_back_is_longer_than_the_bound(monkeypatch: pytest.Mo
         extracts = [one | long for one in answer["extracts"]]
         return httpx.Response(200, json=answer | {"extracts": extracts, "resolved": split})
 
-    for bound in (catalogue.LEAST, 1500, 4000, 12000):
+    for bound in (LEAST, 1500, 4000, 12000):
         for answer, name, arguments, failed in (
             (lists, "search", {"query": "q", "k": 30}, False),
             (reads, "read", {"refs": ["chunk:1"]}, False),
@@ -280,8 +286,8 @@ def test_a_chunk_that_must_be_cut_is_read_within_the_smallest_bound() -> None:
         answer = texts(body, 1, 900).json()
         return httpx.Response(200, json=answer | {"extracts": [answer["extracts"][0] | {"document": titled}]})
 
-    result, sent = asked(cut, "read", {"refs": ["chunk:1"]}, catalogue.LEAST)
-    assert result.error is None and len(result.content) <= catalogue.LEAST and len(sent) == 3
+    result, sent = asked(cut, "read", {"refs": ["chunk:1"]}, LEAST)
+    assert result.error is None and len(result.content) <= LEAST and len(sent) == 3
     assert json.loads(result.content)["extracts"][0]["text"]
 
 
