@@ -558,9 +558,9 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
 - **The log.** An operation that takes a scope, and `GET /status/documents`, write one line for each request, a refused
-  one included: the corpus's id, the operation, its status and seconds, the kinds of the scope's clauses with how many
-  references or words each holds, its size, and whether the answer was cut. No reference, word or name in the corpus is
-  in it.
+  one included: the corpus as the request names it, by its id or an alias, the operation, its status and seconds, the
+  kinds of the scope's clauses with how many references or words each holds, its size, and whether the answer was cut.
+  No reference, word or name in the corpus is in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.
@@ -577,11 +577,11 @@ items and a page of them (`ig_navigation.facet`).
   entity's `mention_degree` count something else and are not used.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
-- **No join the planner could turn into a loop.** On tables without statistics it does, as section 7.5 says, so an
-  entity's links and what an item is are read by an index, a row at a time, and a topic's community and an entity's type
-  once for each and not for each of its chunks. The memberships in topics come from a view that itself joins the topics
-  (`chunk_concepts_v1`); looked up for each chunk, they left the planner that join, and it read every topic for every
-  chunk, on analysed tables too. They are therefore read whole beside the scope's chunks, and those of the scope kept.
+- **From the scope outwards.** The scope is made first; an entity's links and what an item is are looked up from it by an
+  index, and a topic's community and an entity's type once for each and not for each of its chunks. The memberships in
+  topics come from a view that itself joins the topics (`chunk_concepts_v1`); looked up for each chunk, they left the
+  planner that join, and it read every topic for every chunk, on analysed tables too. They are therefore read whole
+  beside the scope's chunks, and those of the scope kept.
 - **Order and pages.** Every order ends in the item's number, so it is total. A cursor is a place in the list, as the
   children's pages have it (section 6.1): each page is counted anew on its own basis, and a reader that sees `basis`
   change begins again. A cursor of the last item's counts would save nothing, since each page counts and orders the
@@ -869,7 +869,8 @@ Acceptance criteria:
 7. [Proposed, PL-150] For the same scopes, a facet by every dimension equals that count in its items, `chunks`, `share`
    and `of_item`, no `of_item` passes 1, and a list read page by page neither repeats nor leaves out an item.
 8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
-   found by its own name; inside a scope, `chunks` equals the count of criterion 6's scope.
+   found by its own name, but for a name longer than the 200 characters that a request may hold; inside a scope,
+   `chunks` equals the count of criterion 6's scope.
 9. [Proposed, PL-152] No reading is longer than its `max_chars`; read on by `next`, a document gives each current chunk
    once, in order, and no extract repeats an overlap of its chunks.
 
