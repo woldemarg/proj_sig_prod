@@ -1865,7 +1865,7 @@ components:
           description: At most `IG_NAVIGATION_MAX_CHARS`, its default; a larger value is taken as that maximum.
     Extract:
       type: object
-      required: [document, chunks, text, complete, next]
+      required: [document, chunks, starts, text, complete, next]
       properties:
         document:
           $ref: '#/components/schemas/DocumentBrief'
@@ -1873,6 +1873,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ChunkRef'
+        starts:
+          type: array
+          items: { type: integer, minimum: 0 }
+          description: >
+            Where in `text` the part of each of `chunks` begins, in characters: what two chunks share stands in the
+            part of the first.
         text: { type: string }
         complete: { type: boolean, description: The extract reached the end of its list and no chunk of it is cut. }
         next:
