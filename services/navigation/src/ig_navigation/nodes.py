@@ -18,6 +18,7 @@ from ig_common.centring import centred
 from ig_common.forms import words
 from pydantic import AfterValidator, Field, StringConstraints
 
+from ig_navigation.expand import parsed, shown
 from ig_navigation.facet import NODE, described
 from ig_navigation.scope import Resolved, Strict, current, sendable
 
@@ -51,12 +52,9 @@ WHERE i.corpus_id = %(corpus)s AND i.status = 'active'
 """
 COSINE = TOPICS.format(measure="1 - (centroid OPERATOR(public.<=>) %(query)s::public.vector) AS score")
 WORDED = TOPICS.format(measure=described("concept"))
-LEVELS = """
-SELECT level FROM analytics_api.communities_v1 WHERE run_id = %(run)s AND community_id = ANY(%(parents)s::bigint[])
-"""
 
 
-def shown(kind: Literal["concept", "community"]) -> str:
+def lookup(kind: Literal["concept", "community"]) -> str:
     """The statement of the nodes `keys`, in their order, as a facet shows them."""
     columns, source = NODE[kind]
     return f"""SELECT x.* FROM unnest(%(keys)s::bigint[]) WITH ORDINALITY AS i (key, place) CROSS JOIN LATERAL (
@@ -106,7 +104,8 @@ def search(
         read = current(conn, corpus, run, [asked.parent])[asked.parent]
         resolved = [] if read == [asked.parent] else [Resolved.model_validate({"from": asked.parent, "to": read})]
         named["parents"] = [ref.partition(":")[2] for ref in read]
-        if any(row["level"] <= asked.level for row in conn.execute(LEVELS, named)):
+        under = shown(conn, corpus, [parsed(ref) for ref in read], run).values()
+        if any(row["counts"]["level"] <= asked.level for row in under):
             raise http.ApiError("invalid_request", f"no node of level {asked.level} is under {asked.parent}")
     if vector:
         means = conn.execute(MEANS, named).fetchone()
@@ -117,7 +116,7 @@ def search(
     found = ranked(topics, asked.level)
     page = found[:limit]
     rows = conn.execute(
-        shown("community" if asked.level else "concept"), named | {"keys": [node["id"] for node in page]}
+        lookup("community" if asked.level else "concept"), named | {"keys": [node["id"] for node in page]}
     )
 
     def above(ref: int | None) -> str | None:

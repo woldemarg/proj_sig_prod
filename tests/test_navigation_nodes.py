@@ -27,20 +27,27 @@ MEANS = {"LATIN": [0.6, 0.0, 0.0, 0.0], "CYRILLIC": [0.0, 0.0, 0.0, 0.9]}
 def mapped(url: str) -> SimpleNamespace:
     """`corpus`, an embedding profile bound, with active topics apart from each other: k1 and k2 in m1 (t1), k6 in m2
     (t1), k7 in m3 (t2), and k8, grown since the served run, in none. The dormant k3 of m2 lies on an axis of its
-    own."""
+    own. Corpus `d` has an active run too, with means of its own and one active topic, beside k1."""
     m = corpus(url)
     bind(url, embedding=ROUTED)
     with connect(url) as admin:
 
-        def grow(ordinal: int, centroid: str) -> int:
+        def grow(ordinal: int, centroid: str, corpus: str = "c", run: Any = m.run) -> int:
             [(concept,)] = admin.execute(
                 "INSERT INTO graph.concepts (corpus_id, growth_run, run_ordinal, centroid, member_count,"
-                " created_batch_seq, updated_batch_seq, status) VALUES ('c', %s, %s, %s, 2, 1, 2, 'active')"
+                " created_batch_seq, updated_batch_seq, status) VALUES (%s, %s, %s, %s, 2, 1, 2, 'active')"
                 " RETURNING concept_id",
-                (m.run, ordinal, centroid),
+                (corpus, run, ordinal, centroid),
             ).fetchall()
             return int(concept)
 
+        [(elsewhere,)] = admin.execute(
+            "INSERT INTO graph.growth_runs (corpus_id, growth_profile, embedding_profile, state, script_means)"
+            " SELECT 'd', growth_profile, embedding_profile, state, %s FROM graph.growth_runs WHERE growth_run = %s"
+            " RETURNING growth_run",
+            (json.dumps({"LATIN": [0.0, 0.5, 0.0, 0.0]}), m.run),
+        ).fetchall()
+        grow(1, "[1,0,0,0]", "d", elsewhere)
         k6, k7, k8 = grow(5, "[0.6,0,0.8,0]"), grow(6, "[0,0,1,0]"), grow(7, "[0,0,0.8,0.6]")
         for concept, centroid in ((m.k1, "[1,0,0,0]"), (m.k2, "[0.8,0.6,0,0]"), (m.k3, "[0,1,0,0]")):
             admin.execute("UPDATE graph.concepts SET centroid = %s WHERE concept_id = %s", (centroid, concept))
@@ -99,12 +106,19 @@ def test_a_community_stands_by_its_best_topic_and_counts_its_topics_among_the_le
 
 
 @needs_database
-def test_topics_come_by_their_cosine_each_with_where_it_stands_in_the_served_run(url: str) -> None:
+def test_topics_come_by_their_cosine_each_with_where_it_stands_in_the_served_run(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     m = mapped(url)
     fake = Gateway()
     fake.vector = lambda _: [2.0, 0.0, 0.0, 0.0]  # k1's direction, of another length
+    in_use: list[int] = []
+    monkeypatch.setattr(api, "POOL_SIZE", 1)  # one connection, which a pool that grows does not count twice
     with client(url, fake) as c:
+        stats = c.app.state.pool.get_stats  # type: ignore[attr-defined]
+        fake.during = lambda: in_use.append(stats()["pool_size"] - stats()["pool_available"])
         found = find(c)
+        assert in_use == [0]  # the gateway is asked with no database connection held
         assert fake.requests == [["some words"]] and found["mode_used"] == "dense" and "resolved" not in found
         assert refs(found) == [f"concept:{k}" for k in (m.k1, m.k2, m.k6, m.k7, m.k8)]  # a tie of 0 by reference
         assert [item["score"] for item in found["items"]] == pytest.approx([1, 0.8, 0.6, 0, 0], abs=1e-6)
@@ -276,8 +290,8 @@ def test_a_request_beyond_the_rules_is_refused_and_a_corpus_without_a_map_has_no
 def test_the_topics_and_a_page_are_read_by_index(url: str) -> None:
     m = mapped(url)
     named = {"corpus": "c", "run": m.r1, "parents": [m.t1], "query": "[1,0,0,0]", "keys": [m.k1]}
-    statements = [(name, getattr(nodes, name), named) for name in ("COSINE", "WORDED", "LEVELS")]
-    planned(url, [*statements, *((kind, nodes.shown(kind), named) for kind in ("concept", "community"))])
+    statements = [(name, getattr(nodes, name), named) for name in ("COSINE", "WORDED")]
+    planned(url, [*statements, *((kind, nodes.lookup(kind), named) for kind in ("concept", "community"))])
     with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row  # type: ignore[assignment]
         assert conn.execute(nodes.MEANS, named).fetchone() == {"means": None}
