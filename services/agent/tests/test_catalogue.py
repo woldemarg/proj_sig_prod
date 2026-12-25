@@ -67,15 +67,11 @@ def hits(count: int, **more: Any) -> Answer:
 
 def test_the_catalogue_imports_nothing_of_the_loop() -> None:  # criterion 9
     script = "import sys, ig_agent.catalogue; print(*(m for m in sys.modules if m.partition('.')[0] in {names}))"
-    names = {"ig_agent", "langgraph", "langchain_core", "psycopg_pool"}
+    names = {"ig_agent", "langgraph", "langchain_core"}
     said = subprocess.run(
         [sys.executable, "-c", script.format(names=names)], capture_output=True, text=True, check=True
     )
-    assert {m for m in said.stdout.split() if not m.startswith("psycopg_pool")} == {
-        "ig_agent",
-        "ig_agent.catalogue",
-        "ig_agent.navigation",
-    }
+    assert set(said.stdout.split()) == {"ig_agent", "ig_agent.catalogue", "ig_agent.navigation"}
 
 
 def keys(schema: Any) -> Iterator[str]:
@@ -98,10 +94,20 @@ def test_each_definition_is_the_gateway_s_and_names_no_corpus_and_no_reader() ->
         Draft202012Validator.check_schema(function["parameters"])
         assert function["strict"] is False  # it takes a scope (Runtime §6.3)
         held = set(keys(function["parameters"]))
-        assert {"scope", "all", "in", "mentions", "text", "dated", "kind", "any", "not"} <= held
         assert not {name for name in held if "corpus" in name or "user" in name or "role" in name}
-        assert "title" not in json.dumps(function["parameters"]) and "null" not in json.dumps(function["parameters"])
-    assert catalogue.definitions(["read"]) == tools[1:]
+        written = json.dumps(function["parameters"])
+        assert not any(word in written for word in ("title", "null", "oneOf"))
+
+
+def test_the_grammar_of_a_scope_stands_once_in_a_request_with_what_each_clause_means() -> None:
+    first, second = (tool["function"]["parameters"] for tool in catalogue.definitions(["search", "read"]))
+    [alone] = catalogue.definitions(["read"])
+    for whole in (first, alone["function"]["parameters"]):
+        assert {"all", "in", "mentions", "text", "dated", "kind", "any", "not"} <= set(keys(whole))
+        assert all(form.get("description") for name, form in whole["$defs"].items() if name != "DateRange")
+    told = second["properties"]["scope"]
+    assert "$defs" not in second and told["type"] == "object" and "as in `search`" in told["description"]
+    Draft202012Validator(second).validate({"scope": SCOPE})
 
 
 SCOPE = {"all": [{"in": ["community:7"]}, {"any": [{"text": ["AB-14"]}, {"mentions": ["entity:5"], "link": "any"}]}]}
@@ -148,17 +154,40 @@ def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> 
     assert told("search", {"query": "q", "k": 101}) == "k: Input should be less than or equal to 100"
     assert told("search", {"quary": "q", "query": "q"}).startswith("quary: Extra inputs are not permitted")
     assert told("search", {"query": "a\0"}).startswith("query: ")
+    assert told("search", ["q"]) == "the arguments: should be an object"
+
+    def scope(value: Any) -> str:
+        said, _, form = told("search", {"query": "q", "scope": value}).rpartition("; ")
+        assert form == catalogue.FORM
+        return said
 
     def clause(value: Any) -> str:
-        return told("search", {"query": "q", "scope": {"all": [{"in": ["chunk:1"]}, value]}})
+        return scope({"all": [{"in": ["chunk:1"]}, value]})
 
+    assert scope([{"in": ["chunk:1"]}]) == "scope: should be an object"
+    assert scope({"in": ["chunk:1"]}) == "scope.in: Extra inputs are not permitted"
     assert clause({"in": ["entity:5"]}).startswith("scope.all[1].in[0]: String should match pattern '^((chunk|concept|")
     assert clause({"mentions": ["entity:5"], "link": "all"}).startswith("scope.all[1].link: Input should be 'mention'")
     assert clause({"in": ["chunk:1"], "link": "any"}) == "scope.all[1].link: Extra inputs are not permitted"
-    takes = "takes one of the keys in, mentions, text"
-    assert clause({"about": ["chunk:1"]}) == clause("chunk:1") == f"scope.all[1]: {takes}, dated, kind, any, not"
-    assert clause({"any": [{"text": ["alp"]}, {"kind": ["k"]}]}) == f"scope.all[1].any[1]: {takes}"
-    assert clause({"not": {"dated": {"from": "2024-01-01"}}}) == f"scope.all[1].not: {takes}, kind"
+    assert clause({"dated": "2024-01-01"}) == "scope.all[1].dated: should be an object"
+
+    def takes(place: str, keys: str) -> str:
+        return f"{place}: takes one of the keys {keys}, each in a clause of its own"
+
+    every = takes("scope.all[1]", "in, mentions, text, dated, kind, any, not")
+    assert clause({"about": ["chunk:1"]}) == clause("chunk:1") == clause({}) == every
+    assert clause({"in": ["chunk:1"], "text": ["alp"]}) == every
+    assert clause({"any": [{"text": ["alp"]}, {"kind": ["k"]}]}) == takes("scope.all[1].any[1]", "in, mentions, text")
+    assert clause({"not": {"dated": {}}}) == takes("scope.all[1].not", "in, mentions, text, kind")
+
+
+def test_what_a_failure_says_is_short_whatever_was_wrong() -> None:
+    result, _ = asked(hits(1), "search", {"query": "q", "scope": {"all": [{"in": ["entity:5"] * 200}]}})
+    assert result.error["message"].count("String should match") == 3 and "; and 197 more; " in result.error["message"]
+    result, _ = asked(hits(1), "search", {"query": "q", "x" * 5000: 1})
+    assert len(result.content) < 300
+    result, _ = asked(lambda _: refusal(404, "not_found", False, message="no " * 5000), "search", {"query": "q"})
+    assert len(result.content) < 1100
 
 
 # A result.
@@ -169,8 +198,8 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
     sizes = {"scope_size": {"chunks": 214, "documents": 9}, "resolved": [{"from": "concept:3", "to": ["concept:9"]}]}
     result, _ = asked(hits(0, results=found, **sizes), "search", {"query": "q", "scope": SCOPE, "reach": "corpus"})
     said = json.loads(result.content)
-    assert list(said) == ["scope_size", "resolved", "mode_used", "of", "shown", "results"]
-    assert (said["scope_size"], said["resolved"], said["of"], said["shown"]) == (*sizes.values(), 3, 3)
+    assert list(said) == ["scope_size", "resolved", "mode_used", "results"]
+    assert (said["scope_size"], said["resolved"]) == (*sizes.values(),)
     seed, bridge, _ = said["results"]
     assert seed == {
         "chunk_ref": "chunk:12",
@@ -200,32 +229,76 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
 
 def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
     whole, _ = asked(hits(30), "search", {"query": "q", "k": 30})
-    assert len(whole.content) > 9000 and json.loads(whole.content)["shown"] == 30 and "cut" not in whole.content
+    assert len(whole.content) > 9000 and whole.counts["results"] == 30 and "cut" not in json.loads(whole.content)
     for bound in (len(whole.content), len(whole.content) - 1, 3000, 40):
         result, _ = asked(hits(30), "search", {"query": "q", "k": 30}, bound)
-        said = json.loads(result.content)
-        shown = [f"chunk:{n}" for n in range(1, said["shown"] + 1)]
-        assert [one["chunk_ref"] for one in said["results"]] == [ref["ref"] for ref in result.refs] == shown
-        assert result.counts["results"] == said["shown"] and said["of"] == 30
-        assert ("smaller k" in said.get("cut", "")) == (bound < len(whole.content))
+        said, shown = json.loads(result.content), result.counts["results"]
+        given = [one["chunk_ref"] for one in said["results"]]
+        assert given == [ref["ref"] for ref in result.refs] == [f"chunk:{n}" for n in range(1, shown + 1)]
+        assert said.get("cut", "").startswith(f"{shown} of 30 fit") == (bound < len(whole.content))
         assert len(result.content) <= bound or not shown
         assert bound < 3000 or len(result.content) > bound - 500  # as many as fit
 
 
+def test_references_read_as_others_are_told_of_up_to_a_number() -> None:
+    merged = [{"from": f"concept:{n}", "to": [f"concept:{n + 1000}"]} for n in range(1, 201)]
+    result, _ = asked(hits(1, resolved=merged), "search", {"query": "q", "scope": SCOPE})
+    said = json.loads(result.content)
+    assert (said["resolved"], said["resolved_in_all"]) == (merged[:20], 200)
+    assert [ref["ref"] for ref in result.refs] == ["chunk:1", *(f"concept:{n}" for n in range(1001, 1021))]
+
+
+def test_nothing_that_comes_back_is_longer_than_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    long = {"document": DOCUMENT | {"title": 'A "title" ' * 100}}
+    merged = [{"from": f"concept:{n}", "to": [f"concept:{n + 1000}"]} for n in range(1, 201)]
+    wrong = {"query": "q", "scope": {"all": [{"in": ["entity:5"] * 200}]}}
+
+    def lists(_: dict[str, Any]) -> httpx.Response:
+        return hits(0, results=[hit(n, **long) for n in range(1, 31)], resolved=merged)({})
+
+    def reads(body: dict[str, Any]) -> httpx.Response:
+        answer = texts(body, 40, 120).json()
+        extracts = [one | long for one in answer["extracts"]]
+        return httpx.Response(200, json=answer | {"extracts": extracts, "resolved": merged})
+
+    for bound in (catalogue.LEAST, 1500, 4000, 12000):
+        for answer, name, arguments, failed in (
+            (lists, "search", {"query": "q", "k": 30}, False),
+            (reads, "read", {"refs": ["chunk:1"]}, False),
+            (lists, "search", wrong, True),
+            (lambda _: refusal(503, "upstream_timeout", True, message="so " * 5000), "search", {"query": "q"}, True),
+        ):
+            result, _ = asked(answer, name, arguments, bound)
+            assert len(result.content) <= bound and bool(result.error) == failed, (name, bound, result.content)
+            assert failed or result.refs[0]["ref"] == "chunk:1", (name, bound)  # something of it is shown
+
+
+def test_a_reading_whose_frame_alone_passes_the_bound_is_a_failure_that_says_so() -> None:
+    answer = {"extracts": [], "chars": 0, "truncated": False, "left": {"documents": 0, "chunks": 0}, "basis": BASIS}
+    result, sent = asked(lambda _: httpx.Response(200, json=answer), "read", {"refs": ["chunk:1"]}, 60)
+    assert (len(sent), result.error["code"], result.refs) == (3, "too_large", [])
+
+
+def test_a_reference_given_twice_is_listed_once() -> None:
+    found = [hit(1, role="seed"), hit(2, role="bridge", via=["entity:5"]), hit(3, role="bridge", via=["entity:5"])]
+    result, _ = asked(hits(0, results=found), "search", {"query": "q"})
+    assert [ref["ref"] for ref in result.refs] == ["chunk:1", "chunk:2", "entity:5", "chunk:3"]
+
+
 def texts(body: dict[str, Any], documents: int, chunk: int) -> httpx.Response:
     """Navigation's reading of `documents` documents of one chunk each: those that its budget holds whole, or the first
-    one cut."""
+    one cut, whose `next` is the chunk after it and which `left` does not count (07 §7.8)."""
     budget = body["max_chars"]
     given = min(documents, budget // chunk) or 1
     text = ('A "b"\n' * chunk)[: min(chunk, budget)]
     whole = len(text) == chunk
     extracts = [
-        {"document": DOCUMENT, "chunks": [f"chunk:{n}"], "text": text}
-        | {"complete": whole, "next": None if whole else f"chunk:{n}"}
+        {"document": DOCUMENT, "chunks": [f"chunk:{n}"], "text": text} | {"complete": whole, "next": None}
         for n in range(1, given + 1)
     ]
-    left = {"documents": documents - given, "chunks": documents - given * whole}
-    answer = {"extracts": extracts, "chars": given * len(text), "truncated": left["chunks"] > 0, "left": left}
+    left = {"documents": documents - given, "chunks": documents - given}
+    truncated = not whole or left["chunks"] > 0
+    answer = {"extracts": extracts, "chars": given * len(text), "truncated": truncated, "left": left}
     valid("navigation", "ReadResponse", answer | {"basis": BASIS})
     return httpx.Response(200, json=answer | {"basis": BASIS})
 
@@ -242,6 +315,18 @@ def test_a_reading_gives_its_text_and_marks_its_chunks_as_read() -> None:
     ]
 
 
+def test_where_a_reading_goes_on_is_a_reference_it_gave_without_its_text() -> None:
+    part = {"document": DOCUMENT, "chunks": ["chunk:1", "chunk:2"], "text": "ab", "complete": False, "next": "chunk:3"}
+    answer = {"extracts": [part], "chars": 2, "truncated": True, "left": {"documents": 0, "chunks": 4}, "basis": BASIS}
+    result, _ = asked(lambda _: httpx.Response(200, json=answer), "read", {"refs": [DOCUMENT["ref"]], "max_chars": 2})
+    assert [(ref["ref"], ref["read"]) for ref in result.refs] == [
+        ("chunk:1", True),
+        ("chunk:2", True),
+        ("chunk:3", False),
+    ]
+    assert result.counts == {"documents": 1, "chunks": 2, "chars": 2} and "cut" not in json.loads(result.content)
+
+
 @pytest.mark.parametrize(("documents", "chunk", "asked_for"), [(1, 9000, 2), (12, 700, 2), (60, 90, 2)])
 def test_a_reading_stays_within_its_bound_with_all_that_stands_around_the_text(
     documents: int, chunk: int, asked_for: int
@@ -249,11 +334,12 @@ def test_a_reading_stays_within_its_bound_with_all_that_stands_around_the_text(
     result, sent = asked(lambda body: texts(body, documents, chunk), "read", {"refs": ["chunk:1"]}, 6000)
     said = json.loads(result.content)
     assert 4500 < len(result.content) <= 6000 and len(sent) == asked_for and said["truncated"]
+    assert ("read it alone with a larger max_chars" in said.get("cut", "")) == (documents == 1)
     assert result.counts["chars"] == said["chars"] == sum(len(one["text"]) for one in said["extracts"])
     _, [first] = asked(lambda body: texts(body, 1, 60), "read", {"refs": ["chunk:1"], "max_chars": 500}, 6000)
     assert json.loads(first.content)["max_chars"] == 500  # what the model asked, when it is less
     _, sent = asked(lambda body: texts(body, 1, 60), "read", {"refs": ["chunk:1"]}, 20)
-    assert len(sent) == 3 and json.loads(sent[-1].content)["max_chars"] >= 1  # a bound that nothing meets
+    assert json.loads(sent[-1].content)["max_chars"] >= 1  # a bound that nothing meets
 
 
 # Navigation's failures, and its share.
@@ -265,15 +351,14 @@ def refusal(status: int, code: str, retryable: bool, **more: Any) -> httpx.Respo
 
 
 def test_a_failure_is_a_result_and_one_that_may_pass_is_asked_once_more() -> None:
-    gone = refusal(404, "not_found", False, details={"ref": "community:7"})
+    gone = refusal(404, "not_found", False)
     result, sent = asked(lambda _: gone, "search", {"query": "q"})
     assert (len(sent), result.error) == (1, {"code": "not_found", "message": "it is not_found"})
-    said = {"code": "not_found", "message": "it is not_found", "details": {"ref": "community:7"}}
-    assert json.loads(result.content) == {"error": said} and (result.counts, result.refs) == ({}, [])
+    assert json.loads(result.content) == {"error": result.error} and (result.counts, result.refs) == ({}, [])
 
     slow = refusal(503, "dependency_unavailable", True)
     result, sent = asked(lambda _: slow, "search", {"query": "q"})
-    assert len(sent) == 2 and "Narrow the scope" in json.loads(result.content)["error"]["do"]
+    assert len(sent) == 2 and "narrower scope" in json.loads(result.content)["error"]["do"]
 
     answers = iter([slow, hits(1)({})])
     result, sent = asked(lambda _: next(answers), "search", {"query": "q"})
@@ -283,12 +368,22 @@ def test_a_failure_is_a_result_and_one_that_may_pass_is_asked_once_more() -> Non
     assert (len(sent), result.error["code"]) == (2, "upstream_error")
     result, sent = asked(lambda _: httpx.Response(404, text="none"), "search", {"query": "q"})
     assert (len(sent), result.error["code"]) == (1, "upstream_error")
+    for unreadable in (httpx.Response(200, text="<html>"), httpx.Response(200, json=["a"])):
+        result, sent = asked(lambda _, given=unreadable: given, "search", {"query": "q"})
+        assert (len(sent), result.error["code"]) == (1, "upstream_error")
 
-    def down(_: dict[str, Any]) -> httpx.Response:
-        raise httpx.ConnectError("refused by 10.0.0.1")
+    def down(failure: httpx.HTTPError) -> Answer:
+        def raises(_: dict[str, Any]) -> httpx.Response:
+            raise failure
 
-    result, sent = asked(down, "search", {"query": "q"})
-    assert (len(sent), result.error["code"]) == (2, "dependency_unavailable") and "10.0.0.1" not in result.content
+        return raises
+
+    for failure, code in (
+        (httpx.ConnectError("refused by 10.0.0.1"), "dependency_unavailable"),
+        (httpx.ReadTimeout("10.0.0.1 is slow"), "upstream_timeout"),
+    ):
+        result, sent = asked(down(failure), "search", {"query": "q"})
+        assert (len(sent), result.error["code"]) == (2, code) and "10.0.0.1" not in result.content
 
 
 def test_a_fifth_request_waits_for_a_slot() -> None:

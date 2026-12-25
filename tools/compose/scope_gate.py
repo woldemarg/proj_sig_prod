@@ -394,7 +394,8 @@ def burst(g: Gate) -> dict[str, Any]:
 
 
 def same(g: Gate) -> dict[str, Any]:
-    """Criterion 5: a search without a scope answers as the release before did, in every field that one had."""
+    """Criterion 5: a search without a scope answers as the release before did, but for a result's document, which a
+    release before the scope's did not name."""
     wrong, results = Counter[str](), 0
     for n in range(g.wanted):
         asked = question(g, g.rng.choice(sorted(g.oracle.document)), g.rng.randint(1, 12))
@@ -403,9 +404,11 @@ def same(g: Gate) -> dict[str, Any]:
             answers = [c.post(f"/v1/corpora/{g.corpus}/search", json=body).json() for c in g.releases]
             if not g.api.shape("post", "/search").is_valid(answers[1]):
                 g.api.broken.append(mode)
+            had = any("document" in result for result in answers[0].get("results", []))
             for result in answers[1].get("results", []):
                 wrong["no document"] += "document" not in result
-                result.pop("document", None)
+                if not had:
+                    result.pop("document", None)
             wrong[mode] += answers[0] != answers[1]
             wrong["another mode"] += answers[0].get("mode_used") != mode  # nor was it refused
             results += len(answers[0].get("results", []))

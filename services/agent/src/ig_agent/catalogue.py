@@ -12,22 +12,21 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 
 from ig_common.http import ApiError
-from ig_common.scope import REFERENCES, ChunkRef, ReadRef, Scope, Strict, sendable
+from ig_common.scope import FORMS, REFERENCES, ChunkRef, ReadRef, Scope, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints, ValidationError
 
 from ig_agent.navigation import Navigation, Reader
 
+LEAST = 1000  # characters: the smallest bound that every result keeps to
 READINGS = 3  # at most, to bring a reading within its bound
-# The forms of a scope's clause by the names pydantic gives them in an error's place, each with the key that makes it.
-FORMS = {
-    "In": "in",
-    "Mentions": "mentions",
-    "Text": "text",
-    "Dated": "dated",
-    "Kind": "kind",
-    "AnyOf": "any",
-    "Not": "not",
-}
+RESOLVED = 20  # of the references read as others, how many a result shows
+TITLE = 200  # characters of a document's title in a result
+TOLD = 3  # of a call's wrong fields, how many it is told
+LONGER = (
+    "the chunk is longer than its room, and `next` is the one after it: read it alone with a larger max_chars, or make"
+    " fewer calls at once"
+)
+FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the keys {", ".join(FORMS)}'
 
 
 @dataclass(frozen=True)
@@ -43,10 +42,7 @@ class Result:
 
 
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]  # navigation's answer to (path, body), for a corpus and a reader
-WHERE = Field(
-    description="The part of the corpus to work in: the chunks that satisfy every clause of `all`. Left out, it is the"
-    " whole corpus."
-)
+WHERE = Field(description="The part of the corpus to work in; left out, the whole corpus.")
 
 
 class Search(Strict):
@@ -82,8 +78,7 @@ class Read(Strict):
     scope: Annotated[
         Scope | None,
         Field(
-            description="Without `refs`, the text of every chunk that satisfies the clauses of `all`; with a document"
-            " in `refs`, only its chunks that do."
+            description="Without `refs`, every chunk in it is read; with a document in `refs`, only its chunks in it."
         ),
     ] = None
     from_: Annotated[
@@ -104,24 +99,45 @@ def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False)
     return {"ref": ref, "read": read, "title": title, "document": of}
 
 
-def sized(answer: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int], list[dict[str, Any]]]:
-    """What every answer over a scope opens with: its size and the references read as others, the same as counts, and
-    those others."""
-    head = {key: answer[key] for key in ("scope_size", "resolved") if answer.get(key)}
-    counts = {f"scope_{name}": count for name, count in answer.get("scope_size", {}).items()}
-    return head, counts, [listed(to) for one in answer.get("resolved", []) for to in one["to"]]
+def once(refs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The references in the order given, each as it came first."""
+    first: dict[str, dict[str, Any]] = {}
+    for one in refs:
+        first.setdefault(one["ref"], one)
+    return [*first.values()]
+
+
+def clipped(text: str, most: int) -> str:
+    return text if len(text) <= most else f"{text[: most - 1]}…"
+
+
+def named(document: dict[str, Any]) -> dict[str, Any]:
+    return document | {"title": clipped(document["title"], TITLE)}
+
+
+def sized(answer: dict[str, Any], bound: int) -> tuple[dict[str, Any], dict[str, int], list[dict[str, Any]]]:
+    """What every answer over a scope opens with: its size and the first references read as others, fewer in a small
+    result; the size as counts; and those others."""
+    size, resolved = answer.get("scope_size", {}), answer.get("resolved", [])
+    first = resolved[: min(RESOLVED, bound // 200)]
+    head = {key: value for key, value in (("scope_size", size), ("resolved", first)) if value}
+    if len(resolved) > len(first):
+        head["resolved_in_all"] = len(resolved)
+    others = [listed(to) for one in first for to in one["to"]]
+    return head, {f"scope_{name}": count for name, count in size.items()}, others
 
 
 def spelt(result: dict[str, Any]) -> str:
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
-def fitted(head: dict[str, Any], name: str, items: list[dict[str, Any]], bound: int, less: str) -> tuple[str, int]:
+def fitted(head: dict[str, Any], name: str, items: list[dict[str, Any]], bound: int) -> tuple[str, int]:
     """The result `head` with as many of its `items` as keep it within `bound` characters, and their number; one that
-    is cut says so, and `less` is how to ask for less."""
+    is cut says so, and what makes room."""
     for shown in range(len(items), -1, -1):
-        cut = {"cut": f"The rest did not fit: {less}."} if shown < len(items) else {}
-        content = spelt(head | {"of": len(items), "shown": shown} | cut | {name: items[:shown]})
+        says = f"{shown} of {len(items)} fit: ask in a narrower scope, or make fewer calls at once"
+        cut = {"cut": says} if shown < len(items) else {}
+        content = spelt(head | cut | {name: items[:shown]})
         if len(content) <= bound:
             break
     return content, shown
@@ -129,39 +145,48 @@ def fitted(head: dict[str, Any], name: str, items: list[dict[str, Any]], bound: 
 
 def search(ask: Ask, asked: Search, bound: int) -> Result:
     answer = ask("search", asked.model_dump(by_alias=True, exclude_none=True))
-    head, counts, successors = sized(answer)
-    results = [
+    head, counts, successors = sized(answer, bound)
+    results: list[dict[str, Any]] = [
         {"chunk_ref": f"chunk:{one['chunk_id']}", "rank": one["rank"], "score": round(one["score"], 3)}
-        | {key: one[key] for key in ("role", "via", "in_scope", "document", "snippet") if key in one}
+        | {key: one[key] for key in ("role", "via", "in_scope") if key in one}
+        | {"document": named(one["document"]), "snippet": one["snippet"]}
         for one in answer["results"]
     ]
     head |= {"mode_used": answer["mode_used"]}
-    content, shown = fitted(head, "results", results, bound, "ask with a smaller k, or in a narrower scope")
+    content, shown = fitted(head, "results", results, bound)
     kept, refs = results[:shown], []
     for one in kept:
         refs += [listed(one["chunk_ref"], one["document"]), *map(listed, one.get("via", []))]
     counts |= {"results": shown, "documents": len({one["document"]["ref"] for one in kept})}
-    return Result(content, counts, refs + successors, answer["basis"])
+    return Result(content, counts, once(refs + successors), answer["basis"])
 
 
 def read(ask: Ask, asked: Read, bound: int) -> Result:
     """A text is not cut here, which would drop what was asked for. A tenth of the bound is left for the JSON around it;
     where that takes more, as around many short extracts, the text is asked for again with a smaller budget, so that it
-    is navigation that says where to read on."""
+    is navigation that says where to read on. It cuts one thing, a first chunk longer than the whole budget, and goes on
+    after it: of the rest of that chunk the result tells by itself."""
     body = asked.model_dump(by_alias=True, exclude_none=True)
     most = min(asked.max_chars or bound, bound * 9 // 10)
     for _ in range(READINGS):
         answer = ask("chunks:read", body | {"max_chars": most})
-        head, counts, successors = sized(answer)
+        head, counts, successors = sized(answer, bound)
         head |= {key: answer[key] for key in ("chars", "truncated", "left")}
-        order = ("document", "chunks", "complete", "next", "text")
-        content = spelt(head | {"extracts": [{key: one[key] for key in order} for one in answer["extracts"]]})
+        given = answer["extracts"]
+        if answer["chars"] == most and not given[0]["complete"] and len(given[0]["chunks"]) == 1:
+            head["cut"] = LONGER
+        order = ("chunks", "complete", "next", "text")
+        extracts = [{"document": named(one["document"])} | {key: one[key] for key in order} for one in given]
+        content = spelt(head | {"extracts": extracts})
         if len(content) <= bound:
             break
         most = max(1, answer["chars"] * bound * 9 // (len(content) * 10))
-    refs = [listed(ref, one["document"], read=True) for one in answer["extracts"] for ref in one["chunks"]]
-    counts |= {"documents": len(answer["extracts"]), "chunks": len(refs), "chars": answer["chars"]}
-    return Result(content, counts, refs + successors, answer["basis"])
+    else:
+        return failed("too_large", "the frame of a text alone passes this call's room: make fewer calls at once", bound)
+    refs = [listed(ref, one["document"], read=True) for one in given for ref in one["chunks"]]
+    counts |= {"documents": len(given), "chunks": len(refs), "chars": answer["chars"]}
+    ahead = [listed(one["next"], one["document"]) for one in given if one["next"]]
+    return Result(content, counts, once(refs + ahead + successors), answer["basis"])
 
 
 @dataclass(frozen=True)
@@ -169,7 +194,6 @@ class Tool:
     arguments: type[Strict]
     does: str  # the description the model is sent
     call: Callable[[Ask, Any, int], Result]
-    strict: bool = False  # not with a scope, which takes half of what a provider bounds (docs/agent/04 §6.3)
 
 
 TOOLS = {
@@ -185,19 +209,23 @@ TOOLS = {
         Read,
         "Read text: chunks by reference, a document, or everything in a scope, one extract per document. Name `refs`, a"
         " `scope` or both. Only what you have read can be cited for what it says. An extract that is not `complete`"
-        " names in `next` the chunk to go on `from`; `left` counts what the budget did not reach.",
+        " names in `next` the chunk to go on `from`; `left` counts what was not reached; `cut` says that a chunk was"
+        " longer than its room.",
         read,
     ),
 }
 
 
 def slim(schema: Any) -> Any:
-    """A JSON schema without the titles pydantic writes, and without the null of a field that may be left out."""
+    """A JSON schema without the titles pydantic writes and the null of a field that may be left out, and with `anyOf`
+    for `oneOf`, which fewer servers take."""
     if isinstance(schema, list):
         return [slim(one) for one in schema]
     if not isinstance(schema, dict):
         return schema
     kept = {key: slim(value) for key, value in schema.items() if not (key == "title" and isinstance(value, str))}
+    if "oneOf" in kept:
+        kept["anyOf"] = kept.pop("oneOf")
     if {"type": "null"} in kept.get("anyOf", []):
         del kept["default"]
         some = [one for one in kept.pop("anyOf") if one != {"type": "null"}]
@@ -206,62 +234,54 @@ def slim(schema: Any) -> Any:
 
 
 def definitions(names: list[str]) -> list[dict[str, Any]]:
-    """The `tools` of a request to the gateway (08 §6), in the order of `names`."""
-    tools = [(name, TOOLS[name]) for name in names]
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": name,
-                "description": tool.does,
-                "parameters": slim(tool.arguments.model_json_schema()),
-                "strict": tool.strict,
-            },
-        }
-        for name, tool in tools
-    ]
+    """The `tools` of a request to the gateway (08 §6), in the order of `names`. The grammar of a scope, most of a
+    definition's length, stands in the first of them that takes one. Such a tool is not strict: a scope takes half of
+    what a provider bounds over all the strict ones (docs/agent/04 §6.3)."""
+    tools, first = [], None
+    for name in names:
+        schema = slim(TOOLS[name].arguments.model_json_schema())
+        if scoped := schema["properties"].get("scope"):
+            if first:
+                del schema["$defs"], scoped["$ref"]
+                scoped |= {"type": "object", "description": f"{scoped['description']} Written as in `{first}`."}
+            first = first or name
+        function = {"name": name, "description": TOOLS[name].does, "parameters": schema, "strict": not scoped}
+        tools.append({"type": "function", "function": function})
+    return tools
 
 
 def told(error: ValidationError) -> str:
-    """The fields that are wrong and what each takes. A scope's clause was tried as every form of the grammar: it is
-    told as the form whose key it holds, or, when it holds the key of none, once, by the keys it may."""
+    """The first of the fields that are wrong and what each takes, and the form of a scope where one lies in it."""
     found = error.errors(include_url=False, include_context=False, include_input=False)
-    forms = {one["loc"][: n + 1] for one in found for n, step in enumerate(one["loc"]) if step in FORMS}
-    unmet = {one["loc"][:-1] for one in found if one["type"] == "missing"}
-    unmet |= {one["loc"] for one in found if one["type"] == "model_type"}
     said = []
-    for one in found:
-        loc, says = one["loc"], one["msg"]
-        if form := next((loc[:n] for n in range(len(loc) + 1) if loc[:n] in forms & unmet), None):
-            tried = [name for name in FORMS if (*form[:-1], name) in forms]
-            if any((*form[:-1], name) not in unmet for name in tried):
-                continue
-            loc, says = form[:-1], f"takes one of the keys {', '.join(FORMS[name] for name in tried)}"
-        steps = [f"[{step}]" if isinstance(step, int) else f".{step}" for step in loc if step not in FORMS]
-        said.append(f"{''.join(steps).removeprefix('.')}: {says}")
-    return "; ".join(dict.fromkeys(said))
+    for one in found[:TOLD]:  # a step in brackets is a clause's form, not a key of what was sent
+        steps = [f"[{step}]" if isinstance(step, int) else f".{step}" for step in one["loc"] if str(step)[:1] != "<"]
+        says = "should be an object" if one["type"] == "model_type" else one["msg"]
+        said.append(clipped(f"{''.join(steps).removeprefix('.') or 'the arguments'}: {says}", 200))
+    if len(found) > TOLD:
+        said.append(f"and {len(found) - TOLD} more")
+    if any(one["loc"][:1] == ("scope",) for one in found):
+        said.append(FORM)
+    return "; ".join(said)
 
 
-def failed(code: str, message: str, details: dict[str, Any] | None = None, retryable: bool = False) -> Result:
+def failed(code: str, message: str, bound: int, retryable: bool = False) -> Result:
     """A failure as the model reads it: the common error object (10 §7), with what to do about one that may pass."""
-    error: dict[str, Any] = {"code": code, "message": message}
-    if details:
-        error["details"] = details
-    if retryable:
-        error["do"] = "It was asked twice. Narrow the scope, or go on with something else and ask again later."
-    return Result(spelt({"error": error}), error={"code": code, "message": message})
+    error = {"code": code, "message": clipped(message, min(1000, bound // 2))}  # its quotes may double in JSON
+    advice = "It was asked twice. Ask in a narrower scope, or go on with something else and ask again later."
+    return Result(spelt({"error": error | ({"do": advice} if retryable else {})}), error=error)
 
 
 def run(
     navigation: Navigation, name: str, arguments: dict[str, Any], corpus: str, reader: Reader, bound: int
 ) -> Result:
-    """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, within
-    `bound` characters, or its failure as one."""
+    """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, or its
+    failure as one, within `bound` characters, which are `LEAST` at the least."""
     tool = TOOLS[name]
     try:
         asked = tool.arguments.model_validate(arguments)
         return tool.call(lambda path, body: navigation.ask(corpus, reader, path, body), asked, bound)
     except ValidationError as error:
-        return failed("invalid_arguments", told(error))
+        return failed("invalid_arguments", told(error), bound)
     except ApiError as error:
-        return failed(error.code, error.message, error.details, bool(error.retryable))
+        return failed(error.code, error.message, bound, bool(error.retryable))

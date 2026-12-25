@@ -130,33 +130,43 @@ A session has no state. Its turns will: [the Runtime, §7](../../agent/04-agent-
 
 `ig_agent.catalogue` holds the tools over a corpus's graph, as [the Toolset](../../agent/01-toolset-ssd.md) designs
 them: of each the definition that a model is sent (a name, a description, a JSON Schema of its arguments), its call of
-navigation, and the form of its result. It imports nothing of the loop, of the graph library or of the database, so that
-a server of the same tools for another agent would copy nothing of it.
+navigation, and the form of its result. It imports nothing of the loop or of the graph library, so that a server of the
+same tools for another agent would copy nothing of it.
 
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
-| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `scope_size` and `resolved` (with a scope), `mode_used`, `of` and `shown` | `results`: `chunk_ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
+| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `scope_size` and `resolved` (with a scope), `mode_used` | `results`: `chunk_ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
 | `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `scope_size` and `resolved` (with a scope), `chars`, `truncated`, `left` | `extracts`: the document, `chunks`, `complete`, `next`, the text |
 
 - **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
   definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
-  enforced. A call that breaks it is not sent, and is told each wrong field and what that takes; a scope's clause is
-  told as the form whose key it holds. A tool that takes a scope is sent `strict: false` ([08
-  §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
-- **The bound.** A result is one line of JSON of at most the characters it is called with. A listing is cut at an item:
-  `shown` of `of`, and `cut` says how to ask for less. A reading is not cut: navigation is asked for nine tenths of the
-  bound, the rest being for the JSON around the text, and where that takes more, as around many short extracts, for
-  less, three times at most. So `left` and `next` always say where to read on.
+  enforced. A call that breaks it is not sent, and is told the first three wrong fields and what each takes. A clause of
+  a scope is read as the form whose one key it holds, so its error is that form's alone. A tool that takes a scope is
+  sent `strict: false` ([08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
+- **The grammar of a scope** is the shared library's (`ig_common.scope`), with what each clause means beside its form in
+  the schema. It is most of a definition's length, so of the tools of one request the first that takes a scope holds it
+  and the others refer to that one.
+- **The bound.** A result, a failure among them, is one line of JSON of at most the characters it is called with, which
+  are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many fit and what makes room. Of
+  the references read as others a result shows the first twenty, one for each 200 characters of its bound where those
+  are fewer, and their number; a document's title is cut at 200 characters. A reading is not cut: navigation is asked
+  for nine tenths of the bound, the rest being for the JSON around the text, and where that takes more, as around many
+  short extracts, for less, three times at most (`too_large` where even that does not fit). So `left` and `next` say
+  where to read on, but for one case: navigation cuts a first chunk that is longer than the whole budget and goes on
+  after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is to be read alone with more
+  room.
 - **Beside the text for the model** a result has its sizes by name, the epoch and the run it was computed from, and the
-  references it gave, each with whether its text was given too: what a turn's step shows, and what a citation will be
-  checked against.
+  references it gave, each once, with whether its text was given too: what a turn's step shows, and what a citation will
+  be checked against.
 - **A failure is a result**: the common error object ([10
   §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)), and for one that may pass what to do meanwhile.
+  Its message is cut at 1,000 characters, and at half the bound.
 
 `ig_agent.navigation` is the client. A request carries the reader's `X-User-Id` and `X-User-Roles` and the turn's
 `X-Correlation-Id`. At most four are at navigation from the whole process, half of its pool of connections, which the
 map's page shares; a place is held for one request. A failure that is retryable is asked once more after a second, and
 then reported: a statement that navigation cancelled at its timeout is one, so its report says to narrow the scope.
+Navigation silent for thirty seconds is `upstream_timeout`, and an answer that is no JSON object `upstream_error`.
 
 ---
 

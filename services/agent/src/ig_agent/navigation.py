@@ -47,14 +47,17 @@ class Navigation:
         try:
             with self.slots:
                 response = self.client.post(f"/v1/corpora/{corpus}/{path}", json=body, headers=headers)
+        except httpx.TimeoutException:
+            raise ApiError("upstream_timeout", "navigation did not answer in time", retryable=True) from None
         except httpx.HTTPError:
             raise ApiError("dependency_unavailable", "navigation could not be reached", retryable=True) from None
-        if response.is_success:
-            answer: dict[str, Any] = response.json()
-            return answer
         try:
-            error = response.json()["error"]
-            told = str(error["code"]), str(error["message"]), error.get("details"), bool(error["retryable"])
-        except ValueError, KeyError, TypeError:  # not the error object of 10 §7
-            told = "upstream_error", f"navigation answered {response.status_code}", None, response.status_code >= 500
-        raise ApiError(*told)
+            answer = response.json()
+            if response.is_success and isinstance(answer, dict):
+                return answer
+            error = answer["error"]
+            code, message, retryable = str(error["code"]), str(error["message"]), bool(error["retryable"])
+        except ValueError, KeyError, TypeError:  # neither an answer nor the error object of 10 §7
+            code, retryable = "upstream_error", response.status_code >= 500
+            message = f"navigation's answer, of status {response.status_code}, could not be read"
+        raise ApiError(code, message, retryable=retryable)

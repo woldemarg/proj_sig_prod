@@ -1,14 +1,15 @@
 """A scope's grammar and the forms of a reference (07 §7.5; docs/agent/01-toolset-ssd.md §4), one definition for
-navigation's requests and for the tools of the agent, whose model writes them. What a scope selects is navigation's
-(`ig_navigation.scope`)."""
+navigation's requests and for the tools of the agent, whose model writes them: what stands under a form's class is its
+meaning, as the model reads it in the schema. What a scope selects is navigation's (`ig_navigation.scope`)."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Discriminator, Field, StringConstraints, Tag
 
 UUID = "[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}"
 DAY = "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
 REFERENCES, WORDS = 200, 20  # at most in a clause
+FORMS = ("in", "mentions", "text", "dated", "kind", "any", "not")  # a clause's, by the key that makes it one
 
 
 def sendable(text: str) -> str:
@@ -46,19 +47,50 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _form(clause: Any) -> str | None:
+    """A clause's tag: the key of the one form it holds, in brackets, which tell it from that key in an error's
+    place."""
+    if isinstance(clause, BaseModel):  # one that is read already
+        clause = clause.model_dump(by_alias=True)
+    held = [key for key in FORMS if key in clause] if isinstance(clause, dict) else []
+    return f"<{held[0]}>" if len(held) == 1 else None
+
+
+def _by_key(*keys: str) -> Discriminator:
+    """A clause is read as the form whose key it holds, so an error is that form's alone, or says which keys it may."""
+    says = f"takes one of the keys {', '.join(keys)}, each in a clause of its own"
+    return Discriminator(_form, custom_error_type="clause", custom_error_message=says)
+
+
 class In(Strict):
+    """The chunk is one of these, or lies in one of these documents, topics (concepts) or communities."""
+
     in_: Annotated[list[Member], Field(alias="in", min_length=1, max_length=REFERENCES)]
 
 
+Within = Annotated[
+    Literal["document"] | None,
+    Field(description="Widens the clause to every chunk of a document that has such a chunk."),
+]
+
+
 class Mentions(Strict):
+    """The chunk is linked to at least one of these entities."""
+
     mentions: Annotated[list[EntityRef], Field(min_length=1, max_length=REFERENCES)]
-    link: Literal["mention", "name", "any"] = "mention"
-    within: Literal["document"] | None = None
+    link: Annotated[
+        Literal["mention", "name", "any"],
+        Field(description="By a mention extracted from the chunk, by a known name that stands in it, or by either."),
+    ] = "mention"
+    within: Within = None
 
 
 class Text(Strict):
+    """The chunk holds a word that begins with one of these, so a stem finds its forms, or a designation, such as
+    AB-14.02/C, that is one of these or begins so."""
+
     text: Annotated[list[Item], Field(min_length=1, max_length=WORDS)]
-    within: Literal["document"] | None = None
+    within: Within = None
 
 
 class DateRange(Strict):
@@ -67,23 +99,44 @@ class DateRange(Strict):
 
 
 class Dated(Strict):
+    """The chunk's document carries a date in this range, both days included; a bound left out is open."""
+
     dated: DateRange
 
 
 class Kind(Strict):
+    """The chunk's document is of one of these kinds."""
+
     kind: Annotated[list[Word], Field(min_length=1, max_length=WORDS)]
 
 
-Leaf = In | Mentions | Text
+_In = Annotated[In, Tag("<in>")]
+_Mentions = Annotated[Mentions, Tag("<mentions>")]
+_Text = Annotated[Text, Tag("<text>")]
+_Dated = Annotated[Dated, Tag("<dated>")]
+_Kind = Annotated[Kind, Tag("<kind>")]
+Leaf = Annotated[_In | _Mentions | _Text, _by_key(*FORMS[:3])]
 
 
 class AnyOf(Strict):
+    """At least one of these clauses holds."""
+
     any_: Annotated[list[Leaf], Field(alias="any", min_length=2, max_length=4)]
 
 
 class Not(Strict):
-    not_: Annotated[Leaf | Kind, Field(alias="not")]
+    """The clause does not hold."""
+
+    not_: Annotated[_In | _Mentions | _Text | _Kind, _by_key(*FORMS[:3], "kind"), Field(alias="not")]
+
+
+_AnyOf = Annotated[AnyOf, Tag("<any>")]
+_Not = Annotated[Not, Tag("<not>")]
+Clause = Annotated[_In | _Mentions | _Text | _Dated | _Kind | _AnyOf | _Not, _by_key(*FORMS)]
 
 
 class Scope(Strict):
-    all: Annotated[list[Leaf | Dated | Kind | AnyOf | Not], Field(max_length=8)] = []
+    """The chunks that satisfy every clause of `all`; with none, the whole corpus. The items of one clause's list are
+    alternatives."""
+
+    all: Annotated[list[Clause], Field(max_length=8)] = []
