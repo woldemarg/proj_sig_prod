@@ -9,10 +9,10 @@ share.
 ([plan](../plans/node-descriptions.md), [gates](../reports/node-descriptions.md)), and the read operations of a scope
 and the gateway's tool calling ([plan](../plans/scope-and-tool-calling.md); the gates of
 [A3](../reports/scope-operations.md) and [A4](../reports/scope-and-tool-calling.md)). Each gate left one rule unmet:
-the owner closed A4's on 2026-12-25 on a condition for the agent's loop, and A3's timeout is a package of its own, A5.0
-([Roadmap §3](06-roadmap.md#3-the-increments)). The agent's memory and runtime are Proposed. The set sits beside
-[`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built, and follows its
-conventions.
+the owner closed A4's on 2026-12-25 on a condition for the agent's loop, and A3's, the timeout, was mended by a package
+of its own, A5.0 ([Roadmap §3](06-roadmap.md#3-the-increments)). The agent's memory and runtime are Proposed. The set
+sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built, and
+follows its conventions.
 
 | Date | Revision |
 |---|---|

@@ -60,7 +60,8 @@ READS = {
     " updated_batch_seq",
     "graph_api.chunk_concepts_v1": "chunk_id concept_id corpus_id weight activation assigned_batch_seq",
     "graph_api.concept_related_v1": "concept_lo concept_hi corpus_id weight",
-    "graph_api.entity_nodes_v1": "entity_id corpus_id mention_degree name_degree anchor_status name_status specificity",
+    "graph_api.entity_nodes_v1": "entity_id corpus_id mention_degree name_degree anchor_status name_status specificity"
+    " any_degree",
     "graph_api.chunk_entities_v1": "chunk_id entity_id link_type corpus_id score",
     "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"

@@ -2,13 +2,15 @@
 
 One statement answers a request with one row: the scope's size, the number of items its chunks belong to, and a page of
 them in the order asked. An item's own chunks, by which `of_item` divides, are the chunks of a scope that names it,
-listed by the scope's own fragments: both numbers count a chunk once and alike, so the ratio never passes 1.
+listed by the scope's own fragments; an entity's are the degree `graph` keeps for the link asked (04 §5). Both numbers
+count a chunk once, and a retired chunk leaves the scope no later than the degree, so the ratio never passes 1.
 
 The scope is made first, and an entity's links and what an item is are looked up from it by an index. The memberships in
 topics come from a view that joins the topics; a look-up for each chunk left that join to the planner, which made a loop
 over the corpus of it: they are read whole beside the scope and kept where it holds their chunk. ponytail: a third of a
-second for 45,000 chunks, for a narrow scope too. Inside a scope with a clause every item's own chunks are counted at
-each call where the order needs them, a page's otherwise; stored counts when a corpus makes that slow.
+second for 45,000 chunks, for a narrow scope too. Inside a scope with a clause the own chunks of a document, a topic or
+a community are counted at each call, a page's or, where the order needs them, every item's; stored ones when a corpus
+makes that slow.
 """
 
 from typing import Annotated, Any, Literal
@@ -20,7 +22,6 @@ from ig_navigation.scope import (
     BELONGING,
     BRIEF,
     DOCUMENTS,
-    LINKED,
     OF_CHUNKS,
     OF_LINK,
     UNDER,
@@ -79,14 +80,13 @@ GROUPS: dict[By, tuple[By, str]] = {
     ),
     "label": ("entity", '(SELECT label COLLATE "C" FROM entity_api.entities_v1 WHERE entity_id = node)'),
 }
-# The number of the item `i`'s own current chunks.
+# The number of the item `i`'s own current chunks: an entity's is stored, for its links are many.
 OWN = {
-    by: f"(SELECT count(DISTINCT k.chunk_id) FROM {OF_CHUNKS.format(chunks=chunks)})"
-    for by, chunks in {
-        **{kind: BELONGING[kind].format(ids="ARRAY[i.key]") for kind in ("document", "concept", "community")},
-        "entity": LINKED.format(ids="ARRAY[i.key]", links="%(links)s"),
-    }.items()
+    by: f"(SELECT count(DISTINCT k.chunk_id) FROM {OF_CHUNKS.format(chunks=BELONGING[by].format(ids='ARRAY[i.key]'))})"
+    for by in ("document", "concept", "community")
 }
+OWN["entity"] = """(SELECT CASE %(link)s WHEN 'mention' THEN mention_degree WHEN 'name' THEN name_degree
+        ELSE any_degree END FROM graph_api.entity_nodes_v1 WHERE entity_id = i.key)"""
 DATE = f"(SELECT date FROM {DOCUMENTS} d WHERE document_id = i.key)"
 ORDERED: dict[Order | None, str] = {
     "chunks": "chunks DESC, key",
@@ -199,6 +199,7 @@ def statement(scope: Compiled, asked: FacetRequest, offset: int, limit: int) -> 
         FROM scope_size z"""
     return query, scope.params | {
         "level": asked.level or 2,
+        "link": asked.link or "mention",
         "links": OF_LINK[asked.link or "mention"],
         "labels": asked.labels,
         "concepts": scope.named.get("concept", []),

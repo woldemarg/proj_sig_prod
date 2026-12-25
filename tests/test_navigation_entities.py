@@ -52,8 +52,8 @@ def named(url: str) -> SimpleNamespace:
         for name, entity in (("ada", m.ada), ("bo", m.bo), ("cy", m.cy), ("hub", m.hub), ("old", m.old)):
             admin.execute(FORM, (name, entity, True))
         admin.execute(
-            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
-            " name_status, status) VALUES (%s, 'c', 1, 7, 'singleton', 'hub', 'active')",
+            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, any_degree,"
+            " anchor_status, name_status, status) VALUES (%s, 'c', 1, 7, 7, 'singleton', 'hub', 'active')",
             (m.beta,),
         )
         admin.execute(
@@ -287,8 +287,8 @@ def registry(admin: psycopg.Connection, m: SimpleNamespace, names: int) -> None:
         f" {many}"
     )
     admin.execute(
-        "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
-        f" name_status, status) SELECT entity_id, 'c', 1, 0, 'singleton', 'singleton', 'active' {many}"
+        "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, any_degree, anchor_status,"
+        f" name_status, status) SELECT entity_id, 'c', 1, 0, 1, 'singleton', 'singleton', 'active' {many}"
     )
     admin.execute(
         "INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, label, score)"

@@ -380,7 +380,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `graph_api.chunk_concepts_v1` | `graph` | `chunk_id`, `concept_id`, `corpus_id`, `weight`, `activation` (a cosine or a scaled dictionary coefficient, 04 §7.2: rank and threshold on `weight`), `assigned_batch_seq` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_related_v1` | `graph` | `concept_lo`, `concept_hi`, `corpus_id`, `weight` | `analytics`, `description`, `navigation` |
 | `graph_api.concept_redirects_v1` | `graph` | `from_concept_id`, `to_concept_id`, `corpus_id`, `kind` (`merge` or `split`), `epoch` (created in Stage 6, empty until consolidation writes it; PL-52) | `analytics`, `description`, `navigation` |
-| `graph_api.entity_nodes_v1` | `graph` | `entity_id`, `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status`, `specificity` | `analytics`, `description`, `navigation` |
+| `graph_api.entity_nodes_v1` | `graph` | `entity_id`, `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status`, `specificity`, `any_degree` | `analytics`, `description`, `navigation` |
 | `graph_api.chunk_entities_v1` | `graph` | `chunk_id`, `entity_id`, `link_type`, `corpus_id`, `score` | `analytics`, `description`, `navigation` |
 | `graph_api.entity_comention_v1` | `graph` | `entity_lo`, `entity_hi`, `corpus_id` | `analytics` (health report; PL-52), `navigation` |
 | `graph_api.epochs_v1` | `graph` | `epoch`, `corpus_id`, `cause`, `through_batch_seq`, `growth_run`, `structural_profile`, `published_at`, `counts`, `thresholds` | all downstream |

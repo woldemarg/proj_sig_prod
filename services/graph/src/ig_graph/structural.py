@@ -6,7 +6,8 @@ and name layers, one job a transaction, in set-based statements.
 1. The feed's changes above the applied offset, up to the job's `through_change_seq`, in order.
 2. An `add` inserts its `chunk_entities` row, a `remove` deletes it, and the entity's degree of the link type moves
    by one. A link changes at most once a build: the feed adds a link only when it is absent, and a retired chunk never
-   returns (03 §6). A `merge` fails the job until Stage 5 (PL-27).
+   returns (03 §6). `any_degree`, the chunks by either link, moves by the changed pairs of a chunk and an entity that
+   hold a link after the build less those that held one before it. A `merge` fails the job until Stage 5 (PL-27).
 3. `current_chunks` moves by the batch's added and retired chunks.
 4. The statuses of the entities the changes touched follow their degrees and the caps: `max_degree` for the anchor
    layer, `bridge_degree` for the name layer (the `absolute` mode until Stage 5).
@@ -61,6 +62,10 @@ DELETE = """
 DELETE FROM graph.chunk_entities WHERE corpus_id = %(corpus)s AND (chunk_id, entity_id, link_type) IN (
     SELECT * FROM unnest(%(chunks)s::bigint[], %(entities)s::bigint[], %(types)s::text[]))
 """
+HELD = """
+SELECT entity_id, count(DISTINCT chunk_id) FROM graph.chunk_entities WHERE corpus_id = %(corpus)s
+AND (chunk_id, entity_id) IN (SELECT * FROM unnest(%(chunks)s::bigint[], %(entities)s::bigint[])) GROUP BY entity_id
+"""  # of the changed pairs, those with a link of either type
 NODES = """
 INSERT INTO graph.entity_nodes (entity_id, corpus_id, anchor_status, name_status)
 SELECT e, %(corpus)s, 'singleton', 'singleton' FROM unnest(%(entities)s::bigint[]) AS e
@@ -68,8 +73,9 @@ ON CONFLICT (entity_id) DO NOTHING
 RETURNING entity_id
 """  # degrees move in a second statement: a candidate row's CHECK fails on a negative change before any conflict
 DEGREES = """
-UPDATE graph.entity_nodes n SET mention_degree = n.mention_degree + u.m, name_degree = n.name_degree + u.k
-FROM unnest(%(entities)s::bigint[], %(mention)s::integer[], %(name)s::integer[]) AS u (e, m, k)
+UPDATE graph.entity_nodes n
+SET mention_degree = n.mention_degree + u.m, name_degree = n.name_degree + u.k, any_degree = n.any_degree + u.a
+FROM unnest(%(entities)s::bigint[], %(mention)s::integer[], %(name)s::integer[], %(any)s::integer[]) AS u (e, m, k, a)
 WHERE n.entity_id = u.e
 """
 STATUS = """
@@ -182,10 +188,14 @@ def _apply(conn: psycopg.Connection[Any], params: dict[str, Any], changes: list[
         if op == "merge":
             raise JobFailed("invalid_request", "a `merge` change arrives with Stage 5 (PL-27)", False)
         net.setdefault(entity, {"mention": 0, "name": 0})[link_type] += 1 if op == "add" else -1
+    pairs = params | _columns(changes)
+    before = dict(conn.execute(HELD, pairs).fetchall())
     conn.execute(INSERT, params | _columns([change for change in changes if change[0] == "add"]))
     conn.execute(DELETE, params | _columns([change for change in changes if change[0] == "remove"]))
+    after = dict(conn.execute(HELD, pairs).fetchall())
     entities = list(net)
     degrees = {kind: [net[entity][kind] for entity in entities] for kind in ("mention", "name")}
+    degrees["any"] = [after.get(entity, 0) - before.get(entity, 0) for entity in entities]
     created = [entity for (entity,) in conn.execute(NODES, params | {"entities": entities})]
     conn.execute(DEGREES, params | degrees | {"entities": entities})
     filed = {entity: "status_changed" for (entity,) in conn.execute(STATUS, params | {"entities": entities})}

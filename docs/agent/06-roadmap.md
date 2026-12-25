@@ -31,10 +31,10 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 |---|---|---|---|---|---|
 | A1 | Entity profile in the passport | `description`, `navigation`, the page; `coordinator` with `repassport` | no | — | **built**; gate held 2026-12-23 |
 | A2 | Descriptions, version 3 | `description`, the page | the `summary` route | A1 | **built**; gate held 2026-12-24 |
-| A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | **built**; gate of 2026-12-25: eight rules of nine, the timeout is A5.0's |
+| A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | **built**; gate of 2026-12-25: eight rules of nine, the ninth, the timeout, mended by A5.0 |
 | A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | **built**; gate closed 2026-12-25 by the owner, one rule of seven having failed as written |
-| A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | small |
-| A5 | Agent service | `agent` (new), the page | the `agent` route | A2, A3, A4; A5.0 before its second inner gate | large |
+| A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | **built** 2026-12-25 |
+| A5 | Agent service | `agent` (new), the page | the `agent` route | A2, A3, A4, A5.0 | large |
 | A6 | Later | | | A5 | — |
 
 ```mermaid
@@ -49,8 +49,7 @@ flowchart LR
 ```
 
 The operations and the chat contract that A5 calls are built; its route, its token and its path in the proxy come with
-it (section 5). What it waits for are the decisions of section 4 and, before its second inner gate, the stored degrees
-of A5.0.
+it (section 5). What it waits for are the decisions of section 4.
 
 ---
 
@@ -84,7 +83,7 @@ of A5.0.
 | **Specified in** | [07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9; the words of a `text` clause and the two metadata keys, [02](../ssd/services/02-ingestion-ssd.md) §5 and §6.4. The reasons stay in [Toolset §4–§6](01-toolset-ssd.md#4-the-scope) |
 | **Gate** | Read on 2026-12-25: eight of nine rules hold, and the timeout does not hold reliably for a facet by entity ([report](../reports/scope-operations.md)). On a copy of the lifelong demonstration's corpus every count, text and lexical ranking read over 263 random scopes equals one made without the service. 48 forms of 91,750 were not met at first; that was corrected and read again. 2 facets by entity of 2,954 were cancelled at the last reading |
 | **Told us** | [Measured] A facet by entity over the whole corpus fits the statement timeout: 0.7 s, and 1.7 s under both links. Inside a scope that has a clause, under `name` or both links, it passes the timeout now and then: 4 requests of 440, in each of two passes; by `mention` none of 146. A scoped lexical ranking takes a third longer than an unscoped one, for the commonest word over a wide scope twice as long: 0.38 s (TQ-2). A chunk's own text leads `find_nodes` to a topic of the chunk 169 times of 200 |
-| **Left open** | The timeout of the facet by entity: A5.0. The retrieval gate was not run again, its saved questions being gone; 600 unscoped searches equal to the release before stand in its place. No corpus carries `date` and `kind` yet: the clauses were read on made-up values. TQ-1 waits for a labelled sample, TQ-6 for the planted corpus |
+| **Left open** | The timeout of the facet by entity, which [A5.0](#a50-stored-degrees-of-an-entity) has mended since. The retrieval gate was not run again, its saved questions being gone; 600 unscoped searches equal to the release before stand in its place. No corpus carries `date` and `kind` yet: the clauses were read on made-up values. TQ-1 waits for a labelled sample, TQ-6 for the planted corpus |
 | **What the page could take from it** | a name search over entities; "what else is here" for any selection; a document's part inside a node; a selection's documents by date |
 
 ### A4. Tool calling in the gateway
@@ -101,9 +100,11 @@ of A5.0.
 
 | | |
 |---|---|
-| **Why** | A facet by entity counts each entity's own chunks at every request, and under `name` or both links it passes the timeout now and then ([A3](#a3-scope-and-read-tools)). The agent asks up to eight such calls in one step, and its flows ask with both links |
-| **Builds** | in `graph`, an entity's exact number of current chunks by `mention`, by `name` and by either, stored on the entity's node and kept batch by batch; in `navigation`, `of_item`'s divisor read from it by the primary key. The plans are read first, to learn why one request takes up to three times longer than another; aggregates per community only if the measurements ask for them |
-| **When** | decided by the owner on 2026-12-25, as a package of its own. A5 may begin beside it: its first inner gate needs `search` and `read` only. It is done before A5's second inner gate |
+| **State** | Built (PL-164), decided by the owner on 2026-12-25 as a package of its own before A5's tools rely on it |
+| **Why** | A facet by entity counted each entity's own chunks at every request, and under `name` or both links it passed the timeout now and then ([A3](#a3-scope-and-read-tools)). The agent asks up to eight such calls in one step, and its flows ask with both links |
+| **Specified in** | [04 §5, §7.3](../ssd/services/04-graph-ssd.md#5-data-model-and-persistence), the entity's chunks by either link beside the two degrees it had, kept batch by batch; [07 §7.6](../ssd/services/07-navigation-ssd.md#76-the-facet), `of_item`'s divisor read by the primary key |
+| **Told us** | [Measured] On the corpus of A3's gate none of the 440 requests by entity is refused in two passes, where 4 were in each of two, and the slowest takes 1.75 s. Of the 48 heaviest, eight at once, none is refused, where 10 were; under both links over every chunk, eight at once, the slowest takes 2.98 s ([report](../reports/scope-operations.md#after-the-gate-an-entitys-chunks-are-stored)). One reading of a request took up to three times longer than another though each did the same work: its time is the processor's, on a host shared with other programs |
+| **Left open** | A facet by entity type under both links over a scope of every chunk takes up to 4.3 s of the five, eight at once: it divides by nothing, so this package does not touch it. No aggregates per community: the measurements do not ask for them |
 
 ### A5. Agent service
 
@@ -155,12 +156,11 @@ tools themselves are A5's. What waits:
 ## 5. What each increment changes in `docs/ssd`
 
 A name enters [document 10](../ssd/infrastructure/10-contracts-and-data-models.md) and the contract files in the pull
-request that builds it. This folder stays the record of the design; `docs/ssd` states what is built. A1 to A4 have made
-their changes; section 3 names the sections.
+request that builds it. This folder stays the record of the design; `docs/ssd` states what is built. A1 to A4 and
+A5.0 have made their changes; section 3 names the sections.
 
 | Increment | Documents | Contract files |
 |---|---|---|
-| A5.0 | [04](../ssd/services/04-graph-ssd.md) §5 and §7.3 (the degrees on the entity's node); [07](../ssd/services/07-navigation-ssd.md) §7.6 (the divisor of `of_item`); 10 §8 (`entity_nodes_v1`); the traceability matrix; [the gate's report](../reports/scope-operations.md) (the times read again) | none |
 | A5 | a new service specification from [Runtime](04-agent-runtime-ssd.md) and [Memory](03-working-memory-ssd.md); 10 §1 (the service id), §3 (the profile kind), §8 (consumers of the profile contracts); 11 (the deployable, its role, the proxy's route; its §6 too, if RQ-9 allows a corpus's text in traces); [01](../ssd/01-target-architecture.md) (the service list; O-6 closed); the [traceability matrix](../ssd/traceability-matrix.md); a decision record for AG-1 in [`adr`](../ssd/adr/README.md); [12](../ssd/12-implementation-roadmap.md) | `agent.openapi.yaml` (new); the routes files, a route for the caller `agent` with its model's window (AG-9) |
 
 Every schema change is a new migration; none edits an earlier one.
@@ -177,7 +177,7 @@ by a `repassport` (A1), and the provider accepts the replayed turn (A4).
 | The cards of different domains lead with the same names. | A reader of the map cannot tell two domains by their cards. The names are ranked by how much of each lies in the node, and at A1's gate a domain's eight held seven of its own at the median. | A type's leading names leave out the entities spread over most domains. |
 | A text written from the parts' passports reads worse than one written from their descriptions. | [Measured] It does: at A2's gate communities read better from descriptions on seven nodes and worse on two, and domains, once they read their parts' first paragraphs, better on 12 of 15 and worse on none ([report](../reports/node-descriptions.md#after-the-gate-a-domain-reads-its-parts-first-paragraphs-issue-362)). | The text is marked `upgradable` when its parts gain descriptions, and is written again by the pre-warm or on request. Writing the parts in advance was tried twice and not taken: seven times the calls (NQ-10), and no better domains. |
 | A description says what its sources do not. | [Measured] At A2's gate most texts held one small unsupported statement, and in the last reading 1 text of 21 a wrong main one. | The agent takes a description as orientation and cites the chunks under it ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)); a check of support is NQ-4. |
-| A facet by entity over a wide scope passes the statement timeout. | [Measured] It does: at A3's gate, over 44,000 chunks, 4 of 440 requests by entity were cancelled in each of two passes, all under `name` or both links ([report](../reports/scope-operations.md#rule-8-at-the-last-reading)). | A5.0 (section 3). Until then the order `chunks`, or the link `mention` alone. |
+| A facet by entity over a wide scope passes the statement timeout. | [Measured] It did: at A3's gate, over 44,000 chunks, 4 of 440 requests by entity were cancelled in each of two passes. With the stored degrees of A5.0 none was, and the slowest of 2.98 s of the five was one of eight sent at once, over every chunk and under both links ([report](../reports/scope-operations.md#after-the-gate-an-entitys-chunks-are-stored)). By entity type, which the package does not change, it is 4.3 s, eight at once. Both grow with the links of the scope's chunks. | A larger corpus is measured again. By entity type the link `mention` alone, or a narrower scope, until that facet is made faster. |
 | The agent does not beat plain search. | The gate of [Flows §7.4](05-reference-flows.md#74-the-gate). | No `agent` profile is bound. A1 to A3 stand on their own; the cost of A4 and A5 is what was risked. |
 | The capable model is too costly per question. | A5's cost per flow. | A smaller model on the route; shorter budgets; the focused flow routed to search and one call. |
 | The agent's model has a small window, and its turns are spent on hand-offs. | A5's hand-offs per answer and steps between them. | A profile sized for the window ([Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window)); fewer tools in the profile, which shortens the prefix; a higher `budget.steps`. Below about 32,000 tokens no profile fits. |

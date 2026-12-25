@@ -354,7 +354,7 @@ the chunking differs from the baseline's.
 
 | Table | Key | Main columns |
 |---|---|---|
-| `entity_nodes` | `entity_id` | `corpus_id`, `mention_degree`, `name_degree`, `anchor_status`, `name_status` (`singleton`, `bridging`, `hub`), `status` |
+| `entity_nodes` | `entity_id` | `corpus_id`, `mention_degree`, `name_degree`, `any_degree` (the entity's chunks by the link, and by either, a chunk with both counted once; PL-164), `anchor_status`, `name_status` (`singleton`, `bridging`, `hub`), `status` |
 | `chunk_entities` | (`corpus_id`, `chunk_id`, `entity_id`, `link_type`) | `label`, `score` |
 | `entity_comention` | (`corpus_id`, `entity_lo`, `entity_hi`) | — (`corpus_id` in the key, as `entity_comention_v1` publishes it, so a corpus's edges are counted and read without a join; PL-24) |
 | `structural_state` | `corpus_id` | `structural_profile`, `applied_change_seq`, `applied_batch_seq`, current `max_degree`, `link_degree`, `bridge_degree` (the profile and caps of the newest build: a threshold sweep replaces them), `current_chunks` |
@@ -514,9 +514,11 @@ system of record; the in-memory copy is a cache of one writer.
 1. Read `entity_api.link_changes_v1` above `structural_state.applied_change_seq` up to the job's
    `through_change_seq`, in order.
 2. Apply: `add` inserts a `chunk_entities` row and increments the entity's degree for the link type; `remove` deletes
-   and decrements; `merge` moves the links of the absorbed entity to its target, keeps one link where a chunk had
-   both, recomputes the target's degrees and marks the absorbed node `merged` (from Stage 5; until then a `merge`
-   change fails the job as not retryable, PL-27).
+   and decrements. `any_degree` moves by the pairs of a chunk and an entity among the changes that hold a link of
+   either type afterwards, less those that held one before; only the changed pairs are read (PL-164). A constraint
+   keeps it between the greater of the two degrees and their sum. `merge` moves the links of the absorbed entity to its
+   target, keeps one link where a chunk had both, recomputes the target's degrees and marks the absorbed node `merged`
+   (from Stage 5; until then a `merge` change fails the job as not retryable, PL-27).
 3. For cause `batch`, update `current_chunks` from the batch's added and retired counts; in `corpus_relative` mode
    recompute the caps.
 4. Re-evaluate `anchor_status` and `name_status` for every entity touched in step 2, and, if a cap moved, for the

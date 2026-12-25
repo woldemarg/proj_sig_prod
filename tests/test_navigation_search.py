@@ -102,10 +102,10 @@ def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
             [("c", size), ("d", 1)],
         )
         admin.cursor().executemany(
-            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
-            " name_status, status) VALUES (%s, %s, 2, %s, 'bridging', %s, 'active')",
-            [(e, "c", int(d), s) for (e, _), d, s in zip(entities, degree, status, strict=True)]
-            + [(e, "d", 1, "bridging") for e, _ in others],
+            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, any_degree,"
+            " anchor_status, name_status, status) VALUES (%s, %s, 2, %s, %s, 'bridging', %s, 'active')",
+            [(e, "c", int(d), int(d) + 2, s) for (e, _), d, s in zip(entities, degree, status, strict=True)]
+            + [(e, "d", 1, 3, "bridging") for e, _ in others],
         )
         links = [("c", chunks[row], entities[j][0], "name") for row, j in np.argwhere(held)]
         links += [("c", retired, e, "name") for e, _ in entities]

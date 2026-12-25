@@ -594,9 +594,14 @@ items and a page of them (`ig_navigation.facet`).
 - **A chunk counts once.** `chunks` is the distinct chunks of the scope that belong to the item: a chunk in two topics
   of one community is one of the community's, a chunk linked to an entity by both links one of the entity's. An item's
   own chunks, by which `of_item` divides, are the chunks of a scope that names the item, listed by the scope's own
-  fragments (section 7.5), so the two are counted alike and the ratio never passes 1. A community's `size` and an
-  entity's `mention_degree` count something else and are not used. A scope without a clause is every current chunk: there
-  an item's own chunks are those it counts, and they are not counted twice.
+  fragments (section 7.5), so the two are counted alike and the ratio never passes 1. A community's `size` counts
+  something else and is not used. A scope without a clause is every current chunk: there an item's own chunks are those
+  it counts, and they are not counted twice.
+- **An entity's own chunks are read, not counted** (PL-164): `graph` keeps them for each link, `mention_degree`,
+  `name_degree` and, for both, `any_degree` ([04 §5](04-graph-ssd.md#5-data-model-and-persistence)). A batch that
+  retires chunks takes them out of every scope when it is sealed and out of the degrees when its structural build
+  commits, once its texts are extracted and resolved. Between the two an entity's `of_item` is low by the part of its
+  chunks that the batch retired, and the order `own` follows it; it never passes 1.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
 - **From the scope outwards.** The scope is made first; an entity's links and what an item is are looked up from it by an
@@ -613,12 +618,10 @@ items and a page of them (`ig_navigation.facet`).
   else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
   comes last.
 
-ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second or two at most, but by entity type
-up to 2.7 s, and by entity, under `name` or both links, it passes the timeout now and then
-([times](../../reports/scope-operations.md)). The memberships read
-whole cost a third of a second, for a narrow scope too. An item's own chunks are counted at each call, a page's or,
-where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts of each
-item's own chunks, an entity's by link, when a corpus makes that slow.
+ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes two seconds at most, and three with eight at
+once; by entity type 4.1 and 4.3 s ([times](../../reports/scope-operations.md)). The memberships read whole cost a third
+of a second, for a narrow scope too. The own chunks of a document, a topic or a community are counted at each call, a
+page's or, where the order divides by them, every item's; stored ones when a corpus makes that slow.
 
 ### 7.7 Entities by name
 
@@ -923,8 +926,9 @@ Acceptance criteria:
     finds that topic first; no dormant topic is found, and with a `parent` none outside it.
 
 Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
-`tools/compose/scope_gate.py`: every answer holds them, but a facet by entity is now and then cancelled at the timeout
-of section 6.1 ([report](../../reports/scope-operations.md)).
+`tools/compose/scope_gate.py`: every answer holds them, but a facet by entity was now and then cancelled at the timeout
+of section 6.1. With the stored degrees of PL-164 none was in the readings after it
+([report](../../reports/scope-operations.md)).
 
 ---
 

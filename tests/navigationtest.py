@@ -108,14 +108,14 @@ def written(url: str) -> SimpleNamespace:
         )
         old = one(entity, "old", "Old", "merged", ada)
         admin.cursor().executemany(
-            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, anchor_status,"
-            " name_status, status) VALUES (%s, 'c', %s, %s, %s, %s, %s)",
+            "INSERT INTO graph.entity_nodes (entity_id, corpus_id, mention_degree, name_degree, any_degree,"
+            " anchor_status, name_status, status) VALUES (%s, 'c', %s, %s, %s, %s, %s, %s)",
             [
-                (ada, 2, 2, "bridging", "bridging", "active"),
-                (bo, 3, 1, "bridging", "singleton", "active"),
-                (cy, 1, 0, "singleton", "singleton", "active"),
-                (hub, 4, 0, "hub", "singleton", "active"),
-                (old, 0, 0, "singleton", "singleton", "merged"),
+                (ada, 2, 2, 3, "bridging", "bridging", "active"),
+                (bo, 3, 1, 3, "bridging", "singleton", "active"),
+                (cy, 1, 0, 1, "singleton", "singleton", "active"),
+                (hub, 4, 0, 4, "hub", "singleton", "active"),
+                (old, 0, 0, 0, "singleton", "singleton", "merged"),
             ],
         )
         links = [(a0, ada, "mention", 0.9), (a1, ada, "mention", 0.8), (a0, bo, "mention", 0.7)]
