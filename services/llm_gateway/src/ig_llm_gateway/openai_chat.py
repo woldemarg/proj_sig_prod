@@ -30,6 +30,7 @@ class Server:
     base_url: str
     key: str
     timeouts: dict[str, float]
+    headers: dict[str, str]  # the correlation id and the trace context of the gateway's own caller
 
     def request(self, body: dict[str, Any]) -> dict[str, Any]:
         """The arguments of one request with `body`."""
@@ -37,7 +38,7 @@ class Server:
             "method": "POST",
             "url": f"{self.base_url}/chat/completions",
             "json": body,
-            "headers": {"Authorization": f"Bearer {self.key}"},
+            "headers": self.headers | {"Authorization": f"Bearer {self.key}"},
             "timeout": httpx.Timeout(**self.timeouts),
         }
 
@@ -150,10 +151,11 @@ async def streamed(server: Server, body: dict[str, Any]) -> AsyncGenerator[Piece
                     if piece := spoken(choice.get("delta") or {}, server.name):
                         text = True
                         yield Piece(*last, piece)
+        if last is None or stop is None:
+            raise ApiError("upstream_error", f"the stream of backend {server.name} ended before its message did")
+        end = Answer(*last, "", finished(stop, text, server.name), counted(usage))
     except httpx.RequestError as error:
         raise unreached(error, server.name) from None
     except ValueError, KeyError, TypeError, AttributeError:
         raise shapeless(server.name) from None
-    if last is None or stop is None:
-        raise ApiError("upstream_error", f"the stream of backend {server.name} ended before its message did")
-    yield Answer(*last, "", finished(stop, text, server.name), counted(usage))
+    yield end
