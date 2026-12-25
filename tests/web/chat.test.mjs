@@ -48,6 +48,14 @@ test("an event this page does not know changes nothing, and an error ends the tu
   assert.deepEqual([failed.state, failed.error, failed.ended], ["failed", error, true]);
 });
 
+test("the stream of a turn that has ended already is read to its last event", () => {
+  const over = { ...TURN, ...END, answer: ANSWER };
+  const stream = [["turn", over], ["think", ROWS[0]], ["say", ROWS[1]], ["step", SEARCH], ["answer", ANSWER], ["done", END]];
+  const turns = stream.map((_, n) => stream.slice(0, n + 1).reduce((turn, [event, data]) => stepped(turn, event, data), asked("q")));
+  assert.deepEqual(turns.map((turn) => turn.ended), [false, false, false, false, false, true]);
+  assert.deepEqual(turns.at(-1), stored({ ...over, steps: ROWS }));
+});
+
 test("a stored turn has ended unless it runs", () => {
   assert.equal(stored(TURN).ended, false);
   for (const state of ["answered", "failed", "cancelled"]) assert.equal(stored({ ...TURN, state }).ended, true);
@@ -87,6 +95,7 @@ test("what came back of a call is its counts and its time, or why it failed", ()
 
 test("what the loop did is said in words, and a mark this page does not know by its code", () => {
   const said = (code, details = {}) => rowed(row(3, 2, "mark", { code, details })).textContent;
+  assert.match(said("notice", { tokens_left: 640 }), /: 640 tokens left$/);
   assert.equal(said("notice", { steps_left: 5, seconds_left: 80, tokens_left: 40000 }), "close to the end of its budget: 5 steps, 80 seconds, 40k tokens left");
   assert.equal(said("budget", { budget: "steps" }), "its budget of steps has ended: the answer is written from the notes");
   assert.equal(said("handoff"), "a fresh context, started again from the notes");
@@ -112,6 +121,7 @@ test("a reference opens its node, its entity or its chunk, and a document the ch
 test("a call's row holds its input whole and its references, a document's button only where a chunk of it was read", () => {
   const refs = [
     { ref: "chunk:12", read: true, title: null, document: DOC },
+    { ref: "chunk:13", read: false, title: null, document: DOC }, // the next one, which was not read
     { ref: DOC, read: false, title: "A title", document: null },
     { ref: DOC.replace(/1$/, "2"), read: false, title: "Another", document: null },
   ];
@@ -120,8 +130,8 @@ test("a call's row holds its input whole and its references, a document's button
   assert.equal(node.className, "row tool ok");
   assert.deepEqual(JSON.parse(all(node, (n) => n.tag === "pre")[0].textContent), SEARCH.input);
   const buttons = all(node, (n) => n.tag === "button");
-  assert.deepEqual(buttons.map((b) => b.textContent), ["chunk:12", `A title · ${DOC}`]);
-  buttons[1].onclick();
+  assert.deepEqual(buttons.map((b) => b.textContent), ["chunk:12", "chunk:13", `A title · ${DOC}`]);
+  buttons[2].onclick();
   assert.deepEqual(opened, ["12"]);
   assert.equal(all(node, (n) => n.textContent === "read" && n.tag === "span").length, 1);
 });

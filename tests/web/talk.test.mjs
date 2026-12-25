@@ -23,7 +23,7 @@ const WHOLE = sse(["turn", turn("t1", "running")], ["say", said(0, "I look.")], 
 function chat(answers = {}, last = null) {
   const asked = [];
   const told = [];
-  const store = { last };
+  const store = { last, waits: 0 };
   const parts = {
     log: element("div"),
     form: { question: element("textarea", { value: "" }), send: element("button"), stop: element("button"), note: element("output") },
@@ -43,7 +43,7 @@ function chat(answers = {}, last = null) {
     kept: { get: () => store.last, set: (id) => (store.last = id), remove: () => (store.last = null) },
     told: { busy: (on) => told.push(on), session: (id) => told.push(id) },
     failed: (error) => told.push(error.status),
-    wait: async () => {},
+    wait: async () => (store.waits += 1),
   });
   told.length = 0;
   const lines = () => parts.log.children.map((part) => part.children.map((child) => child.textContent).filter(Boolean));
@@ -157,7 +157,30 @@ test("a turn whose stream broke is read again until it has ended, a failed readi
   assert.deepEqual(it.names(), ["openSession", "ask", "turn", "turn", "turn"]);
   assert.deepEqual(it.asked.at(-1), ["turn", "s1", "t1"]);
   assert.deepEqual(it.lines(), [["q", "I look.", "answer t1"]]);
-  assert.deepEqual([it.told.at(-1), it.form.note.textContent], [false, ""]);
+  assert.deepEqual([it.told.at(-1), it.form.note.textContent, it.store.waits], [false, "", 2]); // none after its end
+});
+
+test("a session that is deleted while its turn is followed leaves the canvas as it is and is asked for no more", async () => {
+  const gone = async () => { throw new ApiError(404, "not_found", "no such session"); }; // prettier-ignore
+  const it = chat({ ...opening, ask: () => streamed(WHOLE.slice(0, 2)), turn: gone });
+  await it.send("q");
+  assert.deepEqual([it.names().at(-1), it.asked.length, it.lines()], ["turn", 3, [["q", "I look.", "working · step 1 of 40"]]]);
+  assert.match(it.form.note.textContent, /no longer kept/);
+  assert.equal(it.form.send.hidden, false);
+});
+
+test("a question to a session that is no longer kept opens another, and what was typed meanwhile stays", async () => {
+  const answers = [new ApiError(404, "not_found", "no such session"), null];
+  const it = chat({ ...opening, session: async () => ({ turns: [] }), ask: () => {
+    const error = answers.shift();
+    it.form.question.value = error ? "typed meanwhile" : "";
+    return streamed(error ? [] : WHOLE, error);
+  } }, "s0"); // prettier-ignore
+  await it.one.open(null);
+  await it.send("q");
+  assert.deepEqual([it.one.session(), it.store.last, it.form.question.value], [null, null, "typed meanwhile"]);
+  await it.send("q");
+  assert.deepEqual([it.names(), it.one.session()], [["session", "ask", "openSession", "ask"], "s1"]);
 });
 
 test("the session last on is shown again with its turns, and the last is followed while it runs", async () => {
@@ -237,10 +260,10 @@ test("a token that is refused ends the page's session, wherever it is met", asyn
 });
 
 test("the canvas follows its end unless the reader has scrolled up, and shows it when its tab comes back", async () => {
-  const it = chat({ ...opening, ask: () => streamed(WHOLE) });
+  const it = chat({ ...opening, ask: async function* () { for (const piece of WHOLE) { it.log.scrollHeight += 30; yield piece; } } }); // prettier-ignore
   Object.assign(it.log, { scrollHeight: 1000, scrollTop: 880 });
   await it.send("q");
-  assert.equal(it.log.scrollTop, 1000);
+  assert.equal(it.log.scrollTop, 1000 + 30 * WHOLE.length);
   it.one.front();
   it.log.scrollTop = 200;
   it.one.front();

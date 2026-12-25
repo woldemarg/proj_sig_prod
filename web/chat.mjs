@@ -21,7 +21,7 @@ export const stored = ({ steps, ...turn }) => ({ ...turn, rows: steps, ended: tu
 export function stepped(turn, event, data) {
   switch (event) {
     case "turn":
-      return { ...stored(data), rows: turn.rows };
+      return { ...stored(data), ended: false }; // its rows and its end come, though it may have ended before
     case "think":
     case "say":
     case "step":
