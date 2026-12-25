@@ -14,7 +14,7 @@ from ig_common import http
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from ig_navigation.api import NodeRef
+from ig_navigation.expand import NodeRef
 
 router = APIRouter()
 OBJECT = {"schema": {"type": "object"}}

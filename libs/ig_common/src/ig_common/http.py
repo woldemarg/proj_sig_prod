@@ -14,6 +14,7 @@ import hashlib
 import importlib.metadata
 import json
 import logging
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from typing import Annotated, Any
@@ -254,7 +255,8 @@ def create_app(
     pool: ConnectionPool[Conn] | None = None,
 ) -> FastAPI:
     """An app with the error model, correlation ids, `/health`, `/ready` (`ready()` true, and not raising) and
-    `/metrics` (`metrics()`, the Prometheus text format). `pool` and `lifespan` are alternatives: with `pool`, the
+    `/metrics` (`metrics()`, the Prometheus text format). A route that puts a dict in `request.state.operation` has it
+    logged when it ends, one line with its status and seconds. `pool` and `lifespan` are alternatives: with `pool`, the
     app's lifespan opens it without waiting, so a process whose database is unreachable stays alive and not ready, and
     closes it."""
     if pool is not None:
@@ -277,6 +279,7 @@ def create_app(
         except ValueError:
             correlation = str(uuid.uuid4())
         request.state.correlation_id = correlation
+        began = time.perf_counter()
         length = request.headers.get("Content-Length")
         try:
             if max_body_bytes is not None and (
@@ -291,6 +294,10 @@ def create_app(
             failed = ApiError("internal_error", "the request failed; the log has its correlation id")
             response = _answer(request, failed)
         response.headers["X-Correlation-Id"] = correlation
+        if operation := getattr(request.state, "operation", None):
+            said = operation | {"status": response.status_code, "seconds": round(time.perf_counter() - began, 3)}
+            corpus_id = request.path_params.get("corpus_id")
+            log.info("operation", extra={"operation": said, "correlation_id": correlation, "corpus_id": corpus_id})
         return response
 
     @app.exception_handler(ApiError)

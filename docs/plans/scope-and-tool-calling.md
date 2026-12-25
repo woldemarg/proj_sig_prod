@@ -118,7 +118,8 @@ Gateway:
   every hit, as a scoped ranking does, adds the rows' return and a join, not the scoring.
 - **The pinned SDK**: a request-level `cache_control` that marks the last cacheable block of the request; `strict`
   on a tool; `tool_choice` of type `none`. Its list of stop reasons has none for a tool's schema not kept.
-- **The gate's corpus**: 44,187 current chunks (48,846 loaded, 4,659 retired), three languages
+- **The gate's corpus**: 44,066 current chunks (48,846 in the manifest, less 121 of a document that failed
+  and 4,659 retired), three languages
   (`docs/reports/lifelong-demo.md`).
 
 ## Design decisions fixed before coding

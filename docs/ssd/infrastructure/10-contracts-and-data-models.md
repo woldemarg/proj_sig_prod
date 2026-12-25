@@ -371,6 +371,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `ingestion_api.batches_v1` | `ingestion` | `batch_id`, `corpus_id`, `batch_seq`, `state`, `sealed_at`, `chunks_added`, `chunks_retired` | `coordinator`, all workers |
 | `ingestion_api.batch_chunks_v1` | `ingestion` | `corpus_id`, `batch_seq`, `chunk_id`, `op` (`add` or `retire`), `position` (order of added chunks within the batch) | `entity`, `graph` |
 | `ingestion_api.lexical_search_v1(corpus_id, query, k)` | `ingestion` | → `chunk_id`, `score` | `entity` (retro-projection), `navigation` (search) |
+| `ingestion_api.lexical_match_v1(corpus_id, words)` | `ingestion` | → `chunk_id` | `navigation` (a scope's clause of words) |
 | `ingestion_api.dense_search_v1(corpus_id, vector, k)` | `ingestion` | → `chunk_id`, `cosine` | `navigation` (search) |
 | `entity_api.entities_v1` | `entity` | `entity_id`, `corpus_id`, `canonical_form`, `label`, `status`, `redirect_to`, `resolution_profile` | `graph`, `description`, `navigation` |
 | `entity_api.forms_v1` | `entity` | `form_words`, `entity_id`, `corpus_id`, `resolution_profile` | `navigation` (question names) |

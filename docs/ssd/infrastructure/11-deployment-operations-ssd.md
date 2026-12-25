@@ -441,7 +441,7 @@ deployment's input, not the repository's, and is never committed or copied into 
 
 | Signal | Convention |
 |---|---|
-| Logs | JSON, one event per line, in the common schema ADS uses for its services (ECS field names), with `service`, `corpus_id`, `job_id`, `correlation_id`, `trace_id` where they apply. No document text, prompts, completions or credentials. |
+| Logs | JSON, one event per line, in the common schema ADS uses for its services (ECS field names), with `service`, `corpus_id`, `job_id`, `correlation_id`, `trace_id` where they apply, and `operation` for what an API's operation says of itself when it ends ([07 §7.5](../services/07-navigation-ssd.md#75-the-scope)). No document text, prompts, completions or credentials. |
 | Metrics | every process exposes `/metrics` in the Prometheus text format. Each service's own metrics are listed in section 4 of its specification. |
 | Traces | W3C trace context, when tracing is on (it is optional in every contract). It crosses HTTP in `traceparent` and crosses the queue because jobs and events store it ([10 §5](10-contracts-and-data-models.md#5-job-contract), [10 §6.1](10-contracts-and-data-models.md#61-envelope)). A trace therefore follows a document from upload to the epoch that contains it. Export over OTLP to the collector. |
 | Health | `/health` (the process is alive) and `/ready` (it can do its work) on every process. |

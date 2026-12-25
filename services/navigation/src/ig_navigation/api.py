@@ -37,11 +37,10 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from ig_navigation import expand, search, served
-from ig_navigation.expand import Relation
+from ig_navigation.expand import NODE_REF, NodeRef, Relation, parsed, shown
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
-BIGINT = 2**63 - 1  # the largest id
 PAGES = 2**31  # the furthest a page of children starts
 # The views and tables this release reads (07 §6.1) and their columns (10 §8).
 READS = {
@@ -85,6 +84,7 @@ READS = {
 CALLS = [
     "ingestion_api.lexical_search_v1(text, text, integer)",
     "ingestion_api.dense_search_v1(text, public.vector, integer)",
+    "ingestion_api.lexical_match_v1(text, text[])",
 ]
 SERVED_METRICS = """
 SELECT s.corpus_id, l.metrics
@@ -96,8 +96,6 @@ SELECT v AS view, a.attname AS name FROM unnest(%s::text[]) v JOIN pg_attribute 
 WHERE a.attnum > 0 AND NOT a.attisdropped
 """
 
-NODE_REF = r"^(chunk|entity|concept|community):[1-9][0-9]*$"
-NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
 Names = Annotated[
     Literal["bridging", "all"],
     Query(description="Which entities `MENTIONS` and `NAMES` reach: those that bridge in that layer, or all."),
@@ -367,28 +365,6 @@ def framed(bbox: str | None) -> dict[str, float]:
         raise http.ApiError("invalid_request", "bbox is not x0,y0,x1,y1 with x0 <= x1 and y0 <= y1")
     inside = [min(max(value, -3.0), 3.0) for value in (x0, y0, x1, y1)]
     return dict(zip(("x0", "y0", "x1", "y1"), inside, strict=True))
-
-
-def parsed(ref: str) -> expand.Ref:
-    kind, _, number = ref.partition(":")
-    if len(number) > 19 or int(number) > BIGINT:  # no id is larger (and `int` refuses 4,300 digits)
-        raise http.ApiError("not_found", f"no node {ref} in the corpus")
-    return kind, int(number)
-
-
-def shown(
-    conn: http.Conn, corpus: str, refs: list[expand.Ref], run: uuid.UUID | None
-) -> dict[expand.Ref, dict[str, Any]]:
-    """The corpus's nodes `refs`, as `NODES` gives them under the served run `run`; `not_found` for the first that is
-    none."""
-    ids = {kind: [number for t, number in refs if t == kind] for kind in ("chunk", "concept", "entity", "community")}
-    named: dict[str, Any] = {"corpus": corpus, "run": run, "chunks": ids["chunk"], "concepts": ids["concept"]}
-    named |= {"entities": ids["entity"], "communities": ids["community"]}
-    found = {(row["type"], row["id"]): row for row in conn.execute(expand.NODES, named)}
-    for ref in refs:
-        if ref not in found:
-            raise http.ApiError("not_found", f"no node {ref[0]}:{ref[1]} in the corpus")
-    return found
 
 
 def node(row: dict[str, Any]) -> Node:
@@ -690,7 +666,7 @@ def get_epochs(
     cursor: Annotated[str | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
 ) -> EpochHistory:
     if cursor is not None and not (
-        cursor.isascii() and cursor.isdecimal() and len(cursor) <= 19 and int(cursor) <= BIGINT
+        cursor.isascii() and cursor.isdecimal() and len(cursor) <= 19 and int(cursor) <= expand.BIGINT
     ):
         raise http.ApiError("invalid_request", "the cursor is not one this API gave")
     corpus = http.corpus(conn, corpus_id)
@@ -787,7 +763,7 @@ def create(
     nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its
     question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list. A
     summary is relayed to the description API by its client `description` (`ig_navigation.summary`)."""
-    from ig_navigation import summary  # it reads this module's types
+    from ig_navigation import scoped, summary  # they read this module's types
 
     milliseconds = max(1, round(statement_timeout * 1000))
     options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
@@ -821,5 +797,6 @@ def create(
         return Response(status_code=304, headers=error.headers)
 
     app.include_router(router)
+    app.include_router(scoped.router)
     app.include_router(summary.router)
     return app

@@ -304,7 +304,7 @@ def continued(url: str, run: str, epoch: int) -> str:
 
 def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list[str]:
     """Each named statement's plan as `navigation_reader`, asserted to read no table whole: no sequential scan, and
-    a condition on the key of every index scan."""
+    a condition on the key of every index scan but the active growth runs', which holds one row a corpus."""
     plans = []
     with connect(url, "navigation_reader") as conn:
         conn.execute("SET enable_seqscan = off")  # a scan that no index can serve remains a sequential scan
@@ -313,6 +313,7 @@ def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list
             assert "Seq Scan" not in plan, (name, plan)
             lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
             for at, line in enumerate(lines):
-                assert "Index Scan using" not in line or "Index Cond" in lines[at + 1], (name, plan)
+                whole = "Index Scan using" in line and "growth_runs_one_active" not in line
+                assert not whole or "Index Cond" in lines[at + 1], (name, plan)
             plans.append(plan)
     return plans
