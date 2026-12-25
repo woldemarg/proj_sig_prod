@@ -50,10 +50,10 @@ It answers open question O-6 of the specification, "is retrieval for question an
 
 An untagged statement is [Proposed]. The exceptions are built, and their untagged statements are of the built system:
 [Descriptions](02-node-descriptions-ssd.md), the scope and the operations of `navigation` in the
-[Toolset](01-toolset-ssd.md), and the gateway's chat in [Runtime
+[Toolset](01-toolset-ssd.md), and the gateway's part of [Runtime
 §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools). Where they and `docs/ssd` differ, `docs/ssd` holds.
-Facts about the built system and about outside approaches are always tagged. Numbers follow the same rule: a measured
-value names its report, a starting value says it is one, and this set adds no performance target.
+Elsewhere facts about the built system and about outside approaches are always tagged. Numbers follow the same rule: a
+measured value names its report, a starting value says it is one, and this set adds no performance target.
 
 ---
 
@@ -113,7 +113,7 @@ The register, with recommendations and alternatives, is [Overview §10](00-agent
 
 | Accepted and built | Awaiting the owner | Open until measured or needed |
 |---|---|---|
-| AG-2, AG-3 the agent's tools and where they live; AG-4 how a node is described; AG-5 entity statistics in the passport; AG-7 tool calling in the gateway; AG-11 no SQL tool; AG-14 a document's date and kind | AG-1 the agent in scope (O-6); AG-6 its working memory; AG-8 one loop; AG-12 small windows; AG-13 long lists; AG-15 the loop's library; AG-16 the tools for outside agents | AG-9 the route's chat model; AG-10 notes that outlive a session |
+| AG-2, AG-3 the operations under the agent's tools and where they live (the tools are A5's); AG-4 how a node is described; AG-5 entity statistics in the passport; AG-7 tool calling in the gateway; AG-11 no SQL tool; AG-14 a document's date and kind | AG-1 the agent in scope (O-6); AG-6 its working memory; AG-8 one loop; AG-12 small windows; AG-13 long lists; AG-15 the loop's library; AG-16 the tools for outside agents | AG-9 the route's chat model; AG-10 notes that outlive a session |
 
 ---
 

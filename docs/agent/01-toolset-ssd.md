@@ -9,7 +9,8 @@
 
 Evidence tags as in [Overview](00-agent-overview.md). The scope (section 4) and the operations of `navigation` behind
 the tools are built: their untagged statements are of the built system, and where this document and
-[07](../ssd/services/07-navigation-ssd.md) differ, 07 holds. Any other untagged statement is [Proposed].
+[07](../ssd/services/07-navigation-ssd.md) differ, 07 holds. A default or a field of section 5 that 07 does not give is
+the tool's. That, and any other untagged statement, is [Proposed].
 
 ---
 
@@ -203,8 +204,8 @@ profile, go into one `mentions` clause.
 - An answer to a request that carries a scope says `scope_size: {chunks, documents}`, the scope's current chunks and
   their documents, so the model sees at once that a scope is empty or far larger than it meant. With a `dated` clause
   the size also holds `undated`, the documents that satisfy the scope's other clauses and have no date, so the model
-  sees how much a question of time leaves out. A request without a scope is answered without either and without
-  `resolved`: nothing is counted that nobody asked for.
+  sees how much a question of time leaves out. A request without a scope is answered without either and, but for a
+  `parent` of `find_nodes`, without `resolved`: nothing is counted that nobody asked for.
 - A request that takes a scope refuses a key it does not know, at every level of it: a misspelt clause is an error,
   and not a wider scope.
 
@@ -259,13 +260,13 @@ topics, on with `from`. `kinds` holds the twelve kinds with most documents and `
 the line is bounded whatever a loader wrote. In a card the facts are one line, kept in each of its forms.
 
 The document facts are read from `GET /status/documents`, a new operation beside `GET /status/entity-types`.
-[Existing] The page polls `GET /status` for progress
-([07 §8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)), and that read is one row of
-watermarks. The document facts are a count over every document's metadata: the agent asks for it once at an opening,
-and the poll never does. The documents counted are those that hold a current chunk, the ones an empty scope
-counts: [Existing] `documents_v1` also keeps deleted documents and those whose first batch is not sealed. ponytail:
-counted on each call, with no index and no stored count; kept beside the watermarks if the measure of section 10 shows
-the count to be slow.
+[Existing] The page polls `GET /status` for progress ([07
+§8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)), and that read is one row of watermarks. The
+document facts are a count over every document's metadata: the agent asks for it once at an opening, and the poll never
+does. The documents counted are those that hold a current chunk, the ones an empty scope counts: [Existing]
+`documents_v1` also keeps deleted documents and those whose first batch is not sealed. ponytail: counted on each call,
+with no index and no stored count ([Measured] 0.06 s over 44,000 chunks); kept beside the watermarks when a corpus makes
+the count slow.
 
 The card a turn opens with is this result for the top level, in the fullest form the profile's
 `context.card_chars` allows ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
@@ -324,15 +325,14 @@ it:
 
 1. The dense ranking is the exact cosine of the question to the scope's vectors, as `dense_search_v1` computes it for
    the corpus.
-2. The lexical ranking is the corpus's ranking kept to the scope: `lexical_search_v1` [Existing], asked for every
-   hit and not for its leading ones, joined to the scope inside navigation's statement, the best of the scope kept.
-   The corpus's leading candidates for a common word mostly lie outside a narrow scope; taken from that short list,
-   as a candidate outside it takes 0 today (PL-45), the lexical part of a scoped search would be empty where it is
-   most needed. The scores stay those of the unscoped search, with the corpus's statistics; a score's share, which
-   the fusion adds, is of the scope's best. No list of chunks is sent
-   to a function: the scope is a condition of the same statement, in the same database. ponytail: every hit of the
-   corpus is scored and the scope joined after; a function that takes the scope's condition when a common word in a
-   large corpus makes that slow.
+2. The lexical ranking is the corpus's ranking kept to the scope: `lexical_search_v1` [Existing], asked for every hit
+   and not for its leading ones, less those outside the scope, inside navigation's statement, the best kept. The
+   corpus's leading candidates for a common word mostly lie outside a narrow scope; taken from that short list, as a
+   candidate outside it takes 0 today (PL-45), the lexical part of a scoped search would be empty where it is most
+   needed. The scores stay those of the unscoped search, with the corpus's statistics; a score's share, which the fusion
+   adds, is of the scope's best. No list of chunks is sent to a function: the scope is a condition of the same
+   statement, in the same database. ponytail: every hit of the corpus is scored and the scope kept after; a function
+   that takes the scope's condition when a common word in a large corpus makes that slow.
 3. In `bridge` mode the seeds are the scope's top two, not the corpus's. With `reach: scope` a bridge is kept when it is
    in the scope. With `reach: corpus` a bridge may lie anywhere, and each result says whether it is `in_scope`: a search
    that starts inside one domain then finds what its names lead to in another, which is what a bridge is for.
@@ -393,7 +393,7 @@ The scope's chunks counted over one dimension. This is the tool that moves betwe
 
 | | |
 |---|---|
-| Input | `scope`, `by` (`document`, `concept`, `community`, `entity`, `label`, `chunk`), `level?` (1 or 2, with `community`; default 2), `labels?` (with `entity`), `link?` (with `entity` and `label`; default `mention`), `order?` (`chunks`, `of_item`, `own`, or `date` with `document`; default `own` with `entity`, else `chunks`), `limit`, `cursor?` |
+| Input | `scope`, `by` (`document`, `concept`, `community`, `entity`, `label`, `chunk`), `level?` (1 or 2, with `community`; default 2), `labels?` (with `entity`), `link?` (with `entity` and `label`; default `mention`), `order?` (`chunks`, `of_item`, `own`, or `date` with `document`; default `own` with `entity`, else `chunks`; none with `chunk`), `limit`, `cursor?` |
 | Output | `scope_size`, `resolved`, `items[]`, `total`, `truncated`, `next_cursor`, `basis` |
 
 An item, by `by`:
@@ -547,7 +547,7 @@ top terms hold, those that hold none left out, and the answer says `mode_used: l
 
 Reads [Existing] `graph_api.concepts_v1`, `analytics_api.community_members_v1`, `analytics_api.communities_v1`,
 `description_api.passports_v1`, `description_api.summaries_v1`; and `graph_api.growth_runs_v1`, of which `navigation`
-becomes a consumer. ponytail: a scan of the corpus's centroids, about a thousand rows on the measured corpus; an index
+is a consumer. ponytail: a scan of the corpus's centroids, about a thousand rows on the measured corpus; an index
 when a corpus holds too many topics for that. Whether a question lands where its answer lies is open (TQ-6).
 
 ---
@@ -578,45 +578,25 @@ has it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-securit
 `nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and `status`, which the proxy already sends
 to navigation.
 
-**How a scope becomes a statement.** One fragment per kind of clause, each a semi-join on the chunk; one fragment per
-`by`, each a join and a grouping. The fragments are constants of the service; a request chooses and repeats them and
-binds its references as parameters. No text of a request reaches a statement.
-
-```text
-scope S  := chunks_v1 of the corpus, batch_seq set and retired_batch_seq null, where every clause holds
-  in   document     chunks_v1.document_id
-  in   concept      EXISTS chunk_concepts_v1 (chunk_id, concept_id)
-  in   community    EXISTS chunk_concepts_v1 ⋈ community_members_v1 [⋈ communities_v1.parent_id], served run
-  mentions          EXISTS chunk_entities_v1 (chunk_id, entity_id, link_type)
-  text              chunk_id IN lexical_match_v1 (corpus_id, words)
-  any               ( fragment OR fragment ... ) of the three kinds above, a branch within document or not
-  within document   document_id IN ( the documents of the chunks that the mentions or text fragment selects )
-  dated             EXISTS documents_v1 (document_id, its metadata's date, of the form, as text within the bounds)
-  kind              EXISTS documents_v1 (document_id, its metadata's kind, of the form, among the words)
-
-by document    S                                             GROUP BY document_id
-by concept     S ⋈ chunk_concepts_v1                         GROUP BY concept_id
-by community   S ⋈ chunk_concepts_v1 ⋈ community_members_v1  GROUP BY community_id (level 1 or its parent)
-by entity      S ⋈ chunk_entities_v1 ⋈ entities_v1           GROUP BY entity_id      (labels filter)
-by label       S ⋈ chunk_entities_v1 ⋈ entities_v1           GROUP BY label
-```
-
-Every view named is one `navigation_reader` reads today [Existing]
-([07 §9](../ssd/services/07-navigation-ssd.md#9-deployment-and-configuration)). The contract changes:
+**How a scope becomes a statement** is [07 §7.5](../ssd/services/07-navigation-ssd.md#75-the-scope), and a facet's is
+[07 §7.6](../ssd/services/07-navigation-ssd.md#76-the-facet). Each clause lists its chunks, in constant text with bound
+parameters, and the clauses are put together as the sets they are: `INTERSECT` for `all`, a union for `any`, `EXCEPT`
+for `not`. No text of a request reaches a statement. Every view read is one that `navigation_reader` read before ([07
+§9](../ssd/services/07-navigation-ssd.md#9-deployment-and-configuration)). The contract changes:
 
 | Contract | Change | For |
 |---|---|---|
 | `ingestion_api.lexical_match_v1(corpus_id, words)` | new function → `chunk_id`: the current chunks that hold a word beginning with one of the words, or a designation written as one of them (section 4.2) | a `text` clause |
-| `graph_api.growth_runs_v1` | `navigation` becomes a consumer | `find_nodes`: the centring of a question's vector |
+| `graph_api.growth_runs_v1` | `navigation` is a consumer | `find_nodes`: the centring of a question's vector |
 | `ingestion_api.documents_v1` | no column changes; the keys `date` and `kind` of `metadata` are given a meaning ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | the `dated` and `kind` clauses; a document's date and kind in a result |
 | `ingestion_api.chunks_v1` | unchanged; `ordinal` is read | `read` on from a chunk, and a chunk's neighbours |
 
 The function stands beside `lexical_search_v1` [Existing], with its callers and its rights: the lexical columns stay
-outside the read contracts, and only a function of ingestion reads them
-([02 §6.4](../ssd/services/02-ingestion-ssd.md#64-read-contracts)). A `text` clause's items reach the function as an
-array of plain strings; the service builds no query text from them, and the function splits a designation with the
-index's own configuration. A scoped search needs no function of its own: it
-joins `lexical_search_v1` to the scope (section 5.3).
+outside the read contracts, and only a function of ingestion reads them ([02
+§6.4](../ssd/services/02-ingestion-ssd.md#64-read-contracts)). A `text` clause's items reach the function as an array of
+plain strings; the service builds no query text from them, and the function splits a designation with the index's own
+configuration. A scoped search needs no function of its own: it keeps of `lexical_search_v1`'s hits those of the scope
+(section 5.3).
 
 **Calls between services.** The agent calls navigation as navigation calls description: `Authorization: Bearer` with a
 service token, `X-Caller: agent`, and the user's identity headers forwarded, so navigation authorises the user's role on
@@ -703,7 +683,7 @@ server are one code path with two callers.
 | Area | Requirement |
 |---|---|
 | Bounds | `limit` and `max_chars` have maxima in configuration; a scope has the bounds of section 4.1; every statement runs under `IG_NAVIGATION_STATEMENT_TIMEOUT` [Existing] and a statement cancelled by it is `dependency_unavailable`, retryable. |
-| Cost | A facet reads the scope's rows of the joined contracts once. A scope of the whole corpus by `entity` reads every link of the corpus. ponytail: counts per node are stored with the passport ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)); a scope that is not a node is counted on each request; a table of counts per community and label when corpus-wide facets pass the timeout. [Measured] Latency of each `by` against the scope's size: [the gate's report](../reports/scope-operations.md#times). A clause `within: document` reads the links, or the lexical matches, of whole documents: for an entity that most documents mention it is the corpus, which `scope_size` shows at once. |
+| Cost | A facet by `entity` reads the links of the scope's chunks and, where its order divides by them, all of each entity's; by `concept` or `community` it reads the corpus's memberships whole. ponytail: counts per node are stored with the passport ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)); a scope that is not a node is counted on each request; stored counts of each entity's own chunks, by link, when facets over wide scopes pass the timeout: the worst read took 4.5 of its five seconds. [Measured] Latency of each `by` against the scope's size: [the gate's report](../reports/scope-operations.md#times). A clause `within: document` reads the links, or the lexical matches, of whole documents: for an entity that most documents mention it is the corpus, which `scope_size` shows at once. |
 | Security | Fixed statements, bound parameters, no query language from a client ([07 §4](../ssd/services/07-navigation-ssd.md#4-non-functional-requirements)). The operations run under `navigation_reader`, which writes nothing. Text leaves through `read`, `search` and `describe` only. |
 | Consistency | A request reads one snapshot, as every navigation read does (PL-44); its basis and its counts agree. |
 | Observability | One JSON log line per request of a new operation: the operation, its status and seconds, the scope's shape (the kinds of its clauses and the counts of their references, never a name), its size, whether the answer was cut short. Counters by operation are left to Stage 10, which adds them to every service's API at once: none has them today [Existing]. |

@@ -8,11 +8,13 @@ InsightGraph будує граф знань із корпусу текстів �
 PostgreSQL, які будують граф інкрементально, батч за батчем.
 
 Стан розробки, віхи й етапи — у дорожній карті ([12 §2](docs/ssd/12-implementation-roadmap.md#2-stages-at-a-glance)).
-Останні завершені віхи: описи вузлів із джерелами й сутності за типами в паспорті
-([звіт](docs/reports/node-descriptions.md)), довге життя графа на 48 тисячах чанків
+Останні завершені віхи: читання, підрахунок і пошук у межах вибраної частини корпусу
+([звіт](docs/reports/scope-operations.md)) та виклик інструментів через LLM-шлюз
+([звіт](docs/reports/scope-and-tool-calling.md)) — операції, на яких стоятиме агент; описи вузлів із джерелами й
+сутності за типами в паспорті ([звіт](docs/reports/node-descriptions.md)), довге життя графа на 48 тисячах чанків
 ([звіт](docs/reports/lifelong-demo.md)) і центрування, що йде за поточними чанками корпусу
-([звіт](docs/reports/adaptive-centring.md)). Що лишилося для масштабу —
-[етап 5](docs/ssd/12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24).
+([звіт](docs/reports/adaptive-centring.md)). Що лишилося для масштабу — [етап
+5](docs/ssd/12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24).
 
 Специфікація збудованого — у [`docs/ssd/`](docs/ssd/README.md), проєкт агента, який відповідатиме на питання за цим
 графом (ще не збудований), — у [`docs/agent/`](docs/agent/README.md), плани віх — у [`docs/plans/`](docs/plans), звіти —

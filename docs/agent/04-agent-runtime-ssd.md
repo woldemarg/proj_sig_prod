@@ -8,10 +8,11 @@
 | **Schema** | `agent` |
 | **Amends** | [08 LLM Gateway](../ssd/services/08-llm-gateway-ssd.md): tool calling in the chat contract; [10 Contracts](../ssd/infrastructure/10-contracts-and-data-models.md): a service id, a profile kind; [11 Deployment](../ssd/infrastructure/11-deployment-operations-ssd.md): a container, a path segment of the proxy. Per increment: [Roadmap §5](06-roadmap.md#5-what-each-increment-changes-in-docsssd) |
 | **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
-| **Built** | [Roadmap §3](06-roadmap.md#3-the-increments), increments A4 and A5 |
+| **Built** | the gateway's part of section 6.3, increment A4; the service is A5's ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). Section 6.3, the gateway's chat with tools, is built: its
-untagged statements are of the built system. Any other untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). Of section 6.3 the gateway's part is built, and its untagged
+statements are of the built system; what it says of the loop, the caller and the tool catalogue is [Proposed], as any
+other untagged statement is.
 
 ---
 
@@ -321,13 +322,15 @@ Rules:
 - **Several calls in one turn.** The model may ask for several tools at once; the caller answers every one, in one
   step, each `tool` message naming its call. A history that leaves a call of a turn unanswered, answers one twice or
   answers one that was not made is `invalid_request`, naming the call: the provider would refuse it too.
-- **Whole answers first.** A request with `tools` is not streamed in the first version (`stream: true` with `tools`
-  is `invalid_request`). The adapter reads the provider's answer as a stream and returns it whole, so a long step does
-  not sit on a silent connection. ponytail: no streamed tool-call deltas; added when the final text's wait matters to
-  a reader who already sees the steps.
+- **Whole answers first.** A request with `tools` is not streamed in the first version (`stream: true` with `tools` is
+  `invalid_request`). The `anthropic` adapter reads the provider's answer as a stream and returns it whole, so a long
+  step does not sit on a silent connection; the `openai` one sends a plain request, which the route's read timeout
+  bounds. ponytail: no streamed tool-call deltas; added when the final text's wait matters to a reader who already sees
+  the steps.
 - **The system text comes first.** With `tools`, the `system` messages come before the others: one after a message of
   another role is `invalid_request`, since it would change the prefix of every later request. A line of the loop's own,
-  such as the budget notice, ends the `content` of the last result. [Reference] A message of its own after the results of tools teaches the model to end its turn there.
+  such as the budget notice, ends the `content` of the last result. [Reference] A message of its own after the results of
+  tools teaches the model to end its turn there.
 - **Schemas are enforced where the provider can.** The `anthropic` adapter marks a tool strict unless its `strict` is
   false, so the arguments parse and fit the schema; the caller validates them again. The provider enforces a part of
   JSON Schema: [Reference] no lengths and no maxima. The adapter sends the reduced schema with those, and the patterns,
