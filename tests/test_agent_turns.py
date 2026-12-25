@@ -432,6 +432,16 @@ def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_
     assert (error["code"], error["retryable"]) == ("dependency_unavailable", True)
 
 
+def test_an_answer_is_kept_where_the_gateway_refuses_its_repair(url: str, session: str) -> None:
+    refused = {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}
+    model = Model(LOOK, says("A is so [chunk:1], and B [chunk:77]."))
+    with served(url, lambda body: dict(refused) if len(model.sent) == 2 else model(body)) as client:
+        turn = ended(client, session, begun(client, session))
+    answer = turn["answer"]
+    assert (turn["state"], answer["grounded"], answer["removed"]) == ("answered", False, 1)
+    assert answer["text"] == "A is so [chunk:1], and B."
+
+
 # The lease.
 
 
