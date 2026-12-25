@@ -14,8 +14,20 @@ from ig_common import http
 from ig_common.http import CorpusId
 from pydantic import BaseModel, Field
 
-from ig_navigation.api import Reader, Snapshot
-from ig_navigation.scope import CURRENT, DOCUMENTS
+from ig_navigation import expand, facet
+from ig_navigation.api import Basis, Reader, Snapshot, place
+from ig_navigation.expand import NodeRef
+from ig_navigation.scope import (
+    CURRENT,
+    DOCUMENTS,
+    ChunkRef,
+    DocumentRef,
+    EntityRef,
+    Resolved,
+    ScopeSize,
+    compiled,
+    shape,
+)
 
 # What the corpus's documents say of themselves, over those that hold a current chunk: the documents of the scope
 # without a clause. Twelve kinds are listed, the rest counted.
@@ -56,6 +68,65 @@ class DocumentFacts(BaseModel):
     other_kinds: Annotated[int, Field(ge=0)]
 
 
+class DocumentBrief(BaseModel):
+    ref: DocumentRef
+    title: str
+    date: str | None
+    kind: str | None
+
+
+class Counted(BaseModel):
+    chunks: Annotated[int, Field(ge=1)]
+    share: Annotated[float, Field(ge=0, le=1)]
+    of_item: Annotated[float, Field(ge=0, le=1)]
+
+
+class FacetDocument(Counted):
+    ref: DocumentRef
+    title: str
+    date: str | None
+    kind: str | None
+
+
+class FacetNode(Counted):
+    ref: NodeRef
+    level: int
+    title: str | None
+    top_terms: list[str]
+    size: int
+
+
+class FacetEntity(Counted):
+    ref: EntityRef
+    name: str
+    label: str
+    anchor_status: str
+    specificity: float | None
+
+
+class FacetLabel(BaseModel):
+    label: str
+    entities: Annotated[int, Field(ge=1)]
+    chunks: Annotated[int, Field(ge=1)]
+
+
+class FacetChunk(BaseModel):
+    ref: ChunkRef
+    document: DocumentBrief
+    snippet: str
+    weight: float | None
+
+
+class FacetResponse(BaseModel):
+    scope_size: ScopeSize
+    resolved: list[Resolved]
+    items: list[FacetDocument | FacetNode | FacetEntity | FacetLabel | FacetChunk]
+    total: Annotated[int, Field(ge=0)]
+    truncated: bool
+    next_cursor: str | None
+    basis: Basis
+
+
 class Logged(APIRoute):
     """A route that writes the line, also of a request refused before its operation runs, as a body that is no JSON."""
 
@@ -82,3 +153,26 @@ def get_document_facts(who: Reader, corpus_id: CorpusId, conn: Snapshot) -> Docu
     corpus = http.corpus(conn, corpus_id)
     [row] = conn.execute(FACTS, {"corpus": corpus}).fetchall()
     return DocumentFacts(**row)
+
+
+@router.post("/chunks:facet", tags=["search"], operation_id="facetChunks", responses=http.errors(400, 401, 403, 404))
+def facet_chunks(
+    who: Reader, corpus_id: CorpusId, body: facet.FacetRequest, conn: Snapshot, request: Request
+) -> FacetResponse:
+    request.state.operation |= {"by": body.by, "scope": shape(body.scope)}
+    facet.checked(body)
+    offset, most = place(body.cursor), request.app.state.bounds[0]
+    corpus = http.corpus(conn, corpus_id)
+    [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+    scope = compiled(conn, corpus, basis["run_id"], body.scope)
+    limit = min(body.limit or most, most)
+    [found] = conn.execute(*facet.statement(scope, body, offset, limit)).fetchall()
+    more = offset + limit < found["total"]
+    request.state.operation |= {"size": found["scope_size"], "truncated": more}
+    return FacetResponse(
+        **found,
+        resolved=scope.resolved,
+        truncated=more,
+        next_cursor=f"{offset + limit}" if more else None,
+        basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]),
+    )

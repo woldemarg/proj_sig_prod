@@ -8,6 +8,7 @@ marks `x-implemented-in` are not compared until their stage, and a security sche
 names it.
 """
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,6 @@ LATER = {
     "ingestion": [],
     "llm-gateway": [],
     "navigation": [
-        ("A3", "post /v1/corpora/{corpus_id}/chunks:facet"),
         ("A3", "post /v1/corpora/{corpus_id}/chunks:read"),
         ("A3", "post /v1/corpora/{corpus_id}/entities:search"),
         ("A3", "post /v1/corpora/{corpus_id}/nodes:search"),
@@ -82,7 +82,8 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             kept = [o for o in options if resolve(o).get("type") != "null"]
             nullable = {"nullable": len(kept) < len(options)}
             if len(kept) > 1:
-                return {"one_of": sorted((shape(o) for o in kept), key=repr)} | nullable | constraints
+                shapes = sorted((shape(option) for option in kept), key=lambda one: json.dumps(one, sort_keys=True))
+                return {"one_of": shapes} | nullable | constraints
             return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind

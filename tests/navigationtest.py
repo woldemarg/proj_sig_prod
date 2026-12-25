@@ -314,6 +314,6 @@ def planned(url: str, statements: list[tuple[str, str, dict[str, Any]]]) -> list
             lines = plan.splitlines()  # and no index is read whole: each index scan has a condition on its key
             for at, line in enumerate(lines):
                 whole = "Index Scan using" in line and "growth_runs_one_active" not in line
-                assert not whole or "Index Cond" in lines[at + 1], (name, plan)
+                assert not whole or "Index Cond" in "".join(lines[at + 1 : at + 2]), (name, plan)
             plans.append(plan)
     return plans

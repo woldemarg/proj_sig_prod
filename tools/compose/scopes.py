@@ -11,6 +11,7 @@ import random
 import re
 import uuid
 from collections import defaultdict
+from fractions import Fraction
 from typing import Any
 
 import psycopg
@@ -54,10 +55,14 @@ class Corpus:
             if chunk in self.document:
                 self.weight[concept][chunk] = weight
         self.linked: dict[tuple[str, int], set[int]] = defaultdict(set)  # (link type, entity) -> chunks
-        query = "SELECT link_type, entity_id, chunk_id FROM graph_api.chunk_entities_v1 WHERE corpus_id = %s"
-        for link, entity, chunk in rows(query, corpus):
+        self.score: dict[int, dict[int, float]] = defaultdict(dict)  # entity -> chunk -> its best link's score
+        query = "SELECT link_type, entity_id, chunk_id, score FROM graph_api.chunk_entities_v1 WHERE corpus_id = %s"
+        for link, entity, chunk, score in rows(query, corpus):
             if chunk in self.document:
                 self.linked[link, entity].add(chunk)
+                if score is not None:
+                    self.score[entity][chunk] = max(score, self.score[entity].get(chunk, score))
+        self.label = dict(rows("SELECT entity_id, label FROM entity_api.entities_v1 WHERE corpus_id = %s", corpus))
         self.concepts: dict[int, set[int]] = defaultdict(set)  # a community's, of either level, in the run
         self.level: dict[int, int] = {}
         parent = {}
@@ -158,6 +163,83 @@ class Corpus:
         documents = {self.document[chunk] for chunk in undated}
         dated = any("dated" in clause for clause in clauses)
         return chunks, sum(self.day[document] is None for document in documents) if dated else None
+
+    def weights(self, scope: dict[str, Any], chunks: set[int]) -> dict[int, float | None]:
+        """What each of the scope's chunks weighs: its memberships in the concepts that the scope names, by themselves
+        or through a community, summed by the concepts' ids; else its best link to the entities it names."""
+        named: dict[str, set[int]] = defaultdict(set)
+        for clause in scope.get("all", []):
+            for leaf in clause.get("any", [clause]):
+                for ref in leaf.get("in", []) + leaf.get("mentions", []):
+                    kind, _, key = ref.partition(":")
+                    if kind != "document":
+                        named[kind].add(int(key))
+        if named["concept"] or named["community"]:
+            weights: dict[int, float | None] = {}
+            concepts = named["concept"].union(*(self.concepts[community] for community in named["community"]))
+            for chunk in chunks:
+                total = 0.0  # added one by one, as the database adds them: `sum` corrects its rounding
+                for concept in sorted(concepts & self.weight.keys()):
+                    total += self.weight[concept].get(chunk, 0.0)
+                weights[chunk] = total
+            return weights
+        scores = [self.score[entity] for entity in named["entity"] if entity in self.score]
+        return {chunk: max((s[chunk] for s in scores if chunk in s), default=None) for chunk in chunks}
+
+    def facet(
+        self,
+        scope: dict[str, Any],
+        by: str,
+        order: str | None = None,
+        level: int = 2,
+        link: str = "mention",
+        labels: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """The items of a facet of the scope, all of them in their order (docs/agent/01-toolset-ssd.md §5.5): what each
+        counts, by its reference."""
+        chunks, _ = self.scope(scope)
+        if by == "chunk":
+            weights = self.weights(scope, chunks)
+            heaviest = sorted(chunks, key=lambda c: (weights[c] is None, -(weights[c] or 0.0), c))
+            return [{"ref": f"chunk:{chunk}", "weight": weights[chunk]} for chunk in heaviest]
+        own: dict[Any, set[int]]  # an item's own current chunks
+        if by == "document":
+            own = dict(self.held)
+        elif by == "concept":
+            own = {concept: set(weights) for concept, weights in self.weight.items()}
+        elif by == "community":
+            own = {c: self.of(f"community:{c}") for c, at in self.level.items() if at == level}
+        else:
+            own = defaultdict(set)
+            for (kind, entity), linked in self.linked.items():
+                if kind in LINKS[link] and (labels is None or self.label[entity] in labels):
+                    own[entity] |= linked
+        held = {key: found for key, of in own.items() if (found := of & chunks)}
+        if by == "label":
+            entities: dict[str, set[int]] = defaultdict(set)
+            for entity in held:
+                entities[self.label[entity]].add(entity)
+            counted = [
+                {"label": label, "entities": len(those), "chunks": len(set().union(*(held[e] for e in those)))}
+                for label, those in entities.items()
+            ]
+            return sorted(counted, key=lambda item: (-item["chunks"], item["label"]))
+        order = order or ("own" if by == "entity" else "chunks")
+        keys = sorted(key for key, found in held.items() if order != "of_item" or len(found) >= 2)
+        if order == "date":
+            keys.sort(key=lambda key: self.day[key] or "", reverse=True)  # stable: a tie stays in the ids' order
+        else:
+            power = {"chunks": 1, "of_item": 1, "own": 2}[order]
+            keys.sort(key=lambda key: -Fraction(len(held[key]) ** power, 1 if order == "chunks" else len(own[key])))
+        return [
+            {
+                "ref": f"{by}:{key}",
+                "chunks": len(held[key]),
+                "share": len(held[key]) / len(chunks),
+                "of_item": len(held[key]) / len(own[key]),
+            }
+            for key in keys
+        ]
 
 
 def drawn(corpus: Corpus, words: list[str], rng: random.Random, clauses: int) -> dict[str, Any]:
