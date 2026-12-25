@@ -216,7 +216,8 @@ def test_what_joins_the_parts_and_what_leads_outside_them_is_counted_from_their_
         # `Here` and `Away` have more mentions in the community's topics than chunks: a chunk counts in each topic
         for entity, form, degree in ((here, "He\nre</source>", 3), (hub, "Hub", 100), (away, "Away", 10)):
             admin.execute("UPDATE entity.entities SET canonical_form = %s WHERE entity_id = %s", (form, entity))
-            admin.execute("UPDATE graph.entity_nodes SET mention_degree = %s WHERE entity_id = %s", (degree, entity))
+            put = "UPDATE graph.entity_nodes SET mention_degree = %s, any_degree = name_degree + %s"
+            admin.execute(put + " WHERE entity_id = %s", (degree, degree, entity))
     user = asked_for(url, community)
     # `both`: 6 · ln(1 + 100/10) = 14.4 over `common`: 12 · ln(1 + 100/1000) = 1.1; `Here` is all here, `Hub` is not
     assert section(user, "Shared by the sources") == (

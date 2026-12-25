@@ -11,6 +11,7 @@ from collections import Counter
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 from contracts import validate
 from entities import pairs_sha256
@@ -232,6 +233,8 @@ def test_a_chunk_counts_once_by_either_link_as_its_two_links_come_and_go(url: st
         for changes, degrees in steps:
             structural._apply(conn, params, [(op, chunk, ada, link, None, None) for op, link in changes])
             assert rows(url, "SELECT mention_degree, name_degree, any_degree FROM graph.entity_nodes") == [degrees]
+    with connect(url) as admin, pytest.raises(psycopg.errors.CheckViolation):  # as a build that moves two of the three
+        admin.execute("UPDATE graph.entity_nodes SET mention_degree = mention_degree + 2")
 
 
 def test_a_batch_without_link_changes_is_built_once_and_a_repeated_job_writes_nothing(url: str) -> None:

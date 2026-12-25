@@ -515,10 +515,10 @@ system of record; the in-memory copy is a cache of one writer.
    `through_change_seq`, in order.
 2. Apply: `add` inserts a `chunk_entities` row and increments the entity's degree for the link type; `remove` deletes
    and decrements. `any_degree` moves by the pairs of a chunk and an entity among the changes that hold a link of
-   either type afterwards, less those that held one before; only the changed pairs are read (PL-164). `merge` moves the
-   links of the absorbed entity to its target, keeps one link where a chunk had both, recomputes the target's degrees
-   and marks the absorbed node `merged` (from Stage 5; until then a `merge` change fails the job as not retryable,
-   PL-27).
+   either type afterwards, less those that held one before; only the changed pairs are read (PL-164). A constraint
+   keeps it between the greater of the two degrees and their sum. `merge` moves the links of the absorbed entity to its
+   target, keeps one link where a chunk had both, recomputes the target's degrees and marks the absorbed node `merged`
+   (from Stage 5; until then a `merge` change fails the job as not retryable, PL-27).
 3. For cause `batch`, update `current_chunks` from the batch's added and retired counts; in `corpus_relative` mode
    recompute the caps.
 4. Re-evaluate `anchor_status` and `name_status` for every entity touched in step 2, and, if a cap moved, for the
