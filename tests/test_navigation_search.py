@@ -510,6 +510,8 @@ def test_a_result_names_its_document_and_a_scope_only_adds_to_the_answer(url: st
         assert merged["scope_size"] == {"chunks": 4, "documents": 2} and merged["basis"]["run_id"] == m.r1
         dated = asked(c, "alpha beta", "lexical", scope={"all": [{"dated": {"from": "2024-01-01"}}]})
         assert dated["scope_size"] == {"chunks": 4, "documents": 2, "undated": 6}
+        served = asked(c, "alpha beta", "lexical", scope={"all": [{"in": [f"community:{m.m1}"]}]})
+        assert served["scope_size"]["chunks"] == 10  # its community read in the served run
         nothing = asked(c, "alpha beta", "lexical", scope={"all": [{"text": ["absent"]}]})
         assert (nothing["results"], nothing["scope_size"]) == ([], {"chunks": 0, "documents": 0})
 
