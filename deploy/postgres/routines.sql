@@ -40,6 +40,45 @@ BEGIN ATOMIC
   LIMIT dense_search_v1.k;
 END;
 
+CREATE OR REPLACE FUNCTION ingestion_api.lexical_match_v1(corpus_id text, words text[])
+ RETURNS TABLE(chunk_id bigint)
+ LANGUAGE plpgsql
+ STABLE STRICT SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'pg_temp'
+ SET jit TO 'off'
+AS $function$
+DECLARE
+    asked tsquery := (
+        SELECT string_agg('(' || i.phrase || ')'
+                          || CASE WHEN i.lexemes > 1
+                                  THEN ' | ' || array_to_tsvector(ARRAY[lower(w.word)])::text || ':*' ELSE '' END,
+                          ' | ')::tsquery
+        FROM unnest(words) AS w (word) CROSS JOIN LATERAL (
+            SELECT string_agg(
+                       coalesce(' <' || l.place - l.before || '> ', '') || '(' || array_to_tsvector(ARRAY[l.lexeme])::text
+                           || CASE WHEN l.place = l.last
+                                       OR length(l.lexeme) > length(l.final) AND right(lower(w.word), length(l.lexeme)) = l.lexeme
+                                   THEN ':*' ELSE '' END
+                           || CASE WHEN l.place = l.last AND l.lexeme ~ '^-[0-9]'
+                                   THEN ' | ' || array_to_tsvector(ARRAY[substr(l.lexeme, 2) || '.'])::text || ':*' ELSE '' END
+                           || ')',
+                       '' ORDER BY l.place) AS phrase, count(*) AS lexemes
+            FROM (SELECT t.lexeme, p.place, lag(p.place) OVER (ORDER BY p.place) AS before,
+                         max(p.place) OVER () AS last, first_value(t.lexeme) OVER (ORDER BY p.place DESC) AS final
+                  FROM unnest(to_tsvector('simple', ' ' || w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l
+        ) i
+    );
+BEGIN
+    IF asked IS NULL THEN
+        RETURN;
+    END IF;
+    RETURN QUERY EXECUTE $statement$
+        SELECT c.chunk_id FROM ingestion.chunks c
+        WHERE c.corpus_id = $1 AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL AND c.lexemes @@ $2
+    $statement$ USING corpus_id, asked;
+END
+$function$;
+
 CREATE OR REPLACE FUNCTION ingestion_api.lexical_search_v1(corpus_id text, query text, k integer)
  RETURNS TABLE(chunk_id bigint, score double precision)
  LANGUAGE plpgsql
