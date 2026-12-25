@@ -3,6 +3,7 @@ the form of each result at its bounds, what it asks for, the references it gives
 
 import itertools
 import json
+import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -29,7 +30,7 @@ from agenttest import (
     turned,
     valid,
 )
-from ig_agent import catalogue, loop, navigation, nodes
+from ig_agent import catalogue, loop, navigation, nodes, prompt
 from ig_agent.results import LEAST, Result
 from ig_agent.transcript import StepRef, ToolStep
 
@@ -44,7 +45,13 @@ def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def called(
-    answer: Callable[[str, dict[str, Any]], Any], tool: str, /, bound: int = 12000, wait: float = 0, **arguments: Any
+    answer: Callable[[str, dict[str, Any]], Any],
+    tool: str,
+    /,
+    bound: int = 12000,
+    wait: float = 0,
+    look: Callable[[], None] = lambda: None,
+    **arguments: Any,
 ) -> tuple[Result, dict[str, Any], Asked]:
     """A call of a tool on a navigation that answers by a request's path and its body or parameters: an error by its
     status and code."""
@@ -61,7 +68,7 @@ def called(
         return httpx.Response(200, json=given)
 
     graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
-    result = catalogue.run(graph, tool, arguments, "c", READER, bound, wait)
+    result = catalogue.run(graph, tool, arguments, "c", READER, bound, wait, look)
     assert len(result.content) <= bound
     for ref in result.refs:
         valid("agent", "StepRef", ref)
@@ -108,6 +115,7 @@ def test_the_top_of_the_map_opens_with_the_corpus_and_gives_each_node_whole() ->
     }  # fmt: skip
     assert said["borders"] == [{"between": ["community:1", "community:2"], "weight": 0.123}]
     assert refs(result) == [("community:1", "Topic 1"), ("community:2", "one, two, six")]
+    assert [one["read"] for one in result.refs] == [True, False]  # of the first its lead was given
     assert result.counts == {"nodes": 2, "documents": 14, "chunks": 210} and result.basis == BASIS
 
 
@@ -115,7 +123,9 @@ def test_the_parts_of_a_community_come_without_the_corpus() -> None:
     part = node(3, level=1, entity_counts_partial=True)
     result, said, sent = called(over(top(part)), "map", parent="community:1")
     assert sent == [("GET", "map", {"parent": "community:1"})] and "corpus" not in said
-    assert said["nodes"][0]["at_least"] is True and result.counts == {"nodes": 1}
+    assert said["nodes"][0]["at_least"] is True and result.counts == {"nodes": 1} and "truncated" not in said
+    _, said, _ = called(over(top(part) | {"map": top(part)["map"] | {"truncated": True}}), "map", parent="community:1")
+    assert said["truncated"] is True
 
 
 def test_the_map_comes_in_the_fullest_form_that_its_bound_holds() -> None:
@@ -128,17 +138,19 @@ def test_the_map_comes_in_the_fullest_form_that_its_bound_holds() -> None:
         return result, said, set().union(*said["nodes"])
 
     _, said, keys = at(30_000)
-    assert "lead" in keys and len(said["borders"]) == 19 and "cut" not in said
+    assert "lead" in keys and len(said["borders"]) == 19 and not {"cut", "left_out"} & {*said}
     _, said, keys = at(18_500)  # the heaviest borders that fit
     assert "lead" in keys and 0 < len(said["borders"]) < 19 and said["borders"][0]["weight"] == 0.5
-    assert said["cut"] == f"{len(said['borders'])} of 19 fit: the strongest"
-    _, said, keys = at(8000)
+    assert said["cut"] == f"{len(said['borders'])} of 19 borders fit: the strongest" and "left_out" not in said
+    result, said, keys = at(8000)
     assert keys == {"ref", "size", "title", "terms", "entities"} and "top" not in said["nodes"][0]["entities"]["some"]
+    assert said["left_out"].startswith("leads, ") and not any(one["read"] for one in result.refs)
     result, said, keys = at(2400)
     assert keys == {"ref", "size", "title"} and len(said["nodes"]) == 20 == result.counts["nodes"]
+    assert said["left_out"].startswith("terms, entities, ")  # which else would look like a part without any
     result, said, keys = at(1200)  # the largest of them
     shown = len(said["nodes"])
-    assert 0 < shown < 20 and said["cut"] == f"{shown} of 20 fit: the largest" and "borders" not in said
+    assert 0 < shown < 20 and said["cut"] == f"{shown} of 20 nodes fit: the largest" and "borders" not in said
     assert [ref for ref, _ in refs(result)] == [f"community:{n}" for n in range(1, shown + 1)]
 
 
@@ -229,8 +241,11 @@ def test_a_description_comes_with_its_sources_numbered_and_what_its_passport_hol
         ("community:7", "A topic"), ("community:31", "A part"), (DOCUMENT["ref"], "Notes"), ("community:9", None),
         ("chunk:12", None), ("chunk:40", None), ("entity:5", "Name One"),
     ]  # fmt: skip
-    assert not any(one["read"] for one in result.refs)  # none of their texts was given
+    assert [one["ref"] for one in result.refs if one["read"]] == ["community:7"]  # of the others no text was given
     assert result.counts == {"chars": 18, "sources": 2} and result.basis == BASIS
+    capped = PASSPORT | {"entity_profile": PASSPORT["entity_profile"] | {"capped": True}}  # type: ignore[operator]
+    _, said, _ = called(lambda path, _: detail(passport=capped), "describe", node_ref="community:7")
+    assert said["at_least"] is True
 
 
 def test_a_description_that_is_being_written_is_waited_for_as_long_as_the_call_may(
@@ -251,6 +266,14 @@ def test_a_description_that_is_being_written_is_waited_for_as_long_as_the_call_m
     _, said, sent = called(answers(99), "describe", wait=30, node_ref="community:7")
     assert (said["state"], len(sent)) == ("generating", 4) and "text" not in said
     assert said["terms"] == ["one", "two"] and "coverage" not in said  # its passport answers for it
+    looked = itertools.count()
+
+    def look() -> None:
+        if next(looked) == 1:
+            raise InterruptedError
+
+    with pytest.raises(InterruptedError):  # a turn that was cancelled does not wait to the end
+        called(answers(99), "describe", wait=600, look=look, node_ref="community:7")
     _, said, sent = called(answers(99), "describe", node_ref="community:7")
     assert (said["state"], len(sent)) == ("generating", 2)
 
@@ -288,8 +311,8 @@ def test_a_description_is_cut_to_its_bound_from_the_names_to_the_text_and_says_s
 
     assert "cut" not in at(12_000)
     said = at(2300)
-    assert "top" not in said["entities"][0] and len(said["text"]) == 1500 and "ask for it alone" in said["cut"]
-    said = at(1950)
+    assert "top" not in said["entities"][0] and len(said["text"]) == 1500 and said["cut"] == nodes.CUT
+    said = at(2000)
     assert "entities" not in said and "passages" not in said and len(said["text"]) == 1500 and said["sources"]
     said = at(LEAST)
     assert "sources" not in said and said["text"] == long["summary"]["text"][:499] + "…"
@@ -327,6 +350,11 @@ def test_nodes_by_subject_come_with_where_they_lie() -> None:
     }
     assert [ref for ref, _ in refs(result)] == ["concept:12", "community:31", "community:7", "concept:13"]
     assert result.counts == {"nodes": 2, "total": 640}
+    dense = answer | {"mode_used": "dense", "basis": BASIS}  # every node is ranked by its meaning
+    result, said, _ = called(lambda *_: dense, "find_nodes", query="a subject")
+    assert result.counts == {"nodes": 2} and not {"total", "truncated"} & {*said}
+    _, said, _ = called(lambda *_: dense | {"items": [two] * 40}, "find_nodes", query="a subject", bound=2000)
+    assert said["cut"].endswith(" of 40 nodes fit: name a `parent`, or make fewer calls at once")
 
 
 def match(number: int, **more: Any) -> dict[str, Any]:
@@ -402,7 +430,11 @@ def test_a_page_of_a_facet_that_does_not_fit_is_asked_for_again_as_long_as_what_
     assert said["items"][0]["label"].startswith(f"type {shown} ") and sent[0][2]["cursor"] == str(shown)
     wide = counts({"label": "x" * 3000, "entities": 1, "chunks": 1})
     _, said, sent = called(lambda *_: wide, "facet", 2000, by="label")
-    assert (said["items"], len(sent)) == ([], 1) and said["cut"].startswith("0 of 1 fit")
+    assert (said["items"], len(sent)) == ([], 1) and said["cut"].startswith("0 of 1 items fit")
+    apart = [DOCUMENT | {"ref": f"document:{uuid.UUID(int=n)}"} for n in range(30)]
+    many = [{"ref": f"chunk:{n + 1}", "document": one, "snippet": "s", "weight": 0.5} for n, one in enumerate(apart)]
+    result, said, _ = called(lambda *_: counts(*many), "facet", 2000, by="chunk")
+    assert 0 < result.counts["items"] < 30 and result.counts["documents"] == len(said["items"])  # of what is shown
 
 
 @pytest.mark.parametrize(
@@ -415,7 +447,7 @@ def test_a_node_s_neighbours_come_by_the_link_of_its_kind(kind: str, relation: s
 
     edges = [{"relation": relation, "source": f"{kind}:{a}", "target": f"{kind}:{b}", "weight": weight}
              for a, b in ((7, 8), (6, 7))]  # fmt: skip
-    answer = {"nodes": [one(7), one(8), one(6)], "edges": edges, "truncated": True, "basis": BASIS}
+    answer = {"nodes": [one(8), one(6)], "edges": edges, "truncated": True, "basis": BASIS}
     valid("navigation", "Graph", answer)
     result, said, sent = called(lambda *_: answer, "neighbors", node_ref=f"{kind}:7", limit=2)
     assert sent == [("GET", f"nodes/{kind}:7/neighbors", {"relation": relation, "limit": "2"})]
@@ -431,7 +463,7 @@ def test_a_node_s_neighbours_come_by_the_link_of_its_kind(kind: str, relation: s
 # The definitions.
 
 
-def test_the_strict_tools_hold_nothing_that_a_provider_refuses_and_stay_within_what_it_counts() -> None:
+def test_the_strict_tools_stay_within_what_a_provider_counts() -> None:
     strict = [one["function"] for one in catalogue.definitions([*catalogue.TOOLS]) if one["function"]["strict"]]
     assert {one["name"] for one in strict} == {"map", "describe", "find_nodes", "neighbors"}
     optional = unions = 0
@@ -439,7 +471,6 @@ def test_the_strict_tools_hold_nothing_that_a_provider_refuses_and_stay_within_w
     def look(schema: Any) -> None:
         nonlocal optional, unions
         if isinstance(schema, dict):
-            assert not {"minimum", "maximum", "maxItems", "minItems", "multipleOf"} & {*schema}
             unions += "anyOf" in schema or isinstance(schema.get("type"), list)
             if "properties" in schema:
                 assert schema["additionalProperties"] is False
@@ -452,7 +483,7 @@ def test_the_strict_tools_hold_nothing_that_a_provider_refuses_and_stay_within_w
 
     look([one["parameters"] for one in strict])
     assert optional <= 24 and unions <= 16  # of a request's strict tools together
-    for wrong in (0, 101):  # what the schema cannot say is held here
+    for wrong in (0, 101):
         result, said, sent = called(lambda *_: {}, "find_nodes", query="q", limit=wrong)
         assert result.error and result.error["code"] == "invalid_arguments" and not sent
         assert said["error"]["message"].startswith("limit: ")
@@ -513,13 +544,18 @@ def test_a_turn_opens_with_the_top_of_the_map_as_its_first_call() -> None:
     )
 
 
-def test_a_fresh_context_has_the_same_card_and_the_context_of_an_answer_none() -> None:
-    long = lambda path, body: found() if path == "search" else extract("word " * 3000)  # noqa: E731
+@pytest.mark.parametrize("epoch", [3, 4])
+def test_a_fresh_context_has_the_same_card_and_the_context_of_an_answer_none(epoch: int) -> None:
+    def long(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return (found() if path == "search" else extract("word " * 3000)) | {"basis": BASIS | {"epoch": epoch}}
+
     reads = calls(("read", {"refs": ["chunk:1"]}))
     model = Model(reads, reads, LOOK, reads, reads, LOOK, says("An answer."))
     _, kept = turned(model, profile(context={"handoff_tokens": 20_000}, budget={"steps": 7, "notice": 1.0}), long)
     titled = [sent["messages"][1]["content"].count("# The top of the map") for sent in model.sent]
     assert titled == [1] * 6 + [0]
+    told = [sent["messages"][1]["content"].endswith(prompt.MOVED) for sent in model.sent]
+    assert told == [False] * 3 + [epoch > 3] * 3 + [False]  # the card is of the turn's beginning
     assert [step.tool for step in kept.steps if isinstance(step, ToolStep)].count("map") == 1  # it is read once
 
 

@@ -173,16 +173,16 @@ was run with a provider:
 | `limits.step_chars` | 60,000 | 24,000 | 6,000 |
 | `limits.read_chars` | 20,000 | 16,000 | 6,000 |
 | `limits.result_chars` | 12,000 | 8,000 | 3,000 |
-| `context.handoff_tokens` | 140,000 | 40,000 | 19,500 |
+| `context.handoff_tokens` | 140,000 | 40,000 | 19,700 |
 | `context.card_chars` | 30,000 | 12,000 | 3,000 |
 | `context.index_chars` | 20,000 | 8,000 | 2,000 |
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
-| tokens to spare under rule 1 | 8,182 | 545 | 227 |
-| `F`: the tools and the system text, in tokens | 8,961 | 8,961 | 5,567, with four tools of the nine |
-| tokens to spare under rule 2 | 65,311 | 675 | 24 |
-| tokens to spare under rule 3 | 84,948 | 7,402 | 2,160 |
+| tokens to spare under rule 1 | 8,182 | 545 | 27 |
+| `F`: the tools and the system text, in tokens | 9,111 | 9,111 | 5,781, with four tools of the nine |
+| tokens to spare under rule 2 | 65,161 | 525 | 10 |
+| tokens to spare under rule 3 | 84,798 | 7,252 | 1,946 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -193,9 +193,10 @@ was run with a provider:
 - **32,000 tokens is the floor, and it holds four tools**: `search`, `read`, `find_entities` and `notes`. With all nine
   and the whole system text rule 2 is short by more than 2,000 tokens. The profile keeps the way in by a question and
   the way in by a name; its card still names the domains, which a scope takes, and the system text leaves out what it
-  says of the tools that are not there. A step returns 6,000 characters (three or four passages), and a fresh context
-  holds one full step and no more. With steps of ordinary size about every fourth step of a turn writes notes for a
-  hand-off; that is an estimate, not a measurement.
+  says of the tools that are not there, and for want of room a few rules beside it: that two things a question ties
+  together may stand apart in one document, that a list is taken to its end, that one name may be several things. A step
+  returns 6,000 characters (three or four passages), and a fresh context holds one full step and no more. With steps of
+  ordinary size about every fourth step of a turn writes notes for a hand-off; that is an estimate, not a measurement.
 - The other values (`budget`, `limits.parallel`, `limits.describe_seconds`) do not depend on the window. A turn that
   spends steps on hand-offs may need a higher `budget.steps`; that is set on the flows (RQ-6).
 
@@ -552,10 +553,11 @@ that fits `context.card_chars`:
 
 With each form come the strongest of the borders that still fit, and how many there are. A title is a node's own or,
 without one, its three leading terms. If the list does not fit either, the largest nodes that fit are given with their
-number of all. The card is the result of the tool `map` for the top, cut to the card's bound, and `map` and `describe`
-give what a form left out. A turn reads it once, and a fresh context after a hand-off opens with the same one. The index
-comes as its newest lines within `context.index_chars`, with a count of the older notes by folder; `notes` shows it
-whole and searches it.
+number of all. The card is the result of the tool `map` for the top, cut to the card's bound. A result of `map` has a
+bound of its own, so where the card is the larger of the two `map` gives no more of the top, and what a form left out
+comes from `describe`. A turn reads the card once. A fresh context after a hand-off opens with the same one and, where
+the graph has moved since it was read, the line that says so. The index comes as its newest lines within
+`context.index_chars`, with a count of the older notes by folder; `notes` shows it whole and searches it.
 
 **A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest that was
 answered first, its question cut at a quarter of the bound and its answer at half; the others a line each, the newest

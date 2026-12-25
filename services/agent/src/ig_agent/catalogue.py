@@ -258,7 +258,8 @@ TOOLS = {
         FindNodes,
         "Find the topics (concepts) nearest to a subject, or with `level` 1 or 2 the communities that hold them: the"
         " way in for a subject that has no name. Use what it gives in the `in` clause of a scope. It knows meaning, not"
-        " words: where a term is used, `facet` counts under a `text` clause.",
+        " words: where a term is used, `facet` counts under a `text` clause. `concepts` counts a community's topics"
+        " among the 50 nearest.",
         find_nodes,
     ),
     "facet": Tool(
@@ -272,8 +273,9 @@ TOOLS = {
     "map": Tool(
         Map,
         "Show the top of the collection's map, or with `parent` the parts of a community: of each its size, title,"
-        " leading terms, and its entities by type with their `density`, the mentions a chunk. `borders` are the ties"
-        " between those shown, the strongest first.",
+        " leading terms, and its entities by type with their `density`, the mentions a chunk; `left_out` says what a"
+        " short room left no place for. `borders` are the ties between those shown, the strongest first. The numbers of"
+        " a community count a passage once for each of its topics that holds it: `facet` counts passages.",
         map_,
     ),
     "describe": Tool(
@@ -285,9 +287,9 @@ TOOLS = {
     ),
     "neighbors": Tool(
         Neighbors,
-        "List what a node is tied to: the communities that border a community, the topics near a topic, the entities"
-        " named together with an entity. Which of those entities matter most, `facet` by `entity` tells in a scope that"
-        " mentions it.",
+        "List what a node is tied to: the communities that border a community and the topics near a topic, the closest"
+        " first; the entities named together with an entity, in no order: which of them matter most, `facet` by"
+        " `entity` tells in a scope that mentions it.",
         neighbors,
     ),
 }
@@ -355,14 +357,15 @@ def run(
     reader: Reader,
     bound: int,
     wait: float = 0,
+    look: Callable[[], object] = lambda: None,
 ) -> Result:
     """A call of the tool `name` with the `arguments` a model wrote, whatever its provider enforced: its result, or its
     failure as one, within `bound` characters, which are `LEAST` at the least. `wait` is the seconds that a description
-    may take to be written."""
+    may take to be written, and `look` is called as it waits: what it raises ends the call."""
     tool = TOOLS[name]
     try:
         asked = tool.arguments.model_validate(arguments)
-        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait), asked)
+        result = tool.call(Call(partial(navigation.ask, corpus, reader), bound, wait, look), asked)
         return result if len(result.content) <= bound else failed("too_large", FRAME, bound)
     except ValidationError as error:
         return failed("invalid_arguments", told(error), bound)

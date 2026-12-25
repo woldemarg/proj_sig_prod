@@ -321,7 +321,7 @@ Chunks for a question, optionally inside a scope.
 | | |
 |---|---|
 | Input | `query`, `mode` (`hybrid`, `bridge`, `lexical`; default `bridge`), `scope?`, `reach?` (`scope` or `corpus`, with a scope in `bridge` mode; default `scope`), `k` (100 at most [Existing]) |
-| Output | `results[]` `{chunk_ref, score, rank, role, via?, in_scope?, snippet, document: {ref, title, date, kind}}`, `mode_used`, `scope_size`, `basis` |
+| Output | `results[]` `{ref, score, rank, role, via?, in_scope?, snippet, document: {ref, title, date, kind}}`, `mode_used`, `scope_size`, `basis` |
 
 [Existing] Without a scope it is `POST /search` as built
 ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)). With a scope, each part of the ranking is computed inside
@@ -672,7 +672,8 @@ server are one code path with two callers.
    shown. `read` is the one exception: its text is bounded by its own `max_chars`, and its result by the profile's
    `read_chars`. The results of one step together stay within the profile's `step_chars`, so a call made beside many
    others returns less ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)).
-2. **Counts open it**: `scope_size`, `total`, `truncated`; and of a listing that is cut how many of its items fit.
+2. **Counts open it**: `scope_size`, `total`, `truncated`; and of a listing that is cut how many of its items fit, of a
+   level of the map what its form leaves out.
 3. **References are ready to use**: an item names itself in `ref`, with its name or title beside it. No vector, hash or
    internal sequence is returned. A document comes with its `date` and `kind` where its metadata holds them (section
    4.2), null where it does not: the model sees how recent a source is, and of what sort, without asking.
