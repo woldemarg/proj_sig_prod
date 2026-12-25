@@ -398,7 +398,7 @@ An item, by `by`:
 | `by` | Item | Fields beyond `ref` |
 |---|---|---|
 | `document` | a document holding chunks of the scope | `title`, `date`, `kind`, `chunks`, `share`, `of_item` |
-| `concept`, `community` | a node the scope's chunks belong to | `level`, `title` or `top_terms`, `size`, `chunks`, `share`, `of_item` |
+| `concept`, `community` | a node the scope's chunks belong to | `level`, `title`, `top_terms`, `size`, `chunks`, `share`, `of_item` |
 | `entity` | an entity linked to chunks of the scope | `name`, `label`, `anchor_status`, `chunks`, `share`, `of_item`, `specificity` |
 | `label` | an entity type | `label`, `entities`, `chunks` (no `ref`) |
 | `chunk` | a chunk of the scope | `document: {ref, title, date, kind}`, `snippet`, `weight` |

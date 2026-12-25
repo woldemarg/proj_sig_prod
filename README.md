@@ -716,6 +716,9 @@ curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/a
 curl -s -X POST -H "Authorization: Bearer dev-reader" -H "Content-Type: application/json" \
   -d '{"query": "<питання>", "mode": "bridge"}' http://127.0.0.1:8080/v1/corpora/articles/search
 curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/map
+curl -s -X POST -H "Authorization: Bearer dev-reader" -H "Content-Type: application/json" \
+  -d '{"scope": {"all": [{"in": ["<вузол>"]}, {"text": ["<слово>"]}]}, "by": "document"}' \
+  http://127.0.0.1:8080/v1/corpora/articles/chunks:facet
 ```
 
 Вузол називається `<вид>:<номер>`, де вид — `chunk`, `entity`, `concept` чи `community`:
@@ -727,6 +730,13 @@ curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/a
 верхній рівень карти, з `parent=<вузол>` — дітей спільноти; у кожного вузла, крім кола, є терміни, кількості сутностей
 за типами (`entity_counts`, з назвами трьох провідних типів; `entity_counts_partial` позначає нижні межі), назви
 документів його представницьких чанків і, коли вузол має опис із джерелами, його перший абзац (`lead`).
+
+`chunks:facet` рахує чанки частини корпусу за одним виміром: за документами, темами, спільнотами, сутностями, типами
+сутностей або самими чанками (`by`). Частину корпусу задає `scope` — умови, які чанк має виконати всі: він належить
+вузлу чи документу (`in`, документ — `document:<id>`), згадує сутність (`mentions`), містить слово від його початку
+(`text`), його документ датовано в проміжку (`dated`) або він певного виду (`kind`); `any` приймає одну з умов, `not`
+виключає. У кожного пункту є кількість чанків, його частка в цій частині корпусу (`share`) і частка самого пункту, що
+лежить у ній (`of_item`). Граматика й порядки — у [наборі інструментів](docs/agent/01-toolset-ssd.md), розділи 4 і 5.5.
 
 ### 5.6 Видалення, повтор, прогін, кампанії
 

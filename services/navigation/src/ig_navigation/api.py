@@ -41,7 +41,7 @@ from ig_navigation.expand import NODE_REF, NodeRef, Relation, parsed, shown
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
-PAGES = 2**31  # the furthest a page of children starts
+PAGES = 2**31  # the furthest a page of a list starts
 # The views and tables this release reads (07 §6.1) and their columns (10 §8).
 READS = {
     "pipeline_api.corpora_v1": "corpus_id title status aliases created_at",
@@ -351,6 +351,15 @@ def based(conn: http.Conn, corpus: str, response: Response, if_none_match: str |
     return Basis(epoch=row["epoch"], run_id=row["run_id"]), row["layout_profile"]
 
 
+def place(cursor: str | None) -> int:
+    """Where in its list a page begins: what a list's cursor says, `invalid_request` for one this API did not give."""
+    if cursor is None:
+        return 0
+    if not (cursor.isascii() and cursor.isdecimal() and len(cursor) <= 10 and int(cursor) < PAGES):
+        raise http.ApiError("invalid_request", "the cursor is not one this API gave")
+    return int(cursor)
+
+
 def framed(bbox: str | None) -> dict[str, float]:
     """The map's window `x0,y0,x1,y1`: four finite numbers, `x0 <= x1` and `y0 <= y1`, each brought within [-3, 3]
     (a circle lies within [-2, 2], so a bound past 3 meets what 3 meets, and no distance overflows); without one, the
@@ -478,15 +487,12 @@ def get_children(
     cursor: Annotated[str | None, Query(description="Opaque; the `next_cursor` of the previous page.")] = None,
     if_none_match: IfNoneMatch = None,
 ) -> Children:
-    if cursor is not None and not (
-        cursor.isascii() and cursor.isdecimal() and len(cursor) <= 10 and int(cursor) < PAGES
-    ):
-        raise http.ApiError("invalid_request", "the cursor is not one this API gave")  # before the basis
+    offset = place(cursor)  # before the basis
     corpus = http.corpus(conn, corpus_id)
     basis, _ = based(conn, corpus, response, if_none_match)
     ref = parsed(node_ref)
     shown(conn, corpus, [ref], basis.run_id)
-    most, offset = min(limit or request.app.state.bounds[0], request.app.state.bounds[0]), int(cursor or 0)
+    most = min(limit or request.app.state.bounds[0], request.app.state.bounds[0])
     named = {"corpus": corpus, "run": basis.run_id, "type": ref[0], "id": ref[1], "limit": most + 1, "offset": offset}
     rows = conn.execute(served.CHILDREN, named).fetchall()
     more = f"{offset + most}" if len(rows) > most else None
@@ -766,7 +772,10 @@ def create(
     from ig_navigation import scoped, summary  # they read this module's types
 
     milliseconds = max(1, round(statement_timeout * 1000))
-    options = f"{conninfo_to_dict(url).get('options') or ''} -c statement_timeout={milliseconds}"  # beside the URL's
+    # A statement is planned for each request's parameters. The plan that a connection may keep for any of them, once it
+    # has run the statement ten times, took over twenty seconds for an entity facet that takes one.
+    ours = f"-c statement_timeout={milliseconds} -c plan_cache_mode=force_custom_plan"
+    options = f"{conninfo_to_dict(url).get('options') or ''} {ours}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
     logged: list[str] = []
 
