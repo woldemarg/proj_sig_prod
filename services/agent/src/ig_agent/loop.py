@@ -189,16 +189,16 @@ def back(reply: Message) -> Message:
     return {key: reply[key] for key in ("role", "content", "tool_calls", "replay") if reply.get(key) is not None}
 
 
-def final(runtime: Runtime[Turn], state: State, history: list[Message], kept: int) -> dict[str, Any]:
+def final(runtime: Runtime[Turn], state: State, history: list[Message], cap: int, kept: int) -> dict[str, Any]:
     """The change after a request in which no tool can be called, as `history` says at its end. Where its reply is no
-    answer it goes once more, after a cut one with a higher cap, which leaves `kept` tokens of the window."""
-    turn, output = runtime.context, runtime.context.profile.limits.output_tokens
-    change = asked(runtime, state, history, "none", output)
+    answer it goes once more, after a cut one with a higher `cap`, which leaves `kept` tokens of the window."""
+    turn = runtime.context
+    change = asked(runtime, state, history, "none", cap)
     if answers(change["reply"]):
         return change
     reason = why(change["reply"])
     keep(runtime, change["usage"], state["basis"], turn.mark(change["usage"], "again", {"reason": reason}))
-    cap = longer(turn, change["size"], kept) if reason == "cut" else output
+    cap = longer(turn, change["size"], kept) if reason == "cut" else cap
     return asked(runtime, state | {"usage": change["usage"]}, history, "none", cap)
 
 
@@ -360,7 +360,7 @@ def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The answer at a budget's end, from a context of its own, with room kept for its repair."""
     turn, output = runtime.context, runtime.context.profile.limits.output_tokens
     history = [{"role": "user", "content": f"{prompt.QUESTION.format(question=turn.question)}\n\n{prompt.ANSWER}"}]
-    change = final(runtime, state, history, turn.tokens(REPAIR) + output)
+    change = final(runtime, state, history, output, turn.tokens(REPAIR) + output)
     if not answers(change["reply"]):
         raise no_answer()
     return change | {"history": Overwrite([*history, back(change["reply"])])}
@@ -373,6 +373,8 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
     found = Ledger(turn.store.refs()).checked(state["reply"]["content"])
     if found.failed and not state["failed"]:
         return Command(goto="repair", update={"failed": found})
+    if state["failed"] and not found.text.strip():  # the marks alone came back
+        found = state["failed"]
     given = Answer(
         text=found.text,
         citations=found.citations,
@@ -393,7 +395,8 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "repair", {"failed": len(failed.failed)}))
     faults = catalogue.clipped(failed.faults(), REPAIR - len(prompt.REPAIR))
     history = [*state["history"], {"role": "user", "content": prompt.REPAIR.format(faults=faults)}]
-    change = final(runtime, state, history, 0)
+    cap = longer(turn, state["size"] + turn.tokens(REPAIR), 0)  # the answer may have needed as much
+    change = final(runtime, state, history, cap, 0)
     return change if answers(change["reply"]) else {"usage": change["usage"]}
 
 

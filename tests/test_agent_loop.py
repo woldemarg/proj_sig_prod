@@ -441,7 +441,7 @@ def test_an_answer_with_a_mark_that_fails_is_written_once_more() -> None:
     *_, answered, line = last["messages"]
     assert answered["content"] == UNREAD["message"]["content"] and line["role"] == "user"
     assert "not read: chunk:9." in line["content"] and "No tool can be called" in line["content"]
-    assert asked(model)[-1] == ("none", 8000)
+    assert asked(model)[-1] == ("none", 16_384)  # the answer may itself have needed the higher cap
 
 
 def test_a_second_miss_is_stored_without_its_marks() -> None:
@@ -450,14 +450,15 @@ def test_a_second_miss_is_stored_without_its_marks() -> None:
     answer = kept.answer
     assert answer and (answer.text, answer.grounded, answer.removed) == ("A is so, or so.", False, 2)
     assert (answer.citations, len(model.sent)) == ([], 3)
+    _, kept = turned(Model(LOOK, UNREAD, says("[chunk:9]")))  # nothing is left of it
+    assert kept.answer and (kept.answer.text, kept.answer.removed) == ("A is so, and B [chunk:1].", 1)
 
 
 @pytest.mark.parametrize("nothing", [CUT, EMPTY])
 def test_a_repair_that_is_no_answer_is_asked_for_once_more_and_then_the_first_answer_is_kept(nothing: Reply) -> None:
-    cap = 16_384 if nothing is CUT else 8000
     model = Model(LOOK, UNREAD, nothing, READ)
     _, kept = turned(model)
-    assert kept.answer and kept.answer.grounded and asked(model)[2:] == [("none", 8000), ("none", cap)]
+    assert kept.answer and kept.answer.grounded and asked(model)[2:] == [("none", 16_384)] * 2
     assert [code for _, code, _ in marks(kept)] == ["repair", "again"]
 
     model = Model(LOOK, UNREAD, nothing)

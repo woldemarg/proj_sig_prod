@@ -65,7 +65,7 @@ REFS = """
 SELECT given.ref
 FROM agent.turns t JOIN agent.steps s USING (turn_id),
      jsonb_array_elements(s.step -> 'refs') WITH ORDINALITY AS given (ref, n)
-WHERE t.session_id = (SELECT session_id FROM agent.turns WHERE turn_id = %s)
+WHERE t.session_id = %s
 ORDER BY t.started_at, s.seq, given.n
 """
 STATE = "SELECT turn_id, state FROM agent.turns WHERE (session_id, turn_id) = (%s, %s)"
@@ -126,7 +126,7 @@ class Kept:
 
     def refs(self) -> list[StepRef]:
         with self.pool.connection() as conn:
-            return [StepRef.model_validate(row["ref"]) for row in conn.execute(REFS, (self.turn_id,))]
+            return [StepRef.model_validate(row["ref"]) for row in conn.execute(REFS, (self.session,))]
 
     def answered(self, answer: Answer) -> None:
         self._set([], state="answered", answer=answer.model_dump())

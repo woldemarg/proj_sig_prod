@@ -644,9 +644,9 @@ after a hand-off, has only what it opened: the system text asks it to open the n
 which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only when its
 prompt is at most `handoff_tokens`. The step it opens adds a reply and the results of a step, so the next prompt is at
 most `handoff_tokens + O + S`, and its reply, the notes, adds `O`. If the model answers there instead, the answer and
-its one repair add `2·O`. That is rule 1 of section 3.2; rule 3 is the same count for the context of a budget's end. A
-repeat adds nothing, since the reply it replaces is left out (section 6.3). Neither depends on what the model chooses to
-ask for.
+its one repair add `2·O`, and the request for the repair `R`. That is rule 1 of section 3.2; rule 3 is the same count
+for the context of a budget's end. A repeat adds nothing, since the reply it replaces is left out (section 6.3). Neither
+depends on what the model chooses to ask for.
 
 [Reference] A provider can clear old tool results or summarise earlier turns on its side. Neither is used: the
 gateway keeps the agent provider-neutral, and a hand-off through the workspace is the same mechanism a follow-up
@@ -656,9 +656,10 @@ question already uses.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas, each a citation of its own. A bracket
-   that holds a reference and something else, or numbers alone (`[3]`, `[1, 2]`), is a mark that fails, and so is a
-   footnote mark (`[^c1203]`) in an answer. Any other bracket is text and is left alone: a Markdown link, a year, a
-   word.
+   that holds a reference and something else, a bracket of its own among them, or numbers alone (`[3]`, `[1, 2]`), is a
+   mark that fails, and so is a footnote mark (`[^c1203]`) in an answer. Each part between commas is checked by itself.
+   Any other bracket is text and is left alone: a Markdown link, a year, a word. So a chunk's number without its kind is
+   seen as a mark, but for one between 1000 and 2999, which cannot be told from a year.
 2. The service checks every citation. The same table is the rule for a source of a note
    ([Memory §5](03-working-memory-ssd.md#5-a-note)):
 
