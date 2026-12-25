@@ -164,8 +164,8 @@ send, and every size is taken at its bound: a question at most 2,000 characters,
 ([Memory §6](03-working-memory-ssd.md#6-the-notes-tool)), the log's tail 1,000. A profile that fails starts no turn:
 `conflict`, naming the rule and its numbers.
 
-Starting values by window, computed from the rules with `c` at 2.2 and the tools and the system text as they ship. None
-was run with a provider:
+Starting values by window, computed from the rules with `c` at 2.2 and the tools and the system text as they ship. The
+first answered the questions of the second inner gate; the two others were not run with a provider:
 
 | | 200,000 or more | 64,000 | 32,000 |
 |---|---|---|---|
@@ -180,9 +180,9 @@ was run with a provider:
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 27 |
-| `F`: the tools and the system text, in tokens | 9,111 | 9,111 | 5,781, with four tools of the nine |
-| tokens to spare under rule 2 | 65,161 | 525 | 10 |
-| tokens to spare under rule 3 | 84,798 | 7,252 | 1,946 |
+| `F`: the tools and the system text, in tokens | 9,106 | 9,106 | 5,776, with four tools of the nine |
+| tokens to spare under rule 2 | 65,166 | 530 | 15 |
+| tokens to spare under rule 3 | 84,803 | 7,257 | 1,951 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -620,7 +620,8 @@ question already uses.
    Any other bracket is text and is left alone: a Markdown link, a year, a word. So a chunk's number without its kind is
    seen as a mark, but for one between 1000 and 2999, which cannot be told from a year. A run of at most ten
    neighbouring chunks, `[chunk:12-15]`, stands for each of them. A whole reference that an answer leaves outside a
-   mark is given its brackets and held to the same rule; in a note it is text.
+   mark, but for one in a link or another address, is given its brackets and held to the same rule; in a note it is
+   text.
 2. The service checks every citation. The same table is the rule for a source of a note
    ([Memory §5](03-working-memory-ssd.md#5-a-note)):
 

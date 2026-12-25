@@ -51,8 +51,8 @@ matters, count its words too, in a `text` clause.""",
 Before each set of tool calls, the first and every later one, write one short sentence that says what you look for and
 why. Ask for several things at once when they do not depend on each other.
 
-Look before you read: a search lists passages, and a passage says nothing until you have read it. Narrow a question with
-a scope, and reach further when a scope holds too little.""",
+Look before you read: a search lists passages, and a passage says nothing until you have read it. Narrow with a scope,
+and widen it when it holds too little.""",
         ),
         (
             EVERY,
@@ -73,7 +73,7 @@ its first note in double square brackets alone on a line, [[findings/table.md]]:
 notes that continue it. Do not repeat them.
 
 Cite where a statement comes from, right after it, by the reference as a tool gave it, in square brackets: [chunk:1203],
-or several at once, [chunk:1203, chunk:88]. Cite only what you have read, and in a note as in an answer. What you say of
+or several at once, [chunk:1203, chunk:88]. Cite only what you have read, in a note as in an answer. What you say of
 a part of the map, or by a count, is cited by its node or its entity, [community:7].""",
         ),
         (
@@ -84,9 +84,9 @@ The numbers in a description, [2], stand for its own sources: do not copy them, 
         (
             EVERY,
             """\
-State what the text says, not what it suggests, and mark what you conclude yourself. If the collection does not hold the
-answer, or holds a part of it, say so. Say what you looked for and did not find, and what you did not reach. Answer in
-the language of the question.""",
+State what the text says, not what it suggests, and mark what you conclude yourself. If the collection holds no answer,
+or a part of one, say so, with what you looked for and did not find and, in words, what you did not reach. Answer in the
+language of the question.""",
         ),
     )
 }
@@ -114,7 +114,7 @@ EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
 CROWDED = "The last calls were not run: the results of one reply share a bound. Ask for fewer at once."
 MOVED = "The collection has been brought up to date since: numbers you read before may differ."
 KEEP = (
-    "You have read twice and written nothing down. With your next calls send one of `notes`: what the answer needs of"
-    " all you have read, each statement with its source, [chunk:1203]."
+    "You have read twice and written nothing down for this question. With your next calls send one of `notes`: what the"
+    " answer needs of all you have read, each statement with its source, [chunk:1203]."
 )
 LEFT = "Left for this question: {steps} replies, {seconds} seconds, {tokens} tokens."

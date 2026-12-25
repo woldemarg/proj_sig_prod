@@ -172,7 +172,8 @@ def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> 
         return scope({"all": [{"in": ["chunk:1"]}, value]})
 
     assert scope([{"in": ["chunk:1"]}]) == "scope: should be an object"
-    assert scope({"in": ["chunk:1"]}) == "scope.in: Extra inputs are not permitted"
+    assert scope({"in": ["entity:5"]}).startswith("scope.all[0].in[0]: String should match pattern")
+    assert scope({"all": [], "not": {"in": ["chunk:1"]}}) == "scope.not: Extra inputs are not permitted"
     assert clause({"in": ["entity:5"]}).startswith("scope.all[1].in[0]: String should match pattern '^((chunk|concept|")
     assert clause({"mentions": ["entity:5"], "link": "all"}).startswith("scope.all[1].link: Input should be 'mention'")
     assert clause({"in": ["chunk:1"], "link": "any"}) == "scope.all[1].link: Extra inputs are not permitted"
@@ -186,6 +187,18 @@ def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> 
     assert clause({"in": ["chunk:1"], "text": ["alp"]}) == every
     assert clause({"any": [{"text": ["alp"]}, {"kind": ["k"]}]}) == takes("scope.all[1].any[1]", "in, mentions, text")
     assert clause({"not": {"dated": {}}}) == takes("scope.all[1].not", "in, mentions, text, kind")
+
+
+def test_a_clause_by_itself_is_the_scope_that_holds_it() -> None:
+    clause = {"mentions": ["entity:5"], "link": "any"}
+    given = {"search": {"query": "q"}, "find_entities": {"name": "n"}, "facet": {"by": "document"}, "read": {}}
+    assert given.keys() == {name for name, tool in catalogue.TOOLS.items() if "scope" in tool.arguments.model_fields}
+    for name, more in given.items():
+        alone, held, whole = (
+            catalogue.TOOLS[name].arguments.model_validate(more | {"scope": scope})
+            for scope in (clause, {"all": [clause]}, {})
+        )
+        assert alone == held != whole, name
 
 
 def test_what_a_failure_says_is_short_whatever_was_wrong() -> None:

@@ -27,7 +27,7 @@ from typing import Any, NamedTuple
 
 import httpx
 from ig_agent import catalogue
-from ig_agent.loop import FRAME, fixed
+from ig_agent.loop import fixed, shared
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import TITLED
 from ig_agent.profile import Profile
@@ -35,6 +35,7 @@ from ig_agent.profile import Profile
 SEED, SUBJECTS = 20261225, 3  # subjects a flow
 VISITED, NAMES, PARTS = 3, 5, 20  # domains a sweep enters; names a scope takes; words a `text` clause holds
 WINDOWS = {"window-200k": 200_000, "window-64k": 64_000, "window-32k": 32_000}  # tokens, a profile's smallest route
+OUTPUT = 8192  # tokens of a reply, by the shipped route
 
 Json = dict[str, Any]
 Asked = tuple[str, Json]
@@ -45,14 +46,15 @@ class Stuck(Exception):
 
 
 class Took(NamedTuple):
-    """A call: its tool, with a facet's dimension; its seconds; why it failed; whether it says it was cut; whether it
-    passed its bound."""
+    """A call: its tool, with a facet's dimension; its seconds; why it failed; whether it says it was cut; its result's
+    characters, and the most it was given."""
 
     tool: str
     seconds: float
     error: str | None
     cut: bool
-    past: bool
+    chars: int
+    bound: int
 
 
 def every(*clauses: Json) -> Json:
@@ -96,22 +98,22 @@ class Walk:
         seconds, answer = time.monotonic() - began, json.loads(result.content)
         tool = f"{name} by {arguments['by']}" if name == "facet" else name
         error = result.error["code"] if result.error else None
-        self.took.append(Took(tool, seconds, error, "cut" in answer, len(result.content) > bound))
+        self.took.append(Took(tool, seconds, error, "cut" in answer, len(result.content), bound))
         return dict(answer)
 
     def card(self) -> Json:
         return self.call("map", {}, self.card_chars)
 
     def step(self, *calls: Asked) -> list[Json]:
-        """The answers to `calls` as the loop runs those of one reply (`ig_agent.loop.results`); a failure among them
-        holds nothing."""
+        """The answers to `calls` as the loop runs those of one reply (`ig_agent.loop.results`), those that a step does
+        not hold asked again in the next; a failure among them holds nothing."""
         self.steps += 1
-        share = self.limits.step_chars // len(calls) - FRAME
-        bounds = [
-            min(share, self.limits.read_chars if name == "read" else self.limits.result_chars) for name, _ in calls
-        ]
+        held, share = shared(self.limits, len(calls))
+        run, left = calls[:held], calls[held:]
+        bounds = [min(share, self.limits.read_chars if name == "read" else self.limits.result_chars) for name, _ in run]
         with ThreadPoolExecutor(self.limits.parallel) as pool:
-            return [*pool.map(self.call, *zip(*calls, strict=True), bounds)]
+            answers = [*pool.map(self.call, *zip(*run, strict=True), bounds)]
+        return answers + (self.step(*left) if left else [])
 
 
 def need(what: str, found: list[Any]) -> list[Any]:
@@ -265,10 +267,10 @@ def follow_up(walk: Walk, subject: tuple[str, str]) -> None:  # 5.3, from the sc
     narrowed = every(mentions(*taken), within(need("no domain", refs(places))[0]))
     if known := chunks(before)[:100]:
         narrowed["all"].append({"not": within(*known)})
-    found, _ = walk.step(("search", {"query": name, "scope": narrowed}), read(narrowed))
+    found, more = walk.step(("search", {"query": name, "scope": narrowed}), read(narrowed))
     if known and not refs(found, "results"):  # the first turn read all there is
         return
-    need("no passage", refs(found, "results"))
+    need("no text", texts(more))
 
 
 def chain(walk: Walk, subject: tuple[str, str]) -> None:  # 5.4
@@ -397,11 +399,10 @@ def fits(profiles: dict[str, Profile], walk: Callable[[Profile], Walk]) -> bool:
     held = True
     for name, one in profiles.items():
         size, card = fixed(one), walk(one)
-        answer = card.card()
-        failed = one.unfit(WINDOWS[name], 8192, size)
-        took = len(json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
-        print(f"  {name}: {size}, {took} of {card.card_chars}, {len(answer['nodes'])}, {failed or 'none'}")
-        held = held and not failed and not card.took[0].past
+        nodes = card.card()["nodes"]
+        failed, [took] = one.unfit(WINDOWS[name], OUTPUT, size), card.took
+        print(f"  {name}: {size}, {took.chars} of {took.bound}, {len(nodes)}, {failed or 'none'}")
+        held = held and not failed and took.chars <= took.bound
     return held
 
 
@@ -428,7 +429,12 @@ def walked(profile: Profile, walk: Callable[[Profile], Walk], of: Subjects) -> b
             f"  {name}: {carried}/{len(subjects)}, {steps}, {len(calls)}, {dict(failed) or 0}, {cut},"
             f" {spread(seconds)}; {dict(stopped) or '-'}"
         )
-        held = held and not stopped and "invalid_arguments" not in failed and not any(took.past for took in calls)
+        held = (
+            held
+            and not stopped
+            and "invalid_arguments" not in failed
+            and all(took.chars <= took.bound for took in calls)
+        )
     print("tool: calls, failed, cut, seconds (median, most)")
     for name, calls in sorted(tools.items()):
         failed, cut = Counter(took.error for took in calls if took.error), sum(took.cut for took in calls)

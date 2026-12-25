@@ -95,7 +95,7 @@ WHY = {
         [{"id": "a", "resource": "chunk:x"}],
         [{"id": f"a{n}", "resource": "chunk:1"} for n in range(201)],
     ),
-    "scope": ({"mentions": ["entity:7"]}, {"all": [{"mentions": ["entity:x"]}]}),
+    "scope": ({"mentions": ["entity:x"]}, {"all": [{"mentions": ["entity:x"]}]}),
 }
 
 
@@ -480,7 +480,7 @@ def test_a_note_as_a_file_reads_back_as_it_was() -> None:
     odd = "A: \"b\" # c \u2028 \x85 'd' {e} \U0001f600"
     space = made(table("a", "A [chunk:1]."), {
         "title": odd, "tags": ["yes", "1", "[x]"], "resource": "entity:7", "continues": "findings/a.md",
-        "body": "One[^s].\n\n---\n\nTwo [chunk:2].", "scope": {"all": [ABOUT]},
+        "body": "One[^s].\n\n---\n\nTwo [chunk:2].", "scope": ABOUT,
         "sources": [{"id": "s", "resource": "chunk:1"}],
     })  # fmt: skip
     note = space.notes["findings/x.md"]

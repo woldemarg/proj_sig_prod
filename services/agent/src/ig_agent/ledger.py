@@ -13,9 +13,10 @@ from ig_agent.results import clipped
 from ig_agent.transcript import Citation, StepRef
 
 FORMED = re.compile(REFERENCE)
-RUN = re.compile(r"chunk:([1-9]\d*)\s*[-–]\s*(?:chunk:)?([1-9]\d*)")  # neighbours, by the first and the last
+RUN = re.compile(r"chunk:([1-9]\d{0,17})\s*[-–]\s*(?:chunk:)?([1-9]\d{0,17})")  # neighbours, by the first and the last
 RUNS = 10  # chunks in one, at the most
-LOOSE = re.compile(rf"(?<![\w:/.-])(?:{RUN.pattern}|{REFERENCE.strip('^$')})(?!\w)")  # one in a line of text
+TIGHT = RUN.pattern.replace(r"\s*", "")  # in a line of text a dash with a space beside it is the text's own
+LOOSE = re.compile(rf"(?<![\w:/.?#&=-])(?<!\]\()(?:{TIGHT}|{REFERENCE.strip('^$')})(?!\w)")  # and in no address
 KIND = r"\b(?:chunk|entity|concept|community|document)"
 NAMED = re.compile(rf"{KIND}:(?:\S|\s+\S{{0,40}}\d)", re.IGNORECASE)  # a reference, well formed or not
 NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\d+", re.IGNORECASE)  # one without its kind or its colon
@@ -61,11 +62,12 @@ def marks(text: str) -> list[tuple[int, int]]:
 def bracketed(text: str) -> str:
     """An answer's `text`, each reference that it leaves outside a mark given its brackets: a model writes some of them
     bare or in round ones, and each is a source that a reader opens and that is held to the rule."""
-    left, end = list[str](), 0
-    for start, stop in [*marks(text), (len(text), len(text))]:
-        left += [LOOSE.sub(r"[\g<0>]", text[end:start]), text[start:stop]]
-        end = stop
-    return "".join(left)
+    held = marks(text)
+
+    def given(one: re.Match[str]) -> str:
+        return one[0] if any(start <= one.start() < stop for start, stop in held) else f"[{one[0]}]"
+
+    return LOOSE.sub(given, text)
 
 
 @dataclass

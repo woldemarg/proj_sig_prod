@@ -93,6 +93,20 @@ def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so
     assert not any(said(model))
     turned(model := Model(reads, calls(("read", {"refs": ["chunk:1"]}), WRITE), says("An answer.")))
     assert not any(said(model))
+    plan = calls(
+        ("read", {"refs": ["chunk:1"]}),
+        ("notes", {"command": "str_replace", "path": "plan.md", "old": "## Found", "new": "## Found\n\nSome."}),
+    )
+    refused = calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "create", "path": "a"}))
+    for idle in (
+        plan,
+        refused,
+        calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "view", "path": "plan.md"})),
+    ):
+        turned(model := Model(reads, idle, says("An answer.")))  # nothing of what was read is in the notes
+        assert said(model) == [False, False, True]
+    turned(model := Model(reads, reads, says("An answer.")), profile(budget={"steps": 5, "notice": 0.3}))
+    assert said(model)[2] and "Left for this question" in model.sent[2]["messages"][-1]["content"]  # both are said
     turned(model := Model(reads, reads, EMPTY, says(TABLE)), profile(budget={"steps": 4}))
     assert not any(said(model)) and model.sent[2]["messages"][-1]["content"].endswith(prompt.BUDGET)
 

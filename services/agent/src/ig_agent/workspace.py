@@ -12,11 +12,11 @@ from itertools import accumulate
 from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
-from ig_common.scope import REFERENCE, Ref, Scope, Strict
+from ig_common.scope import REFERENCE, Ref, Strict
 from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, ValidationError, WithJsonSchema
 
 from ig_agent import catalogue
-from ig_agent.catalogue import Described
+from ig_agent.catalogue import Described, Scoped
 from ig_agent.ledger import FORMED, UNKNOWN, Checked, Ledger
 from ig_agent.profile import NOTE
 from ig_agent.results import Result, clipped, failed, fitted, spelt
@@ -87,7 +87,7 @@ class Create(Strict):
     ] = None
     tags: Annotated[list[Line], Field(max_length=20)] = []
     sources: Sources = []
-    scope: Annotated[Scope | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
+    scope: Annotated[Scoped | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
     continues: Annotated[str | None, Field(description="The full note that this one goes on from.")] = None
 
 

@@ -14,7 +14,7 @@ from typing import Annotated, Any, Literal
 
 from ig_common.http import ApiError
 from ig_common.scope import FORMS, REFERENCES, ChunkRef, Label, ReadRef, Scope, Strict, sendable
-from pydantic import AfterValidator, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BeforeValidator, Field, StringConstraints, ValidationError
 
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.nodes import (
@@ -55,6 +55,12 @@ FRAME = "what stands around the answer alone passes this call's room: make fewer
 FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the keys {", ".join(FORMS)}'
 
 
+def whole(given: Any) -> Any:
+    """The scope that a clause by itself stands for: models write one so, whatever the schema says."""
+    return {"all": [given]} if isinstance(given, dict) and given and "all" not in given else given
+
+
+Scoped = Annotated[Scope, BeforeValidator(whole)]
 WHERE = Field(description="The part of the corpus to work in; left out, the whole corpus.")
 KEPT = Field(min_length=1, max_length=25, description="Only entities of these types.")
 
@@ -73,7 +79,7 @@ class Search(Strict):
             " the entities it came `via`; `hybrid`: the same without those; `lexical`: by words alone."
         ),
     ] = "bridge"
-    scope: Annotated[Scope | None, WHERE] = None
+    scope: Annotated[Scoped | None, WHERE] = None
     reach: Annotated[
         Literal["scope", "corpus"] | None,
         Field(
@@ -90,7 +96,7 @@ class Read(Strict):
         Field(min_length=1, max_length=REFERENCES, description="Chunks, or documents to read from their beginning."),
     ] = None
     scope: Annotated[
-        Scope | None,
+        Scoped | None,
         Field(
             description="Without `refs`, every chunk in it is read; with a document in `refs`, only its chunks in it."
         ),
@@ -115,7 +121,7 @@ class FindEntities(Strict):
         Field(description="A name as the texts write it, in one of its languages, or the beginnings of its words."),
     ]
     labels: Annotated[list[Label] | None, KEPT] = None
-    scope: Annotated[Scope | None, WHERE] = None
+    scope: Annotated[Scoped | None, WHERE] = None
     limit: Limit = 10
 
 
@@ -124,7 +130,7 @@ class Facet(Strict):
         Literal["document", "concept", "community", "entity", "label", "chunk"],
         Field(description="What to count over; `label` is the type of an entity, and `chunk` lists the scope itself."),
     ]
-    scope: Annotated[Scope | None, WHERE] = None
+    scope: Annotated[Scoped | None, WHERE] = None
     level: Annotated[
         Literal[1, 2] | None, Field(description="With `community`: 2, the domains, or 1, their parts; 2 if left out.")
     ] = None
