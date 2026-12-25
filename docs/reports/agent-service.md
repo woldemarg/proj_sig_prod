@@ -130,3 +130,51 @@ service had answered as its contract says; the walk was mended.
 runs, after the corpus was loaded and served: it starts the one-shot containers again beside a database that is itself
 restarting, and `credentials` did not find it. That step is older than this package, reads nothing of the agent, and
 passes in the parity workflow.
+
+## Inner gate 2: the flows and ten live turns (A5.9, issue #414)
+
+### Rules (2026-12-25, before the first run)
+
+**What is asked.** Whether the whole catalogue, the notes and the loop hold on a corpus of a real size: the flows of
+[`docs/agent/05-reference-flows.md`](../agent/05-reference-flows.md) by a script without a model, then ten turns of the
+stack's configured chat model. It does not say whether the agent beats plain retrieval: that is the third gate's, on
+the synthetic corpora.
+
+**The corpus** is a copy of the lifelong demonstration's database: 3,219 documents, 44,066 current chunks, three
+languages, no dates and no kinds. The stand is a Compose project of its own, built from this package's head, with the
+stored degrees of an entity (A5.0) in it. Nothing else reads or writes the copy during a run. Its questions name the
+corpus's own subjects and stay outside the repository.
+
+**Block 1, before any live turn.** Criterion 6 of the [runtime's design](../agent/04-agent-runtime-ssd.md), with the
+tools and the system text that ship: each profile against the smallest window it is offered for, and the card of this
+corpus against its bound.
+
+**Block 2, the flows.** `tools/agent/flows.py`, through the proxy as a reader: the catalogue of the agent and its
+client of navigation, at most four requests at once, results cut by the bounds of `window-200k` and then of
+`window-64k`, whose tools are all nine; `window-32k` ships with four and carries out none of the flows whole. Ten walks
+stand for the eight families, a sweep being three (by type, by subject, by question). Each is walked over three
+subjects drawn by a fixed seed, the overview once: types among the corpus's eight most frequent, names among the sixty
+that most chunks of a type mention, topics as the leading terms of a community, questions as those of three domains
+together. A step asks only for what the results before it showed. What a flow writes down is left out, since the
+catalogue has no notes: they are block 3's. No chat model runs, so `describe` gives the text there is or the passport.
+
+**Block 3, ten turns** through the agent's API, on `claude-haiku-5-5` and `window-200k`: one of each family and two
+more, the sweep by subject and the sweep by question. The follow-up is the second turn of the profile's session, and
+the others have a session each. One at a time.
+
+| # | Rule | Passes when |
+|---|---|---|
+| 1 | Block 1 | no profile's rule fails, and no card passes its bound |
+| 2 | Block 2: a flow can be carried out with the catalogue alone (criterion 6 of the [toolset](../agent/01-toolset-ssd.md)) | under both profiles every walk reaches its last step with a text, or a description, to answer from; no call is refused for its arguments; no result passes its bound |
+| 3 | Block 3: a turn ends | ten of ten `answered` |
+| 4 | The arguments are valid | at most 5 % of the calls refused as `invalid_arguments`, and no turn with three such refusals in a row |
+| 5 | Notes are written | of the seven turns whose flow writes any (the three sweeps, the profile, the chain, the roster, the comparison), at least five write a note beside the plan |
+| 6 | Citations hold | at least eight of the ten answers are `grounded`, none of them after its repair dropped every mark, and each of the ten cites something |
+
+A rule that fails names a fault; it is mended and its block is read again before the third gate, on the same questions.
+
+**Reported, deciding nothing:** the calls cancelled at navigation's timeout, by tool and dimension, in both blocks;
+the results cut; the calls and the writes of notes refused, by tool and code; the replies that were no answer; the
+hand-offs and the ends of a budget; the sets of calls that came with a sentence or a reasoning before them, the first
+of a turn apart from the later ones; the tokens of the tools and the system text as the gateway counts them, beside
+the estimate; seconds, tokens and the cost of a turn, from which the spend of the third gate is estimated again.
