@@ -291,6 +291,32 @@ test("a failure of a chat that is no longer shown is not told, and it is asked f
   assert.deepEqual([it.form.note.textContent, it.names(), it.store.waits, it.store.last], ["", ["session"], 0, "s1"]);
 });
 
+test("an answer that comes after its chat was left is not shown, and clears no note", async () => {
+  let go;
+  const gate = new Promise((done) => (go = done));
+  const it = chat({ session: () => gate, turn: async () => turn("t1", "answered") }, "s1");
+  const opened = it.one.open(null);
+  it.one.close();
+  it.form.note.textContent = "of the next chat";
+  go({ turns: [brief("t1", "answered")] });
+  await opened;
+  assert.deepEqual([it.form.note.textContent, it.lines()], ["of the next chat", []]);
+});
+
+test("a chat's own question is followed though the reader had scrolled up, and another session from its end", async () => {
+  const it = chat({ ...opening, session: async () => ({ turns: [] }), ask: () => streamed(WHOLE) });
+  Object.assign(it.log, { scrollHeight: 1000, scrollTop: 200 });
+  await it.send("q");
+  assert.equal(it.log.scrollTop, 1000);
+  it.log.scrollTop = 200;
+  it.one.seen();
+  await it.one.open("s2");
+  it.log.scrollTop = 0; // hidden: its place is not read
+  it.log.clientHeight = 0;
+  it.one.follow();
+  assert.equal(it.log.scrollTop, 1000);
+});
+
 test("a token that is refused ends the page's session, wherever it is met", async () => {
   const refuse = async () => { throw new ApiError(401, "unauthorized", "no"); };
   const asking = chat({ openSession: refuse });
