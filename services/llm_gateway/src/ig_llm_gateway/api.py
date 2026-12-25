@@ -30,7 +30,7 @@ from fastapi import Depends, FastAPI, Header, Request, Response, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from ig_common import http
 from ig_common.http import ApiError
-from pydantic import Field, PositiveFloat, model_validator
+from pydantic import BaseModel, Field, PositiveFloat, model_validator
 
 from ig_llm_gateway import chat, vertex
 from ig_llm_gateway.wire import (
@@ -52,7 +52,6 @@ from ig_llm_gateway.wire import (
     RouteKey,
     Routes,
     Strict,
-    inlined,
 )
 
 log = logging.getLogger("ig_llm_gateway")
@@ -558,6 +557,23 @@ class Gateway:
             self.recorded(record)
             if current is not None:
                 await current.aclose()  # the provider's stream, if the caller left
+
+
+def inlined(model: type[BaseModel]) -> dict[str, Any]:
+    """`model`'s JSON schema with its nested models written in place, for a media type outside the response model."""
+    schema = model.model_json_schema()
+    defs = schema.pop("$defs", {})
+
+    def resolved(node: Any) -> Any:
+        if isinstance(node, dict):
+            return (
+                resolved(defs[node["$ref"].rsplit("/", 1)[1]])
+                if "$ref" in node
+                else {key: resolved(value) for key, value in node.items()}
+            )
+        return [resolved(item) for item in node] if isinstance(node, list) else node
+
+    return dict(resolved(schema))
 
 
 def create(

@@ -1,7 +1,7 @@
 """What the gateway's callers send and read (`docs/ssd/contracts/llm-gateway.openapi.yaml`): the requests and answers of
 embeddings and chat, a streamed chunk, and what a route publishes of itself."""
 
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -102,23 +102,6 @@ class ChatChunk(BaseModel):
     provider: str
     choices: list[ChunkChoice]
     usage: ChatUsage | None = None
-
-
-def inlined(model: type[BaseModel]) -> dict[str, Any]:
-    """`model`'s JSON schema with its nested models written in place, for a media type outside the response model."""
-    schema = model.model_json_schema()
-    defs = schema.pop("$defs", {})
-
-    def resolved(node: Any) -> Any:
-        if isinstance(node, dict):
-            return (
-                resolved(defs[node["$ref"].rsplit("/", 1)[1]])
-                if "$ref" in node
-                else {key: resolved(value) for key, value in node.items()}
-            )
-        return [resolved(item) for item in node] if isinstance(node, list) else node
-
-    return dict(resolved(schema))
 
 
 class RouteInfo(BaseModel):
