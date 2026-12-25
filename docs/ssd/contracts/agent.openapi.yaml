@@ -609,7 +609,8 @@ components:
       type: object
       description: >
         Why a call failed. `code` is the common one (10 §7) of an answer that navigation refused or did not give, or the
-        name of the rule that a call broke here, such as `unknown_tool`, `invalid_arguments` or a rule of the notes.
+        name of the rule that a call broke here, such as `unknown_tool`, `not_run`, `invalid_arguments`, or, of a note,
+        `unread` (it cites what the session has not read), `unsourced` (a finding rests on nothing) and `too_long`.
       required: [code, message]
       properties:
         code: { type: string }

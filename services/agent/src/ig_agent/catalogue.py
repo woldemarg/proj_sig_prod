@@ -130,7 +130,7 @@ def sized(answer: dict[str, Any], bound: int) -> tuple[dict[str, Any], dict[str,
     return head, {f"scope_{name}": count for name, count in size.items()}, others
 
 
-def spelt(result: dict[str, Any]) -> str:
+def spelt(result: Any) -> str:
     return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 

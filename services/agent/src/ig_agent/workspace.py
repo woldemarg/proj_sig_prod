@@ -6,7 +6,7 @@ the loop, which keeps it with the call's row."""
 
 import datetime as dt
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import replace
 from itertools import accumulate
 from typing import Annotated, Any, Literal, get_args
@@ -25,8 +25,11 @@ PLAN, INDEX, LOG = "plan.md", "index.md", "log.md"
 FOLDERS: dict[str, NoteType] = {"findings": "finding", "entities": "entity", "nodes": "node"}  # the type of its notes
 ABOUT = {"entity": ("entity:",), "node": ("concept:", "community:")}  # what such a note's `resource` is
 MOST = 200  # notes of a session
+SCOPE = 2000  # characters of a note's scope, which every view of it shows
 PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
 INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
+FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
+DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
 NO_NOTE = "no note to include"
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
@@ -55,7 +58,8 @@ class Named(Strict):
 
 
 Sources = Annotated[
-    list[Named], Field(description="Only what footnotes in the body, [^id], stand for; [chunk:1203] needs none.")
+    list[Named],
+    Field(max_length=200, description="Only what footnotes in the body, [^id], stand for; [chunk:1203] needs none."),
 ]
 
 
@@ -79,7 +83,7 @@ class Create(Strict):
         Annotated[Ref, TEXT] | None,
         Field(description="What the note is about: the entity in `entities`, the topic or community in `nodes`."),
     ] = None
-    tags: list[Line] = []
+    tags: Annotated[list[Line], Field(max_length=20)] = []
     sources: Sources = []
     scope: Annotated[Scope | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
     continues: Annotated[str | None, Field(description="The full note that this one goes on from.")] = None
@@ -173,11 +177,12 @@ def line(note: StoredNote) -> str:
     return f"- [{note.title}]({note.path}): {note.description}{gone}"
 
 
-def shown(note: StoredNote) -> dict[str, Any]:
-    """A note as its model reads it, but for the body: what its fields say, and what the body's footnotes stand for."""
+def shown(note: StoredNote, body: str) -> dict[str, Any]:
+    """A note as its model reads it, with so much of its `body` and what the footnotes there stand for."""
     fields = note.model_dump(exclude_none=True, include={"path", "title", "status", "resource", "scope", "continues"})
-    marks = {mark: ref for mark, ref in footnotes(note).items() if mark in note.body}
-    return fields | ({"footnotes": marks} if marks else {})
+    named = {*FOOTNOTE.findall(body)}
+    marks = {mark: ref for mark, ref in footnotes(note).items() if mark in named}
+    return fields | ({"footnotes": marks} if marks else {}) | {"body": body}
 
 
 def footnotes(note: StoredNote) -> dict[str, str]:
@@ -193,7 +198,7 @@ def cited(note: StoredNote) -> str:
 
 def whole(text: str, copies: list[Inclusion]) -> str:
     """An answer's text with the copies in the place of the marks that they stand for."""
-    bodies = {one.under: "" for one in copies}
+    bodies = dict.fromkeys((one.under for one in copies), "")
     for one in copies:
         bodies[one.under] += f"\n\n{one.body}\n\n"
     return INCLUDED.sub(lambda mark: bodies[mark[1]], text)
@@ -203,33 +208,41 @@ def entry(step: ToolStep) -> str:
     """A call's line of the log: when, what it asked, less what it wrote, and what it came to."""
     given = {key: one for key, one in step.input.items() if step.tool != "notes" or key in ("command", "path")}
     came = ", ".join(f"{count} {name}" for name, count in step.counts.items())
-    outcome = step.error.code if step.error else came or step.outcome
+    outcome = clipped(f"{step.error.code}, {step.error.message}", 200) if step.error else came or step.outcome
     return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 160)}: {outcome}"
 
 
 def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
     """The note as it is kept, each reference that its body cites among its sources, or the rule it breaks (03 §6)."""
+    body = note.body.rstrip("\n")  # so that a row added at the end is the next line
+    if not body:
+        raise refused("a note has a body")
+    if DEFINED.search(body):
+        raise refused("what a footnote stands for is defined in `sources`, not in the body")
     own = [one for one in note.sources if one.id != one.resource]  # less those listed for a mark of the body before
     names = {f"^{one.id}": one.resource for one in own}
     if len(names) < len(own):
         raise refused("each of a note's sources has an id of its own")
-    found = ledger.checked(note.body, names)
+    found = ledger.checked(body, names)
     others = [*names.values(), *filter(None, [note.resource])]
     failed = [*found.failed, *((ref, why) for ref in others if (why := ledger.fault(ref)))]
     failed += [(ref, UNKNOWN) for ref in references(note.scope or {}) if ref not in ledger.given]
     if failed:
-        raise refused(f"{replace(found, failed=failed).faults()}. Read a text before you cite it")
+        raise refused(f"{replace(found, failed=failed).faults()}. Read a text before you cite it", "unread")
     if note.type == "finding" and not found.cited and not note.scope:
-        raise refused("a finding cites a source in its body, [chunk:1203], or has the `scope` it was counted in")
+        why = "a finding cites a source in its body, [chunk:1203], or has the `scope` it was counted in"
+        raise refused(why, "unsourced")
     if (about := ABOUT.get(note.type)) and not (note.resource or "").startswith(about):
         raise refused(f"a note there is about one thing: its `resource` begins with {' or '.join(about)}")
-    if len(note.body) > NOTE and note.status != "deprecated":
-        raise refused(f"a body holds {NOTE} characters: go on in a new note with `continues`: {note.path}")
+    if len(body) > NOTE and note.status != "deprecated":
+        raise refused(f"a body holds {NOTE} characters: go on in a new note with `continues`: {note.path}", "too_long")
+    if note.scope and len(spelt(note.scope)) > SCOPE:
+        raise refused(f"a note keeps a scope of {SCOPE} characters: name fewer references", "too_long")
     for ref in found.cited:
         if ref not in names.values():
             names[f"^{ref}"] = ref  # its id is the reference, which that of no `Named` is
     sources = [Source(id=name[1:], resource=ref, title=ledger.given[ref].title) for name, ref in names.items()]
-    return note.model_copy(update={"sources": sources, "updated_at": dt.datetime.now(dt.UTC)})
+    return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)})
 
 
 class Workspace:
@@ -278,7 +291,7 @@ class Workspace:
         characters hold, and then the names of the others."""
         rows, left, room = list[str](), list[str](), most - 500
         for path in dict.fromkeys([*reversed(self.wrote), *reversed(self.opened)]):
-            text = spelt(shown(self.notes[path]) | {"body": self.notes[path].body})
+            text = spelt(shown(self.notes[path], self.notes[path].body))
             if path == PLAN:
                 continue
             if len(text) < room:
@@ -286,38 +299,43 @@ class Workspace:
                 rows.append(text)
             else:
                 left.append(path)
-        return "\n".join([*rows, *([clipped(f"Not shown: {', '.join(left)}", 499)] if left else [])])
+        return clipped("\n".join([*rows, *([f"Not shown: {', '.join(left)}"] if left else [])]), most)
 
     # What an answer has of them.
 
     def _included(self, path: str) -> list[StoredNote]:
         """The note that a mark stands for, and after it those that continue it; none where the mark fails."""
         note, after = self.notes.get(path), {one.continues: one for one in self.notes.values() if one.continues}
-        if note is None or note.type == "plan" or note.status == "deprecated":
+        if note is None or note.type == "plan":
             return []
         chain = [note]
         while note := after.get(chain[-1].path):
             chain.append(note)
         return [one for one in chain if one.status != "deprecated"]
 
-    def checked(self, text: str, ledger: Ledger) -> Checked:
-        """An answer's `text` by the ledger's rule, where a mark of a note that cannot be included fails too."""
-        missing = [path for path in INCLUDED.findall(text) if not self._included(path)]
-        found = ledger.checked(INCLUDED.sub(lambda mark: "" if mark[1] in missing else mark[0], text))
-        return replace(found, failed=[*found.failed, *((path, NO_NOTE) for path in missing)])
+    def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
+        """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
+        cannot be included fails. Each note is copied once, under the first mark that reaches it, and a mark that is
+        left with none goes."""
+        found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
-    def copies(self, text: str) -> list[Inclusion]:
-        """What the marks of `text` stand for now."""
-        return [
-            Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
-            for path in dict.fromkeys(INCLUDED.findall(text))
-            for note in self._included(path)
-        ]
+        def kept(mark: re.Match[str]) -> str:
+            path, notes = mark[1], self._included(mark[1])
+            new = [note for note in notes if note.path not in copies]
+            for note in new:
+                copies[note.path] = Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
+            if not notes:
+                missing.append((path, NO_NOTE))
+            return mark[0] if new else ""
+
+        said = INCLUDED.sub(kept, found.text)
+        return replace(found, text=said, failed=[*found.failed, *missing]), [*copies.values()]
 
     def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:
         """The notes that an answer used: those it included, and those written or opened in its turn that rest on a
         source it cites. A draft among them becomes stable."""
         near = [path for path in {**self.wrote, **self.opened} if path != PLAN]
+        near = [path for path in near if self.notes[path].status != "deprecated"]
         near = [path for path in near if refs & {one.resource for one in self.notes[path].sources}]
         used = [*dict.fromkeys([*(copy.path for copy in copies), *near])]
         for path in used:
@@ -328,7 +346,12 @@ class Workspace:
     # The tool.
 
     def run(
-        self, arguments: dict[str, Any], ledger: Ledger, basis: Basis | None, log: Iterable[ToolStep], bound: int
+        self,
+        arguments: dict[str, Any],
+        ledger: Ledger,
+        basis: Basis | None,
+        log: Callable[[], Iterable[ToolStep]],
+        bound: int,
     ) -> Result:
         """A call of the tool: its result, or its refusal as one, within `bound` characters."""
         try:
@@ -349,7 +372,7 @@ class Workspace:
         if now is None:
             return Result(spelt(done))
         counts = {"chars": len(now.body), "sources": len(now.sources)}
-        return Result(spelt(done | {"path": now.path, "index": line(now)}), counts)
+        return Result(spelt(done | {"path": now.path, "index": clipped(line(now), bound // 2 - 150)}), counts)
 
     def _note(self, path: str) -> StoredNote:
         if (note := self.notes.get(path)) is None:
@@ -386,13 +409,14 @@ class Workspace:
         if isinstance(asked, Replace):
             if (times := was.body.count(asked.old)) != 1:
                 raise refused(f"`old` stands {times} times in the body, and it is to stand there once")
-            return self._changed(was, was.body.replace(asked.old, asked.new), asked.sources)
+            return self._changed(was, was.body.replace(asked.old, asked.new), asked.sources, basis)
         if isinstance(asked, Insert):
             rows = was.body.split("\n")
             if asked.line > len(rows):
                 raise refused(f"the body has {len(rows)} lines")
             at = len(rows) if asked.line < 0 else asked.line
-            return self._changed(was, "\n".join([*rows[:at], asked.text, *rows[at:]]), asked.sources)
+            text = "\n".join([*rows[:at], asked.text.removesuffix("\n"), *rows[at:]])
+            return self._changed(was, text, asked.sources, basis)
         if was.path == PLAN:
             raise refused(f"{PLAN} stays: change its body")
         if isinstance(asked, Rename):
@@ -401,6 +425,8 @@ class Workspace:
                 raise refused("a note stays in its folder")
             return was.model_copy(update={"path": asked.new_path})
         if isinstance(asked, Deprecate):
+            if asked.replaced_by == was.path:
+                raise refused("a note is replaced by another")
             by = f" Replaced by {self._note(asked.replaced_by).path}." if asked.replaced_by else ""
             body = f"{was.body}\n\nDeprecated: {asked.reason}{by}"
             return was.model_copy(update={"body": body, "status": "deprecated"})
@@ -420,13 +446,13 @@ class Workspace:
                 raise refused("a note continues one of its own folder")
             if other := next((one.path for one in self.notes.values() if one.continues == asked.continues), None):
                 raise refused(f"{other} continues it already: continue that one", "conflict")
-        fields = asked.model_dump(by_alias=True, exclude_none=True, exclude={"command", "path"})
-        return self._new(asked.path, FOLDERS[folder], basis=basis, **fields)
+        fields = asked.model_dump(by_alias=True, exclude_none=True, exclude={"command", "path", "continues"})
+        return self._new(asked.path, FOLDERS[folder], basis=basis, continues=asked.continues or None, **fields)
 
-    def _changed(self, was: StoredNote, body: str, more: list[Named]) -> StoredNote:
+    def _changed(self, was: StoredNote, body: str, more: list[Named], basis: Basis | None) -> StoredNote:
         added = [Source(id=one.id, resource=one.resource) for one in more]
         known = {(one.id, one.resource): one for one in [*was.sources, *added]}
-        return was.model_copy(update={"body": body, "sources": [*known.values()]})
+        return was.model_copy(update={"body": body, "sources": [*known.values()], "basis": basis or was.basis})
 
     def _search(self, query: str, bound: int) -> Result:
         words, found = query.casefold().split(), list[dict[str, Any]]()
@@ -438,23 +464,28 @@ class Workspace:
         content, fit = catalogue.fitted({}, "notes", found, bound)
         return Result(content, {"notes": fit})
 
-    def _view(self, asked: View, log: Iterable[ToolStep], bound: int) -> Result:
+    def _view(self, asked: View, log: Callable[[], Iterable[ToolStep]], bound: int) -> Result:
         """A file after so many of its lines, as many whole ones as fit; one that alone is too long is cut."""
-        if asked.path in (INDEX, LOG):
-            head: dict[str, Any] = {"path": asked.path}
-            text = self.index() if asked.path == INDEX else "\n".join(map(entry, log))
+        if note := None if asked.path in (INDEX, LOG) else self._note(asked.path):
+            text = note.body
         else:
-            note = self._note(asked.path)
-            head, text = shown(note), note.body
+            text = self.index() if asked.path == INDEX else "\n".join(map(entry, log()))
+        lines, start = text.split("\n"), max(0, asked.line)
+        if start >= len(lines):
+            raise refused(f"it has {len(lines)} lines")
+
+        def told(body: str, end: int) -> str:
+            head = shown(note, body) if note else {"path": asked.path, "body": body}
+            return spelt(({"next": end} if end < len(lines) else {}) | head)
+
+        whole = (told("\n".join(lines[start:end]), end) for end in range(len(lines), start, -1))
+        if (content := next((one for one in whole if len(one) <= bound), None)) is None:
+            widths = [len(spelt(char)) - 2 for char in lines[start]]  # as JSON writes them
+            room = sum(widths) + bound - len(told(lines[start], start + 1))
+            if not (kept := sum(end < room for end in accumulate(widths))):
+                raise refused("what stands around the note's text passes this call's room: call it alone", "too_large")
+            content = told(f"{lines[start][:kept]}…", start + 1)
+        if note:
             self.opened.pop(note.path, None)
             self.opened[note.path] = None
-        lines, start = text.split("\n"), max(0, asked.line)
-        for end in range(len(lines), start, -1):
-            content = spelt(head | ({"next": end} if end < len(lines) else {}) | {"body": "\n".join(lines[start:end])})
-            if len(content) <= bound:
-                break
-        else:
-            head |= {"next": start + 1} if start + 1 < len(lines) else {}
-            room = bound - len(spelt(head | {"body": ""}))
-            content = spelt(head | {"body": clipped("".join(lines[start : start + 1]), room // 2)})
         return Result(content, {"lines": len(lines)})

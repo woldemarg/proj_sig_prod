@@ -27,6 +27,7 @@ from agenttest import (
     full,
     graph,
     marks,
+    note,
     profile,
     says,
     small,
@@ -34,7 +35,7 @@ from agenttest import (
     valid,
 )
 from ig_agent import loop, navigation, prompt
-from ig_agent.profile import NOTE, QUESTION, REPAIR
+from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR
 from ig_agent.transcript import Answer, Basis, ToolStep, WordsStep
 from ig_common.http import ApiError
 
@@ -45,7 +46,7 @@ def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> Non
     model = Model(first, then, says("Alpha is said [chunk:1].", think="Enough."))
     seen, kept = turned(model)
 
-    assert [(row.seq, row.call, row.kind) for row in kept.steps] == [
+    assert sorted((row.seq, row.call, row.kind) for row in kept.steps) == [  # the calls of a reply end in any order
         (0, 1, "think"), (1, 1, "say"), (2, 1, "tool"), (3, 2, "tool"), (4, 2, "tool"), (5, 3, "think"),
     ]  # fmt: skip
     begun = [row for row in seen if isinstance(row, ToolStep) and row.outcome == "started"]
@@ -191,8 +192,8 @@ def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.Mo
 
     model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), EMPTY, says("What there is."))
     _, kept = turned(model, profile(budget={"seconds": 100}, limits={"parallel": 1}), slow)
-    told = [step.error and step.error.code for step in kept.steps if isinstance(step, ToolStep)]
-    assert told == [None, None, "not_run", "not_run", "not_run"]
+    steps = sorted((step for step in kept.steps if isinstance(step, ToolStep)), key=lambda step: step.seq)
+    assert [step.error and step.error.code for step in steps] == [None, None, "not_run", "not_run", "not_run"]
     said = model.sent[1]["messages"][-1]["content"]
     assert said.endswith(prompt.BUDGET) and prompt.CROWDED not in said
 
@@ -222,7 +223,8 @@ def test_a_context_past_its_size_is_left_after_the_reply_that_writes_the_notes()
     said, log = opened["content"].split("\n\n# Your last calls\n\n")
     assert [system, {"role": "user", "content": said}] == model.sent[0]["messages"]
     assert [line.split(" ", 3)[3] for line in log.split("\n")] == [
-        'search {"query":"q"}: not_run', *['read {"refs":["chunk:1"]}: 1 documents, 1 chunks, 15000 chars'] * 2,
+        'search {"query":"q"}: not_run, the call was not run',
+        *['read {"refs":["chunk:1"]}: 1 documents, 1 chunks, 15000 chars'] * 2,
     ]  # fmt: skip
     [mark] = marks(kept)
     assert mark[:2] == (3, "handoff") and mark[2]["tokens"] > 16_000
@@ -495,7 +497,7 @@ def test_a_profile_that_breaks_a_rule_is_told_which(rule: int, window: int, most
 def test_the_answer_at_a_budget_s_end_is_counted_with_the_request_of_its_repair() -> None:
     given = profile(context={"notes_chars": 400_000})
     said = given.unfit(200_000, MOST, fixed := loop.fixed(given))
-    asked = QUESTION + NOTE + given.context.index_chars + given.context.recall_chars + 400_000
+    asked = QUESTION + NOTE + given.context.index_chars + given.context.recall_chars + 400_000 + LOG_TAIL
     assert said and said["needs"] == round((fixed + asked + REPAIR) / 2.2 + 2 * given.limits.output_tokens)
 
 
@@ -518,6 +520,8 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
         sizes.append(prompt_tokens + body["max_tokens"])
         turn, most = len(sizes), body["max_tokens"] * rate - 400
         read = ("read", {"refs": ["chunk:1"], "max_chars": 10**6})
+        if turn % 3 == 0:
+            read = ("notes", {"command": "view", "path": "findings/n-0.md"})
         each = len(json.dumps(calls(read)["message"]["tool_calls"][0]))
         many = [1, 4, 30, round(most // each)][turn % 4]  # as many as a step answers, and as a reply can hold
         if body["tool_choice"] == "none" or (early and prompt.HANDOFF in body["messages"][-1]["content"]):
@@ -535,6 +539,9 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
         }
 
     kept, client = full(), navigation.Navigation(graph(lambda path, body: extract("y" * body["max_chars"])))
+    heavy = {"sources": [{"id": f"s{n}", "resource": "chunk:1"} for n in range(80)]}
+    heavy |= {"scope": {"all": [{"mentions": ["entity:7"] * 170}]}}
+    kept.held["findings/n-0.md"] = note("findings/n-0.md", "\n".join(f"| {n}[^s{n}] |" for n in range(80)), **heavy)
     turn = loop.Turn("q" * 2000, "c", READER, "a@1", given, window, MOST, greedy, client, kept)
     turn.notes.wrote = dict.fromkeys(kept.held)  # as if by this turn: what it is answered from holds as many as it may
     [*_] = loop.run(turn)

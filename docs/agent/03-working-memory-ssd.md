@@ -130,7 +130,7 @@ describes the link as ended.[^c4410]
 | `generated` | who wrote it and when: `agent:` and the agent profile | the format |
 | `verified` | who confirmed it: `human:` and a user id. Nothing sets it in the first version: a person's word on a note begins to matter with the library (section 9) | the format |
 | `status` | `draft` as written; `stable` once the turn's answer used it; `deprecated` when a later step contradicts it | the format |
-| `basis` | the epoch and the run the note was read from | an extension key |
+| `basis` | the epoch and the run that the graph's answers were of when the note was last written | an extension key |
 | `scope` | the scope a finding was drawn from ([Toolset §4](01-toolset-ssd.md#4-the-scope)), so the finding can be run again | an extension key |
 | `continues` | the path of the note this one goes on from, when a table outgrew one body | an extension key |
 
@@ -138,13 +138,13 @@ Rules:
 
 - **A statement names its source**, in one of two ways: by a footnote whose id is one of the note's `sources`, or as an
   answer does, by the reference in square brackets, `[chunk:1203]`. The definitions of footnotes at the end are rendered
-  from `sources`; the model writes the marks only. A reference cited in the body is listed in `sources` by the service,
-  the reference itself being its id, unless the note lists it already, and is left out again once no mark names it. The
-  body is stored as it was written, so `str_replace` finds what the model wrote; where a note is shown to a reader or
-  copied into an answer, each footnote mark is written as the reference it names. One kind of statement needs none: what
-  the tools say of the note's own `resource` (a node's description, terms and counts; an entity's degrees). The
-  `resource` is its source, and it is in the ledger. What the text says, in any note, is cited by the chunk or the
-  document that was read.
+  from `sources`; the model writes the marks only, and a body that holds a definition is refused. A reference cited in
+  the body is listed in `sources` by the service, the reference itself being its id, unless the note lists it already,
+  and is left out again once no mark names it. The body is stored as it was written, so `str_replace` finds what the
+  model wrote; where a note is shown to a reader or copied into an answer, each footnote mark is written as the
+  reference it names. One kind of statement needs none: what the tools say of the note's own `resource` (a node's
+  description, terms and counts; an entity's degrees). The `resource` is its source, and it is in the ledger. What the
+  text says, in any note, is cited by the chunk or the document that was read.
 - **A source meets the rule of a citation**, the table of
   [Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding), in the session's ledger: a chunk was read,
   not only listed; a document had a chunk read; a node or an entity was returned by a tool. A
@@ -190,7 +190,7 @@ One tool with a `command`, sent with `strict: false`, since `create` takes a sco
 
 | Command | Input | Does |
 |---|---|---|
-| `view` | `path?`, `line?` | without a path: the index. With one: the note's fields and what its footnotes stand for, and its body after so many lines, as many as fit, with the line to go on from. `log.md`: the last 200 calls. |
+| `view` | `path?`, `line?` | without a path: the index. With one: the note's path, title, status, `resource`, `scope` and `continues`, its body after so many lines, as many as fit, with the line to go on from, and what the footnotes of those lines stand for. `log.md`: the last 200 calls. |
 | `create` | `path`, `title`, `description`, `body`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note, whose `type` is that of its folder; refused when the path exists |
 | `str_replace` | `path`, `old`, `new`, `sources?` | replaces text of the body; `old` must occur exactly once |
 | `insert` | `path`, `line`, `text`, `sources?` | inserts text into the body at a line; `line` 0 is the start and `-1` the end, so a row is added without reading the note first |
@@ -219,7 +219,7 @@ Validation, on every write:
 | Rule | Value |
 |---|---|
 | a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of lower-case letters, digits and hyphens, `.md`; `index.md` and `log.md` are reserved |
-| sizes | a title, a tag and a description at most 200 characters, a line each; a body at most 8,000; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
+| sizes | a title, a tag and a description at most 200 characters, a line each; a body from 1 to 8,000; a scope at most 2,000, since every view of the note shows it; at most 20 tags, and 200 sources in one call; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
 | `continues` | names a note of the same folder that no other note continues |
 | type rules | the table of section 4 |
 | sources | each `resource`, and each reference cited in the body, meets the citation rule in the session's ledger (section 5); each footnote in the body names a source of the note. A refusal names the reference and the rule |
@@ -271,8 +271,8 @@ flowchart LR
   notes an answer used become `stable`: those it included, and those its turn wrote or opened that rest on a source it
   cites. A table note is included in the answer by its path and not written again ([Runtime
   §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
-- **Export.** `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace` gives the index and the notes as
-  JSON, or, asked for `application/zip`, the files of section 4 as an archive: a bundle another tool can read.
+- **Export.** `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace` gives the notes as JSON, or, asked for
+  `application/zip`, the files of section 4 as an archive: a bundle another tool can read.
 - **Retention.** A session and its notes are deleted `IG_AGENT_RETENTION` after its last turn, or by its owner at
   any time.
 - **A basis that moved.** A note names its basis. When a later turn reads the graph on another, the loop tells the
@@ -305,7 +305,7 @@ The session workspace is built so that the library is an addition: the same note
 | Privacy | Notes are sent to the chat provider as part of the context, as the texts they summarise were. A corpus whose text may not leave binds no `agent` profile. |
 | Reliability | A note's write and its step are one transaction: the ledger and the workspace cannot disagree. |
 | Size | The bounds of section 6. The index of a full workspace is about 200 lines of up to some 270 characters, about 54,000 in all; an opening carries it within the profile's `context.index_chars`. To measure: the index's tokens per turn. |
-| Observability | Notes written per turn by type; refused writes by rule; the share of an answer's citations that come through notes. No note text in a log. |
+| Observability | Notes written per turn by type; refused writes by their code: `unread` (a reference that fails the citation rule), `unsourced` (a finding without a source or a scope), `too_long`, `conflict`, `not_found`, and `invalid_arguments` for the rest; the share of an answer's citations that come through notes. No note text in a log. |
 
 ---
 

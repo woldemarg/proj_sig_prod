@@ -81,9 +81,10 @@ SELECT s.step FROM agent.turns t JOIN agent.steps s USING (turn_id)
 WHERE t.session_id = %s AND s.step ->> 'kind' = 'tool' ORDER BY t.started_at DESC, s.seq DESC LIMIT %s
 """
 EARLIER = """
-SELECT question, state, answer FROM agent.turns
-WHERE session_id = %s AND turn_id <> %s ORDER BY started_at DESC LIMIT %s
-"""
+SELECT question, state,
+       CASE WHEN started_at = max(started_at) FILTER (WHERE state = 'answered') OVER () THEN answer END AS answer
+FROM agent.turns WHERE session_id = %s AND turn_id <> %s ORDER BY started_at DESC LIMIT %s
+"""  # an answer may hold copies of long tables, and of the last one alone more than a line is recalled
 STATE = "SELECT turn_id, state FROM agent.turns WHERE (session_id, turn_id) = (%s, %s)"
 CANCELLED = """
 UPDATE agent.turns SET state = 'cancelled', finished_at = now()
@@ -180,6 +181,8 @@ class Kept:
         query = f"UPDATE agent.turns SET {names} WHERE turn_id = %s AND state = 'running'"
         rows = [(self.turn_id, step.seq, Jsonb(step.model_dump(mode="json"))) for step in steps]
         with self.pool.connection() as conn, conn.transaction():
+            if notes:  # their key is the session's row, which its deletion locks before the turn's
+                conn.execute("SELECT FROM agent.sessions WHERE session_id = %s FOR KEY SHARE", (self.session,))
             if conn.execute(query, (*given, self.turn_id)).rowcount == 0:
                 raise Stopped
             write = conn.cursor().executemany

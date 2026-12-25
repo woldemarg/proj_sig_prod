@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Iterable
 from typing import Any
 
+from ig_agent.ledger import marks, parts
 from ig_agent.transcript import StoredNote, ToolStep
 from ig_agent.workspace import INDEX, LOG, Workspace, entry
 
@@ -23,12 +24,23 @@ def front(fields: dict[str, Any]) -> str:
     return UNPRINTED.sub(lambda char: f"\\u{ord(char[0]):04x}", "\n".join(["---", *rows, "---"]))
 
 
+def apart(body: str) -> str:
+    """The body with a mark for each footnote, as Markdown reads them, where one bracket holds several."""
+    said, end = list[str](), 0
+    for start, stop in marks(body):
+        named = parts(body[start + 1 : stop - 1])
+        if any(one.startswith("^") for one in named):
+            said += [body[end:start], *(f"[{one}]" for one in named)]
+            end = stop
+    return "".join([*said, body[end:]])
+
+
 def filed(note: StoredNote) -> str:
     """The note as a file: its body as the model wrote it, and after it what each of its footnotes stands for."""
     held = note.model_dump(mode="json", exclude_none=True)
     fields = {key: held[key] for key in FRONT if held.get(key)}
     ends = "\n".join(f"[^{one.id}]: {one.resource}" for one in note.sources)
-    return "\n\n".join(filter(None, [front(fields), note.body, ends])) + "\n"
+    return "\n\n".join(filter(None, [front(fields), apart(note.body), ends])) + "\n"
 
 
 def archive(workspace: Workspace, log: Iterable[ToolStep]) -> bytes:

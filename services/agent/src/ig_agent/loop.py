@@ -25,7 +25,18 @@ from ig_agent.ledger import Checked, Ledger
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, Earlier, closing, opening
 from ig_agent.profile import REPAIR, Profile
-from ig_agent.transcript import Answer, Basis, MarkStep, StepRef, StoredNote, ToolStep, Usage, WordsStep, storable
+from ig_agent.transcript import (
+    Answer,
+    Basis,
+    Inclusion,
+    MarkStep,
+    StepRef,
+    StoredNote,
+    ToolStep,
+    Usage,
+    WordsStep,
+    storable,
+)
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
@@ -65,7 +76,7 @@ class State(TypedDict):
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
     last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
-    failed: Checked | None  # the answer whose marks failed, while it is repaired
+    failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
     usage: Usage
     basis: Basis | None
@@ -264,8 +275,7 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[cat
     elif given is None:
         result = catalogue.failed("invalid_arguments", "the arguments are not a JSON object", bound)
     elif of_notes(call):
-        ledger, log = Ledger(turn.store.refs()), turn.store.log(LOGGED)
-        result = turn.notes.run(given, ledger, basis, log, bound)
+        result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     else:
         result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound)
     return result, round((clock() - began) * 1000)
@@ -404,7 +414,7 @@ def notes(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The answer at a budget's end, from a context of its own, with room kept for its repair."""
     turn, output = runtime.context, runtime.context.profile.limits.output_tokens
-    said = closing(turn.question, turn.notes, turn.store.earlier(), turn.profile.context)
+    said = closing(turn.question, turn.notes, turn.store.earlier(), turn.store.log(LAST), turn.profile.context)
     history = [{"role": "user", "content": said}]
     change = final(runtime, state, history, output, turn.tokens(REPAIR) + output)
     if not answers(change["reply"]):
@@ -416,12 +426,11 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
     """The turn's answer, kept once each of its marks names what the session's tools gave, or a note of it (§7.5). One
     that does not is repaired once; what fails after that is taken out, and the answer says so."""
     turn, ledger = runtime.context, Ledger(runtime.context.store.refs())
-    found = turn.notes.checked(state["reply"]["content"], ledger)
+    found, copies = turn.notes.checked(state["reply"]["content"], ledger)
     if found.failed and not state["failed"]:
-        return Command(goto="repair", update={"failed": found})
+        return Command(goto="repair", update={"failed": (found, copies)})
     if state["failed"] and found.bare:  # the marks came back without their answer
-        found = state["failed"]
-    copies = turn.notes.copies(found.text)
+        found, copies = state["failed"]
     citations = ledger.citations(workspace.whole(found.text, copies))
     given = Answer(
         text=found.text,
@@ -440,8 +449,8 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
 def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     """The answer written once more by a model that is told which of its marks failed. Where that gives none, or the
     gateway fails, the first one stays."""
-    turn, failed = runtime.context, state["failed"]
-    assert failed
+    assert state["failed"]
+    turn, (failed, _) = runtime.context, state["failed"]
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "repair", {"failed": len(failed.failed)}))
     faults = catalogue.clipped(failed.faults(), REPAIR - FRAME - len(prompt.REPAIR))
     history = [*state["history"], {"role": "user", "content": prompt.REPAIR.format(faults=faults)}]

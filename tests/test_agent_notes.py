@@ -2,6 +2,7 @@
 hand-off and a budget's end carry, and what an answer includes."""
 
 import json
+from typing import Any
 
 import pytest
 from agenttest import (
@@ -11,6 +12,7 @@ from agenttest import (
     WINDOWS,
     Kept,
     Model,
+    Reply,
     calls,
     extract,
     found,
@@ -25,7 +27,7 @@ from ig_agent import loop, prompt
 from ig_agent.opening import Earlier, closing, opening
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION
 from ig_agent.transcript import Answer, Basis, Inclusion, StoredNote, ToolStep
-from ig_agent.workspace import Workspace
+from ig_agent.workspace import MOST, Workspace
 from ig_common.http import ApiError
 
 BRIEF = {"steps": 3}  # a step, the reply that writes the notes, the answer
@@ -111,6 +113,19 @@ def test_a_budget_s_end_is_answered_from_the_notes_written_and_those_opened() ->
     assert answer and answer.partial and answer.notes == ["findings/t.md", "findings/old.md"]
 
 
+def test_a_note_is_written_though_the_turn_s_time_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    monkeypatch.setattr(loop, "clock", lambda: now[0])
+
+    def late(body: dict[str, Any]) -> Reply:
+        now[0] += 10_000
+        return calls(WRITE, ("search", {"query": "q"}))
+
+    _, kept = turned(Model(calls(("read", {"refs": ["chunk:1"]})), late, says("From them [chunk:1].")))
+    assert outcomes(kept) == [("read", "ok"), ("search", "error"), ("notes", "ok")]
+    assert kept.answer and kept.answer.partial
+
+
 def test_a_turn_that_gives_no_answer_keeps_its_notes() -> None:
     kept = Kept()
     with pytest.raises(ApiError, match="no answer twice"):
@@ -128,6 +143,35 @@ def test_the_mark_of_a_note_that_is_not_there_is_repaired_and_then_taken_out() -
     answer = kept.answer
     assert answer and (answer.text.strip(), answer.grounded, answer.removed) == ("Here it is:", False, 1)
     assert not answer.inclusions and marks(kept) == [(2, "repair", {"failed": 1})]
+
+
+def test_an_answer_is_kept_whose_mark_of_a_missing_note_stood_beside_a_failed_source() -> None:
+    wrong = "The answer [chunk:1].\n\n[[findings/none.md]] [chunk:999]"
+    _, kept = turned(Model(calls(("read", {"refs": ["chunk:1"]})), says(wrong), says(wrong)))
+    answer = kept.answer
+    assert answer and (answer.text.strip(), answer.grounded, answer.removed) == ("The answer [chunk:1].", False, 2)
+
+
+def test_a_write_that_was_refused_at_the_turn_s_end_is_told_to_its_answer() -> None:
+    unread = ("notes", WRITE[1] | {"body": "| a [chunk:9] |"})
+    model = Model(LOOK, calls(unread), says("Nothing was read."))
+    turned(model, profile(budget=BRIEF))
+    said = first(model, 2)
+    assert "# Your last calls\n\n- 20" in said and "unread, not read: chunk:9" in said and '"query":"q"' in said
+
+
+def test_an_answer_includes_a_table_as_long_as_a_workspace_holds() -> None:
+    names = [f"findings/n-{n}.md" for n in range(MOST - 1)]
+    row = "| a [chunk:1] |\n"
+    chain = [note(name, row * (NOTE // len(row)), continues=before, sources=[{"id": "chunk:1", "resource": "chunk:1"}])
+             for name, before in zip(names, [None, *names], strict=False)]  # fmt: skip
+    events, kept = turned(
+        Model(calls(("read", {"refs": ["chunk:1"]})), says(f"All:\n[[{names[0]}]]")), kept=earlier(*chain)
+    )
+    answer = kept.answer
+    assert answer and answer == events[-1] and [one.path for one in answer.inclusions] == names
+    assert sum(len(one.body) for one in answer.inclusions) > 1_500_000 and answer.grounded
+    assert [one.ref for one in answer.citations] == ["chunk:1"]
 
 
 def test_the_model_is_told_when_the_graph_moved_on_since_its_notes() -> None:
@@ -148,16 +192,18 @@ def test_no_part_of_an_opening_passes_what_the_rules_count_for_it(name: str) -> 
     space, before = Workspace(held.notes(), "agent:a@1"), held.earlier()
     space.wrote = dict.fromkeys(space.notes)
     log = [ToolStep(seq=n, call=1, tool="search", input={"query": "q" * 900}, outcome="ok") for n in range(10)]
+    assert opening("q", space, [], log, context).count("search {") == 4  # each a whole line
     asked, near = QUESTION + NOTE + context.index_chars + context.recall_chars, 1500  # `near`: a line that did not fit
     said = opening("q" * QUESTION, space, before, log, context)
     assert asked < len(said) + near and len(said) <= asked + LOG_TAIL + loop.WORDS
-    said = closing("q" * QUESTION, space, before, context)
-    assert context.notes_chars - NOTE < len(said) - asked + near
-    assert len(said) <= asked + context.notes_chars + loop.WORDS
+    said = closing("q" * QUESTION, space, before, log, context)
+    assert context.notes_chars - NOTE < len(said) - asked - LOG_TAIL + near
+    assert len(said) <= asked + LOG_TAIL + context.notes_chars + loop.WORDS
     parts = said.split("\n\n# ")
     assert [one.partition("\n")[0] for one in parts[1:]] == [
-        "Your notes, index.md", "Your plan, plan.md", "Earlier in this conversation", "Your notes",
+        "Your notes, index.md", "Your plan, plan.md", "Earlier in this conversation", "Your last calls", "Your notes",
     ]  # fmt: skip
+    assert "Not shown: findings/n-" in parts[-1] and "(cut)" not in parts[-1]  # each note that is shown is whole
     recalled = parts[3]
     assert "… (cut)\n\nAnswered: aaa" in recalled and recalled.count("… (cut)") >= 2
     assert context.recall_chars // 2 - 100 < recalled.count("a") - 10 <= context.recall_chars // 2
@@ -179,3 +225,5 @@ def test_the_tools_that_are_sent_are_the_profile_s() -> None:
     sent = [one["function"] for one in model.sent[0]["tools"]]
     assert [(one["name"], one["strict"]) for one in sent] == [(name, False) for name in ("search", "read", "notes")]
     assert json.dumps(sent).count('"$defs"') == 1  # the grammar of a scope stands in the first
+    head = model.sent[0]["messages"][0]["content"] + json.dumps(model.sent[0]["tools"], ensure_ascii=False)
+    assert loop.fixed(profile()) == len(head) + loop.WORDS  # what the rules count before a context's parts

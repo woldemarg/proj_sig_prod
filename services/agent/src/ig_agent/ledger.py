@@ -4,6 +4,7 @@ whether the text of each was given too."""
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from itertools import chain
 from types import MappingProxyType
 
 from ig_common.scope import REFERENCE
@@ -14,7 +15,7 @@ from ig_agent.transcript import Citation, StepRef
 FORMED = re.compile(REFERENCE)
 KIND = r"\b(?:chunk|entity|concept|community|document)"
 NAMED = re.compile(rf"{KIND}:(?:\S|\s+\S{{0,40}}\d)", re.IGNORECASE)  # a reference, well formed or not
-NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\^.*|\d+", re.IGNORECASE)  # one without its kind or its colon; a footnote
+NUMBERED = re.compile(rf"{KIND}\W{{1,2}}\d+|\d+", re.IGNORECASE)  # one without its kind or its colon
 YEAR = re.compile(r"[12]\d{3}")
 TOKEN = re.compile(r"(?P<gap>\n[ \t]*\n)|[\[\]\n]|[^\[\]\n]+")
 UNREAD, UNKNOWN, UNFORMED = "not read", "given by no tool", "no reference"  # why a mark fails
@@ -26,8 +27,8 @@ def parts(inside: str) -> list[str]:
 
 def marks(text: str) -> list[tuple[int, int]]:
     """Where the marks of `text` begin and end, in their order: the brackets that name a reference, outside the brackets
-    within them, and those of numbers alone, but for years and for the text of a link. A bracket within a mark is a part
-    of it; one that its paragraph does not close is text."""
+    within them, or a footnote, and those of numbers alone, but for years and for the text of a link. A bracket within a
+    mark is a part of it; one that its paragraph does not close is text."""
     found: list[tuple[int, int]] = []
     opened: list[tuple[int, list[str]]] = []
     for token in TOKEN.finditer(text):
@@ -37,7 +38,8 @@ def marks(text: str) -> list[tuple[int, int]]:
             start, pieces = opened.pop()
             own, link = "".join(pieces), text.startswith("(", token.end())
             numbers = all(NUMBERED.fullmatch(one) for one in parts(own)) and not all(map(YEAR.fullmatch, parts(own)))
-            if NAMED.search(own) or (numbers and not link):
+            footnote = any(one.startswith("^") for one in parts(own))
+            if NAMED.search(own) or footnote or (numbers and not link):
                 while found and found[-1][0] > start:
                     found.pop()
                 found.append((start, token.end()))
@@ -53,7 +55,12 @@ class Checked:
     text: str  # its marks in one form, less what failed
     cited: list[str]  # the references that hold, in the order they come first
     failed: list[tuple[str, str]]  # each part of a mark that failed, and why
-    bare: bool  # it says nothing beside its marks
+
+    @property
+    def bare(self) -> bool:
+        """Whether it says nothing beside its marks."""
+        ends = [0, *chain(*marks(self.text)), len(self.text)]
+        return not any(re.search(r"\w", self.text[start:end]) for start, end in zip(ends[::2], ends[1::2], strict=True))
 
     def faults(self) -> str:
         """The marks that failed by why they did, each once and none at length, for the model that wrote them."""
@@ -94,15 +101,13 @@ class Ledger:
     def checked(self, text: str, footnotes: Mapping[str, str] = MappingProxyType({})) -> Checked:
         """`footnotes` is what those of a note stand for, each a reference by its id; an answer has none."""
         cited, failed = dict[str, None](), list[tuple[str, str]]()
-        said, left, end = list[str](), list[str](), 0
+        left, end = list[str](), 0
         for start, stop in marks(text):
             named = [footnotes.get(one, one) for one in parts(text[start + 1 : stop - 1])]
             faults = {ref: why for ref in named if (why := self.fault(ref))}
             kept = [ref for ref in named if ref not in faults]
             failed.extend(faults.items())
             cited.update(dict.fromkeys(kept))
-            said.append(text[end:start])
-            left += [said[-1], f"[{', '.join(kept)}]"] if kept else [said[-1].rstrip(" \t")]
+            left += [text[end:start], f"[{', '.join(kept)}]"] if kept else [text[end:start].rstrip(" \t")]
             end = stop
-        said.append(text[end:])
-        return Checked("".join([*left, said[-1]]), [*cited], failed, not re.search(r"\w", "".join(said)))
+        return Checked("".join([*left, text[end:]]), [*cited], failed)

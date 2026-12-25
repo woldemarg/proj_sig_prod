@@ -85,12 +85,13 @@ None is in a deployment's default set, so a corpus has no agent until an operato
 /v1/corpora/{corpus_id}`, [09
 §3.2](../infrastructure/09-orchestration-messaging-ssd.md#32-operations-api-http-behind-the-proxy-role-operator-unless-marked-admin)).
 A turn takes its profile and the route's window as they are when it starts, and refuses a profile that this release
-cannot run (`conflict`, `details.keys` naming what is missing or not known: a version of the system text, a tool) or
-that fails one of the four rules of the window ([the Runtime, §3.2](../../agent/04-agent-runtime-ssd.md)). The system
-text is the service's own, by the profile's `prompt.version` (`ig_agent.prompt`); a text under which a corpus was asked
-is not edited, a change is another version. With the three tools and version 1 of the text, which take 10,923 characters
-or 4,965 tokens as the profiles estimate, all three fit; the least room is 227 tokens, under rule 1 in `window-32k`.
-Every profile offers `notes`: what a turn leaves a context with is in them.
+cannot run (`conflict`, `details.keys` naming the keys that it cannot: `prompt.version`, or `tools` where one is not
+known or `notes` is not among them) or that fails one of the four rules of the window ([the Runtime,
+§3.2](../../agent/04-agent-runtime-ssd.md)). The system text is the service's own, by the profile's `prompt.version`
+(`ig_agent.prompt`); a text under which a corpus was asked is not edited, a change is another version. With the three
+tools and version 1 of the text, which take 10,956 characters or 4,980 tokens as the profiles estimate, all three fit;
+the least room is 227 tokens, under rule 1 in `window-32k`. Every profile offers `notes`: what a turn leaves a context
+with is in them.
 
 ---
 
@@ -323,21 +324,24 @@ Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` s
   `findings`, `entities`, `nodes`. A rename keeps it there.
 - **Every write is held to all the rules** ([Memory §6](../../agent/03-working-memory-ssd.md)) as the note then stands:
   the marks of its body, its sources and its `resource` by the ledger's rule (section 7.4), and the references of its
-  `scope`; a source cited or a scope counted in for a finding; what a note is about for the others; 8,000 characters a
-  body; one continuation. A write that breaks one is refused with the rule and changes nothing. A reference in the body
-  is listed among the `sources` by itself; the model names a source only for a footnote.
+  `scope`; a source cited or a scope counted in for a finding; what a note is about for the others; a body of 1 to 8,000
+  characters, without definitions of footnotes; a scope of 2,000; one continuation. A write that breaks one is refused
+  with the rule and changes nothing. The refusal's code says which kind it was: `unread`, `unsourced`, `too_long`,
+  `conflict`, `not_found` or `invalid_arguments`. A reference in the body is listed among the `sources` by itself; the
+  model names a source only for a footnote.
 - **A context opens** with the question, the index of the notes, the plan and the session's earlier turns, each within
   what the window's rules count for it (section 3.1). Of the index the newest lines that fit, and the number of the
-  older notes by folder. Of the earlier turns the last one answered, its question and its answer cut at half the bound,
-  and a line for each other, the newest first. After a hand-off come the last ten calls, a line each, with what was
-  asked and what it came to.
-- **An answer at a budget's end** is written from the same less the calls, and the notes themselves within
+  older notes by folder. Of the earlier turns the last one answered, its question cut at a quarter of the bound and its
+  answer at half, and a line for each other, the newest first. After a hand-off come the last calls, ten at the most and
+  as many as 1,000 characters hold, a line each: what was asked, and what it came to or why it was refused.
+- **An answer at a budget's end** is written from the same, the last calls among them, and the notes themselves within
   `context.notes_chars`: whole, those the turn wrote, the last one first, and after them those it opened; what does not
   fit is named.
 - **A table is included** by a line of the answer that holds a note's path in double square brackets. It stands for the
-  note and those that continue it. The answer keeps a copy of each (`inclusions`), a footnote's mark written as the
-  reference it stands for, and `citations` numbers the marks of the copies where they stand. The mark of a note that is
-  not there, is deprecated or is the plan fails as a source's does.
+  note and those that continue it. The answer keeps one copy of each (`inclusions`), under the first mark that reaches
+  it, a footnote's mark written as the reference it stands for, and `citations` numbers the marks of the copies where
+  they stand. A deprecated note is left out. The mark of a note that is not there or is the plan, or that has nothing
+  left to stand for, fails as a source's does.
 - **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
   source the answer cites. The answer names them in `notes`.
 - **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under
