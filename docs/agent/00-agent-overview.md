@@ -94,25 +94,25 @@ flowchart TB
 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)) gives the map by
 level, a node with its passport and description, its children, documents and neighbours, a bounded subgraph, a chunk
 with its document and entities, three modes of search, a node's description on request, and the corpus's freshness,
-epochs and entity types.
+epochs and entity types. Since increment A3 it also takes a scope: a part of the corpus is counted over a dimension,
+read as text and searched inside, and an entity is found by its name and a topic by its subject.
 
 ### 3.3 What is missing for the questions of section 8
 
-Two gaps are closed: GA-1, no statistics by entity type (increment A1, PL-135), and GA-6, a summary that did not say
-what is grouped and why (increment A2, PL-138). The others are open.
+One gap is open. Eleven are closed: GA-1, no statistics by entity type (increment A1, PL-135); GA-6, a summary that did
+not say what is grouped and why (A2, PL-138); GA-7, no tool calling in the gateway's chat (A4, PL-161); and by A3
+(PL-149 to PL-154):
+
+- GA-2, an entity could not be found by its name, and GA-9, a node could not be found by its subject;
+- GA-3, a set of chunks could not be counted over a dimension;
+- GA-4, a search covered the whole corpus only;
+- GA-5, texts were read one chunk at a time, and GA-11, not on past a first extract nor with a chunk's neighbours;
+- GA-10, nothing filtered or ordered by a document's date or kind;
+- GA-12, two things that share a document and no passage could not be asked for together.
 
 | # | Gap | Evidence | Closed by |
 |---|---|---|---|
-| GA-2 | An entity cannot be found by its name: the registry is read only inside the bridge search. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search), step 3 | [Toolset §5.4](01-toolset-ssd.md#54-find_entities) |
-| GA-3 | A set of chunks cannot be counted over a dimension (its documents, its communities, the entities it holds), except a node's documents. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.5](01-toolset-ssd.md#55-facet) |
-| GA-4 | Search covers the whole corpus only; it cannot be held to a node or to the chunks of an entity. | [07 §7.3](../ssd/services/07-navigation-ssd.md#73-search) | [Toolset §5.3](01-toolset-ssd.md#53-search) |
-| GA-5 | Texts are read one chunk at a time; a document's part inside a node cannot be read as one extract. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
-| GA-7 | The gateway's chat has no tool calling: a turn that asks for a tool is answered as a cut-off answer. | [08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts) | [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
 | GA-8 | Nothing answers a question over several steps, and nothing keeps what was found between steps. | O-6, [01 §16](../ssd/01-target-architecture.md#16-open-questions) | [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
-| GA-9 | A node cannot be found by its subject: the map lists a level, and search returns chunks. A subject that no entity type names has no way in but a search's leading chunks. | [07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy) | [Toolset §5.9](01-toolset-ssd.md#59-find_nodes) |
-| GA-10 | Nothing filters or orders by a document's date or kind, and no answer shows them. | `documents_v1.metadata` is stored; ingestion's own document operations return it and no operation of navigation reads it ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | [Toolset §4.2](01-toolset-ssd.md#42-belonging) |
-| GA-11 | A long document cannot be read past its first extract, nor a chunk together with its neighbours. | `GET /chunks/{chunk_id}` | [Toolset §5.6](01-toolset-ssd.md#56-read) |
-| GA-12 | Two things that share a document and no passage cannot be asked for together. | every read is by a node or by a chunk ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)) | [Toolset §4.1](01-toolset-ssd.md#41-grammar) |
 
 ---
 

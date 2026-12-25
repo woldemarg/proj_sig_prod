@@ -7,7 +7,9 @@
 | **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): five new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
 | **Decisions** | AG-2, AG-3, AG-11, AG-14, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
 
-Evidence tags as in [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in [Overview](00-agent-overview.md). The scope (section 4) and the operations of `navigation` behind
+the tools are built: their untagged statements are of the built system, and where this document and
+[07](../ssd/services/07-navigation-ssd.md) differ, 07 holds. Any other untagged statement is [Proposed].
 
 ---
 
@@ -142,14 +144,13 @@ that states the tie is read before it is stated
 
 **A document's date and kind.** [Existing] A document carries free metadata, given when it is registered
 (`documents_v1.metadata`, [02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)); ingestion's API
-returns it, and no operation of navigation reads it. Two of its keys are given a meaning here: `date`, the day the
-document gives for itself or, failing that, its file's, as an ISO 8601 date; and `kind`, one short word of the loader's
-choosing for what sort of document it is. A chunk satisfies a `dated` clause when its document's date lies within the
-bounds, both included, and a `kind` clause when its document's kind is one of the words. A document without a date
-satisfies no `dated` clause, and an answer counts such documents apart (section 4.4). The tools read nothing else of the
-metadata. What a loader writes there is outside this set: a corpus loaded without the two keys answers as before them,
-and a question of time then rests on the dates its text happens to state (L6 of [Flows
-§6.2](05-reference-flows.md#62-limits-the-walk-found)).
+returns it. Two of its keys have a meaning for a scope: `date`, the day the document gives for itself or, failing that,
+its file's, as an ISO 8601 date; and `kind`, one short word of the loader's choosing for what sort of document it is. A
+chunk satisfies a `dated` clause when its document's date lies within the bounds, both included, and a `kind` clause
+when its document's kind is one of the words. A document without a date satisfies no `dated` clause, and an answer
+counts such documents apart (section 4.4). The tools read nothing else of the metadata. What a loader writes there is
+outside this set: a corpus loaded without the two keys answers as before them, and a question of time then rests on the
+dates its text happens to state (L6 of [Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)).
 
 **A value of another form.** [Existing] The metadata is free JSON: ingestion checks its size and no key
 ([02 §6](../ssd/services/02-ingestion-ssd.md#6-interfaces-and-contracts)), and that stays so. The reading
@@ -570,13 +571,12 @@ All under `/v1/corpora/{corpus_id}`, role `reader`, conventions of
 [Existing] Results there name a chunk by `chunk_id` and a document by `document_id`; the new operations and the tools
 give references (T5), and the tool makes them from the ids of the operations that exist.
 
-The contract file holds the five new operations before they are built, marked `x-implemented-in: A3`; the package that
-builds one removes its mark. The four new `POST` operations take their input as a JSON body, as `POST /search` does,
-since a scope does not fit a query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET
-/status/documents` takes the corpus from its path, as the other status reads do. `entities` is a new path segment: the
-edge proxy's navigation route gains it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security)).
-`chunks:facet`, `chunks:read`, `nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and
-`status`, which the proxy already sends to navigation.
+The four new `POST` operations take their input as a JSON body, as `POST /search` does, since a scope does not fit a
+query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET /status/documents` takes the
+corpus from its path, as the other status reads do. `entities` is a new path segment: the edge proxy's navigation route
+has it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security)). `chunks:facet`, `chunks:read`,
+`nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and `status`, which the proxy already sends
+to navigation.
 
 **How a scope becomes a statement.** One fragment per kind of clause, each a semi-join on the chunk; one fragment per
 `by`, each a join and a grouping. The fragments are constants of the service; a request chooses and repeats them and
@@ -635,7 +635,7 @@ Schema of its input; a client's model calls one by name with JSON arguments; a r
 same as structured JSON; a tool's failure is a result marked as an error, which the model reads and acts on. The
 protocol has no session: what one call must hand to the next is a value in a result that comes back as an argument.
 
-| The protocol asks | Here already | Fixed now, for A3 and A5 |
+| The protocol asks | Here already | Fixed now, for A5 |
 |---|---|---|
 | what a tool does | an HTTP operation of `navigation` (T7, AG-3), which holds every statement and every rule of the graph | nothing more: a second caller needs a token and a reader's identity, as the agent does |
 | a name, a description and an input schema per tool | the definitions the loop sends to the gateway, in the same three parts ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) | one **tool catalogue**: per tool its definition, its call of navigation and the form of its result. It is a module of the agent's code that imports nothing of the loop, the workspace, the ledger or the graph library ([Runtime §11](04-agent-runtime-ssd.md#11-implementation-considerations)) |

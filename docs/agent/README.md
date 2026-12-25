@@ -48,10 +48,12 @@ It answers open question O-6 of the specification, "is retrieval for question an
 | **[Reference]** | a fact about an outside approach (GraphRAG, the Open Knowledge Format, Claude's memory tool), with its source |
 | **[Measured]** | a figure counted on a named corpus; one corpus and one run unless the text says more |
 
-An untagged statement is [Proposed]. The exception is [Descriptions](02-node-descriptions-ssd.md): it is built, and its
-untagged statements are of the built system; where it and `docs/ssd` differ, `docs/ssd` holds. Facts about the built
-system and about outside approaches are always tagged. Numbers follow the same rule: a measured value names its report,
-a starting value says it is one, and this set adds no performance target.
+An untagged statement is [Proposed]. The exceptions are built, and their untagged statements are of the built system:
+[Descriptions](02-node-descriptions-ssd.md), the scope and the operations of `navigation` in the
+[Toolset](01-toolset-ssd.md), and the gateway's chat in [Runtime
+§6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools). Where they and `docs/ssd` differ, `docs/ssd` holds.
+Facts about the built system and about outside approaches are always tagged. Numbers follow the same rule: a measured
+value names its report, a starting value says it is one, and this set adds no performance target.
 
 ---
 

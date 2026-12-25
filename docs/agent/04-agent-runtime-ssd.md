@@ -10,7 +10,8 @@
 | **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
 | **Built** | [Roadmap §3](06-roadmap.md#3-the-increments), increments A4 and A5 |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). Section 6.3, the gateway's chat with tools, is built: its
+untagged statements are of the built system. Any other untagged statement is [Proposed].
 
 ---
 
