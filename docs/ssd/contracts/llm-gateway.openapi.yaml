@@ -499,7 +499,9 @@ components:
         context_tokens:
           type: integer
           minimum: 1
-          description: Chat only. The window of the route's model, stated by every route of the caller `agent`.
+          description: >-
+            Chat only. The window of the route's model, the smallest where it has fallbacks; stated by every route of
+            the caller `agent`.
         dimensions: { type: integer, minimum: 1 }
         normalize: { type: boolean }
         query_prefix: { type: string }
