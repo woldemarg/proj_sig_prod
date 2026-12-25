@@ -269,8 +269,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
    dead, and its readers are let go. ponytail: it keeps its place in the process until a restart.
 4. **Ended.** The answer, or the error, is written with the state. A turn whose lease has passed is ended `failed`
    (`internal_error`, `reason` `interrupted`, `finished_at` the end of the lease) by the next request that reads or uses
-   its session. A process that stops finishes no turn: there is nothing to resume, and the reader asks again (RQ-8 of
-   the Runtime).
+   its session. A process that is told to stop leaves the open streams after five seconds and ends without its turns'
+   threads, inside the time that Docker gives it. It finishes no turn: there is nothing to resume, and the reader asks
+   again (RQ-8 of the Runtime).
 
 ponytail: the bound on the turns at once is the process's; it becomes the deployment's when there is a second replica.
 
