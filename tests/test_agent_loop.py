@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from agenttest import BASIS, CUT, EMPTY, LOOK, READER, Model, Reply, calls, extract, found, graph, says, small, valid
 from ig_agent import loop, navigation, prompt
-from ig_agent.profile import REPAIR, Profile
+from ig_agent.profile import NOTE, QUESTION, REPAIR, Profile
 from ig_agent.transcript import Answer, Basis, MarkStep, StepRef, ToolStep, Usage, WordsStep
 from ig_common.http import ApiError
 
@@ -525,6 +525,13 @@ def test_a_profile_that_breaks_a_rule_is_told_which(rule: int, window: int, most
     given = profile(**changed)
     said = given.unfit(window, most, loop.fixed(given))
     assert said and said["rule"] == rule and said["needs"] > said["holds"]
+
+
+def test_the_answer_at_a_budget_s_end_is_counted_with_the_request_of_its_repair() -> None:
+    given = profile(context={"notes_chars": 400_000})
+    said = given.unfit(200_000, MOST, fixed := loop.fixed(given))
+    asked = QUESTION + NOTE + given.context.index_chars + given.context.recall_chars + 400_000
+    assert said and said["needs"] == round((fixed + asked + REPAIR) / 2.2 + 2 * given.limits.output_tokens)
 
 
 @pytest.mark.parametrize("early", [False, True])

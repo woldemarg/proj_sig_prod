@@ -53,6 +53,7 @@ def test_a_mark_is_numbered_as_it_comes_first_with_what_a_reader_opens() -> None
         ("[chunk:3; chunk:4]", "chunk:3; chunk:4", "no reference"),
         ("[chunk 3]", "chunk 3", "no reference"),
         ("[Chunk: 3]", "Chunk: 3", "no reference"),
+        ("[see Chunk:3]", "see Chunk:3", "no reference"),
         ("[document:88]", "document:88", "no reference"),
         ("[chunk:999 [chunk:3]]", "chunk:999 [chunk:3]", "no reference"),
         ("[chunk:999 [sic [sic]]]", "chunk:999 [sic [sic]]", "no reference"),
@@ -70,6 +71,12 @@ def test_a_mark_that_names_nothing_read_or_no_reference_alone_fails_and_is_taken
     link = mark.partition("(")[1:]
     assert found.failed == [(name, why)] and found.text == f"A statement{''.join(link)}. Another [chunk:3]."
     assert [one.ref for one in found.citations] == ["chunk:3"]
+
+
+def test_the_model_is_told_each_fault_once_and_no_name_at_length() -> None:
+    long = f"chunk:{'9' * 200}"
+    said = LEDGER.checked(f"A [{long}]. B [chunk:5]. C [chunk:5]. D [entity:8].").faults()
+    assert said == f"not read: {long[:59]}…, chunk:5; given by no tool: entity:8"
 
 
 def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
@@ -130,6 +137,7 @@ def test_a_text_is_checked_in_time_that_grows_with_its_length() -> None:
         "The [page](https://a.b/c), [1](https://a.b/c) and [Document 12](https://a.b/c)",
         "In [2019] and [1998, 2004]",
         "A word [sic], a [document] of [the community]",
+        "A [subchunk:5] and a [document: as it was said]",
         "- [x] done\n- [ ] not",
         "[[findings/x-table.md]] and [[nodes/community-7.md]]",
         "chunk:5 without a bracket, and [chunk:\n\n5] over two paragraphs",

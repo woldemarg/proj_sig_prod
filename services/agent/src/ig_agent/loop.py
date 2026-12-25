@@ -400,7 +400,7 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
         change = final(runtime, state, history, cap, 0)
     except ApiError:  # of the gateway: an answer is not lost for its marks
         return {}
-    return change if answers(change["reply"]) else {"usage": change["usage"]}
+    return change if answers(change["reply"]) else {}
 
 
 def after_model(state: State) -> str:
