@@ -307,7 +307,7 @@ def reading(g: Gate) -> dict[str, Any]:
             going = {"from": extract["next"]}
         wrong["chunks of a document"] += read != list(held)
     query = f"SELECT document_id, array_agg(chunk_id ORDER BY ordinal) FROM ingestion_api.chunks_v1 WHERE {CURRENT}"
-    ordered = dict(g.conn.execute(f"{query} GROUP BY 1", (g.corpus,)).fetchall())
+    ordered: dict[Any, list[int]] = dict(g.conn.execute(f"{query} GROUP BY 1", (g.corpus,)).fetchall())
     for scope, chunks, _ in g.scopes:
         budget, around = g.rng.choice([200, 2_000, PAGE * 100]), g.rng.randint(0, 3)
         body = {"scope": scope, "max_chars": budget, "around": around}
@@ -388,7 +388,7 @@ def burst(g: Gate) -> dict[str, Any]:
         for body, chunks in bodies:
             wrong.update(one(body, chunks, kind))
     with ThreadPoolExecutor(AT_ONCE) as threads:
-        for of in threads.map(lambda of: one(*of, "eight scoped searches at once"), asked):
+        for of in threads.map(lambda of: one(of[0], of[1], "eight scoped searches at once"), asked):
             wrong.update(of)
     return {"wrong": wrong, "searches": 3 * len(asked)} | told
 
