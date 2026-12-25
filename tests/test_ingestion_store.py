@@ -309,7 +309,17 @@ def test_a_lexical_function_is_called_by_its_callers_only(url: str, function: st
     allowed = rows(
         url,
         "SELECT rolname FROM pg_roles WHERE rolname = ANY(%s) AND has_function_privilege(rolname, %s, 'EXECUTE')",
-        ["coordinator", "ingestion", "entity", "graph", "analytics", "description", "navigation", "navigation_reader"],
+        [
+            "coordinator",
+            "ingestion",
+            "entity",
+            "graph",
+            "analytics",
+            "description",
+            "navigation",
+            "navigation_reader",
+            "agent",
+        ],
         f"ingestion_api.{function}",
     )
     assert sorted(role for (role,) in allowed) == callers

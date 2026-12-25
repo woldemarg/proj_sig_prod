@@ -40,7 +40,9 @@ ProfileKind = Literal[
     "passport",
     "summary",
     "layout",
+    "agent",
 ]
+OPTIONAL: set[ProfileKind] = {"summary", "agent"}  # a corpus without them has no summaries, or no agent (09 §3.2)
 ProfileName = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,39}$")]
 REBUILT: set[ProfileKind] = {"chunking", "embedding"}  # a bound one changes only with a new corpus (09 §8)
 # Batch-scoped ordered stages: which of them a corpus binds, and their profiles, are fixed by its first sealed batch
@@ -87,8 +89,8 @@ def _pairs(value: Any) -> Any:
 
 
 def _every_kind(defaults: dict[str, str]) -> dict[str, str]:
-    """Every kind a corpus is processed under has its default; `summary` may be left out (09 §3.2)."""
-    if missing := sorted(set(get_args(ProfileKind)) - {"summary"} - defaults.keys()):
+    """Every kind a corpus is processed under has its default; the optional ones may be left out."""
+    if missing := sorted(set(get_args(ProfileKind)) - OPTIONAL - defaults.keys()):
         raise ValueError(f"no default profile of kind {', '.join(missing)}")
     return defaults
 

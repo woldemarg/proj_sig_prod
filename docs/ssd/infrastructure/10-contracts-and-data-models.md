@@ -24,12 +24,13 @@ Requirement keywords (MUST, SHOULD, MAY) follow RFC 2119.
 | `analytics` | Community Detection and Graph Analytics Service | [05](../services/05-analytics-ssd.md) |
 | `description` | Description and Reconciliation Service (the brief's "Model Relationship and Reconciliation Service") | [06](../services/06-description-reconciliation-ssd.md) |
 | `navigation` | Graph Navigation and Visualization Service | [07](../services/07-navigation-ssd.md) |
+| `agent` | Agent Service | [13](../services/13-agent-ssd.md) |
 | `llm-gateway` | LLM Gateway Service | [08](../services/08-llm-gateway-ssd.md) |
 | `coordinator` | Pipeline Coordinator (workflow orchestration and messaging) | [09](09-orchestration-messaging-ssd.md) |
 
 The service id is used as the PostgreSQL schema name (`llm-gateway` owns no schema; the coordinator's schema is
 `pipeline`), as the `producer` of events, as the prefix of job types and event types, and as the `service.name`
-resource attribute in telemetry.
+resource attribute in telemetry. [Proposed, PL-165] `agent` runs no job and publishes no event.
 
 ---
 
@@ -120,6 +121,7 @@ A **profile** is an immutable, content-addressed configuration of one processing
 | `passport` | `description` | passports | Tier-0 descriptions |
 | `summary` | `description` | summaries | LLM-generated descriptions |
 | `layout` | `navigation` | layouts | layout coordinates |
+| `agent` | `agent` | turns, from the package that builds them | nothing: an answer keeps the profile it was written under |
 
 Rules:
 
@@ -395,7 +397,7 @@ publishes views and functions in schema `x_api`; other services hold `SELECT` on
 | `analytics_api.health_reports_v1` | `analytics` | `run_id`, `layer`, `marker`, `corpus_id`, `value` | `navigation` (operators) |
 | `description_api.passports_v1` | `description` | `node_ref`, `corpus_id`, `top_terms`, `top_entities`, `medoid_chunks`, `basis`, `passport_profile`, `updated_at`, `entity_profile` | `navigation` |
 | `description_api.summaries_v1` | `description` | `node_ref`, `corpus_id`, `state`, `title`, `text`, `links`, `basis`, `summary_profile`, `generated_at`, `updated_at` (stamped on every change of the row; PL-58), `sources`, `upgradable` (06 §5; PL-138) | `navigation` |
-| `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all |
+| `pipeline_api.corpora_v1` | `coordinator` | `corpus_id`, `title`, `status`, `aliases` (text[]), `created_at` | all (`agent` reads this schema alone) |
 | `pipeline_api.profiles_v1` | `coordinator` | `profile_id`, `kind`, `name`, `config`, `created_at` | all |
 | `pipeline_api.corpus_profiles_v1` | `coordinator` | `corpus_id`, `kind`, `profile_id`, `bound_at` | all |
 | `pipeline_api.jobs_v1` | `coordinator` | `job_id`, `corpus_id`, `job_type`, `scope`, `profile_id`, `ordering_key`, `sequence`, `status`, `attempt`, `max_attempts`, `available_at`, `input`, `result`, `error`, `campaign_id`, `correlation_id`, `created_at`, `started_at`, `finished_at` | `navigation` (operators), all workers |
@@ -417,11 +419,11 @@ Rules:
    `communities_v1` also returns, once, each community whose runs were all pruned, so an old id still resolves. A
    consumer names the run it reads: the run of its job, or the run `navigation` serves. Nothing reads "the current
    run" implicitly, because that pointer can move while a job runs; `runs_v1.current` is for display.
-6. The consumers column is complete: a service reads an `*_api` schema only if a contract in it names
-   the service, and the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means
-   every service; "all workers" every service but the coordinator; "all downstream" `analytics`, `description` and
-   `navigation`. `navigation` covers both its roles: the API's read-only `navigation_reader` and the layout worker's
-   `navigation` (PL-59).
+6. The consumers column is complete: a service reads an `*_api` schema only if a contract in it names the service, and
+   the grants of [11 §5.1](11-deployment-operations-ssd.md#51-postgresql) follow it. "All" means every service; "all
+   workers" every service that runs jobs: all but the coordinator and `agent`; "all downstream" `analytics`,
+   `description` and `navigation`. `navigation` covers both its roles: the API's read-only `navigation_reader` and the
+   layout worker's `navigation` (PL-59).
 
 ---
 
@@ -446,7 +448,8 @@ Endpoint tables are in the SSD of the service that exposes them: [02 §6](../ser
 [06 §6](../services/06-description-reconciliation-ssd.md#6-interfaces-and-contracts),
 [07 §6](../services/07-navigation-ssd.md#6-interfaces-and-contracts),
 [08 §6](../services/08-llm-gateway-ssd.md#6-interfaces-and-contracts),
-[09 §3](09-orchestration-messaging-ssd.md#3-interfaces).
+[09 §3](09-orchestration-messaging-ssd.md#3-interfaces),
+[13 §6](../services/13-agent-ssd.md#6-interfaces-and-contracts).
 
 ---
 

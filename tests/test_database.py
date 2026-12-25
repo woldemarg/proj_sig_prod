@@ -33,7 +33,7 @@ def catalogue() -> list[tuple[str, str, list[str], set[str]]]:
     services = {row[1].strip("`") for row in rows} | {name for row in rows for name in re.findall(r"`(\w+)`", row[3])}
     phrases = {
         "all": services,
-        "all workers": services - {"coordinator"},  # the phrases as 10 §8 rule 6 defines them
+        "all workers": services - {"coordinator", "agent"},  # the phrases as 10 §8 rule 6 defines them
         "all downstream": {"analytics", "description", "navigation"},
     }
     result = []

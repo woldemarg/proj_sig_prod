@@ -7,7 +7,8 @@
   "callers": {
     "ingestion": "IG_GATEWAY_TOKEN_INGESTION",
     "navigation": "IG_GATEWAY_TOKEN_NAVIGATION",
-    "description": "IG_GATEWAY_TOKEN_DESCRIPTION"
+    "description": "IG_GATEWAY_TOKEN_DESCRIPTION",
+    "agent": "IG_GATEWAY_TOKEN_AGENT"
   },
   "routes": {
     "embedding_parity": {
@@ -46,6 +47,18 @@
       "effort": "low",
       "thinking": "disabled",
       "callers": ["description"]
+    },
+    "agent": {
+      "capability": "chat",
+      "backend": "anthropic",
+      "model": "${IG_AGENT_MODEL}",
+      "timeouts": {"connect": 5, "read": 60, "write": 10, "pool": 5},
+      "max_concurrency": 4,
+      "max_tokens": 16384,
+      "context_tokens": "${IG_AGENT_CONTEXT_TOKENS}",
+      "effort": "medium",
+      "thinking": "adaptive",
+      "callers": ["agent"]
     }
   }
 }

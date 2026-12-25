@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from ig_agent import __main__ as agent
 from ig_analytics import __main__ as analytics
 from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
@@ -41,6 +42,7 @@ PROCESSES = (
     gateway,
     stub,
     navigation,
+    agent,
     migrate,
 )
 

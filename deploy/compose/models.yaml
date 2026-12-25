@@ -7,7 +7,7 @@
 # `gateway.gemini.json`, with the Qwen3 route beside it for the corpora bound to it); IG_EXTRACTOR, `multilingual` (the
 # default) or `parity`, the earlier English model, which the coordinator binds with the chunking profile of the same
 # name, whose chunks it reads whole (960 or 1,024 characters). With IG_ANTHROPIC_API_KEY set to a value, the gateway
-# also gets the chat provider's `summary` route (the routes file's `-chat` twin); unset or empty, it has none.
+# also gets the chat provider's routes, `summary` and `agent` (the routes file's `-chat` twin); unset or empty, neither.
 #
 # Where each model runs is its address (PL-122), by the file this one includes for it: with an address, on that server
 # (`embedder.remote.yaml`, `extractor.remote.yaml`), with no image, library, `torch` or file of that model here, the
@@ -66,6 +66,8 @@ services:
       IG_ANTHROPIC_API_KEY: ${IG_ANTHROPIC_API_KEY:-}
       IG_ANTHROPIC_MODEL: ${IG_ANTHROPIC_MODEL:-claude-haiku-5-5}
       IG_ANTHROPIC_BASE_URL: ${IG_ANTHROPIC_BASE_URL:-https://api.anthropic.com}
+      IG_AGENT_MODEL: ${IG_AGENT_MODEL:-${IG_ANTHROPIC_MODEL:-claude-haiku-5-5}}  # the route `agent`; unset, as `summary`
+      IG_AGENT_CONTEXT_TOKENS: ${IG_AGENT_CONTEXT_TOKENS:-200000}
     volumes:  # an empty key, as a copied env.sample leaves it, counts as none
       - ./gateway.${IG_EMBEDDER:-qwen3}${IG_ANTHROPIC_API_KEY:+-chat}.json:/config/gateway.json:ro
       - ${IG_VERTEX_CREDENTIALS:-/dev/null}:/config/vertex.json:ro  # the host's credentials file; without one, nothing

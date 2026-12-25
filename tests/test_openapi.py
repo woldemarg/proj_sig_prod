@@ -8,6 +8,7 @@ marks `x-implemented-in` are not compared until their stage, and a security sche
 names it.
 """
 
+import datetime as dt
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 import pytest
 import yaml
 from fastapi import FastAPI
+from ig_agent import __main__ as agent
 from ig_coordinator import api
 from ig_description import __main__ as description
 from ig_ingestion import api as ingestion
@@ -25,14 +27,6 @@ from ig_navigation import api as navigation
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
     "agent": [  # its packages, docs/plans/agent-service.md
-        ("A5.1", "delete /v1/corpora/{corpus_id}/agent/sessions/{session_id}"),
-        ("A5.1", "get /diagnostics"),
-        ("A5.1", "get /health"),
-        ("A5.1", "get /metrics"),
-        ("A5.1", "get /ready"),
-        ("A5.1", "get /v1/corpora/{corpus_id}/agent/sessions"),
-        ("A5.1", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}"),
-        ("A5.1", "post /v1/corpora/{corpus_id}/agent/sessions"),
         ("A5.4", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}"),
         ("A5.4", "post /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns"),
         ("A5.4", "post /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}:cancel"),
@@ -48,6 +42,7 @@ LATER = {
     "navigation": [],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
+    "agent": lambda: agent.create("postgresql://unused", dt.timedelta(1)),
     "coordinator": lambda: api.create("postgresql://unused"),
     "description": lambda: description.create("postgresql://unused"),
     "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
