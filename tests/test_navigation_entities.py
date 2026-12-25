@@ -147,7 +147,7 @@ def test_an_entity_that_no_form_leads_to_is_found_by_its_own_name_as_written(url
         assert matches(c, "Two Three") == []
         with connect(url) as admin:
             admin.execute("UPDATE entity.entities SET canonical_form = '№ Щ' WHERE entity_id = %s", (m.short,))
-        assert matches(c, "№ щ") == listed("exact", m.short)
+        assert matches(c, " № щ ") == listed("exact", m.short)
         assert matches(c, "№") == matches(c, "?!") == []  # no word, so no form: not every form
 
 
@@ -183,6 +183,7 @@ def test_the_most_mentioned_come_first_and_a_page_says_that_it_was_cut(url: str)
         assert (none["total"], none["truncated"], none["basis"]) == (0, False, cut["basis"])
         with client(url) as wide:
             assert not asked(wide, "same", limit=5)["truncated"]  # the whole list
+            assert asked(wide, "same", limit=4)["truncated"]  # all but its last
         assert matches(c, "alpha beta", labels=["sort", "none"]) == listed("exact", m.other)
         assert asked(c, "alpha beta", labels=["none"])["total"] == 0
 
