@@ -327,7 +327,8 @@ it:
    hit and not for its leading ones, joined to the scope inside navigation's statement, the best of the scope kept.
    The corpus's leading candidates for a common word mostly lie outside a narrow scope; taken from that short list,
    as a candidate outside it takes 0 today (PL-45), the lexical part of a scoped search would be empty where it is
-   most needed. The scores stay those of the unscoped search, with the corpus's statistics. No list of chunks is sent
+   most needed. The scores stay those of the unscoped search, with the corpus's statistics; a score's share, which
+   the fusion adds, is of the scope's best. No list of chunks is sent
    to a function: the scope is a condition of the same statement, in the same database. ponytail: every hit of the
    corpus is scored and the scope joined after; a function that takes the scope's condition when a common word in a
    large corpus makes that slow.
