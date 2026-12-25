@@ -752,7 +752,9 @@ class Provider:
 
 
 def pieces(events: list[dict[str, Any]]) -> list[adapter.Piece]:
-    call = adapter.Call("m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10)
+    call = adapter.Call(
+        "m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10, [], "auto"
+    )
 
     async def streamed() -> list[adapter.Piece]:
         return [piece async for piece in adapter.streamed(Provider(events), "first", call)]  # type: ignore[arg-type]

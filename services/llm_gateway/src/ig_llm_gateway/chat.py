@@ -70,41 +70,50 @@ def client(base_url: str, key: str) -> anthropic.AsyncAnthropic:
 
 def translated(messages: Sequence[ChatMessage]) -> tuple[str, list[MessageParam]]:
     """The provider's `system` parameter and messages for a request's, which `ChatRequest.refusal` lets pass: the
-    `system` messages joined in their order, a turn with its `replay` as that, the results of a turn's calls as one
-    message in the calls' order, the others as they come."""
+    `system` messages joined in their order, a turn with its `replay` as that, the results of a turn's calls, which are
+    the messages after it, as one message in the calls' order, the others as they come."""
     system = "\n\n".join(message.content for message in messages if message.role == "system")
     rest: list[MessageParam] = []
-    calls: list[str] = []
-    results: dict[str, ToolResultBlockParam] = {}
-    for message in messages:
+    for at, message in enumerate(messages, 1):
         if message.role == "user":
             rest.append({"role": "user", "content": message.content})
         elif message.role == "assistant":
             rest.append(cast(MessageParam, message.replay or {"role": "assistant", "content": message.content}))
-            calls, results = [call.id for call in message.tool_calls or []], {}
-        elif message.role == "tool":
-            results[message.tool_call_id] = {
-                "type": "tool_result",
-                "tool_use_id": message.tool_call_id,
-                "content": message.content,
-                "is_error": message.is_error,
-            }
-            if len(results) == len(calls):
+            if calls := [call.id for call in message.tool_calls or []]:
+                results: dict[str, ToolResultBlockParam] = {
+                    result.tool_call_id: {
+                        "type": "tool_result",
+                        "tool_use_id": result.tool_call_id,
+                        "content": result.content,
+                        "is_error": result.is_error,
+                    }
+                    for result in messages[at : at + len(calls)]
+                    if result.role == "tool"
+                }
                 rest.append({"role": "user", "content": [results[call] for call in calls]})
     return system, rest
 
 
-def strict(tools: list[Tool]) -> list[ToolParam]:
-    """The provider's form of `tools`, whose arguments it holds to their schemas. It enforces a part of JSON Schema: the
-    SDK moves the rest, a length or a maximum, into the descriptions, and the caller checks the arguments again."""
+def offered(tools: list[Tool]) -> list[ToolParam]:
+    """The provider's form of `tools`. It holds the arguments of a strict one to a part of its schema; the SDK moves the
+    rest, a length or a maximum, into the descriptions, and the caller checks the arguments again."""
     out: list[ToolParam] = []
     for function in (tool.function for tool in tools):
+        schema = function.parameters
         try:
-            schema = anthropic.transform_schema(function.parameters)
+            if function.strict:
+                schema = anthropic.transform_schema(schema)
         except (ValueError, TypeError, AttributeError, AssertionError) as error:  # what it cannot express, or no schema
             message = f"the schema of tool {function.name} cannot be enforced: {error}"
             raise ApiError("invalid_request", message) from None
-        out.append({"name": function.name, "description": function.description, "input_schema": schema, "strict": True})
+        out.append(
+            {
+                "name": function.name,
+                "description": function.description,
+                "input_schema": schema,
+                "strict": function.strict,
+            }
+        )
     return out
 
 
@@ -116,7 +125,7 @@ def failure(error: anthropic.APIError, backend: str) -> ApiError:
     if isinstance(error, anthropic.APIConnectionError):
         return ApiError("upstream_error", f"backend {backend} could not be reached")
     if not isinstance(error, anthropic.APIStatusError):
-        return ApiError("upstream_error", f"backend {backend} answered in another shape")
+        return shapeless(backend)
     kind, status = error.type, error.status_code
     if kind == "timeout_error" or status == 504:
         return ApiError("upstream_timeout", f"backend {backend} timed out")
@@ -134,16 +143,15 @@ def failure(error: anthropic.APIError, backend: str) -> ApiError:
     return ApiError("upstream_error", f"backend {backend} failed")
 
 
-def ended(stop: str | None, text: bool, backend: str, tools: bool = False) -> Finish:
+def declined(backend: str) -> ApiError:
+    return ApiError("content_rejected", f"the model of backend {backend} declined the request")
+
+
+def ended(stop: str | None, text: bool, backend: str) -> Finish:
     """The finish of a message that stopped for `stop` with or without `text`: a refusal is `content_rejected`, and a
-    completion without text that the cap did not cut is `Empty`. With `tools`, a stop this adapter does not know, or
-    none, is a turn that did not finish: an upstream error, which the caller may retry."""
+    completion without text that the cap did not cut is `Empty`."""
     if stop == "refusal":
-        raise ApiError("content_rejected", f"the model of backend {backend} declined the request")
-    if tools and stop == "tool_use":
-        return "tool_calls"
-    if tools and stop not in STOP | LENGTH:
-        raise ApiError("upstream_error", f"the turn of backend {backend} did not finish: {stop}")
+        raise declined(backend)
     if stop not in LENGTH and not text:
         raise Empty(backend)
     return "stop" if stop in STOP else "length"
@@ -156,15 +164,32 @@ def counted(fresh: int, read: int | None, written: int | None, output: int) -> d
     return usage | ({"cached_prompt_tokens": read} if read is not None else {})
 
 
-def answered(message: Message, backend: str, tools: bool = False) -> Answer:
-    """`message` in the gateway's terms; with `tools`, its calls and, unless the cap cut it, its replay."""
+def read(message: Message) -> tuple[str, dict[str, int]]:
+    """The text of `message`, and its usage."""
     text = "".join(block.text for block in message.content if block.type == "text")
     used = message.usage
-    read, written = used.cache_read_input_tokens, used.cache_creation_input_tokens
-    usage = counted(used.input_tokens, read, written, used.output_tokens)
-    finish = ended(message.stop_reason, bool(text), backend, tools)
-    if not tools or finish == "length":  # a cut turn may end inside a call
-        return Answer(message.id, message.model, text, finish, usage)
+    cached, written = used.cache_read_input_tokens, used.cache_creation_input_tokens
+    return text, counted(used.input_tokens, cached, written, used.output_tokens)
+
+
+def answered(message: Message, backend: str) -> Answer:
+    """`message` in the gateway's terms."""
+    text, usage = read(message)
+    return Answer(message.id, message.model, text, ended(message.stop_reason, bool(text), backend), usage)
+
+
+def turned(message: Message, backend: str) -> Answer:
+    """`message`, a turn of a request with tools, in the gateway's terms: its text, its calls and its replay. One that
+    the cap cut, which may be inside a call, has its text alone; a finished one may have none of them. A stop this
+    adapter does not know, or none, is a turn that did not finish: an upstream error, which the caller may retry."""
+    stop = message.stop_reason
+    if stop == "refusal":
+        raise declined(backend)
+    if stop != "tool_use" and stop not in STOP | LENGTH:
+        raise ApiError("upstream_error", f"the turn of backend {backend} did not finish: {stop}")
+    text, usage = read(message)
+    if stop in LENGTH:
+        return Answer(message.id, message.model, text, "length", usage)
     calls = [
         ToolCall(
             id=block.id,
@@ -174,10 +199,11 @@ def answered(message: Message, backend: str, tools: bool = False) -> Answer:
         for block in message.content
         if block.type == "tool_use"
     ]
-    if bool(calls) != (finish == "tool_calls"):
+    if bool(calls) != (stop == "tool_use"):
         raise shapeless(backend)
-    replay = {"role": "assistant", "content": [block.to_dict() for block in message.content]}
-    return Answer(message.id, message.model, text, finish, usage, calls, replay)
+    blocks = [block.to_dict(warnings=False) for block in message.content]  # a warning would print the model's words
+    replay = {"role": "assistant", "content": blocks} if text or calls else None
+    return Answer(message.id, message.model, text, "tool_calls" if calls else "stop", usage, calls, replay)
 
 
 @dataclass(frozen=True)
@@ -192,8 +218,8 @@ class Call:
     system: str
     messages: list[MessageParam]
     max_tokens: int
-    tools: list[ToolParam] = field(default_factory=list)
-    choice: Literal["auto", "none"] = "auto"
+    tools: list[ToolParam]
+    choice: Literal["auto", "none"]
 
     def arguments(self) -> dict[str, Any]:
         """The SDK's arguments. With tools the provider is asked to cache the request up to its last block, since the
@@ -226,11 +252,11 @@ async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
     try:
         if call.tools:
             async with sdk.messages.stream(**call.arguments()) as events:
-                return answered(await events.get_final_message(), backend, tools=True)
+                return turned(await events.get_final_message(), backend)
         return answered(await sdk.messages.create(**call.arguments()), backend)
     except anthropic.APIError as error:
         raise failure(error, backend) from None
-    except ValueError, AttributeError, TypeError, AssertionError, RuntimeError:  # no JSON, no fields, no first event
+    except ValueError, LookupError, AttributeError, TypeError, AssertionError, RuntimeError:  # what the SDK trips on
         raise shapeless(backend) from None
 
 

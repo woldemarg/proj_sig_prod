@@ -79,6 +79,7 @@ class ToolFunction(Strict):
     name: str
     description: str
     parameters: dict[str, Any] = Field(description="A JSON Schema of an object.")
+    strict: bool = True  # a provider bounds what the strict tools of a request hold together (08 §6)
 
 
 class Tool(Strict):
@@ -109,6 +110,8 @@ class ChatRequest(Strict):
             return "a history of tool calls needs its tools" if used else None
         if self.stream:
             return "an answer with tools is not streamed"
+        if any(message.role == "system" for message in self.messages[len(self.messages) - len(spoken) :]):
+            return "with tools, the system messages come before the others"  # a later one would change the prefix
         waiting: list[str] = []  # the calls of the last turn that no message has answered yet
         for message in spoken:
             if message.role == "tool":
@@ -118,7 +121,7 @@ class ChatRequest(Strict):
             elif waiting:
                 break
             elif message.role == "assistant" and message.tool_calls:
-                if message.replay is None:
+                if not message.replay:
                     return "a turn with tool calls goes back with its replay"
                 waiting = [call.id for call in message.tool_calls]
         return f"call {waiting[0]} is not answered" if waiting else None

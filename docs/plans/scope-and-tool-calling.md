@@ -434,20 +434,21 @@ prepares a chunk, not TQ-6, which needs the planted corpus).
 - `wire.py`: request messages by role (`system`, `user`, `assistant` with `tool_calls` and `replay`, `tool`);
   `tools`, `tool_choice` (`auto`, `none`); the reply's `tool_calls`, `replay`, `finish_reason` with `tool_calls`.
   Refused as `invalid_request`: `stream` with `tools`; `tool` messages that do not answer the calls of the
-  assistant turn before them one each, none missing, none twice, none unknown. The provider refuses such a history
+  assistant turn before them one each, none missing, none twice, none unknown; a `system` message after the first other
+  one. The provider refuses such a history
   anyway, and the gateway's refusal says which call.
-- `chat.py`: `translated` builds block lists (a replayed assistant turn as stored; the `tool` messages after it as
-  one `user` message of `tool_result` blocks in the calls' order); `Call` and `arguments()` carry the tools, each
-  strict, the choice, and the request-level cache marker (decision 19); `answered` returns the calls and the
-  replay; `ended` by decision 17; with tools the answer is read as a stream and returned whole. Every stop reason
-  of the pinned SDK is mapped. **Written against the SDK as installed and the provider's reference, read when
+- `chat.py`: `translated` builds block lists (a replayed assistant turn as stored; the `tool` messages after it as one
+  `user` message of `tool_result` blocks in the calls' order); `Call` and `arguments()` carry the tools, each strict
+  unless the caller says otherwise, the choice, and the request-level cache marker (decision 19); `answered` returns the
+  calls and the replay; `ended` by decision 17; with tools the answer is read as a stream and returned whole. Every stop
+  reason of the pinned SDK is mapped. **Written against the SDK as installed and the provider's reference, read when
   built, not from memory.**
 - `api.py`: `prepared` by decision 17; `complete` returns the new fields.
 - `stub.py`: decision 20; contents as block lists; one form of `think` whole and streamed. It keeps no memory of
   earlier requests: the cache is the provider's, and the gate reads it there.
 - Docs: 08 §6 (three sentences there contradict tool calling today), §7, §10.
 - Tests, in a new `test_chat_tools.py`: two rounds through the real SDK against the stub on loopback, the replayed
-  blocks byte for byte in the next request; several calls in one turn answered in order; `none`; each refusal, a
+  blocks equal as JSON in the next request; several calls in one turn answered in order; `none`; each refusal, a
   call left unanswered among them; an unknown stop reason; the marker in what `arguments()` builds for a request
   with tools; no fallback with tools; a text chat unchanged; description's fake `Chat` still validates.
 
@@ -484,14 +485,14 @@ The calls, by the question each block answers. The rules are committed to the re
 |---|---|---|
 | E1 | twenty exchanges of two tool rounds or more: is a replayed turn accepted every time, does the chain end in text | about 80 |
 | E2 | two conversations of twelve rounds: does the cache follow the growing history, what does a round cost and take | about 26 |
-| E3 | 24 questions, each asking for one scope, with the tool strict and not: does the model write the grammar of AG-2, does the provider take its schema, does strictness earn its place | about 48 |
+| E3 | 24 questions, each asking for one scope, with the tool strict and not: does the model write the grammar of AG-2, does the provider take its schema, does strictness earn its place; and one request with the scope in as many strict tools as A5's catalogue has | about 50 |
 | E4 | a tool's error handed back, several calls in one turn, `tool_choice: none` after tools: ten exchanges | about 16 |
 
 | Read | Passes when |
 |---|---|
 | the contract tests | A4.2's and A4.3's pass with the stub |
 | the exchanges (E1, E2, E4) | every request that replays a turn is accepted; every exchange ends in a text |
-| the replay | the blocks sent back equal the blocks received, byte for byte; thinking blocks are among them |
+| the replay | the blocks sent back equal the blocks received, as JSON; thinking blocks are among them |
 | the cache (E1, E2) | every request after an exchange's first reports cached prompt tokens above zero |
 | the spend | 240 requests at most |
 
@@ -513,7 +514,7 @@ Roadmap §3 of `docs/agent` (A3 and A4 built, with what the gates told); 12 §2;
 - Stored counts per community and label; a vector index; a word index on forms; a stemmed lexeme column; a
   lexical function that takes the scope.
 - TQ-1 (it needs a labelled sample) and TQ-6 (it needs the planted corpus).
-- Streamed tool calls; a forced tool; a switch for strictness per tool.
+- Streamed tool calls; a forced tool.
 - Request counters by operation in any service (Stage 10).
 
 ## Working rules for every PR

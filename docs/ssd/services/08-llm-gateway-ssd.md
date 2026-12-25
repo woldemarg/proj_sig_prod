@@ -223,22 +223,29 @@ request's start, is counted by route and caller (`ig_gateway_first_token_seconds
 `ig_gateway_first_tokens_total`) (PL-87).
 
 Tools. [Proposed, PL-161] A request may carry `tools`, each a function's name, description and the JSON Schema of its
-arguments, and `tool_choice`, `auto` or `none`; no tool can be forced. The model's turn comes back as an `assistant`
-message with its text in `content`, empty when it only calls, its `tool_calls`, whose `arguments` are a JSON text, and
-its `replay`, the provider's own message of the turn, opaque to the caller; `finish_reason` is then `tool_calls`. The
-caller sends the turn back unchanged, `replay` with it, and after it one `tool` message for every call, in any order.
-The rules, each refused as `invalid_request` before a provider is asked:
+arguments, with `strict: false` where the provider is not to hold them to it, and `tool_choice`, `auto` or `none`; no
+tool can be forced. The model's turn comes back as an `assistant` message with its text in `content`, empty when it only
+calls, its `tool_calls`, whose `arguments` are a JSON text, and its `replay`, the provider's own message of the turn,
+opaque to the caller; `finish_reason` is then `tool_calls`. The caller sends the turn back unchanged, `replay` with it,
+and after it one `tool` message for every call, in any order. The rules, each refused as `invalid_request` before a
+provider is asked:
 
 - every call of a turn is answered once, before any other message; the refusal names the call;
 - a turn with `tool_calls` goes back with its `replay`, and a history that holds calls, results or a `replay` with its
   `tools`;
+- the `system` messages come before the others, since a later one would change what every request of the loop begins
+  with, which the provider has cached and which its thinking belongs to;
 - `stream: true` with `tools`: the answer comes whole.
 
-An answer that `max_tokens` cut is `length`, with its text and with neither calls nor a `replay`, since the cut may
-fall inside a call. The gateway does not check a call's arguments: the caller does, before it runs anything.
+An answer that `max_tokens` cut is `length`, with its text and with neither calls nor a `replay`, since the cut may fall
+inside a call: the caller does not send it back and asks again with a higher `max_tokens`. A finished turn may hold
+neither text nor calls, `stop` with an empty `content` and no `replay`: no refusal, and nothing to send back; the caller
+asks on with a message of its own. The gateway does not check a call's arguments: the caller does, before it runs
+anything.
 
-Chat on an `anthropic` backend. [Proposed] The adapter translates the contract above (PL-62). It calls the provider's Messages API through the provider's official SDK, with a client of its own, the
-SDK's retries off (section 7, rule 2) and the route's timeouts. What it sends and refuses:
+Chat on an `anthropic` backend. [Proposed] The adapter translates the contract above (PL-62). It calls the provider's
+Messages API through the provider's official SDK, with a client of its own, the SDK's retries off (section 7, rule 2)
+and the route's timeouts. What it sends and refuses:
 
 - `system` messages are joined, in their order, into the provider's `system` parameter; the other messages are sent
   as they come.
@@ -247,12 +254,15 @@ SDK's retries off (section 7, rule 2) and the route's timeouts. What it sends an
   provider has no default, so a request without it is `invalid_request`.
 - The route's `effort` and `thinking` are sent. Without tools, thinking blocks are not passed on: only text reaches the
   caller.
-- [Proposed, PL-161] With tools: each tool as a strict one, so that the provider holds the arguments to its schema. It
-  enforces a part of JSON Schema only; the SDK's own reduction closes every object, writes `oneOf` as `anyOf` and moves
-  what is left, a length, a maximum or a pattern, into the description beside it, where the model reads it. A schema
-  that the reduction cannot express is `invalid_request`, naming the tool. A turn's `replay` is
-  `{role, content}` with the turn's content blocks, thinking and its signature included, and is sent in the turn's
-  place; the results of its calls are one `user` message of `tool_result` blocks, in the calls' order.
+- [Proposed, PL-161] With tools: each tool as a strict one, so that the provider holds the arguments to its schema,
+  unless the caller says otherwise. [Reference] The provider bounds what the strict tools of a request hold together: 24
+  optional parameters and 16 that are a union in its models up to version 5.5, a limit without a number in later ones;
+  past it the request is `invalid_request`. It enforces a part of JSON Schema only; the SDK's own reduction closes every
+  object, writes `oneOf` as `anyOf` and moves what is left, a length, a maximum or a pattern, into the description
+  beside it, where the model reads it. A schema that the reduction cannot express is `invalid_request`, naming the tool.
+  A turn's `replay` is `{role, content}` with the turn's content blocks, thinking and its signature included, and is
+  sent in the turn's place; the results of its calls are one `user` message of `tool_result` blocks, in the calls'
+  order.
 - [Proposed, PL-161] With tools the provider is asked to cache the request at two places: up to its last block, by the
   request's own `cache_control`, since the next request of a loop begins with this one; and up to the system text, by a
   marker on it, since a change of `tool_choice` drops what is cached of the messages and leaves the tools and the system
@@ -269,7 +279,7 @@ What it maps back:
 | [Proposed, PL-161] `stop_reason` `tool_use`, in a request with tools | `finish_reason = tool_calls`, with or without text |
 | [Proposed, PL-161] any other `stop_reason`, or none, in a request with tools: the arguments never fitted the schema, or a reason this version does not know | `502 upstream_error`, retryable, with no call: a turn that did not finish runs nothing |
 | `stop_reason` `refusal` | before any byte: `422 content_rejected`; after the first: an `error` event with `content_rejected` |
-| no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, or with tools, `422 content_rejected` |
+| no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected`. [Proposed, PL-161] In a request with tools, `finish_reason = stop` with an empty `content` |
 | usage | the Messages usage under the names above: `prompt_tokens` counts every input token, those read from or written to the provider's cache included; `completion_tokens` counts the output tokens, thinking included; `cached_prompt_tokens` the input read from the cache |
 
 **Error mapping**

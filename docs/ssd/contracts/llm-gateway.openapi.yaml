@@ -281,7 +281,7 @@ components:
         role: { type: string, const: assistant }
         content:
           type: string
-          description: The turn's text, empty when it holds tool calls alone.
+          description: The turn's text, empty when it holds tool calls alone, or nothing.
         tool_calls:
           type: array
           items:
@@ -293,7 +293,8 @@ components:
           type: object
           description: >
             The provider's own message of the turn, opaque to the caller, in the answer to every request with tools
-            whose turn finished. A turn sent back with `tool_calls` needs it.
+            whose turn finished with text or calls. A turn sent back with `tool_calls` needs it; one that `max_tokens`
+            cut, or that is empty, is not sent back.
     ToolMessage:
       type: object
       required: [role, tool_call_id, content]
@@ -321,7 +322,15 @@ components:
             description: { type: string }
             parameters:
               type: object
-              description: A JSON Schema of an object.
+              description: >
+                A JSON Schema of an object. For a strict tool every object lists its keys, a reference resolves inside
+                the schema, and a value that may be null is an `anyOf` with `null`.
+            strict:
+              type: boolean
+              default: true
+              description: >
+                The provider holds the arguments to the schema, where it can. A provider bounds what the strict tools
+                of one request hold together, their optional parameters above all.
     ChatRequest:
       type: object
       required: [model, messages]

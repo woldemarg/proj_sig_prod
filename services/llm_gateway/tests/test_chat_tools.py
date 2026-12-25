@@ -222,9 +222,12 @@ MORE = {"role": "user", "content": "More."}
         ({"messages": [MORE, {k: v for k, v in TURN.items() if k != "replay"}, *RESULTS]}, "goes back with its replay"),
         ({"messages": [MORE, TURN, *RESULTS], "tools": []}, "a history of tool calls needs its tools"),
         ({"messages": [MORE, SAID, MORE], "tools": []}, "a history of tool calls needs its tools"),
+        ({"messages": [MORE, {**TURN, "replay": {}}, *RESULTS]}, "goes back with its replay"),
+        ({"messages": [MORE, TURN, *RESULTS, {"role": "system", "content": "s"}]}, "system messages come before"),
         ({"messages": [MORE, {"role": "assistant", "content": "a"}]}, "ends with a user"),
         ({"stream": True}, "an answer with tools is not streamed"),
         ({"tools": [tool("odd", {"type": "object", "properties": {"a": {}}})]}, "the schema of tool odd"),
+        ({"tools": [tool("odd", {"type": ["object", "null"]})]}, "the schema of tool odd"),
     ],
 )
 def test_a_history_or_a_tool_the_provider_would_refuse_is_invalid_and_reaches_no_provider(
@@ -235,7 +238,22 @@ def test_a_history_or_a_tool_the_provider_would_refuse_is_invalid_and_reaches_no
     assert refusal in response.json()["error"]["message"]
 
 
-@pytest.mark.parametrize(("failing", "status"), [("error:500:api_error", 502), ("empty", 422), ("break", 502)])
+def test_a_tool_the_caller_does_not_want_strict_goes_with_its_schema_as_it_is(ask: Ask) -> None:
+    loose = {"type": "object", "properties": {"a": {}}, "maxProperties": 3}
+    named = tool("odd", loose)
+    _, [sent] = ask(ASK | {"tools": [TOOLS[0], named | {"function": named["function"] | {"strict": False}}]})
+    assert [(t["strict"], t["input_schema"] == loose) for t in sent["tools"]] == [(True, False), (False, True)]
+
+
+def test_a_finished_turn_may_be_empty_and_has_nothing_to_send_back(ask: Ask) -> None:
+    """The caller asks on: a retry would answer the same, and the turn is not refused content."""
+    message, finish = turn(ask(model="empty")[0])
+    assert (finish, message) == ("stop", {"role": "assistant", "content": ""})
+    thought = chat.turned(provided("end_turn", "thinking"), "first")
+    assert (thought.finish, thought.text, thought.replay) == ("stop", "", None)
+
+
+@pytest.mark.parametrize(("failing", "status"), [("error:500:api_error", 502), ("break", 502)])
 def test_a_request_with_tools_is_the_route_s_own_backend_s_to_answer(ask: Ask, failing: str, status: int) -> None:
     fallback = [{"backend": "second", "model": "agent"}]
     response, asked = ask(model=failing, fallback=fallback)
@@ -244,15 +262,18 @@ def test_a_request_with_tools_is_the_route_s_own_backend_s_to_answer(ask: Ask, f
     assert (response.status_code, len(asked)) == (200, 2)
 
 
+BLOCKS: dict[str, dict[str, Any]] = {
+    "thinking": {"type": "thinking", "thinking": "", "signature": "s"},
+    "text": {"type": "text", "text": "Some text.", "citations": None},  # a null of the provider's is part of the turn
+    "tool_use": {"type": "tool_use", "id": "call-1", "name": "list", "input": {"é": 1.5, "a": None}},
+}
+
+
 def provided(stop: str | None, *types: str) -> Message:
     """A provider's message that stopped for `stop`, with a block of each of `types`."""
-    blocks = {
-        "text": {"type": "text", "text": "Some text."},
-        "tool_use": {"type": "tool_use", "id": "call-1", "name": "list", "input": {"é": 1.5}},
-    }
     message = {"id": "m", "type": "message", "role": "assistant", "model": "agent", "stop_reason": stop}
     usage = {"input_tokens": 10, "output_tokens": 3}
-    return Message.construct(**message, usage=usage, content=[blocks[name] for name in types])  # type: ignore[arg-type]
+    return Message.construct(**message, usage=usage, content=[BLOCKS[name] for name in types])  # type: ignore[arg-type]
 
 
 ENDS: dict[str | None, str] = {
@@ -274,19 +295,38 @@ def test_every_way_a_turn_with_tools_stops_is_mapped_and_only_a_finished_one_giv
         message = provided(stop, *(("text", "tool_use") if end != "stop" else ("text",)))
         if end in ("content_rejected", "upstream_error"):
             with pytest.raises(ApiError) as failed:
-                chat.answered(message, "first", tools=True)
+                chat.turned(message, "first")
             assert (failed.value.code, failed.value.retryable) == (end, None), stop  # None: the code's own (10 §7)
             continue
-        answer = chat.answered(message, "first", tools=True)
+        answer = chat.turned(message, "first")
         assert (answer.finish, answer.text) == (end, "Some text."), stop
         assert bool(answer.calls) == (end == "tool_calls")
-        assert (answer.replay is None) == (end == "length")  # a turn cut in the middle of a call cannot go back
-    [call] = chat.answered(provided("tool_use", "tool_use"), "first", tools=True).calls
-    assert call.function.arguments == '{"é": 1.5}'
+        whole = {"role": "assistant", "content": [BLOCKS["text"], *([BLOCKS["tool_use"]] if answer.calls else [])]}
+        assert answer.replay == (None if end == "length" else whole)  # one cut in the middle of a call cannot go back
+    [call] = chat.turned(provided("tool_use", "tool_use"), "first").calls
+    assert call.function.arguments == '{"é": 1.5, "a": null}'
 
 
 @pytest.mark.parametrize(("stop", "block"), [("tool_use", "text"), ("end_turn", "tool_use")])
 def test_a_turn_whose_calls_and_stop_disagree_is_an_upstream_error(stop: str, block: str) -> None:
     with pytest.raises(ApiError) as failed:
-        chat.answered(provided(stop, "text", block), "first", tools=True)
+        chat.turned(provided(stop, "text", block), "first")
     assert failed.value.code == "upstream_error"
+
+
+def test_a_call_whose_input_is_no_object_prints_nothing_of_it(recwarn: pytest.WarningsRecorder) -> None:
+    odd = provided("tool_use", "tool_use")
+    odd.content[0].input = [1, 2]  # type: ignore[union-attr, assignment]
+    [call] = chat.turned(odd, "first").calls  # the caller's check refuses it
+    assert call.function.arguments == "[1, 2]" and not recwarn.list
+
+
+@pytest.mark.parametrize("kept", [(), ("message_start", "content_block_delta", "message_delta", "message_stop")])
+def test_a_stream_the_sdk_cannot_put_together_is_an_upstream_error(
+    ask: Ask, monkeypatch: pytest.MonkeyPatch, kept: tuple[str, ...]
+) -> None:
+    """No event at all, and a part of a block that never began."""
+    events = stub.events
+    monkeypatch.setattr(stub, "events", lambda answer: [event for event in events(answer) if event[0] in kept])
+    response, _ = ask()
+    assert (response.status_code, response.json()["error"]["code"]) == (502, "upstream_error")

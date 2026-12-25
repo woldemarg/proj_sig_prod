@@ -21,7 +21,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -237,7 +237,11 @@ class Gateway:
         self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
         if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
             raise SystemExit("invalid configuration: two callers have the same service token")
-        for name in ("httpx", "httpcore"):  # their request and connection logs name a backend's address (11 §4)
+        for name in (
+            "httpx",
+            "httpx2",
+            "httpcore",
+        ):  # their request and connection logs name a backend's address (11 §4)
             logging.getLogger(name).setLevel(logging.WARNING)
         self.client = httpx.AsyncClient(transport=transport)
         self.chats = {
@@ -461,20 +465,21 @@ class Gateway:
         if refusal := body.refusal():
             raise ApiError("invalid_request", refusal)
         system, messages = chat.translated(body.messages)
-        tools = chat.strict(body.tools)
         backends = [(route.backend, route.model)]
-        if not tools:
+        if not body.tools:
             backends += [(other.backend, other.model) for other in route.fallback]
-        timeouts, cap = route.timeouts.model_dump(), body.max_tokens
-        return route, [
-            (
-                backend,
-                chat.Call(
-                    model, route.effort, route.thinking, timeouts, system, messages, cap, tools, body.tool_choice
-                ),
-            )
-            for backend, model in backends
-        ]
+        call = chat.Call(
+            model=route.model,
+            effort=route.effort,
+            thinking=route.thinking,
+            timeouts=route.timeouts.model_dump(),
+            system=system,
+            messages=messages,
+            max_tokens=body.max_tokens,
+            tools=chat.offered(body.tools),
+            choice=body.tool_choice,
+        )
+        return route, [(backend, replace(call, model=model)) for backend, model in backends]
 
     def fall_back(self, key: str, backend: str, error: ApiError, last: bool, correlation_id: str) -> None:
         """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,

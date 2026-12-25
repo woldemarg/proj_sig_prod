@@ -289,7 +289,7 @@ Machine-readable: `agent.openapi.yaml` in the contracts folder, committed before
 
 | Where | Addition |
 |---|---|
-| request | `tools[]` `{type: "function", function: {name, description, parameters}}`, `parameters` a JSON Schema; `tool_choice`: `auto` (default with tools) or `none` |
+| request | `tools[]` `{type: "function", function: {name, description, parameters, strict?}}`, `parameters` a JSON Schema, `strict` true by default; `tool_choice`: `auto` (default with tools) or `none` |
 | request messages | an `assistant` message may carry `tool_calls[]` and `replay`; a `tool` message is `{role: "tool", tool_call_id, content, is_error?}` |
 | response | `choices[].message` gains `tool_calls[]` `{id, type: "function", function: {name, arguments}}`, `arguments` a JSON string, and `replay`; `finish_reason` gains `tool_calls` |
 | route | [Existing] `context_tokens`: the window of the route's model, in tokens, required of a chat route that names the caller `agent`. `GET /v1/routes` lists it, and the route's `max_tokens` |
@@ -302,7 +302,9 @@ Rules:
   `anthropic` backend a message with the turn's content blocks, thinking blocks included; on an OpenAI-compatible one
   the message object with every field the server sent, so a server's own reasoning field returns to it. The caller
   returns the assistant message unchanged, `replay` with it; a turn with calls and without its `replay` is
-  `invalid_request`. A turn that the cap cut (`length`) has no `replay` and no calls. [Reference] Current models check
+  `invalid_request`. A turn that the cap cut (`length`) has no `replay` and no calls; it is not the answer, and is
+  asked again with a higher cap. A finished turn may be empty, with no text and no call: the loop leaves it out and asks
+  on with a message of its own. [Reference] Current models check
   that a replayed history was not edited, and a thinking block is valid only in the conversation that produced it;
   this is why the loop is append-only (AR-9) and why a turn stays on one route (AR-12).
 - **No forced tool.** `tool_choice` takes `auto` and `none` only. [Reference] Current models of the chat provider
@@ -317,11 +319,20 @@ Rules:
   is `invalid_request`). The adapter reads the provider's answer as a stream and returns it whole, so a long step does
   not sit on a silent connection. ponytail: no streamed tool-call deltas; added when the final text's wait matters to
   a reader who already sees the steps.
-- **Schemas are enforced where the provider can.** The `anthropic` adapter marks each tool strict, so the arguments
-  parse and fit the schema; the caller validates them again. [Reference] The provider enforces a part of JSON Schema: no
-  lengths, no maxima, no patterns. The adapter sends the reduced schema with those in the descriptions, by the SDK's own
-  reduction, so the tool catalogue keeps one schema for every backend and checks the full one. An OpenAI-compatible
-  server is not asked: which of them enforce a schema differs, and the caller's validation is there anyway.
+- **The system text comes first.** With `tools`, a `system` message after another one is `invalid_request`: it would
+  change the prefix of every later request. A line of the loop's own, such as the budget notice, ends the `content` of
+  the last result. [Reference] A message of its own after the results of tools teaches the model to end its turn there.
+- **Schemas are enforced where the provider can.** The `anthropic` adapter marks a tool strict unless its `strict` is
+  false, so the arguments parse and fit the schema; the caller validates them again. The provider enforces a part of
+  JSON Schema: [Reference] no lengths and no maxima. The adapter sends the reduced schema with those, and the patterns,
+  in the descriptions, by the SDK's own reduction, so the tool catalogue keeps one schema for every backend and checks
+  the full one. An OpenAI-compatible server is not asked: which of them enforce a schema differs, and the caller's
+  validation is there anyway.
+- **Not every tool can be strict.** [Reference] The provider bounds the strict tools of a request together: 24 optional
+  parameters and 16 that are a union, in its models up to version 5.5. [Measured] One scope holds 12 and 3, so on such a
+  model a catalogue with a scope in three tools or more is refused when all are strict, if the provider counts the
+  parameters of nested objects, which its reference does not say. The catalogue names the tools that are; A4's gate
+  measures what strictness earns, and whether such a catalogue is taken.
 - **The history is cached.** The `anthropic` adapter asks the provider to cache the whole request up to its last
   block, and not the tools and the system text alone: since a history only grows, each request of a turn finds the one
   before it in the cache. The caller keeps what it sent as it was: the tools, then the system text, then the history,
