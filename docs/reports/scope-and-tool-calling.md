@@ -152,17 +152,23 @@ to the full schema.
 | seconds a request, median and most: E1; E2 | 1.9 and 5.1; 1.3 and 2.1 |
 | E2, first round and thirteenth: prompt tokens; seconds | 13,273 and 16,491; 1.7 and 1.3 |
 | turns that asked for several tools at once | all 20 exchanges of E1 in their second round, 3 of E4 |
-| right answers: E1; E2; E4 without its last three | 20 of 20; 2 of 2; 7 of 7 |
+| right answers: E1; E2; E4 without its last three | 19 of 20; 2 of 2; 7 of 7 |
 
 A round of a growing history costs what it adds: each later request of E2 sent about 270 tokens that the cache did not
 hold, and took about as long as the first.
+
+The one wrong answer of E1 is a wrong scope: the question asked for mentions, the model wrote `link: any`, and the
+document that came in beside the right ones stated the largest value.
 
 **What it does not say.** One model, of the smallest class; histories of up to 16,500 tokens and thirteen rounds, where a
 turn of the agent may hold ten times as many; made-up questions. A newer model may bound strict tools otherwise. No
 OpenAI-compatible server was met: none is named.
 
 After the run the tool was corrected in how it judges: a block run twice into one folder is judged run by run, a rule
-that nothing was read for says so, and an answer cut by the cap ends no exchange. Judged again, the run reads the same.
+that nothing was read for says so, an answer cut by the cap ends no exchange, a later request is one of a later round,
+and a request that the gateway refuses itself is no request of the provider's. Judged again, the run's rules read the
+same. An answer of E1 is now right when it concludes with the title, not when it names it; the twenty kept texts read so
+gave the 19 above, where this report first said 20.
 
 One exchange of E1 is kept as a test of the adapter
 (`services/llm_gateway/tests/recorded_rounds.json`): the provider's events and the turns it accepted, without the system

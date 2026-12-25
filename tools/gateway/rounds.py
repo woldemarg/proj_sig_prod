@@ -2,13 +2,14 @@
 the chat provider behind a route, over a made-up corpus (`made_up.py`), and its rules
 (docs/reports/scope-and-tool-calling.md).
 
-    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4 E5]
+    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4 E5 | judge]
 
-The routes file is one the gateway takes, with the caller `agent`; keys and tokens come from the variables it names. The
-folder, outside the repository, gets each request as the provider was sent it with the answer as it came
-(`wire/<n>.json`), and a line for each request in `rounds.jsonl`. Every request is paid for: they are counted over all
-runs into the folder, and the 241st is refused before it is sent. The blocks asked for run in their order, all five by
-default; what the folder holds is then judged and printed, exit code 1 when a rule that was read does not hold.
+The routes file is one the gateway takes, with the caller `agent` and the route on an `anthropic` backend; keys and
+tokens come from the variables it names. The folder, outside the repository, gets each request as the provider was sent
+it with the answer as it came (`wire/<n>.json`), and a line for each request in `rounds.jsonl`. Every request is paid
+for: they are counted over all runs into the folder, and the 241st is refused before it is sent. The blocks asked for
+run in their order, all five by default; what the folder holds is then judged and printed, exit code 1 when a rule that
+was read does not hold. `judge` in their place sends nothing.
 
 An assistant turn goes back exactly as the gateway returned it. Whether the provider was sent back what it had answered
 is read from the wire: the answer's blocks are put together from its events here, without the SDK the adapter uses.
@@ -58,6 +59,11 @@ def blocks(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if text:
             out[index]["input"] = json.loads(text)
     return [out[index] for index in sorted(out)]
+
+
+def concludes(text: str, title: str) -> bool:
+    """Whether an answer ends its reading in `title`: the last one it names before it says "the largest"."""
+    return re.findall(r"Paper \d+", text.partition(" the larg")[0])[-1:] == [title]
 
 
 class Wire(httpx2.AsyncBaseTransport):
@@ -118,14 +124,15 @@ class Run:
             "max_tokens": MOST,
         } | more
         for attempt in range(RETRIES + 1):
-            if self.wire.sent() >= CAP:  # with tools the gateway sends one request for one, or none
+            before = self.wire.sent()
+            if before >= CAP:  # with tools the gateway sends one request for one, or none
                 raise SystemExit(f"the cap of {CAP} requests is spent")
             begun = time.perf_counter()
             response = self.client.post("/v1/chat/completions", headers=self.headers, json=body)
-            said = response.json()
-            kept = line | {
+            said, sent = response.json(), self.wire.sent()
+            kept: dict[str, Any] = line | {
                 "run": self.begun,
-                "wire": self.wire.sent(),
+                "wire": sent if sent > before else None,  # None: the gateway's own refusal
                 "replays": sum(message["role"] == "assistant" for message in messages),
                 "seconds": round(time.perf_counter() - begun, 2),
                 "status": response.status_code,
@@ -196,7 +203,7 @@ class Run:
         """Twenty exchanges of two rounds of tools or more: a list, then the texts it names."""
         for number, (question, title) in enumerate(made_up.largest(), 1):
             text = self.exchange("E1", str(number), question)
-            self.noted("E1", str(number), text=text, right=bool(text and title in text))
+            self.noted("E1", str(number), text=text, right=concludes(text or "", title))
 
     def e2(self) -> None:
         """Two conversations of twelve rounds: a chain of documents, each naming the next."""
@@ -312,12 +319,15 @@ def judged(folder: Path) -> bool:
     for those in loops.values():
         answers = [blocks(wires[line["wire"]]["events"]) for line in those if line["status"] == 200]
         for line in those:
+            if line["wire"] is None:
+                continue
             sent = [m["content"] for m in wires[line["wire"]]["request"]["messages"] if m["role"] == "assistant"]
             compared += len(sent)
             unlike += sum(back != came for back, came in zip(sent, answers, strict=False))
             thought += sum(any(block["type"] == "thinking" for block in back) for back in sent)
-    later = [line for (block, *_), those in loops.items() if block in ("E1", "E2") for line in those[1:]]
-    uncached = [line for line in later if line["status"] == 200 and not line.get("cached_prompt_tokens")]
+    later = [line for (block, *_), those in loops.items() if block in ("E1", "E2") for line in those]
+    later = [line for line in later if line["round"] > 1 and line["status"] == 200]
+    uncached = [line for line in later if not line.get("cached_prompt_tokens")]
     rules = {  # how many hold, of how many
         "every request that replays a turn is accepted": (len(replays) - len(refused), len(replays)),
         "every exchange of E1, E2, E4 ends in a text": (sum(ends), len(ends)),
@@ -384,8 +394,13 @@ def judged(folder: Path) -> bool:
 def main() -> int:
     routes, route, folder, *names = sys.argv[1:]
     out = Path(folder)
-    (out / "wire").mkdir(parents=True, exist_ok=True)
+    if names == ["judge"]:
+        return 0 if judged(out) else 1
     config = api.load(Path(routes), os.environ)
+    served = config.backends[config.routes[route].backend].type
+    if served != "anthropic":  # the record, the cap and the judge are of that provider's client and its events
+        raise SystemExit(f"route {route} is served by an {served} backend, whose requests are not recorded")
+    (out / "wire").mkdir(parents=True, exist_ok=True)
     wire = Wire(out / "wire")
 
     def recorded(base_url: str, key: str) -> anthropic.AsyncAnthropic:

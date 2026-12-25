@@ -65,6 +65,19 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         assert "accepted: {'4 of 4 strict': True, '0 of 4 strict': True, '2 of 4 strict': True}" in said
         assert "'called': 24, 'parses': 24, 'right': 0" in said
 
+        monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "judge"])
+        assert rounds.main() == 1 and capsys.readouterr().out == said[said.index("holds") :]
+        assert len(list((out / "wire").iterdir())) == 184  # a verdict asks the provider nothing
+
+        config["backends"]["b"]["type"] = "openai"  # its requests pass the record and the cap by
+        routes.write_text(json.dumps(config))
+        monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(tmp_path / "other"), "E1"])
+        with pytest.raises(SystemExit, match="an openai backend"):
+            rounds.main()
+        assert not (tmp_path / "other" / "rounds.jsonl").exists()
+        backend["type"] = "anthropic"
+        routes.write_text(json.dumps(config))
+
         monkeypatch.setattr(rounds, "CAP", 184)
         monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "E2"])
         with pytest.raises(SystemExit, match="the cap of 184 requests is spent"):
@@ -105,6 +118,45 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         and "FAILS  every turn goes back as it came, thinking among them (115 of 116)" in capsys.readouterr().out
     )
 
+    with (out / "rounds.jsonl").open("a") as file:  # a replayed turn refused, by the gateway: nothing was sent
+        line = {"block": "E1", "exchange": "1", "round": 2, "run": 0, "wire": None, "replays": 1, "status": 400}
+        file.write(json.dumps(line) + "\n")
+    rounds.judged(out)
+    said = capsys.readouterr().out
+    assert "FAILS  every request that replays a turn is accepted (85 of 86)" in said
+    assert "thinking among them (115 of 116)" in said
+    for path in (out / "wire").iterdir():
+        path.write_text(path.read_text().replace('"thinking"', '"musing"'))
+    rounds.judged(out)
+    assert "FAILS  every turn goes back as it came, thinking among them (0 of 116)" in capsys.readouterr().out
+
+
+def test_a_later_request_is_one_of_a_later_round_that_was_answered(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def read(*lines: tuple[int, int, int]) -> str:
+        """The cache's rule over one exchange's lines: the round, the status and the tokens read from the cache."""
+        (tmp_path / "wire").mkdir(exist_ok=True)
+        (tmp_path / "wire" / "1.json").write_text(json.dumps({"request": {"messages": []}, "events": []}))
+        line = {"block": "E1", "exchange": "1", "wire": 1, "replays": 0, "seconds": 1, "prompt_tokens": 9}
+        kept = [line | {"round": n, "status": status, "cached_prompt_tokens": held} for n, status, held in lines]
+        (tmp_path / "rounds.jsonl").write_text("\n".join(json.dumps(one) for one in kept))
+        rounds.judged(tmp_path)
+        return next(said for said in capsys.readouterr().out.splitlines() if "reads the cache" in said)
+
+    rule = "every later request of E1, E2 reads the cache"
+    assert read((1, 503, 0), (1, 200, 0), (2, 200, 8), (3, 200, 8)) == f"holds  {rule} (2 of 2)"
+    assert read((1, 200, 0), (2, 503, 0), (2, 503, 0), (2, 503, 0)) == f"unread {rule} (0 of 0)"
+    assert read((1, 200, 0), (2, 200, 0), (3, 200, 8)) == f"FAILS  {rule} (1 of 2)"
+
+
+def test_an_answer_is_right_when_it_concludes_with_the_title_and_not_when_it_only_names_it() -> None:
+    assert rounds.concludes("Two match: Paper 11 and Paper 20. Paper 20 states the larger value, 7242.", "Paper 20")
+    assert rounds.concludes("**Paper 20**", "Paper 20")
+    assert not rounds.concludes("Paper 21 and Paper 7 match. Paper 7 states the largest value.", "Paper 21")
+    assert not rounds.concludes("Paper 21 states the largest value.", "Paper 2")
+    assert not rounds.concludes("", "Paper 2")
+
 
 def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a_cut_answer_is_no_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -121,9 +173,10 @@ def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a
 
         def post(_: str, headers: Any, json: dict[str, Any]) -> SimpleNamespace:
             sent.append(json)
-            (tmp_path / "wire" / f"{len(sent)}.json").write_text("{}")
             answer = next(left)
-            error = {"error": {"retryable": answer != 400}}
+            if answer != 422:  # the gateway's own refusal
+                (tmp_path / "wire" / f"{len(sent)}.json").write_text("{}")
+            error = {"error": {"retryable": answer not in (400, 422)}}
             body = {"model": "m", "choices": [answer], "usage": usage} if isinstance(answer, dict) else error
             return SimpleNamespace(status_code=200 if isinstance(answer, dict) else answer, json=lambda: body)
 
@@ -138,6 +191,9 @@ def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a
     assert exchange(text | {"finish_reason": "length"}) == (None, [True])
     runs = [json.loads(line)["run"] for line in (tmp_path / "rounds.jsonl").read_text().splitlines()]
     assert runs == [0, 1, 1, 3, 3, 3, 6, 6, 6, 9]  # a run's exchanges are its own, whatever their names
+    assert exchange(422) == (None, [True])
+    wires = [json.loads(line)["wire"] for line in (tmp_path / "rounds.jsonl").read_text().splitlines()]
+    assert wires == [*range(1, 11), None]  # a request that never left is not the one before it
 
     for path in (tmp_path / "wire").iterdir():
         path.unlink()

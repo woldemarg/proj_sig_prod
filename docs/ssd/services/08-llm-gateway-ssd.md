@@ -478,7 +478,7 @@ API's own path.
 
 | Level | Expectation |
 |---|---|
-| Unit | route resolution; error mapping, one case per row of the table in section 6; prefix and normalisation of embeddings; fallback rules; with tools, every stop reason of the provider's SDK and each refused history |
+| Unit | route resolution; error mapping, one case per row of the table in section 6; prefix and normalisation of embeddings; fallback rules; with tools, every stop reason of the provider's SDK, each refused history, and a recorded exchange with the provider, replayed |
 | Contract | the service against `llm-gateway.openapi.yaml`; each caller's client against a stub generated from the same file |
 | Integration | against a stub provider that can delay, fail, return 429, return an empty completion, and break a stream midway |
 | Security | a request without a token, with another service's token, and for a route the caller is not allowed, are each refused; no body appears in logs |
@@ -494,7 +494,9 @@ Acceptance criteria:
 5. Token usage of every successful request appears in the response and in the metrics.
 6. The gateway makes exactly one upstream attempt per backend per request.
 7. [Proposed, PL-161] In a loop of tool calls every turn of the model reaches the provider again with the content it
-   had, and each request after the first begins with the one before it.
+   had, and each request after the first begins with the one before it. Read on 2026-12-25 with the stack's configured
+   model: 254 of 254 turns, and 64 of 64 later requests answered from the cache
+   ([report](../../reports/scope-and-tool-calling.md), PL-163).
 
 ---
 
