@@ -119,7 +119,8 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_as_the_server_
     assert [result["tool_call_id"] for result in results] == [call["id"] for call in second["tool_calls"]]
     assert sent[2]["messages"][: len(sent[1]["messages"])] == sent[1]["messages"]
 
-    response, [none] = ask(ASK | {"tools": TOOLS, "tool_choice": "none"})
+    strict = [tool | {"function": tool["function"] | {"strict": True}} for tool in TOOLS]
+    response, [none] = ask(ASK | {"tools": strict, "tool_choice": "none"})
     assert (none["tools"], none["tool_choice"]) == (TOOLS, "none")
     assert response.json()["choices"][0]["finish_reason"] == "stop"
 
@@ -162,7 +163,7 @@ def test_a_server_s_failure_maps_to_its_error_and_only_a_text_chat_falls_back(
     response, asked = ask(body, model=model, fallback=fallback)
     assert (response.status_code, len(asked)) == ((200, 2) if falls_back else (expected[0], 1))
     response, asked = ask(ASK | {"tools": TOOLS}, model=model, fallback=fallback)
-    assert (error(response), len(asked)) == (expected, 1)
+    assert len(asked) == 1 and (response.status_code == 200 if model == "empty" else error(response) == expected)
 
 
 @pytest.mark.parametrize(
@@ -214,7 +215,7 @@ def said(stop: str | None, message: dict[str, Any]) -> Callable[[httpx.Request],
         ("stop", {"content": "Some text.", "tool_calls": []}, "stop"),
         ("length", {"content": "Some", "tool_calls": [CALL]}, "length"),
         ("content_filter", {"tool_calls": [CALL]}, "content_rejected"),
-        ("stop", {}, "content_rejected"),
+        ("stop", {}, "stop"),  # an empty turn is no refusal, and has nothing to send back
         ("tool_calls", {"content": "Some text."}, "upstream_error"),
         (None, {"tool_calls": [CALL]}, "upstream_error"),
         ("another", {"content": "Some text."}, "upstream_error"),
@@ -234,7 +235,7 @@ def test_every_way_a_turn_with_tools_stops_is_mapped_and_only_a_finished_one_giv
     assert (given.finish, given.text) == (end, message.get("content", ""))
     assert [call.id for call in given.calls] == (["call-1"] if end == "tool_calls" else [])
     whole = {"role": "assistant", "content": None} | message
-    assert given.replay == (None if end == "length" else whole)
+    assert given.replay == (None if end == "length" or not message else whole)
     assert given.usage == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
 

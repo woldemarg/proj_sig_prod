@@ -297,7 +297,7 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
 
 A `finish_reason` of `stop` and `length` is passed on, `content_filter` is `content_rejected`, and a turn of calls is
 `tool_calls` also where the server ends it with `stop`, as some do. Everything else follows the table above: any other
-end of a turn with tools is `upstream_error`, and an answer without text or calls an empty completion. Failures follow
+end of a turn with tools is `upstream_error`, and an answer without text an empty completion. Failures follow
 the table below by their status. A server that reports no usage is counted as zero tokens.
 
 **Error mapping**
