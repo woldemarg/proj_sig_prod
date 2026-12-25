@@ -14,7 +14,7 @@ from ig_common import http
 from ig_common.http import CorpusId
 from pydantic import BaseModel, Field
 
-from ig_navigation import entities, expand, facet
+from ig_navigation import entities, expand, facet, reading
 from ig_navigation.api import Basis, Reader, Snapshot, place
 from ig_navigation.expand import NodeRef, NodeStatus
 from ig_navigation.scope import (
@@ -154,6 +154,29 @@ class EntitySearchResponse(BaseModel):
     basis: Basis
 
 
+class Extract(BaseModel):
+    document: DocumentBrief
+    chunks: list[ChunkRef]
+    text: str
+    complete: bool
+    next: ChunkRef | None
+
+
+class ReadLeft(BaseModel):
+    documents: Annotated[int, Field(ge=0)]
+    chunks: Annotated[int, Field(ge=0)]
+
+
+class ReadResponse(BaseModel):
+    scope_size: Annotated[ScopeSize | None, WITH_SCOPE] = None
+    resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
+    extracts: list[Extract]
+    chars: Annotated[int, Field(ge=0)]
+    truncated: bool
+    left: ReadLeft
+    basis: Basis
+
+
 class Logged(APIRoute):
     """A route that writes the line, also of a request refused before its operation runs, as a body that is no JSON."""
 
@@ -231,3 +254,19 @@ def search_entities(
     cut = limit < found["total"]
     request.state.operation |= ({"size": found["scope_size"]} if scope else {}) | {"truncated": cut}
     return EntitySearchResponse(**found, resolved=scope.resolved if scope else None, truncated=cut, basis=basis)
+
+
+@router.post("/chunks:read", tags=["search"], operation_id="readChunks", responses=http.errors(400, 401, 403, 404))
+def read_chunks(
+    who: Reader, corpus_id: CorpusId, body: reading.ReadRequest, conn: Snapshot, request: Request
+) -> ReadResponse:
+    if body.scope:
+        request.state.operation |= {"scope": shape(body.scope)}
+    reading.checked(body)
+    corpus, basis = opened(conn, corpus_id)
+    scope = compiled(conn, corpus, basis.run_id, body.scope) if body.scope else None
+    chars: int = request.app.state.max_chars
+    budget = min(body.max_chars or chars, chars)
+    found = reading.read(conn, corpus, basis.run_id, scope, body, bounded(request, None), budget)
+    request.state.operation |= ({"size": found["scope_size"]} if scope else {}) | {"truncated": found["truncated"]}
+    return ReadResponse(**found, resolved=scope.resolved if scope else None, basis=basis)

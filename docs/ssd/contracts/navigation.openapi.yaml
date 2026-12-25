@@ -780,7 +780,6 @@ paths:
     post:
       tags: [search]
       operationId: readChunks
-      x-implemented-in: A3
       description: >
         (`reader`) Text within a budget of characters (docs/agent/01-toolset-ssd.md §5.6): the chunks and documents of
         `refs`, or a scope's text, one extract per document in the document's order. With both, a document's chunks
@@ -789,8 +788,9 @@ paths:
         without their overlap, and a gap between two runs is a line of its own, `[…]`. `from` begins the extract at that
         chunk; an extract that did not reach the end of its list names in `next` the chunk to go on from. Each extract
         may take an equal part of `max_chars`, and what one leaves passes to the next. It holds whole chunks, its first
-        also where the part is shorter, as long as `max_chars` holds it; only the answer's first chunk is cut, when it
-        alone is longer than `max_chars`. `invalid_request`: neither `refs` nor a `scope`; `from` without exactly one
+        also where the part is shorter, as long as what is left holds it; the first document whose first chunk does not
+        fit ends the answer. Only the answer's first chunk is cut, when it alone is longer than `max_chars`.
+        `invalid_request`: neither `refs` nor a `scope`; `from` without exactly one
         reference, to a document, in `refs`. `not_found`: `from` that is no current chunk of that document. The text is
         the corpus's, untrusted.
       security:

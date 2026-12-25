@@ -1,0 +1,281 @@
+"""`POST /chunks:read` (07 §7.8; docs/agent/01-toolset-ssd.md §5.6; plan A3.4): a document joined and read on to its
+end, the neighbours, the shared budget, what is chosen by references and scopes, refusals, plans and time."""
+
+import itertools
+import logging
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from ig_ingestion.splitter import split
+from ig_navigation import reading, scope
+from ingestiontest import READER, add
+from navigationtest import C, client, corpus, planned
+from pgtest import connect, needs_database
+from psycopg.rows import dict_row
+from scopetest import grown, holding
+
+URL = f"{C}/chunks:read"
+GAP = "\n[…]\n"
+LINES = [f"Line {n} says é{n} and ends." for n in range(1, 41)]
+WHOLE = "\n".join(LINES)
+
+
+def placed(url: str, document: str, chunks: list[tuple[str, int]]) -> list[int]:
+    """Document `document` of the corpus sealed with `chunks`, each a text with its place in the section's."""
+    with connect(url, "ingestion") as conn:
+        ids = add(conn, document, [0] * len(chunks), texts=[text for text, _ in chunks])
+        for chunk, (text, start) in zip(ids, chunks, strict=True):
+            conn.execute(
+                "UPDATE ingestion.chunks SET batch_seq = 1, char_start = %s, char_end = %s WHERE chunk_id = %s",
+                (start, start + len(text), chunk),
+            )
+    return ids
+
+
+def long(url: str) -> SimpleNamespace:
+    """`holding` and a document of overlapping chunks, `ids` in their order in it."""
+    m = holding(url)
+    m.pieces = split(WHOLE, 120, 40, ["\n\n", "\n", " ", ""])
+    m.ids = placed(url, "long", m.pieces)
+    with connect(url) as admin:
+        [(m.long,)] = admin.execute("SELECT document_id FROM ingestion.documents WHERE external_id = 'long'").fetchall()
+    assert len(m.ids) > 10
+    return m
+
+
+def read(c: TestClient, **body: Any) -> dict[str, Any]:
+    answer = c.post(URL, headers=READER, json=body)
+    assert answer.status_code == 200, answer.text
+    found: dict[str, Any] = answer.json()
+    assert found["chars"] == sum(len(extract["text"]) for extract in found["extracts"]) <= body.get("max_chars", 10**9)
+    unfinished = found["left"]["chunks"] > 0 or any(not extract["complete"] for extract in found["extracts"])
+    assert found["truncated"] == unfinished
+    return found
+
+
+def refs(*chunks: int) -> list[str]:
+    return [f"chunk:{chunk}" for chunk in chunks]
+
+
+# One document.
+
+
+@needs_database
+def test_a_document_is_joined_once_and_read_on_to_its_end(url: str) -> None:  # criteria 4 and 10
+    m = long(url)
+    document = [f"document:{m.long}"]
+    with client(url) as c:
+        [whole] = read(c, refs=document)["extracts"]
+        assert (whole["text"], whole["chunks"]) == (WHOLE, refs(*m.ids))
+        assert (whole["complete"], whole["next"]) == (True, None)
+        assert whole["document"] == {"ref": document[0], "title": "t", "date": None, "kind": None}
+        for most in (120, 250, 700):
+            given, at, texts = [], {}, []
+            for _ in range(len(m.ids) + 1):
+                answer = read(c, refs=document, max_chars=most, **at)
+                [part] = answer["extracts"]
+                given += part["chunks"]
+                texts.append(part["text"])
+                assert answer["left"] == {"documents": 0, "chunks": len(m.ids) - len(given)}
+                assert part["text"] in WHOLE and part["complete"] == (part["next"] is None)
+                if part["next"] is None:
+                    break
+                at = {"from": part["next"]}
+            assert given == refs(*m.ids) and len(texts) > 1  # each chunk once, in the document's order
+            assert all(line in "".join(texts) for line in LINES)
+
+
+@needs_database
+def test_an_extract_holds_as_many_whole_chunks_as_fit_and_only_the_first_is_cut(url: str) -> None:
+    m = long(url)
+    first, second = (m.pieces[n][0] for n in (0, 1))
+    both = m.pieces[1][1] + len(second)  # the two joined, the overlap once
+    with client(url) as c:
+        for most, held in ((both, 2), (both - 1, 1), (len(first), 1)):
+            answer = read(c, refs=[f"document:{m.long}"], max_chars=most)
+            [part] = answer["extracts"]
+            assert (part["text"], part["next"]) == (WHOLE[: both if held == 2 else len(first)], refs(m.ids[held])[0])
+            assert not part["complete"] and answer["truncated"]
+        [part] = read(c, refs=[f"document:{m.long}"], max_chars=len(first) - 1)["extracts"]
+        assert (part["text"], part["chunks"], part["complete"]) == (first[:-1], refs(m.ids[0]), False)
+        assert part["next"] == refs(m.ids[1])[0]  # the cut chunk is reached
+        answer = read(c, refs=refs(m.ids[-1]), max_chars=5)
+        [part] = answer["extracts"]
+    assert (part["text"], part["complete"], part["next"]) == (m.pieces[-1][0][:5], False, None)
+    assert answer["truncated"] and answer["left"] == {"documents": 0, "chunks": 0}
+
+
+# What is chosen.
+
+
+@needs_database
+def test_neighbours_that_touch_are_one_run_and_a_gap_between_two_is_marked(url: str) -> None:
+    m = long(url)
+
+    def joined(*runs: range) -> str:
+        return GAP.join(WHOLE[m.pieces[run[0]][1] : m.pieces[run[-1]][1] + len(m.pieces[run[-1]][0])] for run in runs)
+
+    with client(url) as c:
+
+        def one(chosen: tuple[int, ...], around: int) -> dict[str, Any]:
+            [extract] = read(c, refs=refs(*(m.ids[n] for n in chosen)), around=around)["extracts"]
+            extract["chunks"] = [m.ids.index(int(ref.partition(":")[2])) for ref in extract["chunks"]]
+            return dict(extract)
+
+        assert one((3,), 0)["text"] == m.pieces[3][0]
+        near = one((3, 5), 2)
+        assert (near["chunks"], near["text"]) == (list(range(1, 8)), joined(range(1, 8)))  # two apart: one run
+        apart = one((7, 1), 1)  # in the document's order, whatever the references'
+        assert (apart["chunks"], apart["text"]) == ([0, 1, 2, 6, 7, 8], joined(range(3), range(6, 9)))
+        assert one((0,), 3)["chunks"] == [0, 1, 2, 3]  # the document has none before
+        assert apart["text"].count(GAP) == 1
+
+        last, document = len(m.ids) - 1, [f"document:{m.long}"]
+        inside = {"all": [{"in": refs(m.ids[2], m.ids[4], m.ids[last])}]}
+        given, at = [], {}
+        while at is not None:  # the neighbours are in the list that is read on
+            [part] = read(c, refs=document, scope=inside, around=1, max_chars=130, **at)["extracts"]
+            given += part["chunks"]
+            at = {"from": part["next"]} if part["next"] else None
+        assert given == refs(*(m.ids[n] for n in (1, 2, 3, 4, 5, last - 1, last)))
+
+
+@needs_database
+def test_a_document_is_read_inside_the_scope_and_a_chunk_that_is_named_as_it_is(url: str) -> None:
+    m = long(url)
+    inside = {"all": [{"in": refs(m.ids[2], m.a0)}]}
+    with client(url) as c:
+        both = read(c, refs=[f"document:{m.long}", *refs(m.b0)], scope=inside)
+        assert [part["chunks"] for part in both["extracts"]] == [refs(m.ids[2]), refs(m.b0)]
+        assert both["scope_size"] == {"chunks": 2, "documents": 2} and both["resolved"] == []
+        none = read(c, refs=[f"document:{m.doc_b}"], scope=inside)
+        assert (none["extracts"], none["left"], none["truncated"]) == ([], {"documents": 0, "chunks": 0}, False)
+        bare = read(c, refs=refs(m.b0))
+        assert "scope_size" not in bare and "resolved" not in bare
+
+        [part] = read(c, refs=[f"document:{m.long}"], scope=inside, **{"from": refs(m.ids[1])[0]})["extracts"]
+        assert part["chunks"] == refs(m.ids[2])  # from a chunk out of the scope on: the next one inside
+        assert read(c, refs=[f"document:{m.long}"], scope=inside, **{"from": refs(m.ids[3])[0]})["extracts"] == []
+
+
+@needs_database
+def test_a_scope_s_documents_come_by_their_share_and_references_in_their_order(url: str) -> None:
+    m = holding(url)
+    with client(url) as c:
+        parts = read(c, scope={"all": [{"in": [f"concept:{m.k1}"]}]})
+        assert [part["document"]["ref"] for part in parts["extracts"]] == [f"document:{m.doc_a}", f"document:{m.doc_b}"]
+        assert parts["extracts"][0]["chunks"] == refs(m.a0, m.a1, m.a2)
+        assert parts["extracts"][0]["document"]["date"] == "2024-01-15"
+        named = read(c, refs=[*refs(m.b0, m.a1), f"document:{m.doc_a}", *refs(m.a1)])["extracts"]
+        assert [part["chunks"] for part in named] == [refs(m.b0), refs(m.a0, m.a1, m.a2)]  # one extract a document
+        merged = read(c, scope={"all": [{"in": [f"concept:{m.k4}"]}]})
+        assert merged["resolved"] == [{"from": f"concept:{m.k4}", "to": [f"concept:{m.k1}"]}]
+        assert merged["extracts"] == parts["extracts"]
+
+
+# The budget.
+
+
+@needs_database
+def test_what_a_document_leaves_passes_on_and_a_small_budget_gives_some_a_passage(url: str) -> None:
+    corpus(url)
+    for name, sizes in (("one", [10]), ("two", [40, 40, 40]), ("three", [40, 40, 40]), ("four", [70])):
+        starts = itertools.accumulate([0, *(size + 1 for size in sizes)])
+        placed(url, name, [("x" * size, start) for size, start in zip(sizes, starts, strict=False)])
+    with connect(url) as admin:
+        document = dict(admin.execute("SELECT external_id, document_id FROM ingestion.documents").fetchall())
+    asked = [f"document:{document[name]}" for name in ("one", "two", "three", "four")]
+    with client(url) as c:
+
+        def lengths(most: int) -> list[list[int]]:
+            answer = read(c, refs=asked, max_chars=most)
+            held = [len(part["chunks"]) for part in answer["extracts"]]
+            assert answer["left"] == {"documents": 4 - len(held), "chunks": 8 - sum(held)}
+            return [held, [len(part["text"]) for part in answer["extracts"]]]
+
+        assert lengths(1000) == [[1, 3, 3, 1], [10, 122, 122, 70]]
+        assert lengths(330) == [[1, 2, 2, 1], [10, 81, 81, 70]]  # parts of 82, 106, 119 and what is left, 158
+        assert lengths(150) == [[1, 1, 1], [10, 40, 40]]  # parts of 37 to 50, and 60 left for a chunk of 70
+        assert lengths(50) == [[1, 1], [10, 40]]
+        assert lengths(9) == [[1], [9]]
+
+
+@needs_database
+def test_an_answer_holds_at_most_the_configured_text_and_documents(url: str) -> None:
+    m = long(url)
+    with client(url, max_nodes=3, max_chars=150) as c:
+        for asks in ({}, {"max_chars": 150}, {"max_chars": 10**6}):
+            answer = c.post(URL, headers=READER, json={"refs": [f"document:{m.long}"]} | asks).json()
+            assert 0 < answer["chars"] <= 150
+        every = read(c, scope={"all": [{"in": [f"concept:{m.k2}"]}]})
+        assert (len(every["extracts"]), every["left"]) == (3, {"documents": 4, "chunks": 4})
+
+
+# What a request may ask, and what is said of it.
+
+
+@needs_database
+def test_a_request_beyond_the_rules_is_refused(url: str) -> None:
+    m = long(url)
+    document, inside = f"document:{m.long}", {"all": [{"text": ["line"]}]}
+    first = refs(m.ids[0])[0]
+    refused: list[tuple[dict[str, Any], int]] = [
+        ({}, 400),
+        ({"refs": []}, 400),
+        ({"refs": [f"concept:{m.k1}"]}, 400),
+        ({"refs": ["document:x"]}, 400),
+        ({"refs": [document], "around": 4}, 400),
+        ({"refs": [document], "max_chars": 0}, 400),
+        ({"refs": [document], "form": first}, 400),
+        ({"scope": inside, "from": first}, 400),
+        ({"refs": [first], "from": first}, 400),
+        ({"refs": [document, f"document:{m.doc_a}"], "from": first}, 400),
+        ({"refs": [document], "from": refs(m.a0)[0]}, 404),  # a chunk of another document
+        ({"refs": [f"document:{m.doc_b}"], "from": refs(m.b1)[0]}, 404),  # a retired one
+        ({"refs": [document], "from": "chunk:99999999999999999999"}, 404),
+        ({"refs": refs(m.b1)}, 404),
+        ({"refs": [document[:-4] + "0000"]}, 404),
+        ({"refs": [document], "scope": {"all": [{"in": ["concept:999"]}]}}, 404),
+    ]
+    codes = {400: "invalid_request", 404: "not_found"}
+    with client(url) as c:
+        for body, status in refused:
+            answer = c.post(URL, headers=READER, json=body)
+            assert (answer.status_code, answer.json()["error"]["code"]) == (status, codes[status]), body
+
+
+@needs_database
+def test_the_log_has_no_text_and_no_reference(url: str, caplog: pytest.LogCaptureFixture) -> None:
+    m = long(url)
+    with caplog.at_level(logging.INFO, logger="ig_common.http"), client(url) as c:
+        read(c, refs=[f"document:{m.long}"], scope={"all": [{"text": ["line"]}]}, max_chars=130)
+    [line] = [record.operation for record in caplog.records if hasattr(record, "operation")]
+    size = {"chunks": len(m.ids), "documents": 1}
+    assert line.pop("seconds") >= 0
+    assert line == {"name": "readChunks", "scope": ["text 1"], "size": size, "truncated": True, "status": 200}
+
+
+# How it reads.
+
+
+@needs_database
+def test_a_reading_goes_by_index_and_a_whole_corpus_is_chosen_in_time(url: str) -> None:
+    m = holding(url)
+    inside = scope.Scope.model_validate({"all": [{"in": [f"community:{m.t1}"]}]})
+    asks = [{"scope": inside}, {"refs": [f"document:{m.doc_a}", *refs(m.b0)]}, {"scope": inside, "refs": refs(m.a0)}]
+    statements = []
+    with connect(url, "navigation_reader") as conn:
+        conn.row_factory = dict_row  # type: ignore[assignment]
+        found = scope.compiled(conn, "c", m.r1, inside)  # type: ignore[arg-type]
+    for ask in asks:
+        body = reading.ReadRequest.model_validate(ask | {"around": 1})
+        statements.append((str(ask), *reading.statement("c", found if "scope" in ask else None, body, 0, 5)))
+    planned(url, statements)
+    with connect(url) as admin:
+        grown(admin, 6000)
+    with client(url, timeout=3.0) as c:  # 30,000 chunks on tables without statistics
+        answer = read(c, scope={}, around=1, max_chars=2000)
+    assert len(answer["extracts"]) > 10 and answer["left"]["chunks"] > 29000
+    assert "common text" in answer["extracts"][0]["text"]

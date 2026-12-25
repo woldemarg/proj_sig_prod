@@ -467,9 +467,9 @@ Text, on purpose and within a budget.
   in every call; the budget, `from` and `next` move along it, so a neighbour too comes once.
 
 The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the next.
-An extract holds whole chunks, its first one also where the part is shorter than it, as long as `max_chars` holds it; a
-document for which nothing is left has no extract. So a small budget over many documents gives some of them a passage
-each, and not all of them crumbs. One chunk is ever cut: the answer's first, when it alone is longer than `max_chars`.
+An extract holds whole chunks, its first one also where the part is shorter than it, as long as what is left of
+`max_chars` holds it; the first document for which too little is left ends the answer. So a small budget over many
+documents gives the first of them a passage each, and not all of them crumbs. One chunk is ever cut: the answer's first, when it alone is longer than `max_chars`.
 `complete` says that the extract reached the end of its list with no chunk cut; `left` counts the documents without an
 extract and the chunks not reached. `max_chars` has a maximum in configuration. The text is the corpus's, untrusted, and
 is returned as data ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
