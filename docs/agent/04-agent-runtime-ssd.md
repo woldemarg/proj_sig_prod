@@ -277,7 +277,7 @@ Stream events of a turn:
 |---|---|
 | `turn` | the turn as its read gives it, without steps yet; at once, before anything is asked of the graph |
 | `think`, `say` | a row of text: `{seq, call, kind, at, text}` |
-| `delta` | `{call, kind, text}`: a piece of a reply as it is written; the pieces stand until the next event of another name, which takes their place: the reply's own row, the answer, the mark that takes them back, or the turn's end |
+| `delta` | `{call, kind, text}`: a piece of a reply as it is written; what comes next takes their place, a `delta` of another call or an event of another name: the reply's own row, the answer, the mark that takes them back, or the turn's end; a `think` takes that of the reasoning alone |
 | `step` | the row of a tool call: with the outcome `started` when it begins, then whole, `ok` or `error`, with its counts, its references and its time, or the code and the message of what failed. A result is shown by its counts and references, never its text; a note's write is a step of the tool `notes` |
 | `mark` | `{seq, call, kind, at, code, details}` |
 | `answer` | `{text, citations[], inclusions[], notes[], grounded, removed, partial}` |
@@ -285,8 +285,9 @@ Stream events of a turn:
 
 **An answer shown while it streams is a draft.** When the check of section 7.5 sends it back, the `mark` `repair` takes
 the draft away and says how many marks failed; the repaired reply streams in its place, and the `answer` event replaces
-it. A reply that proves no answer (section 6.3) goes the same way, at its `mark` `again`. Neither is stored, so a stored
-turn shows the marks and one answer.
+it. A reply that proves no answer (section 6.3) goes the same way, at its `mark` `again`, or, where it was to write the
+notes of a budget's end and is not asked for again, at the first piece of the answer. None is stored, so a stored turn
+shows the marks and one answer.
 
 A turn runs on a thread of the process and is not the request's: a reader that leaves does not stop it, and reads it
 again with `GET` on the turn. One turn runs per session at a time; a second is `conflict`. The turns that a process runs
@@ -354,18 +355,20 @@ Rules:
   answer and a repair differ. Without an answer there is nothing to store: the turn fails, retryable, and the notes it
   wrote stay. Without a repair the first answer is there: that is the second miss of section 7.5, and it is stored
   ungrounded.
-- **A reply that breaks off is no answer.** The gateway's client sends a streamed request again only until something of
-  its reply was shown. A stream that fails after that, for a cause that may pass, leaves a draft that nothing finishes:
-  it is taken back and asked for again as a cut one is, with the same cap, at a step or with `none`. What it took is
-  counted as a call and not in tokens, since the count comes with the closing chunk.
+- **A reply that breaks off is the gateway's failure, not the model's.** The gateway's client sends a streamed request
+  again only until something of its reply was shown (section 7.6). A stream that fails after that, for a cause that may
+  pass, leaves a draft that nothing finishes: a `mark` `again` takes it back, and the same request goes once more,
+  whatever it was to bring, the notes too. It is no other call and no step, as the client's own repeats are not, and
+  what it took is not counted, since the count comes with the closing chunk. Where it breaks off again the turn fails
+  with the gateway's code, or the answer stays that was to be repaired.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
 - **Several calls in one turn.** The model may ask for several tools at once; the caller answers every one, in one
   step, each `tool` message naming its call. A history that leaves a call of a turn unanswered, answers one twice or
   answers one that was not made is `invalid_request`, naming the call: the provider would refuse it too.
-- **Whole answers first, then streamed.** The loop is built and gated on whole turns. [Existing] A request with `tools`
-  may be streamed too (the owner, 2026-12-25): its text and its reasoning come in pieces, and its closing chunk holds
+- **Whole answers first, then streamed.** The loop was built and gated on whole turns. [Existing] A request with `tools`
+  is streamed (the owner, 2026-12-25): its text and its reasoning come in pieces, and its closing chunk holds
   the message the whole path returns, `replay` included. No part of a call comes before that chunk. The `anthropic`
   adapter reads the provider's answer as a stream in either case, so a long step does not sit on a silent connection;
   the `openai` one sends a plain request, which the route's read timeout bounds, and gives the closing chunk alone.
@@ -463,7 +466,7 @@ turn(question):
   last := none                                                      # or handoff, or budget
   repeat:
       reply := gateway.chat(history, tools, tool_choice = auto)     # one step
-      void := reply is cut or breaks off, or holds neither a call nor text,       # no answer; section 6.3
+      void := reply is cut, or holds neither a call nor text,       # no answer; section 6.3
                or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:  break               # the answer
@@ -695,8 +698,9 @@ the reader, for whom every citation is one click from its text.
 - A tool's failure is a result, not the turn's: `is_error` with the common error object, which says whether to
   narrow, wait or give up on that path. A navigation error that is retryable is retried once before it is reported.
 - Navigation out of reach is a tool's failure like any other: the model is told, and may answer from what it has. The
-  gateway failing with a retryable error is asked again within the turn's time; a failure that is not retryable (a
-  refused key, a missing route, a spend limit) fails the turn at once.
+  gateway failing with a retryable error is asked again within the turn's time, and once where some of its reply was
+  shown (section 6.3); a failure that is not retryable (a refused key, a missing route, a spend limit) fails the turn at
+  once.
 - A result longer than `limits.result_chars` is cut at an item boundary and says so. `read` is not cut this way: an
   extract is one item, and cutting at its boundary would drop the text that was asked for. Its result is bounded by its
   own `max_chars`, at most `limits.read_chars`, the JSON around the text included, and an extract that did not fit says
@@ -721,7 +725,7 @@ the reader, for whom every citation is one click from its text.
 | opening a session, asking a question | `Idempotency-Key` | the same session or turn is returned |
 | a turn | `turns.running_until` | renewed by a heartbeat beside the turn every third of `IG_AGENT_TURN_LEASE`, as the job worker keeps a job's; a step is written only while the turn is still `running`. One process alone runs a turn, so its state is the fence and no owner is stored. The heartbeat leaves off when the turn has run past `budget.seconds` by six calls of the model at their longest, the one in flight and the five of section 7.3, so a hung thread is in the end taken for dead. Once the lease has passed, the turn reads as `failed`, retryable |
 | a note's write | the step | the write and its step commit together |
-| a cancelled turn | `state` | it is read before each call of the model, a repeat among them, and before each call of a tool, and every write of a step finds it too; so no call begins after it. It is read also between the pieces of a reply that is streamed. What the call in flight brings is not stored |
+| a cancelled turn | `state` | it is read before each call of the model, a repeat among them, and before each call of a tool, and every write of a step finds it too; so no call begins after it. In the process that runs the turn it is heeded also at the next piece of a streamed reply, and the gateway's stream is closed; one that reaches another replica waits for the next call or write. What the call in flight brings is not stored |
 
 ---
 

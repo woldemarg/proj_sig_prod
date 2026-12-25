@@ -62,7 +62,7 @@ def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
                 return httpx.Response(200, json=ROUTES)
             return routes if isinstance(routes, httpx.Response) else httpx.Response(200, json=routes)
         body = json.loads(request.content)
-        assert body.pop("stream")
+        assert body.pop("stream") and request.headers.get("X-Correlation-Id")
         answer = chat(body)
         if isinstance(answer, httpx.Response) or "status" in answer:
             return answer if isinstance(answer, httpx.Response) else httpx.Response(answer.pop("status"), json=answer)
@@ -356,7 +356,7 @@ class Slow(httpx.SyncByteStream):
     """The gateway's stream of an answer, which waits before its last piece until it is let go, or is closed."""
 
     def __init__(self, *script: Any) -> None:
-        self.model, self.go, self.closed = Model(*script), threading.Event(), threading.Event()
+        self.model, self.go, self.closed, self.given = Model(*script), threading.Event(), threading.Event(), 0
 
     def __call__(self, body: dict[str, Any]) -> httpx.Response | dict[str, Any]:
         answer = self.model(body)
@@ -364,9 +364,10 @@ class Slow(httpx.SyncByteStream):
         return answer if answer["choices"][0]["message"].get("tool_calls") else httpx.Response(200, stream=self)
 
     def __iter__(self) -> Iterator[bytes]:
-        yield from self.chunks[:-3]
-        assert self.go.wait(20)
-        yield from self.chunks[-3:]
+        for chunk in self.chunks:
+            self.given += 1
+            assert self.given < len(self.chunks) - 2 or self.go.wait(20)
+            yield chunk
 
     def close(self) -> None:
         self.closed.set()
@@ -384,7 +385,7 @@ def test_a_cancel_closes_the_gateway_s_stream_at_its_next_piece_and_keeps_nothin
         reader.join(20)
         assert not reader.is_alive() and not slow.closed.is_set()  # nothing has come of it since
         slow.go.set()
-        assert slow.closed.wait(20)
+        assert slow.closed.wait(20) and slow.given == len(slow.chunks) - 2  # the end of the reply was not read
         stored = ended(client, session, turn)
     assert [name for name, _ in told[-2:]] == ["delta", "done"] and told[-1][1]["state"] == "cancelled"
     assert (stored["state"], stored["answer"], stored["usage"]["calls"]) == ("cancelled", None, 1)

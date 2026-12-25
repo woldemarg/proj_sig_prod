@@ -43,7 +43,7 @@ from ig_agent.transcript import (
 from ig_agent.workspace import Changed
 
 log = logging.getLogger("ig_agent.turns")
-CALL = 300.0  # seconds that a call of the model may take: more than the gateway gives its provider
+CALL = 300.0  # seconds that the gateway may be silent in a call of the model: more than it gives its provider
 CALLS_AFTER = 6  # a turn's time over, the call in flight and the five that may follow it (docs/agent/04 §7.3)
 RECALLED = 100  # turns before this one that an opening may name
 ROUTES = 5.0  # seconds to read the gateway's routes in, before a turn starts
@@ -210,8 +210,8 @@ class Running:
 
     kept: Kept
     turn: loop.Turn
+    over: threading.Event
     events: list[str] = field(default_factory=list)
-    over: threading.Event = field(default_factory=threading.Event)
 
 
 def told(row: loop.Step | TurnDelta | Answer) -> str:
@@ -299,7 +299,7 @@ class Turns:
         turn = loop.Turn(question, corpus, reader, name, profile, window, most, ask, self.navigation, kept)
         if not self.slots.acquire(blocking=False):
             raise ApiError("rate_limited", "as many turns run as the service allows")
-        return Running(kept, turn, over=over)
+        return Running(kept, turn, over)
 
     def start(self, running: Running) -> None:
         self.running[running.kept.turn_id] = running
@@ -357,8 +357,8 @@ class Turns:
         running.over.set()
 
     def cancel(self, conn: Conn, session: uuid.UUID, turn_id: uuid.UUID) -> TurnState | None:
-        """The turn's state now, `cancelled` where it ran. Its thread finds that before its next call; its readers are
-        told at once."""
+        """The turn's state now, `cancelled` where it ran. Its thread finds that at the next piece of a reply or before
+        its next call; its readers are told at once."""
         conn.execute(CANCELLED, (session, turn_id))
         if (row := conn.execute(STATE, (session, turn_id)).fetchone()) is None:
             return None
@@ -367,7 +367,7 @@ class Turns:
         return TurnState(**row)
 
     def deleted(self, session: uuid.UUID) -> None:
-        """Lets go the readers of a turn whose session was deleted; its thread finds that before its next call."""
+        """Lets go the readers of a turn whose session was deleted; its thread finds that as it does a cancel."""
         for running in [*self.running.values()]:
             if running.kept.session == session:
                 running.over.set()

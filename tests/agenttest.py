@@ -68,8 +68,9 @@ BREAKS = {  # what the gateway's client raises once a part of a reply was shown
 
 def pieces(message: dict[str, Any]) -> list[dict[str, str]]:
     """A message's texts as the gateway streams them."""
-    of = {name: message.get(name) or "" for name in ("reasoning", "content")}
-    return [{name: text[i : i + 7]} for name, text in of.items() for i in range(0, len(text), 7)]
+    empty = dict.fromkeys(("reasoning", "content"), "")
+    of = {name: message.get(name) or "" for name in empty}
+    return [empty | {name: text[i : i + 7]} for name, text in of.items() for i in range(0, len(text), 7)]
 
 
 class Model:

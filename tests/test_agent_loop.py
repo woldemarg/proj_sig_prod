@@ -92,6 +92,13 @@ def test_a_reply_is_shown_as_it_is_written_and_then_what_came_of_it() -> None:
     ]
 
 
+def test_the_drafts_of_two_replies_with_nothing_between_them_are_told_apart_by_their_calls() -> None:
+    given, _ = turned(Model(LOOK, CUT, says("From the notes.")), profile(budget={"steps": 3}))
+    [budget] = [n for n, one in enumerate(given) if isinstance(one, MarkStep)]
+    pieces = given[budget + 1 : -1]
+    assert all(isinstance(one, TurnDelta) for one in pieces) and {one.call for one in pieces} == {2, 3}
+
+
 def test_a_request_begins_with_the_one_before_it() -> None:  # criterion 4
     model = Model(LOOK, EMPTY, LOOK, CUT, LOOK, BROKEN, says("An answer."))
     turned(model)
@@ -137,19 +144,24 @@ def test_an_empty_reply_at_a_step_is_left_out_and_asked_for_again_after_a_line()
     assert len(kept.rows) == 1  # what it thought is not kept either
 
 
-def test_a_reply_that_breaks_off_is_left_out_and_asked_for_again_as_it_was() -> None:
+def test_a_reply_that_breaks_off_is_taken_back_and_asked_for_once_more() -> None:
     model = Model(LOOK, BROKEN, says("An answer."))
-    _, kept = turned(model)
+    given, kept = turned(model)
     assert model.sent[2] == model.sent[1] and kept.answer
-    assert marks(kept) == [(2, "again", {"reason": "broken"})] and kept.usage.calls == 3
-    assert kept.usage.completion_tokens == 100  # what it took is not known
-    for script, code in (([says("", "broken")], "upstream_error"), ([says("I", "declined")], "content_rejected")):
-        with pytest.raises(JobFailed) as failed:  # nothing was shown, or nothing would change
-            turned(model := Model(LOOK, *script))
-        assert (failed.value.code, len(model.sent)) == (code, 2)
+    assert marks(kept) == [(2, "again", {"reason": "broken"})] and kept.usage.calls == 2  # it is no other call
+    assert {one.call for one in given if isinstance(one, TurnDelta)} == {2}
+    assert turned(Model(CUT, BROKEN, says("An answer.")))[1].answer  # nor a second reply that is no answer
+    for last, sent, code in (
+        (BROKEN, 3, "upstream_error"),
+        (says("", "broken"), 2, "upstream_error"),  # nothing was shown: the gateway's client asked again by itself
+        (says("I", "declined"), 2, "content_rejected"),  # and here nothing would change
+    ):
+        with pytest.raises(JobFailed) as failed:
+            turned(model := Model(LOOK, last))
+        assert (failed.value.code, len(model.sent)) == (code, sent)
 
 
-@pytest.mark.parametrize("second", [CUT, EMPTY, BROKEN])
+@pytest.mark.parametrize("second", [CUT, EMPTY])
 def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
     model = Model(LOOK, CUT, second)
     with pytest.raises(ApiError) as failed:
@@ -160,7 +172,7 @@ def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
     assert turned(model)[1].answer
 
 
-@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000), (BROKEN, 8000)])
+@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000)])
 def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, cap: int) -> None:
     brief = profile(budget={"steps": 3})
     model = Model(LOOK, EMPTY, first, says("From the notes."))  # the notes' reply, empty, is not asked for again
@@ -422,7 +434,8 @@ def test_the_model_is_told_when_the_graph_moved_on() -> None:
 
 def test_what_a_model_writes_is_kept_as_the_database_takes_it_and_no_longer_than_a_row_holds() -> None:
     model = Model(calls(("search", {"query": "a\0b\ud800"}), say="x\0" * 3000, think="y" * 5000), says("An answer."))
-    _, kept = turned(model)
+    given, kept = turned(model)
+    assert not any("\0" in one.text for one in given if isinstance(one, TurnDelta))
     think, said, call = kept.rows
     assert isinstance(think, WordsStep) and isinstance(said, WordsStep) and isinstance(call, ToolStep)
     assert (len(think.text), len(said.text), "\0" in said.text) == (4000, 4000, False)
@@ -497,7 +510,7 @@ def test_an_answer_is_not_lost_where_the_gateway_fails_its_repair() -> None:
     assert kept.usage.calls == 2
 
 
-@pytest.mark.parametrize("nothing", [CUT, EMPTY, BROKEN])
+@pytest.mark.parametrize("nothing", [CUT, EMPTY])
 def test_a_repair_that_is_no_answer_is_asked_for_once_more_and_then_the_first_answer_is_kept(nothing: Reply) -> None:
     model = Model(LOOK, UNREAD, nothing, READ)
     _, kept = turned(model)
@@ -509,6 +522,11 @@ def test_a_repair_that_is_no_answer_is_asked_for_once_more_and_then_the_first_an
     answer = kept.answer
     assert answer and (answer.text, answer.grounded, answer.removed) == ("A is so, and B [chunk:1].", False, 1)
     assert len(model.sent) == 4 == kept.usage.calls
+
+
+def test_an_answer_is_not_lost_where_its_repair_breaks_off_twice() -> None:
+    _, kept = turned(model := Model(LOOK, UNREAD, BROKEN))
+    assert len(model.sent) == 4 and kept.answer and kept.answer.text == "A is so, and B [chunk:1]."
 
 
 def test_an_answer_at_a_budget_s_end_is_repaired_in_its_own_context_and_the_calls_stay_bounded() -> None:  # criterion 3
