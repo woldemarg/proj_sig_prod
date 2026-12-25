@@ -80,23 +80,28 @@ value read and no other; whether the two sets of four tools are taken.
 ### Result (2026-12-25)
 
 **Six of the seven rules hold; rule 3 does not, so the gate as written is not passed.** What failed is a request that
-takes the tools away in the middle of a loop without a word. The two ways in which the agent's design asks for an answer
-without tools, read by rule 7, gave one 20 times of 20. AG-7 stands on what was asked of it: every replayed turn was
-accepted. The model behind the route was `claude-haiku-5-5`, the stack's configured one. 201 requests were sent, in one
-run of each block.
+takes the tools away in the middle of a loop without a word. The design had not said that the model must be told: at a
+budget's end it put `none` on a new history, and asked for nothing there; the text above, written before the fifth
+block, gave it more than it said. Told, on the same history or on a new one, the model answered 20 times of 20
+(rule 7). The design now asks for that message
+([Agent Runtime §6.3](../agent/04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)), and the gateway's code needed
+no change. AG-7 stands on what was asked of it, that every replayed turn is accepted, so A5 can build on this contract
+with that message. Whether the gate is thereby closed is the owner's to say.
+
+The model behind the route was `claude-haiku-5-5`, the stack's configured one. 201 requests were sent, in one run of
+each block.
 
 | # | Rule | Read | Holds |
 |---|---|---|---|
 | 1 | The contract | the tests of A4.2 and A4.3 pass with the stub | yes |
-| 2 | The replay is accepted | 98 of 98 requests that carried a replayed turn, E5's among them | yes |
+| 2 | The replay is accepted | 78 of 78 requests of E1, E2 and E4 that carried a replayed turn, and 20 of 20 of E5 | yes |
 | 3 | The loop ends | 30 of 32 exchanges: 20 of 20 in E1, 2 of 2 in E2, 8 of 10 in E4 | **no** |
-| 4 | The replay is what came | 254 of 254 turns sent back, 93 of them with a thinking block | yes |
+| 4 | The replay is what came | 88 turns, 39 of them with a thinking block, sent back 254 times | yes |
 | 5 | The history is cached | 64 of 64 later requests of E1 and E2 | yes |
 | 6 | The spend | 201 requests of 240 | yes |
 | 7 | An answer asked for without tools is one | 20 of 20 | yes |
 
-**An answer without tools.** With `tool_choice: none` alone the model may go on wanting the tool: it then thinks until
-the cap cuts it, or says what it would read next.
+**An answer without tools.** With `tool_choice: none` alone the model goes on wanting the tool.
 
 | Asked | Ended in a text by itself | States the value read, and no other | Tokens of an answer |
 |---|---|---|---|
@@ -104,9 +109,10 @@ the cap cuts it, or says what it would read next.
 | told | 10 of 10 | 10 of 10 | 117 to 179 |
 | fresh | 10 of 10 | 10 of 10 | 166 to 284 |
 
-So `none` is never sent without a message that says that no tool can be called and asks for the answer
-([Agent Runtime §6.3](../agent/04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)). The gateway does not add one:
-what a turn is told is the loop's.
+The seven texts of *bare* are no answers either: six say that the second document is read next, and one repeats the
+tool's result. So `none` is never sent without a message that says that no tool can be called and asks for the answer.
+The gateway does not add one: what a turn is told is the loop's. The repair of an answer whose citation fails was not
+run in its own shape, a message after the model's own text; *told* is the nearest to it.
 
 **The scope.** The model wrote the grammar every time: 48 of 48 arguments parse under the contract's schema.
 
@@ -119,7 +125,7 @@ What was wrong is a reading and not a form: three times `within: document` was w
 itself. The questions are 24 and made up, so the shares say that a scope can be written, not how often a reader's
 question becomes the right one; the reference flows measure that.
 
-**Strictness.** The provider takes a scope in one strict tool and not in two:
+**Strictness.** The provider took a scope in one strict tool, and not where two of four were strict:
 
 | Request | Answer |
 |---|---|
@@ -127,6 +133,8 @@ question becomes the right one; the reference flows measure that.
 | four tools with a scope, all strict | refused: 48 optional parameters, the limit is 24 |
 | four, two of them strict: 24 optional parameters | refused: the compiled grammar is too large |
 | four, none strict | accepted |
+
+Each of the last three was sent once.
 
 Strictness earned nothing here, and an agent's catalogue has the scope in four tools or more. Its tools that take a scope
 are therefore sent with `strict: false`, and the caller's own validation, which stands in any case, holds the arguments
@@ -138,6 +146,7 @@ to the full schema.
 |---|---|
 | prompt tokens; of them read from the cache | 2,735,925; 2,618,328 (96 %) |
 | cached tokens against the prompt of the request before, E1 and E2 | 1.000 at the median and at the least: the whole history but its last few tokens |
+| a request with `none` after one with `auto` on the same history, 13 of them | the whole prompt before it, less four tokens, read from the cache; the reference has the messages dropped |
 | completion tokens, thinking among them | 52,710 |
 | seconds a request, median and most: E1; E2 | 1.9 and 5.1; 1.3 and 2.1 |
 | E2, first round and thirteenth: prompt tokens; seconds | 13,273 and 16,491; 1.7 and 1.3 |
@@ -150,6 +159,9 @@ hold, and took about as long as the first.
 **What it does not say.** One model, of the smallest class; histories of up to 16,500 tokens and thirteen rounds, where a
 turn of the agent may hold ten times as many; made-up questions. A newer model may bound strict tools otherwise. No
 OpenAI-compatible server was met: none is named.
+
+After the run the tool was corrected in how it judges: a block run twice into one folder is judged run by run, a rule
+that nothing was read for says so, and an answer cut by the cap ends no exchange. Judged again, the run reads the same.
 
 One exchange of E1 is kept as a test of the adapter
 (`services/llm_gateway/tests/recorded_rounds.json`): the provider's events and the turns it accepted, without the system

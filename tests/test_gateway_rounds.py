@@ -3,6 +3,8 @@ against the stub's scripted model."""
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import made_up
 import pytest
@@ -57,18 +59,21 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         assert "FAILS  every later request of E1, E2 reads the cache (0 of 44)" in said and said.count("FAILS") == 1
         assert "holds  every request that replays a turn is accepted (81 of 81)" in said
         assert "holds  every exchange of E1, E2, E4 ends in a text (32 of 32)" in said
-        assert "holds  every turn goes back as it came (110 of 110, 110 with thinking)" in said
-        assert "holds  240 requests at most (184)" in said
+        assert "holds  every turn goes back as it came, thinking among them (110 of 110)" in said
+        assert "holds  240 requests at most (184 of 184)" in said
         assert "holds  every answer asked for without tools is a whole text (20 of 20)" in said
-        assert "accepted: {'four strict': True, '0 of 4 strict': True, '2 of 4 strict': True}" in said
+        assert "accepted: {'4 of 4 strict': True, '0 of 4 strict': True, '2 of 4 strict': True}" in said
         assert "'called': 24, 'parses': 24, 'right': 0" in said
 
         monkeypatch.setattr(rounds, "CAP", 184)
         monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "E2"])
         with pytest.raises(SystemExit, match="the cap of 184 requests is spent"):
             rounds.main()
+        monkeypatch.setattr(rounds, "CAP", 240)
+        rounds.main()  # a block run again is judged against its own answers
+        assert "holds  every turn goes back as it came, thinking among them (116 of 116)" in capsys.readouterr().out
     wires = sorted((out / "wire").glob("*.json"))
-    assert len(wires) == 184 and "x-api-key" not in wires[0].read_text().lower()
+    assert len(wires) == 190 and "x-api-key" not in wires[0].read_text().lower()
 
     sent = [json.loads(path.read_text())["request"] for path in sorted(wires, key=lambda path: int(path.stem))]
     assert [sum(tool["strict"] for tool in one["tools"]) for one in sent if len(one["tools"]) == 4] == [4, 0, 2]
@@ -85,10 +90,55 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
     rounds.judged(out)
     said = capsys.readouterr().out
     assert "FAILS  every answer asked for without tools is a whole text (20 of 21)" in said
-    assert "FAILS  every exchange of E1, E2, E4 ends in a text (32 of 33)" in said
+    assert "FAILS  every exchange of E1, E2, E4 ends in a text (34 of 35)" in said
 
     path = out / "wire" / "2.json"  # a turn that went back changed
     wire = json.loads(path.read_text())
     wire["request"]["messages"][1]["content"][0]["signature"] = "another"
     path.write_text(json.dumps(wire))
-    assert not rounds.judged(out) and "FAILS  every turn goes back as it came (109 of 110" in capsys.readouterr().out
+    assert (
+        not rounds.judged(out)
+        and "FAILS  every turn goes back as it came, thinking among them (115 of 116)" in capsys.readouterr().out
+    )
+
+
+def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a_cut_answer_is_no_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "wire").mkdir()
+    monkeypatch.setattr(rounds, "PAUSE", 0)
+    usage = {"prompt_tokens": 7000, "completion_tokens": 1}
+    text = {"message": {"role": "assistant", "content": "a"}, "finish_reason": "stop"}
+    sent: list[dict[str, Any]] = []
+
+    def exchange(*answers: Any) -> tuple[str | None, list[Any]]:
+        """What an exchange gives when the gateway answers so, a status or a turn, and each request's strictness."""
+        left = iter(answers)
+
+        def post(_: str, headers: Any, json: dict[str, Any]) -> SimpleNamespace:
+            sent.append(json)
+            (tmp_path / "wire" / f"{len(sent)}.json").write_text("{}")
+            answer = next(left)
+            error = {"error": {"retryable": answer != 400}}
+            body = {"model": "m", "choices": [answer], "usage": usage} if isinstance(answer, dict) else error
+            return SimpleNamespace(status_code=200 if isinstance(answer, dict) else answer, json=lambda: body)
+
+        begun = len(sent)
+        said = rounds.Run(SimpleNamespace(post=post), "r", "t", tmp_path).exchange("E1", "1", "q")  # type: ignore[arg-type]
+        return said, [one["tools"][0]["function"]["strict"] for one in sent[begun:]]
+
+    assert exchange(text) == ("a", [True])
+    assert exchange(400, text) == ("a", [True, False])
+    assert exchange(429, 503, text) == ("a", [True] * 3)
+    assert exchange(429, 503, 503) == (None, [True] * 3)
+    assert exchange(text | {"finish_reason": "length"}) == (None, [True])
+    runs = [json.loads(line)["run"] for line in (tmp_path / "rounds.jsonl").read_text().splitlines()]
+    assert runs == [0, 1, 1, 3, 3, 3, 6, 6, 6, 9]  # a run's exchanges are its own, whatever their names
+
+    for path in (tmp_path / "wire").iterdir():
+        path.unlink()
+    assert rounds.judged(tmp_path / "none")  # nothing to read is no failure
+    usage["prompt_tokens"] = rounds.LEAST - 1
+    with pytest.raises(SystemExit, match="fewer than 6144 tokens"):
+        sent.clear()
+        exchange(text)

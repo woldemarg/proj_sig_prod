@@ -311,9 +311,9 @@ Rules:
   refuse a request that forces a tool; the loop steers by its prompt and ends a turn with `none`.
 - **`none` is said, not only set.** A request with `none` ends in a message that says that no tool can be called and asks
   for the answer: the opening of a budget's end (section 7.4) and the repair (section 7.5) both do. [Measured] After a
-  round of tools `none` alone gave no whole answer in 3 exchanges of 10, the model thinking until the cap cut it; with
-  such a message, and on such an opening, it gave one in 20 of 20
-  ([report](../reports/scope-and-tool-calling.md)).
+  round of tools `none` alone gave no answer in 10 exchanges: 3 times the model thought until the cap cut it, 6 times it
+  said what it would read next, once it repeated the tool's result. With such a message, on the same history or on a new
+  one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)).
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -335,17 +335,18 @@ Rules:
   validation is there anyway.
 - **Not every tool can be strict.** [Reference] The provider bounds the strict tools of a request together: 24 optional
   parameters and 16 that are a union, in its models up to version 5.5. [Measured] One scope holds 12 and 3, nested ones
-  counted. The provider took a scope in one strict tool and refused it in two, the grammar being too large. Strictness
-  earned nothing: the model wrote a scope that parses 24 times of 24 with it and without it, the one asked for 22 and 23
-  times ([report](../reports/scope-and-tool-calling.md)). So the catalogue sends every tool that takes a scope with
-  `strict: false`, and the others strict.
-- **The history is cached.** The `anthropic` adapter asks the provider to cache the whole request up to its last
-  block, and not the tools and the system text alone: since a history only grows, each request of a turn finds the one
-  before it in the cache. The caller keeps what it sent as it was: the tools, then the system text, then the history,
-  the same bytes for every call of a turn. The tools, with `none` as with `auto`, stay in every request. [Reference] A
-  change of `tool_choice` drops what is cached of the messages and keeps the tools and the system text, which the
-  adapter marks by themselves; the loop asks with `none` only over a fresh history (section 7.2), so nothing is lost
-  there. An OpenAI-compatible server caches a prefix by itself. [Existing] `usage` reports `cached_prompt_tokens`.
+  counted. The provider took a scope in one strict tool and refused it in two of four, the grammar being too large.
+  Strictness earned nothing: the model wrote a scope that parses 24 times of 24 with it and without it, the one asked
+  for 22 and 23 times ([report](../reports/scope-and-tool-calling.md)). So the catalogue sends every tool that takes a
+  scope with `strict: false`, and the others strict.
+- **The history is cached.** The `anthropic` adapter asks the provider to cache the whole request up to its last block,
+  and not the tools and the system text alone: since a history only grows, each request of a turn finds the one before
+  it in the cache. The caller keeps what it sent as it was: the tools, then the system text, then the history, the same
+  bytes for every call of a turn. The tools, with `none` as with `auto`, stay in every request. [Reference] A change of
+  `tool_choice` drops what is cached of the messages and keeps the tools and the system text, which the adapter marks by
+  themselves. [Measured] A4's gate did not see it: 13 times of 13 a request with `none` read the prompt before it from
+  the cache. Nothing rests on either: the loop asks with `none` over a fresh history (section 7.2) or for one repair. An
+  OpenAI-compatible server caches a prefix by itself. [Existing] `usage` reports `cached_prompt_tokens`.
 
 Mapping on an `anthropic` backend:
 
@@ -402,7 +403,8 @@ turn(question):
       if last is not none:                                          # this reply writes the notes
           execute its notes calls; any other call is answered with an error and not run
           if last = budget, or budget.steps leaves no more than two calls:      # the answer, from the notes
-              history := prefix + [question, plan.md, the index, the turn's notes within context.notes_chars]
+              history := prefix + [question, plan.md, the index, the turn's notes within context.notes_chars,
+                                   "no tool can be called: answer now, and say what is missing"]
               reply := gateway.chat(history, tools, tool_choice = none); break
           history := prefix + [a new opening]; last := none; continue
       results := execute every call, read-only ones in parallel,    # section 7.6
@@ -555,12 +557,12 @@ Four things keep the rest small, in this order:
 
 **A budget's end is a hand-off into a context without tools.** The same request goes out when a budget is spent, and
 when `budget.steps` leaves two calls (section 7.3). The reply that follows writes the notes. The answer is then asked
-for with `tool_choice = none` on a new history: the prefix, the question, the plan, the index, a line that no tool can
-be called and the answer is wanted now, and the notes this turn wrote or changed, whole, the most recently changed
-first, as many as fit `context.notes_chars`. A note that did not fit is named. So an answer at a bound is written with
-its notes in front of the model, their sources included, and not from their index lines; and what the last step returned
-is noted before it is dropped. An answer the model gives on its own, after a hand-off, has only what it opened: the
-system text asks it to open the notes the answer rests on.
+for with `tool_choice = none` on a new history: the prefix, the question, the plan, the index, and the notes this turn
+wrote or changed, whole, the most recently changed first, as many as fit `context.notes_chars`; and last a line that no
+tool can be called and the answer is wanted now, with what is missing (section 6.3). A note that did not fit is named.
+So an answer at a bound is written with its notes in front of the model, their sources included, and not from their
+index lines; and what the last step returned is noted before it is dropped. An answer the model gives on its own, after
+a hand-off, has only what it opened: the system text asks it to open the notes the answer rests on.
 
 **Why a turn fits.** The estimate errs high as long as `context.chars_per_token` is not above the text's real
 ratio, which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only

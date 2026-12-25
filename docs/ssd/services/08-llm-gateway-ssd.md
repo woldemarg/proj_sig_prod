@@ -259,16 +259,17 @@ and the route's timeouts. What it sends and refuses:
   unless the caller says otherwise. [Reference] The provider bounds what the strict tools of a request hold together: 24
   optional parameters and 16 that are a union in its models up to version 5.5, a limit without a number in later ones;
   past it the request is `invalid_request`. [Measured, PL-163] A scope of the navigation contract is taken in one strict
-  tool of a request and refused in two. The provider enforces a part of JSON Schema only; the SDK's own reduction closes every
-  object, writes `oneOf` as `anyOf` and moves what is left, a length, a maximum or a pattern, into the description
-  beside it, where the model reads it. A schema that the reduction cannot express is `invalid_request`, naming the tool.
-  A turn's `replay` is `{role, content}` with the turn's content blocks, thinking and its signature included, and is
-  sent in the turn's place; the results of its calls are one `user` message of `tool_result` blocks, in the calls'
-  order.
+  tool of a request and refused in two of four. The provider enforces a part of JSON Schema only; the SDK's own
+  reduction closes every object, writes `oneOf` as `anyOf` and moves what is left, a length, a maximum or a pattern,
+  into the description beside it, where the model reads it. A schema that the reduction cannot express is
+  `invalid_request`, naming the tool. A turn's `replay` is `{role, content}` with the turn's content blocks, thinking
+  and its signature included, and is sent in the turn's place; the results of its calls are one `user` message of
+  `tool_result` blocks, in the calls' order.
 - [Proposed, PL-161] With tools the provider is asked to cache the request at two places: up to its last block, by the
   request's own `cache_control`, since the next request of a loop begins with this one; and up to the system text, by a
-  marker on it, since a change of `tool_choice` drops what is cached of the messages and leaves the tools and the system
-  text. A prefix below the model's smallest cacheable one is not cached, and no error says so.
+  marker on it, since by the provider's reference a change of `tool_choice` drops what is cached of the messages and
+  leaves the tools and the system text; PL-163's gate did not see the messages dropped. A prefix below the model's
+  smallest cacheable one is not cached, and no error says so.
 - [Proposed, PL-161] With tools the provider's answer is read as a stream and returned whole, so a long turn does not
   wait on a silent connection until the read timeout.
 
