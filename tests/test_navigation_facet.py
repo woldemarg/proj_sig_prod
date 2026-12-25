@@ -4,6 +4,7 @@ oracle of `tools/compose/scopes.py`, its orders read in pages, its refusals, its
 import json
 import logging
 import random
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -316,6 +317,30 @@ def test_every_facet_reads_by_an_index_on_tables_with_and_without_statistics(url
                     query, params = facet.statement(found, body, 0, 2)
                     statements.append((str(option), query, params))
         planned(url, statements)
+
+
+@needs_database
+def test_an_items_own_chunks_are_counted_once_for_the_order_and_the_page(url: str) -> None:
+    """Read off the plan: without the statement's `OFFSET 0` they are counted twice, and a wide facet takes twice as
+    long."""
+    m = holding(url)
+
+    def nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+        yield node
+        for child in node.get("Plans", []):
+            yield from nodes(child)
+
+    one = {"all": [{"text": ["common"]}]}
+    with connect(url, "navigation_reader") as conn:
+        conn.row_factory = dict_row  # type: ignore[assignment]
+        found = scope.compiled(conn, "c", m.r1, scope.Scope.model_validate(one))  # type: ignore[arg-type]
+        for order, counted in (("chunks", 0), ("of_item", 1), ("own", 1)):
+            body = facet.FacetRequest.model_validate({"scope": one, "by": "concept", "order": order})
+            query, params = facet.statement(found, body, 0, 2)
+            [row] = conn.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
+            [[plan]] = row.values()  # type: ignore[attr-defined]
+            [listed] = [node for node in nodes(plan["Plan"]) if node.get("Subplan Name") == "CTE listed"]
+            assert sum(node.get("Parent Relationship") == "SubPlan" for node in nodes(listed)) == counted, order
 
 
 @needs_database
