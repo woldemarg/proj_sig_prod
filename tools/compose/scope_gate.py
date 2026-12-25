@@ -101,7 +101,7 @@ class Api:
         """The run's failures, and each kind's times by the size of the scope: how many, median, 95th, most."""
 
         def of(seconds: list[float]) -> list[float]:
-            cut = quantiles(seconds, n=20) if len(seconds) > 1 else seconds * 19
+            cut = quantiles(seconds, n=20, method="inclusive") if len(seconds) > 1 else seconds * 19
             return [len(seconds), round(cut[9], 2), round(cut[18], 2), round(max(seconds), 2)]
 
         times: dict[str, Any] = {}
