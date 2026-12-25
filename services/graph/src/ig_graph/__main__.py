@@ -22,7 +22,7 @@ from psycopg_pool import ConnectionPool
 from ig_graph import epochs, latent, structural
 
 log = logging.getLogger("ig_graph")
-SCHEMA_VERSION = 22  # the last migration this release reads; `/ready` needs the database at it or beyond
+SCHEMA_VERSION = 42  # the last migration this release reads; `/ready` needs the database at it or beyond
 HANDLERS: dict[str, Handler] = {latent.JOB: latent.grow, epochs.JOB: epochs.publish}  # `graph-latent`
 LATEST = """
 SELECT DISTINCT ON (r.corpus_id) r.corpus_id, l.statistics

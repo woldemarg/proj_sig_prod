@@ -320,15 +320,33 @@ def test_every_facet_reads_by_an_index_on_tables_with_and_without_statistics(url
 
 
 @needs_database
+def test_an_entity_s_ratio_is_low_and_not_above_1_until_the_build_after_a_retirement(url: str) -> None:
+    """The batch is sealed and not built yet: its retired chunk has left the scopes, its links and the degrees stay."""
+    m = holding(url)
+    body = {"by": "entity", "scope": {"all": [{"in": [f"document:{m.doc_a}", f"document:{m.doc_b}"]}]}}
+    with connect(url) as admin, client(url) as c:
+
+        def ratios(link: str) -> dict[str, float]:
+            return {item["name"]: item["of_item"] for item in asked(c, body | {"link": link})["items"]}
+
+        assert ratios("mention") == ratios("any") == {"Ada": 1, "Bo": 1, "Cy": 1, "Hub": 1}
+        admin.execute("UPDATE ingestion.chunks SET retired_batch_seq = 2 WHERE chunk_id = %s", (m.a0,))  # Cy's only one
+        assert ratios("mention") == {"Ada": 1 / 2, "Bo": 2 / 3, "Hub": 3 / 4}
+        assert ratios("name") == {"Ada": 1 / 2, "Bo": 1}
+        assert ratios("any") == {"Ada": 2 / 3, "Bo": 2 / 3, "Hub": 3 / 4}
+
+
+@needs_database
 def test_an_item_s_own_chunks_are_not_counted_where_the_scope_is_the_whole_corpus(url: str) -> None:
-    """The count takes most of a facet by entity's time over a large corpus."""
+    """They are the chunks the statement counts already."""
     m = holding(url)
     with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row  # type: ignore[assignment]
         for one, counted in (({}, False), ({"all": [{"in": [f"concept:{m.k1}"]}]}, True)):
             found = scope.compiled(conn, "c", m.r1, scope.Scope.model_validate(one))  # type: ignore[arg-type]
-            query, _ = facet.statement(found, facet.FacetRequest.model_validate({"scope": one, "by": "entity"}), 0, 2)
-            assert (f"{facet.OWN['entity']} AS own" in query, "chunks AS own" in query) == (counted, not counted)
+            body = facet.FacetRequest.model_validate({"scope": one, "by": "concept", "order": "own"})
+            query, _ = facet.statement(found, body, 0, 2)
+            assert (f"{facet.OWN['concept']} AS own" in query, "chunks AS own" in query) == (counted, not counted)
 
 
 @needs_database
@@ -391,6 +409,12 @@ def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url:
             " FROM ingestion.chunks CROSS JOIN generate_series(0, 5) n"
             " JOIN grown ON canonical_key = 'grown ' || (chunk_id * (n + 1) + n) % 5000 WHERE text = 'common text'"
             " ON CONFLICT DO NOTHING"
+        )
+        admin.execute(
+            "UPDATE graph.entity_nodes n SET mention_degree = m, name_degree = k, any_degree = a FROM ("
+            "SELECT entity_id, count(*) FILTER (WHERE link_type = 'mention') m, count(DISTINCT chunk_id) a,"
+            " count(*) FILTER (WHERE link_type = 'name') k FROM graph.chunk_entities GROUP BY 1) held"
+            " WHERE held.entity_id = n.entity_id"
         )
         [(last,)] = admin.execute("SELECT max(chunk_id) FROM ingestion.chunks WHERE text = 'common text'").fetchall()
     with client(url, max_nodes=1100, timeout=3.0) as c:

@@ -741,8 +741,9 @@ paths:
       description: >
         (`reader`) The scope's chunks counted over one dimension (docs/agent/01-toolset-ssd.md §5.5). `chunks` counts
         the scope's chunks that belong to the item; `share` is that over the scope's chunks; `of_item` is that over the
-        item's own current chunks, counted the same way, each once. `level` is for `community`, `labels` for `entity`,
-        `link` for `entity` and `label`; given with another `by`, they are `invalid_request`. The orders: `chunks`;
+        item's own current chunks, counted the same way, each once; an entity's are those of the last structural build,
+        so from the sealing of a batch that retires some of them to its build the ratio is low. `level` is for
+        `community`, `labels` for `entity`, `link` for `entity` and `label`; given with another `by`, they are `invalid_request`. The orders: `chunks`;
         `of_item`, among items with two chunks of the scope or more; `own`, by `chunks` times `of_item`, the default
         with `entity`; `date`, with `document` alone, the newest first and those without a date last. `label` has the
         order `chunks` alone; `chunk` lists the scope itself, by `weight` and then by id, and takes no `order`. An order

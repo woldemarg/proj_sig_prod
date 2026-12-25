@@ -63,7 +63,8 @@ chunks that a word of a scope selects by the index are not those whose text hold
 first reading, held at the second and failed at the last: 2 facets by entity of 2,954 were cancelled at five seconds.
 The counts are right; the time is short for a facet by entity over a wide scope ([below](#rule-8-at-the-last-reading)).
 What would mend it is a design of its own, stored counts; the owner decided on 2026-12-25 to build them as a package
-of their own ([Roadmap, A5.0](../agent/06-roadmap.md#a50-stored-degrees-of-an-entity)).
+of their own ([Roadmap, A5.0](../agent/06-roadmap.md#a50-stored-degrees-of-an-entity)), which has
+[ended the refusals](#after-the-gate-an-entitys-chunks-are-stored) on this corpus.
 
 Two rules met a fault of this milestone's own code at their first reading: rule 8, by one request of 2,954, and rule 4,
 by 48 forms of 91,750. Each fault was corrected with a test that failed first, the stand was built anew, and the rule
@@ -116,7 +117,7 @@ The scopes' rows take the links as they were drawn, and both links only up to 20
   cancelled, and those that divide by an entity's own chunks took 4.2 to 4.8 s at the median; by entity type, 2.6 to
   2.7 s and none cancelled. The time goes to counting each entity's own chunks, and most links are by `name`: under it
   alone 3.8 to 4.0 s in the default order, under `mention` 1.6 s. A larger corpus will pass the timeout more often. The
-  design's answer is stored counts, and it is not built: until then a caller counts by `mention`, or orders by `chunks`
+  design's answer is stored counts, and this build has none: a caller counts by `mention`, or orders by `chunks`
   (2.3 s).
 - **A scoped search costs somewhat more than one without a scope** (TQ-2). In `lexical` mode, for the same eight words,
   0.25 s against 0.19 s at the median over scopes of up to 100 chunks, and 0.44 s against 0.33 s over scopes of more than
@@ -168,7 +169,7 @@ cancelled each time**, over scopes of 1,653 to 44,052 chunks, all of them under 
   chunk is current. The widest scopes are thus within half a second of the timeout on a quiet database.
 - **What is not explained.** The same request takes up to three times longer at one reading than at another: the facet
   over 3,950 chunks took 1.9 to 2.1 s when it was timed alone. The host ran other programs too. What slowed it was not
-  found.
+  found then; [it is known now](#after-the-gate-an-entitys-chunks-are-stored).
 - **It is not the correction.** The statement with its three former fences and without them took the same time over 48
   scopes of 1,000 chunks and more.
 - **Counting all entities in one pass would not mend it**: 2.0 s for the links by `name` and 2.5 s for both, against
@@ -178,6 +179,52 @@ So a facet by entity under `name` or both links may be refused with `dependency_
 again, count by `mention`, or order by `chunks`. None of the 146 requests by `mention` was cancelled in either pass. The
 design's answer is stored counts of each entity's own chunks by link ([Toolset
 §9](../agent/01-toolset-ssd.md#9-non-functional-requirements)).
+
+### After the gate: an entity's chunks are stored
+
+Increment A5.0, on the same day, the same copy of the corpus and the same stand
+([PL-164](../ssd/traceability-matrix.md)).
+
+**Why one reading took three times longer than another.** The plans of the slow requests, read again and again with
+their buffers, do the same work each time: the same rows, the same 2.2 to 3.2 million pages found in memory, the same
+small sorts on disk. More memory for sorting removes most of those sorts and hardly changes the time. So the time is the
+processor's, spent on some hundred thousand look-ups, and it stretches when the host is busy. The remedy is fewer
+look-ups, not another plan.
+
+**What was built.** The entity's chunks by `mention`, by `name` and by either link are stored on its node, and the facet
+reads its divisor there. For all 93,559 entities of the corpus the stored number equals the count of the chunks linked
+now; the two degrees that were there already did so before. By either link 41 entities have more chunks than by the
+better of the two, so that number needed a column of its own.
+
+| 440 requests by entity of rule 1, one at a time | refused | the slowest |
+|---|---|---|
+| counted at each request, two passes | 4 and 4 | over 5 s |
+| stored, two passes | 0 and 0 | 1.75 s |
+
+| The 48 heaviest by `name` or both links | refused | median | the slowest |
+|---|---|---|---|
+| one at a time, counted | 0 | 2.11 s | 4.37 s |
+| one at a time, stored | 0 | 0.82 s | 1.81 s |
+| eight at once, counted | 10 | 2.77 s | over 5 s |
+| eight at once, stored | 0 | 0.96 s | 2.42 s |
+
+By the scope's size, stored: 0.03 s at the median and 0.24 s at the most up to 100 chunks, 0.05 and 0.30 s up to 1,000,
+0.19 and 0.47 s up to 10,000, 0.94 and 1.75 s above. What is left is the links of the scope's own chunks.
+
+**Both links over the widest scopes**, which rule 1 leaves out and of which 1 request of 24 had been cancelled: over all
+44,066 chunks by a clause and over the five widest scopes drawn, in the three orders, 1.7 to 1.9 s at the median and
+1.95 s at the most. 24 such requests, eight at once, took 2.47 s and 2.98 s, and none was refused.
+
+**What it costs.** A structural build reads the pairs its batch changed twice more, before and after it applies them:
+0.2 s together for the median batch of this corpus, of 16,444 changes, and 0.6 s for the largest, of 62,696. The builds
+of the release before had taken 0.7 s at the median and 4.6 s at the most.
+
+**Rule 1 read again**, whole: 263 scopes, 2,954 pages, 155,233 items, no difference in a count, a share, an `of_item`, an
+order or a total, and no request cancelled, with test runs beside it on the same host.
+
+**What this does not change.** A facet by entity type divides by nothing, so no stored number helps it, and it is now
+the slowest: over the same widest scopes and under both links 3.2 s at the median and 4.1 s at the most, one at a time;
+eight at once, 4.1 and 4.3 s. None was refused, and little is left of the five seconds.
 
 ### What it does not say
 
