@@ -334,6 +334,23 @@ def test_the_reader_of_a_stream_is_told_of_a_cancel_and_of_a_deleted_session_at_
             assert (name, data["state"] if name == "done" else data["error"]["code"]) == last
 
 
+def test_a_deleted_session_lets_go_its_own_readers_alone(url: str, session: str) -> None:
+    held = Held(says("An answer."))
+    with served(url, held) as client:
+        other = client.post(SESSIONS).json()["session_id"]
+        told: list[tuple[str, dict[str, Any]]] = []
+        reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM))))
+        reader.start()
+        assert held.inside.wait(20)
+        begun(client, other)
+        assert client.delete(f"{SESSIONS}/{other}").status_code == 204
+        reader.join(0.5)
+        assert reader.is_alive()
+        held.go.set()
+        reader.join(20)
+    assert [name for name, _ in told[-2:]] == ["answer", "done"]
+
+
 @pytest.mark.parametrize(
     ("script", "code", "reason", "retryable"),
     [

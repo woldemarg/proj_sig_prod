@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agenttest import BASIS, CUT, EMPTY, LOOK, READER, Model, Reply, calls, extract, found, graph, says, small
+from agenttest import BASIS, CUT, EMPTY, LOOK, READER, Model, Reply, calls, extract, found, graph, says, small, valid
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import Profile
 from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, Usage, WordsStep
@@ -320,6 +320,34 @@ def test_calls_past_the_room_of_a_step_are_not_run_and_the_model_is_told() -> No
     assert len(run) == 4 and results[:4] == run
     assert results[-1]["content"].endswith(prompt.CROWDED) and '"not_run"' in results[-2]["content"]
     assert [step.outcome for step in kept.steps if isinstance(step, ToolStep)] == ["ok"] * 4 + ["error"] * 6
+    model = Model(calls(*[("read", {"refs": ["chunk:1"]})] * 25), says("An answer."))  # one, with all the room left
+    turned(model, given, lambda path, body: extract("y" * body["max_chars"]), window=32_000)
+    results = model.sent[1]["messages"][-25:]
+    assert [one["is_error"] for one in results] == [False] + [True] * 24 and len(results[0]["content"]) > 1500
+    took = sum(len(one["content"].removesuffix(prompt.CROWDED)) + loop.FRAME for one in results)
+    assert took <= given.limits.step_chars - loop.OWN + 2  # the loop's own lines stand in what is kept for them
+
+
+def test_the_size_of_a_context_counts_what_stands_around_each_result() -> None:
+    """It is never under what the gateway counts for the next request, or a hand-off would come late."""
+
+    def second(handoff: int) -> tuple[int, str]:
+        """The tokens of the request after a step of many calls, and how it ends."""
+        script, counts = Model(calls(*[("search", {"query": "q"})] * 36), says("An answer.")), list[int]()
+
+        def counted(body: dict[str, Any], until: float) -> dict[str, Any]:
+            answer = script(body, until)
+            counts.append(answer["usage"]["prompt_tokens"])
+            wrote = round(len(json.dumps(answer["choices"][0]["message"])) / script.rate)
+            return answer | {"usage": answer["usage"] | {"completion_tokens": wrote}}
+
+        given, client = profile("window-32k", context={"handoff_tokens": handoff}), navigation.Navigation(graph(small))
+        [*_] = loop.run(loop.Turn("q", "c", READER, given, 32_000, MOST, counted, client, Kept()))
+        return counts[1], script.sent[1]["messages"][-1]["content"]
+
+    size, said = second(20_000)
+    assert not said.endswith(prompt.HANDOFF)
+    assert second(size - 1)[1].endswith(prompt.HANDOFF)
 
 
 def test_a_reply_with_more_calls_than_a_step_can_answer_is_left_out_and_asked_for_again() -> None:
@@ -344,6 +372,9 @@ def test_a_call_that_cannot_be_made_is_a_result() -> None:
     assert sorted((step.seq, step.tool, step.outcome) for step in steps) == [
         (0, "map", "error"), *((n, "search", "error") for n in range(1, 8))
     ]  # fmt: skip
+    for step in steps:  # what was no JSON object is shown as an empty one
+        valid("agent", "ToolStep", step.model_dump(mode="json"))
+        assert step.input == {}
 
 
 def test_the_model_is_told_when_the_graph_moved_on() -> None:
