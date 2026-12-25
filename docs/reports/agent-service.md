@@ -81,3 +81,30 @@ The third run cost less than the second, since it began with the prefix the seco
 first model, 5 and 3 of 10 on the second. Both said a sentence before the first set of calls and tended to leave it out
 before the second, though the system text asks for one before "a set of tool calls". The agent's system text (A5.8) says
 that the later sets have one too, and gate 2 counts it. A turn that has neither shows its calls alone, which is no error.
+
+## Inner gate 1: a turn on the stub stack (A5.5, issue #410)
+
+### Rules (2026-12-25, before the first run)
+
+**What is asked.** Whether the loop of A5.4 holds as a service: behind the proxy, in its container, on the database and
+the navigation of the Compose project, with the deterministic model of the stub. It says nothing of how good an answer
+is: the stub calls the tools it is offered in their order and cites the first passage it finds.
+
+**Run.** The Compose project from its base file and the first run's override, on an empty database; the walk
+`tools/compose/first_run.py`, which loads four short articles from its stand-in source and waits for their map; then
+`tools/compose/agent.py` over that corpus. It binds the profile for the largest window, asks one question and reads the
+stream to its end, reads the turn again, asks with the same key, cancels a second question's turn, and deletes the
+session. The parity workflow does the same on every change from here on.
+
+| # | Rule | Read in |
+|---|---|---|
+| 1 | The turn ends `answered`, with a text; its first call is a search that finds passages, and every call that began has ended | the walk |
+| 2 | The rows of the stream, their answer and their usage equal those of the stored turn, field by field, and the same key gives the same turn and the same rows | the walk |
+| 3 | A second turn, cancelled while it runs, ends `cancelled` without an answer. The stub answers in well under a second, so up to ten questions are asked until a cancel finds its turn running; none found is a failure | the walk |
+| 4 | Criterion 3 of the [runtime's design](../agent/04-agent-runtime-ssd.md): never more model calls than `budget.steps` and three | the gate's tests |
+| 5 | Criterion 4: every request of a turn begins with the one before it, up to a fresh context | the gate's tests |
+| 6 | Criterion 6: on each shipped profile, against a model that asks for the most in every reply, no request is larger than the window less the output's cap. **It is read here with the two tools there are**, `search` and `read`, and with the first system text. It is read again with every tool in A5.8, and on the stand at the second gate | the gate's tests |
+| 7 | Criterion 7: a turn connects to the database, navigation and the gateway alone | the gate's tests |
+
+A rule that fails is mended before the next package builds on the loop. **Reported, deciding nothing:** the seconds of
+the turn, its model calls, tool calls and rows, and the attempts the cancel took.
