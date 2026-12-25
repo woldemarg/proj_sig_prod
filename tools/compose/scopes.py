@@ -99,12 +99,15 @@ class Corpus:
             (at - first, lexeme, at == wanted[-1][0] or len(lexeme) > len(last) and lower.endswith(lexeme))
             for at, lexeme in wanted
         ]
+        whole = "(SELECT jsonb_object_agg(at, lexeme) FROM unnest(lexemes), unnest(positions) at)"
+        plain = [lexeme for _, lexeme in wanted] == [lower]
         found = self.conn.execute(  # the chunks with a lexeme that begins as the first one does, every lexeme of each
-            f"SELECT chunk_id, (SELECT jsonb_object_agg(at, lexeme) FROM unnest(lexemes), unnest(positions) at)"
-            f" FROM ingestion.chunks WHERE {CURRENT}"
+            f"SELECT chunk_id, {'NULL' if plain else whole} FROM ingestion.chunks WHERE {CURRENT}"
             f" AND EXISTS (SELECT FROM unnest(lexemes) WHERE starts_with(lexeme, %s))",
             (self.corpus, wanted[0][1]),
         ).fetchall()
+        if plain:  # a word: nothing more to ask of its chunks
+            return {chunk for chunk, _ in found}
 
         series = f"{last[1:]}." if re.match("-[0-9]", last) else None
 

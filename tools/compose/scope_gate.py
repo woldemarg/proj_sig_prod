@@ -114,7 +114,8 @@ class Api:
 
 
 class Gate:
-    """What the blocks read: the API, the corpus counted from the views, and a connection for the rest."""
+    """What the blocks read: the API, the corpus counted from the views once for all of them, and a connection for the
+    rest."""
 
     def __init__(self, api: Api, conn: psycopg.Connection, corpus: str, scopes: int = SCOPES) -> None:
         self.api, self.conn, self.corpus, self.wanted = api, conn, corpus, scopes
@@ -138,6 +139,7 @@ class Gate:
         """Random scopes of one to four clauses with their chunks, drawn around a chunk each, until as many as wanted
         select one; those that select none on the way are kept too."""
         found: list[tuple[dict[str, Any], set[int], int | None]] = []
+        self.rng.seed(SEED)
         while sum(bool(chunks) for _, chunks, _ in found) < self.wanted:
             near = self.rng.choice(sorted(self.oracle.document))
             scope = drawn(self.oracle, self.words(near), self.rng, len(found) % 4 + 1, near)
@@ -411,8 +413,10 @@ def main(corpus: str, blocks: Iterable[str]) -> int:
             return 0
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         with httpx.Client(base_url=os.environ["IG_API_URL"], headers=reader, timeout=60) as client:
+            gate = Gate(Api(client, corpus), conn, corpus)
+            print(json.dumps({"scopes": len(gate.scopes)}), flush=True)
             for block in blocks:
-                gate = Gate(Api(client, corpus), conn, corpus)  # each block draws from the seed anew
+                gate.api, gate.rng = Api(client, corpus), random.Random(f"{SEED} {block}")
                 if block == "same":
                     as_reader = {"X-User-Id": "gate", "X-User-Roles": "reader"}
                     before, after = (
