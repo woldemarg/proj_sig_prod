@@ -1,7 +1,9 @@
 """Entities by name (07 §7.7; docs/agent/01-toolset-ssd.md §5.4).
 
-The name's words, in the form shared with entities and texts (`ig_common.forms`), are held against the corpus's forms,
-and the name as written against the entities' own names, which reaches those whose name gave no form that names a chunk.
+The name is read as the registry reads a mention, its leading article and the marks around it dropped, and its words
+(`ig_common.forms`) are held against the corpus's forms. The name itself is held against the entities' own names, which
+reaches those whose name gave no form that names a chunk: as the registry's key, and as written, since an entity with a
+Cyrillic name shows a surface and not its key.
 One statement answers with one row, as a facet's does: what matched is put beside the scope's count of its entities,
 and what is shown of each is looked up by an index.
 
@@ -12,7 +14,7 @@ forms when a registry is too large for that. An entity's own name is met as it i
 import re
 from typing import Annotated, Any
 
-from ig_common.forms import words
+from ig_common.forms import canon, words
 from pydantic import AfterValidator, Field, StringConstraints
 
 from ig_navigation import facet
@@ -33,7 +35,7 @@ NAMED = """SELECT entity_id, CASE WHEN form_words = %(name_words)s THEN 1
         FROM entity_api.forms_v1
         WHERE corpus_id = %(corpus)s AND %(name_words)s <> '' AND ' ' || form_words LIKE ALL (%(begun)s::text[])
         UNION ALL SELECT entity_id, 1 FROM entity_api.entities_v1 WHERE corpus_id = %(corpus)s
-            AND lower(canonical_form COLLATE pg_c_utf8) = lower(%(name)s::text COLLATE pg_c_utf8)"""
+            AND lower(canonical_form COLLATE pg_c_utf8) IN (%(key)s, lower(%(name)s::text COLLATE pg_c_utf8))"""
 
 
 def statement(
@@ -70,9 +72,11 @@ def statement(
         SELECT {size} AS scope_size, (SELECT count(*) FROM listed) AS total,
                coalesce((SELECT jsonb_agg(to_jsonb(l) - 'place' ORDER BY place) FROM listed l
                          WHERE place <= %(limit)s), '[]') AS items"""
-    asked = words(name)
+    key = canon(name)
+    asked = words(key)
     return query, (scope.params if scope else {"corpus": corpus}) | {
         "name": name.strip(),
+        "key": key,
         "name_words": asked,
         "begun": ["% " + re.sub(r"([\\%_])", r"\\\1", word) + "%" for word in asked.split()],
         "labels": labels,

@@ -10,6 +10,7 @@ from typing import Any
 import psycopg
 import pytest
 import scopes
+from entitytest import bound, document, sealed, settle
 from fastapi.testclient import TestClient
 from ig_common.forms import words
 from ig_navigation import entities, scope
@@ -93,8 +94,19 @@ def test_an_equal_form_comes_before_one_that_holds_the_words_and_that_before_one
         whole = listed("words", m.alpha, m.other, m.turned, m.under)
         assert matches(c, "Beta") == [*listed("exact", m.beta), *whole, *listed("prefix", m.begun)]
         assert matches(c, "bet alph") == listed("prefix", m.alpha, m.other, m.turned, m.begun)
-        assert matches(c, "alp_") == listed("prefix", m.under)  # a character of a pattern is itself
+        assert matches(c, "alp_a") == listed("words", m.under)  # a character of a pattern is itself
         assert matches(c, "lpha") == matches(c, "alpha gamma") == []
+
+
+@needs_database
+def test_an_entity_comes_once_by_its_best_match(url: str) -> None:
+    m = named(url)
+    with connect(url) as admin:  # `beta`, which a chunk mentions, has two forms and a name of its own
+        admin.execute("UPDATE entity.entities SET canonical_form = 'X' WHERE entity_id = %s", (m.beta,))
+        admin.execute(FORM, ("beta gamma", m.beta, True))
+    with client(url) as c:
+        assert matches(c, "beta")[0] == (f"entity:{m.beta}", "exact")
+        assert matches(c, "beta", scope={}) == listed("exact", m.beta)
 
 
 @needs_database
@@ -105,6 +117,25 @@ def test_a_name_s_case_forms_and_punctuation_meet_its_form(url: str) -> None:
             assert matches(c, name) == listed("exact", m.owl)
         assert matches(c, "хвилі") == listed("words", m.owl)
         assert matches(c, " Alpha, Beta's ")[0] == (f"entity:{m.alpha}", "exact")
+
+
+@needs_database
+def test_a_name_as_a_text_has_it_meets_the_entity_the_registry_made_of_that_text(url: str) -> None:
+    """Through the resolver itself: the article and the marks a mention loses, a searched name loses too."""
+    bound(url)
+    document(url, "a", ["When the Alpha Beta came, One Two Three Four Five Six Seven spoke of «Нову Хвилю»."])
+    sealed(url)
+    settle(url)
+    with connect(url) as admin:
+        found = dict(admin.execute("SELECT canonical_key, 'entity:' || entity_id FROM entity.entities").fetchall())
+    with client(url) as c:
+        for key, names in {
+            "alpha beta": ("Alpha Beta", "The Alpha Beta", "the «Alpha  Beta»", "alpha beta,"),
+            LONG.lower(): (LONG, f"The {LONG}", f'"{LONG.replace(" ", "  ")}"'),
+        }.items():
+            for name in names:
+                assert matches(c, name) == [(found[key], "exact")], name
+        assert matches(c, "the alp") == [(found["alpha beta"], "prefix")]
 
 
 @needs_database
@@ -150,6 +181,8 @@ def test_the_most_mentioned_come_first_and_a_page_says_that_it_was_cut(url: str)
             True,
         )
         assert (none["total"], none["truncated"], none["basis"]) == (0, False, cut["basis"])
+        with client(url) as wide:
+            assert not asked(wide, "same", limit=5)["truncated"]  # the whole list
         assert matches(c, "alpha beta", labels=["sort", "none"]) == listed("exact", m.other)
         assert asked(c, "alpha beta", labels=["none"])["total"] == 0
 
@@ -192,27 +225,25 @@ def test_inside_a_scope_an_entity_counts_the_chunks_that_mention_it(url: str) ->
 # What a request may ask, and what is said of it.
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        {},
-        {"name": ""},
-        {"name": "a" * 201},
-        {"name": "a\0"},
-        {"name": "a", "labels": []},
-        {"name": "a", "labels": ["a\0"]},
-        {"name": "a", "label": ["kind"]},
-        {"name": "a", "limit": 0},
-        {"name": "a", "scope": {"al": []}},
-        {"name": "a", "cursor": "1"},
-    ],
-)
 @needs_database
-def test_a_request_of_another_shape_is_refused(url: str, body: dict[str, Any]) -> None:
+def test_a_request_of_another_shape_is_refused(url: str) -> None:
     holding(url)
     with client(url) as c:
-        answer = c.post(URL, headers=READER, json=body)
-    assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_request")
+        assert c.post(URL, headers=READER, json={"name": "a"}).status_code == 200
+        for body in (
+            {},
+            {"name": ""},
+            {"name": "a" * 201},
+            {"name": "a\0"},
+            {"name": "a", "labels": []},
+            {"name": "a", "labels": ["a\0"]},
+            {"name": "a", "label": ["kind"]},
+            {"name": "a", "limit": 0},
+            {"name": "a", "scope": {"al": []}},
+            {"name": "a", "cursor": "1"},
+        ):
+            answer = c.post(URL, headers=READER, json=body)
+            assert (answer.status_code, answer.json()["error"]["code"]) == (400, "invalid_request"), body
 
 
 @needs_database
