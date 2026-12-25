@@ -82,7 +82,8 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             kept = [o for o in options if resolve(o).get("type") != "null"]
             nullable = {"nullable": len(kept) < len(options)}
             if len(kept) > 1:
-                return {"one_of": sorted((shape(o) for o in kept), key=lambda o: json.dumps(o, sort_keys=True))} | nullable | constraints
+                shapes = sorted((shape(option) for option in kept), key=lambda one: json.dumps(one, sort_keys=True))
+                return {"one_of": shapes} | nullable | constraints
             return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind

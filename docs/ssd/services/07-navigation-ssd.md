@@ -164,6 +164,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/epochs` | `limit`, `cursor` | `items[]` `{epoch, cause, published_at, through_batch_seq, batch, run}`, `next_cursor` |
 | `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
+| `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -206,6 +207,12 @@ whose first batch is not sealed, and a deleted one from the batch that retires i
 are not counted, so the numbers are those of the scope without a clause (section 7.5), and the two keys are read as its
 clauses read them. It carries no `ETag`: a registration changes the answer without a batch. ponytail: it reads the
 corpus's chunks and documents on each request.
+
+[Proposed, PL-150] `POST /chunks:facet` counts a scope's chunks over one dimension: by document, topic, community,
+entity, entity type or chunk. What an item shows, its three numbers and the orders are those of the
+[Toolset §5.5](../../agent/01-toolset-ssd.md); section 7.6 says how they are counted. An option that the dimension does
+not have, an order it does not know and a cursor this API did not give are `invalid_request`. A page holds `limit`
+items, all that the setting allows when it is left out, and never more than `IG_NAVIGATION_MAX_NODES`.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -541,6 +548,36 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.
 
+### 7.6 The facet
+
+[Proposed, PL-150] One statement, which begins with the scope, answers with one row: the scope's size, the number of
+items and a page of them (`ig_navigation.facet`).
+
+- **A chunk counts once.** `chunks` is the distinct chunks of the scope that belong to the item: a chunk in two topics
+  of one community is one of the community's, a chunk linked to an entity by both links one of the entity's. An item's
+  own chunks, by which `of_item` divides, are the chunks of a scope that names the item, listed by the scope's own
+  fragments (section 7.5), so the two are counted alike and the ratio never passes 1. A community's `size` and an
+  entity's `mention_degree` count something else and are not used.
+- **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
+  passes over its chunks. In a corpus without a served run a facet by community is empty.
+- **Look-ups, not joins.** What a chunk belongs to and what an item is are read by an index, a row at a time, for the
+  reason of section 7.5: on tables without statistics the planner turns the join into a loop over the corpus. So the
+  time follows the scope and not the corpus. A topic's community and an entity's type are looked up once for each and
+  not for each of its chunks.
+- **Order and pages.** Every order ends in the item's number, so it is total. A cursor is a place in the list, as the
+  children's pages have it (section 6.1): each page is counted anew on its own basis, and a reader that sees `basis`
+  change begins again. A cursor of the last item's counts would save nothing, since each page counts and orders the
+  whole list.
+- **The weight of a chunk**, with `by = chunk`, is the sum of its memberships in the topics the scope names, those of a
+  named community among them and each topic once, else its best score among the links to the entities the scope names,
+  else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
+  comes last.
+
+ponytail: over a whole corpus of 45,000 chunks, a facet by topic or community takes one to two seconds, and up to five,
+the statement timeout, on tables never analysed; the other dimensions take at most one. An item's own chunks are
+counted at each call, a page's or, where the order divides by them, every item's. Stored counts by topic, community and
+entity type when a corpus makes that slow.
+
 ---
 
 ## 8. Integration requirements
@@ -761,6 +798,8 @@ Acceptance criteria:
 5. With the gateway stopped, the map, node, chunk and lexical search endpoints all answer.
 6. [Proposed, PL-149] A scope's chunks, documents and `undated` equal a count made from the contract views without the
    service, for every clause and for random scopes of one to four clauses (`tools/compose/scopes.py`).
+7. [Proposed, PL-150] For the same scopes, a facet by every dimension equals that count in its items, `chunks`, `share`
+   and `of_item`, no `of_item` passes 1, and a list read page by page neither repeats nor leaves out an item.
 
 ---
 

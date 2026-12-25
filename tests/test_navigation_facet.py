@@ -97,6 +97,22 @@ def test_an_item_shows_what_it_is_and_counts_each_chunk_once(url: str) -> None:
 
 
 @needs_database
+def test_a_topic_newer_than_the_served_run_is_in_no_community(url: str) -> None:
+    m = holding(url)
+    with connect(url) as admin:
+        admin.execute("DELETE FROM analytics.community_members WHERE concept_id = %s", (m.k3,))
+    with client(url) as c:
+        inside = {"scope": {"all": [{"in": [f"document:{m.doc_a}"]}]}}
+        assert f"concept:{m.k3}" in {item["ref"] for item in asked(c, inside | {"by": "concept"})["items"]}
+        [m1] = asked(c, inside | {"by": "community", "level": 1})["items"]
+    assert m1["ref"] == f"community:{m.m1}"
+
+
+def test_every_order_ends_in_the_key_so_no_page_repeats_an_item() -> None:
+    assert all(rule.endswith(", key") for rule in facet.ORDERED.values())
+
+
+@needs_database
 def test_a_chunk_weighs_by_what_the_scope_names(url: str) -> None:
     m = holding(url)
     k1, k2, m1 = f"concept:{m.k1}", f"concept:{m.k2}", f"community:{m.m1}"
