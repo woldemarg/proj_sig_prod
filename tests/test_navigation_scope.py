@@ -310,15 +310,16 @@ def test_every_fragment_reads_by_an_index_on_tables_with_and_without_statistics(
         planned(url, statements)
 
 
-def grown(admin: psycopg.Connection) -> None:
-    """2,000 documents of five current chunks each beside what the corpus holds, on tables without statistics."""
+def grown(admin: psycopg.Connection, documents: int) -> None:
+    """So many documents of five current chunks each beside what the corpus holds, on tables without statistics."""
     [(profile, embedding)] = admin.execute(
         "SELECT chunking_profile, embedding_profile FROM ingestion.document_versions LIMIT 1"
     ).fetchall()
     admin.execute(
         "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, metadata) SELECT 'c',"
-        " 'n' || g, 't', 1, jsonb_build_object('date', '2024-01-01', 'kind', 'k' || g % 20)"
-        " FROM generate_series(1, 2000) g",
+        " 'n' || g, 't', 1, jsonb_build_object('date', '2024-01-01', 'kind', 'k' || g %% 20)"
+        " FROM generate_series(1, %s) g",
+        (documents,),
     )
     admin.execute(
         "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state,"
@@ -337,11 +338,11 @@ def grown(admin: psycopg.Connection) -> None:
 
 @needs_database
 def test_no_clause_loops_over_the_corpus_on_tables_without_statistics(url: str) -> None:
-    """Broad clauses over 10,000 chunks, each inside a second: a join of the clause's list with the chunks, which the
-    planner takes for a few rows until the tables are analysed, takes several."""
+    """Broad clauses over 30,000 chunks, each inside two seconds: a loop over the clause's list for each chunk, which
+    the planner takes for a few rows until the tables are analysed, takes many more."""
     m = holding(url)
     with connect(url) as admin:
-        grown(admin)
+        grown(admin, 6000)
         admin.execute(
             "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
             " SELECT 'c', chunk_id, %s, 1, 0.5, 1 FROM ingestion.chunks WHERE text = 'common text'",
@@ -352,12 +353,12 @@ def test_no_clause_loops_over_the_corpus_on_tables_without_statistics(url: str) 
     clauses += [{"not": text}, {"not": topic}, {"not": text | {"within": "document"}}]
     with connect(url, "navigation_reader") as conn:
         conn.row_factory = dict_row  # type: ignore[assignment]
-        conn.execute("SET statement_timeout = '1s'")
+        conn.execute("SET statement_timeout = '2s'")
         sizes = []
         for clause in clauses:
             asked = scope.Scope.model_validate({"all": [clause]})
             sizes.append(scope.sized(conn, scope.compiled(conn, "c", m.r1, asked)).chunks)  # type: ignore[arg-type]
-    assert sizes == [10_000, 10_000, 10_010, 500, 10_004, 10, 0, 10]
+    assert sizes == [30_000, 30_000, 30_010, 1_500, 30_004, 10, 0, 10]
 
 
 # The corpus's document facts.
@@ -413,7 +414,7 @@ def test_the_facts_are_read_in_time_on_a_corpus_of_the_reference_s_number_of_doc
     with connect(url) as admin:
         add(admin, "seed", [0])
         admin.execute("UPDATE ingestion.chunks SET batch_seq = 1")
-        grown(admin)
+        grown(admin, 2000)
     with client(url, timeout=2.0) as c:
         began = time.monotonic()
         found = c.get(f"{C}/status/documents", headers=READER).json()

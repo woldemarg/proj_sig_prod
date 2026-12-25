@@ -522,7 +522,8 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
   `MATERIALIZED`, so it is read once and first. A set operation hashes or sorts, so its time follows what the clauses
   hold whatever the tables' statistics say; joined with the corpus's chunks instead, the same lists took over 20 seconds
   on 50,000 chunks not analysed since their load, against 1.3 at most so. The price is that each clause is read whole,
-  also beside a narrower one.
+  also beside a narrower one. ponytail: a clause that holds most of a million chunks takes 4 to 13 seconds, past the
+  statement timeout; stored lists of a community's chunks and of a word's when a corpus grows so large.
 - **Dates.** With a `dated` clause there is one more step before it, `base`: the chunks of the other clauses. The
   documents a range leaves out for want of a date, `undated`, are counted there; a scope that had already dropped them
   could not say how many they were.
