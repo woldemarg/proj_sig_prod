@@ -194,7 +194,7 @@ components:
       description: Service id of the caller.
       schema:
         type: string
-        enum: [ingestion, navigation, description]
+        enum: [ingestion, navigation, description, agent]
     Traceparent:
       name: traceparent
       in: header
@@ -395,6 +395,16 @@ components:
           enum: [chat, embeddings]
         provider: { type: string }
         model: { type: string }
+        max_tokens:
+          type: integer
+          minimum: 1
+          description: Chat only. The most a request may ask for.
+        context_tokens:
+          type: integer
+          minimum: 1
+          description: >-
+            Chat only. The window of the route's model, the smallest where it has fallbacks; stated by every route of
+            the caller `agent`.
         dimensions: { type: integer, minimum: 1 }
         normalize: { type: boolean }
         query_prefix: { type: string }

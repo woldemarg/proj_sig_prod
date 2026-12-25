@@ -465,7 +465,26 @@ def test_a_chat_route_says_what_it_resolves_to(provider: Any) -> None:
     url, _ = provider
     with TestClient(api.create(api.Config.model_validate(config(url)), ENVIRON, 4096)) as client:
         routes = client.get("/v1/routes", headers=AS_DESCRIPTION).json()["routes"]
-    assert routes[0] == {"route": "summary", "capability": "chat", "provider": "first", "model": "stub"}
+    assert routes[0] == {
+        "route": "summary",
+        "capability": "chat",
+        "provider": "first",
+        "model": "stub",
+        "max_tokens": 1000,
+    }
+
+
+def test_an_agent_s_route_says_its_model_s_window_and_answers_the_agent(provider: Any) -> None:  # docs/agent/04 §6.3
+    url, _ = provider
+    routes = config(url, callers=["agent"], context_tokens=9000)
+    routes["callers"]["agent"] = "IG_TOKEN_AGENT"
+    environ = ENVIRON | {"IG_TOKEN_AGENT": "t-agent"}
+    as_agent = {"Authorization": "Bearer t-agent", "X-Caller": "agent"}
+    with TestClient(api.create(api.Config.model_validate(routes), environ, 4096)) as client:
+        [listed] = client.get("/v1/routes", headers=as_agent).json()["routes"]
+        answered = client.post("/v1/chat/completions", headers=as_agent, json=ASK)
+    valid("Route", listed)
+    assert (listed["max_tokens"], listed["context_tokens"], answered.status_code) == (1000, 9000, 200)
 
 
 @pytest.mark.parametrize(
@@ -475,6 +494,8 @@ def test_a_chat_route_says_what_it_resolves_to(provider: Any) -> None:
         ({"fallback": [{"backend": "nope", "model": "m"}]}, "unknown backend nope"),
         ({"thinking": "disabled", "effort": "max"}, "disabled up to effort high"),
         ({"dimensions": 3}, "Extra inputs are not permitted"),
+        ({"callers": ["description", "agent"]}, "a route for agent needs context_tokens"),
+        ({"context_tokens": 0}, "greater than or equal to 1"),
     ],
 )
 def test_a_chat_route_the_provider_or_the_file_cannot_serve_is_refused(route: dict[str, Any], refusal: str) -> None:
