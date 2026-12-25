@@ -534,9 +534,9 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
 - **The log.** An operation that takes a scope, and `GET /status/documents`, write one line for each request, a refused
-  one included: the corpus's id, the operation, its status and seconds, the kinds of the scope's clauses with how many
-  references or words each holds, its size, and whether the answer was cut. No reference, word or name in the corpus is
-  in it.
+  one included: the corpus as the request names it, by its id or an alias, the operation, its status and seconds, the
+  kinds of the scope's clauses with how many references or words each holds, its size, and whether the answer was cut.
+  No reference, word or name in the corpus is in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.

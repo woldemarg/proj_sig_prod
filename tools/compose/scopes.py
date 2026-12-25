@@ -84,7 +84,7 @@ class Corpus:
         """The current chunks that hold a word beginning with `item`, or `item` as a designation: a lexeme that begins
         with the whole of it, or its lexemes at the distances the index gives them, those that end it by their
         beginning; a signed number that is the last also without its sign and before a point."""
-        query = "SELECT at, lexeme FROM unnest(to_tsvector('simple', %s)), unnest(positions) at ORDER BY at"
+        query = "SELECT at, lexeme FROM unnest(to_tsvector('simple', ' ' || %s)), unnest(positions) at ORDER BY at"
         wanted = self.conn.execute(query, (item,)).fetchall()
         if not wanted:
             return set()

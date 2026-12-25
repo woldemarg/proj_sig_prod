@@ -262,15 +262,31 @@ def test_a_community_is_read_in_the_served_run_and_a_split_one_as_its_parts(url:
 
 
 @needs_database
+def test_a_community_s_members_are_those_of_the_served_run(url: str) -> None:
+    m = holding(url)
+    later = continued(url, m.r1, 2)
+    moved = "UPDATE analytics.community_members SET community_id = %s WHERE run_id = %s AND concept_id = %s"
+    with connect(url) as admin:
+        admin.execute(moved, (m.m3, later, m.k1))
+    named = {"all": [{"in": [f"community:{m.m3}"]}]}
+    of_topic, *_ = read(url, m.r1, {"all": [{"in": [f"concept:{m.k1}"]}]})
+    before, *_ = read(url, m.r1, named)
+    after, *_ = read(url, later, named)
+    assert of_topic and not before & of_topic and after == before | of_topic
+
+
+@needs_database
 def test_a_reference_the_corpus_does_not_hold_is_not_found_by_name(url: str) -> None:
     m = holding(url)
     nobody = "document:00000000-0000-4000-8000-000000000000"
     with connect(url) as admin:
         [(unsealed,)] = admin.execute("SELECT document_id FROM ingestion.documents WHERE external_id = 'u'").fetchall()
+        [(other,)] = admin.execute("SELECT document_id FROM ingestion.documents WHERE external_id = 'o'").fetchall()
     for clause, ref in [
         ({"in": [nobody]}, nobody),
         ({"in": [f"document:{unsealed}"]}, f"document:{unsealed}"),  # it holds no current chunk
-        ({"in": [f"chunk:{m.elsewhere}"]}, f"chunk:{m.elsewhere}"),  # another corpus's
+        ({"in": [f"document:{other}"]}, f"document:{other}"),  # another corpus's
+        ({"in": [f"chunk:{m.elsewhere}"]}, f"chunk:{m.elsewhere}"),
         ({"in": [f"chunk:{m.b1}"]}, f"chunk:{m.b1}"),  # retired
         ({"in": [f"concept:{m.gone}"]}, f"concept:{m.gone}"),  # of a retired growth run
         ({"mentions": ["entity:999999"]}, "entity:999999"),
