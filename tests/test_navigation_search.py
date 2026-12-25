@@ -553,6 +553,11 @@ def test_a_scoped_search_reads_by_index_and_a_whole_corpus_in_time(url: str) -> 
         for scope in ({}, {"all": [{"text": ["common"]}]}):
             found = asked(c, "common text", "bridge", scope=scope, reach="corpus")
             assert found["mode_used"] == "bridge" and len(found["results"]) == 100
+    same = [chunk for (chunk,) in rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE text = 'common text' ORDER BY 1")]
+    with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake), 10)) as c:  # ten candidates of one score each
+        for query, mode in (("common text", "lexical"), ("absent", "hybrid")):  # of each list alone
+            found = asked(c, query, mode, k=5, scope={"all": [{"text": ["common"]}]})
+            assert [r["chunk_id"] for r in found["results"]] == same[:5]
 
 
 # The reference corpus.
