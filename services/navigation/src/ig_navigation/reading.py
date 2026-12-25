@@ -17,6 +17,7 @@ from ig_common import http
 from ig_common.documents import extract
 from pydantic import Field, StringConstraints
 
+from ig_navigation.expand import parsed
 from ig_navigation.scope import (
     BRIEF,
     CURRENT,
@@ -67,7 +68,7 @@ def statement(
     """
     chosen = "SELECT chunk_id, document_id, NULL::integer AS place FROM scope"
     if asked.refs:  # a document inside the scope, where there is one; a chunk as it is
-        whole = OF_DOCUMENTS.format(documents="SELECT unnest(%(documents)s::uuid[]) AS document_id")
+        whole = OF_DOCUMENTS.format(documents="SELECT DISTINCT unnest(%(documents)s::uuid[]) AS document_id")
         inside = "scope k WHERE k.document_id = ANY(%(documents)s::uuid[])" if scope else whole
         chunks = OF_CHUNKS.format(chunks="SELECT unnest(%(chunks)s::bigint[]) AS chunk_id")
         place = "array_position(%(refs)s::text[], '{}:' || k.{}_id)"
@@ -136,10 +137,10 @@ def read(
     characters. The first document whose first chunk no longer fits ends it, so its documents are the first of those
     asked for."""
     refs = asked.refs or []
-    current(conn, corpus, run, [*refs, *filter(None, [asked.from_])])  # `not_found` for one that is not, or no longer
+    current(conn, corpus, run, refs)  # `not_found` for one that is not, or no longer
     start = 0
     if asked.from_:
-        named = {"corpus": corpus, "document": refs[0].split(":")[1], "chunk": asked.from_.split(":")[1]}
+        named = {"corpus": corpus, "document": refs[0].split(":")[1], "chunk": parsed(asked.from_)[1]}
         if (row := conn.execute(START, named).fetchone()) is None:
             raise http.ApiError("not_found", f"no chunk {asked.from_} in {refs[0]}")
         start = row["ordinal"]

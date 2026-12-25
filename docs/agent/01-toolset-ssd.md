@@ -458,8 +458,9 @@ Text, on purpose and within a budget.
 - **On from a chunk.** With one document in `refs`, `from` names a chunk of it, and the extract begins there, in the
   document's order ([Existing] `chunks_v1.ordinal`). An extract that stops before the last chunk it was to hold carries
   `next`, the first one it did not reach, and the same call with `from` set to it reads on. A long document, or a table
-  that runs over many chunks, is read to its end in as many calls as its length needs, each chunk once. With a
-  `scope`, the extract holds the document's chunks inside it.
+  that runs over many chunks, is read to its end in as many calls as its length needs, each chunk once. An extract
+  begins with the whole of its first chunk, so where that chunk overlaps the last one of the answer before, the
+  characters they share are given again. With a `scope`, the extract holds the document's chunks inside it.
 - **With its neighbours.** `around` gives every chunk of the references, or of the scope, with that many chunks
   before and after it in its document, joined as one extract. A row of a table is then read with its heading, and a
   sentence with the paragraph before it, where the scope's names or words chose the one chunk and not the other. The
@@ -469,10 +470,11 @@ Text, on purpose and within a budget.
 The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the next.
 An extract holds whole chunks, its first one also where the part is shorter than it, as long as what is left of
 `max_chars` holds it; the first document for which too little is left ends the answer. So a small budget over many
-documents gives the first of them a passage each, and not all of them crumbs. One chunk is ever cut: the answer's first, when it alone is longer than `max_chars`.
-`complete` says that the extract reached the end of its list with no chunk cut; `left` counts the documents without an
-extract and the chunks not reached. `max_chars` has a maximum in configuration. The text is the corpus's, untrusted, and
-is returned as data ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
+documents gives the first of them a passage each, and not all of them crumbs. One chunk is ever cut: the answer's first,
+when it alone is longer than `max_chars`. `complete` says that the extract reached the end of its list with no chunk
+cut; `left` counts the documents without an extract and the chunks not reached. `max_chars` has a maximum in
+configuration. The text is the corpus's, untrusted, and is returned as data ([Runtime
+§4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
 
 ### 5.7 `neighbors`
 
@@ -725,7 +727,7 @@ languages, with synthetic dates and kinds written on the copy.
 3. `find_entities` returns, for every form the registry's contract shows, its entity as an `exact` match, and every
    mentioned entity for its own name; a name's case forms in the
    three languages of [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) meet the same entity.
-4. `read` never returns more than `max_chars`, and its extracts joined in document order contain no repeated overlap.
+4. `read` never returns more than `max_chars`, and no extract repeats an overlap of its chunks.
 5. Without a scope, `search` answers exactly as before the change: the retrieval gate of
    [07 §10](../ssd/services/07-navigation-ssd.md#10-testing-and-acceptance-criteria) is run again and holds.
 6. Each flow of [Flows](05-reference-flows.md) can be carried out by hand with the operations alone. Checked once

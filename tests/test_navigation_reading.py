@@ -72,7 +72,7 @@ def test_a_document_is_joined_once_and_read_on_to_its_end(url: str) -> None:  # 
         assert (whole["complete"], whole["next"]) == (True, None)
         assert whole["document"] == {"ref": document[0], "title": "t", "date": None, "kind": None}
         for most in (120, 250, 700):
-            given, at, texts = [], {}, []
+            given, at, texts, ended = [], {}, [], 0
             for _ in range(len(m.ids) + 1):
                 answer = read(c, refs=document, max_chars=most, **at)
                 [part] = answer["extracts"]
@@ -80,6 +80,9 @@ def test_a_document_is_joined_once_and_read_on_to_its_end(url: str) -> None:  # 
                 texts.append(part["text"])
                 assert answer["left"] == {"documents": 0, "chunks": len(m.ids) - len(given)}
                 assert part["text"] in WHOLE and part["complete"] == (part["next"] is None)
+                first = m.pieces[m.ids.index(int(part["chunks"][0].partition(":")[2]))]
+                assert part["text"].startswith(first[0]) and first[1] <= ended + 1  # its first chunk whole: the
+                ended = first[1] + len(part["text"])  # overlap with the answer before is given again
                 if part["next"] is None:
                     break
                 at = {"from": part["next"]}
@@ -135,10 +138,12 @@ def test_neighbours_that_touch_are_one_run_and_a_gap_between_two_is_marked(url: 
         last, document = len(m.ids) - 1, [f"document:{m.long}"]
         inside = {"all": [{"in": refs(m.ids[2], m.ids[4], m.ids[last])}]}
         given, at = [], {}
-        while at is not None:  # the neighbours are in the list that is read on
+        for _ in range(8):  # the neighbours are in the list that is read on
             [part] = read(c, refs=document, scope=inside, around=1, max_chars=130, **at)["extracts"]
             given += part["chunks"]
-            at = {"from": part["next"]} if part["next"] else None
+            if part["next"] is None:
+                break
+            at = {"from": part["next"]}
         assert given == refs(*(m.ids[n] for n in (1, 2, 3, 4, 5, last - 1, last)))
 
         ends = read(c, refs=refs(m.a2, m.ids[last]), around=1)["extracts"]  # no neighbour is another document's
@@ -177,6 +182,8 @@ def test_a_scope_s_documents_come_by_their_share_and_references_in_their_order(u
         assert [part["chunks"] for part in first] == [refs(m.a1, m.a2), refs(m.b0)]
         few = read(c, scope={"all": [{"in": refs(m.ids[0], m.a1, m.a2)}]})["extracts"]  # however long the document
         assert [part["chunks"] for part in few] == [refs(m.a1, m.a2), refs(m.ids[0])]
+        even = read(c, scope={"all": [{"in": refs(m.b0, m.a1, m.ids[0])}]})["extracts"]  # a chunk of each
+        assert [part["document"]["ref"] for part in even] == sorted(part["document"]["ref"] for part in even)
         merged = read(c, scope={"all": [{"in": [f"concept:{m.k4}"]}]})
         assert merged["resolved"] == [{"from": f"concept:{m.k4}", "to": [f"concept:{m.k1}"]}]
         assert merged["extracts"] == parts["extracts"]
@@ -196,10 +203,10 @@ def test_what_a_document_leaves_passes_on_and_a_small_budget_gives_some_a_passag
     asked = [f"document:{document[name]}" for name in ("one", "two", "three", "four")]
     with client(url) as c:
 
-        def lengths(most: int) -> list[list[int]]:
+        def lengths(most: int, asked: list[str] = asked, chunks: int = 8) -> list[list[int]]:
             answer = read(c, refs=asked, max_chars=most)
             held = [len(part["chunks"]) for part in answer["extracts"]]
-            assert answer["left"] == {"documents": 4 - len(held), "chunks": 8 - sum(held)}
+            assert answer["left"] == {"documents": len(asked) - len(held), "chunks": chunks - sum(held)}
             return [held, [len(part["text"]) for part in answer["extracts"]]]
 
         assert lengths(1000) == [[1, 3, 3, 1], [10, 122, 122, 70]]
@@ -208,6 +215,8 @@ def test_what_a_document_leaves_passes_on_and_a_small_budget_gives_some_a_passag
         assert lengths(150) == [[1, 1, 1], [10, 40, 40]]  # parts of 37 to 50, and 60 left for a chunk of 70
         assert lengths(50) == [[1, 1], [10, 40]]
         assert lengths(9) == [[1], [9]]
+        first, second, _, last = asked  # what does not fit ends the answer, though what comes after it would
+        assert lengths(60, [second, last, first], 5) == [[1], [40]]
 
         ids = placed(url, "many", [("x", 2 * n) for n in range(120)])  # more chunks than are read at once
         [(many,)] = rows(url, "SELECT document_id FROM ingestion.documents WHERE external_id = 'many'")

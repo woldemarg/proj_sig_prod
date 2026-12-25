@@ -629,7 +629,8 @@ word index on the forms when a registry is too large for that.
   its first; a scope's documents by the number of their chunks in it, then by reference. With both, a document is read
   inside the scope and a named chunk as it is. The list is whole before the budget cuts it, so two calls that differ
   in `from` alone see one list, and reading on by `next` meets each chunk once. `from` itself need not be in the list:
-  the extract begins at the first chunk of the list at or after it.
+  the extract begins at the first chunk of the list at or after it. It gives that chunk whole, and so gives again what
+  the chunk shares with the last one of the answer before.
 - **The budget.** An extract may take an equal part of what is left, over the documents still to come, so what one
   leaves passes on. It holds whole chunks, one at least while the budget holds it. The first document whose first
   chunk no longer fits ends the answer: its extracts are the first documents of the list, and `left` counts the rest.
@@ -869,7 +870,7 @@ Acceptance criteria:
 8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
    found by its own name; inside a scope, `chunks` equals the count of criterion 6's scope.
 9. [Proposed, PL-152] No reading is longer than its `max_chars`; read on by `next`, a document gives each current chunk
-   once, in order, and its text without a repeated overlap.
+   once, in order, and no extract repeats an overlap of its chunks.
 
 ---
 
