@@ -313,6 +313,10 @@ DONE = "data: [DONE]\n\n"
     [
         part("Some") + part(" text", "stop") + part(**USED, choices=[]) + DONE,
         part("Some") + part(" text") + part(stop="stop", **USED),  # no [DONE]
+        part("Some")
+        + part(" text", "stop")
+        + part("", **USED)
+        + DONE,  # a choice in the usage chunk, without the finish
         part("Some", **USED) + part(" text", "stop", usage=None) + DONE,  # a later chunk without the usage
         (part("Some") + part(" text", "stop", **USED) + DONE).replace("\n", "\r\n"),
         ": waiting\n\n" + part("Some").replace("data: ", "data:") + "data:\n\n" + part(" text", "stop", **USED) + DONE,
