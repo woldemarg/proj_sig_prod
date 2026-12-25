@@ -34,7 +34,7 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 | A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | **built**; gate of 2026-12-25: eight rules of nine, the timeout is A5.0's |
 | A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | **built**; gate closed 2026-12-25 by the owner, one rule of seven having failed as written |
 | A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | small |
-| A5 | Agent service | `agent` (new), the page | the `agent` route | A3, A4 | large |
+| A5 | Agent service | `agent` (new), the page | the `agent` route | A2, A3, A4; A5.0 before its second inner gate | large |
 | A6 | Later | | | A5 | — |
 
 ```mermaid
@@ -49,7 +49,8 @@ flowchart LR
 ```
 
 The operations and the chat contract that A5 calls are built; its route, its token and its path in the proxy come with
-it (section 5). What it waits for are the decisions of section 4.
+it (section 5). What it waits for are the decisions of section 4 and, before its second inner gate, the stored degrees
+of A5.0.
 
 ---
 
@@ -159,6 +160,7 @@ their changes; section 3 names the sections.
 
 | Increment | Documents | Contract files |
 |---|---|---|
+| A5.0 | [04](../ssd/services/04-graph-ssd.md) §5 and §7.3 (the degrees on the entity's node); [07](../ssd/services/07-navigation-ssd.md) §7.6 (the divisor of `of_item`); 10 §8 (`entity_nodes_v1`); the traceability matrix; [the gate's report](../reports/scope-operations.md) (the times read again) | none |
 | A5 | a new service specification from [Runtime](04-agent-runtime-ssd.md) and [Memory](03-working-memory-ssd.md); 10 §1 (the service id), §3 (the profile kind), §8 (consumers of the profile contracts); 11 (the deployable, its role, the proxy's route; its §6 too, if RQ-9 allows a corpus's text in traces); [01](../ssd/01-target-architecture.md) (the service list; O-6 closed); the [traceability matrix](../ssd/traceability-matrix.md); a decision record for AG-1 in [`adr`](../ssd/adr/README.md); [12](../ssd/12-implementation-roadmap.md) | `agent.openapi.yaml` (new); the routes files, a route for the caller `agent` with its model's window (AG-9) |
 
 Every schema change is a new migration; none edits an earlier one.
