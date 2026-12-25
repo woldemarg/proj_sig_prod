@@ -616,8 +616,8 @@ items and a page of them (`ig_navigation.facet`).
 ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second at most, but by entity and entity
 type up to 4.5 s, and more under both links ([times](../../reports/scope-operations.md)). The memberships read
 whole cost a third of a second, for a narrow scope too. An item's own chunks are counted at each call, a page's or,
-where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts by topic,
-community and entity type when a corpus makes that slow.
+where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts of each
+item's own chunks, an entity's by link, when a corpus makes that slow.
 
 ### 7.7 Entities by name
 

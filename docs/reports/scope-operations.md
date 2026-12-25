@@ -143,10 +143,11 @@ these operations is asked of the agent (increment A5).
 
 A review of the tool, made after the second run, planted wrong answers that it passed. A one-chunk extract without its
 text, and a scope answered with no text at all, went for right under rule 5. A bridge search that fell back to `lexical`
-went for one under rule 8; the second run had counted the modes beside it, and all 526 were `bridge`. The answers of rule
-7 were not held to the contract. Each is now a planted fault of the tool's tests, and rules 5 and 7 were read again with
-the corrected tool. Rule 4 asks that a form gives its entity and not that it gives no other. That is now told beside it:
-BESIDE
+went for one under rule 8; the second run had counted the modes beside it, and all 526 were `bridge`. The answers of
+rule 7 were not held to the contract. Each is now a planted fault of the tool's tests, and rules 5 and 7 were read again
+with the corrected tool. Rule 4 asks that a form gives its entity and not that it gives no other. That is now told
+beside it: all 91,750 forms were read a third time, and none gave an `exact` match that has neither the form nor its
+words without an article.
 
 Before the first run the tool was once started and stopped while it drew its scopes, and nothing was read. Then the
 drawing was made faster and each block given a seed of its own; the rules stood as committed.
