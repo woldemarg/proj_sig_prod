@@ -76,7 +76,7 @@ def designations(texts: Iterable[str], but: str) -> list[str]:
     """The parts that some passages list, as a reader without a model can tell them: words that hold a digit and a
     letter, then those that open with a capital inside a sentence; none of the words of `but`."""
     text = " ".join(texts)
-    coded = re.findall(r"\b(?=\w*\d)(?=\w*[^\W\d_])[\w/.-]{3,40}\b", text)
+    coded = re.findall(r"\b(?=[\w/.-]*\d)(?=[\w/.-]*[^\W\d_])[\w/.-]{3,40}\b", text)
     capital = re.findall(r"(?<=[^\W\d_] )[^\W\d_a-zа-яіїєґ][^\W\d_]{4,}", text)
     left = [word for word in dict.fromkeys(coded + capital) if word.lower() not in but.lower()]
     return left[:PARTS]
