@@ -146,6 +146,8 @@ BELONGING = {
         FROM analytics_api.community_members_v1 m JOIN graph_api.chunk_concepts_v1 k USING (corpus_id, concept_id)
         WHERE m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.community_id IN ({UNDER})""",
 }
+# The link types that a request's `link` means.
+OF_LINK = {"mention": ["mention"], "name": ["name"], "any": ["mention", "name"]}
 LINKED = """SELECT chunk_id FROM graph_api.chunk_entities_v1
     WHERE corpus_id = %(corpus)s AND entity_id = ANY({ids}::bigint[]) AND link_type = ANY({links}::text[])"""
 HOLDING = "SELECT chunk_id FROM ingestion_api.lexical_match_v1(%(corpus)s, {items}::text[])"
@@ -251,7 +253,7 @@ def compiled(conn: http.Conn, corpus: str, run: uuid.UUID | None, scope: Scope) 
         if isinstance(clause, In):
             return " UNION ALL ".join(BELONGING[kind].format(ids=bound(keys)) for kind, keys in ids(clause.in_).items())
         if isinstance(clause, Mentions):
-            links = ["mention", "name"] if clause.link == "any" else [clause.link]
+            links = OF_LINK[clause.link]
             found = LINKED.format(ids=bound(ids(clause.mentions)["entity"]), links=bound(links))
         else:
             found = HOLDING.format(items=bound(clause.text))

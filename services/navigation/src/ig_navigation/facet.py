@@ -4,12 +4,11 @@ One statement answers a request with one row: the scope's size, the number of it
 them in the order asked. An item's own chunks, by which `of_item` divides, are the chunks of a scope that names it,
 listed by the scope's own fragments: both numbers count a chunk once and alike, so the ratio never passes 1.
 
-No step is a join that the planner could turn into a loop over the corpus, as it does on tables without statistics. An
-entity's links and what an item is are looked up by an index, a row at a time (`OFFSET 0`). The memberships in topics
-come from a view that joins the topics, so a look-up for each chunk would leave that join to the planner: they are read
-whole beside the scope and kept where it holds their chunk. ponytail: a third of a second for 45,000 chunks, for a
-narrow scope too. Every item's own chunks are counted at each call where the order needs them, a page's otherwise;
-stored counts when a corpus makes that slow.
+The scope is made first, and an entity's links and what an item is are looked up from it by an index. The memberships in
+topics come from a view that joins the topics; a look-up for each chunk left that join to the planner, which made a loop
+over the corpus of it: they are read whole beside the scope and kept where it holds their chunk. ponytail: a third of a
+second for 45,000 chunks, for a narrow scope too. Every item's own chunks are counted at each call where the order needs
+them, a page's otherwise; stored counts when a corpus makes that slow.
 """
 
 from typing import Annotated, Any, Literal
@@ -17,7 +16,7 @@ from typing import Annotated, Any, Literal
 from ig_common import http
 from pydantic import Field
 
-from ig_navigation.scope import BELONGING, DOCUMENTS, LINKED, OF_CHUNKS, UNDER, Compiled, Label, Scope, Strict
+from ig_navigation.scope import BELONGING, DOCUMENTS, LINKED, OF_CHUNKS, OF_LINK, UNDER, Compiled, Label, Scope, Strict
 
 By = Literal["document", "concept", "community", "entity", "label", "chunk"]
 Order = Literal["chunks", "of_item", "own", "date"]
@@ -55,7 +54,7 @@ NODES: dict[By, str] = {
         ) c""",
     "entity": """SELECT s.chunk_id, l.node FROM scope s CROSS JOIN LATERAL (
             SELECT entity_id AS node FROM graph_api.chunk_entities_v1
-            WHERE corpus_id = %(corpus)s AND chunk_id = s.chunk_id AND link_type = ANY(%(links)s::text[]) OFFSET 0
+            WHERE corpus_id = %(corpus)s AND chunk_id = s.chunk_id AND link_type = ANY(%(links)s::text[])
         ) l""",
 }
 # The dimensions whose items are groups of nodes: of what nodes, and the group of one, null for a concept in none.
@@ -155,7 +154,7 @@ def items(scope: Compiled, by: By) -> str:
             ) r GROUP BY chunk_id HAVING bool_or(inside)"""
     of, group = GROUPS.get(by, (by, "node"))  # a node's group is looked up once, not for each of its chunks
     return f"""SELECT key, count(DISTINCT chunk_id) AS chunks, count(DISTINCT node) AS nodes FROM (
-            SELECT node, {group} AS key, array_agg(chunk_id) AS chunks FROM ({NODES[of]}) m GROUP BY node OFFSET 0
+            SELECT node, {group} AS key, array_agg(chunk_id) AS chunks FROM ({NODES[of]}) m GROUP BY node
         ) n CROSS JOIN LATERAL unnest(n.chunks) AS chunk_id WHERE key IS NOT NULL GROUP BY key"""
 
 
@@ -173,16 +172,17 @@ def statement(scope: Compiled, asked: FacetRequest, offset: int, limit: int) -> 
         WITH {scope.ctes}, listed AS (
             SELECT *, row_number() OVER (ORDER BY {ORDERED[order]}) AS place FROM (
                 SELECT i.*, {own} AS own, {DATE if order == "date" else "NULL"} AS date
-                FROM ({items(scope, by)}) i WHERE {" AND ".join(kept)} OFFSET 0
+                FROM ({items(scope, by)}) i WHERE {" AND ".join(kept)}
+                OFFSET 0 -- the order reads `own` twice: counted once
             ) i
         )
         SELECT to_jsonb(z) AS scope_size, (SELECT count(*) FROM listed) AS total, coalesce((
-            SELECT jsonb_agg(to_jsonb(x) ORDER BY i.place) FROM listed i CROSS JOIN LATERAL ({SHOWN[by]} OFFSET 0) x
+            SELECT jsonb_agg(to_jsonb(x) ORDER BY i.place) FROM listed i CROSS JOIN LATERAL ({SHOWN[by]}) x
             WHERE i.place > %(offset)s AND i.place <= %(offset)s::bigint + %(limit)s), '[]') AS items
         FROM scope_size z"""
     return query, scope.params | {
         "level": asked.level or 2,
-        "links": ["mention", "name"] if asked.link == "any" else [asked.link or "mention"],
+        "links": OF_LINK[asked.link or "mention"],
         "labels": asked.labels,
         "concepts": scope.named.get("concept", []),
         "communities": scope.named.get("community", []),
