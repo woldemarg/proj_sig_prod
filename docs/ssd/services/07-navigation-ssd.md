@@ -166,6 +166,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 | `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -219,6 +220,14 @@ items, all that the setting allows when it is left out, and never more than `IG_
 that starts from a name. The answer is candidates in the order of the [Toolset §5.4](../../agent/01-toolset-ssd.md), at
 most as many as a facet's page, and has no cursor: a name that meets more is a name to narrow, by its words, by `labels`
 or by a scope. Section 7.7 says how a name is matched.
+
+[Proposed, PL-152] `POST /chunks:read` returns text, one extract a document: a document from its beginning or from a
+chunk on, the part of a corpus that a scope names, or named chunks, each with up to three neighbours on either side.
+The answer holds at most `max_chars` characters, all that `IG_NAVIGATION_MAX_CHARS` allows when it is left out, and at
+most `IG_NAVIGATION_MAX_NODES` extracts; `next` of an extract is where the same document is read on. The rules are
+those of the [Toolset §5.6](../../agent/01-toolset-ssd.md); section 7.8 says how the text is chosen and joined. A
+request with neither `refs` nor a scope, and `from` without one document alone in `refs`, are `invalid_request`; a
+retired chunk, and a `from` of another document, are `not_found`.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -611,6 +620,31 @@ makes that slow.
 ponytail: each search reads the corpus's forms and own names whole, about a tenth of a second for 90,000 entities; a
 word index on the forms when a registry is too large for that.
 
+### 7.8 Reading
+
+[Proposed, PL-152] The list first, then the texts (`ig_navigation.reading`).
+
+- **The list.** One statement gives each document its chunks to read, in the document's order: those that were asked
+  for and, with `around`, those as near to one of them. References come in the order they are given in, a document at
+  its first; a scope's documents by the number of their chunks in it, then by reference. With both, a document is read
+  inside the scope and a named chunk as it is. The list is whole before the budget cuts it, so two calls that differ
+  in `from` alone see one list, and reading on by `next` meets each chunk once. `from` itself need not be in the list:
+  the extract begins at the first chunk of the list at or after it. It gives that chunk whole, and so gives again what
+  the chunk shares with the last one of the answer before.
+- **The budget.** An extract may take an equal part of what is left, over the documents still to come, so what one
+  leaves passes on. It holds whole chunks, and where the budget holds them at least those up to the first that was
+  asked for, so that a small part gives no neighbours without it. The first document that this no longer fits ends the
+  answer: its extracts are the first documents of the list, and `left` counts the rest. The answer's first extract is
+  then as much of its list as fits: neighbours alone, or one chunk that is cut when it alone is longer than the budget.
+  Such an extract is not `complete`, and `next` is the chunk after it.
+- **The text.** Two chunks of one section that overlap are joined by their offsets, the common part once; two that
+  follow each other without an overlap get a line break, for the white space the splitter drops; anything between them
+  that was not chosen is marked by a line `[…]`. The code is the shared library's (`ig_common.documents.extract`), which
+  a description's sources are joined with ([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)).
+
+ponytail: a scope of a whole corpus lists every chunk of it to read the first few documents; a cut of the list by
+document when a corpus makes that slow.
+
 ---
 
 ## 8. Integration requirements
@@ -649,14 +683,15 @@ Sequence: the last steps of
 |---|---|---|---|
 | Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
-| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
+| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_MAX_CHARS`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
 | Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the lexical functions (`EXECUTE` on `lexical_search_v1` and `lexical_match_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 
 [Proposed] Release v0's defaults: `IG_NAVIGATION_MAX_NODES` 200, `IG_NAVIGATION_MAX_EDGES` 1,000,
 `IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44), `IG_NAVIGATION_SEARCH_CANDIDATES` 200,
-`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45).
+`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45). `IG_NAVIGATION_MAX_CHARS`, the most a reading returns, is 20,000
+(PL-152), what one reading of the agent may hold ([Agent Runtime §6](../../agent/04-agent-runtime-ssd.md)).
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.
@@ -836,6 +871,8 @@ Acceptance criteria:
 8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
    found by its own name, but for a name longer than the 200 characters that a request may hold; inside a scope,
    `chunks` equals the count of criterion 6's scope.
+9. [Proposed, PL-152] No reading is longer than its `max_chars`; read on by `next`, a document gives each current chunk
+   once, in order, and no extract repeats an overlap of its chunks.
 
 ---
 

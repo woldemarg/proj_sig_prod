@@ -16,7 +16,19 @@ from typing import Annotated, Any, Literal
 from ig_common import http
 from pydantic import Field
 
-from ig_navigation.scope import BELONGING, DOCUMENTS, LINKED, OF_CHUNKS, OF_LINK, UNDER, Compiled, Label, Scope, Strict
+from ig_navigation.scope import (
+    BELONGING,
+    BRIEF,
+    DOCUMENTS,
+    LINKED,
+    OF_CHUNKS,
+    OF_LINK,
+    UNDER,
+    Compiled,
+    Label,
+    Scope,
+    Strict,
+)
 
 By = Literal["document", "concept", "community", "entity", "label", "chunk"]
 Order = Literal["chunks", "of_item", "own", "date"]
@@ -119,8 +131,7 @@ SHOWN: dict[By, str] = {
     ),
     "label": "SELECT i.key AS label, i.nodes AS entities, i.chunks",
     "chunk": f"""SELECT 'chunk:' || i.key AS ref, left(c.text, 200) AS snippet, i.weight, (
-            SELECT jsonb_build_object('ref', 'document:' || document_id, 'title', title, 'date', date, 'kind', kind)
-            FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
+            SELECT {BRIEF} FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
         FROM ingestion_api.chunks_v1 c WHERE c.corpus_id = %(corpus)s AND c.chunk_id = i.key""",
 }
 # What weighs a chunk, as rows of its id, a node's and a weight: its memberships in the concepts that a scope names, by

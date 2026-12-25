@@ -28,9 +28,9 @@ from typing import Any
 
 import psycopg
 from ig_common import documents, forms
+from ig_common.documents import GAP, extract
 from psycopg.rows import dict_row, tuple_row
 
-GAP = "\n[…]\n"  # chunks of the document between two of the topic's that are not in the topic
 PLACED = """
 SELECT c.document_id, d.title, c.chunk_id, c.section_id, c.ordinal, c.char_start, c.char_end, c.text
 FROM ingestion_api.chunks_v1 c JOIN ingestion_api.documents_v1 d USING (document_id)
@@ -176,18 +176,6 @@ def chosen(ranked: Sequence[Row], count: int, floor: float) -> list[Row]:
     `floor` of their current chunks in it, then by share alone; in their rank."""
     order = sorted(range(len(ranked)), key=lambda n: not passes(ranked[n], floor))
     return [ranked[n] for n in sorted(order[:count])]
-
-
-def extract(chunks: Sequence[Row]) -> list[str]:
-    """A document's `chunks`, in their order in it, as the pieces of one text."""
-    pieces = [chunk["text"] for chunk in chunks[:1]]
-    for before, chunk in itertools.pairwise(chunks):
-        repeated = before["char_end"] - chunk["char_start"]
-        if chunk["section_id"] == before["section_id"] and repeated >= 0:
-            pieces.append(chunk["text"][repeated:])
-        else:  # the splitter drops the white space between two chunks that follow each other
-            pieces.append(("\n" if chunk["ordinal"] == before["ordinal"] + 1 else GAP) + chunk["text"])
-    return pieces
 
 
 def topic(conn: psycopg.Connection, named: Row, given: Row) -> tuple[list[Source], Fields, Listed]:

@@ -1,10 +1,17 @@
-"""A node's documents, ranked (07 §6.1, PL-108; 06 §7.5, PL-138): the list navigation answers and the one a topic's
-description takes its sources from, by one statement, so that a description's sources are documents of the list its
-reader opens. It reads the contracts' views only.
+"""A corpus's documents as `navigation` and `description` read them alike.
 
-Each document has its share of the membership weight of the node's current chunks (a community: its concepts in run
-`run`), its heaviest chunk, the node's part of the document by weight, and the document's current chunks, of which
-`chunks` are the node's. Listed are those before which less than `cover` of the weight is reached, `limit` rows."""
+`RANKED` is a node's documents, ranked (07 §6.1, PL-108; 06 §7.5, PL-138): the list navigation answers and the one a
+topic's description takes its sources from, by one statement, so that a description's sources are documents of the list
+its reader opens. It reads the contracts' views only. Each document has its share of the membership weight of the
+node's current chunks (a community: its concepts in run `run`), its heaviest chunk, the node's part of the document by
+weight, and the document's current chunks, of which `chunks` are the node's. Listed are those before which less than
+`cover` of the weight is reached, `limit` rows.
+
+`extract` joins some of a document's chunks into one text: a source of a description, and what navigation reads."""
+
+import itertools
+from collections.abc import Sequence
+from typing import Any
 
 RANKED = """
 WITH topics AS (
@@ -52,3 +59,17 @@ FROM listed r LEFT JOIN whole w USING (document_id) JOIN counted n USING (docume
 JOIN ingestion_api.documents_v1 d USING (document_id)
 ORDER BY r.rank
 """
+
+GAP = "\n[…]\n"  # between two chunks of a document, others that were not chosen
+
+
+def extract(chunks: Sequence[dict[str, Any]]) -> list[str]:
+    """A document's `chunks`, in their order in it, as the pieces of one text."""
+    pieces = [chunk["text"] for chunk in chunks[:1]]
+    for before, chunk in itertools.pairwise(chunks):
+        repeated = before["char_end"] - chunk["char_start"]
+        if chunk["section_id"] == before["section_id"] and repeated >= 0:
+            pieces.append(chunk["text"][repeated:])
+        else:  # the splitter drops the white space between two chunks that follow each other
+            pieces.append(("\n" if chunk["ordinal"] == before["ordinal"] + 1 else GAP) + chunk["text"])
+    return pieces

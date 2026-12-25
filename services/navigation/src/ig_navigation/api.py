@@ -764,11 +764,13 @@ def create(
     embedder: httpx.Client | None = None,
     candidates: int = 200,
     description: httpx.AsyncClient | None = None,
+    max_chars: int = 20000,
 ) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
-    nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its
-    question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list. A
-    summary is relayed to the description API by its client `description` (`ig_navigation.summary`)."""
+    nodes and `max_edges` edges an answer, `max_chars` characters of a reading, each statement at most
+    `statement_timeout` seconds. A search embeds its question with `embedder`, the gateway's client (without one it is
+    lexical), over `candidates` of each list. A summary is relayed to the description API by its client `description`
+    (`ig_navigation.summary`)."""
     from ig_navigation import scoped, summary  # they read this module's types
 
     milliseconds = max(1, round(statement_timeout * 1000))
@@ -798,6 +800,7 @@ def create(
 
     app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=measured, pool=pool)
     app.state.bounds = (max_nodes, max_edges)
+    app.state.max_chars = max_chars
     app.state.search = (embedder, candidates)
     app.state.description = description
 
