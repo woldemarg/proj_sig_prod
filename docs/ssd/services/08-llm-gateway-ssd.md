@@ -103,6 +103,7 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 | GW-10 | Report token usage in every response and as metrics. | Existing in ADS (response) / Proposed (metrics) |
 | GW-11 | Limit concurrent requests per route. | Proposed |
 | GW-12 | Propagate trace context and correlation id to logs and, where the provider accepts them, upstream. | Proposed |
+| GW-13 | Tool calling in a chat completion: the caller's tools, the model's calls, their results, and the model's turn returned for replay unchanged. | Proposed (needed by the [agent](../../agent/04-agent-runtime-ssd.md)) |
 
 ### 3.1 Route configuration
 
@@ -113,7 +114,7 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 | `model` | the provider's model identifier |
 | `timeouts` | connect, read, write, pool |
 | `max_concurrency` | requests in flight; beyond it the gateway answers `429` |
-| `fallback` | chat only: further (`backend`, `model`) pairs |
+| `fallback` | chat only: further (`backend`, `model`) pairs; not tried for a request with tools (section 7, rule 3) |
 | `max_tokens` | chat only. [Proposed] The most a request may ask for; a request above it is `invalid_request`, so a caller cannot run up the provider's bill (section 4; PL-86) |
 | `context_tokens` | chat only. [Proposed, PL-160] The window of the route's model, in tokens, which `GET /v1/routes` lists beside `max_tokens`: an agent plans by both how much it may send and ask for. Of a route with a `fallback` it is the smallest window of its models, since any of them may answer a request without tools. The gateway checks neither a request's size nor the number itself: it is the deployment's statement about its model. Required of a route that names the caller `agent` |
 | `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) |
@@ -195,7 +196,7 @@ service generates keeps the `422` the contract declares for chat, so the two sti
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /v1/chat/completions` | `model` (route key), `messages[]` `{role, content}`, `temperature?`, `max_tokens?`, `stream?` | `id`, `created`, `model` (provider model), `route`, `provider`, `choices[]` `{index, message, finish_reason}`, `usage` |
+| `POST /v1/chat/completions` | `model` (route key), `messages[]` `{role, content}`, `temperature?`, `max_tokens?`, `stream?`; [Proposed, PL-161] `tools[]?`, `tool_choice?`, and in the messages `tool_calls[]?`, `replay?` of an `assistant` and `tool_call_id`, `is_error?` of a `tool` | `id`, `created`, `model` (provider model), `route`, `provider`, `choices[]` `{index, message, finish_reason}`, `usage`; `message` holds `tool_calls[]?` and `replay?` |
 | `POST /v1/embeddings` | `model` (route key), `input` (string or array of strings), `input_type` (`query` or `passage`) | `data[]` `{index, embedding}`, `model`, `route`, `provider`, `dimensions`, `usage` |
 | `GET /v1/routes` | — | `routes[]` `{route, capability, provider, model, max_tokens?, context_tokens?, dimensions?, normalize?, query_prefix?, passage_prefix?, max_input_tokens?, max_batch?}` |
 | `GET /health` | — | process is alive |
@@ -221,25 +222,64 @@ caller that leaves closes the provider's stream. The time to the first chunk, fr
 request's start, is counted by route and caller (`ig_gateway_first_token_seconds_total` over
 `ig_gateway_first_tokens_total`) (PL-87).
 
-Chat on an `anthropic` backend. [Proposed] The gateway's contract above does not change; the adapter translates
-(PL-62). It calls the provider's Messages API through the provider's official SDK, with a client of its own, the
-SDK's retries off (section 7, rule 2) and the route's timeouts. What it sends and refuses:
+Tools. [Proposed, PL-161] A request may carry `tools`, each a function's name, description and the JSON Schema of its
+arguments, with `strict: false` where the provider is not to hold them to it, and `tool_choice`, `auto` or `none`; no
+tool can be forced. The model's turn comes back as an `assistant` message with its text in `content`, empty when it only
+calls, its `tool_calls`, whose `arguments` are a JSON text, and its `replay`, the provider's own message of the turn,
+opaque to the caller; `finish_reason` is then `tool_calls`. The caller sends the turn back unchanged, `replay` with it,
+and after it one `tool` message for every call, in any order. The rules, each refused as `invalid_request` before a
+provider is asked:
+
+- every call of a turn is answered once, before any other message; the refusal names the call;
+- a turn with `tool_calls` goes back with its `replay`, and a history that holds calls, results or a `replay` with its
+  `tools`;
+- the `system` messages come before the others, since a later one would change what every request of the loop begins
+  with, which the provider has cached and which its thinking belongs to;
+- `stream: true` with `tools`: the answer comes whole.
+
+An answer that `max_tokens` cut is `length`, with its text and with neither calls nor a `replay`, since the cut may fall
+inside a call: the caller does not send it back and asks again with a higher `max_tokens`. A finished turn may hold
+neither text nor calls, `stop` with an empty `content` and no `replay`: no refusal, and nothing to send back; the caller
+asks on with a message of its own. The gateway does not check a call's arguments: the caller does, before it runs
+anything.
+
+Chat on an `anthropic` backend. [Proposed] The adapter translates the contract above (PL-62). It calls the provider's
+Messages API through the provider's official SDK, with a client of its own, the SDK's retries off (section 7, rule 2)
+and the route's timeouts. What it sends and refuses:
 
 - `system` messages are joined, in their order, into the provider's `system` parameter; the other messages are sent
   as they come.
-- A request that ends with an `assistant` message is `invalid_request`: the model refuses a prefill.
+- A request that ends with an `assistant` message is `invalid_request`, on any backend: the model refuses a prefill.
 - `temperature` is not sent, since the model refuses a value other than its default. `max_tokens` is sent; the
   provider has no default, so a request without it is `invalid_request`.
-- The route's `effort` and `thinking` are sent. Thinking blocks are not passed on: only text reaches the caller.
+- The route's `effort` and `thinking` are sent. Without tools, thinking blocks are not passed on: only text reaches the
+  caller.
+- [Proposed, PL-161] With tools: each tool as a strict one, so that the provider holds the arguments to its schema,
+  unless the caller says otherwise. [Reference] The provider bounds what the strict tools of a request hold together: 24
+  optional parameters and 16 that are a union in its models up to version 5.5, a limit without a number in later ones;
+  past it the request is `invalid_request`. It enforces a part of JSON Schema only; the SDK's own reduction closes every
+  object, writes `oneOf` as `anyOf` and moves what is left, a length, a maximum or a pattern, into the description
+  beside it, where the model reads it. A schema that the reduction cannot express is `invalid_request`, naming the tool.
+  A turn's `replay` is `{role, content}` with the turn's content blocks, thinking and its signature included, and is
+  sent in the turn's place; the results of its calls are one `user` message of `tool_result` blocks, in the calls'
+  order.
+- [Proposed, PL-161] With tools the provider is asked to cache the request at two places: up to its last block, by the
+  request's own `cache_control`, since the next request of a loop begins with this one; and up to the system text, by a
+  marker on it, since a change of `tool_choice` drops what is cached of the messages and leaves the tools and the system
+  text. A prefix below the model's smallest cacheable one is not cached, and no error says so.
+- [Proposed, PL-161] With tools the provider's answer is read as a stream and returned whole, so a long turn does not
+  wait on a silent connection until the read timeout.
 
 What it maps back:
 
 | Provider's answer | Gateway's answer |
 |---|---|
 | `stop_reason` `end_turn` or `stop_sequence` | `finish_reason = stop` |
-| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap); [Proposed] `model_context_window_exceeded` alike, and `pause_turn` or `tool_use` with text, a turn that did not finish (PL-86) | `finish_reason = length` |
+| `stop_reason` `max_tokens`, also when no text came (thinking shares the cap); [Proposed] `model_context_window_exceeded` alike, and, in a request without tools, `pause_turn` or `tool_use` with text, a turn that did not finish (PL-86) | `finish_reason = length` |
+| [Proposed, PL-161] `stop_reason` `tool_use`, in a request with tools | `finish_reason = tool_calls`, with or without text |
+| [Proposed, PL-161] any other `stop_reason`, or none, in a request with tools: the arguments never fitted the schema, or a reason this version does not know | `502 upstream_error`, retryable, with no call: a turn that did not finish runs nothing |
 | `stop_reason` `refusal` | before any byte: `422 content_rejected`; after the first: an `error` event with `content_rejected` |
-| no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected` |
+| no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected`. [Proposed, PL-161] In a request with tools, `finish_reason = stop` with an empty `content` |
 | usage | the Messages usage under the names above: `prompt_tokens` counts every input token, those read from or written to the provider's cache included; `completion_tokens` counts the output tokens, thinking included; `cached_prompt_tokens` the input read from the cache |
 
 **Error mapping**
@@ -312,7 +352,8 @@ Rules:
    only before any byte of a stream has been sent. The response's `provider` and `model` name the backend that
    answered. [Proposed] It is never tried on a refusal; an empty completion with no fallback left is
    `content_rejected`. The gateway's first byte follows the provider's first text, which is what lets a failure
-   before any text fall back (PL-62).
+   before any text fall back (PL-62). [Proposed, PL-161] A request with tools has no fallback: a turn that goes back
+   belongs to the model that wrote it.
 4. **Embeddings.** The prefix for the `input_type` is applied; the batch is sent as one upstream request when it fits
    `max_batch`, otherwise it is rejected (the caller chooses its batch size from `GET /v1/routes`); vectors are
    normalised to unit length when the route says so; the order of `data` follows the order of `input`.
@@ -403,7 +444,9 @@ which come from the prompt and its context. [Proposed, PL-102] So `thinking` sta
 left open at that gate is closed, and one chat route remains: `summary_adaptive` left with the live runs' routes files.
 In the Compose project's base file the `summary` route names the stub, which answers the Messages shape, so tests call
 no model. [Proposed, PL-138] Its text is a valid answer under the prompt's versions 2 and 3, in English: a profile of
-version 3 whose `language` is of another script fails its check on the stub, which is the check working.
+version 3 whose `language` is of another script fails its check on the stub, which is the check working. [Proposed,
+PL-161] Its model `agent` runs a script of tool calls over the tools it is sent: one call, two calls in one turn, then
+text, each told by the request alone.
 
 ---
 
@@ -411,7 +454,7 @@ version 3 whose `language` is of another script fails its check on the stub, whi
 
 | Level | Expectation |
 |---|---|
-| Unit | route resolution; error mapping, one case per row of the table in section 6; prefix and normalisation of embeddings; fallback rules |
+| Unit | route resolution; error mapping, one case per row of the table in section 6; prefix and normalisation of embeddings; fallback rules; with tools, every stop reason of the provider's SDK and each refused history |
 | Contract | the service against `llm-gateway.openapi.yaml`; each caller's client against a stub generated from the same file |
 | Integration | against a stub provider that can delay, fail, return 429, return an empty completion, and break a stream midway |
 | Security | a request without a token, with another service's token, and for a route the caller is not allowed, are each refused; no body appears in logs |
@@ -426,6 +469,8 @@ Acceptance criteria:
    failing, the response is an error.
 5. Token usage of every successful request appears in the response and in the metrics.
 6. The gateway makes exactly one upstream attempt per backend per request.
+7. [Proposed, PL-161] In a loop of tool calls every turn of the model reaches the provider again with the content it
+   had, and each request after the first begins with the one before it.
 
 ---
 

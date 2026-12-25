@@ -21,7 +21,7 @@ import re
 import time
 from collections import Counter, defaultdict
 from collections.abc import AsyncGenerator, AsyncIterator, Coroutine, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -34,10 +34,10 @@ from pydantic import BaseModel, Field, PositiveFloat, model_validator
 
 from ig_llm_gateway import chat, vertex
 from ig_llm_gateway.wire import (
+    AssistantMessage,
     Caller,
     ChatChoice,
     ChatChunk,
-    ChatMessage,
     ChatRequest,
     ChatResponse,
     ChatUsage,
@@ -47,6 +47,7 @@ from ig_llm_gateway.wire import (
     EmbeddingsRequest,
     EmbeddingsResponse,
     EmbeddingsUsage,
+    Finish,
     InputType,
     RouteInfo,
     RouteKey,
@@ -235,7 +236,8 @@ class Gateway:
         self.tokens = {caller: environ[variable].encode() for caller, variable in config.callers.items()}
         if len(set(self.tokens.values())) < len(self.tokens):  # one caller could pass for another
             raise SystemExit("invalid configuration: two callers have the same service token")
-        for name in ("httpx", "httpcore"):  # their request and connection logs name a backend's address (11 §4)
+        # Their request and connection logs name a backend's address (11 §4); the last two are the chat SDK's.
+        for name in ("httpx", "httpcore", "httpx2", "httpcore2"):
             logging.getLogger(name).setLevel(logging.WARNING)
         self.client = httpx.AsyncClient(transport=transport)
         self.chats = {
@@ -449,19 +451,31 @@ class Gateway:
         )
 
     def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[tuple[str, chat.Call]]]:
-        """Chat route `body.model` for `caller`, and its backends in order with what each is sent."""
+        """Chat route `body.model` for `caller`, and its backends in order with what each is sent. A request with tools
+        has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule 3)."""
         route = self.admitted(body.model, ChatRoute, caller)
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
         if body.max_tokens > route.max_tokens:
             raise ApiError("invalid_request", f"route {body.model} takes max_tokens up to {route.max_tokens}")
-        system, messages = chat.translated([(message.role, message.content) for message in body.messages])
-        backends = [(route.backend, route.model)] + [(other.backend, other.model) for other in route.fallback]
-        timeouts = route.timeouts.model_dump()
-        return route, [
-            (backend, chat.Call(model, route.effort, route.thinking, timeouts, system, messages, body.max_tokens))
-            for backend, model in backends
-        ]
+        if refusal := body.refusal():
+            raise ApiError("invalid_request", refusal)
+        system, messages = chat.translated(body.messages)
+        backends = [(route.backend, route.model)]
+        if not body.tools:
+            backends += [(other.backend, other.model) for other in route.fallback]
+        call = chat.Call(
+            model=route.model,
+            effort=route.effort,
+            thinking=route.thinking,
+            timeouts=route.timeouts.model_dump(),
+            system=system,
+            messages=messages,
+            max_tokens=body.max_tokens,
+            tools=chat.offered(body.tools),
+            choice=body.tool_choice,
+        )
+        return route, [(backend, replace(call, model=model)) for backend, model in backends]
 
     def fall_back(self, key: str, backend: str, error: ApiError, last: bool, correlation_id: str) -> None:
         """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,
@@ -492,7 +506,9 @@ class Gateway:
             choices=[
                 ChatChoice(
                     index=0,
-                    message=ChatMessage(role="assistant", content=answer.text),
+                    message=AssistantMessage(
+                        role="assistant", content=answer.text, tool_calls=answer.calls or None, replay=answer.replay
+                    ),
                     finish_reason=answer.finish,
                 )
             ],
@@ -521,7 +537,7 @@ class Gateway:
                 self.counts["ig_gateway_first_tokens_total", first] += 1
                 record.provider, record.model, created = backend, piece.model, int(time.time())
 
-                def chunk(delta: ChunkDelta, finish: chat.Finish | None = None, usage: ChatUsage | None = None) -> str:
+                def chunk(delta: ChunkDelta, finish: Finish | None = None, usage: ChatUsage | None = None) -> str:
                     choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
                     shaped = ChatChunk(
                         id=piece.id,
