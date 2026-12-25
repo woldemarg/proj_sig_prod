@@ -440,8 +440,8 @@ def embedded(
     try:
         gateway.check_route(call, profile)
         [vector] = gateway.vectors(call, profile, [text], input_type)
-        if not all(math.isfinite(value) for value in vector):
-            raise ValueError("the vector is not finite")
+        if not all(math.isfinite(value) for value in vector) or not any(vector):
+            raise ValueError("the vector is not finite, or has no direction")
     except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
         reason = failure.code if isinstance(failure, JobFailed) else type(failure).__name__
         log.warning("the question is not embedded: the search is lexical", extra={"code": reason})

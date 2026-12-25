@@ -362,7 +362,7 @@ Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model
 |---|---|---|
 | consumes job | `navigation.build_layout` | scope: run; input `{run_id, based_on_epoch}`; result `{run_id, levels, nodes, layout_profile}` |
 | emits | `navigation.layout.built.v1` | the result, appended in the transaction that sets the layout `ready` and switches `served` |
-| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
+| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query`, and `passage` for topics by subject (section 7.9) | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | calls | `description-api` | [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) |
 | reads | every `*_api` contract of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) | |
 
@@ -700,7 +700,7 @@ A start-up check compares the corpus's `embedding` profile with what the gateway
 `profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] In place of the
 start-up check, the comparison runs with each `hybrid` or `bridge` search, before its question is embedded, since
 corpora are bound after start-up. A search is answered by `lexical` when the route does not match, when the gateway
-fails or answers outside its contract (a vector that is not finite among it), or when it does not answer within
+fails or answers outside its contract (a vector that is not finite or is zero among it), or when it does not answer within
 `IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests. The
 search holds no database connection while it waits. The status endpoint reports what the database shows, an unbound
 or centring profile, and not the route (PL-45). [Proposed] The same holds

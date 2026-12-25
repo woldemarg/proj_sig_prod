@@ -376,9 +376,10 @@ def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_v
     other = Gateway()
     other.route |= {"model": "provider/model-b"}  # the route does not report the profile
     assert fallback(other) == lexical and other.requests == []  # the route is checked first
-    short = Gateway()
-    short.vector = lambda _: [1.0, 0.0]  # a vector of another dimension
-    assert fallback(short) == lexical
+    for vector in ([1.0, 0.0], [0.0] * 4):  # of another dimension; of no direction
+        odd = Gateway()
+        odd.vector = lambda _, vector=vector: vector  # type: ignore[misc]
+        assert fallback(odd) == lexical
     with connect(url) as admin:
         admin.execute(
             'UPDATE pipeline.profiles SET config = config || \'{"centring": "running_mean"}\''

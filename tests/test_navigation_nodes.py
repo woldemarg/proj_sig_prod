@@ -162,6 +162,47 @@ def test_topics_come_by_their_cosine_each_with_where_it_stands_in_the_served_run
 
 
 @needs_database
+def test_an_alias_that_moves_while_the_question_is_embedded_leaves_the_search_in_its_corpus(url: str) -> None:
+    mapped(url)
+    fake = Gateway()
+    fake.vector = lambda _: [1.0, 0.0, 0.0, 0.0]
+
+    def moved() -> None:
+        with connect(url) as admin:
+            admin.execute("UPDATE pipeline.corpus_aliases SET corpus_id = 'd' WHERE alias = 'live'")
+
+    with connect(url) as admin:
+        admin.execute("INSERT INTO pipeline.corpora (corpus_id, title) VALUES ('d', 't')")
+        admin.execute("INSERT INTO pipeline.corpus_aliases (alias, corpus_id, switched_by) VALUES ('live', 'c', 'op')")
+    with client(url, fake) as c:
+        want = find(c)
+        fake.during = moved
+        answer = c.post("/v1/corpora/live/nodes:search", headers=READER, json={"query": "some words"})
+    assert answer.json() == want and want["mode_used"] == "dense" and len(want["items"]) == 5
+
+
+@needs_database
+def test_a_search_sees_one_snapshot_while_the_active_run_retires_under_it(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    m = mapped(url)
+    fake = Gateway()
+    fake.vector = lambda _: [1.0, 0.0, 0.0, 0.0]
+    ranked = nodes.ranked
+
+    def retired(*args: Any) -> Any:  # between the topics and what the page shows of them
+        found = ranked(*args)
+        with connect(url) as admin:
+            admin.execute("UPDATE graph.growth_runs SET state = 'retired' WHERE growth_run = %s", (m.run,))
+        return found
+
+    with client(url, fake) as c:
+        want = find(c)
+        monkeypatch.setattr(nodes, "ranked", retired)
+        assert find(c) == want and len(want["items"]) == 5
+
+
+@needs_database
 def test_a_parent_keeps_the_ranking_to_the_nodes_under_it(url: str) -> None:
     m = mapped(url)
     fake = Gateway()
