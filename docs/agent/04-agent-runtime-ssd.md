@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed; the gateway's part, section 6.3 (AG-7), accepted on 2026-12-25 and being built by increment A4 ([plan](../plans/scope-and-tool-calling.md)) |
+| **Status** | Proposed; the gateway's part, section 6.3 (AG-7), is built ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts), [gate](../reports/scope-and-tool-calling.md)) |
 | **Service** | `agent` (new) |
 | **Deployable** | `agent-api` |
 | **Schema** | `agent` |

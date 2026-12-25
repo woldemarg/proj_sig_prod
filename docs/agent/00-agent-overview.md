@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed; the node descriptions it draws on (AG-4, AG-5) are built, and the decisions under its tools (AG-2, AG-3, AG-7, AG-11, AG-14) accepted |
+| **Status** | Proposed; the node descriptions it draws on (AG-4, AG-5) and the operations and the gateway's tool calling under its tools (AG-2, AG-3, AG-7, AG-11, AG-14) are built |
 | **Scope** | What a reader of the graph has today, the outside approaches considered, the agent in one page, principles, the decision register |
 | **Next** | [01 Toolset](01-toolset-ssd.md) |
 
@@ -351,8 +351,7 @@ Eight families of question. [Flows](05-reference-flows.md) walks one of each thr
 An accepted decision that changes the architecture, as AG-1 does, becomes a decision record in
 [`docs/ssd/adr`](../ssd/adr/README.md) when its increment starts. The others become a decision row (`PL-nn`) of the
 [traceability matrix](../ssd/traceability-matrix.md) in the pull request that builds them: AG-5 is PL-135 to PL-137,
-AG-4 is PL-138 to PL-146. AG-2, AG-3, AG-7, AG-11 and AG-14 are being built
-by increments A3 and A4 ([plan](../plans/scope-and-tool-calling.md)).
+AG-4 is PL-138 to PL-146, AG-2, AG-3, AG-11 and AG-14 are PL-148 to PL-155, and AG-7 is PL-160 to PL-163.
 
 ---
 

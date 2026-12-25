@@ -176,7 +176,11 @@ batch an epoch, with a retirement as the last, was served at each of its 63 epoc
 statistics file each ([report](../reports/lifelong-demo.md)). A1–A2 Node descriptions adds no stage; its gates held on
 2026-12-23 (A1) and 2026-12-24 (A2): on a copy of that corpus every node's passport counts its names by type, and a node
 is described from numbered sources in one call ([report](../reports/node-descriptions.md)). A3–A4 Scope and tool
-calling is in work by its [plan](../plans/scope-and-tool-calling.md) and adds no stage.
+calling adds no stage; its gates were read on 2026-12-25. A3's holds: on a copy of the same corpus every count, search
+and extract of 263 random scopes equals one made without the service ([report](../reports/scope-operations.md)). A4's
+holds but for one rule: the provider accepts every replayed turn and reads its history from its cache, and 2 of 32
+exchanges, asked for an answer without being told that no tool can be called, ended in none
+([report](../reports/scope-and-tool-calling.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the
