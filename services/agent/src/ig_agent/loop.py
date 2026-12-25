@@ -16,15 +16,16 @@ from itertools import count
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from ig_common.http import ApiError
+from ig_common.worker import JobFailed
 from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt, workspace
-from ig_agent.ledger import Checked, Ledger
+from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, TITLED, Earlier, closing, opening
-from ig_agent.profile import REPAIR, Profile
+from ig_agent.profile import REPAIR, Limits, Profile
 from ig_agent.results import LEAST, Result, clipped, failed
 from ig_agent.transcript import (
     Answer,
@@ -77,11 +78,20 @@ class State(TypedDict):
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
     last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
-    card: str  # the top of the map, which each context opens with
+    card: Result  # the top of the map, which each context opens with
     failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
     usage: Usage
     basis: Basis | None
+
+
+def shared(limits: Limits, calls: int) -> tuple[int, int]:
+    """Of so many calls of a reply, how many the step's bound holds, and the characters of each one's result: `LEAST` at
+    the least, while one that is not run takes its refusal. No call is held, and fewer than none, where there is no room
+    for as many refusals (§7.6)."""
+    room, refusal = limits.step_chars - OWN - calls * FRAME, len(NOT_RUN.content)
+    held = min(calls, (room - calls * refusal) // (LEAST - refusal))
+    return held, (room - (calls - held) * refusal) // max(1, held)
 
 
 @dataclass
@@ -114,14 +124,7 @@ class Turn:
         return round(characters / self.profile.context.chars_per_token)
 
     def held(self, calls: int) -> int:
-        """Of so many calls of a reply, those whose results the step's bound holds: each takes `LEAST` characters at
-        the least, and one that is not run its refusal. Negative where it does not hold as many refusals (§7.6)."""
-        refused = FRAME + len(NOT_RUN.content)
-        return min(calls, (self.room - calls * refused) // (LEAST - len(NOT_RUN.content)))
-
-    @property
-    def room(self) -> int:
-        return self.profile.limits.step_chars - OWN
+        return shared(self.profile.limits, calls)[0]
 
     @property
     def ends(self) -> float:
@@ -283,8 +286,8 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[Res
     elif of_notes(call):
         result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     else:
-        wait = max(0.0, min(limits.describe_seconds, turn.ends - began))
-        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait)
+        wait = min(limits.describe_seconds, turn.ends - began)
+        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, turn.store.look)
     return result, round((clock() - began) * 1000)
 
 
@@ -299,8 +302,7 @@ def results(runtime: Runtime[Turn], state: State) -> list[Result]:
     last are not run (§7.6)."""
     turn, usage, basis = runtime.context, state["usage"], state["basis"]
     calls, steps = state["reply"]["tool_calls"], begun(turn, state["reply"], usage.calls)
-    held = turn.held(len(calls))
-    share = (turn.room - len(calls) * FRAME - (len(calls) - held) * len(NOT_RUN.content)) // max(1, held)
+    held, share = shared(turn.profile.limits, len(calls))
     found = [NOT_RUN] * len(calls)
     for step in steps[:held]:
         runtime.stream_writer(step)
@@ -323,6 +325,12 @@ def results(runtime: Runtime[Turn], state: State) -> list[Result]:
     return found
 
 
+def unkept(turn: Turn, history: list[Message]) -> bool:
+    """Whether the last reply of a context is the second that reads, while the turn has written no note but its plan."""
+    reads = ["read" in [call["function"]["name"] for call in said.get("tool_calls") or []] for said in history]
+    return reads[-1] and sum(reads) == 2 and not {*turn.notes.wrote} - {workspace.PLAN}
+
+
 def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: list[str]) -> dict[str, Any]:
     """The next request: `more` appended, and the loop's own `lines` after it. Where a budget ended, or a fresh context
     is due, they say that the next reply is to write the notes."""
@@ -336,10 +344,13 @@ def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: lis
     elif size > turn.profile.context.handoff_tokens:
         change["last"] = "handoff"
         lines = [*lines, prompt.HANDOFF]
-    elif (near := turn.near(usage)) - state["noticed"]:
-        change["noticed"] = state["noticed"] | near
-        marks.append(turn.mark(usage, "notice", {f"{name}_left": left for name, left in turn.left(usage).items()}))
-        lines = [*lines, prompt.LEFT.format(**turn.left(usage))]
+    else:
+        if (near := turn.near(usage)) - state["noticed"]:
+            change["noticed"] = state["noticed"] | near
+            marks.append(turn.mark(usage, "notice", {f"{name}_left": left for name, left in turn.left(usage).items()}))
+            lines = [*lines, prompt.LEFT.format(**turn.left(usage))]
+        if unkept(turn, state["history"]):
+            lines = [*lines, prompt.KEEP]
     keep(runtime, usage, state["basis"], *marks)
     said = "\n".join(lines)
     if more and said:  # a message of its own after the results would teach the model to end its turn there (§6.3)
@@ -381,11 +392,12 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         log = turn.store.log(LAST)
+        lines = [prompt.MOVED] if newest([card], basis) != basis else []
     else:
-        result = carded(runtime, usage)
-        card, basis = result.content, newest([result], None)
+        card = carded(runtime, usage)
+        basis = newest([card], None)
         lines = moved(runtime, usage, turn.notes.basis(), basis)
-    said = opening(turn.question, card, turn.notes, turn.store.earlier(), log, turn.profile.context)
+    said = opening(turn.question, card.content, turn.notes, turn.store.earlier(), log, turn.profile.context)
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     return {"history": Overwrite(history), "last": "", "card": card, "basis": basis}
 
@@ -457,7 +469,7 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
     """The turn's answer, kept once each of its marks names what the session's tools gave, or a note of it (§7.5). One
     that does not is repaired once; what fails after that is taken out, and the answer says so."""
     turn, ledger = runtime.context, Ledger(runtime.context.store.refs())
-    found, copies = turn.notes.checked(state["reply"]["content"], ledger)
+    found, copies = turn.notes.checked(bracketed(state["reply"]["content"]), ledger)
     if found.failed and not state["failed"]:
         return Command(goto="repair", update={"failed": (found, copies)})
     if state["failed"] and found.bare:  # the marks came back without their answer
@@ -488,7 +500,7 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     cap = longer(turn, state["size"] + turn.tokens(REPAIR), 0)  # the answer may have needed as much
     try:
         change = final(runtime, state, history, cap, 0)
-    except ApiError:  # of the gateway: an answer is not lost for its marks
+    except ApiError, JobFailed:  # of the gateway: an answer is not lost for its marks
         return {}
     return change if answers(change["reply"]) else {}
 
@@ -529,6 +541,6 @@ def run(turn: Turn) -> Iterator[Step | Answer]:
     """The rows of the turn's transcript as they are made, a call's also as it begins, and its answer last. A turn that
     fails raises: `ApiError` or the gateway's `JobFailed`, or what the store raises of a turn that runs no longer."""
     start = {"history": [], "size": 0, "cap": turn.profile.limits.output_tokens, "reply": {}, "missed": False}
-    start |= {"last": "", "card": "", "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
+    start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
     backstop = {"recursion_limit": 3 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound
     yield from GRAPH.stream(start, context=turn, stream_mode="custom", config=backstop)

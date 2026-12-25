@@ -178,3 +178,70 @@ the results cut; the calls and the writes of notes refused, by tool and code; th
 hand-offs and the ends of a budget; the sets of calls that came with a sentence or a reasoning before them, the first
 of a turn apart from the later ones; the tokens of the tools and the system text as the gateway counts them, beside
 the estimate; seconds, tokens and the cost of a turn, from which the spend of the third gate is estimated again.
+
+### Results (2026-12-25 and 26)
+
+**Passed.** Blocks 1 and 2 held from the first. Block 3 was read five times: the first three failed rule 5, the first
+also rule 6, and the fourth and the fifth hold every rule. Four faults were found on the way and mended. The table is of
+the last build, on which all three blocks were read.
+
+| # | Read, on the last build | |
+|---|---|---|
+| 1 | holds | tools and system text take 20,062 characters in the two larger profiles and 12,735 in the smallest; the card takes 20,314 of 29,960, 11,920 of 11,960 and 2,924 of 2,960; no profile's rule fails |
+| 2 | holds | 28 of 28 walks under each of the two profiles; none of 784 calls failed, none was cancelled, no result passed its bound |
+| 3 | holds | 10 of 10 `answered` |
+| 4 | holds | 0 of 130 calls refused as `invalid_arguments` |
+| 5 | holds | 6 of the 7 turns wrote a note; the roster wrote none |
+| 6 | holds | 10 of 10 `grounded`, each citing something, two after a repair that kept their marks |
+
+**The five readings of block 3**, on the same ten questions:
+
+| | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|
+| turns `answered` | 10 | 10 | 10 | 10 | 10 |
+| calls, and those refused as `invalid_arguments` | 119, 2 | 140, 2 | 127, 4 | 150, 7 | 130, 0 |
+| of 7 turns, those that wrote a note | 0 | 0 | 2 | 5 | 6 |
+| writes of notes, and those refused | 0 | 0 | 4, 2 | 16, 10 | 13, 1 |
+| answers `grounded`, and those that cite something | 10, 9 | 9, 10 | 9, 10 | 10, 10 | 10, 10 |
+| repairs | 2 | 3 | 3 | 4 | 2 |
+| calls of the model | 54 | 60 | 63 | 77 | 63 |
+| prompt tokens, thousands, and the share read from the cache | 1,656, 82 % | 1,905, 83 % | 1,996, 84 % | 2,647, 87 % | 2,015, 84 % |
+| seconds a turn, median and most | 24, 68 | 24, 68 | 22, 57 | 36, 78 | 32, 51 |
+| USD | 0.073 | 0.084 | 0.084 | 0.104 | 0.084 |
+
+**What was wrong, and what mended it.**
+
+1. *No note was written.* The system text asked for notes "for a longer task", and the model said that its task was a
+   short one. After the first reading the text asked for them as the work goes, and nothing changed. After the second
+   it gave the reason, that what was read is gone once the answer is given; two turns then wrote one. After the third
+   the loop says it once itself, at the end of a second reading with nothing written down. Version 1 of the system text
+   was edited in its place, since no deployment has asked under it.
+2. *A reference without brackets was no source.* The overview of the first reading named its nodes in round brackets and
+   so cited nothing. A whole reference that an answer leaves outside a mark is now given its brackets and held to the
+   rule; and a run of neighbouring chunks, `chunk:12-15`, which the third reading brought, stands for each of them.
+3. *The model could not tell which chunk said what.* `read` joined the chunks of a document into one text and listed
+   their references beside it. On a document read whole the model wrote marks such as `[chunk:12 region]`, which are
+   refused: seven of sixteen writes at the fourth reading. Navigation now says where each chunk begins, and the text
+   comes chunk by chunk, each under its reference ([PL-173](../ssd/traceability-matrix.md)).
+4. *A source listed under the name of a chunk was refused* for its form, twice at the fourth reading. It is left out, as
+   a reference in the body stands for itself.
+
+**Beside the rules.**
+
+- **Navigation's timeout** cancelled no call in either block. The slowest call of block 2 took 0.84 s, that of the facet
+  by entity 0.37 s, with the stored degrees in the build.
+- **Calls refused for their arguments**, fifteen in the first four readings: a scope given as a bare clause, a word of
+  fewer than three letters or two words in one item of a `text` clause, a plan created anew, and what fault 4 names.
+  The refusal says what the field takes, and no turn had more than two in a row.
+- **Results cut.** Under the largest profile 74 of 102 readings, by their own bounds; under the second also 24 of 45
+  searches and 28 of 38 maps. With `window-32k`'s bounds and all nine tools, which it does not ship with, 25 of 28 walks
+  would hold: its card names no entity type, so a sweep by type has no way in.
+- **No hand-off, no end of a budget and no reply that was no answer** in fifty turns. The longest turn made 15 calls of
+  the model of its 40.
+- **What a reader sees before the calls.** At the last reading a sentence stood before 43 of 51 sets of calls, all
+  nine first ones among them, and a reasoning before 46. At the probe of A5.2 the later sets were mostly bare.
+- **The fixed prefix**, as the gateway counts it: 7,441 tokens against the estimate of 9,028 for the two larger
+  profiles, 5,000 against 5,698 for the smallest. The estimate errs high, as it is meant to.
+- **A follow-up** asked for what the session's first turn had read. Once that turn kept a note, the second answered from
+  it in two calls of the model, against three to eight before.
+- **The cost of a turn** is 0.0084 USD at the mean and 0.017 at the most, the roster's. The plan assumed 0.03.

@@ -12,12 +12,12 @@ from itertools import accumulate
 from typing import Annotated, Any, Literal, get_args
 
 from ig_common.http import ApiError
-from ig_common.scope import Ref, Scope, Strict
+from ig_common.scope import REFERENCE, Ref, Strict
 from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, ValidationError, WithJsonSchema
 
 from ig_agent import catalogue
-from ig_agent.catalogue import Described
-from ig_agent.ledger import UNKNOWN, Checked, Ledger
+from ig_agent.catalogue import Described, Scoped
+from ig_agent.ledger import FORMED, UNKNOWN, Checked, Ledger
 from ig_agent.profile import NOTE
 from ig_agent.results import Result, clipped, failed, fitted, spelt
 from ig_agent.transcript import Basis, Generated, Inclusion, NoteType, Source, StepRef, StoredNote, ToolStep
@@ -31,7 +31,8 @@ PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
 INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
 FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
 DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
-NO_NOTE = "no note to include"
+MARKED = re.compile(rf"{INCLUDED.pattern}|\[\[([^\[\]\n]+\.md)\]\]", re.MULTILINE)  # such a line, or a mark within one
+NO_NOTE, SHARED = "no note to include", "not alone on its line"
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
 
@@ -54,7 +55,7 @@ Passed = Annotated[
 
 
 class Named(Strict):
-    id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,50}$"), TEXT]
+    id: Annotated[str, StringConstraints(pattern=rf"^[A-Za-z0-9_-]{{1,50}}$|{REFERENCE}"), TEXT]
     resource: Annotated[Ref, TEXT]
 
 
@@ -86,7 +87,7 @@ class Create(Strict):
     ] = None
     tags: Annotated[list[Line], Field(max_length=20)] = []
     sources: Sources = []
-    scope: Annotated[Scope | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
+    scope: Annotated[Scoped | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
     continues: Annotated[str | None, Field(description="The full note that this one goes on from.")] = None
 
 
@@ -202,7 +203,7 @@ def whole(text: str, copies: list[Inclusion]) -> str:
     bodies = dict.fromkeys((one.under for one in copies), "")
     for one in copies:
         bodies[one.under] += f"\n\n{one.body}\n\n"
-    return INCLUDED.sub(lambda mark: bodies[mark[1]], text)
+    return INCLUDED.sub(lambda mark: bodies.get(mark[1], mark[0]), text)
 
 
 def entry(step: ToolStep) -> str:
@@ -220,7 +221,7 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
         raise refused("a note has a body")
     if DEFINED.search(body):
         raise refused("what a footnote stands for is defined in `sources`, not in the body")
-    own = [one for one in note.sources if one.id != one.resource]  # less those listed for a mark of the body before
+    own = [one for one in note.sources if not FORMED.search(one.id)]  # a reference in a mark stands for itself
     names = {f"^{one.id}": one.resource for one in own}
     if len(names) < len(own):
         raise refused("each of a note's sources has an id of its own")
@@ -241,7 +242,7 @@ def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
         raise refused(f"a note keeps a scope of {SCOPE} characters: name fewer references", "too_long")
     for ref in found.cited:
         if ref not in names.values():
-            names[f"^{ref}"] = ref  # its id is the reference, which that of no `Named` is
+            names[f"^{ref}"] = ref  # its id is the reference
     sources = [Source(id=name[1:], resource=ref, title=ledger.given[ref].title) for name, ref in names.items()]
     return note.model_copy(update={"body": body, "sources": sources, "updated_at": dt.datetime.now(dt.UTC)})
 
@@ -316,20 +317,24 @@ class Workspace:
 
     def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
         """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
-        cannot be included fails. Each note is copied once, under the first mark that reaches it, and a mark that is
-        left with none goes."""
+        cannot be included fails, and so does one that shares its line; one there that names no note is text. Each note
+        is copied once, under the first mark that reaches it, and a mark that is left with none goes."""
         found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
         def kept(mark: re.Match[str]) -> str:
-            path, notes = mark[1], self._included(mark[1])
+            path = mark[1] or mark[2]
+            if mark[2] and path not in self.notes:
+                return mark[0]
+            notes = self._included(path)
+            if mark[2] or not notes:
+                missing.append((path, SHARED if notes else NO_NOTE))
+                return ""
             new = [note for note in notes if note.path not in copies]
             for note in new:
                 copies[note.path] = Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
-            if not notes:
-                missing.append((path, NO_NOTE))
             return mark[0] if new else ""
 
-        said = INCLUDED.sub(kept, found.text)
+        said = MARKED.sub(kept, found.text)
         return replace(found, text=said, failed=[*found.failed, *missing]), [*copies.values()]
 
     def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:

@@ -321,7 +321,7 @@ Chunks for a question, optionally inside a scope.
 | | |
 |---|---|
 | Input | `query`, `mode` (`hybrid`, `bridge`, `lexical`; default `bridge`), `scope?`, `reach?` (`scope` or `corpus`, with a scope in `bridge` mode; default `scope`), `k` (100 at most [Existing]) |
-| Output | `results[]` `{chunk_ref, score, rank, role, via?, in_scope?, snippet, document: {ref, title, date, kind}}`, `mode_used`, `scope_size`, `basis` |
+| Output | `results[]` `{ref, score, rank, role, via?, in_scope?, snippet, document: {ref, title, date, kind}}`, `mode_used`, `scope_size`, `basis` |
 
 [Existing] Without a scope it is `POST /search` as built
 ([07 §7.3](../ssd/services/07-navigation-ssd.md#73-search)). With a scope, each part of the ranking is computed inside
@@ -451,7 +451,7 @@ Text, on purpose and within a budget.
 | | |
 |---|---|
 | Input | `refs?` (chunks and documents), `scope?`, `from?` (a chunk), `around?` (0 to 3; default 0), `max_chars` |
-| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
+| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], starts, text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
 
 - A **chunk** reference gives the chunk's text.
 - A **document** reference gives its current chunks in document order as one extract. With a `scope`, only the
@@ -459,6 +459,9 @@ Text, on purpose and within a budget.
   their section's text (`char_start`, `char_end`;
   [02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)), and a gap between two runs is marked. This
   is "the part of the document that belongs to this topic".
+- **Which chunk says what** is a part of the answer: `starts` holds the place in `text` where each chunk's part begins,
+  and the agent's tool gives the model the text chunk by chunk, under their references. A statement is then cited by
+  the chunk that makes it, also from a document read whole.
 - A **scope** without references gives the scope's text as one extract per document, documents by their share of the
   scope.
 - **On from a chunk.** With one document in `refs`, `from` names a chunk of it, and the extract begins there, in the
@@ -672,7 +675,8 @@ server are one code path with two callers.
    shown. `read` is the one exception: its text is bounded by its own `max_chars`, and its result by the profile's
    `read_chars`. The results of one step together stay within the profile's `step_chars`, so a call made beside many
    others returns less ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)).
-2. **Counts open it**: `scope_size`, `total`, `truncated`; and of a listing that is cut how many of its items fit.
+2. **Counts open it**: `scope_size`, `total`, `truncated`; and of a listing that is cut how many of its items fit, of a
+   level of the map what its form leaves out.
 3. **References are ready to use**: an item names itself in `ref`, with its name or title beside it. No vector, hash or
    internal sequence is returned. A document comes with its `date` and `kind` where its metadata holds them (section
    4.2), null where it does not: the model sees how recent a source is, and of what sort, without asking.

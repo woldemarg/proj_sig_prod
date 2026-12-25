@@ -6,9 +6,9 @@ from typing import Any
 import flows
 import pytest
 from agenttest import SHIPPED
-from ig_agent.loop import FRAME
+from ig_agent.loop import FRAME, NOT_RUN, OWN
 from ig_agent.profile import Profile
-from ig_agent.results import Result, failed
+from ig_agent.results import LEAST, Result, failed
 
 
 class Graph:
@@ -34,14 +34,18 @@ def test_a_clause_of_words_takes_their_beginnings_and_a_part_is_known_by_its_for
     assert flows.designations([said], but="the motor") == ["KX-4", "Bellows"]
 
 
-def test_the_calls_of_a_step_share_its_bound(profile: Profile) -> None:
+def test_the_calls_of_a_step_share_its_bound_and_those_it_does_not_hold_are_asked_again(profile: Profile) -> None:
     graph, limits = Graph(search={"results": []}, read={"extracts": []}), profile.limits
-    walk = flows.Walk(graph, profile)
-    walk.step(("search", {"query": "a"}), ("read", {"refs": ["chunk:1"]}))
-    walk.step(*[("read", {"refs": ["chunk:1"]})] * 3)
-    bounds = [bound for _, _, bound in graph.asked]
-    assert sorted(bounds[:2]) == sorted([limits.result_chars, min(limits.read_chars, limits.step_chars // 2 - FRAME)])
-    assert bounds[2:] == [limits.step_chars // 3 - FRAME] * 3 and walk.steps == 2
+    walk, read = flows.Walk(graph, profile), ("read", {"refs": ["chunk:1"]})
+    walk.step(("search", {"query": "a"}), read)
+    walk.step(*[read] * 3)
+    bounds, room = [bound for _, _, bound in graph.asked], limits.step_chars - OWN
+    assert sorted(bounds[:2]) == sorted([limits.result_chars, min(limits.read_chars, room // 2 - FRAME)])
+    assert bounds[2:] == [room // 3 - FRAME] * 3 and walk.steps == 2
+    small = flows.Walk(graph := Graph(read={"extracts": []}), Profile.model_validate(SHIPPED["window-32k"]))
+    assert len(small.step(*[read] * 8)) == 8 and small.steps == 2
+    room, bounds = small.limits.step_chars - OWN, [bound for _, _, bound in graph.asked]
+    assert bounds[:4] == [(room - 8 * FRAME - 4 * len(NOT_RUN.content)) // 4] * 4 and min(bounds) >= LEAST
 
 
 def test_a_name_is_taken_by_the_entities_that_carry_it(profile: Profile) -> None:
@@ -53,10 +57,28 @@ def test_a_name_is_taken_by_the_entities_that_carry_it(profile: Profile) -> None
         flows.forms(walk, "A")
 
 
+def test_a_follow_up_ends_with_a_text_unless_the_first_turn_read_all_there_is(profile: Profile) -> None:
+    def walked(*results: str) -> None:
+        graph = Graph(
+            map={"nodes": []},
+            find_entities={"entities": [{"ref": "entity:1", "match": "exact"}]},
+            facet={"items": [{"ref": "community:1"}]},
+            read=[{"extracts": [{"text": {"chunk:1": "T"}}]}, {"extracts": []}],
+            search={"results": [{"ref": ref} for ref in results]},
+        )
+        flows.follow_up(flows.Walk(graph, profile), ("A", "Part"))
+        assert graph.asked[-1][1]["scope"]["all"][-1] == {"not": {"in": ["chunk:1"]}}
+
+    walked()
+    with pytest.raises(flows.Stuck, match="no text"):
+        walked("chunk:2")
+
+
 @pytest.mark.parametrize(
     ("read", "held", "said"),
     [
-        ({"extracts": [{"chunks": ["chunk:1"], "text": "T"}]}, True, "focused: 1/1, 2, 4, 0, 0"),
+        ({"extracts": [{"text": {"chunk:1": "T"}}]}, True, "focused: 1/1, 2, 4, 0, 0"),
+        ({"extracts": [{"text": {"chunk:1": "T" * 100_000}}]}, False, "focused: 1/1, 2, 4, 0, 0"),  # past its bound
         ({"cut": "0 of 1 extracts fit", "extracts": []}, False, "{'no text': 1}"),
         (failed("invalid_arguments", "refs: no such reference", 1000), False, "{'invalid_arguments': 1}"),
         (failed("timeout", "too long", 1000), False, "{'timeout': 1}"),

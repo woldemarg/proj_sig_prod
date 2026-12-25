@@ -2,7 +2,7 @@
 counts first and references ready to use, and beside it what the caller keeps of it."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from itertools import accumulate
 from typing import Any, Protocol
@@ -10,7 +10,8 @@ from typing import Any, Protocol
 LEAST = 1000  # characters: the smallest bound that every result keeps to
 RESOLVED = 20  # of the references read as others, how many a result shows, within a quarter of its bound
 TITLE = 200  # characters of a title or a name in a result
-NARROWER = "ask in a narrower scope, or make fewer calls at once"
+FEWER = "make fewer calls at once"
+NARROWER = f"ask in a narrower scope, or {FEWER}"
 BARE = ("via", "parent", "community", "domain", "became", "links", "passages")  # keys of references without a name
 
 
@@ -41,6 +42,7 @@ class Call:
     ask: Ask
     bound: int  # characters of its result
     wait: float = 0  # seconds that a description may take to be written
+    look: Callable[[], object] = lambda: None  # called before each reading of that wait: what it raises ends the call
 
 
 def listed(ref: str, document: dict[str, Any] | None = None, read: bool = False, title: str | None = None) -> Any:
@@ -57,8 +59,8 @@ def given(part: Any) -> Iterator[dict[str, Any]]:
         if "ref" in part:
             yield listed(part["ref"], part.get("document"), "snippet" in part, part.get("title") or part.get("name"))
         for key, value in part.items():
-            if key in BARE and isinstance(value, str | list):
-                yield from map(listed, [value] if isinstance(value, str) else value)
+            if key in BARE:
+                yield from map(listed, [value] if isinstance(value, str) else value or [])
             elif key != "document":
                 yield from given(value)
     elif isinstance(part, list):
@@ -109,20 +111,26 @@ def fitted(
 ) -> tuple[str, int]:
     """The result `head` with as many of its `items` as keep it within `bound` characters, and their number; one that
     is cut says so, and `more`: what shows the others, or which these are."""
-    for shown in range(len(items), -1, -1):
-        cut = {"cut": f"{shown} of {len(items)} fit: {more}"} if shown < len(items) else {}
-        content = spelt(head | cut | {name: items[:shown]})
-        if len(content) <= bound:
-            break
-    return content, shown
+    whole = spelt(head | {name: items})
+    if len(whole) <= bound:
+        return whole, len(items)
+
+    def first(shown: int) -> str:
+        return spelt(head | {"cut": f"{shown} of {len(items)} {name} fit: {more}", name: items[:shown]})
+
+    room = bound - len(first(0)) - len(str(len(items)))  # what the number of those shown may take
+    shown = sum(end <= room for end in accumulate(len(spelt(one)) + 1 for one in items))
+    return first(shown), shown
 
 
-def listing(call: Call, answer: dict[str, Any], name: str, items: list[dict[str, Any]], **more: Any) -> Result:
+def listing(
+    call: Call, answer: dict[str, Any], name: str, items: list[dict[str, Any]], advice: str = NARROWER, **more: Any
+) -> Result:
     """The result that is a list: `items`, made of navigation's `answer`, after what it says of all of them, and
-    `more`."""
+    `more`; where they do not all fit, `advice` says what makes room."""
     opens, counts, others = sized(answer, call.bound)
     of_all = held({key: answer.get(key) for key in ("mode_used", "total", "truncated", "next_cursor")})
-    content, shown = fitted(opens | of_all | more, name, items, call.bound)
+    content, shown = fitted(opens | of_all | more, name, items, call.bound, advice)
     documents = {one["document"]["ref"] for one in items[:shown] if "document" in one}
     counts |= {name: shown} | ({"total": answer["total"]} if "total" in answer else {})
     counts |= {"documents": len(documents)} if documents else {}
@@ -132,5 +140,7 @@ def listing(call: Call, answer: dict[str, Any], name: str, items: list[dict[str,
 def failed(code: str, message: str, bound: int, retryable: bool = False) -> Result:
     """A failure as the model reads it: the common error object (10 §7), with what to do about one that may pass."""
     error = {"code": code, "message": clipped(message, min(1000, bound // 2))}  # its quotes may double in JSON
-    advice = "It was asked twice. Ask in a narrower scope, or go on with something else and ask again later."
+    advice = (
+        "It was asked twice. Ask in a narrower scope or for less, or go on with something else and ask again later."
+    )
     return Result(spelt({"error": error | ({"do": advice} if retryable else {})}), error=error)

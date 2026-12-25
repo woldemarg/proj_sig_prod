@@ -84,6 +84,33 @@ def test_a_note_may_cite_what_the_same_reply_reads() -> None:
     assert "not read: chunk:2" in refusal.message
 
 
+def test_a_context_that_reads_a_second_time_with_nothing_written_down_is_told_so_once() -> None:
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    said = lambda model: [str(body["messages"][-1]["content"]).endswith(prompt.KEEP) for body in model.sent]  # noqa: E731
+    turned(model := Model(reads, LOOK, reads, LOOK, reads, says("An answer.")))
+    assert said(model) == [False, False, False, True, False, False]
+    turned(model := Model(reads, calls(WRITE), reads, says("An answer.")))
+    assert not any(said(model))
+    turned(model := Model(reads, calls(("read", {"refs": ["chunk:1"]}), WRITE), says("An answer.")))
+    assert not any(said(model))
+    plan = calls(
+        ("read", {"refs": ["chunk:1"]}),
+        ("notes", {"command": "str_replace", "path": "plan.md", "old": "## Found", "new": "## Found\n\nSome."}),
+    )
+    refused = calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "create", "path": "a"}))
+    for idle in (
+        plan,
+        refused,
+        calls(("read", {"refs": ["chunk:1"]}), ("notes", {"command": "view", "path": "plan.md"})),
+    ):
+        turned(model := Model(reads, idle, says("An answer.")))  # nothing of what was read is in the notes
+        assert said(model) == [False, False, True]
+    turned(model := Model(reads, reads, says("An answer.")), profile(budget={"steps": 5, "notice": 0.3}))
+    assert said(model)[2] and "Left for this question" in model.sent[2]["messages"][-1]["content"]  # both are said
+    turned(model := Model(reads, reads, EMPTY, says(TABLE)), profile(budget={"steps": 4}))
+    assert not any(said(model)) and model.sent[2]["messages"][-1]["content"].endswith(prompt.BUDGET)
+
+
 def test_a_hand_off_goes_on_from_the_notes() -> None:
     long = lambda path, body: found() if path == "search" else extract("word " * 3000)  # noqa: E731
     reads = calls(("read", {"refs": ["chunk:1"]}))
@@ -132,6 +159,16 @@ def test_a_turn_that_gives_no_answer_keeps_its_notes() -> None:
     with pytest.raises(ApiError, match="no answer twice"):
         turned(Model(calls(("read", {"refs": ["chunk:1"]})), calls(WRITE), EMPTY), profile(budget=BRIEF), kept=kept)
     assert [*kept.held] == ["plan.md", "findings/t.md"] and kept.answer is None
+
+
+def test_a_reference_that_an_answer_leaves_bare_is_a_source_of_it_and_is_held_to_the_rule() -> None:
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    _, kept = turned(Model(reads, says("It is A (chunk:1).")))
+    answer = kept.answer
+    assert answer and answer.text == "It is A ([chunk:1])." and [one.ref for one in answer.citations] == ["chunk:1"]
+    model = Model(reads, says("It is A (chunk:1) or B (chunk:9)."), says("It is A [chunk:1]."))
+    turned(model)
+    assert "not read: chunk:9" in model.sent[-1]["messages"][-1]["content"]
 
 
 def test_the_mark_of_a_note_that_is_not_there_is_repaired_and_then_taken_out() -> None:

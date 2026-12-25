@@ -40,6 +40,7 @@ from ig_agent import loop, navigation, prompt
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR
 from ig_agent.transcript import Answer, Basis, ToolStep, WordsStep
 from ig_common.http import ApiError
+from ig_common.worker import JobFailed
 
 
 def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> None:
@@ -198,6 +199,29 @@ def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.Mo
     assert [step.error and step.error.code for step in steps] == [None, None, "not_run", "not_run", "not_run"]
     said = model.sent[1]["messages"][-1]["content"]
     assert said.endswith(prompt.BUDGET) and prompt.CROWDED not in said
+
+
+@pytest.mark.parametrize(("seconds", "wait"), [(600, 30), (20, 20)])
+def test_a_call_waits_for_a_description_no_longer_than_its_bound_and_the_turn(
+    seconds: int, wait: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, waits, kept = loop.catalogue.run, list[float](), Kept()
+
+    def waited(
+        graph: Any, name: str, given: Any, corpus: str, reader: Any, bound: int, wait: float = 0, *of: Any
+    ) -> Any:
+        waits.append(wait)
+        assert name == "map" or of == (kept.look,)  # a turn that is cancelled leaves the wait
+        return run(graph, name, given, corpus, reader, bound, wait, *of)
+
+    monkeypatch.setattr(loop, "clock", lambda: 0.0)
+    monkeypatch.setattr(loop.catalogue, "run", waited)
+    turned(
+        Model(LOOK, says("An answer.")),
+        profile(budget={"seconds": seconds}, limits={"describe_seconds": 30}),
+        kept=kept,
+    )
+    assert waits == [0, wait]  # the first reads the map, which nothing writes
 
 
 def test_a_model_whose_server_counts_no_tokens_runs_no_turn() -> None:
@@ -430,7 +454,7 @@ def test_an_answer_is_not_lost_where_the_gateway_fails_its_repair() -> None:
 
     def failing(body: dict[str, Any], until: float) -> dict[str, Any]:
         if len(script.sent) == 2:
-            raise ApiError(502, "upstream_error", "the model is out of reach", retryable=True)
+            raise JobFailed("upstream_error", "the model is out of reach", True)
         return script(body, until)
 
     kept, client = Kept(), navigation.Navigation(graph(small))

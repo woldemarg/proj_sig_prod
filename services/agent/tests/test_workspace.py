@@ -72,6 +72,13 @@ def test_a_note_is_written_with_its_sources_and_told_in_a_line() -> None:
     assert workspace.cited(note) == "So [chunk:2, chunk:1]. Also[entity:7]."
 
 
+def test_a_source_under_the_name_of_a_reference_is_that_reference_alone() -> None:
+    space, listed = made(), [{"id": "chunk:1", "resource": B}, {"id": "chunk:2", "resource": B}]
+    assert did(space, "create", **FINDING | {"body": "So [chunk:1].", "sources": listed})["done"] == "created"
+    [source] = space.notes["findings/x.md"].sources  # as a model lists the document that each chunk is in
+    assert (source.id, source.resource) == ("chunk:1", "chunk:1")
+
+
 def test_a_write_that_a_bound_holds_is_told_within_it_whatever_its_words() -> None:
     told = did(made(), "create", 1000, **FINDING | {"title": '"' * 200, "description": '"' * 200})
     assert told["done"] == "created" and told["index"].endswith("…")
@@ -88,7 +95,7 @@ WHY = {
         [{"id": "a", "resource": "chunk:x"}],
         [{"id": f"a{n}", "resource": "chunk:1"} for n in range(201)],
     ),
-    "scope": ({"mentions": ["entity:7"]}, {"all": [{"mentions": ["entity:x"]}]}),
+    "scope": ({"mentions": ["entity:x"]}, {"all": [{"mentions": ["entity:x"]}]}),
 }
 
 
@@ -415,6 +422,25 @@ def test_a_mark_of_a_note_that_cannot_be_included_fails() -> None:
     assert not found.bare and space.checked("[[findings/none.md]]\n[chunk:1]", LEDGER)[0].bare
 
 
+@pytest.mark.parametrize("line", ["So: {}", "- {}", "**{}**", "{}.", "{} [chunk:1]", "  {} {}", "| {} |"])
+def test_a_mark_of_a_note_that_shares_its_line_fails(line: str) -> None:
+    mark, space = "[[findings/x.md]]", made({})
+    found, copies = space.checked(f"A [chunk:1].\n{line.replace('{}', mark)}", LEDGER)
+    assert not copies and mark not in found.text
+    assert found.failed == [("findings/x.md", "not alone on its line")] * line.count("{}")
+    found, copies = space.checked(f"{mark}\n{line.replace('{}', mark)}", LEDGER)  # beside one that stands alone
+    assert [one.path for one in copies] == ["findings/x.md"] and found.text.startswith(f"{mark}\n")
+    assert len(found.failed) == line.count("{}")
+
+
+def test_a_mark_that_shares_its_line_and_cannot_be_included_says_so() -> None:
+    found, copies = made({}).checked("See [[plan.md]], and [[findings/none.md]].", LEDGER)
+    assert found.failed == [("plan.md", "no note to include")] and not copies
+    assert found.text == "See , and [[findings/none.md]]."  # no note of the session: text
+    found, copies = made({}).checked("[[a.md]] [[findings/x.md]]", LEDGER)  # that text, alone where the other was
+    assert found.text.strip() == "[[a.md]]" == workspace.whole(found.text, copies).strip()
+
+
 def test_a_mark_of_a_note_is_read_on_the_line_that_a_failed_source_leaves() -> None:
     found, copies = made({}).checked("So [chunk:1].\n\n[[findings/x.md]] [chunk:9]\n[[plan.md]] [3]", LEDGER)
     assert found.text == "So [chunk:1].\n\n[[findings/x.md]]\n" and [one.path for one in copies] == ["findings/x.md"]
@@ -454,7 +480,7 @@ def test_a_note_as_a_file_reads_back_as_it_was() -> None:
     odd = "A: \"b\" # c \u2028 \x85 'd' {e} \U0001f600"
     space = made(table("a", "A [chunk:1]."), {
         "title": odd, "tags": ["yes", "1", "[x]"], "resource": "entity:7", "continues": "findings/a.md",
-        "body": "One[^s].\n\n---\n\nTwo [chunk:2].", "scope": {"all": [ABOUT]},
+        "body": "One[^s].\n\n---\n\nTwo [chunk:2].", "scope": ABOUT,
         "sources": [{"id": "s", "resource": "chunk:1"}],
     })  # fmt: skip
     note = space.notes["findings/x.md"]

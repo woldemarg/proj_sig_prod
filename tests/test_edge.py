@@ -66,6 +66,10 @@ def test_every_credential_a_process_loads_is_a_secret_its_diagnostics_leave_out(
         assert {name for name in named if not fields[name].exclude} == set(), process.__name__
 
 
+def test_the_agent_ends_on_a_signal_though_a_thread_of_a_turn_still_waits_for_its_model() -> None:
+    assert load("compose.yaml")["services"]["agent"]["init"] is True  # as process 1 it would wait for that thread
+
+
 def load(name: str) -> dict[str, Any]:
     """A Compose file of `deploy/compose`, as written."""
     loaded: dict[str, Any] = yaml.safe_load(COMPOSE.with_name(name).read_text(encoding="utf-8"))
