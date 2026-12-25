@@ -315,7 +315,7 @@ where the fields of each answer and event are defined.
 |---|---|
 | request | `tools[]` `{type: "function", function: {name, description, parameters, strict?}}`, `parameters` a JSON Schema, `strict` true by default; `tool_choice`: `auto` (default with tools) or `none` |
 | request messages | an `assistant` message may carry `tool_calls[]` and `replay`; a `tool` message is `{role: "tool", tool_call_id, content, is_error?}` |
-| response | `choices[].message` gains `tool_calls[]` `{id, type: "function", function: {name, arguments}}`, `arguments` a JSON string, and `replay`; `finish_reason` gains `tool_calls` |
+| response | `choices[].message` gains `tool_calls[]` `{id, type: "function", function: {name, arguments}}`, `arguments` a JSON string, `replay` and `reasoning`; `finish_reason` gains `tool_calls` |
 | route | [Existing] `context_tokens`: the window of the route's model, in tokens, required of a chat route that names the caller `agent`. `GET /v1/routes` lists it, and the route's `max_tokens` |
 | callers | [Existing] `agent` is in the closed list of callers, in the contract file and in the gateway's code, beside `ingestion`, `navigation` and `description` |
 
@@ -361,10 +361,10 @@ Rules:
   (`stream: true` with `tools` is `invalid_request`). The `anthropic` adapter reads the provider's answer as a stream
   and returns it whole, so a long step does not sit on a silent connection; the `openai` one sends a plain request,
   which the route's read timeout bounds.
-- **A reply's reasoning is shown, and never sent back.** The assistant message gains `reasoning` in increment A5: on an
+- **A reply's reasoning is shown, and never sent back.** [Existing] The assistant message holds `reasoning`: on an
   `anthropic` backend the text of the reply's thinking blocks as the provider shows them, on an OpenAI-compatible one
-  the server's own reasoning field, null where there is none. It is for a reader; what returns to the model is `replay`,
-  unchanged.
+  the server's own reasoning field, absent where there is none. It is for a reader; what returns to the model is
+  `replay`, unchanged.
 - **The system text comes first.** With `tools`, the `system` messages come before the others: one after a message of
   another role is `invalid_request`, since it would change the prefix of every later request. A line of the loop's own,
   such as the budget notice, ends the `content` of the last result. [Reference] A message of its own after the results of

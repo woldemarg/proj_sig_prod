@@ -1,0 +1,83 @@
+# The agent as a service: the probe and the gates of increment A5 (epic #404)
+
+The plan is [`docs/plans/agent-service.md`](../plans/agent-service.md). The rules of each measurement are written here
+with their date before its first run. The report gives counts and codes only: no name, title or text of a corpus.
+
+## The probe: what a turn's reasoning shows (A5.2, issue #407)
+
+### Rules (2026-12-25, before the first call)
+
+**What is asked.** What a reader can be shown of a model's work between its tool calls. The provider returns the
+thinking of a turn as a block whose text is empty unless the request has it shown (`thinking.display`), and bills it the
+same either way. By the provider's reference `summarized` gives a summary on both of the gate's models; `updates`, which
+needs a beta header, gives the model's notes between calls and is listed for `claude-sonnet-5-5` alone; `omitted` is
+the default and gives nothing. In A4's gate 39 of 88 turns held a thinking block, each empty.
+
+**Run.** The block E6 of `tools/gateway/rounds.py`, through the gateway's app in its process, on a routes file kept
+outside the repository: one `anthropic` backend, `thinking: adaptive`, effort `medium`, the caller `agent`; first on the
+stack's configured chat model, `claude-haiku-5-5`, then on `claude-sonnet-5-5`. The corpus, the two tools and the
+questions are A4's, made up from a fixed seed: each question needs a list and then the texts it names. The system text
+asks for one sentence of intent before a set of calls, as the agent's will. Exchanges follow one another until ten turns
+of calls were read. At most 25 requests a model for a value, 50 in all.
+
+**Counted**, over the turns of calls: those that hold a thinking block; those whose `reasoning` holds text; those whose
+`content` holds text beside the calls; those with either.
+
+| # | Rule | What follows |
+|---|---|---|
+| 1 | `summarized` is asked for first. It gives text on at least 8 of 10 turns of calls | it is the value for that model |
+| 2 | It does not, and some turn that holds a thinking block shows none | on `claude-sonnet-5-5` the block is run once more with `updates`, by the same rule; the beta header is then named in the package's PR |
+| 3 | It does not, and every turn that holds a thinking block shows it: on the others the model did not think, and no value would show anything | `summarized` stands, since it costs nothing and shows what there is, and on that model the canvas rests on `content` |
+| 4 | Both models take one value | it is the default in the gateway's code; else it is a key of the route |
+| 5 | The adapter's first meeting with `claude-sonnet-5-5`: no replayed turn is refused, every turn goes back as it came, every request but an exchange's first reads the cache, every exchange ends in a text | the adapter stands as it is; a rule that fails is mended before the agent's loop is run on that model |
+
+**Reported, deciding nothing:** the exchanges whose text gives the right answer, seconds a request, tokens, the cost.
+
+### A sixth rule (2026-12-25, after both models were read and before its first call)
+
+**Why.** `claude-sonnet-5-5` answered every question, and at effort `medium` thought in none of its 15 turns: the
+questions are easy. Rule 5 holds as it is written, but the adapter has not yet sent one of that model's own thinking
+blocks back, with its signature and with the display that the gateway now asks for. The agent's questions are harder, so
+that would first happen inside the loop.
+
+**Run.** The same block on `claude-sonnet-5-5` with the route's effort at `high`, at most 19 requests, so that the
+probe stays within its 50. Nothing about the default is decided by it.
+
+| # | Rule | Passes when |
+|---|---|---|
+| 6 | A thinking block of that model goes back and is taken | at least one turn sent back holds one, equal to what came, and rule 5 holds. If no turn thinks at that effort either, the first live exchange of that model before gate 3 reads it |
+
+### Results (2026-12-25)
+
+46 requests that were answered, 0.15 USD at list prices. A first run sent 20 requests that the provider refused, since
+the tool was given no valid key; it measured nothing and is not counted. One value was asked for, `summarized`: by the
+provider's reference its text holds the notes that `updates` would show as well, and a turn that did not think has no
+block under any value.
+
+| Over the turns of calls | `claude-haiku-5-5`, `medium` | `claude-sonnet-5-5`, `medium` | `claude-sonnet-5-5`, `high` |
+|---|---|---|---|
+| exchanges, requests | 5, 16 | 5, 15 | 5, 15 |
+| turns of calls | 11 | 10 | 10 |
+| hold a thinking block | 7 | 0 | 0 |
+| of them, show it in `reasoning` | 7 | – | – |
+| hold text beside the calls | 8 | 5 | 7 |
+| hold either | 9 | 5 | 7 |
+| exchanges that gave the right answer | 5 of 5 | 5 of 5 | 5 of 5 |
+| seconds a request, median and most | 2.5, 3.8 | 1.9, 2.9 | 1.9, 3.3 |
+| USD | 0.006 | 0.088 | 0.056 |
+
+The third run cost less than the second, since it began with the prefix the second had put in the cache.
+
+| # | Read | |
+|---|---|---|
+| 1 | not met by either model: 7 of 11 turns, and none | rules 2 and 3 decide |
+| 2 | does not apply: no turn held a thinking block without its text | `updates` is not asked for, and no beta header is sent |
+| 3 | applies to both. The first model showed each of its 7 blocks; the second had none to show, so that a block of it shows text is the provider's reference's word and was not seen here | `summarized` stands, and the canvas rests on `content` for the other turns |
+| 4 | both models take one value | `summarized` is the default in the gateway's code, for a request with tools on a route that thinks |
+| 5 | holds: 10 of 10 replays accepted, 15 of 15 turns sent back as they came, 10 of 10 later requests read the cache, 5 of 5 exchanges ended in a text | the adapter stands |
+| 6 | not met: at `high` no turn thought either, and the tool's own line for it, "a thinking block goes back in one of them at least", fails in both runs of that model. The other parts of rule 5 hold again | that a thinking block of `claude-sonnet-5-5` shows its text and is taken back is read in that model's first live exchange, before gate 3 |
+
+**What it means for the page.** On easy questions a turn often has nothing to show beside its calls: 2 of 11 turns on the
+first model, 5 and 3 of 10 on the second. Both said a sentence before the first set of calls and tended to leave it out
+before the second, though the system text asks for one before "a set of tool calls". The agent's system text (A5.8) says
+that the later sets have one too, and gate 2 counts it. A turn that has neither shows its calls alone, which is no error.

@@ -29,6 +29,7 @@ class Piece:
     id: str
     model: str
     text: str
+    reasoning: str = field(default="", kw_only=True)  # what the provider shows of it, in a request with tools
 
 
 @dataclass(frozen=True)
@@ -58,18 +59,19 @@ def turned(
     backend: str,
 ) -> Answer:
     """The turn `said` of a request with tools, which stopped for `stop`: with its `calls` and, as the replay, the
-    provider's `message`. One that the cap cut has its text alone, and its calls are not read, since the cut may be
+    provider's `message`. One that the cap cut has its words alone, and its calls are not read, since the cut may be
     inside one. A finished one may be empty, and has nothing to send back; its calls tell a turn of calls, which some
     servers end with `stop`. One that did not finish is an upstream error, which the caller may retry."""
     if stop == "content_filter":
         raise declined(backend)
     if stop == "length":
-        return Answer(said.id, said.model, said.text, "length", usage)
+        return Answer(said.id, said.model, said.text, "length", usage, reasoning=said.reasoning)
     made = list(calls)
     if stop != "stop" and not (made and stop == "tool_calls"):
         raise ApiError("upstream_error", f"the turn of backend {backend} did not finish: {stop}")
     replay = message if said.text or made else None
-    return Answer(said.id, said.model, said.text, "tool_calls" if made else "stop", usage, made, replay)
+    finish: Finish = "tool_calls" if made else "stop"
+    return Answer(said.id, said.model, said.text, finish, usage, made, replay, reasoning=said.reasoning)
 
 
 def falls_back(error: ApiError) -> bool:

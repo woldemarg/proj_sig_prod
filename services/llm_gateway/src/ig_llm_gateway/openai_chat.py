@@ -4,7 +4,8 @@ speaks the OpenAI chat API, whole, streamed or with tools, over the gateway's ow
 The contract is in that API's shape, so a request goes out field for field, `temperature` included. What the shape has
 no place for is not sent: a route's `effort` and `thinking`, and a tool result's `is_error`, whose content says it. A
 turn goes back as the message object the server sent, every field of it, so a server's own field, such as its reasoning,
-returns to it. A tool is not marked strict: which servers enforce a schema differs, and the caller checks the arguments.
+returns to it; that one is also the turn's `reasoning`, for a reader. A tool is not marked strict: which servers enforce
+a schema differs, and the caller checks the arguments.
 ponytail: a turn with tools is one plain request, so the route's read timeout bounds the whole turn; read as a stream,
 its calls put together from their parts, when a server's turns outlast it.
 """
@@ -49,7 +50,7 @@ def translated(model: str, request: ChatRequest) -> dict[str, Any]:
     messages = [
         message.replay
         if message.role == "assistant" and message.replay
-        else message.model_dump(exclude_none=True, exclude={"is_error", "replay", "tool_calls"})
+        else message.model_dump(exclude_none=True, exclude={"is_error", "replay", "reasoning", "tool_calls"})
         for message in request.messages
     ]
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": request.max_tokens}
@@ -85,11 +86,17 @@ def spoken(part: dict[str, Any], backend: str) -> str:
     return text
 
 
+def reasoned(message: dict[str, Any]) -> str:
+    """What a server shows of its model's reasoning, in the field it has for it: the API itself names none."""
+    shown = message.get("reasoning") or message.get("reasoning_content")
+    return shown if isinstance(shown, str) else ""
+
+
 def answered(answer: dict[str, Any], model: str, backend: str, tools: bool) -> Answer:
     """The server's whole `answer` in the gateway's terms, to a request with `tools` or without."""
     [choice] = answer["choices"]
     message, stop, usage = choice["message"], choice.get("finish_reason"), counted(answer.get("usage"))
-    said = Piece(*headed(answer, model), spoken(message, backend))
+    said = Piece(*headed(answer, model), spoken(message, backend), reasoning=reasoned(message))
     if not tools:
         return Answer(said.id, said.model, said.text, finished(stop, bool(said.text), backend), usage)
     calls = (

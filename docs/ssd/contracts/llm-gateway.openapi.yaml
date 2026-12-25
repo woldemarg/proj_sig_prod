@@ -295,6 +295,12 @@ components:
             The provider's own message of the turn, opaque to the caller, in the answer to every request with tools
             whose turn finished with text or calls. A turn sent back with `tool_calls` needs it; one that `max_tokens`
             cut, or that is empty, is not sent back.
+        reasoning:
+          type: string
+          description: >
+            What the provider shows of the model's reasoning in this turn, for a reader: in the answer to a request
+            with tools, absent where the provider shows none. In a turn sent back it is not read: what returns to the
+            model is `replay`.
     ToolMessage:
       type: object
       required: [role, tool_call_id, content]

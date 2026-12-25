@@ -1,4 +1,4 @@
-"""The A4 gate's tool (`tools/gateway/rounds.py`): its questions, what it reads from the wire, and its five blocks run
+"""The A4 gate's tool (`tools/gateway/rounds.py`): its questions, what it reads from the wire, and its blocks run
 against the stub's scripted model."""
 
 import json
@@ -37,29 +37,65 @@ def test_a_tool_answers_a_bad_call_as_an_error_and_a_chain_leads_through_its_doc
     assert read == [document.ref for document in made_up.documents()[: made_up.CHAIN]]
 
 
-def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.fixture
+def named(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a run of the tool reads of its process, and puts there."""
     monkeypatch.setattr(chat, "client", chat.client)  # the tool puts its own in place
     monkeypatch.setattr(rounds, "LEAST", 1000)  # the stub counts words
     monkeypatch.setenv("IG_KEY", "k")
     monkeypatch.setenv("IG_TOKEN", "t")
-    routes = tmp_path / "routes.json"
-    out = tmp_path / "out"
+
+
+def routed(path: Path, url: str) -> dict[str, Any]:
+    """The routes file at `path`: the route `agent` on the stub at `url`."""
+    route = {"capability": "chat", "backend": "b", "model": "agent", "max_concurrency": 1, "max_tokens": 4096}
+    route |= {"timeouts": dict.fromkeys(("connect", "read", "write", "pool"), 5), "callers": ["agent"]}
+    route |= {"context_tokens": 9000, "effort": "low", "thinking": "adaptive"}
+    backend = {"type": "anthropic", "base_url": url, "key_variable": "IG_KEY"}
+    config = {"backends": {"b": backend}, "callers": {"agent": "IG_TOKEN"}, "routes": {"agent": route}}
+    path.write_text(json.dumps(config))
+    return config
+
+
+@pytest.mark.usefixtures("named")
+def test_the_probe_reads_ten_turns_of_calls_for_what_they_show_and_stops_at_its_own_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    routes, out = tmp_path / "routes.json", tmp_path / "out"
+    monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "E6"])
     with serving(stub.create(3)) as url:
-        route = {"capability": "chat", "backend": "b", "model": "agent", "max_concurrency": 1, "max_tokens": 4096}
-        route |= {"timeouts": dict.fromkeys(("connect", "read", "write", "pool"), 5), "callers": ["agent"]}
-        route |= {"context_tokens": 9000, "effort": "low", "thinking": "adaptive"}
-        backend = {"type": "anthropic", "base_url": url, "key_variable": "IG_KEY"}
-        config = {"backends": {"b": backend}, "callers": {"agent": "IG_TOKEN"}, "routes": {"agent": route}}
-        routes.write_text(json.dumps(config))
+        routed(routes, url)
+        assert rounds.main() == 1  # the stub keeps no cache
+        shown = "E6: of 10 turns of calls 10 hold thinking, 10 show it, 10 say what they look for, 10 do either"
+        assert shown in capsys.readouterr().out
+        wires = sorted((out / "wire").iterdir())
+        assert len(wires) == 15 and all(rounds.INTENT.strip() in wire.read_text(encoding="utf-8") for wire in wires)
+        for beside in (["E1", "E6"], ["E6", "E6"]):  # its cap, its count and its system text are the run's
+            monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), *beside])
+            with pytest.raises(SystemExit, match="E6 is run alone"):
+                rounds.main()
+        assert len(list((out / "wire").iterdir())) == 15
+        monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "E6"])
+        monkeypatch.setattr(rounds, "PROBE", 4)
+        with pytest.raises(SystemExit, match="the cap of 19 requests is spent"):
+            rounds.main()
+
+
+@pytest.mark.usefixtures("named")
+def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    routes, out = tmp_path / "routes.json", tmp_path / "out"
+    with serving(stub.create(3)) as url:
+        config = routed(routes, url)
         monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out)])
         assert rounds.main() == 1  # the stub keeps no cache
         said = capsys.readouterr().out
-        assert "FAILS  every later request of E1, E2 reads the cache (0 of 44)" in said and said.count("FAILS") == 1
+        assert "FAILS  every later request of E1, E2, E6 reads the cache (0 of 44)" in said and said.count("FAILS") == 1
         assert "holds  every request that replays a turn is accepted (81 of 81)" in said
-        assert "holds  every exchange of E1, E2, E4 ends in a text (32 of 32)" in said
-        assert "holds  every turn goes back as it came, thinking among them (110 of 110)" in said
+        assert "holds  every exchange of E1, E2, E4, E6 ends in a text (32 of 32)" in said
+        assert "holds  every turn goes back as it came (110 of 110)" in said
+        assert "holds  a thinking block goes back in one of them at least (1 of 1)" in said
         assert "holds  240 requests at most (184 of 184)" in said
         assert "holds  every answer asked for without tools is a whole text (20 of 20)" in said
         assert "accepted: {'4 of 4 strict': True, '0 of 4 strict': True, '2 of 4 strict': True}" in said
@@ -75,7 +111,7 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         with pytest.raises(SystemExit, match="an openai backend"):
             rounds.main()
         assert not (tmp_path / "other" / "rounds.jsonl").exists()
-        backend["type"] = "anthropic"
+        config["backends"]["b"]["type"] = "anthropic"
         routes.write_text(json.dumps(config))
 
         monkeypatch.setattr(rounds, "CAP", 184)
@@ -88,7 +124,7 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         path = out / "wire" / f"{number}.json"
         path.write_text(path.read_text().replace("toolu_", "other_"))
     rounds.judged(out)
-    assert "holds  every turn goes back as it came, thinking among them (116 of 116)" in capsys.readouterr().out
+    assert "holds  every turn goes back as it came (116 of 116)" in capsys.readouterr().out
     wires = sorted((out / "wire").glob("*.json"))
     assert len(wires) == 190 and "x-api-key" not in wires[0].read_text().lower()
 
@@ -107,16 +143,13 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
     rounds.judged(out)
     said = capsys.readouterr().out
     assert "FAILS  every answer asked for without tools is a whole text (20 of 21)" in said
-    assert "FAILS  every exchange of E1, E2, E4 ends in a text (34 of 35)" in said
+    assert "FAILS  every exchange of E1, E2, E4, E6 ends in a text (34 of 35)" in said
 
     path = out / "wire" / "2.json"  # a turn that went back changed
     wire = json.loads(path.read_text())
     wire["request"]["messages"][1]["content"][0]["signature"] = "another"
     path.write_text(json.dumps(wire))
-    assert (
-        not rounds.judged(out)
-        and "FAILS  every turn goes back as it came, thinking among them (115 of 116)" in capsys.readouterr().out
-    )
+    assert not rounds.judged(out) and "FAILS  every turn goes back as it came (115 of 116)" in capsys.readouterr().out
 
     with (out / "rounds.jsonl").open("a") as file:  # a replayed turn refused, by the gateway: nothing was sent
         line = {"block": "E1", "exchange": "1", "round": 2, "run": 0, "wire": None, "replays": 1, "status": 400}
@@ -124,11 +157,13 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
     rounds.judged(out)
     said = capsys.readouterr().out
     assert "FAILS  every request that replays a turn is accepted (85 of 86)" in said
-    assert "thinking among them (115 of 116)" in said
+    assert "every turn goes back as it came (115 of 116)" in said
     for path in (out / "wire").iterdir():
         path.write_text(path.read_text().replace('"thinking"', '"musing"'))
     rounds.judged(out)
-    assert "FAILS  every turn goes back as it came, thinking among them (0 of 116)" in capsys.readouterr().out
+    said = capsys.readouterr().out  # neither the turns nor the answers hold a thinking block now
+    assert "FAILS  a thinking block goes back in one of them at least (0 of 1)" in said
+    assert "FAILS  every turn goes back as it came (115 of 116)" in said
 
 
 def test_a_later_request_is_one_of_a_later_round_that_was_answered(
@@ -144,7 +179,7 @@ def test_a_later_request_is_one_of_a_later_round_that_was_answered(
         rounds.judged(tmp_path)
         return next(said for said in capsys.readouterr().out.splitlines() if "reads the cache" in said)
 
-    rule = "every later request of E1, E2 reads the cache"
+    rule = "every later request of E1, E2, E6 reads the cache"
     assert read((1, 503, 0), (1, 200, 0), (2, 200, 8), (3, 200, 8)) == f"holds  {rule} (2 of 2)"
     assert read((1, 200, 0), (2, 503, 0), (2, 503, 0), (2, 503, 0)) == f"unread {rule} (0 of 0)"
     assert read((1, 200, 0), (2, 200, 0), (3, 200, 8)) == f"FAILS  {rule} (1 of 2)"
@@ -199,7 +234,7 @@ def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a
         path.unlink()
     capsys.readouterr()
     assert rounds.judged(tmp_path / "none")  # nothing to read is no failure, and nothing holds
-    assert capsys.readouterr().out.count("unread") == 6
+    assert capsys.readouterr().out.count("unread") == 7
     usage["prompt_tokens"] = rounds.LEAST - 1
     with pytest.raises(SystemExit, match="fewer than 6144 tokens"):
         sent.clear()
