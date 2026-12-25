@@ -47,6 +47,7 @@ services:
               "-v", "description=${IG_DESCRIPTION_DB_PASSWORD:-description}",
               "-v", "navigation=${IG_NAVIGATION_DB_PASSWORD:-navigation}",
               "-v", "navigation_reader=${IG_NAVIGATION_READER_DB_PASSWORD:-navigation_reader}",
+              "-v", "agent=${IG_AGENT_DB_PASSWORD:-agent}",
               "-f", "/credentials.sql"]
     environment:
       PGHOST: postgres
@@ -177,7 +178,21 @@ services:
     depends_on:
       credentials: { condition: service_completed_successfully }
 
-  proxy:  # the edge (11 §6, PL-36): a token per role names a fixed identity; routes to the three APIs and diagnostics
+  agent:  # questions over a corpus that binds an `agent` profile (13); behind the proxy, no port published
+    <<: *hardened
+    build: { context: ../.., args: { PACKAGE: ig-agent } }
+    command: ["python", "-m", "ig_agent"]
+    environment:
+      IG_DATABASE_URL: postgresql://agent:${IG_AGENT_DB_PASSWORD:-agent}@postgres:5432/insightgraph
+      IG_AGENT_HTTP_HOST: 0.0.0.0
+    restart: unless-stopped
+    healthcheck:
+      <<: *probe
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8087/ready')"]
+    depends_on:
+      credentials: { condition: service_completed_successfully }
+
+  proxy:  # the edge (11 §6, PL-36): a token per role names a fixed identity; routes to the four APIs and diagnostics
     <<: *hardened
     image: caddy:2.11.9-alpine
     user: "65534:65534"  # nobody: the image names no user of its own
@@ -222,6 +237,7 @@ services:
       IG_GATEWAY_TOKEN_INGESTION: ${IG_GATEWAY_TOKEN_INGESTION:-ingestion}
       IG_GATEWAY_TOKEN_NAVIGATION: ${IG_GATEWAY_TOKEN_NAVIGATION:-navigation}
       IG_GATEWAY_TOKEN_DESCRIPTION: ${IG_GATEWAY_TOKEN_DESCRIPTION:-description}
+      IG_GATEWAY_TOKEN_AGENT: ${IG_GATEWAY_TOKEN_AGENT:-agent}
     volumes:
       - ./gateway.json:/config/gateway.json:ro
     networks: [default, models]

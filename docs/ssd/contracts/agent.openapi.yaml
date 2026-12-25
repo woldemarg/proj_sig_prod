@@ -4,7 +4,7 @@ info:
   version: 1.0.0-proposed
   summary: Questions over a corpus, answered by an agent that works through its graph; its sessions, turns and notes.
   description: >
-    Proposed contract. Specified in services/13-agent-ssd.md, section 6.1; until that document exists, in
+    Proposed contract. Specified in services/13-agent-ssd.md, section 6; what is not built yet, in
     docs/agent/04-agent-runtime-ssd.md, section 6.1. Every /v1 operation needs the identity headers of 10 §9 and the
     role `reader`; a session belongs to the user who opened it, and any other user's is `not_found`. A request may
     carry `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a
@@ -25,7 +25,6 @@ paths:
     get:
       tags: [operations]
       operationId: health
-      x-implemented-in: A5.1
       description: The process is alive.
       responses:
         '200':
@@ -38,7 +37,6 @@ paths:
     get:
       tags: [operations]
       operationId: ready
-      x-implemented-in: A5.1
       description: The database is reachable and migrated to the schema this release reads (13 §9).
       responses:
         '200':
@@ -52,7 +50,6 @@ paths:
     get:
       tags: [operations]
       operationId: metrics
-      x-implemented-in: A5.1
       description: Metrics in the Prometheus text format.
       responses:
         '200':
@@ -65,7 +62,6 @@ paths:
     get:
       tags: [operations]
       operationId: diagnostics
-      x-implemented-in: A5.1
       description: >
         (`operator`) The version of each of the process's own packages and its effective configuration, every
         credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
@@ -87,7 +83,6 @@ paths:
     get:
       tags: [sessions]
       operationId: listSessions
-      x-implemented-in: A5.1
       description: The caller's sessions in the corpus, the one last used first.
       security:
         - userId: []
@@ -110,7 +105,6 @@ paths:
     post:
       tags: [sessions]
       operationId: createSession
-      x-implemented-in: A5.1
       description: >
         Opens a session. Errors: `conflict` (the corpus binds no `agent` profile, `details` giving the `kind`; or the
         key was used with another request), `not_found` (no such corpus).
@@ -145,7 +139,6 @@ paths:
     get:
       tags: [sessions]
       operationId: getSession
-      x-implemented-in: A5.1
       description: The session, its turns in brief and its workspace's index.
       security:
         - userId: []
@@ -165,7 +158,6 @@ paths:
     delete:
       tags: [sessions]
       operationId: deleteSession
-      x-implemented-in: A5.1
       description: >
         Deletes the session with its turns and its notes. A turn that is running stops before its next call and
         stores nothing.
@@ -413,7 +405,7 @@ components:
       type: object
       additionalProperties: false
       properties:
-        title: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        title: { type: [string, 'null'], minLength: 1, maxLength: 200, pattern: '^[^\x00]*$' }
     SessionCreated:
       type: object
       required: [session_id]
@@ -473,7 +465,7 @@ components:
       additionalProperties: false
       required: [question]
       properties:
-        question: { type: string, minLength: 1, maxLength: 2000 }
+        question: { type: string, minLength: 1, maxLength: 2000, pattern: '^[^\x00]*$' }
     TurnAccepted:
       type: object
       required: [turn_id]

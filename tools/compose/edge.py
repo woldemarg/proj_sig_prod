@@ -3,7 +3,7 @@
     docker compose -f deploy/compose/compose.yaml up --wait --build
     uv run --no-project --with httpx --with pyyaml python tools/compose/edge.py
 
-- Every `/v1/` operation of the three committed OpenAPI files reaches its own service, the custom verbs and navigation's
+- Every `/v1/` operation of the four committed OpenAPI files reaches its own service, the custom verbs and navigation's
   later sub-resources among them: the proxy names the service that answered in `X-Upstream`.
 - A request without a role token, or with a service's gateway token, is refused in the error body of 10 §7 with its
   correlation id, as a path without a route is.
@@ -42,8 +42,23 @@ API = os.environ.get("IG_API_URL", "http://127.0.0.1:8080")
 ROLES = ("admin", "operator", "curator", "reader")
 TOKENS = {role: os.environ.get(f"IG_PROXY_TOKEN_{role.upper()}", f"dev-{role}") for role in ROLES}
 GATEWAY = [os.environ.get(f"IG_GATEWAY_TOKEN_{s.upper()}", s) for s in ("ingestion", "navigation")]  # as Compose
-UPSTREAMS = {"coordinator": "coordinator:8080", "ingestion": "ingestion:8081", "navigation": "navigation:8084"}
-PROCESSES = ("coordinator", "ingestion", "graph", "entity", "analytics", "description", "navigation", "llm-gateway")
+UPSTREAMS = {
+    "coordinator": "coordinator:8080",
+    "ingestion": "ingestion:8081",
+    "navigation": "navigation:8084",
+    "agent": "agent:8087",
+}
+PROCESSES = (
+    "coordinator",
+    "ingestion",
+    "graph",
+    "entity",
+    "analytics",
+    "description",
+    "navigation",
+    "agent",
+    "llm-gateway",
+)
 CORPUS = f"/v1/corpora/edge-{uuid.uuid4().hex[:8]}"  # a corpus no run has made, even one that failed
 METHODS = {"get", "put", "post", "patch", "delete"}
 

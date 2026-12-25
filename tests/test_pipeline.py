@@ -510,10 +510,11 @@ def test_each_function_is_executable_by_its_callers_and_no_other_role_reads_the_
             f"SELECT p.proname, r, has_function_privilege(r, p.oid, 'EXECUTE') FROM ({functions}) f"
             " JOIN pg_proc p USING (oid), unnest(%s::text[]) r"
         )
-        rights = admin.execute(executable.encode(), (services,)).fetchall()
-        assert len(rights) == 17 * len(services)  # the seventeen functions of 09 §3.1
+        rights = admin.execute(executable.encode(), ([*services, "agent"],)).fetchall()
+        assert len(rights) == 17 * (len(services) + 1)  # the seventeen functions of 09 §3.1
         for name, role, allowed in rights:
-            assert allowed == (role in CALLERS.get(name, set(services))), (name, role)
+            registers = (name, role) == ("register_profile", "agent")  # the service that runs no job
+            assert allowed == (role in CALLERS.get(name, set(services)) or registers), (name, role)
         public = f"SELECT count(*) FROM ({functions}) f, pg_proc p, aclexplode(p.proacl) a"
         public += " WHERE p.oid = f.oid AND a.grantee = 0"  # an explicit list: no grant to PUBLIC, no default ACL
         assert admin.execute(public.encode()).fetchone() == (0,)

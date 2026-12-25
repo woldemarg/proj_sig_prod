@@ -45,7 +45,9 @@ The task brief proposed seven services plus orchestration. The table records wha
 | 3.8 Workflow Orchestration and Messaging | kept as **one small coordinator on PostgreSQL** | `coordinator` | A fixed pipeline with ordered stages needs central scheduling and one place to see progress; it does not need a broker or a workflow engine at the stated scale. [ADR 0003](adr/0003-orchestration-and-messaging.md). |
 
 Net result: eight components, the same number as the brief, with two responsibilities the brief did not name (the
-latent layer; node descriptions) given explicit owners.
+latent layer; node descriptions) given explicit owners. [Proposed, PL-165] A ninth, `agent`, answers questions over
+the graph; the brief did not ask for it, and the owner added it on 2026-12-25
+([ADR 0012](adr/0012-question-answering-agent.md)).
 
 ---
 
@@ -61,6 +63,7 @@ Full definitions are in the service SSDs. This table is the summary every SSD mu
 | `analytics` | Compute structures over the whole graph. | analytics runs, the attractor supergraph, communities and hierarchy, lineage, topology health reports | modifying the graph; descriptions; layout |
 | `description` | Make nodes readable and keep those descriptions consistent with the graph. | term statistics, passports, summaries and their staleness | graph or community structure; serving the map |
 | `navigation` | Serve bounded, read-only views of the graph and the validated retrieval path to the user interface. | layouts (a visualisation read model) | any write to another service's data; LLM generation |
+| `agent` | Answer a reader's question by working through navigation's operations, and cite what was read. | sessions, turns and their notes | reading the graph or a text from the database; ranking; any write to another service's data |
 | `llm-gateway` | Give every service one stable interface to chat and embedding models. | nothing (stateless) | prompts, business logic, caching of results |
 | `coordinator` | Schedule jobs from events, track progress, retry, and keep the event log. | corpora, profiles, jobs, events, campaigns | any domain logic of a stage |
 
@@ -98,6 +101,7 @@ flowchart TB
         DESC_API["description-api"]
         ING_API["ingestion-api"]
         COORD["coordinator<br/>scheduler + ops API"]
+        AGENT["agent-api"]
         GW["llm-gateway"]
     end
 
@@ -119,6 +123,7 @@ flowchart TB
         S_AN[("analytics")]
         S_DESC[("description")]
         S_NAV[("navigation")]
+        S_AGENT[("agent")]
         S_PIPE[("pipeline<br/>jobs + events")]
     end
 
@@ -129,6 +134,7 @@ flowchart TB
     PROXY --> NAV
     PROXY --> ING_API
     PROXY --> COORD
+    PROXY --> AGENT
     NAV -->|"on-demand summary"| DESC_API
     NAV -->|"query embedding"| GW
     DESC_API -->|"chat"| GW
@@ -148,6 +154,7 @@ flowchart TB
     DESC_W --> S_DESC
     DESC_API --> S_DESC
     NAV_W --> S_NAV
+    AGENT --> S_AGENT
     NAV -.->|"read contracts"| DATA
     COORD --> S_PIPE
     WORKERS -.->|"claim, heartbeat, complete"| S_PIPE
@@ -201,6 +208,7 @@ progress, not derived data.
 | `description` | `graph`, `analytics`, `ingestion`, `entity` | `llm-gateway` (chat) for Tier-1 and Tier-2 only | passports (Tier-0) are still produced; summaries stay `absent` or `stale` |
 | `navigation` | all `*_api` schemas | `llm-gateway` (query embedding) for search only; `description-api` for on-demand summaries only | map browsing unaffected; search falls back to lexical ranking; summary requests return the passport with `summary.state` unchanged |
 | `coordinator` | `ingestion_api.batches_v1` | — | — |
+| `agent` | — (the registry of `pipeline_api` alone) | `navigation-api` and `llm-gateway` (chat) for a turn, from the package that builds it | sessions are listed and read; a turn is refused |
 
 Two candidate cycles were found and removed:
 

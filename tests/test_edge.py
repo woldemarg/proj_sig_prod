@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from ig_agent import __main__ as agent
 from ig_analytics import __main__ as analytics
 from ig_common import migrate
 from ig_coordinator import __main__ as coordinator
@@ -41,6 +42,7 @@ PROCESSES = (
     gateway,
     stub,
     navigation,
+    agent,
     migrate,
 )
 
@@ -153,6 +155,7 @@ def test_each_stack_names_default_profiles_it_can_run_and_summary_only_with_a_ke
         "gemini with a key",
         "qwen3 with a key",
     ]
+    assert not any("agent" in named for named in defaults.values())  # a corpus has an agent once an operator binds one
     assert [(defaults[stack]["embedding"], defaults[stack]["growth"]) for stack in ("gemini", "qwen3")] == [
         ("gemini", "gemini-multilingual"),  # each embedder with its growth profile centred by script (PL-121)
         ("qwen3", "qwen3-multilingual"),

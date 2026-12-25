@@ -73,9 +73,9 @@ being appended; only the creation of new jobs waits. When it restarts it continu
 
 ### 3.1 Database functions (used by every service)
 
-All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it
-(every service runs workers and registers its default profiles) and has no other privilege on the schema (IM-18).
-They run with the rights of the coordinator's migration role, and no other role may execute them.
+All functions are in schema `pipeline`. A service role may execute the functions the Caller column below gives it (every
+service registers its default profiles, and every one but `agent` runs workers) and has no other privilege on the schema
+(IM-18). They run with the rights of the coordinator's migration role, and no other role may execute them.
 
 - **Errors.** An envelope, job or error object the functions cannot act on raises `invalid_parameter_value`; a malformed
   value (such as an invalid uuid) or a broken table constraint (such as an unknown corpus) raises PostgreSQL's own
@@ -105,7 +105,7 @@ They run with the rights of the coordinator's migration role, and no other role 
 | `cancel_job(job_id uuid)` | `coordinator` (operations API) | `queued`, `running` or `dead` → `cancelled` for a job without an `ordering_key` | any other job is returned unchanged |
 | `cancel_document_job(job_id uuid)` | `ingestion-api` (document deletion) | `cancel_job` for a job of type `ingestion.process_document`; returns null for any other (PL-35) | as `cancel_job` |
 | `cancel_campaign(campaign_id uuid)` | `coordinator` (operations API) | waits for the corpus's scheduler lock and locks the campaign's jobs; then, in a separate statement, refuses if the campaign has an event (the API answers `conflict`), and otherwise sets its unfinished jobs and the campaign `cancelled` (section 8; PL-20) | a cancelled or completed campaign is returned unchanged (the API answers `conflict` for a completed one); null for an unknown one |
-| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`; [Proposed, PL-97] and `live.json` where a service has one) | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
+| `register_profile(kind text, name text, config jsonb)` | `coordinator` (operations API); services at start-up for their default profile sets only (`profiles.json`; [Proposed, PL-97] and `live.json` where a service has one); [Proposed, PL-165] `agent`, which runs no job, may execute this function alone | inserts the profile if its hash is new; returns `profile_id` | content-addressed |
 
 A job is **claimable** when `status = queued`, `available_at <= now()`, and, if it has an `ordering_key`:
 
@@ -148,7 +148,8 @@ Machine-readable: [`coordinator.openapi.yaml`](../contracts/coordinator.openapi.
 [Proposed, PL-98] **A deployment's default profiles.** `IG_COORDINATOR_DEFAULT_PROFILES` lists one `kind=name` pair
 per kind a corpus binds, comma-separated. The coordinator refuses to start when it lacks a kind a corpus is processed
 under (`chunking`, `embedding`, `extractor`, `resolution`, `structural`, `growth`, `analytics`, `passport`,
-`layout`); `summary` may be absent, and a corpus then has passports and no summaries. A `PUT` without `profiles` that
+`layout`); `summary` may be absent, and a corpus then has passports and no summaries, and so may `agent` ([Proposed,
+PL-165]), which no Compose file names: a corpus has an agent when an operator binds one. A `PUT` without `profiles` that
 creates a corpus binds, for each pair, the profile of that kind and name registered last; when one is not registered
 yet (a service registers its sets at its start, the entity process only once its model has loaded) it answers
 `conflict`, naming the kind, and binds nothing. On a corpus that exists the request leaves the bindings as they are,

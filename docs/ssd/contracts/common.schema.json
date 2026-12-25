@@ -11,15 +11,15 @@
     "count": { "type": "integer", "minimum": 0 },
     "corpus_id": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$" },
     "service_id": {
-      "enum": ["ingestion", "entity", "graph", "analytics", "description", "navigation", "llm-gateway", "coordinator"]
+      "enum": ["ingestion", "entity", "graph", "analytics", "description", "navigation", "agent", "llm-gateway", "coordinator"]
     },
     "sha256_hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "profile_kind": {
-      "enum": ["chunking", "embedding", "extractor", "resolution", "growth", "structural", "analytics", "passport", "summary", "layout"]
+      "enum": ["chunking", "embedding", "extractor", "resolution", "growth", "structural", "analytics", "passport", "summary", "layout", "agent"]
     },
     "profile_id": {
       "type": "string",
-      "pattern": "^(chunking|embedding|extractor|resolution|growth|structural|analytics|passport|summary|layout):[a-z0-9][a-z0-9_-]{0,39}@[0-9a-f]{12}$"
+      "pattern": "^(chunking|embedding|extractor|resolution|growth|structural|analytics|passport|summary|layout|agent):[a-z0-9][a-z0-9_-]{0,39}@[0-9a-f]{12}$"
     },
     "node_ref": { "type": "string", "pattern": "^(document:[0-9a-f-]{36}|(chunk|entity|concept|community):[1-9][0-9]*)$" },
     "subject": { "type": "string", "pattern": "^(document|batch|epoch|run|corpus|job|campaign|node):.+$" },

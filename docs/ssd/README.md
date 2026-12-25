@@ -12,9 +12,9 @@ reaches with real models. Stage 5 (scale) is built in part and Stage 10 (hardeni
 milestone, is in [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance), and what is left of Stage 5 in
 [12 §3](12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24).
 
-The design of an agent that would answer questions over this graph, not built, is a set of its own,
+The design of the agent that answers questions over this graph, now being built, is a set of its own,
 [`docs/agent`](../agent/README.md); what of it is built (the node descriptions, the operations over a scope, tool
-calling in the gateway) is specified here.
+calling in the gateway, the skeleton of its service) is specified here.
 
 ---
 
@@ -65,7 +65,8 @@ docs/ssd/
 │   ├── 05-analytics-ssd.md                    supergraph, communities, lineage
 │   ├── 06-description-reconciliation-ssd.md   passports, summaries, reconciliation ("model relationship")
 │   ├── 07-navigation-ssd.md                   read API, search, layouts, the map
-│   └── 08-llm-gateway-ssd.md                  chat and embeddings behind routes
+│   ├── 08-llm-gateway-ssd.md                  chat and embeddings behind routes
+│   └── 13-agent-ssd.md                        the agent's sessions and profiles; its turns as they are built
 ├── infrastructure/
 │   ├── 09-orchestration-messaging-ssd.md      jobs, events, scheduling, recovery, campaigns
 │   ├── 10-contracts-and-data-models.md        identifiers, states, job and event catalogues, errors, read contracts
@@ -95,10 +96,10 @@ docs/ssd/
 - **[10](infrastructure/10-contracts-and-data-models.md)** is the vocabulary. Service names, identifiers, states,
   job types, event types, error codes and read contracts are defined there once; the service specifications use
   those names and do not redefine them. The files in `contracts/` are the same definitions in machine-readable form.
-- **[02](services/02-ingestion-ssd.md)–[08](services/08-llm-gateway-ssd.md)** each specify one service in the same
-  twelve sections: purpose and scope; context; functional requirements; non-functional requirements; data model;
-  interfaces; processing logic and states; integration; deployment and configuration; testing and acceptance;
-  implementation considerations; open questions.
+- **[02](services/02-ingestion-ssd.md)–[08](services/08-llm-gateway-ssd.md)** and **[13](services/13-agent-ssd.md)**
+  each specify one service in the same twelve sections: purpose and scope; context; functional requirements;
+  non-functional requirements; data model; interfaces; processing logic and states; integration; deployment and
+  configuration; testing and acceptance; implementation considerations; open questions.
 - **[09](infrastructure/09-orchestration-messaging-ssd.md)** specifies the coordinator and the rules every worker
   follows; **[11](infrastructure/11-deployment-operations-ssd.md)** the rules every deployable follows.
 - **[`adr/`](adr/README.md)** holds the reasons. A specification says what; the record it cites says why, and what

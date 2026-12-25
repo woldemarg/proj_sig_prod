@@ -598,7 +598,7 @@ components:
       pattern: '^[a-z][a-z0-9-]{0,39}$'
     ProfileKind:
       type: string
-      enum: [chunking, embedding, extractor, resolution, growth, structural, analytics, passport, summary, layout]
+      enum: [chunking, embedding, extractor, resolution, growth, structural, analytics, passport, summary, layout, agent]
     ProfileRequest:
       type: object
       required: [kind, name, config]

@@ -107,7 +107,7 @@ for (const [name, doc] of Object.entries(json)) {
 // 4. Names. Document 10 is the catalogue; the schema files must agree with it; every use must be in it.
 const doc10 = join(root, 'infrastructure', '10-contracts-and-data-models.md');
 const doc10Text = readFileSync(doc10, 'utf8');
-const SERVICE = '(?:ingestion|entity|graph|analytics|description|navigation|pipeline)';
+const SERVICE = '(?:ingestion|entity|graph|analytics|description|navigation|agent|pipeline)';
 const EVENT = new RegExp(`\\b${SERVICE}\\.[a-z_]+\\.[a-z_]+\\.v\\d+\\b`, 'g');
 const READ = new RegExp(`\\b${SERVICE}_api\\.[a-z_]+_v\\d+\\b`, 'g');
 const WORKER = '(?:ingestion|entity|graph|analytics|description|navigation)'; // `pipeline.x` names are tables, not jobs
