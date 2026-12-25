@@ -54,13 +54,15 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             gate = scope_gate.Gate(scope_gate.Api(http, "c"), admin, "c", scopes)
             return scope_gate.BLOCKS[block](gate), gate.api
 
-        for block in ("facets", "documents", "names", "reading", "search", "burst", "reported"):
+        for block in ("facets", "documents", "names", "reading", "search", "reported", "timed"):
             found, asked = read(block)
-            assert not any(found["wrong"].values()) and not found.get("over_one"), (block, found)
+            assert not any(found["wrong"].values()), (block, found)
             assert not asked.failed and not asked.broken and asked.seconds, (block, asked.told())
             assert block != "facets" or found["pages"] > 7 * found["scopes"]  # some lists by two pages
+            assert block != "names" or found["form"]["exact beside"] == 0
             json.dumps(found | asked.told())
-        assert found["words"]["items"] and sum(asked.told()["seconds"]["/status/documents"]["to 100"][:1]) == 5
+            assert block != "reported" or found["words"]["items"]
+        assert asked.told()["seconds"]["/status/documents"]["to 100"][0] == 5
 
         def of_first(**change: Any) -> Any:
             def fault(answer: dict[str, Any]) -> None:
@@ -68,6 +70,22 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
                     item |= {key: change[key] for key in change.keys() & item.keys()}
 
             return fault
+
+        assert read("burst", scopes=4)[0]["wrong"]["another mode"]  # this API has no gateway: `bridge` fell back
+
+        def blanked(answer: dict[str, Any]) -> None:
+            for extract in answer["extracts"]:
+                if len(extract["chunks"]) == 1 and extract["next"]:
+                    extract["text"] = ""
+
+        def nothing_given(answer: dict[str, Any]) -> None:
+            answer["left"]["chunks"] += sum(len(extract["chunks"]) for extract in answer["extracts"])
+            answer.update(extracts=[], chars=0)
+
+        def another_exact(answer: dict[str, Any]) -> None:
+            answer["items"] += [item | {"ref": "entity:999", "match": "exact"} for item in answer["items"][:1]]
+
+        assert read("names", "entities:search", another_exact, 4)[0]["form"]["exact beside"]
 
         def reversed_chunks(answer: dict[str, Any]) -> None:
             for extract in answer["extracts"]:
@@ -79,6 +97,7 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
 
         for block, path, fault, under in (
             ("facets", ":facet", of_first(chunks=99), "items"),
+            ("facets", ":facet", of_first(of_item=1.5), "items"),
             ("facets", ":facet", lambda answer: answer["items"].extend(answer["items"][-1:]), "items"),
             ("facets", ":facet", lambda answer: answer.update(total=answer["total"] + 1), "items"),
             ("facets", ":facet", lambda answer: answer["scope_size"].update(documents=99), "scope size"),
@@ -88,6 +107,8 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             ("names", "entities:search", lambda answer: answer["items"].clear(), "own name"),
             ("reading", ":read", of_first(text="other"), "text"),
             ("reading", ":read", shortened, "text"),
+            ("reading", ":read", blanked, "text"),
+            ("reading", ":read", nothing_given, "chunks of a scope"),
             ("reading", ":read", of_first(chunks=[]), "chunks of a document"),
             ("reading", ":read", reversed_chunks, "chunks of a scope"),
             ("reading", ":read", lambda answer: answer.update(chars=10**6), "over the budget"),
@@ -95,11 +116,10 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             ("search", "/search", of_first(score=99.0), "results"),
             ("search", "/search", of_first(in_scope=False), "outside"),
         ):
-            found, _ = read(block, path, fault, 4)
+            found, _ = read(block, path, fault, 30 if fault is blanked else 4)
             assert found["wrong"][under], (block, under, found)
         _, asked = read("facets", ":facet", lambda answer: answer.pop("basis"), 1)
         assert set(asked.broken) == asked.seconds.keys() - {"/status"}
-        assert read("facets", ":facet", of_first(of_item=1.5), 4)[0]["over_one"]
 
 
 def test_a_refused_request_is_kept_with_its_code() -> None:
@@ -125,6 +145,10 @@ def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url
         api.headers.update(READER)
         gate = scope_gate.Gate(scope_gate.Api(api, "c"), admin, "c", 5)
 
+        def compared(before: Any, after: Any) -> dict[str, Any]:
+            gate.releases = release(before), release(after)
+            return scope_gate.same(gate)
+
         def older(answer: dict[str, Any]) -> None:
             for result in answer["results"]:
                 del result["document"]
@@ -132,12 +156,12 @@ def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url
         def release(fault: Any) -> httpx.Client:
             return httpx.Client(base_url="http://api", transport=Altered(api, "/search", fault), headers=READER)
 
-        found = scope_gate.same(gate, release(older), release(lambda answer: None))
+        found = compared(older, lambda answer: None)
         assert found["results"] and found["wrong"]["no document"] == found["wrong"]["lexical"] == 0
         assert found["wrong"]["another mode"] == 10  # this API has no gateway: `hybrid` and `bridge` fell back
-        moved = scope_gate.same(gate, release(older), release(lambda answer: answer["results"].pop()))
-        assert moved["wrong"]["lexical"] == 5
-        assert scope_gate.same(gate, release(older), release(older))["wrong"]["no document"]
+        assert not gate.api.broken
+        assert compared(older, lambda answer: answer["results"].pop())["wrong"]["lexical"] == 5
+        assert compared(older, older)["wrong"]["no document"] and gate.api.broken  # the contract asks for it
 
 
 def test_the_marks_of_a_copy_are_dates_and_kinds_and_values_that_are_neither(url: str) -> None:

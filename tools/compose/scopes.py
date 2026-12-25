@@ -7,11 +7,15 @@ It shares no statement and no function with the service. The words of a text are
 table: no contract shows them, so the connection is an administrator's. `written` reads the texts instead.
 """
 
+import functools
 import random
 import re
 import uuid
+from bisect import bisect_left
 from collections import defaultdict
 from fractions import Fraction
+from itertools import islice, takewhile
+from operator import itemgetter
 from typing import Any
 
 import psycopg
@@ -75,6 +79,17 @@ class Corpus:
             if parent[community] is not None:
                 self.concepts[parent[community]].add(concept)
 
+    @functools.cached_property
+    def references(self) -> dict[str, list[Any]]:
+        """What a scope may refer to, by its kind."""
+        return {
+            "concept": sorted(self.weight),
+            "community": sorted(self.level),
+            "document": sorted(self.held),
+            "chunk": sorted(self.document),
+            "entity": sorted({entity for _, entity in self.linked}),
+        }
+
     def of(self, ref: str) -> set[int]:
         """The current chunks of a node or a document."""
         named, _, key = ref.partition(":")
@@ -84,6 +99,23 @@ class Corpus:
             return {int(key)} & self.document.keys()
         concepts = {int(key)} if named == "concept" else self.concepts[int(key)]
         return {chunk for concept in concepts for chunk in self.weight.get(concept, ())}
+
+    @functools.cached_property
+    def texts(self) -> dict[int, str]:
+        query = f"SELECT chunk_id, text FROM ingestion_api.chunks_v1 WHERE {CURRENT}"
+        return dict(self.conn.execute(query, (self.corpus,)).fetchall())
+
+    @functools.cached_property
+    def lexemes(self) -> list[tuple[str, list[int]]]:
+        """Every lexeme of the current chunks with the chunks that hold it, in the order of its letters."""
+        query = f"SELECT lexeme, array_agg(chunk_id) FROM ingestion.chunks, unnest(lexemes) WHERE {CURRENT} GROUP BY 1"
+        return sorted(self.conn.execute(query, (self.corpus,)).fetchall())
+
+    def beginning(self, word: str) -> set[int]:
+        """The current chunks with a lexeme that begins with `word`."""
+        first = bisect_left(self.lexemes, word, key=itemgetter(0))
+        begun = takewhile(lambda held: held[0].startswith(word), islice(self.lexemes, first, None))
+        return {chunk for _, chunks in begun for chunk in chunks}
 
     def holding(self, item: str) -> set[int]:
         """The current chunks that hold a word beginning with `item`, or `item` as a designation: a lexeme that begins
@@ -99,15 +131,14 @@ class Corpus:
             (at - first, lexeme, at == wanted[-1][0] or len(lexeme) > len(last) and lower.endswith(lexeme))
             for at, lexeme in wanted
         ]
-        whole = "(SELECT jsonb_object_agg(at, lexeme) FROM unnest(lexemes), unnest(positions) at)"
-        plain = [lexeme for _, lexeme in wanted] == [lower]
-        found = self.conn.execute(  # the chunks with a lexeme that begins as the first one does, every lexeme of each
-            f"SELECT chunk_id, {'NULL' if plain else whole} FROM ingestion.chunks WHERE {CURRENT}"
-            f" AND EXISTS (SELECT FROM unnest(lexemes) WHERE starts_with(lexeme, %s))",
-            (self.corpus, wanted[0][1]),
+        begun = self.beginning(wanted[0][1])
+        if [lexeme for _, lexeme in wanted] == [lower]:  # a word: nothing more to ask of its chunks
+            return begun
+        found = self.conn.execute(  # every lexeme of the chunks with one that begins as the first one does
+            "SELECT chunk_id, (SELECT jsonb_object_agg(at, lexeme) FROM unnest(lexemes), unnest(positions) at)"
+            " FROM ingestion.chunks WHERE chunk_id = ANY(%s)",
+            (list(begun),),
         ).fetchall()
-        if plain:  # a word: nothing more to ask of its chunks
-            return {chunk for chunk, _ in found}
 
         series = f"{last[1:]}." if re.match("-[0-9]", last) else None
 
@@ -127,9 +158,8 @@ class Corpus:
         """The current chunks whose text holds `item` as it is written, letter case aside, where a word begins: told
         from the text alone, so that it does not share a mistake with what reads the index. The two differ where the
         index joins what stands before the item to it, as in a path or an address."""
-        query = f"SELECT chunk_id, text FROM ingestion_api.chunks_v1 WHERE {CURRENT}"
         begins = re.compile(rf"(?<![^\W_]){re.escape(item)}", re.IGNORECASE)
-        return {chunk for chunk, text in self.conn.execute(query, (self.corpus,)) if begins.search(text)}
+        return {chunk for chunk, text in self.texts.items() if begins.search(text)}
 
     def clause(self, clause: dict[str, Any]) -> set[int]:
         """The current chunks that satisfy one clause."""
@@ -253,13 +283,7 @@ def drawn(
     clauses drawn apart from each other have no chunk in common."""
     kinds = sorted({k for k in corpus.kind.values() if k}) or ["none"]
     days = sorted({d for d in corpus.day.values() if d}) or ["2020-01-01"]
-    of: dict[str, list[Any]] = {
-        "concept": sorted(corpus.weight),
-        "community": sorted(corpus.level),
-        "document": sorted(corpus.held),
-        "chunk": sorted(corpus.document),
-        "entity": sorted({entity for _, entity in corpus.linked}),
-    }
+    of = corpus.references
     held: dict[str, list[Any]] = {}
     if near is not None:
         activated = {concept for concept, weights in corpus.weight.items() if near in weights}

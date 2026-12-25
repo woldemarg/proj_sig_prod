@@ -5,9 +5,9 @@ reader, against counts made from the contract views by `scopes`.
         python scope_gate.py <corpus> <block> ...
 
 The blocks, each a function here: `facets`, `documents`, `names`, `reading`, `search`, `burst`, `same` (which asks two
-releases, `IG_API_BEFORE` and `IG_API_AFTER`, without a proxy) and `reported`, which decides nothing. All of them read a
-quiet corpus. `mark` writes: a `date` and a `kind`, some of another form, on the documents of a corpus that has none, so
-it is for a copy.
+releases, `IG_API_BEFORE` and `IG_API_AFTER`, without a proxy), and `timed` and `reported`, which decide nothing. All of
+them read a quiet corpus. `mark` writes: a `date` and a `kind`, some of another form, on the documents of a corpus that
+has none, so it is for a copy.
 
 Prints counts and seconds, no name, title or text of the corpus's; exits 1 when a count of `wrong` is not zero.
 """
@@ -20,7 +20,7 @@ import re
 import sys
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import quantiles
@@ -101,7 +101,7 @@ class Api:
         """The run's failures, and each kind's times by the size of the scope: how many, median, 95th, most."""
 
         def of(seconds: list[float]) -> list[float]:
-            cut = quantiles(seconds, n=20, method="inclusive") if len(seconds) > 1 else seconds * 19
+            cut = quantiles(seconds, n=20, method="inclusive")
             return [len(seconds), round(cut[9], 2), round(cut[18], 2), round(max(seconds), 2)]
 
         times: dict[str, Any] = {}
@@ -117,20 +117,17 @@ class Gate:
     """What the blocks read: the API, the corpus counted from the views once for all of them, and a connection for the
     rest."""
 
+    releases: tuple[httpx.Client, ...] = ()  # the one before and this one, for `same`
+
     def __init__(self, api: Api, conn: psycopg.Connection, corpus: str, scopes: int = SCOPES) -> None:
         self.api, self.conn, self.corpus, self.wanted = api, conn, corpus, scopes
         self.oracle = Corpus(conn, corpus, api.ask("/status")["run_id"])  # the run the API serves
         self.oracle.holding = functools.cache(self.oracle.holding)  # type: ignore[method-assign]
         self.rng = random.Random(SEED)
 
-    def text(self, chunk: int) -> str:
-        query = "SELECT text FROM ingestion_api.chunks_v1 WHERE corpus_id = %s AND chunk_id = %s"
-        [(text,)] = self.conn.execute(query, (self.corpus, chunk)).fetchall()
-        return str(text)
-
     def words(self, chunk: int) -> list[str]:
         """The words and designations of a chunk that a scope may name, a long word sometimes by its beginning."""
-        found = re.findall(r"[^\W_]+(?:[-./][^\W_]+)*", self.text(chunk))
+        found = re.findall(r"[^\W_]+(?:[-./][^\W_]+)*", self.oracle.texts[chunk])
         named = [item for item in found if sum(ch.isalpha() or ch.isdecimal() for ch in item) >= 3 and len(item) <= 100]
         return [w[:5] if len(w) > 7 and w.isalpha() and self.rng.random() < 0.3 else w for w in named] or ["none"]
 
@@ -150,7 +147,7 @@ class Gate:
 def facets(g: Gate) -> dict[str, Any]:
     """Criteria 1, 8, 9 and 11: every dimension of every scope, its first page and a page anywhere in the list, in an
     order and by a link drawn at random; the scope's size with each."""
-    wrong, items, pages, most = Counter[str](), 0, 0, 0.0
+    wrong, items, pages = Counter[str](), 0, 0
     for scope, chunks, undated in g.scopes:
         documents = len({g.oracle.document[chunk] for chunk in chunks})
         size = {"chunks": len(chunks), "documents": documents} | ({} if undated is None else {"undated": undated})
@@ -172,17 +169,9 @@ def facets(g: Gate) -> dict[str, Any]:
                 ]
                 wrong["scope size"] += answer["scope_size"] != size
                 wrong["items"] += got != want or len(answer["items"]) != len(want) or answer["total"] != len(expected)
-                most = max([most, *(item.get("of_item", 0) for item in answer["items"])])
                 pages, items = pages + 1, items + len(want)
     empty = sum(not chunks for _, chunks, _ in g.scopes)
-    return {
-        "wrong": wrong,
-        "over_one": most > 1,
-        "scopes": len(g.scopes),
-        "empty": empty,
-        "pages": pages,
-        "items": items,
-    }
+    return {"wrong": wrong, "scopes": len(g.scopes), "empty": empty, "pages": pages, "items": items}
 
 
 def documents(g: Gate) -> dict[str, Any]:
@@ -216,26 +205,36 @@ def documents(g: Gate) -> dict[str, Any]:
 
 def names(g: Gate) -> dict[str, Any]:
     """Criterion 3: each form the registry's contract shows gives its entities as `exact` matches, and each mentioned
-    entity comes for its own name."""
+    entity comes for its own name. Told beside them, since the rules ask nothing of it: how many `exact` matches of a
+    form have neither it nor its words without an article, as a form or as a name."""
     forms = "SELECT form_words, array_agg(DISTINCT entity_id) FROM entity_api.forms_v1 WHERE corpus_id = %s GROUP BY 1"
     own = """SELECT canonical_form, array_agg(DISTINCT entity_id) FROM entity_api.entities_v1
         JOIN graph_api.chunk_entities_v1 l USING (corpus_id, entity_id) JOIN ingestion_api.chunks_v1 c
             USING (corpus_id, chunk_id)
         WHERE corpus_id = %s AND l.link_type = 'mention' AND c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
         GROUP BY 1"""
+    named: dict[str, set[str]] = defaultdict(set)  # the entities by each form and each name
+    every = f"{forms} UNION ALL SELECT lower(canonical_form), array_agg(entity_id) FROM entity_api.entities_v1"
+    for name, ids in g.conn.execute(f"{every} WHERE corpus_id = %s GROUP BY 1", (g.corpus, g.corpus)):
+        named[name] |= {f"entity:{entity}" for entity in ids}
     told: dict[str, Any] = {"wrong": Counter[str]()}
     for kind, query in (("form", forms), ("own name", own)):
         rows = g.conn.execute(query, (g.corpus,)).fetchall()
         asked = [(name, ids) for name, ids in rows if len(name) <= 200]
 
-        def missed(one: tuple[str, list[int]], kind: str = kind) -> int:
+        def held(one: tuple[str, list[int]], kind: str = kind) -> tuple[int, int]:
             answer = g.api.ask("/entities:search", {"name": one[0], "limit": PAGE}, f"entities by {kind}")
-            exact = {item["ref"] for item in answer["items"] if item["match"] == "exact"} if answer else set()
-            return sum(f"entity:{entity}" not in exact for entity in one[1]) if answer else 0
+            if answer is None:
+                return 0, 0
+            exact = {item["ref"] for item in answer["items"] if item["match"] == "exact"}
+            meant = named[one[0]] | named[re.sub("^(the|a|an) ", "", one[0])]
+            return sum(f"entity:{entity}" not in exact for entity in one[1]), len(exact - meant)
 
         with ThreadPoolExecutor(AT_ONCE) as threads:
-            told["wrong"][kind] = sum(threads.map(missed, asked))
+            missed, beside = map(sum, zip(*threads.map(held, asked), strict=True))
+        told["wrong"][kind] = missed
         told[kind] = {"names": len(asked), "too long to ask": len(rows) - len(asked)}
+        told[kind] |= {"exact beside": beside} if kind == "form" else {}
     return told
 
 
@@ -261,7 +260,7 @@ def reading(g: Gate) -> dict[str, Any]:
                 _, section, _, start, text = held[extract["document"]["ref"]][int(ref.partition(":")[2])]
                 places |= {(section, start + n): ch for n, ch in enumerate(text)}
             whole, given = bare("".join(places.values())), bare(extract["text"])
-            cut = not extract["complete"] and len(extract["chunks"]) == 1  # the one chunk that a budget may cut
+            cut = len(extract["chunks"]) == 1 and len(extract["text"]) == budget  # the one chunk that a budget may cut
             wrong["text"] += not whole.startswith(given) if cut else whole != given
             told["extracts"] += 1
 
@@ -277,7 +276,7 @@ def reading(g: Gate) -> dict[str, Any]:
         while True:
             body = {"refs": [ref], "around": around, "max_chars": budget} | going
             answer = g.api.ask("/chunks:read", body, "read a document on")
-            if answer is None:
+            if answer is None or not answer["extracts"]:
                 break
             checked(answer, budget, {ref: held})
             [extract] = answer["extracts"]
@@ -296,13 +295,14 @@ def reading(g: Gate) -> dict[str, Any]:
         checked(answer, budget, held_by)
         given = [int(chunk.partition(":")[2]) for e in answer["extracts"] for chunk in e["chunks"]]
         once = [chunk for own in held_by.values() for chunk in own if chunk in chunks and chunk in given]  # in order
-        wrong["chunks of a scope"] += given != once or len(given) + answer["left"]["chunks"] != len(chunks)
+        counted = len(given) + answer["left"]["chunks"] == len(chunks) and bool(given) == bool(chunks)
+        wrong["chunks of a scope"] += given != once or not counted
     return {"wrong": wrong, "documents": len(chosen)} | told
 
 
 def question(g: Gate, chunk: int, words: int) -> str:
     """So many words of a chunk that follow one another."""
-    held = g.text(chunk).split()
+    held = g.oracle.texts[chunk].split()
     start = g.rng.randrange(max(len(held) - words, 0) + 1)
     return " ".join(held[start : start + words])[:2000] or "none"
 
@@ -331,27 +331,29 @@ def burst(g: Gate) -> dict[str, Any]:
     for scope, chunks, _ in g.scopes:
         near = g.rng.choice(sorted(chunks or g.oracle.document))
         asked.append(({"query": question(g, near, 12), "mode": "bridge", "scope": scope}, len(chunks)))
-    modes = Counter[str]()
+    wrong = Counter[str]()
 
     def one(of: tuple[dict[str, Any], int], kind: str) -> None:
         answer = g.api.ask("/search", of[0], kind, of[1])
-        modes[f"{kind}: {answer['mode_used'] if answer else 'failed'}"] += 1
+        wrong["another mode"] += answer is not None and answer["mode_used"] != "bridge"
 
     for of in asked:
         one(of, "one scoped search")
     with ThreadPoolExecutor(AT_ONCE) as threads:
         list(threads.map(lambda of: one(of, "eight scoped searches at once"), asked))
-    return {"wrong": Counter[str](), "modes": modes}
+    return {"wrong": wrong, "searches": 2 * len(asked)}
 
 
-def same(g: Gate, before: httpx.Client, after: httpx.Client) -> dict[str, Any]:
+def same(g: Gate) -> dict[str, Any]:
     """Criterion 5: a search without a scope answers as the release before did, in every field that one had."""
     wrong, results = Counter[str](), 0
     for n in range(g.wanted):
         asked = question(g, g.rng.choice(sorted(g.oracle.document)), g.rng.randint(1, 12))
         for mode in ("hybrid", "bridge", "lexical"):
             body = {"query": asked, "mode": mode, "k": 100 if n % 2 else 10, "explain": True}
-            answers = [c.post(f"/v1/corpora/{g.corpus}/search", json=body).json() for c in (before, after)]
+            answers = [c.post(f"/v1/corpora/{g.corpus}/search", json=body).json() for c in g.releases]
+            if not g.api.shape("post", "/search").is_valid(answers[1]):
+                g.api.broken.append(mode)
             for result in answers[1].get("results", []):
                 wrong["no document"] += "document" not in result
                 result.pop("document", None)
@@ -361,9 +363,9 @@ def same(g: Gate, before: httpx.Client, after: httpx.Client) -> dict[str, Any]:
     return {"wrong": wrong, "questions": g.wanted, "results": results}
 
 
-def reported(g: Gate) -> dict[str, Any]:
-    """What decides nothing: the corpus's facts and each facet of the whole corpus by the clock, the topic that a
-    chunk's own text finds first, and where a word's chunks by the index are not those by the text."""
+def timed(g: Gate) -> dict[str, Any]:
+    """Times that decide nothing, for a stand with nothing else to do: the corpus's facts, each facet of the whole
+    corpus, the facets by many links that the rules leave out, and one search inside a scope and without one (TQ-2)."""
     whole = len(g.oracle.document)
     for _ in range(5):
         g.api.ask("/status/documents")
@@ -372,10 +374,36 @@ def reported(g: Gate) -> dict[str, Any]:
                 body: dict[str, Any] = {"scope": {}} | dimension | ({"link": link} if link else {})
                 kind = " ".join(str(v) for v in body.values() if v != {})
                 g.api.ask("/chunks:facet", body, f"whole corpus by {kind}", whole)
+    every: dict[str, Any] = {"all": [{"not": {"kind": ["none"]}}]}  # a clause that every chunk satisfies
+    wide = [(every, whole)] * 3 + [(scope, len(chunks)) for scope, chunks, _ in g.scopes if len(chunks) > WIDE][:5]
+    for scope, size in wide:
+        of = "every chunk, by a clause" if scope is every else "a wide scope"
+        for link in ("any", "name", "mention"):
+            g.api.ask("/chunks:facet", {"scope": scope, "by": "label", "link": link}, f"{of}, label {link}", size)
+            for order in ("own", "of_item", "chunks"):
+                body = {"scope": scope, "by": "entity", "link": link, "order": order}
+                g.api.ask("/chunks:facet", body, f"{of}, entity {link} {order}", size)
+    common = """SELECT word FROM ts_stat(format('SELECT lexemes FROM ingestion.chunks WHERE corpus_id = %%L', %s::text))
+        ORDER BY ndoc DESC, word LIMIT 1"""
+    [(commonest,)] = g.conn.execute(common, (g.corpus,)).fetchall()
+    for scope, chunks, _ in g.scopes[:100]:
+        near = g.rng.choice(sorted(chunks or g.oracle.document))
+        for asked, words_of in ((question(g, near, 8), "eight words"), (commonest, "the commonest word")):
+            for inside in ({"scope": scope}, {}):
+                body = {"query": asked, "mode": "lexical", "k": 100} | inside
+                g.api.ask("/search", body, f"{words_of}, {'scoped' if inside else 'unscoped'}", len(chunks))
+    return {"wrong": Counter[str]()}
+
+
+def reported(g: Gate) -> dict[str, Any]:
+    """What else decides nothing: the topic that a chunk's own text finds first, and where a word's chunks by the index
+    are not those by the text."""
     leads: Counter[str] = Counter()
-    for chunk in g.rng.sample(sorted(g.oracle.document), min(g.wanted, whole)):
+    for chunk in g.rng.sample(sorted(g.oracle.document), min(g.wanted, len(g.oracle.document))):
         weights = {c: w[chunk] for c, w in g.oracle.weight.items() if chunk in w}
-        answer = g.api.ask("/nodes:search", {"query": g.text(chunk)[:2000], "limit": 1}, "topics by a chunk's text")
+        answer = g.api.ask(
+            "/nodes:search", {"query": g.oracle.texts[chunk][:2000], "limit": 1}, "topics by a chunk's text"
+        )
         if not (answer and answer["items"] and weights):
             leads["no topic"] += 1
             continue
@@ -396,15 +424,15 @@ def reported(g: Gate) -> dict[str, Any]:
 
 
 BLOCKS: dict[str, Callable[[Gate], dict[str, Any]]] = {
-    f.__name__: f for f in (facets, documents, names, reading, search, burst, reported)
+    f.__name__: f for f in (facets, documents, names, reading, search, burst, same, timed, reported)
 }
 
 
-def main(corpus: str, blocks: Iterable[str]) -> int:
+def main(corpus: str, *blocks: str) -> int:
     broken = False
     reader = {"Authorization": f"Bearer {os.environ['IG_API_TOKEN']}"}
     with psycopg.connect(os.environ["IG_ADMIN_DATABASE_URL"]) as conn:
-        if list(blocks) == ["mark"]:
+        if blocks == ("mark",):
             print(json.dumps({"documents": conn.execute(MARKS, (corpus,)).rowcount}))
             return 0
         conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -415,19 +443,17 @@ def main(corpus: str, blocks: Iterable[str]) -> int:
                 gate.api, gate.rng = Api(client, corpus), random.Random(f"{SEED} {block}")
                 if block == "same":
                     as_reader = {"X-User-Id": "gate", "X-User-Roles": "reader"}
-                    before, after = (
-                        httpx.Client(base_url=os.environ[url], headers=as_reader, timeout=60)
-                        for url in ("IG_API_BEFORE", "IG_API_AFTER")
-                    )
-                    found = same(gate, before, after)
-                else:
-                    found = BLOCKS[block](gate)
+                    urls = os.environ["IG_API_BEFORE"], os.environ["IG_API_AFTER"]
+                    gate.releases = tuple(httpx.Client(base_url=url, headers=as_reader, timeout=60) for url in urls)
+                found = BLOCKS[block](gate)
                 told = {"block": block} | found | gate.api.told()
                 print(json.dumps(told, ensure_ascii=False), flush=True)
-                broken |= bool(any(found["wrong"].values()) or found.get("over_one") or gate.api.failed)
+                broken |= block not in ("timed", "reported") and bool(any(found["wrong"].values()) or gate.api.failed)
                 broken |= bool(gate.api.broken)
     return int(broken)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2:]))
+    if len(sys.argv) < 3:
+        sys.exit(__doc__)
+    sys.exit(main(*sys.argv[1:]))
