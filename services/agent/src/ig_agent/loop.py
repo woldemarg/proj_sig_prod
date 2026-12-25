@@ -35,6 +35,7 @@ from ig_agent.transcript import (
     StepRef,
     StoredNote,
     ToolStep,
+    TurnDelta,
     Usage,
     WordsStep,
     storable,
@@ -50,6 +51,14 @@ FRAME = 120  # characters around a result's content: its role, the id of its cal
 LOGGED = 200  # calls that `log.md` shows
 NOT_RUN = Result('{"error":{"code":"not_run"}}', error={"code": "not_run", "message": "the call was not run"})
 clock = time.monotonic
+
+
+class Chat(Protocol):
+    """The gateway: its answer to a request, tried until a `clock`, whose text `piece` has as it comes."""
+
+    def __call__(
+        self, body: dict[str, Any], until: float, piece: Callable[[dict[str, Any]], None]
+    ) -> dict[str, Any]: ...
 
 
 class Store(Protocol):
@@ -105,7 +114,7 @@ class Turn:
     profile: Profile
     window: int  # tokens that the route's model holds
     most: int  # tokens of a reply that the route allows
-    ask: Callable[[dict[str, Any], float], dict[str, Any]]  # the gateway's answer to a request, tried until a `clock`
+    ask: Chat
     navigation: Navigation
     store: Store
     began: float = field(default_factory=lambda: clock())
@@ -178,8 +187,9 @@ def nothing(reply: Message) -> bool:
 
 
 def why(reply: Message) -> str:
-    """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, or it is empty."""
-    return {"length": "cut", "crowded": "crowded"}.get(reply["finish_reason"], "empty")
+    """Why a reply is nothing: the cap cut it, it calls for more than a step can answer, it broke off, or it is
+    empty."""
+    return {"length": "cut", "crowded": "crowded", "broken": "broken"}.get(reply["finish_reason"], "empty")
 
 
 def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step) -> None:
@@ -190,13 +200,30 @@ def keep(runtime: Runtime[Turn], usage: Usage, basis: Basis | None, *steps: Step
 
 
 def asked(runtime: Runtime[Turn], state: State, history: list[Message], choice: str, cap: int) -> dict[str, Any]:
-    """The model's reply to `history`, as a change of the state. Its words are kept as rows, its reasoning and what
-    stands beside its calls; those of a reply that is nothing are not, and one whose calls cannot each have a result
-    is nothing."""
-    turn, usage = runtime.context, state["usage"]
+    """The model's reply to `history`, as a change of the state. Its text is streamed as it comes; its words are kept as
+    rows, its reasoning and what stands beside its calls. Those of a reply that is nothing are not. One whose calls
+    cannot each have a result is nothing, and so is one that breaks off once some of it was shown, since the gateway's
+    client tries again only before that."""
+    turn, usage, shown = runtime.context, state["usage"], False
+    number = usage.calls + 1
+
+    def piece(delta: dict[str, Any]) -> None:
+        nonlocal shown
+        shown = True
+        for kind, text in (("think", delta.get("reasoning")), ("say", delta.get("content"))):
+            if text:
+                runtime.stream_writer(TurnDelta.model_validate({"call": number, "kind": kind, "text": text}))
+
     messages = [{"role": "system", "content": turn.system}, *history]
     body = {"model": turn.profile.route, "messages": messages, "tools": turn.tools, "tool_choice": choice}
-    told = turn.ask(body | {"max_tokens": cap}, max(turn.ends, clock() + LATE))
+    try:
+        told = turn.ask(body | {"max_tokens": cap}, max(turn.ends, clock() + LATE), piece)
+    except JobFailed as failure:
+        if not shown or not failure.retryable:
+            raise
+        usage = usage.model_copy(update={"calls": number})  # what else it took is not known
+        keep(runtime, usage, state["basis"])
+        return {"reply": {"role": "assistant", "content": "", "finish_reason": "broken"}, "usage": usage}
     [first], took = told["choices"], told["usage"]
     if not took["prompt_tokens"]:  # a turn is bounded by what the gateway counts
         raise ApiError("upstream_error", "the server of the route's model counts no tokens", retryable=False)
@@ -205,14 +232,14 @@ def asked(runtime: Runtime[Turn], state: State, history: list[Message], choice: 
         reply = {"role": "assistant", "content": "", "finish_reason": "crowded"}
     usage = Usage(
         model=told["model"],
-        calls=usage.calls + 1,
+        calls=number,
         prompt_tokens=usage.prompt_tokens + took["prompt_tokens"],
         cached_prompt_tokens=usage.cached_prompt_tokens + (took.get("cached_prompt_tokens") or 0),
         completion_tokens=usage.completion_tokens + took["completion_tokens"],
     )
     words = {"think": reply.get("reasoning"), "say": reply["content"] if reply.get("tool_calls") else None}
     rows = [
-        WordsStep.model_validate({"seq": next(turn.seq), "call": usage.calls, "kind": kind, "text": text})
+        WordsStep.model_validate({"seq": next(turn.seq), "call": number, "kind": kind, "text": text})
         for kind, text in words.items()
         if text and text.strip() and not nothing(reply)
     ]
@@ -418,7 +445,7 @@ def again(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["missed"]:
         raise no_answer()
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", {"reason": reason}))
-    lines = {"cut": [], "empty": [prompt.EMPTY], "crowded": [prompt.CROWDED]}[reason]
+    lines = {"cut": [], "broken": [], "empty": [prompt.EMPTY], "crowded": [prompt.CROWDED]}[reason]
     change = onward(state, runtime, [], lines)
     kept = turn.tokens(limits.step_chars + REPAIR) + 2 * limits.output_tokens
     cap = longer(turn, change["size"], kept) if reason == "cut" else limits.output_tokens
@@ -537,9 +564,10 @@ def graph() -> Any:
 GRAPH = graph()
 
 
-def run(turn: Turn) -> Iterator[Step | Answer]:
-    """The rows of the turn's transcript as they are made, a call's also as it begins, and its answer last. A turn that
-    fails raises: `ApiError` or the gateway's `JobFailed`, or what the store raises of a turn that runs no longer."""
+def run(turn: Turn) -> Iterator[Step | TurnDelta | Answer]:
+    """The rows of the turn's transcript as they are made, a call's also as it begins, the pieces of a reply before what
+    came of it, and the answer last. A turn that fails raises: `ApiError` or the gateway's `JobFailed`, or what the
+    store raises of a turn that runs no longer."""
     start = {"history": [], "size": 0, "cap": turn.profile.limits.output_tokens, "reply": {}, "missed": False}
     start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
     backstop = {"recursion_limit": 3 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound

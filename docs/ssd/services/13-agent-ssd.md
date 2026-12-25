@@ -157,10 +157,12 @@ once are each listed once. A session used between two pages moves to the front: 
 the list is read anew. `/health`, `/ready`, `/metrics` and `/diagnostics` are those of every service.
 
 **A turn's events** are named and shaped in the contract (`askQuestion`): `turn` at once, then a row of the transcript
-each (`think`, `say`, `step`, `mark`; a call's also as it begins), the `answer`, and `done` or `error`. Every stream
-starts from the first event. The process that runs the turn sends them as they are made, to any number of readers, none
-of whom holds a connection of the database while they wait; for a turn that runs elsewhere or has ended they are read
-from the database, every two seconds while it runs. A comment line comes after fifteen seconds without an event.
+each (`think`, `say`, `step`, `mark`; a call's also as it begins), the `answer`, and `done` or `error`. Between them
+`delta` carries a reply's text and reasoning as they are written, a draft that the next event of another name replaces;
+no store keeps it, so a turn read from the database has none. Every stream starts from the first event. The process that
+runs the turn sends them as they are made, to any number of readers, none of whom holds a connection of the database
+while they wait; for a turn that runs elsewhere or has ended they are read from the database, every two seconds while it
+runs. A comment line comes after fifteen seconds without an event.
 
 ---
 
@@ -241,7 +243,7 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 |---|---|---|
 | `opened` | begins a history, the first of a turn or the one after a hand-off, from the question, the top of the map and the notes (section 7.5) | `model` |
 | `model` | one request with `tool_choice: auto` | `check` with an answer; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
-| `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
+| `again` | leaves out a reply that the cap cut, that is empty, that broke off, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
 | `tools` | runs the reply's calls and appends their results | `model` |
 | `notes` | runs the calls of `notes` in the reply that was to write them; any other is `not_run` | `opened` after a hand-off, `answer` at a budget's end |
 | `answer` | the request with `tool_choice: none` from a context of its own, repeated once where its reply is no answer | `check` |
@@ -271,9 +273,12 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   characters that a result may need, the calls that find no room are not run: each has a result that says so, and the
   model is told to ask for fewer. A call of a tool that the profile does not offer, or whose arguments are no JSON
   object, or one nested deeper than 32 levels or with a number that is not finite, is a result with an error too.
+- **A reply is read as it is written** (`ig_common.gateway.turn`): each piece goes to the turn's stream at once, and the
+  closing chunk holds the whole message, which is what the loop works on and keeps.
 - **A failure of a tool is the model's to deal with**, navigation out of reach among them; the turn goes on. A failure
-  of the gateway that the turn's time does not outlast ends the turn, with its code; one that would read as the reader's
-  fault, such as a refused service token, is `internal_error`.
+  of the gateway that the turn's time does not outlast ends the turn, with its code, but for one in the middle of a
+  reply, which is no answer (`again`); one that would read as the reader's fault, such as a refused service token, is
+  `internal_error`.
 - **The basis** of a turn is the newest epoch and run that a result named. When it changes during the turn, or the one
   that the turn opens with is not that of the session's newest note, a `mark` and a line to the model say so.
 
@@ -291,7 +296,9 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
    the turn's state is `running`. A turn is run by one process alone, so its state is the whole fence: once it is
    cancelled, deleted with its session, or ended by its lease, the thread's next write finds nothing to write, and the
    thread stops. The state is also read before each call, of the model with each repeat that the gateway's client makes,
-   and of a tool; so no call begins after that.
+   and of a tool; so no call begins after that. A cancel or a deletion is heeded between the pieces of a reply too: the
+   gateway's stream is closed, and with it the provider's, and nothing of the reply is kept. A model that writes its
+   calls sends no piece, so there it waits for their end.
 3. **Kept alive.** A second thread renews `running_until` every third of `IG_AGENT_TURN_LEASE`, whatever the first one
    waits for. It leaves off when the turn is over, or when the turn has run past its time by six calls of the model at
    their longest: the one in flight and the five that may follow it. So a thread that hangs is in the end taken for
@@ -414,10 +421,10 @@ policy starts it again.
 | Level | Tests |
 |---|---|
 | Database | a session's owner, corpus and alias; the list page by page with two sessions used at once; a repeated key; the sweep; the grants held exact against [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
-| Loop | against a scripted model and navigation: each edge of section 7.2; a cut and an empty reply at a step and at the answer; each budget's notice and end; a hand-off; a step's shared bound and the calls it has no room for; each request beginning with the one before it; an answer repaired, repaired in vain, and repaired by a reply that is no answer; no request past the window, on each shipped profile, from a model that asks for the most; each rule of the window |
+| Loop | against a scripted model and navigation: each edge of section 7.2; a cut, an empty and a broken reply at a step, at the answer and at its repair; what is shown of a reply before what came of it; each budget's notice and end; a hand-off; a step's shared bound and the calls it has no room for; each request beginning with the one before it; an answer repaired, repaired in vain, and repaired by a reply that is no answer; no request past the window, on each shipped profile, from a model that asks for the most; each rule of the window |
 | Notes | each command and each rule on a workspace by hand; a chain after a rename and a deletion; three thousand commands at random, after which the rules hold and the store has what the memory has; a note written as a file and read back; an archive; what a context opens with at every bound; a hand-off, a budget's end and an answer with a table; through the API, a second turn, another reader, a deletion, and a write that fails with its step |
 | Sources | each kind of mark, valid, listed only, unknown and malformed; a bracket with several; what is text and no mark; what is left of a text |
-| Turns | through the API, on the database: an answer that cites what an earlier turn of its session read, and the same answer in another session; the stream against the stored turn and the contract; what refuses a turn, and the place it gives back; two questions in one session; a cancel and a deletion while the turn runs; each failure's code; a step that outlasts the lease, a process that stopped, a thread that hangs; a turn that may reach no address but its three |
+| Turns | through the API, on the database: an answer that cites what an earlier turn of its session read, and the same answer in another session; the stream against the stored turn and the contract; a cancel and a reader that leaves in the middle of an answer; what refuses a turn, and the place it gives back; two questions in one session; a cancel and a deletion while the turn runs; each failure's code; a step that outlasts the lease, a process that stopped, a thread that hangs; a turn that may reach no address but its three |
 | Contract | the generated OpenAPI document against the committed one |
 | Process | registers three profiles, the same twice; ends without its database; a graph of two nodes run and streamed by the library on the services' Python |
 | Edge | every path of the contract reaches `agent-api` through the proxy |

@@ -277,7 +277,7 @@ Stream events of a turn:
 |---|---|
 | `turn` | the turn as its read gives it, without steps yet; at once, before anything is asked of the graph |
 | `think`, `say` | a row of text: `{seq, call, kind, at, text}` |
-| `delta` | `{call, kind, text}`: a piece of a reply as it is written; the reply's own event replaces it, and what no event has replaced when the turn ends (a cancel, a failure) is dropped |
+| `delta` | `{call, kind, text}`: a piece of a reply as it is written; the pieces stand until the next event of another name, which takes their place: the reply's own row, the answer, the mark that takes them back, or the turn's end |
 | `step` | the row of a tool call: with the outcome `started` when it begins, then whole, `ok` or `error`, with its counts, its references and its time, or the code and the message of what failed. A result is shown by its counts and references, never its text; a note's write is a step of the tool `notes` |
 | `mark` | `{seq, call, kind, at, code, details}` |
 | `answer` | `{text, citations[], inclusions[], notes[], grounded, removed, partial}` |
@@ -354,6 +354,10 @@ Rules:
   answer and a repair differ. Without an answer there is nothing to store: the turn fails, retryable, and the notes it
   wrote stay. Without a repair the first answer is there: that is the second miss of section 7.5, and it is stored
   ungrounded.
+- **A reply that breaks off is no answer.** The gateway's client sends a streamed request again only until something of
+  its reply was shown. A stream that fails after that, for a cause that may pass, leaves a draft that nothing finishes:
+  it is taken back and asked for again as a cut one is, with the same cap, at a step or with `none`. What it took is
+  counted as a call and not in tokens, since the count comes with the closing chunk.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -459,7 +463,7 @@ turn(question):
   last := none                                                      # or handoff, or budget
   repeat:
       reply := gateway.chat(history, tools, tool_choice = auto)     # one step
-      void := reply is cut, or holds neither a call nor text,       # no answer; section 6.3
+      void := reply is cut or breaks off, or holds neither a call nor text,       # no answer; section 6.3
                or makes more calls than a step can answer             # section 7.6
       if not void:  history += reply                                # unchanged, with its replay value; else left out
       if reply finished with text and no call:  break               # the answer
@@ -835,7 +839,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 | AG-9 | The model of the `agent` route, its effort and thinking. | Open; the owner's, on measurement. The route's fields exist ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)). The owner named two for increment A5's gate on 2026-12-25: the stack's configured chat model, `claude-haiku-5-5`, and `claude-sonnet-5-5`; `claude-opus-5-5` was the third candidate. An estimate, not a measurement: a turn of 40 steps whose context grows to 60,000 tokens, read from the provider's cache at each step, with 20,000 output tokens, costs a few cents on the first at list prices read on 2026-11-03, about half a US dollar on the second and of the order of one on the third. Needed: the reference flows run on each, with the checks of [Flows §7](05-reference-flows.md#7-how-the-flows-are-judged). |
 | RQ-1 | A cost limit per user or per corpus. | Open. The budget bounds a turn; nothing bounds a day. Needed with the first deployment that has more than a few users. |
 | RQ-2 | A cheaper model for simple steps. | Not planned. One model per turn keeps one cache and one history; a second model is considered only if AG-9 shows the capable model is needed for few steps. |
-| RQ-3 | Streaming the final text. | Decided by the owner on 2026-12-25: what the model writes is streamed, the final text with it, once the loop works on whole turns (sections 6.1, 6.3). Built in increment A5, after its second inner gate. |
+| RQ-3 | Streaming the final text. | Decided by the owner on 2026-12-25: what the model writes is streamed, the final text with it, once the loop works on whole turns (sections 6.1, 6.3). Built in increment A5, after its second inner gate: the gateway's part in A5.10, the turn's in A5.11. |
 | RQ-4 | The tools for outside clients. | The direction is AG-16; what is open is TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions). |
 | RQ-5 | A check that a cited chunk supports its statement. | Open. A second model call per answer; decided by the support rate the reference flows measure. |
 | RQ-6 | Profiles for small windows. | The values of section 3.2 for 64,000 and 32,000 tokens are computed from its rules and were not run. Not measured: what the four tools of the smallest window miss; `chars_per_token` for the route's model; the steps a flow takes between hand-offs; whether notes written within a reply of 3,000 tokens carry enough for the answer. Needed, in increment A5: the reference flows run on a route capped at each size. [Reference] The candidates of AG-9 have windows of a million tokens, as read on 2026-11-03, so a window of this size means another model; an OpenAI-compatible server that serves it is reached by the second adapter of section 6.3. |

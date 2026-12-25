@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from agenttest import (
     BASIS,
+    BROKEN,
     CUT,
     EMPTY,
     LOOK,
@@ -38,7 +39,7 @@ from agenttest import (
 )
 from ig_agent import loop, navigation, prompt
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR
-from ig_agent.transcript import Answer, Basis, ToolStep, WordsStep
+from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, TurnDelta, WordsStep
 from ig_common.http import ApiError
 from ig_common.worker import JobFailed
 
@@ -54,7 +55,8 @@ def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> Non
     ]  # fmt: skip
     begun = [row for row in seen if isinstance(row, ToolStep) and row.outcome == "started"]
     assert [row.seq for row in begun] == [0, 3, 4, 5] and all(not row.refs for row in begun)
-    assert [row for row in seen if row not in begun] == [*kept.steps, kept.answer]
+    whole = [row for row in seen if row not in begun and not isinstance(row, TurnDelta)]
+    assert whole == [*kept.steps, kept.answer]
     look = kept.steps[3]
     assert isinstance(look, ToolStep) and (look.tool, look.input, look.outcome) == ("search", {"query": "alpha"}, "ok")
     assert look.counts == {"results": 2, "documents": 1} and [ref.ref for ref in look.refs] == ["chunk:1", "chunk:2"]
@@ -71,8 +73,27 @@ def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> Non
     assert [message["tool_call_id"] for message in model.sent[2]["messages"][-2:]] == ["t0", "t1"]
 
 
+def test_a_reply_is_shown_as_it_is_written_and_then_what_came_of_it() -> None:
+    look = calls(("search", {"query": "q"}), say="I look for it.", think="So it is.")
+    given, kept = turned(Model(look, CUT, UNREAD, READ))
+    told: list[Any] = []
+    for one in given:
+        if isinstance(one, TurnDelta):
+            if not told or told[-1][:2] != (one.call, one.kind):
+                told.append((one.call, one.kind, ""))
+            told[-1] = (*told[-1][:2], told[-1][2] + one.text)
+        elif not isinstance(one, ToolStep):
+            told.append(one.code if isinstance(one, MarkStep) else type(one).__name__)
+    words = [(1, "think", "So it is."), (1, "say", "I look for it."), "WordsStep", "WordsStep"]
+    drafts = [(number, "say", reply["message"]["content"]) for number, reply in ((2, CUT), (3, UNREAD), (4, READ))]
+    assert told == [*words, drafts[0], "again", drafts[1], "repair", drafts[2], "Answer"]
+    assert [one for one in given if isinstance(one, WordsStep | MarkStep)] == [
+        one for one in kept.steps if not isinstance(one, ToolStep)
+    ]
+
+
 def test_a_request_begins_with_the_one_before_it() -> None:  # criterion 4
-    model = Model(LOOK, EMPTY, LOOK, CUT, LOOK, says("An answer."))
+    model = Model(LOOK, EMPTY, LOOK, CUT, LOOK, BROKEN, says("An answer."))
     turned(model)
     for before, after in itertools.pairwise(model.sent):
         assert after["messages"][: len(before["messages"])] == before["messages"]
@@ -116,7 +137,19 @@ def test_an_empty_reply_at_a_step_is_left_out_and_asked_for_again_after_a_line()
     assert len(kept.rows) == 1  # what it thought is not kept either
 
 
-@pytest.mark.parametrize("second", [CUT, EMPTY])
+def test_a_reply_that_breaks_off_is_left_out_and_asked_for_again_as_it_was() -> None:
+    model = Model(LOOK, BROKEN, says("An answer."))
+    _, kept = turned(model)
+    assert model.sent[2] == model.sent[1] and kept.answer
+    assert marks(kept) == [(2, "again", {"reason": "broken"})] and kept.usage.calls == 3
+    assert kept.usage.completion_tokens == 100  # what it took is not known
+    for script, code in (([says("", "broken")], "upstream_error"), ([says("I", "declined")], "content_rejected")):
+        with pytest.raises(JobFailed) as failed:  # nothing was shown, or nothing would change
+            turned(model := Model(LOOK, *script))
+        assert (failed.value.code, len(model.sent)) == (code, 2)
+
+
+@pytest.mark.parametrize("second", [CUT, EMPTY, BROKEN])
 def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
     model = Model(LOOK, CUT, second)
     with pytest.raises(ApiError) as failed:
@@ -127,7 +160,7 @@ def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
     assert turned(model)[1].answer
 
 
-@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000)])
+@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000), (BROKEN, 8000)])
 def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, cap: int) -> None:
     brief = profile(budget={"steps": 3})
     model = Model(LOOK, EMPTY, first, says("From the notes."))  # the notes' reply, empty, is not asked for again
@@ -227,7 +260,7 @@ def test_a_call_waits_for_a_description_no_longer_than_its_bound_and_the_turn(
 def test_a_model_whose_server_counts_no_tokens_runs_no_turn() -> None:
     model = Model(LOOK)
 
-    def uncounted(body: dict[str, Any], until: float) -> dict[str, Any]:
+    def uncounted(body: dict[str, Any], until: float, piece: Any) -> dict[str, Any]:
         return model(body) | {"usage": {"prompt_tokens": 0, "completion_tokens": 0}}
 
     kept, client = Kept(), navigation.Navigation(graph(small))
@@ -330,8 +363,8 @@ def test_the_size_of_a_context_counts_what_stands_around_each_result() -> None:
         """The tokens of the request after a step of many calls, and how it ends."""
         script, counts = Model(calls(*[("search", {"query": "q"})] * 36), says("An answer.")), list[int]()
 
-        def counted(body: dict[str, Any], until: float) -> dict[str, Any]:
-            answer = script(body, until)
+        def counted(body: dict[str, Any], until: float, piece: Any) -> dict[str, Any]:
+            answer = script(body, until, piece)
             counts.append(answer["usage"]["prompt_tokens"])
             wrote = round(len(json.dumps(answer["choices"][0]["message"])) / script.rate)
             return answer | {"usage": answer["usage"] | {"completion_tokens": wrote}}
@@ -452,10 +485,10 @@ def test_a_second_miss_is_stored_without_its_marks() -> None:
 def test_an_answer_is_not_lost_where_the_gateway_fails_its_repair() -> None:
     script = Model(LOOK, UNREAD)
 
-    def failing(body: dict[str, Any], until: float) -> dict[str, Any]:
+    def failing(body: dict[str, Any], until: float, piece: Any) -> dict[str, Any]:
         if len(script.sent) == 2:
             raise JobFailed("upstream_error", "the model is out of reach", True)
-        return script(body, until)
+        return script(body, until, piece)
 
     kept, client = Kept(), navigation.Navigation(graph(small))
     [*_] = loop.run(loop.Turn("q", "c", READER, "a@1", profile(), 200_000, MOST, failing, client, kept))
@@ -464,7 +497,7 @@ def test_an_answer_is_not_lost_where_the_gateway_fails_its_repair() -> None:
     assert kept.usage.calls == 2
 
 
-@pytest.mark.parametrize("nothing", [CUT, EMPTY])
+@pytest.mark.parametrize("nothing", [CUT, EMPTY, BROKEN])
 def test_a_repair_that_is_no_answer_is_asked_for_once_more_and_then_the_first_answer_is_kept(nothing: Reply) -> None:
     model = Model(LOOK, UNREAD, nothing, READ)
     _, kept = turned(model)
@@ -542,7 +575,7 @@ def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str, ear
         said = [len(m["content"]) + len(json.dumps(m | {"content": ""})) for m in body["messages"]]
         return sum(said) + len(json.dumps(body["tools"], ensure_ascii=False))
 
-    def greedy(body: dict[str, Any], until: float) -> dict[str, Any]:
+    def greedy(body: dict[str, Any], until: float, piece: Any) -> dict[str, Any]:
         prompt_tokens = round(characters(body) / rate)
         sizes.append(prompt_tokens + body["max_tokens"])
         turn, most = len(sizes), body["max_tokens"] * rate - 400
