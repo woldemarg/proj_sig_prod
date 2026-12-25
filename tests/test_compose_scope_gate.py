@@ -2,6 +2,7 @@
 with the API, and each planted fault of an answer under the count that is of it."""
 
 import json
+import random
 from collections import Counter
 from typing import Any
 
@@ -83,6 +84,24 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             assert found["wrong"][under], (block, under, found)
         _, asked = read("facets", ":facet", lambda answer: answer.pop("basis"), 1)
         assert set(asked.broken) == asked.seconds.keys() - {"/status"}
+        assert read("facets", ":facet", of_first(of_item=1.5), 4)[0]["over_one"]
+
+
+def test_a_refused_request_is_kept_with_its_code() -> None:
+    refused = httpx.MockTransport(lambda _: httpx.Response(503, json={"error": {"code": "dependency_unavailable"}}))
+    asked = scope_gate.Api(httpx.Client(base_url="http://api", transport=refused), "c")
+    assert asked.ask("/chunks:facet", {"scope": {}}, "facet by x") is None
+    assert asked.told()["failed"] == {"facet by x: dependency_unavailable": 1}
+
+
+def test_a_scope_drawn_around_a_chunk_refers_to_what_the_chunk_belongs_to_or_mentions(url: str) -> None:
+    m, rng = holding(url), random.Random(1)
+    with connect(url) as admin:
+        corpus = scopes.Corpus(admin, "c", m.r1)
+        near = min(chunk for (kind, _), chunks in corpus.linked.items() if kind == "mention" for chunk in chunks)
+        drawn = [scopes.drawn(corpus, ["none"], rng, 1, near)["all"][0] for _ in range(300)]
+        of = [one for one in drawn if "in" in one or "mentions" in one and one.get("link") != "name"]
+        assert len(of) > 50 and all(near in corpus.scope({"all": [one]})[0] for one in of)
 
 
 def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url: str) -> None:
