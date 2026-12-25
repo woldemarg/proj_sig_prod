@@ -56,3 +56,83 @@ asks for equal answers, where the retrieval gate allows a margin of recall.
 search alone and eight at once (TQ-2); of the document facts. For 200 chunks, whether the topics found for the chunk's
 own text begin with the topic it belongs to most, which tells whether a question is prepared as a chunk is. Where the
 chunks that a word of a scope selects by the index are not those whose text holds it.
+
+## Result (2026-12-25)
+
+**All nine rules hold on the corrected build. Two did not at the first reading**, and each fault was in this milestone's
+own code: rule 8, by one request of 2,954, and rule 4, by 48 forms of 91,750. Each was corrected with a test that failed
+first, the stand was built anew, and the rule was read again ([PL-155](../ssd/traceability-matrix.md)). No rule was
+changed, and no difference in a count, a text or a ranking was met in any run.
+
+| # | Rule | Read | Holds |
+|---|---|---|---|
+| 1 | A facet counts right | 263 scopes, 200 of them with a chunk; 2,954 pages, 155,233 items: no difference, no `of_item` above 1 | yes |
+| 2 | A scope is what its clauses say | the same 2,954 answers | yes |
+| 3 | A node's documents | 283 nodes, 19,842 documents | yes |
+| 4 | A name finds its entity | first 91,702 of 91,750 forms, then all of them; all 89,952 own names both times | yes, at the second reading |
+| 5 | A reading is whole and within its budget | 200 documents read on in 1,404 answers, 263 scopes; 2,632 extracts | yes |
+| 6 | A scoped search in `lexical` mode | 263 searches, 8,753 results | yes |
+| 7 | A search without a scope | 600 searches, 32,341 results, equal to the older release's | yes |
+| 8 | The timeout | first 1 request of 2,954 facets cancelled; then none of any block, and none of 526 `bridge` searches | yes, at the second reading |
+| 9 | The contract | every answer | yes |
+
+**Rule 8, the first reading.** A facet by community over a wide scope was cancelled at five seconds, and one that
+divides by the item's own chunks took 1.2 to 1.4 s over a scope of a single chunk. The database compiled the statement,
+because its estimated cost is high; without that it takes 0.1 s. Navigation's connections no longer let it ([07
+§6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy)). The first run was
+stopped there, with rules 1 to 3, 5, 6 and 9 read and held, and every block was read again.
+
+**Rule 4, the first reading**, in the second run. The 48 forms belong to names such as "A/B": the form is "a b", and a
+searched name loses a leading article. A form is now met by the name's words with the article too. Each of the 48
+entities was already found by its own name. After this only the search by name was read again: the other operations had
+not changed.
+
+### Times
+
+Seconds through the proxy, one request at a time: the median, and the most in brackets.
+
+| Facet by | to 100 chunks | to 1,000 | to 10,000 | more | the whole corpus |
+|---|---|---|---|---|---|
+| document | 0.03 (0.26) | 0.03 (0.09) | 0.08 (0.25) | 0.23 (0.50) | 0.13 (0.13) |
+| topic | 0.13 (0.33) | 0.22 (0.46) | 0.41 (0.71) | 0.64 (0.87) | 0.33 (0.35) |
+| community, level 1 | 0.16 (0.53) | 0.40 (0.70) | 0.51 (0.80) | 0.74 (0.99) | 0.32 (0.37) |
+| community, level 2 | 0.19 (0.54) | 0.43 (0.78) | 0.49 (0.75) | 0.71 (0.98) | 0.32 (0.36) |
+| entity | 0.06 (0.61) | 0.33 (1.33) | 1.02 (2.56) | 2.02 (**4.46**) | 0.69 (0.74); both links 1.64 (1.70) |
+| entity type | 0.03 (0.29) | 0.04 (0.10) | 0.23 (0.75) | 1.02 (2.31) | 0.81 (0.86); both links 2.52 (2.56) |
+| chunk | 0.03 (0.24) | 0.03 (0.11) | 0.06 (0.25) | 0.21 (0.44) | 0.12 (0.15) |
+
+The scopes' rows take the links as they were drawn, and both links only up to 20,000 chunks.
+
+- **The facet by entity has little room left.** Its worst case here took 4.5 of the five seconds. What rule 1 leaves
+  out, both links over a wide scope that has a clause, takes 3.3 to 3.6 s over 21,516 chunks and 4.8 to 5.0 s over all
+  44,066, alone on a quiet stand, in the default order; ordered by `chunks` it takes 2.3 s. The time goes to counting
+  each entity's own chunks. A corpus twice as large passes the timeout. The design's answer is stored counts, and it is
+  not built: until then a caller orders by `chunks`, or counts by one link.
+- **A scoped search costs what a search costs** (TQ-2). In `lexical` mode, 0.14 to 0.31 s at the median by the scope's
+  size and 0.61 s at the most; in `bridge` mode with twelve words, 0.49 to 1.32 s and 1.61 s. Eight at once take 0.90 to
+  1.80 s and 2.90 s.
+- **The rest.** A page of a document's text 0.01 s, a scope's 0.03 to 0.30 s, the document facts 0.06 s, topics by
+  subject 0.11 s; a name 0.1 s and at the most 2.3 s, eight at once.
+
+### Reported, deciding nothing
+
+- **A question is prepared as a chunk is.** The topics found for a chunk's own text begin with the topic it belongs to
+  most for 151 of 200 chunks, and with one of its topics for 169. This says nothing of a reader's question, which is
+  shorter (TQ-6).
+- **A word's chunks by the index and by the text.** For 14 of 56 words of the drawn scopes the two differ. By the text
+  alone come 40 chunks, nearly all where the word follows a slash, a dot, a hyphen or an equals sign: the index keeps a
+  path, an address or a compound as one lexeme, and the word does not begin it. By the index alone come 5, all of one
+  designation.
+- **By hand, as a reader**, the first steps of the roster flow: a name gives its entity; the facet by document, inside a
+  clause read `within: document`, its three documents; the longest of them read on by `next` in seven answers, each of
+  its 32 chunks once; a search inside the same scope stays in it.
+
+### What it does not say
+
+One corpus, of 44,066 chunks, on a stand that served nothing else; this package's tests ran on the same host beside the
+second run, so its times are not of a quiet machine. Dates and kinds are made up. The order of the topics found for a
+question is not judged. The retrieval gate was not run again, as said above. Whether a question can be answered with
+these operations is asked of the agent (increment A5).
+
+The tool was corrected after the second run in what its own tests hold: a check that another one implied was dropped,
+and a refused page is counted where it ended the run. Rules 4 and 5 were read with the corrected tool, and read alike.

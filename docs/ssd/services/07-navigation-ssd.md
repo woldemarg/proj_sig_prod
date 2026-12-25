@@ -919,6 +919,9 @@ Acceptance criteria:
 11. [Proposed, PL-154] A question whose vector, centred as the active growth run centres a chunk's, is a topic's centroid
     finds that topic first; no dormant topic is found, and with a `parent` none outside it.
 
+Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
+`tools/compose/scope_gate.py`: they hold ([report](../../reports/scope-operations.md)).
+
 ---
 
 ## 11. Implementation considerations
