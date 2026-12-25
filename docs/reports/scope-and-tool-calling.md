@@ -1,7 +1,8 @@
-# Scope and tool calling: the gates of increments A3 and A4 (issues #382, #386)
+# Tool calling with the provider: the gate of increment A4 (issue #386)
 
-The plan is [`docs/plans/scope-and-tool-calling.md`](../plans/scope-and-tool-calling.md). Each gate's rules are written
+The plan is [`docs/plans/scope-and-tool-calling.md`](../plans/scope-and-tool-calling.md). The gate's rules are written
 here with their date before its first run. The report gives counts and codes only: no name, title or text of a corpus.
+The gate of increment A3 has a report of its own.
 
 ## Gate A4: tool calling with the provider
 
