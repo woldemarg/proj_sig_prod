@@ -5,6 +5,7 @@ position, passport and summary; a merged or split community's successors, and a 
 as one row; children by pages; `PART_OF` and `BRIDGES`; what changes the validator; the map's state; the health report;
 one snapshot per request."""
 
+import json
 import uuid
 from typing import Any
 
@@ -74,7 +75,7 @@ def test_a_community_and_a_concept_answer_from_the_served_run_with_their_positio
         assert {k: answer[k] for k in ("type", "status", "label", "size", "redirect", "parent", "counts", "basis")} == {
             "type": "community",
             "status": "active",
-            "label": None,
+            "label": "A title",
             "size": 4,  # its concepts' member counts, 3 and 1
             "redirect": None,
             "parent": top,
@@ -103,6 +104,31 @@ def test_a_community_and_a_concept_answer_from_the_served_run_with_their_positio
         assert [merged[k] for k in ("redirect", "parent", "position", "passport")] == [[k1], None, None, None]
         chunk = details(c, ref("chunk", m.a0))
         assert [chunk[k] for k in ("parent", "position", "passport", "summary")] == [None, None, None, None]
+
+
+def test_a_topic_is_called_by_its_title_else_by_its_three_leading_terms(url: str) -> None:
+    m = corpus(url)
+    k1, k2, m1, m2, t1 = (
+        ref(*of)
+        for of in (("concept", m.k1), ("concept", m.k2), ("community", m.m1), ("community", m.m2), ("community", m.t1))
+    )
+    with connect(url) as admin:
+        terms = json.dumps([{"term": term, "weight": 1.0} for term in ("d", "b", "c", "a")])
+        admin.execute("UPDATE description.passports SET top_terms = %s", (terms,))  # of k1 and m1, which has a title
+    with client(url) as c:
+
+        def called(path: str, **params: Any) -> dict[str, Any]:
+            answer = c.get(f"{C}/{path}", params=params, headers=READER)
+            assert answer.status_code == 200, answer.text
+            return {node["node_ref"]: node["label"] for node in answer.json().get("nodes") or answer.json()["items"]}
+
+        assert called(f"nodes/{m1}/neighbors", relation="PART_OF") == {t1: None, k1: "d, b, c", k2: None}
+        assert called(f"nodes/{m2}/neighbors", relation="BRIDGES")[m1] == "A title"
+        assert called(f"nodes/{t1}/children") == {m1: "A title", m2: None}
+        assert called(f"nodes/{m1}/children") == {k1: "d, b, c", k2: None}
+        with connect(url) as admin:  # a passport of no term names nothing
+            admin.execute("UPDATE description.passports SET top_terms = '[]'")
+        assert details(c, k1)["label"] is None
 
 
 def test_a_community_outside_the_served_run_answers_once_with_its_status_and_its_successors(url: str) -> None:
