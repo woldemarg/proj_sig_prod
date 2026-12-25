@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, get_args
 
+import anthropic
+import httpx2
 import pytest
 import yaml
 from anthropic.types import Message, StopReason
@@ -165,6 +167,37 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_to_the_provide
     assert [result["content"] for result in rest[3]["content"]] == ["result 0", "result 1"]  # in the calls' order
     logged = " ".join(record.getMessage() for record in caplog.records)
     assert "chat route=agent" in logged and "result 0" not in logged and "How many" not in logged
+
+
+def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorded = json.loads(Path(__file__).with_name("recorded_rounds.json").read_text(encoding="utf-8"))
+    question, *rest = recorded["messages"]  # as the provider was last sent them; its answers are the events
+    answers, sent = iter(recorded["answers"]), []
+
+    def provider(request: httpx2.Request) -> httpx2.Response:
+        sent.append(json.loads(request.content)["messages"])
+        lines = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in next(answers))
+        return httpx2.Response(200, text=lines, headers={"content-type": "text/event-stream"})
+
+    def played(base_url: str, key: str) -> anthropic.AsyncAnthropic:
+        carried = httpx2.AsyncClient(transport=httpx2.MockTransport(provider))
+        return anthropic.AsyncAnthropic(api_key=key, base_url=base_url, max_retries=0, http_client=carried)
+
+    monkeypatch.setattr(chat, "client", played)
+    history, ends, usage = [question], [], []
+    with TestClient(api.create(api.Config.model_validate(config("http://p")), ENVIRON, 65536)) as client:
+        for results in [*rest[1::2], None]:
+            response = client.post("/v1/chat/completions", headers=AS_AGENT, json=ASK | {"messages": history})
+            message, finish = turn(response)
+            ends.append((finish, len(message.get("tool_calls", []))))
+            usage.append(response.json()["usage"])
+            history += [message]
+            for result in results["content"] if results else []:
+                answer = {"tool_call_id": result["tool_use_id"], "content": result["content"]}
+                history += [{"role": "tool", "is_error": result["is_error"]} | answer]
+    assert sent == [recorded["messages"][:end] for end in (1, 3, 5)]
+    assert ends == [("tool_calls", 1), ("tool_calls", 2), ("stop", 0)] and "Paper 20" in message["content"]
+    assert [used["cached_prompt_tokens"] for used in usage] == [0, 13255, usage[1]["prompt_tokens"] - 2]
 
 
 def test_a_request_with_tools_sends_them_strict_with_their_choice_and_marks_what_the_provider_caches(ask: Ask) -> None:

@@ -465,7 +465,8 @@ prepares a chunk, not TQ-6, which needs the planted corpus).
   in the assistant message, which must come back.
 - Docs: 08 §3.1 (the sentence that defers this adapter), §6. Tests: a new `test_chat_openai.py`, the rows of
   A4.2's on this backend, and the error table.
-- No server is recorded: none is named. The tool of A4.4 takes any routes file, so it records one when there is.
+- No server is recorded: none is named. The tool of A4.4 records the `anthropic` backend alone and refuses another; a
+  record of a named server is a package of its own.
 
 ### A4.4 A4 gate
 
