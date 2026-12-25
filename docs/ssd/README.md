@@ -13,7 +13,8 @@ milestone, is in [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance), an
 [12 §3](12-implementation-roadmap.md#where-stage-5-stands-on-2026-12-24).
 
 The design of an agent that would answer questions over this graph, not built, is a set of its own,
-[`docs/agent`](../agent/README.md); what of it is built (the node descriptions) is specified here.
+[`docs/agent`](../agent/README.md); what of it is built (the node descriptions, the operations over a scope, tool
+calling in the gateway) is specified here.
 
 ---
 

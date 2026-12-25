@@ -138,7 +138,7 @@ read the first paragraph of its parts' descriptions beside their passports (PL-1
 default of new corpora, as the owner decided on 2026-12-24 (PL-145). A2.9 no longer asks the model for a part that the
 sources of a node leave out where they leave out none (PL-146).
 
-**Status on 2026-12-24.**
+**Status on 2026-12-25.**
 
 | Stage | Milestone | Status |
 |---|---|---|
@@ -176,7 +176,14 @@ batch an epoch, with a retirement as the last, was served at each of its 63 epoc
 statistics file each ([report](../reports/lifelong-demo.md)). A1–A2 Node descriptions adds no stage; its gates held on
 2026-12-23 (A1) and 2026-12-24 (A2): on a copy of that corpus every node's passport counts its names by type, and a node
 is described from numbered sources in one call ([report](../reports/node-descriptions.md)). A3–A4 Scope and tool
-calling is in work by its [plan](../plans/scope-and-tool-calling.md) and adds no stage.
+calling adds no stage; its gates were read on 2026-12-25. Eight of A3's nine rules hold: on a copy of the same corpus
+every count, extract and lexical ranking read over 263 random scopes equals one made without the service. The ninth, the
+timeout, does not hold reliably: a facet by entity under `name` or both links is now and then cancelled
+([report](../reports/scope-operations.md)). The owner decided on 2026-12-25 to store each entity's counts, as a package
+of its own before the agent's tools need them. A4's provider accepts every replayed turn and reads the history from its
+cache, but 2 of 32 exchanges, asked for an answer without being told that no tool can be called, ended without one. A
+rule added for that held, and the owner closed the gate the same day: the agent's loop says it with every such request
+([report](../reports/scope-and-tool-calling.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the

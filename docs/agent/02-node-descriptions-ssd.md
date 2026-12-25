@@ -111,7 +111,7 @@ more, and much of what it adds is not a name. [Measured] On the corpus of sectio
 of the mention layer, and 63 % of the pairs it alone reaches come from about 1,200 hub entities whose form is one
 word. Summed into the profile, those would count a common word as a name of its type. How many of the name layer's
 other links are the entity is not measured (TQ-1 of the [Toolset](01-toolset-ssd.md#12-open-questions)). Until it is,
-the profile counts spans, and `facet` is to count either layer on request.
+the profile counts spans, and `facet` counts either layer on request.
 
 ### 4.2 Stored counts
 
@@ -139,13 +139,13 @@ outweighs it. [Measured] On the corpus of section 11.1, of a domain's eight lead
 | `chunks` | 5.5 | 4 | 54.5 |
 | `chunks` × `specificity` | 5 | 6 | 54.5 |
 | `chunks` × `of_item`, as built: summed from concepts | 4 | 7 | 47 |
-| the same from distinct chunks, as `facet` is to count | 3 | 7 | 43.75 |
+| the same from distinct chunks, as `facet` counts | 3 | 7 | 43.75 |
 
 (Medians over the 20 domains; "half of their mentions" is counted in distinct chunks in every row.) The built rank
 shares 7 of its 8 names with the exact one at the median domain, 4 at the least, and 6 at level 1. Its lead over
 `specificity` is one name of eight. Hubs are not left out by their status either: 154 of the 218 hub entities have half
 or more of their mentions in one domain, and are what that domain is about. The same rank orders every list of a
-node's names: the card of the map and the lines a description is given (section 5.3), and is to order `facet` by
+node's names: the card of the map and the lines a description is given (section 5.3), and orders `facet` by
 entity ([Toolset §5.5](01-toolset-ssd.md#55-facet)). Whether the cards then tell the domains apart to a reader is open
 (NQ-12).
 
@@ -162,7 +162,7 @@ step 1). Two approximations follow, both stated in the profile and the panel:
   a median of seven with the list by distinct chunks, a community's six, and 19 of the 63 communities share four or
   fewer ([report](../reports/node-descriptions.md#gate-a1-entity-profiles-under-a-repassport)).
 
-The exact figure for any node is to be `facet` with `by: label` ([Toolset §5.5](01-toolset-ssd.md#55-facet)), which
+The exact figure for any node is `facet` with `by: label` ([Toolset §5.5](01-toolset-ssd.md#55-facet)), which
 counts distinct chunks from the links on request.
 
 ponytail: per-concept counts capped at `entities.kept_per_node`, summed upwards; an exact count per run from the

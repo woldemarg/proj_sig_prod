@@ -62,7 +62,8 @@ chunks that a word of a scope selects by the index are not those whose text hold
 **Eight of the nine rules hold on the corrected build. Rule 8, the timeout, does not hold reliably.** It failed at the
 first reading, held at the second and failed at the last: 2 facets by entity of 2,954 were cancelled at five seconds.
 The counts are right; the time is short for a facet by entity over a wide scope ([below](#rule-8-at-the-last-reading)).
-What would mend it is a design of its own, stored counts, and it is left to the owner.
+What would mend it is a design of its own, stored counts; the owner decided on 2026-12-25 to build them as a package
+of their own ([Roadmap, A5.0](../agent/06-roadmap.md#a50-stored-degrees-of-an-entity)).
 
 Two rules met a fault of this milestone's own code at their first reading: rule 8, by one request of 2,954, and rule 4,
 by 48 forms of 91,750. Each fault was corrected with a test that failed first, the stand was built anew, and the rule

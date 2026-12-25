@@ -2,15 +2,17 @@
 
 | | |
 |---|---|
-| **Status** | Proposed; the gateway's part, section 6.3 (AG-7), accepted on 2026-12-25 and being built by increment A4 ([plan](../plans/scope-and-tool-calling.md)) |
+| **Status** | Proposed; the gateway's part, section 6.3 (AG-7), is built ([08 §6](../ssd/services/08-llm-gateway-ssd.md#6-interfaces-and-contracts), [gate](../reports/scope-and-tool-calling.md)) |
 | **Service** | `agent` (new) |
 | **Deployable** | `agent-api` |
 | **Schema** | `agent` |
 | **Amends** | [08 LLM Gateway](../ssd/services/08-llm-gateway-ssd.md): tool calling in the chat contract; [10 Contracts](../ssd/infrastructure/10-contracts-and-data-models.md): a service id, a profile kind; [11 Deployment](../ssd/infrastructure/11-deployment-operations-ssd.md): a container, a path segment of the proxy. Per increment: [Roadmap §5](06-roadmap.md#5-what-each-increment-changes-in-docsssd) |
 | **Decisions** | AG-1, AG-7, AG-8, AG-9, AG-12, AG-15, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
-| **Built** | [Roadmap §3](06-roadmap.md#3-the-increments), increments A4 and A5 |
+| **Built** | the gateway's part of section 6.3, increment A4; the service is A5's ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 
-Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed].
+Evidence tags as in the [Overview](00-agent-overview.md). Of section 6.3 the gateway's part is built, and its untagged
+statements are of the built system; what it says of the loop, the caller and the tool catalogue is [Proposed], as any
+other untagged statement is.
 
 ---
 
@@ -313,20 +315,25 @@ Rules:
   for the answer: the opening of a budget's end (section 7.4) and the repair (section 7.5) both do. [Measured] After a
   round of tools `none` alone gave no answer in 10 exchanges: 3 times the model thought until the cap cut it, 6 times it
   said what it would read next, once it repeated the tool's result. With such a message, on the same history or on a new
-  one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)).
+  one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)). The owner closed A4's gate on
+  2026-12-25 on this condition: no request with `none` is sent without the message, and an answer that comes without a
+  text is left out and asked for once more, with the same message. That one repeat is not counted in `budget.steps`, as
+  the repair is not. A second empty answer fails the turn, retryable; the notes it wrote stay.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
 - **Several calls in one turn.** The model may ask for several tools at once; the caller answers every one, in one
   step, each `tool` message naming its call. A history that leaves a call of a turn unanswered, answers one twice or
   answers one that was not made is `invalid_request`, naming the call: the provider would refuse it too.
-- **Whole answers first.** A request with `tools` is not streamed in the first version (`stream: true` with `tools`
-  is `invalid_request`). The adapter reads the provider's answer as a stream and returns it whole, so a long step does
-  not sit on a silent connection. ponytail: no streamed tool-call deltas; added when the final text's wait matters to
-  a reader who already sees the steps.
+- **Whole answers first.** A request with `tools` is not streamed in the first version (`stream: true` with `tools` is
+  `invalid_request`). The `anthropic` adapter reads the provider's answer as a stream and returns it whole, so a long
+  step does not sit on a silent connection; the `openai` one sends a plain request, which the route's read timeout
+  bounds. ponytail: no streamed tool-call deltas; added when the final text's wait matters to a reader who already sees
+  the steps.
 - **The system text comes first.** With `tools`, the `system` messages come before the others: one after a message of
   another role is `invalid_request`, since it would change the prefix of every later request. A line of the loop's own,
-  such as the budget notice, ends the `content` of the last result. [Reference] A message of its own after the results of tools teaches the model to end its turn there.
+  such as the budget notice, ends the `content` of the last result. [Reference] A message of its own after the results of
+  tools teaches the model to end its turn there.
 - **Schemas are enforced where the provider can.** The `anthropic` adapter marks a tool strict unless its `strict` is
   false, so the arguments parse and fit the schema; the caller validates them again. The provider enforces a part of
   JSON Schema: [Reference] no lengths and no maxima. The adapter sends the reduced schema with those, and the patterns,
@@ -405,7 +412,7 @@ turn(question):
           if last = budget, or budget.steps leaves no more than two calls:      # the answer, from the notes
               history := prefix + [question, plan.md, the index, the turn's notes within context.notes_chars,
                                    "no tool can be called: answer now, and say what is missing"]
-              reply := gateway.chat(history, tools, tool_choice = none); break
+              reply := gateway.chat(history, tools, tool_choice = none); break         # empty: asked once more, 6.3
           history := prefix + [a new opening]; last := none; continue
       results := execute every call, read-only ones in parallel,    # section 7.6
                  the results together within limits.step_chars
@@ -593,7 +600,7 @@ question already uses.
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
 3. A citation that fails, or a bracket that is no reference, takes one repair: the model is told which, and answers
-   again with `tool_choice = none`; the message says so (section 6.3). After a second miss the failing marks are removed
+   again with `tool_choice = none`; the message says so, and an empty answer is asked for once more (section 6.3). After a second miss the failing marks are removed
    and the answer is stored with `grounded: false` and their count.
 4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
    client. Beside it the service stores `citations[]` `{n, ref, title, document?}`, the valid references numbered in
@@ -716,7 +723,7 @@ the graph tools to outside agents, is foreseen and not built
 
 | Level | Expectation |
 |---|---|
-| Unit | the loop against a scripted model: tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
+| Unit | the loop against a scripted model: every request with `tool_choice = none` ends in the message of section 6.3, and an empty answer to it is asked for once more and no more; tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
 | Integration | a turn against a fixture corpus with the stub model: steps and ledger stored, notes written, answer cited; two replicas, one turn per session; a cancelled turn stops |
 | Contract | the API and its stream against `agent.openapi.yaml`; the gateway's chat with tools against its contract, with the stub and with the provider's adapter |
 | Failure | navigation down, the gateway down, rate-limited and refusing; a tool error mid-turn; a process stopped mid-turn |
@@ -727,7 +734,7 @@ Acceptance criteria:
 1. No answer, when it is stored, cites a reference outside its session's ledger or includes a note outside its
    session's workspace. What it included is stored with it, and no later write to a note changes a stored answer.
 2. No request of the agent's database role or service token changes a row outside the `agent` schema.
-3. A turn never makes more model calls than `budget.steps`, the repair of an answer apart, and passes its time or
+3. A turn never makes more model calls than `budget.steps`, the repair of an answer and one repeat of an empty one apart, and passes its time or
    token budget by at most two calls and that repair: the reply that writes the notes and the answer.
 4. Within a turn, every request to the gateway begins with the bytes of the request before it, up to a hand-off.
 5. With no `agent` profile bound, no request of a corpus's text reaches the gateway's `agent` route.

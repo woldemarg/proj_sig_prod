@@ -87,7 +87,7 @@ block, gave it more than it said. Told, on the same history or on a new one, the
 (rule 7). The design now asks for that message
 ([Agent Runtime §6.3](../agent/04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)), and the gateway's code needed
 no change. AG-7 stands on what was asked of it, that every replayed turn is accepted, so A5 can build on this contract
-with that message. Whether the gate is thereby closed is the owner's to say.
+with that message. The owner closed the gate on 2026-12-25 on that condition, with one repeat of an empty answer.
 
 The model behind the route was `claude-haiku-5-5`, the stack's configured one. 201 requests were sent, in one run of
 each block.
