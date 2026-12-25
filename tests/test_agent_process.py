@@ -57,7 +57,9 @@ def test_the_process_serves_on_loopback_and_registers_a_profile_for_each_window_
     environment = {"IG_DATABASE_URL": role_url(db_url, "agent"), "IG_AGENT_RETENTION": "3600"}
     [options, _] = started(monkeypatch, **environment) + started(monkeypatch, **environment)
     assert options.pop("app").state.retention == dt.timedelta(hours=1)
+    ends = options.pop("timeout_graceful_shutdown")
     assert options == {"host": "127.0.0.1", "port": 8087, "log_config": None}
+    assert 0 < ends < 10  # a turn's stream does not hold the process until Docker kills it
     registered = rows(db_url, "SELECT name FROM pipeline_api.profiles_v1 WHERE kind = 'agent' ORDER BY 1")
     assert registered == [("window-200k",), ("window-32k",), ("window-64k",)]
 
