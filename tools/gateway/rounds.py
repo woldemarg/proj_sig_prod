@@ -30,7 +30,7 @@ import httpx2
 import made_up
 from fastapi.testclient import TestClient
 from ig_llm_gateway import api, chat
-from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
+from jsonschema import Draft202012Validator
 
 CAP = 240  # requests, over every run into one folder
 LEAST = 6144  # tokens of the first request: half as many again as the largest smallest cacheable prefix, 4,096
