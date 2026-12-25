@@ -68,7 +68,7 @@ changed, and no difference in a count, a text or a ranking was met in any run.
 |---|---|---|---|
 | 1 | A facet counts right | 263 scopes, 200 of them with a chunk; 2,954 pages, 155,233 items: no difference, no `of_item` above 1 | yes |
 | 2 | A scope is what its clauses say | the same 2,954 answers | yes |
-| 3 | A node's documents | 283 nodes, 19,842 documents | yes |
+| 3 | A node's documents | 283 nodes, 19,842 documents: of each node its number of documents, and one by one the first 200 that its own operation lists | yes |
 | 4 | A name finds its entity | first 91,702 of 91,750 forms, then all of them; all 89,952 own names both times | yes, at the second reading |
 | 5 | A reading is whole and within its budget | 200 documents read on in 1,404 answers, 263 scopes; 2,632 extracts | yes |
 | 6 | A scoped search in `lexical` mode | 263 searches, 8,753 results | yes |
@@ -84,8 +84,8 @@ stopped there, with rules 1 to 3, 5, 6 and 9 read and held, and every block was 
 
 **Rule 4, the first reading**, in the second run. The 48 forms belong to names such as "A/B": the form is "a b", and a
 searched name loses a leading article. A form is now met by the name's words with the article too. Each of the 48
-entities was already found by its own name. After this only the search by name was read again: the other operations had
-not changed.
+entities was already found by its own name. The other operations had
+not changed since the second run, so of the rules only 4, 5 and 7 were read after this.
 
 ### Times
 
@@ -103,14 +103,19 @@ Seconds through the proxy, one request at a time: the median, and the most in br
 
 The scopes' rows take the links as they were drawn, and both links only up to 20,000 chunks.
 
-- **The facet by entity has little room left.** Its worst case here took 4.5 of the five seconds. What rule 1 leaves
-  out, both links over a wide scope that has a clause, takes 3.3 to 3.6 s over 21,516 chunks and 4.8 to 5.0 s over all
-  44,066, alone on a quiet stand, in the default order; ordered by `chunks` it takes 2.3 s. The time goes to counting
-  each entity's own chunks. A corpus twice as large passes the timeout. The design's answer is stored counts, and it is
-  not built: until then a caller orders by `chunks`, or counts by one link.
-- **A scoped search costs what a search costs** (TQ-2). In `lexical` mode, 0.14 to 0.31 s at the median by the scope's
-  size and 0.61 s at the most; in `bridge` mode with twelve words, 0.49 to 1.32 s and 1.61 s. Eight at once take 0.90 to
-  1.80 s and 2.90 s.
+- **The facet by entity has little room left.** Its worst case under rule 1 took 4.5 of the five seconds.
+- **What rule 1 leaves out does pass the timeout now and then**: facets under both links over wide scopes that have a
+  clause, one at a time, over five of the drawn scopes and over all 44,066 chunks. By entity, 1 request of 24 was
+  cancelled, and those that divide by an entity's own chunks took 4.2 to 4.8 s at the median; by entity type, 2.6 to
+  2.7 s and none cancelled. The time goes to counting each entity's own chunks, and most links are by `name`: under it
+  alone 3.8 to 4.0 s in the default order, under `mention` 1.6 s. A larger corpus will pass the timeout more often. The
+  design's answer is stored counts, and it is not built: until then a caller counts by `mention`, or orders by `chunks`
+  (2.3 s).
+- **A scoped search costs somewhat more than one without a scope** (TQ-2). In `lexical` mode, for the same eight words,
+  0.25 s against 0.19 s at the median over scopes of up to 100 chunks, and 0.44 s against 0.33 s over scopes of more than
+  10,000. For the commonest word of the corpus, 0.20 s against 0.17 s, and 0.38 s against 0.17 s. In `bridge` mode with
+  twelve words, 0.49 to 1.32 s at the median by the scope's size and 1.61 s at the most; eight at once, 0.90 to 1.80 s
+  and 2.90 s.
 - **The rest.** A page of a document's text 0.01 s, a scope's 0.03 to 0.30 s, the document facts 0.06 s, topics by
   subject 0.11 s; a name 0.1 s and at the most 2.3 s, eight at once.
 
@@ -134,5 +139,14 @@ second run, so its times are not of a quiet machine. Dates and kinds are made up
 question is not judged. The retrieval gate was not run again, as said above. Whether a question can be answered with
 these operations is asked of the agent (increment A5).
 
-The tool was corrected after the second run in what its own tests hold: a check that another one implied was dropped,
-and a refused page is counted where it ended the run. Rules 4 and 5 were read with the corrected tool, and read alike.
+### The tool
+
+A review of the tool, made after the second run, planted wrong answers that it passed. A one-chunk extract without its
+text, and a scope answered with no text at all, went for right under rule 5. A bridge search that fell back to `lexical`
+went for one under rule 8; the second run had counted the modes beside it, and all 526 were `bridge`. The answers of rule
+7 were not held to the contract. Each is now a planted fault of the tool's tests, and rules 5 and 7 were read again with
+the corrected tool. Rule 4 asks that a form gives its entity and not that it gives no other. That is now told beside it:
+BESIDE
+
+Before the first run the tool was once started and stopped while it drew its scopes, and nothing was read. Then the
+drawing was made faster and each block given a seed of its own; the rules stood as committed.

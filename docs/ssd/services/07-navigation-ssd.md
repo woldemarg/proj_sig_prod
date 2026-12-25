@@ -613,11 +613,11 @@ items and a page of them (`ig_navigation.facet`).
   else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
   comes last.
 
-ponytail: over a whole corpus of 45,000 chunks with 1,000 topics and 250,000 links to 25,000 entities, a facet takes
-one second at most, and by entity under both links two. The memberships read whole cost a third of a second, for a
-narrow scope too. An item's own chunks are counted at each call, a page's or, where the order divides by them, every
-item's, so a facet by entity grows with the links. Stored counts by topic, community and entity type when a corpus
-makes that slow.
+ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second at most, but by entity and entity
+type up to 4.5 s, and more under both links ([times](../../reports/scope-operations.md)). The memberships read
+whole cost a third of a second, for a narrow scope too. An item's own chunks are counted at each call, a page's or,
+where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts by topic,
+community and entity type when a corpus makes that slow.
 
 ### 7.7 Entities by name
 
