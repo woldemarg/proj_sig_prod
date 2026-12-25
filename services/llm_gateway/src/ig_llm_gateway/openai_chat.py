@@ -17,8 +17,8 @@ from typing import Any
 import httpx
 from ig_common.http import ApiError
 
-from ig_llm_gateway.chat import Answer, Empty, Piece, declined, shapeless
-from ig_llm_gateway.wire import CalledFunction, ChatRequest, Finish, ToolCall
+from ig_llm_gateway.answers import Answer, Piece, declined, failure, finished, shapeless, turned, unreached
+from ig_llm_gateway.wire import CalledFunction, ChatRequest, ToolCall
 
 
 @dataclass(frozen=True)
@@ -42,35 +42,13 @@ class Server:
         }
 
 
-def failure(response: httpx.Response, backend: str) -> ApiError:
-    """The error of 08 §6 for an OpenAI-compatible server's answer that is not a success."""
-    status = response.status_code
-    if status == 429:
-        after = response.headers.get("Retry-After", "")
-        retry = {"Retry-After": after if after.isdigit() else "1"}
-        return ApiError("rate_limited", f"backend {backend} is rate limiting", headers=retry)
-    if status == 408:
-        return ApiError("upstream_timeout", f"backend {backend} timed out")
-    if status in (401, 403):
-        return ApiError("upstream_error", f"backend {backend} refused the gateway's key", retryable=False)
-    if 400 <= status < 500:
-        return ApiError("invalid_request", f"backend {backend} rejected the request", {"status": status})
-    return ApiError("upstream_error", f"backend {backend} failed")
-
-
-def unreached(error: httpx.RequestError, backend: str) -> ApiError:
-    """The error of 08 §6 for a request that got no whole answer."""
-    if isinstance(error, httpx.TimeoutException):
-        return ApiError("upstream_timeout", f"backend {backend} did not answer in time")
-    return ApiError("upstream_error", f"backend {backend} could not be reached or broke off the request")
-
-
 def translated(model: str, request: ChatRequest) -> dict[str, Any]:
-    """The body for `request`, which `ChatRequest.refusal` lets pass, on the server's `model`."""
+    """The body for `request`, which `ChatRequest.refusal` lets pass, on the server's `model`: a turn of calls has its
+    `replay` to go as."""
     messages = [
         message.replay
         if message.role == "assistant" and message.replay
-        else message.model_dump(exclude_none=True, exclude={"is_error", "replay"})
+        else message.model_dump(exclude_none=True, exclude={"is_error", "replay", "tool_calls"})
         for message in request.messages
     ]
     body: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": request.max_tokens}
@@ -96,52 +74,32 @@ def headed(answer: dict[str, Any], model: str) -> tuple[str, str]:
     return str(answer["id"]), str(answer.get("model") or model)
 
 
-def spoken(part: dict[str, Any]) -> str:
-    """The text of a message or of a streamed part of one."""
+def spoken(part: dict[str, Any], backend: str) -> str:
+    """The text of a message or of a streamed part of one; a refusal has a field of its own there."""
+    if part.get("refusal"):
+        raise declined(backend)
     text = part.get("content") or ""
     if not isinstance(text, str):
         raise TypeError("the content is no text")
     return text
 
 
-def ended(stop: str | None, text: bool, backend: str) -> Finish:
-    """The finish of a message that stopped for `stop`, by the rules of `chat.ended`."""
-    if stop == "content_filter":
-        raise declined(backend)
-    if stop != "length" and not text:
-        raise Empty(backend)
-    return "stop" if stop == "stop" else "length"
-
-
-def answered(answer: dict[str, Any], model: str, backend: str) -> Answer:
-    """The server's whole `answer` in the gateway's terms."""
+def answered(answer: dict[str, Any], model: str, backend: str, tools: bool) -> Answer:
+    """The server's whole `answer` in the gateway's terms, to a request with `tools` or without."""
     [choice] = answer["choices"]
-    text, stop = spoken(choice["message"]), choice.get("finish_reason")
-    return Answer(*headed(answer, model), text, ended(stop, bool(text), backend), counted(answer.get("usage")))
-
-
-def turned(answer: dict[str, Any], model: str, backend: str) -> Answer:
-    """The server's `answer` to a request with tools, by the rules of `chat.turned`. Some servers stop a turn of calls
-    with `stop`, so its calls tell it."""
-    [choice] = answer["choices"]
-    message, stop = choice["message"], choice.get("finish_reason")
-    text, usage = spoken(message), counted(answer.get("usage"))
-    if stop == "content_filter":
-        raise declined(backend)
-    if stop == "length":
-        return Answer(*headed(answer, model), text, "length", usage)
-    calls = [
+    message, stop, usage = choice["message"], choice.get("finish_reason"), counted(answer.get("usage"))
+    said = Piece(*headed(answer, model), spoken(message, backend))
+    if not tools:
+        return Answer(said.id, said.model, said.text, finished(stop, bool(said.text), backend), usage)
+    calls = (
         ToolCall(
             id=call["id"],
             type="function",
             function=CalledFunction(name=call["function"]["name"], arguments=call["function"]["arguments"]),
         )
         for call in message.get("tool_calls") or []
-    ]
-    if stop != "stop" and not (calls and stop == "tool_calls"):
-        raise ApiError("upstream_error", f"the turn of backend {backend} did not finish: {stop}")
-    replay = message if text or calls else None
-    return Answer(*headed(answer, model), text, "tool_calls" if calls else "stop", usage, calls, replay)
+    )
+    return turned(said, stop, usage, calls, message, backend)
 
 
 async def complete(server: Server, body: dict[str, Any]) -> Answer:
@@ -150,11 +108,22 @@ async def complete(server: Server, body: dict[str, Any]) -> Answer:
         response = await server.client.request(**server.request(body))
         if not response.is_success:
             raise failure(response, server.name)
-        return (turned if "tools" in body else answered)(response.json(), body["model"], server.name)
+        return answered(response.json(), body["model"], server.name, "tools" in body)
     except httpx.RequestError as error:
         raise unreached(error, server.name) from None
     except ValueError, KeyError, TypeError, AttributeError:  # no JSON, or JSON of another shape
         raise shapeless(server.name) from None
+
+
+async def lines(response: httpx.Response) -> AsyncGenerator[str]:
+    """The lines of an event stream. The client's own reader also ends a line at U+2028 and its like, which a server may
+    leave unescaped inside a chunk."""
+    rest = ""
+    async for part in response.aiter_text():
+        *whole, rest = (rest + part).split("\n")
+        for line in whole:
+            yield line
+    yield rest
 
 
 async def streamed(server: Server, body: dict[str, Any]) -> AsyncGenerator[Piece]:
@@ -166,17 +135,19 @@ async def streamed(server: Server, body: dict[str, Any]) -> AsyncGenerator[Piece
         async with server.client.stream(**server.request(sent)) as response:
             if not response.is_success:
                 raise failure(response, server.name)
-            async for line in response.aiter_lines():
-                if not line.startswith("data:") or line.removeprefix("data:").strip() == "[DONE]":
+            async for line in lines(response):
+                data = line.removeprefix("data:").strip()
+                if data == line.strip() or not data:  # another field, a comment, or an event's end
                     continue
-                chunk = json.loads(line.removeprefix("data:"))
-                if "error" in chunk:
+                if data == "[DONE]":
+                    break
+                chunk = json.loads(data)
+                if chunk.get("error"):
                     raise ApiError("upstream_error", f"backend {server.name} failed")
-                last = headed(chunk, body["model"])
                 usage = chunk.get("usage") or usage
-                for choice in chunk["choices"]:  # none in the chunk of the usage
-                    stop = choice.get("finish_reason") or stop
-                    if piece := spoken(choice.get("delta") or {}):
+                for choice in chunk.get("choices") or []:  # none in the chunk of the usage
+                    last, stop = headed(chunk, body["model"]), choice.get("finish_reason") or stop
+                    if piece := spoken(choice.get("delta") or {}, server.name):
                         text = True
                         yield Piece(*last, piece)
     except httpx.RequestError as error:
@@ -185,4 +156,4 @@ async def streamed(server: Server, body: dict[str, Any]) -> AsyncGenerator[Piece
         raise shapeless(server.name) from None
     if last is None or stop is None:
         raise ApiError("upstream_error", f"the stream of backend {server.name} ended before its message did")
-    yield Answer(*last, "", ended(stop, text, server.name), counted(usage))
+    yield Answer(*last, "", finished(stop, text, server.name), counted(usage))

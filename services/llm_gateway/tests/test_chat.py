@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from ig_common.http import ApiError
 from ig_llm_gateway import api, stub
 from ig_llm_gateway import chat as adapter
+from ig_llm_gateway.answers import Answer, Empty, Piece
 from jsonschema import Draft202012Validator
 from loopback import serving
 from referencing import Registry, Resource
@@ -242,7 +243,7 @@ def provided(stop: str, text: str, **usage: int) -> Message:
 def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:
     message = provided("end_turn", "An answer.", cache_read_input_tokens=5, cache_creation_input_tokens=2)
     expected = {"prompt_tokens": 17, "completion_tokens": 3, "total_tokens": 20, "cached_prompt_tokens": 5}
-    assert adapter.answered(message, "first").usage == expected
+    assert adapter.answered(message, "first", tools=False).usage == expected
 
 
 @pytest.mark.parametrize(
@@ -257,12 +258,12 @@ def test_cached_input_counts_in_the_prompt_and_its_reads_are_reported() -> None:
 def test_a_stop_sequence_is_a_stop_and_a_full_context_window_or_an_unfinished_turn_a_length(
     stop: str, text: str, finish: str
 ) -> None:
-    assert adapter.answered(provided(stop, text), "first").finish == finish
+    assert adapter.answered(provided(stop, text), "first", tools=False).finish == finish
 
 
 def test_an_unfinished_turn_without_text_is_an_empty_completion() -> None:
-    with pytest.raises(adapter.Empty):
-        adapter.answered(provided("pause_turn", ""), "first")
+    with pytest.raises(Empty):
+        adapter.answered(provided("pause_turn", ""), "first", tools=False)
 
 
 def test_a_provider_429_reaches_the_caller_as_429_with_retry_after(chat: Any) -> None:  # acceptance criterion 2
@@ -756,12 +757,12 @@ class Provider:
             yield event
 
 
-def pieces(events: list[dict[str, Any]]) -> list[adapter.Piece]:
+def pieces(events: list[dict[str, Any]]) -> list[Piece]:
     call = adapter.Call(
         "m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10, [], "auto"
     )
 
-    async def streamed() -> list[adapter.Piece]:
+    async def streamed() -> list[Piece]:
         return [piece async for piece in adapter.streamed(Provider(events), "first", call)]  # type: ignore[arg-type]
 
     return asyncio.run(streamed())
@@ -772,11 +773,11 @@ def test_a_stream_s_usage_takes_the_input_counts_its_end_reports_and_else_those_
     assert isinstance(answer, dict)
     sent = [data for _, data in stub.events(answer)]
     *_, last = pieces(sent)
-    assert isinstance(last, adapter.Answer)
+    assert isinstance(last, Answer)
     assert last.usage == {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8, "cached_prompt_tokens": 0}
     sent[-2]["usage"] |= {"input_tokens": 4, "cache_read_input_tokens": 2}  # the message_delta's
     *_, last = pieces(sent)
-    assert isinstance(last, adapter.Answer)
+    assert isinstance(last, Answer)
     assert last.usage == {"prompt_tokens": 6, "completion_tokens": 5, "total_tokens": 11, "cached_prompt_tokens": 2}
 
 

@@ -3,6 +3,8 @@ sent, whole and streamed answers, rounds of tools with each turn returned as the
 
 import asyncio
 import json
+import logging
+import time
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -36,36 +38,41 @@ def server() -> Iterator[tuple[str, FastAPI]]:
         yield url, app
 
 
+def routed(url: str, **route: Any) -> dict[str, Any]:
+    """A routes file whose route `agent` is served by backend `first`, the stub at `url` as an OpenAI-compatible server;
+    `second` is the stub as the other provider."""
+    return {
+        "backends": {
+            "first": {"type": "openai", "base_url": f"{url}/v1", "key_variable": "IG_KEY_FIRST"},
+            "second": {"type": "anthropic", "base_url": url, "key_variable": "IG_KEY_SECOND"},
+        },
+        "callers": {"agent": "IG_TOKEN_AGENT"},
+        "routes": {
+            "agent": {
+                "capability": "chat",
+                "backend": "first",
+                "model": "agent",
+                "timeouts": {"connect": 2, "read": 1, "write": 2, "pool": 2},
+                "max_concurrency": 2,
+                "max_tokens": 1000,
+                "context_tokens": 9000,
+                "effort": "low",
+                "thinking": "adaptive",
+                "callers": ["agent"],
+            }
+            | route
+        },
+    }
+
+
 @pytest.fixture
 def ask(server: tuple[str, FastAPI]) -> Ask:
-    """`ask(body, **route)`: a gateway's answer to `body` on route `agent`, whose backend `first` is the stub as an
-    OpenAI-compatible server and `second` as the other provider, and the requests that reached the stub."""
+    """`ask(body, **route)`: a gateway's answer to `body` on the routes of `routed`, and the requests that reached the
+    stub."""
     url, app = server
 
     def asked(body: dict[str, Any] = ASK, **route: Any) -> tuple[Any, list[dict[str, Any]]]:
-        routes = {
-            "backends": {
-                "first": {"type": "openai", "base_url": f"{url}/v1", "key_variable": "IG_KEY_FIRST"},
-                "second": {"type": "anthropic", "base_url": url, "key_variable": "IG_KEY_SECOND"},
-            },
-            "callers": {"agent": "IG_TOKEN_AGENT"},
-            "routes": {
-                "agent": {
-                    "capability": "chat",
-                    "backend": "first",
-                    "model": "agent",
-                    "timeouts": {"connect": 2, "read": 1, "write": 2, "pool": 2},
-                    "max_concurrency": 2,
-                    "max_tokens": 1000,
-                    "context_tokens": 9000,
-                    "effort": "low",
-                    "thinking": "adaptive",
-                    "callers": ["agent"],
-                }
-                | route
-            },
-        }
-        with TestClient(api.create(api.Config.model_validate(routes), ENVIRON, 65536)) as client:
+        with TestClient(api.create(api.Config.model_validate(routed(url, **route)), ENVIRON, 65536)) as client:
             app.state.asked.clear()
             return client.post("/v1/chat/completions", headers=AS_AGENT, json=body), list(app.state.asked)
 
@@ -78,8 +85,8 @@ def error(response: Any) -> tuple[int, str, bool]:
 
 
 def test_a_text_chat_goes_out_as_it_came_and_only_the_contract_s_fields_come_back(ask: Ask) -> None:
-    response, [sent] = ask(ASK | {"temperature": 0.2})
-    assert sent == {"model": "agent", "messages": ASK["messages"], "max_tokens": 50, "temperature": 0.2}
+    response, [sent] = ask(ASK | {"temperature": 0})
+    assert sent == {"model": "agent", "messages": ASK["messages"], "max_tokens": 50, "temperature": 0}
     body = response.json()
     assert (body["model"], body["provider"], body["route"]) == ("agent", "first", "agent")
     message = {"role": "assistant", "content": "An answer to 4 words."}  # the server's own field stays behind
@@ -144,6 +151,7 @@ def test_a_stream_is_the_whole_answer_in_parts_with_the_usage_asked_for_and_last
         ("empty", (422, "content_rejected", False), True),
         ("error:400:bad", (400, "invalid_request", False), False),
         ("error:401:key", (502, "upstream_error", False), True),
+        ("error:404:model", (502, "upstream_error", False), True),  # the gateway's configuration, not the request
         ("error:408:late", (504, "upstream_timeout", True), True),
         ("error:429:rate", (429, "rate_limited", True), False),
         ("error:500:api", (502, "upstream_error", True), True),
@@ -177,6 +185,32 @@ def test_a_stream_that_fails_after_its_first_text_ends_in_an_error_event(ask: As
     name, data = last.split("\n")
     assert (name, json.loads(data.removeprefix("data: "))["error"]["code"]) == ("event: error", code)
     assert "[DONE]" not in response.text
+
+
+def test_neither_the_key_nor_a_text_reaches_the_log_and_the_server_gets_both(
+    server: tuple[str, FastAPI], ask: Ask, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    said = [{"role": "user", "content": "confidential-a"}]
+    response, [sent] = ask(ASK | {"messages": said})
+    assert response.status_code == 200 and sent["messages"] == said
+    logged = " ".join(record.getMessage() for record in caplog.records)
+    assert "chat route=agent" in logged and not any(word in logged for word in ("confidential", "An answer", "k1"))
+    assert not {record.name.partition(".")[0] for record in caplog.records} & {"httpx", "httpcore"}
+
+
+def test_a_caller_that_leaves_a_stream_closes_the_server_s(server: tuple[str, FastAPI]) -> None:  # rule 5 of 08 §7
+    url, app = server  # it pauses after its first word until its reader leaves
+    gateway = api.create(api.Config.model_validate(routed(url, model="pause")), ENVIRON, 65536)
+    app.state.left.clear()
+    with serving(gateway) as address, httpx.Client(base_url=address, timeout=5) as client:
+        with client.stream("POST", "/v1/chat/completions", headers=AS_AGENT, json=ASK | {"stream": True}) as response:
+            next(response.iter_lines())
+        assert app.state.left.wait(5)
+        deadline, metrics = time.monotonic() + 5, ""
+        while "cancelled" not in metrics and time.monotonic() < deadline:
+            metrics = client.get("/metrics").text
+    assert 'ig_gateway_requests_total{route="agent",caller="agent",outcome="cancelled"} 1' in metrics
 
 
 def test_a_server_that_cannot_be_reached_is_an_upstream_error() -> None:
@@ -214,7 +248,9 @@ def said(stop: str | None, message: dict[str, Any]) -> Callable[[httpx.Request],
         ("stop", {"tool_calls": [CALL]}, "tool_calls"),  # as some servers end a turn of calls
         ("stop", {"content": "Some text.", "tool_calls": []}, "stop"),
         ("length", {"content": "Some", "tool_calls": [CALL]}, "length"),
+        ("length", {"content": "Some", "tool_calls": [{"index": 0}]}, "length"),  # cut in the middle of a call
         ("content_filter", {"tool_calls": [CALL]}, "content_rejected"),
+        ("stop", {"refusal": "No."}, "content_rejected"),  # the API's own field for it
         ("stop", {}, "stop"),  # an empty turn is no refusal, and has nothing to send back
         ("tool_calls", {"content": "Some text."}, "upstream_error"),
         (None, {"tool_calls": [CALL]}, "upstream_error"),
@@ -239,10 +275,90 @@ def test_every_way_a_turn_with_tools_stops_is_mapped_and_only_a_finished_one_giv
     assert given.usage == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
 
-@pytest.mark.parametrize("missing", ["finish", "all"])
-def test_a_stream_that_ends_before_its_message_does_is_an_upstream_error(missing: str) -> None:
-    part = {"id": "a", "model": "m", "choices": [{"index": 0, "delta": {"content": "Some"}, "finish_reason": None}]}
-    sent = "" if missing == "all" else f"data: {json.dumps(part)}\n\n"
+def test_the_key_goes_in_the_request_s_header_and_an_empty_list_of_calls_does_not_go(ask: Ask) -> None:
+    keys: list[str] = []
+
+    def keeping(request: httpx.Request) -> httpx.Response:
+        keys.append(request.headers["Authorization"])
+        return said("stop", {"content": "Some text."})(request)
+
+    asyncio.run(answer(keeping))
+    assert keys == ["Bearer k1"]
+    history = [*ASK["messages"], {"role": "assistant", "content": "Four.", "tool_calls": []}, ASK["messages"][1]]
+    _, [sent] = ask(ASK | {"messages": history})
+    assert sent["messages"][2] == {"role": "assistant", "content": "Four."}
+
+
+def test_an_answer_that_names_no_model_is_of_the_one_asked() -> None:
+    choice = {"index": 0, "message": {"role": "assistant", "content": "Some text."}, "finish_reason": "stop"}
+    given = asyncio.run(answer(lambda request: httpx.Response(200, json={"id": "a", "choices": [choice]})))
+    assert given.model == "m"
+
+
+# A server's event stream.
+
+
+def part(text: str | None = None, stop: str | None = None, **more: Any) -> str:
+    """An event with a part of the text, or the finish; what lies outside ASCII is not escaped, as many servers do."""
+    choice = {"index": 0, "delta": {} if text is None else {"content": text}, "finish_reason": stop}
+    return f"data: {json.dumps({'id': 'a', 'model': 'm', 'choices': [choice]} | more, ensure_ascii=False)}\n\n"
+
+
+USED = {"usage": {"prompt_tokens": 2, "completion_tokens": 3}}
+DONE = "data: [DONE]\n\n"
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        part("Some") + part(" text", "stop") + part(**USED, choices=[]) + DONE,
+        part("Some") + part(" text") + part(stop="stop", **USED),  # no [DONE]
+        part("Some", **USED) + part(" text", "stop", usage=None) + DONE,  # a later chunk without the usage
+        (part("Some") + part(" text", "stop", **USED) + DONE).replace("\n", "\r\n"),
+        ": waiting\n\n" + part("Some").replace("data: ", "data:") + "data:\n\n" + part(" text", "stop", **USED) + DONE,
+        part("Some", error=None)
+        + part(" text", "stop")
+        + 'data: {"usage": {"prompt_tokens": 2, "completion_tokens": 3}}',
+        part("Some") + part(" text", "stop", **USED) + DONE + "data: what comes after the end\n\n",
+    ],
+)
+def test_a_stream_is_read_as_servers_differ_in_writing_it(sent: str) -> None:
+    *texts, last = asyncio.run(answer(lambda request: httpx.Response(200, text=sent), stream=True))
+    assert ("".join(piece.text for piece in texts), last.finish) == ("Some text", "stop")
+    assert last.usage == {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
+    assert {(piece.id, piece.model) for piece in [*texts, last]} == {("a", "m")}
+
+
+ODD = "a\u2028b\u2029c\u0085d"  # ends of a line to some readers, and plain characters of a JSON string
+
+
+def test_a_character_that_ends_a_line_elsewhere_ends_no_event() -> None:
+    """From the server to the gateway's caller, who reads the stream line by line."""
+    sent = part(ODD) + part(stop="stop", **USED) + DONE
+    piece, _ = asyncio.run(answer(lambda request: httpx.Response(200, text=sent), stream=True))
+    assert piece.text == ODD
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, text=sent))
+    gateway = api.create(api.Config.model_validate(routed("http://server")), ENVIRON, 65536, transport)
+    with (
+        TestClient(gateway) as client,
+        client.stream("POST", "/v1/chat/completions", headers=AS_AGENT, json=ASK | {"stream": True}) as response,
+    ):
+        first = next(response.iter_lines())
+    assert json.loads(first.removeprefix("data: "))["choices"][0]["delta"]["content"] == ODD
+
+
+@pytest.mark.parametrize(
+    ("sent", "code"),
+    [
+        (part("Some") + DONE, "upstream_error"),  # no finish
+        (DONE, "upstream_error"),
+        (part("Some") + 'data: {"error": {"message": "x"}}\n\n', "upstream_error"),
+        (part("Some") + part(stop="stop", error={"message": "x"}) + DONE, "upstream_error"),
+        (part("Some") + "data: what is this\n\n", "upstream_error"),
+        (part(choices=[{"index": 0, "delta": {"refusal": "No."}}]) + part(stop="stop") + DONE, "content_rejected"),
+    ],
+)
+def test_a_stream_that_fails_or_ends_before_its_message_does_gives_no_answer(sent: str, code: str) -> None:
     with pytest.raises(ApiError) as failed:
-        asyncio.run(answer(lambda request: httpx.Response(200, text=sent + "data: [DONE]\n\n"), stream=True))
-    assert failed.value.code == "upstream_error"
+        asyncio.run(answer(lambda request: httpx.Response(200, text=sent), stream=True))
+    assert failed.value.code == code

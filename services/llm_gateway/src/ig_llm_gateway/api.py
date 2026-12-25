@@ -33,7 +33,8 @@ from ig_common import http
 from ig_common.http import ApiError
 from pydantic import Field, PositiveFloat, model_validator
 
-from ig_llm_gateway import chat, openai_chat, vertex
+from ig_llm_gateway import answers, chat, openai_chat, vertex
+from ig_llm_gateway.answers import Answer, Piece
 from ig_llm_gateway.wire import (
     AssistantMessage,
     Caller,
@@ -188,8 +189,8 @@ class Attempt(NamedTuple):
     """One attempt at a chat request on `backend`, whole or streamed, by the adapter of the backend's type."""
 
     backend: str
-    complete: Callable[[], Awaitable[chat.Answer]]
-    streamed: Callable[[], AsyncGenerator[chat.Piece]]
+    complete: Callable[[], Awaitable[Answer]]
+    streamed: Callable[[], AsyncGenerator[Piece]]
 
 
 @dataclass
@@ -216,8 +217,8 @@ def _unit(vector: list[float]) -> list[float]:
 
 
 class Gateway:
-    """The gateway's state on `config`: the backends' keys and the callers' tokens from `environ`, the embeddings client
-    (`transport` carries its requests: a test's provider) and a chat client per `anthropic` backend, each embeddings
+    """The gateway's state on `config`: the backends' keys and the callers' tokens from `environ`, the HTTP client
+    (`transport` carries its requests: a test's provider), an SDK's client per `anthropic` backend, each embeddings
     route's probe, the requests in flight per route, and the counters of `/metrics`."""
 
     def __init__(self, config: Config, environ: Mapping[str, str], transport: httpx.AsyncBaseTransport | None) -> None:
@@ -267,7 +268,7 @@ class Gateway:
         except httpx.RequestError:
             raise ApiError("upstream_error", f"backend {route.backend} broke off the request") from None
         if not response.is_success:
-            raise openai_chat.failure(response, route.backend)
+            raise answers.failure(response, route.backend)
         try:  # the provider's model name, which may be more precise than the route's, and its usage
             answer = response.json()
             if backend.type == "vertex":  # in input order; the answer names no model
@@ -488,7 +489,7 @@ class Gateway:
         """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,
         rule 3)."""
         self.failed(backend, error)
-        if last or not chat.falls_back(error):
+        if last or not answers.falls_back(error):
             raise error
         message = "route %s: backend %s failed with %s; the next backend"
         log.warning(message, key, backend, error.code, extra={"correlation_id": correlation_id})
@@ -527,7 +528,7 @@ class Gateway:
         text is there, so a failure before it is raised as a plain error and the route's next backend may answer; the
         usage in the last chunk, then `[DONE]`. A failure after the first chunk is an `error` event, which ends the
         stream. `record` is written when the generator ends, also when its caller left."""
-        current: AsyncGenerator[chat.Piece] | None = None  # the backend's stream being read
+        current: AsyncGenerator[Piece] | None = None  # the backend's stream being read
         sent = False
         try:
             route, attempts = self.prepared(body, record.caller)
@@ -558,11 +559,11 @@ class Gateway:
                         choices=[choice],
                         usage=usage,
                     )
-                    return http.event(shaped.model_dump_json(exclude_none=True))
+                    return http.event(json.dumps(shaped.model_dump(exclude_none=True)))  # ASCII: a line is a line
 
                 role: Literal["assistant"] | None = "assistant"  # in the first chunk only
                 sent = True
-                while not isinstance(piece, chat.Answer):
+                while not isinstance(piece, Answer):
                     yield chunk(ChunkDelta(role=role, content=piece.text))
                     role, piece = None, await anext(pieces)
                 yield chunk(ChunkDelta(role=role), piece.finish, ChatUsage(**piece.usage))
@@ -590,7 +591,7 @@ def create(
     max_body_bytes: int,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
-    """The gateway on `config`, refusing bodies above `max_body_bytes`; `transport` carries its embeddings requests (a
+    """The gateway on `config`, refusing bodies above `max_body_bytes`; `transport` carries its own client's requests (a
     test's provider)."""
     gateway = Gateway(config, environ, transport)
     app = http.create_app(

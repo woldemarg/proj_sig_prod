@@ -295,10 +295,12 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
 - a stream asks for its usage (`stream_options.include_usage`). A request with tools is not read as a stream: the
   route's read timeout bounds the whole turn.
 
-A `finish_reason` of `stop` and `length` is passed on, `content_filter` is `content_rejected`, and a turn of calls is
-`tool_calls` also where the server ends it with `stop`, as some do. Everything else follows the table above: any other
-end of a turn with tools is `upstream_error`, and an answer without text an empty completion. Failures follow
-the table below by their status. A server that reports no usage is counted as zero tokens.
+A `finish_reason` of `stop` and `length` is passed on; `content_filter`, or a text in the message's own `refusal` field,
+is `content_rejected`; and a turn of calls is `tool_calls` also where the server ends it with `stop`, as some do.
+Everything else follows the table above: any other end of a turn with tools is `upstream_error`, and an answer without
+text an empty completion. Failures follow the table below by their status. A server that reports no usage is counted as
+zero tokens. Servers differ in how they write a stream: only a line break ends a line of it, `[DONE]` ends it where it
+comes, and the chunk of the usage may name neither an id nor choices.
 
 **Error mapping**
 
@@ -310,9 +312,9 @@ the table below by their status. A server that reports no usage is counted as ze
 | body or batch above the limit | 413 | `payload_too_large` | false |
 | the model returned no content and no fallback is left, or refused before the first byte | 422 | `content_rejected` | false |
 | route at `max_concurrency`; provider answered 429 | 429 | `rate_limited` | true, with `Retry-After`; [Proposed] false when the provider says a spend limit is reached (PL-62) |
-| provider rejected the request as invalid (4xx other than 408 and 429; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
-| provider error, connection failure, or provider authentication failure (an `anthropic` backend: also 402 and 404) | 502 | `upstream_error` | true (false for authentication and, on an `anthropic` backend, for 402 and 404) |
-| provider timeout | 504 | `upstream_timeout` | true |
+| provider rejected the request as invalid (a 4xx not named below or above; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
+| provider error, connection failure, or a provider's 401, 402, 403 or 404: a wrong key or model name (402 and 404 of any backend type: PL-162) | 502 | `upstream_error` | true (false for those four) |
+| provider timeout, its 408 included | 504 | `upstream_timeout` | true |
 | [Proposed, PL-96] an embedding route's backend cannot be reached (no connection) | 503 | `dependency_unavailable` | true |
 
 [Proposed] An `anthropic` backend's failures are mapped by the SDK's exception class and the provider's error type,
