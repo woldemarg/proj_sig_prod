@@ -33,11 +33,14 @@ class Altered(httpx.BaseTransport):
 
 
 def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: str) -> None:
-    holding(url)
+    m = holding(url)
     with connect(url) as admin, client(url, 200, 200) as api:
         api.headers.update(READER)
+        admin.execute(  # a chunk longer than the least budget, which cuts it
+            "UPDATE ingestion.chunks SET text = 'beta ' || repeat('gamma ', 60) WHERE chunk_id = %s", (m.a1,)
+        )
         admin.execute(  # each text at a place of its own, as the fixture's replaced texts are not
-            "UPDATE ingestion.chunks SET char_start = ordinal * 100, char_end = ordinal * 100 + length(text)"
+            "UPDATE ingestion.chunks SET char_start = ordinal * 1000, char_end = ordinal * 1000 + length(text)"
         )
         admin.execute(
             "INSERT INTO entity.forms (corpus_id, form_words, entity_id, origin, projectable, resolution_profile)"
@@ -55,6 +58,7 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
             found, asked = read(block)
             assert not any(found["wrong"].values()) and not found.get("over_one"), (block, found)
             assert not asked.failed and not asked.broken and asked.seconds, (block, asked.told())
+            assert block != "facets" or found["pages"] > 7 * found["scopes"]  # some lists by two pages
             json.dumps(found | asked.told())
         assert found["words"]["items"] and sum(asked.told()["seconds"]["/status/documents"]["to 100"][:1]) == 5
 
@@ -65,16 +69,27 @@ def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: 
 
             return fault
 
+        def reversed_chunks(answer: dict[str, Any]) -> None:
+            for extract in answer["extracts"]:
+                extract["chunks"].reverse()
+
+        def shortened(answer: dict[str, Any]) -> None:
+            for extract in answer["extracts"]:
+                extract["text"] = extract["text"][:-1]
+
         for block, path, fault, under in (
             ("facets", ":facet", of_first(chunks=99), "items"),
             ("facets", ":facet", lambda answer: answer["items"].extend(answer["items"][-1:]), "items"),
             ("facets", ":facet", lambda answer: answer.update(total=answer["total"] + 1), "items"),
             ("facets", ":facet", lambda answer: answer["scope_size"].update(documents=99), "scope size"),
             ("documents", ":facet", of_first(chunks=99), "documents"),
+            ("documents", "/documents", lambda answer: answer.update(total=99), "documents"),
             ("names", "entities:search", of_first(match="words"), "form"),
             ("names", "entities:search", lambda answer: answer["items"].clear(), "own name"),
             ("reading", ":read", of_first(text="other"), "text"),
+            ("reading", ":read", shortened, "text"),
             ("reading", ":read", of_first(chunks=[]), "chunks of a document"),
+            ("reading", ":read", reversed_chunks, "chunks of a scope"),
             ("reading", ":read", lambda answer: answer.update(chars=10**6), "over the budget"),
             ("reading", ":read", lambda answer: answer["left"].update(chunks=99), "chunks of a scope"),
             ("search", "/search", of_first(score=99.0), "results"),

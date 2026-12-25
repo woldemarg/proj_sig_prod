@@ -295,13 +295,8 @@ def reading(g: Gate) -> dict[str, Any]:
         held_by = {e["document"]["ref"]: rows(e["document"]["ref"].partition(":")[2]) for e in answer["extracts"]}
         checked(answer, budget, held_by)
         given = [int(chunk.partition(":")[2]) for e in answer["extracts"] for chunk in e["chunks"]]
-        in_order = [chunk for e in answer["extracts"] for chunk in held_by[e["document"]["ref"]] if chunk in chunks]
-        wrong["chunks of a scope"] += (
-            not set(given) <= chunks
-            or len(set(given)) != len(given)
-            or [chunk for chunk in in_order if chunk in given] != given
-            or len(given) + answer["left"]["chunks"] != len(chunks)
-        )
+        once = [chunk for own in held_by.values() for chunk in own if chunk in chunks and chunk in given]  # in order
+        wrong["chunks of a scope"] += given != once or len(given) + answer["left"]["chunks"] != len(chunks)
     return {"wrong": wrong, "documents": len(chosen)} | told
 
 
