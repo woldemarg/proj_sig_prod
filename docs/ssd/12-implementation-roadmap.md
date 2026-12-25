@@ -176,9 +176,10 @@ batch an epoch, with a retirement as the last, was served at each of its 63 epoc
 statistics file each ([report](../reports/lifelong-demo.md)). A1–A2 Node descriptions adds no stage; its gates held on
 2026-12-23 (A1) and 2026-12-24 (A2): on a copy of that corpus every node's passport counts its names by type, and a node
 is described from numbered sources in one call ([report](../reports/node-descriptions.md)). A3–A4 Scope and tool
-calling adds no stage; its gates were read on 2026-12-25. A3's held, two of its nine rules after a correction: on a copy
-of the same corpus every count, extract and lexical ranking read over 263 random scopes equals one made without the
-service ([report](../reports/scope-operations.md)). A4's as written is not passed: the provider accepts every replayed
+calling adds no stage; its gates were read on 2026-12-25. Eight of A3's nine rules hold: on a copy of the same corpus
+every count, extract and lexical ranking read over 263 random scopes equals one made without the service. The ninth, the
+timeout, does not hold reliably: a facet by entity under `name` or both links is now and then cancelled, and the stored
+counts that would mend it are the owner's to decide ([report](../reports/scope-operations.md)). A4's as written is not passed: the provider accepts every replayed
 turn and reads the history from its cache, but 2 of 32 exchanges, asked for an answer without being told that no tool
 can be called, ended without one. A rule added for that held; whether the gate is closed is the owner's to say
 ([report](../reports/scope-and-tool-calling.md)).
