@@ -404,9 +404,9 @@ deployment's input, not the repository's, and is never committed or copied into 
   environment with development defaults (section 4). The proxy removes incoming identity headers and sets `X-User-Id`
   and `X-User-Roles` ([10 §9](10-contracts-and-data-models.md#9-http-api-conventions)).
 - The three APIs share the prefix `/v1/corpora/{corpus_id}/`, so the route is chosen by the path segment after it:
-  `documents`, `submissions` and `batches` go to `ingestion-api`; `nodes`, `subgraph`, `chunks`, `search` and
-  `status`, with navigation's later sub-resources (`map`, `health-report`), to `navigation-api`; the rest of `/v1/`
-  to the coordinator. A segment ends at `/`, at `:` or at the end of the path, so a custom verb such as
+  `documents`, `submissions` and `batches` go to `ingestion-api`; `nodes`, `subgraph`, `chunks`, `entities`, `search`
+  and `status`, with navigation's later sub-resources (`map`, `health-report`), to `navigation-api`; the rest of
+  `/v1/` to the coordinator. A segment ends at `/`, at `:` or at the end of the path, so a custom verb such as
   `batches:seal` goes with its resource.
 - The proxy's own refusals (no token, no route, upstream down, timeout) use the error body of
   [10 §7](10-contracts-and-data-models.md#7-error-model) and carry `X-Correlation-Id`. [Proposed] A request without a

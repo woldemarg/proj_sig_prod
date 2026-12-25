@@ -30,7 +30,13 @@ LATER = {
     "description": [],
     "ingestion": [],
     "llm-gateway": [],
-    "navigation": [],
+    "navigation": [
+        ("A3", "get /v1/corpora/{corpus_id}/status/documents"),
+        ("A3", "post /v1/corpora/{corpus_id}/chunks:facet"),
+        ("A3", "post /v1/corpora/{corpus_id}/chunks:read"),
+        ("A3", "post /v1/corpora/{corpus_id}/entities:search"),
+        ("A3", "post /v1/corpora/{corpus_id}/nodes:search"),
+    ],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
     "coordinator": lambda: api.create("postgresql://unused"),
@@ -40,7 +46,19 @@ APIS: dict[str, Callable[[], FastAPI]] = {
     "navigation": lambda: navigation.create("postgresql://unused", 1, 1, 1.0),
 }
 METHODS = {"get", "put", "post", "patch", "delete"}
-KEYWORDS = ("pattern", "enum", "minimum", "maximum", "minLength", "maxLength", "format", "default")
+KEYWORDS = {
+    "pattern",
+    "enum",
+    "const",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "format",
+    "default",
+}
 
 
 def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
@@ -65,7 +83,7 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             kept = [o for o in options if resolve(o).get("type") != "null"]
             nullable = {"nullable": len(kept) < len(options)}
             if len(kept) > 1:
-                return {"one_of": sorted(repr(shape(o)) for o in kept)} | nullable | constraints
+                return {"one_of": sorted((shape(o) for o in kept), key=repr)} | nullable | constraints
             return shape(kept[0]) | nullable | constraints
         kind = schema.get("type")
         nullable = isinstance(kind, list) and "null" in kind
@@ -81,6 +99,8 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             properties = schema.get("properties", {}).items()
             reduced["properties"] = {k: shape(v) if k in required else optional(shape(v)) for k, v in properties}
             reduced["required"] = required
+            if schema.get("additionalProperties") is False:
+                reduced["closed"] = True  # an unknown key is refused
             if isinstance(schema.get("additionalProperties"), dict):
                 reduced["values"] = shape(schema["additionalProperties"])
         return reduced

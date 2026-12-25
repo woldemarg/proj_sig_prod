@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | AG-2, AG-3, AG-11 and AG-14 accepted on 2026-12-25: the scope and the operations of `navigation` are being built by increment A3 ([plan](../plans/scope-and-tool-calling.md)). The tools as the model sees them, `notes` and AG-16 are A5's and Proposed |
 | **Owners** | `navigation` (the operations behind the graph tools); `agent` (the tool definitions the model sees, and `notes`) |
 | **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): five new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
 | **Decisions** | AG-2, AG-3, AG-11, AG-14, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
@@ -79,10 +79,11 @@ clause := {"in": [node_ref, ...]}     the chunk belongs to at least one of these
 ```
 
 `link` defaults to `mention`. With `within: document` a `mentions` or a `text` clause holds for every chunk of a
-document that has one chunk satisfying it. A scope holds at most 8 clauses, a clause at most 200 references or 20
-words. `any` holds two to four clauses of the first three kinds and counts as one; `not` wraps a clause of the first
-three kinds or a `kind` clause. So a scope is a conjunction of disjunctions and nothing deeper. A `mentions` or a
-`text` clause inside `any` may carry `within: document` as it may outside it: each branch is read at its own level.
+document that has one chunk satisfying it. A scope holds at most 8 clauses, a clause at most 200 references or 20 words
+of 100 characters each. `any` holds two to four clauses of the first three kinds and counts as one; `not` wraps a clause
+of the first three kinds or a `kind` clause. So a scope is a conjunction of disjunctions and nothing deeper. A
+`mentions` or a `text` clause inside `any` may carry `within: document` as it may outside it: each branch is read at its
+own level.
 
 `any` exists for one need above all: the entity layer and the words of the text are two ways to the same passages,
 and neither is complete. An extractor misses mentions and types some unevenly; a form the registry never saw has no
@@ -100,7 +101,7 @@ the same passage, the same document, the same part of the map. Each wider one fi
 
 | Reference in `in` | A chunk belongs when | Read through [Existing] |
 |---|---|---|
-| `document:<id>` | it is a chunk of the document's current version | `ingestion_api.chunks_v1` |
+| `document:<uuid>` | it is a chunk of the document's current version; the id is the document's own, a UUID | `ingestion_api.chunks_v1` |
 | `concept:<id>` | it activates the concept, in the active growth run | `graph_api.chunk_concepts_v1` |
 | `community:<id>`, level 1 | it activates one of the community's concepts, in the served run | `analytics_api.community_members_v1` |
 | `community:<id>`, level 2 | it belongs to one of its level-1 communities | `analytics_api.communities_v1` (`parent_id`) |
@@ -120,12 +121,13 @@ the same subject in another language: a `text` clause narrows by words, and a su
 An item of a `text` clause may also be a **designation**: letters and digits with marks between them and no space,
 such as `AB-14.02/C`, at least three letters and digits in all. [Existing] The lexical index splits such a string
 at its marks, here into `ab`, `-14.02` and `/c`: no lexeme begins with the whole, and its pieces are too short or too
-common to look for one by one. A designation is therefore matched as written: its lexemes standing together in its
-order, the last one by its beginning, so that `AB-14` meets `AB-14.02/C` and the rest of its series. Checked on the
-index's own splitting: the designation meets itself, and meets neither a neighbouring one (`AB-14.03/C`) nor the
-same one written with spaces. That last case is the limit: a designation written in another way is another item of
-the clause, and the model lists the ways it has seen (TQ-9). A number written in groups is split and matched the
-same way.
+common to look for one by one. A designation of letters alone is held whole and in parts: `ab-cd` is `ab-cd`, `ab` and
+`cd`. A designation is therefore matched as written: its lexemes at the distances the index gives them, and every
+lexeme that ends the designation, the whole one too, matched by its beginning. So `AB-14` meets `AB-14.02/C` and the
+rest of its series. [Measured] Thirteen cases tried on the index's own splitting all come out so: the designation
+meets itself, and meets neither a neighbouring one (`AB-14.03/C`) nor the same one written with spaces. That last case
+is the limit: a designation written in another way is another item of the clause, and the model lists the ways it has
+seen (TQ-9). A number written in groups is split and matched the same way.
 
 **At the level of the document.** With `within: document` a chunk satisfies a `mentions` or a `text` clause when a
 current chunk of its document does. Two such clauses hold for a chunk whose document satisfies each, in whatever
@@ -190,12 +192,15 @@ profile, go into one `mentions` clause.
 - A reference to a merged or split node is replaced by its successors
   ([07 §6.1](../ssd/services/07-navigation-ssd.md#61-http-navigation-api-public-through-the-reverse-proxy), reference
   resolution); the answer carries `resolved: [{from, to: [...]}]`.
-- A reference to an unknown node, to a community outside the served run or to a retired node is `not_found`, naming
-  the reference. A malformed scope, or one beyond the bounds, is `invalid_request`.
-- Every answer carries `scope_size: {chunks, documents}`, the scope's current chunks and their documents, so the model
-  sees at once that a scope is empty or far larger than it meant. With a `dated` clause it also carries `undated`,
-  the documents that satisfy the scope's other clauses and have no date, so the model sees how much a question of
-  time leaves out.
+- A reference to an unknown node, to a community outside the served run, to a retired node or to a document without a
+  current chunk is `not_found`, naming the reference. A malformed scope, or one beyond the bounds, is `invalid_request`.
+- An answer to a request that carries a scope says `scope_size: {chunks, documents}`, the scope's current chunks and
+  their documents, so the model sees at once that a scope is empty or far larger than it meant. With a `dated` clause
+  the size also holds `undated`, the documents that satisfy the scope's other clauses and have no date, so the model
+  sees how much a question of time leaves out. A request without a scope is answered without either and without
+  `resolved`: nothing is counted that nobody asked for.
+- A request that takes a scope refuses a key it does not know, at every level of it: a misspelt clause is an error,
+  and not a wider scope.
 
 ---
 
@@ -251,8 +256,10 @@ The document facts are read from `GET /status/documents`, a new operation beside
 [Existing] The page polls `GET /status` for progress
 ([07 §8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)), and that read is one row of
 watermarks. The document facts are a count over every document's metadata: the agent asks for it once at an opening,
-and the poll never does. ponytail: counted on each call, with no index and no stored count; kept beside the
-watermarks if the measure of section 10 shows the count to be slow.
+and the poll never does. The documents counted are those that hold a current chunk, the ones an empty scope
+counts: [Existing] `documents_v1` also keeps deleted documents and those whose first batch is not sealed. ponytail:
+counted on each call, with no index and no stored count; kept beside the watermarks if the measure of section 10 shows
+the count to be slow.
 
 The card a turn opens with is this result for the top level, in the fullest form the profile's
 `context.card_chars` allows ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)).
@@ -319,14 +326,15 @@ it:
    to a function: the scope is a condition of the same statement, in the same database. ponytail: every hit of the
    corpus is scored and the scope joined after; a function that takes the scope's condition when a common word in a
    large corpus makes that slow.
-3. In `bridge` mode the seeds are the scope's top two. With `reach: scope` a bridge is kept when it is in the scope.
-   With `reach: corpus` a bridge may lie anywhere, and each result says whether it is `in_scope`: a search that
-   starts inside one domain then finds what its names lead to in another, which is what a bridge is for.
+3. In `bridge` mode the seeds are the scope's top two, not the corpus's. With `reach: scope` a bridge is kept when it is
+   in the scope. With `reach: corpus` a bridge may lie anywhere, and each result says whether it is `in_scope`: a search
+   that starts inside one domain then finds what its names lead to in another, which is what a bridge is for.
 
-`mode = lexical` inside a scope is step 2 alone. [Existing] When the question cannot be embedded, when the corpus's
-embedding profile is not the gateway route's, or when that profile centres its vectors, the answer is lexical and says
-`mode_used: lexical` ([07 §8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)); the model reads
-`mode_used` and does not take such a result for a search by meaning. ponytail: the scoped dense ranking scans the
+Every result names its `document`, with a scope or without one; `in_scope`, `scope_size` and `resolved` come with a
+scope only. `mode = lexical` inside a scope is step 2 alone. [Existing] When the question cannot be embedded, when the
+corpus's embedding profile is not the gateway route's, or when that profile centres its vectors, the answer is lexical
+and says `mode_used: lexical` ([07 §8](../ssd/services/07-navigation-ssd.md#8-integration-requirements)); the model
+reads `mode_used` and does not take such a result for a search by meaning. ponytail: the scoped dense ranking scans the
 scope's vectors; an index when a scope of that size is too slow.
 
 ### 5.4 `find_entities`
@@ -336,19 +344,25 @@ The registry by name. The way in for a question that starts from a name.
 | | |
 |---|---|
 | Input | `name`, `labels?`, `scope?`, `limit` |
-| Output | `items[]` `{entity_ref, name, label, status, redirect?, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis` |
+| Output | `scope_size?`, `resolved?`, `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis` |
 
 The name is brought to the shared word form (`words` in `ig_common.forms`), as a question's names are in the bridge
 search, so a name's case forms meet its form
 ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)). Three matches, in this order:
 
-- `exact`: a form of the entity equals the name's words;
+- `exact`: a form of the entity equals the name's words, or the entity's own name equals the name as written, letter
+  case aside;
 - `words`: a form holds every word of the name as a whole word, in any order;
 - `prefix`: every word of the name begins a word of a form, so a stem or a shortened name meets its longer forms.
 
+The second half of `exact` is for the entities no form leads to. [Existing] The registry's contract shows the forms
+that name projection uses: long enough, of six words at most, not a number. [Measured] On the lifelong demonstration's
+corpus 1,165 of 89,963 mentioned entities (1.3 %) have none, most of them longer than six words. ponytail: that half
+takes the name as written, not its lemmas.
+
 Within a match, entities come by `mention_degree` descending, then by id. `name` is the canonical form; `label` the
-entity's type. With a `scope`, `chunks` counts the scope's chunks linked to the entity and entities with none are left
-out; without one it is the entity's `mention_degree`.
+entity's type. With a `scope`, `chunks` counts the scope's chunks linked to the entity by a `mention`, and entities
+with none are left out; without one it is the entity's `mention_degree`, which counts the same link.
 
 The tool returns candidates, not a decision: several entities may carry one name (two people, or one name in two
 languages), and the model either tells them apart by where they occur or takes them together in one `mentions` clause.
@@ -361,8 +375,9 @@ the entity, and `link: any` reads them too; how likely is not measured (TQ-1). F
 common word: on the measured corpus most of the name layer's extra reach is of that kind
 ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)).
 
-Reads [Existing] `entity_api.forms_v1`, `entity_api.entities_v1`, `graph_api.entity_nodes_v1`. ponytail: a `words` or
-`prefix` match scans a corpus's forms; a word index on the forms when a registry is too large for that.
+Reads [Existing] `entity_api.forms_v1`, `entity_api.entities_v1`, `graph_api.entity_nodes_v1`, and with a scope
+`graph_api.chunk_entities_v1`. ponytail: a `words` or `prefix` match scans a corpus's forms; a word index on the forms
+when a registry is too large for that.
 
 ### 5.5 `facet`
 
@@ -371,7 +386,7 @@ The scope's chunks counted over one dimension. This is the tool that moves betwe
 | | |
 |---|---|
 | Input | `scope`, `by` (`document`, `concept`, `community`, `entity`, `label`, `chunk`), `level?` (1 or 2, with `community`; default 2), `labels?` (with `entity`), `link?` (with `entity` and `label`; default `mention`), `order?` (`chunks`, `of_item`, `own`, or `date` with `document`; default `own` with `entity`, else `chunks`), `limit`, `cursor?` |
-| Output | `scope_size`, `items[]`, `total`, `truncated`, `next_cursor`, `basis` |
+| Output | `scope_size`, `resolved`, `items[]`, `total`, `truncated`, `next_cursor`, `basis` |
 
 An item, by `by`:
 
@@ -387,7 +402,9 @@ Three numbers, the same for every dimension:
 
 - `chunks`: the scope's chunks that belong to the item;
 - `share`: `chunks` over the scope's chunks: how much of the scope lies in the item;
-- `of_item`: `chunks` over the item's own current chunks in the corpus: how much of the item lies in the scope.
+- `of_item`: `chunks` over the item's own current chunks in the corpus: how much of the item lies in the scope. The
+  item's chunks are counted as `chunks` counts them, each once: a node's distinct chunks and not the sum of its
+  concepts' members, an entity's chunks by the same `link`. So it never passes 1.
 
 They generalise the two shares of `GET /nodes/{node_ref}/documents` [Existing], where the scope is one node: `share`
 is the document's share of the node and `of_item` the node's share of the document, counted in chunks where that
@@ -400,8 +417,9 @@ Notes:
   communities, may sum to more than 1.
 - `by = label` gives, per entity type, the distinct entities and the linked chunks: the entity profile of a passport
   ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)) for a scope that is not a node.
-- `by = chunk` lists the scope itself, heaviest first: by the sum of the chunk's membership weights in the nodes the
-  scope names, else by its best link score to the entities the scope names, else by id.
+- `by = chunk` lists the scope itself, heaviest first: by the sum of the chunk's membership weights in the concepts and
+  communities the scope names, else by its best link score to the entities the scope names, else by id. A clause names
+  its references alone or inside `any`; a `not` names nothing.
 - Items come by `chunks` descending, then by reference; `order = of_item` ranks by `of_item` among items with at
   least two chunks in the scope, so that a single stray chunk does not lead the list.
 - `order = own` ranks by `chunks` times `of_item`: the items that are both large in the scope and mostly inside it. It
@@ -421,30 +439,34 @@ Text, on purpose and within a budget.
 | | |
 |---|---|
 | Input | `refs?` (chunks and documents), `scope?`, `from?` (a chunk), `around?` (0 to 3; default 0), `max_chars` |
-| Output | `extracts[]` `{document: {ref, title, date, kind}, chunks: [chunk_ref], text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
+| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
 
 - A **chunk** reference gives the chunk's text.
 - A **document** reference gives its current chunks in document order as one extract. With a `scope`, only the
   document's chunks inside the scope: adjacent chunks are joined once, without the overlap repeated, by their offsets in
-  the document's text (`char_start`, `char_end`;
+  their section's text (`char_start`, `char_end`;
   [02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)), and a gap between two runs is marked. This
   is "the part of the document that belongs to this topic".
 - A **scope** without references gives the scope's text as one extract per document, documents by their share of the
   scope.
-- **On from a chunk.** With one document in `refs`, `from` names the chunk its extract begins at, in the document's
-  order ([Existing] `chunks_v1.ordinal`). An extract that stops before its document's end carries `next`, the chunk
-  the document goes on with, and the same call with `from` set to it reads on. A long document, or a table that runs
-  over many chunks, is read to its end in as many calls as its length needs, each chunk once. With a `scope`, the
-  extract and `next` keep to the document's chunks inside it.
+- **On from a chunk.** With one document in `refs`, `from` names a chunk of it, and the extract begins there, in the
+  document's order ([Existing] `chunks_v1.ordinal`). An extract that stops before the last chunk it was to hold carries
+  `next`, the first one it did not reach, and the same call with `from` set to it reads on. A long document, or a table
+  that runs over many chunks, is read to its end in as many calls as its length needs, each chunk once. With a
+  `scope`, the extract holds the document's chunks inside it.
 - **With its neighbours.** `around` gives every chunk of the references, or of the scope, with that many chunks
   before and after it in its document, joined as one extract. A row of a table is then read with its heading, and a
   sentence with the paragraph before it, where the scope's names or words chose the one chunk and not the other. The
-  neighbours need not lie in the scope, and they count as read.
+  neighbours need not lie in the scope. A document's chunks and their neighbours are one list, made first and the same
+  in every call; the budget, `from` and `next` move along it, so a neighbour too comes once.
 
-The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the
-next. An extract cut short has `complete: false`; `left` counts what was not reached. `max_chars` has a maximum in
-configuration. The text is the corpus's, untrusted, and is returned as data
-([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
+The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the next.
+An extract holds whole chunks, its first one also where the part is shorter than it, as long as `max_chars` holds it; a
+document for which nothing is left has no extract. So a small budget over many documents gives some of them a passage
+each, and not all of them crumbs. One chunk is ever cut: the answer's first, when it alone is longer than `max_chars`.
+`complete` says that the extract reached the end of its list with no chunk cut; `left` counts the documents without an
+extract and the chunks not reached. `max_chars` has a maximum in configuration. The text is the corpus's, untrusted, and
+is returned as data ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
 
 ### 5.7 `neighbors`
 
@@ -472,7 +494,7 @@ The map by subject. The way in for a question that names no entity: a condition,
 | | |
 |---|---|
 | Input | `query`, `level?` (0, 1 or 2; default 0), `parent?` (a community: only the nodes under it), `limit` |
-| Output | `items[]` `{node_ref, level, title, top_terms, size, score, community?, domain?, concepts?}`, `mode_used`, `total`, `truncated`, `basis` |
+| Output | `resolved?` (with a `parent`), `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis` |
 
 A topic is ranked by the cosine of the question's vector to its centroid (`graph_api.concepts_v1`). It is the
 comparison by which the graph assigns a chunk to its topics [Existing]
@@ -489,7 +511,12 @@ this ranking better is measured before it is relied on (TQ-6).
 A topic comes with its `community` and its `domain`, so one call shows how a subject spreads over the map. With
 `level` 1 or 2 the same ranking is grouped: a community is listed with the score of its best topic and with
 `concepts`, the number of its topics among the 50 leading ones. `parent` keeps the ranking to one community's
-nodes: it is the tool's way to ask "where inside this domain".
+nodes: it is the tool's way to ask "where inside this domain". The 50 are then counted among that community's topics:
+among the corpus's, a small community would show none.
+
+Only active topics are ranked; one left without a chunk is `dormant` [Existing]. A topic grown after the served run is
+in no community yet (section 4.2 reads a concept in the active growth run, a community in the served one): it is listed
+at level 0 with a null `community` and `domain`, and stands in no group and under no `parent`. A scope may name it.
 
 It finds meaning, not words, and so reaches a subject in every language of the corpus, where a `text` clause reaches
 one language's words. The two combine: `find_nodes` for the topics, then `facet` and `read` in a scope of those
@@ -518,7 +545,7 @@ All under `/v1/corpora/{corpus_id}`, role `reader`, conventions of
 
 | Method and path | Status | Change |
 |---|---|---|
-| `POST /search` | extended | the request gains `scope` and `reach`; a result gains `document`, whose `date` and `kind` are the metadata's, and `in_scope` |
+| `POST /search` | extended | the request gains `scope` and `reach`, and refuses a key it does not know; a result gains `document`, whose `date` and `kind` are the metadata's, and keeps its `chunk_id`, by which the page opens it. With a scope a result also says `in_scope`, and the answer `scope_size` and `resolved` |
 | `POST /entities:search` | new | section 5.4 |
 | `POST /nodes:search` | new | section 5.9 |
 | `POST /chunks:facet` | new | section 5.5 |
@@ -530,12 +557,13 @@ All under `/v1/corpora/{corpus_id}`, role `reader`, conventions of
 [Existing] Results there name a chunk by `chunk_id` and a document by `document_id`; the new operations and the tools
 give references (T5), and the tool makes them from the ids of the operations that exist.
 
-The four new `POST` operations take their input as a JSON body, as `POST /search` does, since a scope does not fit a
-query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET /status/documents` takes the
-corpus from its path, as the other status reads do. `entities` is a new path segment: the edge proxy's navigation
-route gains it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security)). `chunks:facet`,
-`chunks:read`, `nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and `status`, which the
-proxy already sends to navigation.
+The contract file holds the five new operations before they are built, marked `x-implemented-in: A3`; the package that
+builds one removes its mark. The four new `POST` operations take their input as a JSON body, as `POST /search` does,
+since a scope does not fit a query string; none of them changes anything, so none takes an `Idempotency-Key`. `GET
+/status/documents` takes the corpus from its path, as the other status reads do. `entities` is a new path segment: the
+edge proxy's navigation route gains it ([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security)).
+`chunks:facet`, `chunks:read`, `nodes:search` and `status/documents` go with the segments `chunks`, `nodes` and
+`status`, which the proxy already sends to navigation.
 
 **How a scope becomes a statement.** One fragment per kind of clause, each a semi-join on the chunk; one fragment per
 `by`, each a join and a grouping. The fragments are constants of the service; a request chooses and repeats them and
@@ -565,7 +593,7 @@ Every view named is one `navigation_reader` reads today [Existing]
 
 | Contract | Change | For |
 |---|---|---|
-| `ingestion_api.lexical_match_v1(corpus_id, words)` | new function → `chunk_id`: the current chunks that hold a word beginning with one of the words, or the lexemes of a designation standing together | a `text` clause |
+| `ingestion_api.lexical_match_v1(corpus_id, words)` | new function → `chunk_id`: the current chunks that hold a word beginning with one of the words, or a designation written as one of them (section 4.2) | a `text` clause |
 | `graph_api.growth_runs_v1` | `navigation` becomes a consumer | `find_nodes`: the centring of a question's vector |
 | `ingestion_api.documents_v1` | no column changes; the keys `date` and `kind` of `metadata` are given a meaning ([02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)) | the `dated` and `kind` clauses; a document's date and kind in a result |
 | `ingestion_api.chunks_v1` | unchanged; `ordinal` is read | `read` on from a chunk, and a chunk's neighbours |
@@ -665,7 +693,7 @@ server are one code path with two callers.
 | Cost | A facet reads the scope's rows of the joined contracts once. A scope of the whole corpus by `entity` reads every link of the corpus. ponytail: counts per node are stored with the passport ([Descriptions §4](02-node-descriptions-ssd.md#4-the-passports-entity-profile)); a scope that is not a node is counted on each request; a table of counts per community and label when corpus-wide facets pass the timeout. To measure: latency of each `by` against the scope's size. A clause `within: document` reads the links, or the lexical matches, of whole documents: for an entity that most documents mention it is the corpus, which `scope_size` shows at once. |
 | Security | Fixed statements, bound parameters, no query language from a client ([07 §4](../ssd/services/07-navigation-ssd.md#4-non-functional-requirements)). The operations run under `navigation_reader`, which writes nothing. Text leaves through `read`, `search` and `describe` only. |
 | Consistency | A request reads one snapshot, as every navigation read does (PL-44); its basis and its counts agree. |
-| Observability | Requests by operation and status; latency by operation; scopes by number of clauses and by size; truncated answers. A scope is logged by its shape (kinds and counts of references), never with the names it resolves to. |
+| Observability | One JSON log line per request of a new operation: the operation, its status and seconds, the scope's shape (the kinds of its clauses and the counts of their references, never a name), its size, whether the answer was cut short. Counters by operation are left to Stage 10, which adds them to every service's API at once: none has them today [Existing]. |
 | Caching | The new `POST` operations carry no `ETag`, and `GET /status/documents` carries none: a registration changes its answer without a batch. `map` and node details keep theirs. |
 
 ---
@@ -681,11 +709,15 @@ server are one code path with two callers.
 
 Acceptance criteria:
 
-1. On the reference corpus, for 200 random scopes of one to four clauses, `facet` by every dimension equals a count
-   made from the contract views without the service.
+The criteria are read on the gate's corpus: a copy of the lifelong demonstration's, 44,066 current chunks in three
+languages, with synthetic dates and kinds written on the copy.
+
+1. For 200 random scopes of one to four clauses, `facet` by every dimension equals a count made from the contract views
+   without the service, in `chunks`, `share` and `of_item`.
 2. For a scope of one node, `facet` by `document` lists the documents of `GET /nodes/{node_ref}/documents`, in an
    order that differs only where chunk counts and weight sums differ.
-3. `find_entities` returns, for every form of the registry, its entity as an `exact` match; a name's case forms in the
+3. `find_entities` returns, for every form the registry's contract shows, its entity as an `exact` match, and every
+   mentioned entity for its own name; a name's case forms in the
    three languages of [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) meet the same entity.
 4. `read` never returns more than `max_chars`, and its extracts joined in document order contain no repeated overlap.
 5. Without a scope, `search` answers exactly as before the change: the retrieval gate of
@@ -696,7 +728,7 @@ Acceptance criteria:
 7. Inside a scope, `search` in `lexical` mode returns the scope's chunks in the order of their scores in the corpus:
    the unscoped ranking, taken deep enough, kept to the scope.
 8. A `text` clause selects exactly the current chunks one of whose lexemes begins with one of its words, or that
-   hold a designation's lexemes adjacent and in order, counted from the table without the service.
+   hold a designation as section 4.2 matches it, counted from the table without the service.
 9. A clause read `within: document` selects exactly the current chunks of the documents that hold a current chunk
    satisfying the same clause without it, counted from the contract views without the service.
 10. `read` of one document, repeated with `from` set to each answer's `next` until none is given, returns every
@@ -729,7 +761,7 @@ Acceptance criteria:
 |---|---|---|
 | TQ-1 | The default `link`. | `mention`, as the passport counts. Measured ([Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus)): the name layer holds four times the pairs of the mention layer, and 63 % of the pairs it alone reaches come from one-word forms of hub entities; 5,285 of 44,066 chunks have a `name` link and no `mention` link. So `any` is not a little more recall: it is a far wider set of unknown precision. Needed: a labelled sample of the links only the name layer reaches, forms of two words or more apart from one-word forms. Until then `mention` is the default and the model chooses `any` for a name of several words (section 5.4). |
 | TQ-2 | The time of a lexical ranking inside a scope. | The ranking itself is in the design (section 5.3, step 2). To measure: its time for a common word on the largest corpus at hand. |
-| TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses are built with the scope and measured on the first corpus that does. |
+| TQ-3 | Counts by a document's kind or by period. | Not offered; added when the flows show the model guessing at ranges. The filter itself is AG-14 (section 4.2). [Existing] No corpus yet carries the two keys, so the clauses are read at the gate on synthetic values (section 10). |
 | TQ-4 | A path between two nodes. | Not offered, as N-4 of [07 §12](../ssd/services/07-navigation-ssd.md#12-open-questions-and-decisions); two `facet` calls show what two nodes share. |
 | TQ-5 | The bounds: clauses, references and words per clause, `max_chars`, `limit`. | Starting values; set with the first measurements. |
 | TQ-6 | `find_nodes`: does a question's vector land on the topics that hold its answer? | Open. A question is shorter than a passage, the embedding model treats a query and a passage differently, and the growth run centres by script. Needed on the planted corpus, under a run that centres and one that does not: for each question, the rank of the topics that hold its planted chunks, in each language, with the question embedded as a passage (the design) and as a query. If both rank them low, the fallback reuses the validated ranking: the dense search's leading candidates grouped by topic, bounded by its candidate count. |
