@@ -66,6 +66,12 @@ def generated(url: str, size: int = 40, seed: int = 0) -> SimpleNamespace:
             [(profiles["embedding"], str(v.tolist()), chunk) for v, chunk in zip(drawn, every, strict=True)],
         )
         stored = dict(admin.execute("SELECT chunk_id, vector::text FROM ingestion.chunk_vectors").fetchall())
+        admin.execute(  # and of another profile, each chunk the vector of another, which no search reads
+            "INSERT INTO ingestion.chunk_vectors (corpus_id, chunk_id, embedding_profile, vector)"
+            " SELECT v.corpus_id, v.chunk_id, 'embedding:other', w.vector FROM ingestion.chunk_vectors v"
+            " JOIN ingestion.chunk_vectors w ON w.chunk_id = %s - v.chunk_id",
+            (chunks[0] + chunks[-1],),
+        )
         x = np.array([json.loads(stored[chunk]) for chunk in chunks])  # as stored, in single precision
 
         def entity(corpus: str, key: str, form: str) -> int:

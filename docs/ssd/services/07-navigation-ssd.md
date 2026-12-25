@@ -305,12 +305,12 @@ markers (pruned, or never finished) and a corpus without a served run are `not_f
 validator (PL-80).
 
 Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; [Proposed, PL-153] its
-`document` is the chunk's, with the two keys of its metadata read as a scope reads them; `via` names a
-bridge's entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's
-score: `dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge
-adds, 1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score
-is `dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score, plus `bonus`; a
-`lexical` score is `lexical` (PL-45).
+`document` is the chunk's, with the two keys of its metadata read as a scope reads them; `via` names a bridge's
+entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's score:
+`dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge adds,
+1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score is
+`dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score (inside a scope, the
+scope's best), plus `bonus`; a `lexical` score is `lexical` (PL-45).
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
@@ -569,10 +569,10 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
   statement.
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
-- **The log.** An operation that takes a scope, and `GET /status/documents`, write one line for each request, a refused
-  one included: the corpus's id, the operation, its status and seconds, the kinds of the scope's clauses with how many
-  references or words each holds, its size, and whether the answer was cut. No reference, word or name in the corpus is
-  in it.
+- **The log.** Each operation of `ig_navigation.scoped` writes one line for each request, a refused one included;
+  search, which takes a scope too, writes none. The line holds the corpus's id, the operation, its status and seconds,
+  the kinds of the scope's clauses with how many references or words each holds, its size, and whether the answer was
+  cut. No reference, word or name of the corpus is in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.

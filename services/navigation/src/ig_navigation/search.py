@@ -113,7 +113,7 @@ def bridging(scope: Compiled) -> str:
 @dataclass(frozen=True)
 class Hit:
     """A chunk's score and its parts: the cosine, the lexical score as `lexical_search_v1` gives it, and what the
-    bridge adds; for a bridge, the entities it came through; with a scope, whether it lies in it."""
+    bridge adds; for a bridge, the entities it came through; whether it lies in the scope that was searched."""
 
     chunk_id: int
     score: float
@@ -122,7 +122,7 @@ class Hit:
     lexical: float | None = None
     bonus: float | None = None
     via: list[int] | None = None
-    in_scope: bool | None = None
+    in_scope: bool = True
 
 
 def best(hits: dict[int, Hit], k: int) -> list[Hit]:
@@ -159,8 +159,8 @@ def pinned(
     ranked = dict(base)
     statement = bridging(scope) if scope else BRIDGE
     for row in conn.execute(statement, named | {"seeds": seeds, "grams": grams, "probes": residual}):
-        held = row["in_scope"] if scope else None
-        if held is False and reach == "scope":
+        held = row.get("in_scope", True)
+        if not held and reach == "scope":
             continue
         new = Hit(row["chunk_id"], row["cosine"], dense=row["cosine"], in_scope=held)  # lexical 0
         hit = base.get(new.chunk_id, new)
@@ -189,7 +189,7 @@ def find(
     search is lexical. `longest` is the resolution profile's `max_form_words`, or None if the corpus binds none. The
     bridges of a scoped search lie where `reach` says."""
     named = {"corpus": corpus, "text": text, "n": n, "profile": profile, "query": str(query)}
-    by_vector, size, inside = query is not None and mode != "lexical", None, True if scope else None
+    by_vector, size = query is not None and mode != "lexical", None
     if scope:
         named |= scope.params
         rows = conn.execute(listed(scope, by_vector), named).fetchall()
@@ -200,7 +200,7 @@ def find(
         lexical = {row["chunk_id"]: row["score"] for row in conn.execute(LEXICAL, named)}
         dense = {row["chunk_id"]: row["cosine"] for row in conn.execute(DENSE, named)} if by_vector else {}
     if not by_vector:
-        hits = {chunk: Hit(chunk, score, lexical=score, in_scope=inside) for chunk, score in lexical.items()}
+        hits = {chunk: Hit(chunk, score, lexical=score) for chunk, score in lexical.items()}
         return best(hits, k), size
     alone = [chunk for chunk in lexical if chunk not in dense]
     dense |= {row["chunk_id"]: row["cosine"] for row in conn.execute(VECTORS, named | {"chunks": alone})}
@@ -209,7 +209,7 @@ def find(
     hits = {}
     for chunk, cosine in dense.items():
         share = lexical.get(chunk, 0.0) / top if top > 0 else 0.0  # no lexical match: no lexical part
-        hits[chunk] = Hit(chunk, cosine + weight * share, dense=cosine, lexical=lexical.get(chunk), in_scope=inside)
+        hits[chunk] = Hit(chunk, cosine + weight * share, dense=cosine, lexical=lexical.get(chunk))
     if mode == "bridge" and (seeds := [hit.chunk_id for hit in best(hits, SEEDS)]):
         grams = sorted(word_grams(text, longest)) if longest else []
         hits = pinned(conn, named, hits, seeds, np.array(query), grams, scope, reach)
