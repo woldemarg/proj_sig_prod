@@ -179,7 +179,6 @@ paths:
     post:
       tags: [turns]
       operationId: askQuestion
-      x-implemented-in: A5.4
       description: >
         Asks a question. The turn runs in the service, not in the request: a reader that leaves does not stop it, and
         reads it again with `getTurn`. `Accept: application/json` answers at once with the turn's id;
@@ -194,10 +193,11 @@ paths:
         comes is dropped, since the stored turn does not hold it). A reader ignores an event it does not know. A
         comment line comes after 15 seconds without an event. Errors before the turn starts: `invalid_request`,
         `not_found`, `conflict` (a turn of the session is running, `details` giving its `turn_id`; the corpus binds no
-        `agent` profile, `details` giving the `kind`; the profile does not fit the window of the route's model,
-        `details` naming the `rule` with its numbers; or the key was used with another request), `rate_limited` (as
-        many turns run as the deployment allows), `dependency_unavailable` (the gateway cannot be reached, or serves
-        no route for the agent).
+        `agent` profile, `details` giving the `kind`; the release cannot run the profile, `details` naming its `keys`;
+        the profile does not fit the window of the route's model, `details` naming the `rule` with its numbers; or the
+        key was used with another request), `rate_limited` (as many turns run as the service allows),
+        `dependency_unavailable` (the gateway cannot be reached, or serves the agent no route, `details` naming the
+        `route`).
       security:
         - userId: []
           userRoles: []
@@ -237,7 +237,6 @@ paths:
     get:
       tags: [turns]
       operationId: getTurn
-      x-implemented-in: A5.4
       description: >
         The turn with the steps stored so far, the same rows its stream carried. A turn whose process stopped reads
         as `failed` once its lease has passed.
@@ -264,7 +263,6 @@ paths:
     post:
       tags: [turns]
       operationId: cancelTurn
-      x-implemented-in: A5.4
       description: >
         Cancels a running turn: it stops before its next call, and its steps and notes stay. A turn that has ended is
         left as it is, so a repeat changes nothing.
@@ -400,7 +398,7 @@ components:
     Ref:
       type: string
       description: A node reference of navigation's API (10 §2.1), or a document's.
-      pattern: '^(document:[0-9a-f-]{36}|(chunk|entity|concept|community):[1-9][0-9]*)$'
+      pattern: '^((chunk|entity|concept|community):[1-9][0-9]*|document:[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12})$'
     SessionRequest:
       type: object
       additionalProperties: false
@@ -631,7 +629,7 @@ components:
           $ref: '#/components/schemas/Ref'
         read: { type: boolean }
         title: { type: [string, 'null'] }
-        document: { type: [string, 'null'], pattern: '^document:[0-9a-f-]{36}$' }
+        document: { type: [string, 'null'], pattern: '^document:[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$' }
     MarkStep:
       type: object
       description: >
@@ -687,7 +685,7 @@ components:
         ref:
           $ref: '#/components/schemas/Ref'
         title: { type: [string, 'null'] }
-        document: { type: [string, 'null'], pattern: '^document:[0-9a-f-]{36}$' }
+        document: { type: [string, 'null'], pattern: '^document:[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$' }
         chunk_id: { type: [integer, 'null'] }
     Inclusion:
       type: object
