@@ -224,14 +224,16 @@ def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: st
 
 
 def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: str) -> None:
-    model = Model(NOTED, says("The first."), says("The second."), says("Another's."), says("The third."))
+    model = Model(NOTED, *map(says, ("The first.", "The second.", "Another's.")), EMPTY, EMPTY, says("The fourth."))
     with served(url, model) as client:
         other = str(client.post(SESSIONS, json={}).json()["session_id"])
-        for of, question in ((session, "One?"), (session, "Two?"), (other, "Else?"), (session, "Three?")):
-            ended(client, of, begun(client, of, question))
-        one, _, _, another, three = (sent["messages"][1]["content"] for sent in model.sent)
+        asked = ((session, "One?"), (session, "Two?"), (other, "Else?"), (session, "Three?"), (session, "Four?"))
+        told = [ended(client, of, begun(client, of, question)) for of, question in asked]
+        one, _, _, another, _, _, four = (sent["messages"][1]["content"] for sent in model.sent)
         assert all("Earlier in this" not in said and "findings/" not in said for said in (one, another))
-        assert "Asked: Two?\n\nAnswered: The second.\n\nAsked too:\n- One? (answered)" in three
+        assert "Asked: Two?\n\nAnswered: The second.\n\nAsked too:\n- Three? (failed)\n- One? (answered)" in four
+        before = rows(url, turns.EARLIER, session, told[-1]["turn_id"], 10)  # the last answer alone is read
+        assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), ("One?", False)]
         packed = client.get(f"{SESSIONS}/{other}/workspace", headers={"Accept": "application/zip"})
     files = zipfile.ZipFile(io.BytesIO(packed.content))
     assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"] and not files.read("log.md").strip()

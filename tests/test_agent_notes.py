@@ -143,6 +143,8 @@ def test_the_mark_of_a_note_that_is_not_there_is_repaired_and_then_taken_out() -
     answer = kept.answer
     assert answer and (answer.text.strip(), answer.grounded, answer.removed) == ("Here it is:", False, 1)
     assert not answer.inclusions and marks(kept) == [(2, "repair", {"failed": 1})]
+    _, kept = turned(Model(reads, says(f"{TABLE}\n\nAnd C [chunk:9]."), says("[chunk:1]")))  # the marks alone came back
+    assert kept.answer and kept.answer.text.startswith(TABLE) and len(kept.answer.inclusions) == 1
 
 
 def test_an_answer_is_kept_whose_mark_of_a_missing_note_stood_beside_a_failed_source() -> None:
