@@ -12,7 +12,7 @@ from ig_ingestion.splitter import split
 from ig_navigation import reading, scope
 from ingestiontest import READER, add
 from navigationtest import C, client, corpus, planned
-from pgtest import connect, needs_database
+from pgtest import connect, needs_database, rows
 from psycopg.rows import dict_row
 from scopetest import grown, holding
 
@@ -141,6 +141,9 @@ def test_neighbours_that_touch_are_one_run_and_a_gap_between_two_is_marked(url: 
             at = {"from": part["next"]} if part["next"] else None
         assert given == refs(*(m.ids[n] for n in (1, 2, 3, 4, 5, last - 1, last)))
 
+        ends = read(c, refs=refs(m.a2, m.ids[last]), around=1)["extracts"]  # no neighbour is another document's
+        assert [part["chunks"] for part in ends] == [refs(m.a1, m.a2), refs(*m.ids[-2:])]
+
 
 @needs_database
 def test_a_document_is_read_inside_the_scope_and_a_chunk_that_is_named_as_it_is(url: str) -> None:
@@ -162,7 +165,7 @@ def test_a_document_is_read_inside_the_scope_and_a_chunk_that_is_named_as_it_is(
 
 @needs_database
 def test_a_scope_s_documents_come_by_their_share_and_references_in_their_order(url: str) -> None:
-    m = holding(url)
+    m = long(url)
     with client(url) as c:
         parts = read(c, scope={"all": [{"in": [f"concept:{m.k1}"]}]})
         assert [part["document"]["ref"] for part in parts["extracts"]] == [f"document:{m.doc_a}", f"document:{m.doc_b}"]
@@ -170,6 +173,10 @@ def test_a_scope_s_documents_come_by_their_share_and_references_in_their_order(u
         assert parts["extracts"][0]["document"]["date"] == "2024-01-15"
         named = read(c, refs=[*refs(m.b0, m.a1), f"document:{m.doc_a}", *refs(m.a1)])["extracts"]
         assert [part["chunks"] for part in named] == [refs(m.b0), refs(m.a0, m.a1, m.a2)]  # one extract a document
+        first = read(c, refs=refs(m.a1, m.b0, m.a2))["extracts"]  # a document at the first of its references
+        assert [part["chunks"] for part in first] == [refs(m.a1, m.a2), refs(m.b0)]
+        few = read(c, scope={"all": [{"in": refs(m.ids[0], m.a1, m.a2)}]})["extracts"]  # however long the document
+        assert [part["chunks"] for part in few] == [refs(m.a1, m.a2), refs(m.ids[0])]
         merged = read(c, scope={"all": [{"in": [f"concept:{m.k4}"]}]})
         assert merged["resolved"] == [{"from": f"concept:{m.k4}", "to": [f"concept:{m.k1}"]}]
         assert merged["extracts"] == parts["extracts"]
@@ -196,10 +203,16 @@ def test_what_a_document_leaves_passes_on_and_a_small_budget_gives_some_a_passag
             return [held, [len(part["text"]) for part in answer["extracts"]]]
 
         assert lengths(1000) == [[1, 3, 3, 1], [10, 122, 122, 70]]
+        assert lengths(340) == [[1, 2, 3, 1], [10, 81, 122, 70]]  # parts of 85, 110, 124 and what is left, 127
         assert lengths(330) == [[1, 2, 2, 1], [10, 81, 81, 70]]  # parts of 82, 106, 119 and what is left, 158
         assert lengths(150) == [[1, 1, 1], [10, 40, 40]]  # parts of 37 to 50, and 60 left for a chunk of 70
         assert lengths(50) == [[1, 1], [10, 40]]
         assert lengths(9) == [[1], [9]]
+
+        ids = placed(url, "many", [("x", 2 * n) for n in range(120)])  # more chunks than are read at once
+        [(many,)] = rows(url, "SELECT document_id FROM ingestion.documents WHERE external_id = 'many'")
+        [part] = read(c, refs=[f"document:{many}"])["extracts"]
+        assert (part["chunks"], part["text"], part["complete"]) == (refs(*ids), "\n".join("x" * 120), True)
 
 
 @needs_database
