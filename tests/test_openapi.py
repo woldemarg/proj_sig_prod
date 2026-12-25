@@ -14,6 +14,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from fastapi import FastAPI
@@ -27,9 +28,6 @@ from ig_navigation import api as navigation
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
     "agent": [  # its packages, docs/plans/agent-service.md
-        ("A5.4", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}"),
-        ("A5.4", "post /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns"),
-        ("A5.4", "post /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}:cancel"),
         ("A5.7", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace"),
     ],
     "coordinator": [
@@ -42,7 +40,7 @@ LATER = {
     "navigation": [],
 }
 APIS: dict[str, Callable[[], FastAPI]] = {
-    "agent": lambda: agent.create("postgresql://unused", dt.timedelta(1)),
+    "agent": lambda: agent.create("postgresql://unused", dt.timedelta(1), httpx.Client(), httpx.Client(), 1, 60.0),
     "coordinator": lambda: api.create("postgresql://unused"),
     "description": lambda: description.create("postgresql://unused"),
     "ingestion": lambda: ingestion.create("postgresql://unused", Path("unused"), 4096, {"text/plain"}, 400),
@@ -71,6 +69,9 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
             _, _, kind, name = node["$ref"].split("/")
             node = doc["components"][kind][name]
         return node
+
+    def always(reduced: dict[str, Any]) -> dict[str, Any]:  # a field that is always there never takes its default
+        return {k: v for k, v in reduced.items() if k != "default"}
 
     def optional(reduced: dict[str, Any]) -> dict[str, Any]:
         return {k: v for k, v in reduced.items() if k != "nullable" and (k, v) != ("default", None)}
@@ -102,7 +103,9 @@ def surface(doc: dict[str, Any], implemented_only: bool) -> dict[str, Any]:
         if kind == "object":
             required = sorted(schema.get("required", []))
             properties = schema.get("properties", {}).items()
-            reduced["properties"] = {k: shape(v) if k in required else optional(shape(v)) for k, v in properties}
+            reduced["properties"] = {
+                k: always(shape(v)) if k in required else optional(shape(v)) for k, v in properties
+            }
             reduced["required"] = required
             if schema.get("additionalProperties") is False:
                 reduced["closed"] = True  # an unknown key is refused

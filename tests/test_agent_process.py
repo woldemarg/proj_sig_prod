@@ -15,12 +15,17 @@ from langgraph.types import Overwrite
 from pgtest import needs_database, role_url, rows
 
 UNREACHABLE = "postgresql://agent:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port
+OTHERS = {  # what it calls, which nothing asks at the start
+    "IG_NAVIGATION_API_URL": "http://127.0.0.1:1",
+    "IG_LLM_GATEWAY_URL": "http://127.0.0.1:1",
+    "IG_SERVICE_TOKEN": "t",
+}
 
 
 def started(monkeypatch: pytest.MonkeyPatch, **environment: str) -> list[dict[str, Any]]:
     """The options `main` serves with, under `environment`; nothing served when it ends."""
     served: list[dict[str, Any]] = []
-    for name, value in environment.items():
+    for name, value in (OTHERS | environment).items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(agent.uvicorn, "run", lambda app, **options: served.append(options | {"app": app}))
     monkeypatch.setattr(agent.logs, "configure", lambda service: None)
@@ -36,13 +41,13 @@ def test_the_process_ends_when_it_cannot_register_its_profiles(monkeypatch: pyte
 
 def test_the_process_needs_its_database() -> None:
     with pytest.raises(settings.SettingsError, match="IG_DATABASE_URL is missing"):
-        settings.load(agent.Settings, {})
+        settings.load(agent.Settings, OTHERS)
 
 
 @pytest.mark.parametrize("seconds", ["90", "1e12"])  # days taken for seconds; more than a date can go back
 def test_a_retention_that_would_delete_what_is_used_or_that_no_date_holds_refuses_the_start(seconds: str) -> None:
     with pytest.raises(settings.SettingsError, match="IG_AGENT_RETENTION is invalid"):
-        settings.load(agent.Settings, {"IG_DATABASE_URL": UNREACHABLE, "IG_AGENT_RETENTION": seconds})
+        settings.load(agent.Settings, OTHERS | {"IG_DATABASE_URL": UNREACHABLE, "IG_AGENT_RETENTION": seconds})
 
 
 @needs_database

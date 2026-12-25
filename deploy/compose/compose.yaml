@@ -185,6 +185,9 @@ services:
     environment:
       IG_DATABASE_URL: postgresql://agent:${IG_AGENT_DB_PASSWORD:-agent}@postgres:5432/insightgraph
       IG_AGENT_HTTP_HOST: 0.0.0.0
+      IG_NAVIGATION_API_URL: http://navigation:8084  # a turn's tools
+      IG_LLM_GATEWAY_URL: http://llm-gateway:8080  # a turn's model; the service starts without either
+      IG_SERVICE_TOKEN: ${IG_GATEWAY_TOKEN_AGENT:-agent}
     restart: unless-stopped
     healthcheck:
       <<: *probe

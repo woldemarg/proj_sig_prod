@@ -1,0 +1,398 @@
+"""The loop (docs/agent/04 §7, §10; plan A5.4) with a model by script and a navigation by rule: what the model is sent
+and what a reader is shown, a reply that is no answer, the budgets, the hand-off, the bound of a step, the window."""
+
+import itertools
+import json
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from agenttest import BASIS, CUT, EMPTY, LOOK, READER, Model, Reply, calls, extract, found, graph, says, small
+from ig_agent import loop, navigation, prompt
+from ig_agent.profile import Profile
+from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, Usage, WordsStep
+from ig_common.http import ApiError
+
+SHIPPED = {
+    one["name"]: one["config"]
+    for one in json.loads((Path(loop.__file__).parent / "profiles.json").read_text(encoding="utf-8"))
+}
+WINDOWS = {"window-200k": 200_000, "window-64k": 64_000, "window-32k": 32_000}
+MOST = 16_384
+
+
+class Stopped(Exception):
+    pass
+
+
+class Kept:
+    """A store in memory (`loop.Store`), which may stop the turn at a write."""
+
+    def __init__(self, stop: int | None = None) -> None:
+        self.steps, self.usage, self.basis = list[loop.Step](), Usage(), None
+        self.answer: Answer | None = None
+        self.writes, self.stop = 0, stop
+
+    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None) -> None:
+        self.writes += 1
+        if self.writes == self.stop:
+            raise Stopped
+        self.steps, self.usage, self.basis = self.steps + steps, usage, basis
+
+    def answered(self, answer: Answer) -> None:
+        self.answer = answer
+
+
+def profile(name: str = "window-200k", **changed: dict[str, Any]) -> Profile:
+    config = SHIPPED[name]
+    return Profile.model_validate(config | {part: config[part] | more for part, more in changed.items()})
+
+
+def turned(
+    model: Model,
+    given: Profile | None = None,
+    answer: Callable[[str, dict[str, Any]], dict[str, Any]] = small,
+    kept: Kept | None = None,
+    question: str = "What is said of A?",
+    window: int = 200_000,
+    most: int = MOST,
+) -> tuple[list[Any], Kept]:
+    """A turn to its end: what its stream gave, and what was kept."""
+    store = kept or Kept()
+    client = navigation.Navigation(graph(answer))
+    turn = loop.Turn(question, "c", READER, given or profile(), window, most, model, client, store)
+    return [*loop.run(turn)], store
+
+
+def marks(kept: Kept) -> list[tuple[int, str, dict[str, Any]]]:
+    return [(step.call, step.code, step.details) for step in kept.steps if isinstance(step, MarkStep)]
+
+
+def asked(model: Model) -> list[tuple[str, int]]:
+    return [(body["tool_choice"], body["max_tokens"]) for body in model.sent]
+
+
+def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> None:
+    first = calls(("search", {"query": "alpha"}), say="I look for alpha.", think="Where to begin?")
+    then = calls(("read", {"refs": ["chunk:1"]}), ("read", {"refs": ["chunk:2"]}))
+    model = Model(first, then, says("Alpha is said [chunk:1].", think="Enough."))
+    seen, kept = turned(model)
+
+    assert [(row.seq, row.call, row.kind) for row in kept.steps] == [
+        (0, 1, "think"), (1, 1, "say"), (2, 1, "tool"), (3, 2, "tool"), (4, 2, "tool"), (5, 3, "think"),
+    ]  # fmt: skip
+    begun = [row for row in seen if isinstance(row, ToolStep) and row.outcome == "started"]
+    assert [row.seq for row in begun] == [2, 3, 4] and all(not row.refs for row in begun)
+    assert [row for row in seen if row not in begun] == [*kept.steps, kept.answer]
+    look = kept.steps[2]
+    assert isinstance(look, ToolStep) and (look.tool, look.input, look.outcome) == ("search", {"query": "alpha"}, "ok")
+    assert look.counts == {"results": 2, "documents": 1} and [ref.ref for ref in look.refs] == ["chunk:1", "chunk:2"]
+    assert kept.answer == Answer(text="Alpha is said [chunk:1].") and not kept.answer.partial
+    assert kept.usage.calls == 3 and kept.usage.cached_prompt_tokens == 21 and kept.usage.model == "m-1"
+    assert kept.usage.completion_tokens == 150 and kept.basis == Basis.model_validate(BASIS)
+
+    system, opening = model.sent[0]["messages"]
+    assert (system["role"], opening["role"]) == ("system", "user") and "What is said of A?" in opening["content"]
+    replied, result = model.sent[1]["messages"][2:]
+    assert replied == {"role": "assistant"} | {k: v for k, v in first["message"].items() if k != "reasoning"}
+    assert (result["role"], result["tool_call_id"], result["is_error"]) == ("tool", "t0", False)
+    assert look.result_chars == len(result["content"])
+    assert [message["tool_call_id"] for message in model.sent[2]["messages"][-2:]] == ["t0", "t1"]
+
+
+def test_a_request_begins_with_the_one_before_it() -> None:  # criterion 4
+    model = Model(LOOK, EMPTY, LOOK, CUT, LOOK, says("An answer."))
+    turned(model)
+    for before, after in itertools.pairwise(model.sent):
+        assert after["messages"][: len(before["messages"])] == before["messages"]
+        assert (after["tools"], after["model"]) == (before["tools"], before["model"])
+
+
+# A reply that is no answer (§6.3).
+
+
+def test_a_cut_reply_at_a_step_is_left_out_and_asked_for_again_with_a_higher_cap() -> None:
+    model = Model(LOOK, CUT, LOOK, says("An answer."))
+    _, kept = turned(model)
+    assert model.sent[2]["messages"] == model.sent[1]["messages"]
+    assert asked(model) == [("auto", 8000), ("auto", 8000), ("auto", MOST), ("auto", 8000)]
+    assert marks(kept) == [(2, "again", {"reason": "cut"})] and kept.usage.calls == 4
+    assert not [step for step in kept.steps if isinstance(step, WordsStep)]  # its words are not kept
+
+
+@pytest.mark.parametrize("budget", [{}, {"steps": 10, "notice": 0.3}])  # the second says a line before the repeat
+def test_the_higher_cap_leaves_the_window_room_for_what_comes_after(budget: dict[str, Any]) -> None:
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    model, given = Model(reads, reads, CUT, says("An answer.")), profile("window-32k", budget=budget)
+    turned(model, given, lambda path, body: extract("y" * body["max_chars"]), window=32_000)
+    before, after = model.sent[2]["messages"], model.sent[3]["messages"]
+    size = model(model.sent[2])["usage"]["prompt_tokens"] + round(
+        sum(len(m["content"]) for m in after[len(before) :]) / 2.2
+    )
+    assert len(after) - len(before) == bool(budget)
+    assert model.sent[3]["max_tokens"] == 32_000 - size - round(6000 / 2.2) - 2 * 3000 < MOST
+    model = Model(LOOK, EMPTY, CUT, says("From the notes."))  # after the answer comes its repair
+    turned(model, profile("window-32k", budget={"steps": 3}), window=32_000, most=32_000)
+    size = model(model.sent[2])["usage"]["prompt_tokens"]
+    assert model.sent[3]["max_tokens"] == 32_000 - size - 3000
+
+
+def test_an_empty_reply_at_a_step_is_left_out_and_asked_for_again_after_a_line() -> None:
+    model = Model(says("  \n", think="So."), says("An answer."))
+    _, kept = turned(model)
+    assert model.sent[1]["messages"] == [*model.sent[0]["messages"], {"role": "user", "content": prompt.EMPTY}]
+    assert asked(model) == [("auto", 8000), ("auto", 8000)] and marks(kept) == [(1, "again", {"reason": "empty"})]
+    assert len(kept.steps) == 1  # what it thought is not kept either
+
+
+@pytest.mark.parametrize("second", [CUT, EMPTY])
+def test_a_second_in_a_row_fails_the_turn(second: Reply) -> None:
+    model = Model(LOOK, CUT, second)
+    with pytest.raises(ApiError) as failed:
+        turned(model)
+    assert (failed.value.code, failed.value.details) == ("upstream_error", {"reason": "no_answer"})
+    assert len(model.sent) == 3
+    model = Model(CUT, LOOK, EMPTY, LOOK, says("An answer."))  # not in a row
+    assert turned(model)[1].answer
+
+
+@pytest.mark.parametrize(("first", "cap"), [(CUT, MOST), (EMPTY, 8000)])
+def test_an_answer_asked_for_without_tools_is_asked_for_once_more(first: Reply, cap: int) -> None:
+    brief = profile(budget={"steps": 3})
+    model = Model(LOOK, EMPTY, first, says("From the notes."))  # the notes' reply, empty, is not asked for again
+    _, kept = turned(model, brief)
+    assert asked(model) == [("auto", 8000), ("auto", 8000), ("none", 8000), ("none", cap)]
+    for body in model.sent[2:]:
+        assert [m["role"] for m in body["messages"]] == ["system", "user"]
+        assert body["messages"][-1]["content"].endswith(prompt.ANSWER) and body["tools"] == model.sent[0]["tools"]
+    assert kept.answer and kept.answer.partial and [mark[1] for mark in marks(kept)] == ["budget", "again"]
+    model = Model(LOOK, EMPTY, first, first)
+    with pytest.raises(ApiError, match="no answer twice"):
+        turned(model, brief)
+    assert len(model.sent) == 4
+
+
+# The budgets (§7.3).
+
+
+def test_the_steps_are_never_passed_and_the_model_is_told_once_before_they_end() -> None:  # criterion 3
+    model = Model(lambda body: LOOK if body["tool_choice"] == "auto" else says("What there is."))
+    _, kept = turned(model, profile(budget={"steps": 10}))
+    assert [body["tool_choice"] for body in model.sent] == ["auto"] * 9 + ["none"]
+    assert marks(kept) == [(8, "budget", {"budget": "steps"})]
+    told = [body["messages"][-1]["content"] for body in model.sent]
+    assert told[8].endswith(prompt.BUDGET) and not any(prompt.BUDGET in one for one in told[:8])
+    assert kept.answer and kept.answer.partial
+    model = Model(LOOK, LOOK, LOOK, LOOK, says("An answer."))
+    _, kept = turned(model, profile(budget={"steps": 10, "notice": 0.2}))
+    assert [mark[:2] for mark in marks(kept)] == [(2, "notice")]
+    assert marks(kept)[0][2]["steps_left"] == 8 and "8 replies" in model.sent[2]["messages"][-1]["content"]
+    assert kept.answer and not kept.answer.partial
+
+
+@pytest.mark.parametrize("budget", ["seconds", "tokens"])
+def test_a_turn_whose_time_or_tokens_ended_writes_its_notes_and_answers(
+    budget: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = itertools.count(0.0, 10.0)
+    if budget == "seconds":
+        monkeypatch.setattr(loop, "clock", lambda: next(now))
+    model = Model(lambda body: LOOK if body["tool_choice"] == "auto" else says("What there is."))
+    _, kept = turned(model, profile(budget={budget: 100 if budget == "seconds" else 6000}))
+    [last] = [mark for mark in marks(kept) if mark[1] == "budget"]
+    assert last[2] == {"budget": budget} and len(model.sent) == last[0] + 2  # the notes and the answer
+    assert (model.until[-1] > model.until[0]) == (budget == "seconds")  # past its time, a call has a minute more
+    assert kept.answer and kept.answer.partial
+
+
+def test_an_answer_in_place_of_the_notes_is_the_answer() -> None:
+    model = Model(LOOK, says("An answer."))
+    _, kept = turned(model, profile(budget={"steps": 3}))
+    assert len(model.sent) == 2 and kept.answer == Answer(text="An answer.", partial=True)
+
+
+# The hand-off (§7.4).
+
+
+def test_a_context_past_its_size_is_left_after_the_reply_that_writes_the_notes() -> None:
+    long = lambda path, body: found() if path == "search" else extract("word " * 3000)  # noqa: E731
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    model = Model(reads, reads, LOOK, LOOK, says("An answer."))
+    _, kept = turned(model, profile(context={"handoff_tokens": 12_000}), long)
+    assert model.sent[2]["messages"][-1]["content"].endswith(prompt.HANDOFF)
+    assert model.sent[3]["messages"] == model.sent[0]["messages"]  # nothing of the first context
+    [mark] = marks(kept)
+    assert mark[:2] == (3, "handoff") and mark[2]["tokens"] > 12_000
+    [dropped] = [step for step in kept.steps if isinstance(step, ToolStep) and step.call == 3]
+    assert (dropped.tool, dropped.outcome, dropped.error and dropped.error.code) == ("search", "error", "not_run")
+    assert [step.outcome for step in kept.steps if step.call == 4 and isinstance(step, ToolStep)] == ["ok"]
+    assert kept.answer and not kept.answer.partial
+
+
+def test_a_hand_off_that_leaves_two_calls_goes_straight_to_the_answer() -> None:
+    long = lambda path, body: extract("word " * 3000)  # noqa: E731
+    reads = calls(("read", {"refs": ["chunk:1"]}))
+    model = Model(reads, reads, LOOK, says("An answer."))
+    _, kept = turned(model, profile(context={"handoff_tokens": 12_000}, budget={"steps": 5, "notice": 1.0}), long)
+    assert [body["tool_choice"] for body in model.sent] == ["auto", "auto", "auto", "none"]
+    assert [mark[1] for mark in marks(kept)] == ["budget"] and kept.answer and kept.answer.partial
+
+
+# A step's calls (§7.6).
+
+
+def test_the_results_of_a_step_share_its_bound_in_the_order_of_the_calls() -> None:
+    long = lambda path, body: found(30) if path == "search" else extract("y" * body["max_chars"])  # noqa: E731
+    given = profile("window-32k")
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(4)]), says("An answer."))
+    turned(model, given, long, window=32_000)
+    results = model.sent[1]["messages"][-4:]
+    assert [one["tool_call_id"] for one in results] == ["t0", "t1", "t2", "t3"]
+    assert all(900 < len(one["content"]) <= 1350 for one in results) and "make fewer calls" in results[0]["content"]
+    model = Model(calls(("read", {"refs": ["chunk:1"]})), says("An answer."))  # alone it may take its own bound
+    turned(model, profile(), lambda path, body: extract("y" * min(body["max_chars"], 30_000)))
+    assert 12_000 < len(model.sent[1]["messages"][-1]["content"]) <= 20_000
+    model = Model(LOOK, says("An answer."))  # and so may a listing, which is a smaller one
+    turned(model, None, lambda path, body: found(100))
+    assert 11_000 < len(model.sent[1]["messages"][-1]["content"]) <= 12_000
+
+
+def test_the_calls_of_a_step_run_together_and_each_has_its_own_result() -> None:
+    second = threading.Event()
+
+    def crossed(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """The first call ends after the second."""
+        first = body["query"] == "first"
+        assert second.wait(10) if first else second.set() is None
+        time.sleep(0.05 * first)
+        return found(1 if first else 2)
+
+    model = Model(calls(("search", {"query": "first"}), ("search", {"query": "second"})), says("An answer."))
+    _, kept = turned(model, None, crossed)
+    assert [len(json.loads(one["content"])["results"]) for one in model.sent[1]["messages"][-2:]] == [1, 2]
+    assert [(step.seq, step.counts["results"]) for step in kept.steps if isinstance(step, ToolStep)] == [(1, 2), (0, 1)]
+
+
+def test_calls_past_the_room_of_a_step_are_not_run_and_the_model_is_told() -> None:
+    given = profile("window-32k")
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(40)]), says("An answer."))
+    _, kept = turned(model, given, lambda path, body: found(30), window=32_000)
+    results = model.sent[1]["messages"][-40:]
+    assert sum(len(one["content"]) for one in results) <= given.limits.step_chars
+    run = [one for one in results if not one["is_error"]]
+    assert len(run) == 4 and results[:4] == run
+    assert results[-1]["content"].endswith(prompt.CROWDED) and '"not_run"' in results[-2]["content"]
+    assert [step.outcome for step in kept.steps if isinstance(step, ToolStep)] == ["ok"] * 4 + ["error"] * 36
+
+
+def test_a_call_that_cannot_be_made_is_a_result() -> None:
+    wrong = ("{", "[1]", "[" * 100_000, {})
+    model = Model(calls(("map", {}), *(("search", given) for given in wrong)), says("An answer."))
+    _, kept = turned(model)
+    results = [json.loads(one["content"])["error"] for one in model.sent[1]["messages"][-5:]]
+    assert [one["code"] for one in results] == ["unknown_tool"] + ["invalid_arguments"] * 4
+    assert "search, read" in results[0]["message"] and "JSON object" in results[1]["message"]
+    steps = [step for step in kept.steps if isinstance(step, ToolStep)]
+    assert sorted((step.seq, step.tool, step.outcome) for step in steps) == [
+        (0, "map", "error"), *((n, "search", "error") for n in range(1, 5))
+    ]  # fmt: skip
+
+
+def test_the_model_is_told_when_the_graph_moved_on() -> None:
+    epochs = iter([3, 4, 4])
+    model = Model(LOOK, LOOK, LOOK, says("An answer."))
+    _, kept = turned(model, None, lambda path, body: found(basis=BASIS | {"epoch": next(epochs)}))
+    assert marks(kept) == [(2, "basis", {"before": 3, "epoch": 4})] and kept.basis and kept.basis.epoch == 4
+    told = [prompt.MOVED in body["messages"][-1]["content"] for body in model.sent]
+    assert told == [False, False, True, False]
+    epochs = iter([4, 3])  # of two results of a step, the newer
+    model = Model(calls(("search", {"query": "a"}), ("search", {"query": "b"})), says("An answer."))
+    _, kept = turned(model, None, lambda path, body: found(basis=BASIS | {"epoch": next(epochs)}))
+    assert kept.basis and kept.basis.epoch == 4 and not marks(kept)
+
+
+def test_what_a_model_writes_is_kept_as_the_database_takes_it_and_no_longer_than_a_row_holds() -> None:
+    model = Model(calls(("search", {"query": "a\0b\ud800"}), say="x\0" * 3000, think="y" * 5000), says("An answer."))
+    _, kept = turned(model)
+    think, said, call = kept.steps
+    assert isinstance(think, WordsStep) and isinstance(said, WordsStep) and isinstance(call, ToolStep)
+    assert (len(think.text), len(said.text), "\0" in said.text) == (4000, 4000, False)
+    assert call.input == {"query": "a\ufffdb?"} and call.error and call.error.code == "invalid_arguments"
+    assert model.sent[1]["messages"][2]["content"] == "x\0" * 3000  # the history keeps it whole
+
+
+def test_a_turn_that_was_stopped_begins_no_other_call() -> None:
+    asked_of: list[dict[str, Any]] = []
+
+    def slow(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        asked_of.append(body)
+        return found()
+
+    model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(30)]), says("An answer."))
+    with pytest.raises(Stopped):
+        turned(model, profile(limits={"parallel": 1}), slow, Kept(stop=2))  # at the first result
+    assert len(asked_of) < 30 and len(model.sent) == 1
+
+
+# The window (§3.2).
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_each_shipped_profile_fits_its_window_with_the_tools_and_the_text_it_sends(name: str) -> None:
+    given = profile(name)
+    assert given.unfit(WINDOWS[name], MOST, loop.fixed(given)) is None
+
+
+@pytest.mark.parametrize(
+    ("rule", "window", "most", "changed"),
+    [
+        (1, 184_000, MOST, {}),
+        (2, 200_000, MOST, {"context": {"handoff_tokens": 60_000}}),
+        (3, 200_000, MOST, {"context": {"notes_chars": 400_000}}),
+        (4, 200_000, 7_999, {}),
+    ],
+)
+def test_a_profile_that_breaks_a_rule_is_told_which(rule: int, window: int, most: int, changed: Any) -> None:
+    given = profile(**changed)
+    said = given.unfit(window, most, loop.fixed(given))
+    assert said and said["rule"] == rule and said["needs"] > said["holds"]
+
+
+@pytest.mark.parametrize("name", WINDOWS)
+def test_no_request_passes_the_window_whatever_the_model_asks_for(name: str) -> None:  # criterion 6
+    given, window = profile(name), WINDOWS[name]
+    rate = given.context.chars_per_token
+    sizes = []
+
+    def characters(body: dict[str, Any]) -> int:
+        """What the model is sent: the texts, not the JSON around them."""
+        said = [
+            m["content"] + "".join(c["function"]["arguments"] for c in m.get("tool_calls") or [])
+            for m in body["messages"]
+        ]
+        return sum(map(len, said)) + len(json.dumps(body["tools"], ensure_ascii=False))
+
+    def greedy(body: dict[str, Any], until: float) -> dict[str, Any]:
+        prompt_tokens = round(characters(body) / rate)
+        sizes.append(prompt_tokens + body["max_tokens"])
+        turn = len(sizes)
+        said = "z" * round(body["max_tokens"] * rate - 400)
+        many = [("read", {"refs": ["chunk:1"], "max_chars": 10**6})] * (1 + turn % 5)
+        reply = calls(*many, say=said) if body["tool_choice"] == "auto" else says(said)
+        reply = CUT if turn % 11 == 0 else reply
+        message = {"role": "assistant"} | {k: v for k, v in reply["message"].items() if v is not None}
+        usage = {"prompt_tokens": prompt_tokens, "completion_tokens": body["max_tokens"]}
+        return {
+            "model": "m",
+            "choices": [{"message": message, "finish_reason": reply["finish_reason"]}],
+            "usage": usage,
+        }
+
+    kept = Kept()
+    client = navigation.Navigation(graph(lambda path, body: extract("y" * body["max_chars"])))
+    turn = loop.Turn("q" * 2000, "c", READER, given, window, MOST, greedy, client, kept)
+    [*_] = loop.run(turn)
+    assert max(sizes) <= window and any(mark[1] == "handoff" for mark in marks(kept))

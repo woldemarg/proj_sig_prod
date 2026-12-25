@@ -30,13 +30,14 @@ The loop as a graph, one node per state of the loop in Runtime §7.2:
 
 ```mermaid
 flowchart LR
-    ST(["question<br/>(the profile fits)"]) --> OP["open<br/>prefix, opening, step 0"]
+    ST(["question<br/>(the profile fits)"]) --> OP["opened<br/>prefix, opening, step 0"]
     OP --> MD["model<br/>one call to the gateway"]
-    MD -->|"tool calls; or no answer,<br/>to be asked again"| TL["tools<br/>the calls, if any, the step's bound,<br/>the ledger, notices and requests"]
+    MD -->|"tool calls"| TL["tools<br/>the calls, the step's bound,<br/>the ledger, notices and requests"]
     TL --> MD
-    MD -->|"any other reply, after a<br/>request to write the notes"| NT["notes only"]
-    NT -->|"hand-off"| RO["open again<br/>from the workspace"]
-    RO --> MD
+    MD -->|"no answer"| AG["again<br/>once: a higher cap,<br/>or a line of the loop's own"]
+    AG --> MD
+    MD -->|"any other reply, after a<br/>request to write the notes"| NT["notes<br/>their calls only"]
+    NT -->|"hand-off"| OP
     NT -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
     MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, one repair"]
     AN --> CK

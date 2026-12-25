@@ -1,0 +1,429 @@
+"""A session's turns through the agent's API and database (13 §6, §7.3; plan A5.4): asking, the stream and what is
+stored, a repeated key, what refuses a turn, a cancel, the lease, and the addresses that a turn reaches."""
+
+import contextlib
+import datetime as dt
+import hashlib
+import json
+import socket
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterator
+from typing import Any
+
+import httpx
+import pytest
+from agenttest import BASIS, EMPTY, LOOK, Model, calls, graph, says, small, valid
+from fastapi.testclient import TestClient
+from ig_agent import __main__ as agent
+from ig_agent import loop, turns
+from ig_agent.transcript import Usage
+from ingestiontest import READER
+from pgtest import connect, needs_database, role_url, rows
+from pipelinetest import bind
+from test_agent_loop import SHIPPED
+
+pytestmark = needs_database
+SESSIONS = "/v1/corpora/c/agent/sessions"
+OTHER = READER | {"X-User-Id": "reader-2"}
+STREAM = {"Accept": "text/event-stream"}
+ROUTE = {"route": "agent", "capability": "chat", "provider": "p", "model": "m-1", "max_tokens": 16384}
+ROUTES = {"routes": [ROUTE | {"context_tokens": 200_000}]}
+Chat = Callable[[dict[str, Any]], dict[str, Any]]
+
+
+def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
+    """The gateway's client over `chat`; an `ApiError`-like dict with a status refuses."""
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/routes":
+            return routes if isinstance(routes, httpx.Response) else httpx.Response(200, json=routes)
+        answer = chat(json.loads(request.content))
+        return httpx.Response(answer.pop("status", 200), json=answer)
+
+    return httpx.Client(base_url="http://g", transport=httpx.MockTransport(handle))
+
+
+@contextlib.contextmanager
+def served(
+    url: str, chat: Chat, routes: Any = ROUTES, at_once: int = 4, lease: float = 120.0, answer: Any = small
+) -> Iterator[TestClient]:
+    keep, model = dt.timedelta(days=90), gateway(chat, routes)
+    app = agent.create(role_url(url, "agent"), keep, model, graph(answer), at_once, lease)
+    with TestClient(app, headers=READER) as client:
+        yield client
+        for _ in range(at_once):  # every turn of the test is over before the database is dropped
+            assert app.state.turns.slots.acquire(timeout=20)
+
+
+@pytest.fixture
+def session(url: str) -> str:
+    """A session of corpus `c`, which binds the profile for the largest window."""
+    bind(url, agent=SHIPPED["window-200k"])
+    query = "INSERT INTO agent.sessions (corpus_id, user_id) VALUES ('c', 'reader-1') RETURNING session_id"
+    with connect(url, "agent") as conn:
+        return str(conn.execute(query).fetchone()[0])  # type: ignore[index]
+
+
+def asked(client: TestClient, session: str, question: str = "What is said of A?", **headers: str) -> httpx.Response:
+    return client.post(f"{SESSIONS}/{session}/turns", json={"question": question}, headers=headers)
+
+
+def begun(client: TestClient, session: str, question: str = "What is said of A?", **headers: str) -> str:
+    answer = asked(client, session, question, **headers)
+    assert answer.status_code == 202, answer.text
+    valid("agent", "TurnAccepted", answer.json())
+    return str(answer.json()["turn_id"])
+
+
+def ended(client: TestClient, session: str, turn: str) -> dict[str, Any]:
+    for _ in range(400):
+        read = client.get(f"{SESSIONS}/{session}/turns/{turn}")
+        assert read.status_code == 200, read.text
+        if read.json()["state"] != "running":
+            valid("agent", "Turn", read.json())
+            return dict(read.json())
+        time.sleep(0.05)
+    raise AssertionError("the turn did not end")
+
+
+def events(answer: httpx.Response) -> list[tuple[str, dict[str, Any]]]:
+    assert answer.status_code == 200 and answer.headers["content-type"].startswith("text/event-stream"), answer.text
+    told = []
+    for block in answer.text.split("\n\n"):
+        if block.startswith("event: "):
+            name, data = block.split("\n")
+            told.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return told
+
+
+def refused(answer: httpx.Response, status: int, code: str) -> dict[str, Any]:
+    error: dict[str, Any] = answer.json()["error"]
+    assert (answer.status_code, error["code"]) == (status, code), answer.text
+    return error
+
+
+def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_again(url: str, session: str) -> None:
+    look = calls(("search", {"query": "alpha"}), ("search", {"query": "beta"}), say="I look.", think="Hm.")
+    model = Model(look, says("Alpha is said [chunk:1]."))
+    with served(url, model) as client:
+        first = asked(client, session, **STREAM, **{"Idempotency-Key": "k"})
+        told = events(first)
+        names = [name for name, _ in told]
+        assert names == ["turn", "think", "say", "step", "step", "step", "step", "answer", "done"]
+        schemas = {"turn": "Turn", "think": "WordsStep", "say": "WordsStep", "step": "ToolStep"}
+        for name, data in told:
+            valid("agent", (schemas | {"answer": "Answer", "done": "TurnEnd"})[name], data)
+        opened, end = told[0][1], told[-1][1]
+        assert (opened["state"], opened["steps"], opened["answer"]) == ("running", [], None)
+        assert opened["budget"] == {"steps": 40, "seconds": 600, "tokens": 2_000_000}
+
+        stored = ended(client, session, opened["turn_id"])
+        rows_ = [data for name, data in told if name in schemas and name != "turn" and data.get("outcome") != "started"]
+        assert sorted(rows_, key=lambda row: row["seq"]) == stored["steps"] and len(stored["steps"]) == 4
+        assert stored["answer"] == dict(told)["answer"] and stored["state"] == end["state"] == "answered"
+        assert (end["usage"], end["basis"], end["finished_at"]) == (stored["usage"], BASIS, stored["finished_at"])
+        assert (stored["question"], stored["error"]) == ("What is said of A?", None)
+
+        again = events(asked(client, session, **STREAM, **{"Idempotency-Key": "k"}))
+        assert [name for name, _ in again] == ["turn", "think", "say", "step", "step", "answer", "done"]
+        assert again[0][1] == stored | {"steps": []} and [data for _, data in again[1:-1]] == [
+            *stored["steps"], stored["answer"]
+        ]  # fmt: skip
+        assert begun(client, session, **{"Idempotency-Key": "k"}) == opened["turn_id"] and len(model.sent) == 2
+        refused(asked(client, session, "Another?", **{"Idempotency-Key": "k"}), 409, "conflict")
+
+        ended(client, session, begun(client, session, question="And of B?"))
+        seen = client.get(f"{SESSIONS}/{session}").json()
+        valid("agent", "Session", seen)
+        assert seen["title"] == "What is said of A?" and seen["last_turn_at"]
+        assert [turn["question"] for turn in seen["turns"]] == ["What is said of A?", "And of B?"]
+        assert (seen["turns"][0]["turn_id"], seen["turns"][0]["state"]) == (opened["turn_id"], "answered")
+        assert 'ig_agent_turns_answered{corpus_id="c"} 2' in client.get("/metrics").text
+
+
+def test_a_question_is_one_reader_s_and_holds_what_can_be_sent(url: str, session: str) -> None:
+    with served(url, Model(says("An answer."))) as client:
+        turn = begun(client, session)
+        ended(client, session, turn)
+        other = str(uuid.uuid4())
+        for method, path in (
+            ("POST", f"{session}/turns"),
+            ("GET", f"{session}/turns/{turn}"),
+            ("POST", f"{session}/turns/{turn}:cancel"),
+        ):
+            body = {"question": "q"} if path.endswith("turns") else None
+            refused(client.request(method, f"{SESSIONS}/{path}", json=body, headers=OTHER), 404, "not_found")
+        refused(client.get(f"{SESSIONS}/{session}/turns/{other}"), 404, "not_found")
+        refused(client.post(f"{SESSIONS}/{session}/turns/{other}:cancel"), 404, "not_found")
+        for question in ("", "a\0b", "x" * 2001):
+            refused(asked(client, session, question), 400, "invalid_request")
+        path, headers = f"{SESSIONS}/{session}/turns", {"Content-Type": "application/json"}
+        refused(client.post(path, content='{"question": "\\ud800"}', headers=headers), 400, "invalid_request")
+
+
+def rebound(url: str, **config: Any) -> None:
+    """The corpus binds this `agent` profile in the place of its own, or none."""
+    with connect(url, "coordinator") as conn:
+        conn.execute("DELETE FROM pipeline.corpus_profiles WHERE kind = 'agent'")
+    if config:
+        bind(url, agent=config)
+
+
+def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session: str) -> None:
+    model, fine = Model(says("An answer.")), SHIPPED["window-200k"]
+    down = httpx.Response(503, json={"error": {"code": "dependency_unavailable", "message": "m", "retryable": False}})
+    for routes, name in (({"routes": []}, "agent"), ({"routes": [ROUTE]}, "agent"), (down, None)):
+        with served(url, model, routes, at_once=1) as client:
+            error = refused(asked(client, session), 503, "dependency_unavailable")
+            assert error.get("details") == (name and {"route": name})
+    with served(url, model, {"routes": [ROUTE | {"context_tokens": 64_000}]}, at_once=1) as client:
+        error = refused(asked(client, session), 409, "conflict")
+        assert (error["details"]["rule"], error["details"]["holds"]) == (1, 64_000)
+    with served(url, model, at_once=1) as client:
+        rebound(url)
+        assert refused(asked(client, session), 409, "conflict")["details"] == {"kind": "agent"}
+        rebound(url, **fine | {"tools": ["search", "map"], "prompt": {"version": 9}})
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools.1"]
+        rebound(url, **fine)
+        with connect(url) as conn:  # a turn that has its place, and is not kept
+            conn.execute("REVOKE UPDATE ON agent.idempotency_keys FROM agent")
+            assert asked(client, session, **{"Idempotency-Key": "k"}).status_code >= 500
+            conn.execute("GRANT UPDATE ON agent.idempotency_keys TO agent")
+        ended(client, session, begun(client, session))
+    assert rows(url, "SELECT state FROM agent.turns") == [("answered",)]
+
+
+class Held:
+    """A model that waits in its first call until it is let go."""
+
+    def __init__(self, *script: Any) -> None:
+        self.inside, self.go, self.model = threading.Event(), threading.Event(), Model(*script)
+
+    def __call__(self, body: dict[str, Any]) -> dict[str, Any]:
+        self.inside.set()
+        assert self.go.wait(20)
+        return self.model(body)
+
+
+def test_a_session_runs_one_turn_and_the_service_as_many_as_it_allows(url: str, session: str) -> None:
+    held = Held(says("An answer."))
+    with served(url, held, at_once=1) as client:
+        turn = begun(client, session)
+        assert held.inside.wait(20)
+        assert refused(asked(client, session), 409, "conflict")["details"] == {"turn_id": turn}
+        second = client.post(SESSIONS).json()["session_id"]
+        assert refused(asked(client, second), 429, "rate_limited")["retryable"]
+        assert client.get(f"{SESSIONS}/{second}").json()["turns"] == []
+        held.go.set()
+        assert ended(client, session, turn)["state"] == "answered"
+
+
+def test_a_repeated_key_joins_the_turn_as_it_runs(url: str, session: str) -> None:
+    held, key, told = Held(LOOK, says("An answer.")), {"Idempotency-Key": "k"}, list[tuple[str, dict[str, Any]]]()
+    with served(url, held) as client:
+        begun(client, session, **key)
+        assert held.inside.wait(20)
+        reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM, **key))))
+        reader.start()
+        held.go.set()
+        reader.join(20)
+    assert [(name, data.get("outcome")) for name, data in told[1:3]] == [("step", "started"), ("step", "ok")]
+
+
+def test_a_cancelled_turn_stops_before_its_next_call_and_keeps_its_steps(url: str, session: str) -> None:
+    held = Held(LOOK, says("An answer."))
+    with served(url, held) as client:
+        turn = begun(client, session)
+        assert held.inside.wait(20)
+        state = client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel")
+        valid("agent", "TurnState", state.json())
+        assert (state.status_code, state.json()["state"]) == (202, "cancelled")
+        held.go.set()
+    assert len(held.model.sent) == 1
+    with served(url, held.model) as client:
+        stored = ended(client, session, turn)
+        assert (stored["state"], stored["steps"], stored["answer"], stored["error"]) == ("cancelled", [], None, None)
+        assert client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel").json()["state"] == "cancelled"  # as it is
+        done = ended(client, session, begun(client, session))
+        cancelled = client.post(f"{SESSIONS}/{session}/turns/{done['turn_id']}:cancel")
+        assert cancelled.json()["state"] == "answered"
+
+
+def test_the_reader_of_a_stream_is_told_of_a_cancel_and_of_a_deleted_session_at_once(url: str, session: str) -> None:
+    held = Held(says("An answer."))
+    with served(url, held) as client:
+        for end, last in ((":cancel", ("done", "cancelled")), (None, ("error", "not_found"))):
+            held.go.clear()
+            held.inside.clear()
+            told: list[tuple[str, dict[str, Any]]] = []
+            reader = threading.Thread(target=lambda told=told: told.extend(events(asked(client, session, **STREAM))))
+            reader.start()
+            assert held.inside.wait(20)
+            [(turn,)] = rows(url, "SELECT turn_id FROM agent.turns WHERE state = 'running'")
+            if end:
+                assert client.post(f"{SESSIONS}/{session}/turns/{turn}{end}").status_code == 202
+            else:
+                assert client.delete(f"{SESSIONS}/{session}").status_code == 204
+                held.go.set()  # its thread finds the turn gone when the call in flight returns
+            reader.join(20)
+            held.go.set()
+            name, data = told[-1]
+            assert (name, data["state"] if name == "done" else data["error"]["code"]) == last
+
+
+@pytest.mark.parametrize(
+    ("script", "code", "reason", "retryable"),
+    [
+        ([LOOK, EMPTY, EMPTY], "upstream_error", {"reason": "no_answer"}, True),
+        ([LOOK, {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}],
+         "content_rejected", None, False),
+        ([LOOK, {"choices": []}], "internal_error", None, True),
+    ],
+)  # fmt: skip
+def test_a_failed_turn_says_why_and_keeps_its_steps(
+    url: str, session: str, script: list[Any], code: str, reason: Any, retryable: bool
+) -> None:
+    model = Model(*(one for one in script if "message" in one))
+    replies = iter(script)
+
+    def chat(body: dict[str, Any]) -> dict[str, Any]:
+        reply = next(replies)
+        return model(body) if "message" in reply else dict(reply)
+
+    with served(url, chat) as client:
+        name, data = events(asked(client, session, **STREAM))[-1]
+        [turn] = client.get(f"{SESSIONS}/{session}").json()["turns"]
+        stored = ended(client, session, turn["turn_id"])
+    assert name == "error" and data["error"] == stored["error"]
+    error = data["error"]
+    assert (error["code"], error.get("details"), error["retryable"]) == (code, reason, retryable)
+    assert stored["state"] == "failed" and [step["kind"] for step in stored["steps"]][:1] == ["tool"]
+
+
+def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_again(
+    url: str, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop, "LATE", 0.0)
+    fine = SHIPPED["window-200k"]
+    rebound(url, **fine | {"budget": fine["budget"] | {"seconds": 1}})
+    down = {"status": 503, "error": {"code": "dependency_unavailable", "message": "m", "retryable": True}}
+    with served(url, lambda body: dict(down)) as client:
+        error = ended(client, session, begun(client, session))["error"]
+    assert (error["code"], error["retryable"]) == ("dependency_unavailable", True)
+
+
+# The lease.
+
+
+def test_a_step_that_waits_longer_than_the_lease_is_not_taken_for_dead(url: str, session: str) -> None:
+    def slow(body: dict[str, Any]) -> dict[str, Any]:
+        time.sleep(1.5)
+        return Model(says("An answer."))(body)
+
+    with served(url, slow, lease=0.5) as client:
+        turn = begun(client, session)
+        time.sleep(1.0)
+        assert client.get(f"{SESSIONS}/{session}").json()["turns"][0]["state"] == "running"
+        assert ended(client, session, turn)["state"] == "answered"
+
+
+def test_a_turn_far_past_its_time_loses_its_lease(url: str, session: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(turns, "CALLS_AFTER", -10)  # as if all of its time had passed
+    held = Held(LOOK, says("An answer."))
+    with served(url, held, lease=0.3) as client:
+        turn = begun(client, session)
+        assert held.inside.wait(20)
+        time.sleep(0.6)
+        stored = ended(client, session, turn)
+        assert (stored["state"], stored["error"]["details"]) == ("failed", {"reason": "interrupted"})
+        held.go.set()
+    assert rows(url, "SELECT count(*) FROM agent.steps") == [(0,)] and len(held.model.sent) == 1  # and writes no more
+
+
+def test_a_turn_whose_process_stopped_is_ended_by_the_next_request_on_its_session(url: str, session: str) -> None:
+    query = (
+        "INSERT INTO agent.turns (session_id, question, agent_profile, usage, correlation_id, running_until)"
+        " SELECT %s, 'q', profile_id, %s::jsonb, gen_random_uuid(), now() + %s FROM pipeline_api.corpus_profiles_v1"
+        " WHERE kind = 'agent' RETURNING turn_id"
+    )
+
+    def left(until: str) -> str:
+        with connect(url, "agent") as conn:
+            values = (session, Usage().model_dump_json(), dt.timedelta(seconds=float(until)))
+            return str(conn.execute(query, values).fetchone()[0])  # type: ignore[index]
+
+    with served(url, Model(says("An answer."))) as client:
+        for read in (f"{SESSIONS}/{session}", None):
+            turn = left("-1")
+            if read:
+                assert client.get(read).json()["turns"][-1]["state"] == "failed"
+            stored = ended(client, session, turn)
+            assert stored["error"]["code"] == "internal_error" and stored["error"]["retryable"]
+            assert stored["error"]["details"] == {"reason": "interrupted"} and stored["finished_at"]
+        left("-1")
+        assert ended(client, session, begun(client, session))["state"] == "answered"
+        alive = left("60")  # another process runs it: it is waited for, and told of to the end
+        told: list[tuple[str, dict[str, Any]]] = []
+        key = {"Idempotency-Key": "k"}
+        with connect(url, "agent") as conn:
+            conn.execute(
+                "INSERT INTO agent.idempotency_keys (key, fingerprint, response) VALUES ('k', %s, %s::jsonb)",
+                (fingerprint(session), json.dumps({"turn_id": alive})),
+            )
+        reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM, **key))))
+        reader.start()
+        with connect(url, "agent") as conn:
+            step = {"seq": 1, "call": 1, "kind": "say", "at": "2026-01-01T00:00:00Z", "text": "second"}
+            conn.execute("INSERT INTO agent.steps VALUES (%s, 1, %s::jsonb)", (alive, json.dumps(step)))
+            kept = lambda: client.app.state.turns._stored(uuid.UUID(session), uuid.UUID(alive))  # type: ignore[attr-defined]  # noqa: E731
+            assert kept() == (False, [])  # the row before it has not ended
+            conn.execute(
+                "INSERT INTO agent.steps VALUES (%s, 0, %s::jsonb)",
+                (alive, json.dumps(step | {"seq": 0, "text": "first"})),
+            )
+            over, so_far = kept()
+            assert not over and len(so_far) == 2
+            conn.execute(
+                "UPDATE agent.turns SET state = 'answered', finished_at = now(), answer = %s::jsonb WHERE turn_id = %s",
+                (json.dumps(answer("Done.")), alive),
+            )
+        reader.join(20)
+        assert [name for name, _ in told] == ["turn", "say", "say", "answer", "done"]
+        assert [data["text"] for _, data in told[1:4]] == ["first", "second", "Done."]
+
+
+def answer(text: str) -> dict[str, Any]:
+    empty: dict[str, Any] = {"citations": [], "inclusions": [], "notes": [], "removed": 0}
+    return {"text": text, "grounded": True, "partial": False} | empty
+
+
+def fingerprint(session: str) -> str:
+    asked_ = {"ask_question": ["c", session], "question": "What is said of A?"}
+    return hashlib.sha256(json.dumps(["reader-1", asked_], sort_keys=True, default=str).encode()).hexdigest()
+
+
+def test_a_quiet_stream_says_a_comment(url: str, session: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(turns.http, "QUIET", 0.2)
+
+    def slow(body: dict[str, Any]) -> dict[str, Any]:
+        time.sleep(1.0)
+        return Model(says("An answer."))(body)
+
+    with served(url, slow) as client:
+        said = asked(client, session, **STREAM).text
+    assert 2 <= said.count("\n\n:\n\n") + said.count(":\n\n:\n\n") <= 6
+
+
+def test_a_turn_reaches_no_address_but_the_database_s_navigation_s_and_the_gateway_s(
+    url: str, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:  # criterion 7: navigation and the gateway are answered in the process, so any other connection is seen
+    tried: list[Any] = []
+    connect_, resolve = socket.socket.connect, socket.getaddrinfo
+    monkeypatch.setattr(socket.socket, "connect", lambda s, address: (tried.append(address), connect_(s, address))[1])
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, *a, **k: (tried.append(host), resolve(host, *a, **k))[1])
+    with served(url, Model(LOOK, calls(("read", {"refs": ["chunk:1"]})), says("An answer."))) as client:
+        assert ended(client, session, begun(client, session))["state"] == "answered"
+    hosts = {one[0] if isinstance(one, tuple) else one for one in tried}
+    assert hosts <= {"127.0.0.1", "::1", "localhost"}  # the database's

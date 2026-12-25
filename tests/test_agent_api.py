@@ -23,7 +23,9 @@ RETENTION = dt.timedelta(days=90)
 
 @contextlib.contextmanager
 def served(url: str) -> Iterator[TestClient]:
-    with TestClient(agent.create(role_url(url, "agent"), RETENTION), headers=READER) as client:
+    nobody = httpx.Client()  # no session asks the gateway or navigation
+    app = agent.create(role_url(url, "agent"), RETENTION, nobody, nobody, at_once=1, lease=60.0)
+    with TestClient(app, headers=READER) as client:
         yield client
 
 
