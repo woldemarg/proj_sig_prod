@@ -1,6 +1,6 @@
-"""A turn as the API gives it (13 §6): the rows of its transcript, its answer, its bounds and what it took. The loop
-makes them, the store keeps them and a stream carries them, all in these shapes, so a stored turn shows what a live one
-showed."""
+"""A turn as the API gives it (13 §6): the rows of its transcript, its answer, its bounds and what it took; and a note
+of its session. The loop makes them, the store keeps them and a stream carries them, all in these shapes, so a stored
+turn shows what a live one showed."""
 
 import datetime as dt
 import math
@@ -113,6 +113,43 @@ class Bounds(Shape):
 class Basis(Shape):
     epoch: int | None
     run_id: uuid.UUID | None
+
+
+NoteType = Literal["plan", "finding", "entity", "node"]
+
+
+class Source(Shape):
+    id: str
+    resource: Ref
+    title: str | None = None
+
+
+class NoteBrief(Shape):
+    path: str
+    type: NoteType
+    title: str
+    description: str
+    status: Literal["draft", "stable", "deprecated"]
+    updated_at: dt.datetime
+
+
+class Note(NoteBrief):
+    resource: Ref | None = None
+    tags: list[str] = []
+    sources: list[Source] = []
+    scope: dict[str, Any] | None = None
+    basis: Basis | None = None
+    continues: str | None = None
+    body: str
+
+
+class Generated(Shape):
+    by: str
+    at: dt.datetime
+
+
+class StoredNote(Note):
+    generated: Generated
 
 
 class Usage(Shape):

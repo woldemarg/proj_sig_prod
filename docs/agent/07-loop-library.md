@@ -39,8 +39,10 @@ flowchart LR
     MD -->|"any other reply, after a<br/>request to write the notes"| NT["notes<br/>their calls only"]
     NT -->|"hand-off"| OP
     NT -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
-    MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, one repair"]
+    MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, against the ledger"]
     AN --> CK
+    CK -->|"a mark fails, once"| RP["repair<br/>the answer again, no tools"]
+    RP --> CK
     CK --> FN(["store, end"])
 ```
 
@@ -56,7 +58,7 @@ What carries each part in the first version:
 | the stream of a turn (AR-3, Runtime §6.1) | the nodes emit the rows of a turn's transcript and its `answer` as the library's custom events; the API forwards them as its own | the library |
 | cancelling (AR-10) | a turn is a thread of the process, since the shared clients and every service are synchronous, and the graph runs with the library's synchronous stream. The state is read before each call (Runtime §7.7), so a cancel that reaches another replica is seen too | this service |
 | the lease, `steps`, the notes, the answer (Runtime §5) | written by the nodes to the `agent` schema, in the transactions Runtime §7.7 names | this service. The library stores nothing |
-| the answer's check and its one repair (Runtime §7.5) | a node, and an edge taken at most once | this service |
+| the answer's check and its one repair (Runtime §7.5) | two nodes, and an edge between them taken at most once | this service |
 | a profile's fit to the window (Runtime §3.2) | checked before the graph is started | this service |
 | a call's deadline and its retries (Runtime §7.6) | the caller-side pattern already in use (the Reuse row of Runtime §11) | this service. ponytail: the library's retry rule for a node is not used; one place owns a call's deadline |
 

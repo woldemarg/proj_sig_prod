@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | AG-2, AG-3, AG-11 and AG-14 accepted on 2026-12-25: the scope and the operations of `navigation` are built ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)). The tools as the model sees them, `notes` and AG-16 are accepted and are A5's, not built yet |
+| **Status** | AG-2, AG-3, AG-11 and AG-14 accepted on 2026-12-25: the scope and the operations of `navigation` are built ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)). The tools as the model sees them and AG-16 are accepted and are A5's: `search`, `read` and `notes` are built ([13 §7](../ssd/services/13-agent-ssd.md#7-behaviour)), the other seven not yet |
 | **Owners** | `navigation` (the operations behind the graph tools); `agent` (the tool definitions the model sees, and `notes`) |
 | **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): five new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
 | **Decisions** | AG-2, AG-3, AG-11, AG-14, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |

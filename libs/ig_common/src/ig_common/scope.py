@@ -35,7 +35,8 @@ ReadRef = Annotated[str, StringConstraints(pattern=f"^(chunk:[1-9][0-9]*|documen
 CommunityRef = Annotated[str, StringConstraints(pattern="^community:[1-9][0-9]*$")]
 NODE_REF = r"^(chunk|entity|concept|community):[1-9][0-9]*$"
 NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
-Ref = Annotated[str, StringConstraints(pattern=f"^((chunk|entity|concept|community):[1-9][0-9]*|document:{UUID})$")]
+REFERENCE = f"^((chunk|entity|concept|community):[1-9][0-9]*|document:{UUID})$"
+Ref = Annotated[str, StringConstraints(pattern=REFERENCE)]
 IsoDate = Annotated[str, StringConstraints(pattern=DAY)]
 Item = Annotated[str, StringConstraints(min_length=3, max_length=100, pattern=r"^\S+$"), AfterValidator(_item)]
 Word = Annotated[str, StringConstraints(min_length=1, max_length=32), AfterValidator(sendable)]

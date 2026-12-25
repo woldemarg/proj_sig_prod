@@ -4,18 +4,20 @@ stored, a repeated key, what refuses a turn, a cancel, the lease, and the addres
 import contextlib
 import datetime as dt
 import hashlib
+import io
 import json
 import socket
 import threading
 import time
 import uuid
+import zipfile
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
-from agenttest import BASIS, EMPTY, LOOK, Model, calls, graph, says, small, valid
+from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, SHIPPED, Model, calls, extract, found, graph, says, small, valid
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
@@ -23,7 +25,6 @@ from ig_agent.transcript import Usage
 from ingestiontest import READER
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
-from test_agent_loop import SHIPPED
 
 pytestmark = needs_database
 SESSIONS = "/v1/corpora/c/agent/sessions"
@@ -152,6 +153,107 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
         assert 'ig_agent_turns_answered{corpus_id="c"} 2' in client.get("/metrics").text
 
 
+def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, session: str) -> None:  # criterion 1
+    def reads(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return found() if path == "search" else extract("The text.", 2)
+
+    cites = f"So it is [chunk:1, {DOCUMENT['ref']}]."
+    script = [calls(("read", {"refs": ["chunk:2"]}), say="I read."), says("Read [chunk:2]."), LOOK, says(cites)]
+    with served(url, Model(*script), answer=reads) as client:
+        ended(client, session, begun(client, session))
+        answer = ended(client, session, begun(client, session))["answer"]
+        assert (answer["text"], answer["grounded"], answer["removed"]) == (cites, True, 0)
+        told = [(one["ref"], one["title"], one["document"], one["chunk_id"]) for one in answer["citations"]]
+        title, ref = DOCUMENT["title"], DOCUMENT["ref"]
+        assert told == [("chunk:1", title, ref, 1), (ref, title, ref, 2)]  # the first read, in the turn before
+
+        other = client.post(SESSIONS, json={}, headers={"Idempotency-Key": "s"}).json()["session_id"]
+        turn = ended(client, other, begun(client, other))
+        assert [step["code"] for step in turn["steps"]] == ["repair"] and turn["usage"]["calls"] == 2
+        answer = turn["answer"]
+        assert (answer["text"], answer["citations"]) == ("So it is.", [])
+        assert (answer["grounded"], answer["removed"]) == (False, 2)
+
+
+NOTED = calls(("read", {"refs": ["chunk:1"]}), ("notes", {
+    "command": "create", "path": "findings/t.md", "title": "Rows", "description": "The table.",
+    "body": "| a[^s] |", "sources": [{"id": "s", "resource": "chunk:1"}],
+}), say="I write it down.")  # fmt: skip
+
+
+def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: str, session: str) -> None:
+    adds = calls(("notes", {"command": "insert", "path": "findings/t.md", "line": -1, "text": "| b |"}))
+    model = Model(NOTED, says("So:\n\n[[findings/t.md]]"), adds, says("Of B nothing more."))
+    path = f"{SESSIONS}/{session}/workspace"
+    with served(url, model) as client, served(url, model) as second:
+        assert client.get(path).json() == {"notes": []}
+        turn = begun(client, session)
+        answer = ended(client, session, turn)["answer"]
+        copy = {"path": "findings/t.md", "under": "findings/t.md", "title": "Rows", "body": "| a[chunk:1] |"}
+        assert (answer["inclusions"], answer["notes"], answer["grounded"]) == ([copy], ["findings/t.md"], True)
+        assert [one["ref"] for one in answer["citations"]] == ["chunk:1"]
+
+        ended(second, session, begun(second, session, "And of B?"))  # another replica of the service
+        said = model.sent[2]["messages"][1]["content"]
+        assert "- [Rows](findings/t.md): The table." in said and "Asked: What is said of A?" in said
+        assert "[[findings/t.md]] (Rows)" in said and "Your last calls" not in said
+
+        told = client.get(path)
+        valid("agent", "Workspace", told.json())
+        table, plan = told.json()["notes"]
+        assert (plan["path"], plan["type"], plan["description"]) == ("plan.md", "plan", "What is said of A?")
+        assert (table["body"], table["status"], table["basis"]) == ("| a[chunk:1] |\n| b |", "stable", BASIS)
+        assert table["sources"] == [{"id": "s", "resource": "chunk:1", "title": DOCUMENT["title"]}]
+        seen = client.get(f"{SESSIONS}/{session}").json()
+        valid("agent", "Session", seen)
+        assert [note["path"] for note in seen["notes"]] == ["findings/t.md", "plan.md"]
+        assert client.get(f"{SESSIONS}/{session}/turns/{turn}").json()["answer"]["inclusions"] == [copy]  # as it was
+
+        packed = client.get(path, headers={"Accept": "application/zip"})
+        assert packed.headers["content-type"] == "application/zip"
+        files = zipfile.ZipFile(io.BytesIO(packed.content))
+        assert sorted(files.namelist()) == ["findings/t.md", "index.md", "log.md", "plan.md"]
+        assert files.read("findings/t.md").decode().endswith("| a[^s] |\n| b |\n\n[^s]: chunk:1\n")
+        assert [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()] == ["notes", "notes", "read"]
+
+        refused(client.get(path, headers=OTHER), 404, "not_found")
+        refused(client.get(path.replace(session, str(uuid.uuid4()))), 404, "not_found")
+        assert client.delete(f"{SESSIONS}/{session}").status_code == 204
+        refused(client.get(path), 404, "not_found")
+    assert rows(url, "SELECT count(*) FROM agent.notes") == [(0,)]
+
+
+def test_a_session_knows_its_own_notes_turns_and_calls_alone(url: str, session: str) -> None:
+    model = Model(NOTED, *map(says, ("The first.", "The second.", "Another's.")), EMPTY, EMPTY, says("The fourth."))
+    with served(url, model) as client:
+        other = str(client.post(SESSIONS, json={}).json()["session_id"])
+        asked = ((session, "One?"), (session, "Two?"), (other, "Else?"), (session, "Three?"), (session, "Four?"))
+        told = [ended(client, of, begun(client, of, question)) for of, question in asked]
+        one, _, _, another, _, _, four = (sent["messages"][1]["content"] for sent in model.sent)
+        assert all("Earlier in this" not in said and "findings/" not in said for said in (one, another))
+        assert "Asked: Two?\n\nAnswered: The second.\n\nAsked too:\n- Three? (failed)\n- One? (answered)" in four
+        before = rows(url, turns.EARLIER, session, told[-1]["turn_id"], 10)  # the last answer alone is read
+        assert [(row[0], bool(row[2])) for row in before] == [("Three?", False), ("Two?", True), ("One?", False)]
+        packed = client.get(f"{SESSIONS}/{other}/workspace", headers={"Accept": "application/zip"})
+    files = zipfile.ZipFile(io.BytesIO(packed.content))
+    assert sorted(files.namelist()) == ["index.md", "log.md", "plan.md"] and not files.read("log.md").strip()
+
+
+def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, session: str) -> None:
+    drops = calls(("notes", {"command": "rename", "path": "findings/t.md", "new_path": "findings/u.md"}))
+    with served(url, Model(NOTED, drops, EMPTY)) as client:  # the turn fails, and its notes stay
+        assert ended(client, session, begun(client, session))["state"] == "failed"
+        assert rows(url, "SELECT path FROM agent.notes ORDER BY path") == [("findings/u.md",), ("plan.md",)]
+        with connect(url) as conn:
+            conn.execute("REVOKE UPDATE ON agent.notes FROM agent")
+    with served(url, Model(NOTED, says("An answer."))) as client:
+        turn = ended(client, session, begun(client, session))
+        with connect(url) as conn:
+            conn.execute("GRANT UPDATE ON agent.notes TO agent")
+    assert turn["state"] == "failed" and [step.get("tool") for step in turn["steps"]] == [None, "read"]
+    assert rows(url, "SELECT count(*) FROM agent.notes") == [(2,)]
+
+
 def test_a_question_is_one_reader_s_and_holds_what_can_be_sent(url: str, session: str) -> None:
     with served(url, Model(says("An answer."))) as client:
         turn = begun(client, session)
@@ -194,7 +296,9 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
         rebound(url)
         assert refused(asked(client, session), 409, "conflict")["details"] == {"kind": "agent"}
         rebound(url, **fine | {"tools": ["search", "map"], "prompt": {"version": 9}})
-        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools.1"]
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools"]
+        rebound(url, **fine | {"tools": ["search", "read"]})  # nothing would carry a turn into a fresh context
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["tools"]
         rebound(url, **fine)
         with connect(url) as conn:  # a turn that has its place, and is not kept
             conn.execute("REVOKE UPDATE ON agent.idempotency_keys FROM agent")
@@ -334,6 +438,25 @@ def test_the_reader_of_a_stream_is_told_of_a_cancel_and_of_a_deleted_session_at_
             assert (name, data["state"] if name == "done" else data["error"]["code"]) == last
 
 
+def test_a_session_is_deleted_while_its_turn_waits_to_write_a_note(url: str, session: str) -> None:
+    held = Held(NOTED, says("An answer."))
+    with served(url, held) as client:
+        begun(client, session)
+        assert held.inside.wait(20)
+        with connect(url) as conn, conn.transaction():
+            conn.execute(
+                "SELECT FROM agent.sessions WHERE session_id = %s FOR UPDATE", (session,)
+            )  # a deletion's first
+            held.go.set()
+            for _ in range(200):
+                if rows(url, "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'") == [(1,)]:
+                    break
+                time.sleep(0.05)
+            time.sleep(1.5)  # past the server's check of the one who waits, so that a cycle would end the deletion
+            conn.execute("DELETE FROM agent.sessions WHERE session_id = %s", (session,))
+    assert rows(url, "SELECT count(*) FROM agent.turns") == [(0,)]
+
+
 def test_a_deleted_session_lets_go_its_own_readers_alone(url: str, session: str) -> None:
     held = Held(says("An answer."))
     with served(url, held) as client:
@@ -408,6 +531,16 @@ def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_
     with served(url, lambda body: dict(down)) as client:
         error = ended(client, session, begun(client, session))["error"]
     assert (error["code"], error["retryable"]) == ("dependency_unavailable", True)
+
+
+def test_an_answer_is_kept_where_the_gateway_refuses_its_repair(url: str, session: str) -> None:
+    refused = {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}
+    model = Model(LOOK, says("A is so [chunk:1], and B [chunk:77]."))
+    with served(url, lambda body: dict(refused) if len(model.sent) == 2 else model(body)) as client:
+        turn = ended(client, session, begun(client, session))
+    answer = turn["answer"]
+    assert (turn["state"], answer["grounded"], answer["removed"]) == ("answered", False, 1)
+    assert answer["text"] == "A is so [chunk:1], and B."
 
 
 # The lease.
