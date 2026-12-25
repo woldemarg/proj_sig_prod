@@ -119,6 +119,10 @@ def test_the_check_reads_the_database_and_keeps_what_gives_each_sentence(
     monkeypatch.setattr(ready, "scored", lambda *_: ["sweep-1"])
     assert not ready.check("url", "c", tmp_path)
     monkeypatch.setattr(ready, "scored", lambda *_: [])
+    lost = [{"external_id": name, "text": TEXT} for name in ("one", "two")]  # a document that did not come through
+    (tmp_path / "documents.json").write_text(json.dumps(lost), encoding="utf-8")
+    assert not ready.check("url", "c", tmp_path)
+    (tmp_path / "documents.json").write_text(json.dumps(lost[:1]), encoding="utf-8")
     truth["facts"]["f2"] = {"document": "one", "start": 36, "end": 42}  # a sentence that states no name
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     assert ready.check("url", "c", tmp_path)

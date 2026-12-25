@@ -1,5 +1,6 @@
 """How an answer is held against what was planted (tools/agent/score.py): one case for each part of the rule."""
 
+import re
 from fractions import Fraction
 from typing import Any
 
@@ -85,6 +86,21 @@ def test_a_name_is_stated_by_its_words_and_a_number_whole(name: str, text: str, 
 def test_two_names_are_tied_by_one_sentence_row_or_item(text: str, is_stated: bool) -> None:
     question = {"family": "profile", "items": [{"state": ["a", "b"], "facts": ["f1"]}]}
     assert score.score(question, NAMES, WHERE, {"text": text, "inclusions": []})["recall"] == [int(is_stated), 1]
+
+
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        ("**Of A** [chunk:1]\n- b", [("of a", None), ("of a b", 1)]),  # a lead, though a mark stands after it
+        ("# A\n- b\n  - c", [("a", None), ("a b", 1), ("a b c", 2)]),  # an item's depth is among items
+        ("- a\n| b |", [("a", 1), ("b", 0)]),  # a table is no part of the item before it
+        ("# A\n  b", [("a", None), ("a b", None)]),  # nor a line under a heading, of the heading
+        ("- a\n\nb", [("a", 1), ("b", None)]),
+        ("- a\nb", [("a", 1), ("b", None)]),
+    ],
+)
+def test_a_line_is_read_with_what_it_stands_under(text: str, read: list[tuple[str, int | None]]) -> None:
+    assert [(" ".join(re.findall(r"\w+", one.text)), one.depth) for one in score.units(score.folded(text))] == read
 
 
 @pytest.mark.parametrize(
