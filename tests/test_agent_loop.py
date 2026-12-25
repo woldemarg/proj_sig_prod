@@ -84,7 +84,7 @@ def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> Non
     model = Model(first, then, says("Alpha is said [chunk:1].", think="Enough."))
     seen, kept = turned(model)
 
-    assert [(row.seq, row.call, row.kind) for row in kept.steps] == [
+    assert sorted((row.seq, row.call, row.kind) for row in kept.steps) == [  # the calls of a reply end in any order
         (0, 1, "think"), (1, 1, "say"), (2, 1, "tool"), (3, 2, "tool"), (4, 2, "tool"), (5, 3, "think"),
     ]  # fmt: skip
     begun = [row for row in seen if isinstance(row, ToolStep) and row.outcome == "started"]
@@ -230,8 +230,8 @@ def test_a_call_is_not_begun_once_the_turn_s_time_is_over(monkeypatch: pytest.Mo
 
     model = Model(calls(*[("search", {"query": f"q{n}"}) for n in range(5)]), EMPTY, says("What there is."))
     _, kept = turned(model, profile(budget={"seconds": 100}, limits={"parallel": 1}), slow)
-    told = [step.error and step.error.code for step in kept.steps if isinstance(step, ToolStep)]
-    assert told == [None, None, "not_run", "not_run", "not_run"]
+    steps = sorted((step for step in kept.steps if isinstance(step, ToolStep)), key=lambda step: step.seq)
+    assert [step.error and step.error.code for step in steps] == [None, None, "not_run", "not_run", "not_run"]
     said = model.sent[1]["messages"][-1]["content"]
     assert said.endswith(prompt.BUDGET) and prompt.CROWDED not in said
 
