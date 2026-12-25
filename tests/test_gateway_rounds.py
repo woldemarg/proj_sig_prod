@@ -70,8 +70,12 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         with pytest.raises(SystemExit, match="the cap of 184 requests is spent"):
             rounds.main()
         monkeypatch.setattr(rounds, "CAP", 240)
-        rounds.main()  # a block run again is judged against its own answers
-        assert "holds  every turn goes back as it came, thinking among them (116 of 116)" in capsys.readouterr().out
+        rounds.main()
+    for number in range(185, 191):  # a block run again, whose turns are signed otherwise, is judged against its own
+        path = out / "wire" / f"{number}.json"
+        path.write_text(path.read_text().replace("toolu_", "other_"))
+    rounds.judged(out)
+    assert "holds  every turn goes back as it came, thinking among them (116 of 116)" in capsys.readouterr().out
     wires = sorted((out / "wire").glob("*.json"))
     assert len(wires) == 190 and "x-api-key" not in wires[0].read_text().lower()
 
@@ -103,7 +107,7 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
 
 
 def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a_cut_answer_is_no_end(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "wire").mkdir()
     monkeypatch.setattr(rounds, "PAUSE", 0)
@@ -137,7 +141,9 @@ def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a
 
     for path in (tmp_path / "wire").iterdir():
         path.unlink()
-    assert rounds.judged(tmp_path / "none")  # nothing to read is no failure
+    capsys.readouterr()
+    assert rounds.judged(tmp_path / "none")  # nothing to read is no failure, and nothing holds
+    assert capsys.readouterr().out.count("unread") == 6
     usage["prompt_tokens"] = rounds.LEAST - 1
     with pytest.raises(SystemExit, match="fewer than 6144 tokens"):
         sent.clear()
