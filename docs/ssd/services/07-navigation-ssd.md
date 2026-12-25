@@ -834,7 +834,7 @@ Acceptance criteria:
 7. [Proposed, PL-150] For the same scopes, a facet by every dimension equals that count in its items, `chunks`, `share`
    and `of_item`, no `of_item` passes 1, and a list read page by page neither repeats nor leaves out an item.
 8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
-   found by its own name; inside a scope, `chunks` equals the count of criterion 6's scope.
+   found by its own name, but for a name longer than the 200 characters that a request may hold; inside a scope, `chunks` equals the count of criterion 6's scope.
 
 ---
 
