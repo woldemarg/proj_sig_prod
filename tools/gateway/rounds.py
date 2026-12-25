@@ -1,0 +1,380 @@
+"""The A4 gate (docs/plans/scope-and-tool-calling.md, A4.4): exchanges of tool calls through the gateway's own app with
+the chat provider behind a route, over a made-up corpus (`made_up.py`), and its rules
+(docs/reports/scope-and-tool-calling.md).
+
+    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4]
+
+The routes file is one the gateway takes, with the caller `agent`; keys and tokens come from the variables it names. The
+folder, outside the repository, gets each request as the provider was sent it with the answer as it came
+(`wire/<n>.json`), and a line for each request in `rounds.jsonl`. Every request is paid for: they are counted over all
+runs into the folder, and the 241st is refused before it is sent. The blocks asked for run in their order, all four by
+default; what the folder holds is then judged and printed, exit code 1 when a rule does not hold.
+
+An assistant turn goes back exactly as the gateway returned it. Whether the provider was sent back what it had answered
+is read from the wire: the answer's blocks are put together from its events here, without the SDK the adapter uses.
+"""
+
+import json
+import os
+import statistics
+import sys
+import time
+from collections import Counter, defaultdict
+from collections.abc import AsyncIterator, Callable
+from pathlib import Path
+from typing import Any
+
+import anthropic
+import httpx2
+import made_up
+from fastapi.testclient import TestClient
+from ig_llm_gateway import api, chat
+from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
+
+CAP = 240  # requests, over every run into one folder
+LEAST = 6144  # tokens of the first request: half as many again as the largest smallest cacheable prefix, 4,096
+ROUNDS = 16  # the most requests of one exchange
+MOST = 4096  # tokens of an answer, thinking among them
+RETRIES, PAUSE = 2, 20.0  # of a failure the gateway calls retryable, and the seconds before each
+
+
+def blocks(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The content blocks that a streamed answer's events spell."""
+    out: dict[int, dict[str, Any]] = {}
+    inputs: defaultdict[int, str] = defaultdict(str)
+    for event in events:
+        if event["type"] == "content_block_start":
+            out[event["index"]] = dict(event["content_block"])
+        elif event["type"] == "content_block_delta":
+            block, delta = out[event["index"]], event["delta"]
+            if delta["type"] == "input_json_delta":
+                inputs[event["index"]] += delta["partial_json"]
+            else:  # a text, a thinking or a signature
+                [name] = delta.keys() - {"type"}
+                block[name] = (block.get(name) or "") + delta[name]
+    for index, text in inputs.items():
+        if text:
+            out[index]["input"] = json.loads(text)
+    return [out[index] for index in sorted(out)]
+
+
+class Wire(httpx2.AsyncBaseTransport):
+    """The provider's transport with its record: what was sent, and the answer as it came. No header is kept, since one
+    holds the key."""
+
+    def __init__(self, folder: Path) -> None:
+        self.inner, self.folder = httpx2.AsyncHTTPTransport(), folder
+
+    def sent(self) -> int:
+        return len(list(self.folder.glob("*.json")))
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        path = self.folder / f"{self.sent() + 1}.json"
+        held: dict[str, Any] = {"request": json.loads(await request.aread())}
+        path.write_text(json.dumps(held), encoding="utf-8")  # counted before it is sent
+        request.headers["accept-encoding"] = "identity"
+        response = await self.inner.handle_async_request(request)
+        held["status"], parts = response.status_code, []
+
+        class Kept(httpx2.AsyncByteStream):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                async for part in response.stream:  # type: ignore[union-attr]
+                    parts.append(part)
+                    yield part
+
+            async def aclose(self) -> None:
+                await response.stream.aclose()  # type: ignore[union-attr]
+                body = b"".join(parts).decode()
+                lines = [line[5:] for line in body.splitlines() if line.startswith("data:")]
+                held["events" if lines else "body"] = [json.loads(line) for line in lines] if lines else body
+                path.write_text(json.dumps(held, ensure_ascii=False), encoding="utf-8")
+
+        return httpx2.Response(response.status_code, headers=response.headers, stream=Kept(), request=request)
+
+
+class Run:
+    """The exchanges of one folder, through a gateway's `client` on `route`."""
+
+    def __init__(self, client: TestClient, route: str, token: str, folder: Path) -> None:
+        self.client, self.route, self.folder = client, route, folder
+        self.headers = {"Authorization": f"Bearer {token}", "X-Caller": "agent"}
+        self.log = folder / "rounds.jsonl"
+        self.wire = Wire(folder / "wire")
+        self.strict = True  # the tool that takes a scope, until the provider refuses its schema
+        self.system = made_up.system()
+
+    def lines(self) -> list[dict[str, Any]]:
+        return (
+            [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
+            if self.log.exists()
+            else []
+        )
+
+    def asked(
+        self, line: dict[str, Any], messages: list[dict[str, Any]], tools: list[dict[str, Any]], **more: Any
+    ) -> Any:
+        """One request of the exchange that `line` names, retried where the gateway says so; the turn, or None for a
+        refusal. Each attempt is a line of the log."""
+        body = {
+            "model": self.route,
+            "messages": [{"role": "system", "content": self.system}, *messages],
+            "tools": tools,
+            "max_tokens": MOST,
+        } | more
+        for attempt in range(RETRIES + 1):
+            if self.wire.sent() >= CAP:  # with tools the gateway sends one request for one, or none
+                raise SystemExit(f"the cap of {CAP} requests is spent")
+            begun = time.perf_counter()
+            response = self.client.post("/v1/chat/completions", headers=self.headers, json=body)
+            said = response.json()
+            kept = line | {
+                "wire": self.wire.sent(),
+                "replays": sum(message["role"] == "assistant" for message in messages),
+                "seconds": round(time.perf_counter() - begun, 2),
+                "status": response.status_code,
+            }
+            if response.status_code == 200:
+                [choice] = said["choices"]
+                calls = choice["message"].get("tool_calls") or []
+                kept |= {"model": said["model"], "finish": choice["finish_reason"], "calls": len(calls)} | said["usage"]
+            else:
+                kept |= {"error": said["error"]}
+            with self.log.open("a", encoding="utf-8") as log:
+                log.write(json.dumps(kept, ensure_ascii=False) + "\n")
+            print(json.dumps({key: value for key, value in kept.items() if key != "error"}), flush=True)
+            if response.status_code == 200:
+                return choice
+            if not said["error"]["retryable"] or attempt == RETRIES:
+                return None
+            time.sleep(PAUSE)
+
+    def exchange(
+        self,
+        block: str,
+        name: str,
+        question: str,
+        answer: Callable[[dict[str, Any]], tuple[str, bool]] = made_up.answer,
+        last: int | None = None,
+    ) -> str | None:
+        """The model asked `question` and its calls answered until it answers in text, which is returned; None when it
+        does not. From the request after round `last` on it may call no tool."""
+        messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
+        for number in range(1, ROUNDS + 1):
+            line = {"block": block, "exchange": name, "round": number}
+            choice = {"tool_choice": "none"} if last is not None and number > last else {}
+            turn = self.asked(line, messages, made_up.tools(self.strict), **choice)
+            if turn is None and number == 1 and self.strict:  # its schema refused, perhaps: once without
+                self.strict = False
+                turn = self.asked(line | {"lax": True}, messages, made_up.tools(False), **choice)
+            if turn is None:
+                return None
+            if self.wire.sent() == 1 and self.lines()[0]["prompt_tokens"] < LEAST:
+                raise SystemExit(f"the first request holds fewer than {LEAST} tokens")
+            message = turn["message"]
+            if not message.get("tool_calls"):
+                return message["content"] or None
+            messages.append(message)
+            for call in message["tool_calls"]:
+                content, failed = answer(call)
+                result = {"role": "tool", "tool_call_id": call["id"], "content": content}
+                messages.append(result | ({"is_error": True} if failed else {}))
+        return None
+
+    def noted(self, block: str, name: str, **fields: Any) -> None:
+        with (self.folder / "ended.jsonl").open("a", encoding="utf-8") as file:
+            file.write(json.dumps({"block": block, "exchange": name} | fields, ensure_ascii=False) + "\n")
+
+    def e1(self) -> None:
+        """Twenty exchanges of two rounds of tools or more: a list, then the texts it names."""
+        for number, (question, title) in enumerate(made_up.largest(), 1):
+            text = self.exchange("E1", str(number), question)
+            self.noted("E1", str(number), text=text, right=bool(text and title in text))
+
+    def e2(self) -> None:
+        """Two conversations of twelve rounds: a chain of documents, each naming the next."""
+        for number in (0, 1):
+            first = made_up.documents()[number * made_up.CHAIN].ref
+            question = (
+                f"Read {first} and follow its chain to the end, one document at a time. With which word does it end?"
+            )
+            text = self.exchange("E2", str(number + 1), question)
+            self.noted("E2", str(number + 1), text=text, right=bool(text and made_up.WORDS[number] in text))
+
+    def e3(self) -> None:
+        """Twenty-four scopes, each written twice: under a strict tool and under one that is not; then one request with
+        the scope in four strict tools, as many as an agent's catalogue has."""
+        validator = Draft202012Validator(
+            {"type": "object", "properties": {"scope": made_up.scope_schema()}, "required": ["scope"]}
+        )
+        for strict in (True, False):
+            for number, (phrase, scope) in enumerate(made_up.scopes(), 1):
+                name = f"{number} {'strict' if strict else 'lax'}"
+                message = {"role": "user", "content": f"Count the chunks {phrase}."}
+                turn = self.asked({"block": "E3", "exchange": name, "round": 1}, [message], made_up.tools(strict)[:1])
+                called = ((turn or {}).get("message", {}).get("tool_calls") or [None])[0]
+                given: Any = None
+                if called:
+                    try:
+                        given = json.loads(called["function"]["arguments"])
+                    except ValueError:
+                        given = None
+                parses = given is not None and validator.is_valid(given)
+                right = parses and made_up.chosen(given["scope"]) == made_up.chosen(scope)
+                self.noted(
+                    "E3", name, strict=strict, called=called is not None, parses=parses, right=right, given=given
+                )
+        scoped = {"scope": made_up.scope_schema()}
+        many = [
+            made_up.tool(name, f"The tool {name}.", scoped) for name in ("search", "find_entities", "facet", "read")
+        ]
+        message = {"role": "user", "content": "Count the chunks of concept:2."}
+        turn = self.asked({"block": "E3", "exchange": "four strict", "round": 1}, [message], many)
+        self.noted("E3", "four strict", accepted=turn is not None)
+
+    def e4(self) -> None:
+        """Ten exchanges off the straight way: a tool that fails once, several calls asked for at once, and no more
+        tools after the first round."""
+        for number, document in enumerate(made_up.documents()[4:8], 1):
+            failed: list[str] = []
+
+            def once(call: dict[str, Any], failed: list[str] = failed) -> tuple[str, bool]:
+                if failed:
+                    return made_up.answer(call)
+                failed.append(call["id"])
+                return "The store did not answer in time. Call again.", True
+
+            text = self.exchange("E4", f"error {number}", f"Which value does {document.ref} state?", once)
+            self.noted("E4", f"error {number}", text=text, right=bool(text and str(document.value) in text))
+        for number in range(3):
+            three = made_up.documents()[number * 3 : number * 3 + 3]
+            named = ", ".join(document.ref for document in three)
+            text = self.exchange(
+                "E4", f"several {number + 1}", f"Which values do these state: {named}? Read the three at once."
+            )
+            right = bool(text and all(str(document.value) in text for document in three))
+            self.noted("E4", f"several {number + 1}", text=text, right=right)
+        for number in range(3):
+            named = " and ".join(document.ref for document in made_up.documents()[number * 2 + 9 : number * 2 + 11])
+            question = f"Which values do {named} state? Read them one after the other, not at once."
+            text = self.exchange("E4", f"none {number + 1}", question, last=1)
+            self.noted("E4", f"none {number + 1}", text=text, right=text is not None)
+
+
+def judged(folder: Path) -> bool:
+    """The rules over what the folder holds, printed with what is only reported; whether every rule holds."""
+
+    def held(name: str) -> list[dict[str, Any]]:
+        path = folder / name
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+    lines, ended = held("rounds.jsonl"), held("ended.jsonl")
+    wires = {int(path.stem): json.loads(path.read_text(encoding="utf-8")) for path in (folder / "wire").glob("*.json")}
+    exchanges: defaultdict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for line in lines:
+        exchanges[line["block"], line["exchange"]].append(line)
+    loops = {key: those for key, those in exchanges.items() if key[0] != "E3"}
+    replays = [line for those in loops.values() for line in those if line["replays"]]
+    refused = [line for line in replays if line["status"] == 400]
+    unended = [f"{one['block']} {one['exchange']}" for one in ended if "text" in one and not one["text"]]
+
+    unlike, thought, compared = 0, 0, 0  # turns sent back, against what the provider had answered in their exchange
+    for those in loops.values():
+        answers = [blocks(wires[line["wire"]]["events"]) for line in those if line["status"] == 200]
+        for line in those:
+            sent = [m["content"] for m in wires[line["wire"]]["request"]["messages"] if m["role"] == "assistant"]
+            compared += len(sent)
+            unlike += sum(back != came for back, came in zip(sent, answers, strict=False))
+            thought += sum(any(block["type"] == "thinking" for block in back) for back in sent)
+    later = [line for (block, _), those in loops.items() if block in ("E1", "E2") for line in those[1:]]
+    uncached = [line for line in later if line["status"] == 200 and not line.get("cached_prompt_tokens")]
+    short = [
+        key for key, those in loops.items() if key[0] == "E1" and sum(bool(line.get("calls")) for line in those) < 2
+    ]
+    rules = {
+        f"every request that replays a turn is accepted ({len(replays) - len(refused)} of {len(replays)})": not refused,
+        f"every exchange ends in a text ({len(loops) - len(unended)} of {len(loops)})": not unended,
+        f"every turn goes back as it came ({compared - unlike} of {compared}, {thought} with thinking)": not unlike
+        and bool(thought),
+        f"every later request of E1, E2 reads the cache ({len(later) - len(uncached)} of {len(later)})": not uncached,
+        f"{CAP} requests at most ({len(wires)})": len(wires) <= CAP,
+    }
+    for rule, holds in rules.items():
+        print("holds " if holds else "FAILS ", rule)
+
+    print(
+        "statuses",
+        dict(Counter(line["status"] for line in lines)),
+        "models",
+        sorted({line["model"] for line in lines if "model" in line}),
+    )
+    print("exchanges of E1 with fewer than two rounds of tools", len(short))
+    for block in ("E1", "E2", "E4"):
+        right = [one["right"] for one in ended if one["block"] == block]
+        seconds = [
+            line["seconds"]
+            for key, those in loops.items()
+            if key[0] == block
+            for line in those
+            if line["status"] == 200
+        ]
+        if seconds:
+            print(
+                f"{block}: right {sum(right)} of {len(right)}; seconds a request:"
+                f" median {statistics.median(seconds)}, most {max(seconds)}"
+            )
+    print("turns with several calls", sum(line.get("calls", 0) > 1 for line in lines))
+    before: dict[str, Any] | None
+    shares = []
+    for key, those in loops.items():
+        for before, line in zip(those, those[1:], strict=False):
+            if key[0] in ("E1", "E2") and before["status"] == line["status"] == 200:
+                shares.append(line["cached_prompt_tokens"] / before["prompt_tokens"])
+    if shares:
+        print(
+            f"cached tokens against the prompt before: median {statistics.median(shares):.3f}, least {min(shares):.3f}"
+        )
+    for line in exchanges.get(("E2", "1"), []):
+        print(
+            "E2 1",
+            {
+                key: line.get(key)
+                for key in ("round", "seconds", "prompt_tokens", "cached_prompt_tokens", "completion_tokens")
+            },
+        )
+    for strict in (True, False):
+        those = [one for one in ended if one.get("strict") is strict]
+        print(
+            f"E3 {'strict' if strict else 'lax'}:",
+            {key: sum(one[key] for one in those) for key in ("called", "parses", "right")},
+            "of",
+            len(those),
+        )
+        print("  not right:", [one["exchange"] for one in those if not one["right"]])
+    print("E3 four strict tools accepted:", [one["accepted"] for one in ended if "accepted" in one])
+    for number, wire in sorted(wires.items()):
+        if wire.get("status") not in (None, 200):
+            print("refused", number, wire["status"], wire.get("body", "")[:400])
+    return all(rules.values())
+
+
+def main() -> int:
+    routes, route, folder, *names = sys.argv[1:]
+    out = Path(folder)
+    (out / "wire").mkdir(parents=True, exist_ok=True)
+    config = api.load(Path(routes), os.environ)
+    wire = Wire(out / "wire")
+
+    def recorded(base_url: str, key: str) -> anthropic.AsyncAnthropic:
+        carried = anthropic.DefaultAsyncHttpxClient(transport=wire)
+        return anthropic.AsyncAnthropic(api_key=key, base_url=base_url, max_retries=0, http_client=carried)
+
+    chat.client = recorded
+    with TestClient(api.create(config, os.environ, 4_000_000)) as client:
+        run = Run(client, route, os.environ[config.callers["agent"]], out)
+        for name in names or ("E1", "E2", "E3", "E4"):
+            {"E1": run.e1, "E2": run.e2, "E3": run.e3, "E4": run.e4}[name]()
+    return 0 if judged(out) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
