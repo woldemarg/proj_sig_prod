@@ -182,6 +182,7 @@ services:
     <<: *hardened
     build: { context: ../.., args: { PACKAGE: ig-agent } }
     command: ["python", "-m", "ig_agent"]
+    init: true  # a signal then ends it at once; as process 1 it waits for the threads that a running turn holds
     environment:
       IG_DATABASE_URL: postgresql://agent:${IG_AGENT_DB_PASSWORD:-agent}@postgres:5432/insightgraph
       IG_AGENT_HTTP_HOST: 0.0.0.0

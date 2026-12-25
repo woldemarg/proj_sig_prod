@@ -12,7 +12,7 @@ from ig_common import settings
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Overwrite
-from pgtest import needs_database, role_url, rows
+from pgtest import MIGRATIONS, needs_database, role_url, rows
 
 UNREACHABLE = "postgresql://agent:unused@127.0.0.1:1/none?connect_timeout=2"  # a closed port
 OTHERS = {  # what it calls, which nothing asks at the start
@@ -31,6 +31,10 @@ def started(monkeypatch: pytest.MonkeyPatch, **environment: str) -> list[dict[st
     monkeypatch.setattr(agent.logs, "configure", lambda service: None)
     agent.main()
     return served
+
+
+def test_the_release_is_ready_from_its_own_last_migration() -> None:
+    assert max(int(one.name[:4]) for one in MIGRATIONS.glob("*_agent_*.sql")) == agent.SCHEMA_VERSION
 
 
 def test_the_process_ends_when_it_cannot_register_its_profiles(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -57,7 +61,9 @@ def test_the_process_serves_on_loopback_and_registers_a_profile_for_each_window_
     environment = {"IG_DATABASE_URL": role_url(db_url, "agent"), "IG_AGENT_RETENTION": "3600"}
     [options, _] = started(monkeypatch, **environment) + started(monkeypatch, **environment)
     assert options.pop("app").state.retention == dt.timedelta(hours=1)
+    ends = options.pop("timeout_graceful_shutdown")
     assert options == {"host": "127.0.0.1", "port": 8087, "log_config": None}
+    assert 0 < ends < 10  # a turn's stream does not hold the process until Docker kills it
     registered = rows(db_url, "SELECT name FROM pipeline_api.profiles_v1 WHERE kind = 'agent' ORDER BY 1")
     assert registered == [("window-200k",), ("window-32k",), ("window-64k",)]
 

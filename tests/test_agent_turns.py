@@ -21,6 +21,7 @@ from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, SHIPPED, Model, calls, extra
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
+from ig_agent.results import LEAST
 from ig_agent.transcript import Usage
 from ingestiontest import READER
 from pgtest import connect, needs_database, role_url, rows
@@ -299,6 +300,8 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
         assert refused(asked(client, session), 409, "conflict")["details"] == {"kind": "agent"}
         rebound(url, **fine | {"tools": ["search", "map"], "prompt": {"version": 9}})
         assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools"]
+        rebound(url, **fine | {"context": fine["context"] | {"card_chars": 2 * LEAST - 1}})  # less than any form of it
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["context.card_chars"]
         rebound(url, **fine | {"tools": ["search", "read"]})  # nothing would carry a turn into a fresh context
         assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["tools"]
         rebound(url, **fine)
@@ -535,6 +538,16 @@ def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_
     with served(url, lambda body: dict(down)) as client:
         error = ended(client, session, begun(client, session))["error"]
     assert (error["code"], error["retryable"]) == ("dependency_unavailable", True)
+
+
+def test_an_answer_is_kept_where_the_gateway_refuses_its_repair(url: str, session: str) -> None:
+    refused = {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}
+    model = Model(LOOK, says("A is so [chunk:1], and B [chunk:77]."))
+    with served(url, lambda body: dict(refused) if len(model.sent) == 2 else model(body)) as client:
+        turn = ended(client, session, begun(client, session))
+    answer = turn["answer"]
+    assert (turn["state"], answer["grounded"], answer["removed"]) == ("answered", False, 1)
+    assert answer["text"] == "A is so [chunk:1], and B."
 
 
 # The lease.

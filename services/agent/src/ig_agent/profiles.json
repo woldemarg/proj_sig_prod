@@ -32,7 +32,7 @@
       "tools": ["search", "read", "find_entities", "notes"],
       "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 3000, "read_chars": 6000, "step_chars": 6000, "describe_seconds": 60, "parallel": 4, "output_tokens": 3000},
-      "context": {"handoff_tokens": 19500, "chars_per_token": 2.2, "card_chars": 3000, "index_chars": 2000, "notes_chars": 24000, "recall_chars": 2000}
+      "context": {"handoff_tokens": 19700, "chars_per_token": 2.2, "card_chars": 3000, "index_chars": 2000, "notes_chars": 24000, "recall_chars": 2000}
     }
   }
 ]

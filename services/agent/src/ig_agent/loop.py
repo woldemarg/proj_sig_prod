@@ -16,6 +16,7 @@ from itertools import count
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from ig_common.http import ApiError
+from ig_common.worker import JobFailed
 from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
@@ -77,7 +78,7 @@ class State(TypedDict):
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
     last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
-    card: str  # the top of the map, which each context opens with
+    card: Result  # the top of the map, which each context opens with
     failed: tuple[Checked, list[Inclusion]] | None  # the answer whose marks failed, while it is repaired
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
     usage: Usage
@@ -283,8 +284,8 @@ def ran(turn: Turn, call: Message, bound: int, basis: Basis | None) -> tuple[Res
     elif of_notes(call):
         result = turn.notes.run(given, Ledger(turn.store.refs()), basis, lambda: turn.store.log(LOGGED), bound)
     else:
-        wait = max(0.0, min(limits.describe_seconds, turn.ends - began))
-        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait)
+        wait = min(limits.describe_seconds, turn.ends - began)
+        result = catalogue.run(turn.navigation, name, given, turn.corpus, turn.reader, bound, wait, turn.store.look)
     return result, round((clock() - began) * 1000)
 
 
@@ -381,11 +382,12 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     if state["last"]:
         keep(runtime, usage, basis, turn.mark(usage, "handoff", {"tokens": state["size"]}))
         log = turn.store.log(LAST)
+        lines = [prompt.MOVED] if newest([card], basis) != basis else []
     else:
-        result = carded(runtime, usage)
-        card, basis = result.content, newest([result], None)
+        card = carded(runtime, usage)
+        basis = newest([card], None)
         lines = moved(runtime, usage, turn.notes.basis(), basis)
-    said = opening(turn.question, card, turn.notes, turn.store.earlier(), log, turn.profile.context)
+    said = opening(turn.question, card.content, turn.notes, turn.store.earlier(), log, turn.profile.context)
     history = [{"role": "user", "content": "\n\n".join([said, *lines])}]
     return {"history": Overwrite(history), "last": "", "card": card, "basis": basis}
 
@@ -488,7 +490,7 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     cap = longer(turn, state["size"] + turn.tokens(REPAIR), 0)  # the answer may have needed as much
     try:
         change = final(runtime, state, history, cap, 0)
-    except ApiError:  # of the gateway: an answer is not lost for its marks
+    except ApiError, JobFailed:  # of the gateway: an answer is not lost for its marks
         return {}
     return change if answers(change["reply"]) else {}
 
@@ -529,6 +531,6 @@ def run(turn: Turn) -> Iterator[Step | Answer]:
     """The rows of the turn's transcript as they are made, a call's also as it begins, and its answer last. A turn that
     fails raises: `ApiError` or the gateway's `JobFailed`, or what the store raises of a turn that runs no longer."""
     start = {"history": [], "size": 0, "cap": turn.profile.limits.output_tokens, "reply": {}, "missed": False}
-    start |= {"last": "", "card": "", "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
+    start |= {"last": "", "card": Result(""), "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
     backstop = {"recursion_limit": 3 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound
     yield from GRAPH.stream(start, context=turn, stream_mode="custom", config=backstop)

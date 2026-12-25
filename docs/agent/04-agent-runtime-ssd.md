@@ -173,16 +173,16 @@ was run with a provider:
 | `limits.step_chars` | 60,000 | 24,000 | 6,000 |
 | `limits.read_chars` | 20,000 | 16,000 | 6,000 |
 | `limits.result_chars` | 12,000 | 8,000 | 3,000 |
-| `context.handoff_tokens` | 140,000 | 40,000 | 19,500 |
+| `context.handoff_tokens` | 140,000 | 40,000 | 19,700 |
 | `context.card_chars` | 30,000 | 12,000 | 3,000 |
 | `context.index_chars` | 20,000 | 8,000 | 2,000 |
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
-| tokens to spare under rule 1 | 8,182 | 545 | 227 |
-| `F`: the tools and the system text, in tokens | 8,961 | 8,961 | 5,567, with four tools of the nine |
-| tokens to spare under rule 2 | 65,311 | 675 | 24 |
-| tokens to spare under rule 3 | 84,948 | 7,402 | 2,160 |
+| tokens to spare under rule 1 | 8,182 | 545 | 27 |
+| `F`: the tools and the system text, in tokens | 9,111 | 9,111 | 5,781, with four tools of the nine |
+| tokens to spare under rule 2 | 65,161 | 525 | 10 |
+| tokens to spare under rule 3 | 84,798 | 7,252 | 1,946 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn has every tool**: a step may return 24,000 characters, and a fresh context holds a full
@@ -193,9 +193,10 @@ was run with a provider:
 - **32,000 tokens is the floor, and it holds four tools**: `search`, `read`, `find_entities` and `notes`. With all nine
   and the whole system text rule 2 is short by more than 2,000 tokens. The profile keeps the way in by a question and
   the way in by a name; its card still names the domains, which a scope takes, and the system text leaves out what it
-  says of the tools that are not there. A step returns 6,000 characters (three or four passages), and a fresh context
-  holds one full step and no more. With steps of ordinary size about every fourth step of a turn writes notes for a
-  hand-off; that is an estimate, not a measurement.
+  says of the tools that are not there, and for want of room a few rules beside it: that two things a question ties
+  together may stand apart in one document, that a list is taken to its end, that one name may be several things. A step
+  returns 6,000 characters (three or four passages), and a fresh context holds one full step and no more. With steps of
+  ordinary size about every fourth step of a turn writes notes for a hand-off; that is an estimate, not a measurement.
 - The other values (`budget`, `limits.parallel`, `limits.describe_seconds`) do not depend on the window. A turn that
   spends steps on hand-offs may need a higher `budget.steps`; that is set on the flows (RQ-6).
 
@@ -552,10 +553,11 @@ that fits `context.card_chars`:
 
 With each form come the strongest of the borders that still fit, and how many there are. A title is a node's own or,
 without one, its three leading terms. If the list does not fit either, the largest nodes that fit are given with their
-number of all. The card is the result of the tool `map` for the top, cut to the card's bound, and `map` and `describe`
-give what a form left out. A turn reads it once, and a fresh context after a hand-off opens with the same one. The index
-comes as its newest lines within `context.index_chars`, with a count of the older notes by folder; `notes` shows it
-whole and searches it.
+number of all. The card is the result of the tool `map` for the top, cut to the card's bound. A result of `map` has a
+bound of its own, so where the card is the larger of the two `map` gives no more of the top, and what a form left out
+comes from `describe`. A turn reads the card once. A fresh context after a hand-off opens with the same one and, where
+the graph has moved since it was read, the line that says so. The index comes as its newest lines within
+`context.index_chars`, with a count of the older notes by folder; `notes` shows it whole and searches it.
 
 **A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest that was
 answered first, its question cut at a quarter of the bound and its answer at half; the others a line each, the newest
@@ -628,12 +630,12 @@ question already uses.
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
 3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
-   gave it, it is no reference), in 1,200 characters at the most, and answers again with `tool_choice = none`; the
-   message says so, and a reply that is no answer is asked for once more (section 6.3). A second miss is a repaired
-   answer that fails the check again, or no repaired answer at all, because the reply was none, held its marks without
-   the answer, or the gateway failed: an answer is not lost for its marks. The failing marks are removed from the last
-   answer there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by
-   itself; those of a bracket that hold stay in it.
+   gave it, it is no reference, a note's mark is not alone on its line), in 1,200 characters at the most, and answers
+   again with `tool_choice = none`; the message says so, and a reply that is no answer is asked for once more (section
+   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all, because the reply
+   was none, held its marks without the answer, or the gateway failed: an answer is not lost for its marks. The failing
+   marks are removed from the last answer there is, and it is stored with `grounded: false` and their count, each
+   reference of a bracket counted by itself; those of a bracket that hold stay in it.
 4. The stored `answer` keeps the references where the model wrote them, those of one bracket separated by a comma and a
    space: they stay valid in an export and for another client. Beside it the service stores `citations[]` `{n, ref,
    title, document?, chunk_id?}`, the valid references numbered in order of first appearance. `chunk_id` is the chunk a
@@ -651,21 +653,23 @@ question already uses.
    continue it, in their order: a table of several notes is named once, by its first, and a note that two marks reach is
    copied under the first of them alone ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the
    note is in the session's workspace, is not `plan.md` and is not deprecated, or has a note after it that is not; a
-   deprecated note of the chain is left out. A mark that fails is repaired as a citation that fails is. The stored
-   answer keeps the mark, and beside it the service stores what the mark stood for when it was checked: `inclusions[]`
-   `{path, under, title, body}`, one per note, `under` being the path of the mark it stands for, copied with no model
-   call. In the copy each footnote mark is written as the reference it names, by its own note's `sources`: two notes of
-   a chain may give one id to two chunks, and a stored answer and its copies then hold one form of mark. The page and
-   the export show that copy in the mark's place. Its size is bounded by the workspace's: 200 notes of 8,000 characters
-   each at the starting values ([Memory §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200
-   rows in three or four notes. The `answer` event and a turn's read carry the copies whole, so the page shows a table
-   with no second request. ponytail: a copy per answer and no bound of its own, so a table that grows over several turns
-   is stored once per answer; the read carries paths and the bodies come on request when a stored turn's size is
-   measured to matter. A note is live: a later turn may add rows to it, rename it, deprecate it or delete it, and none
-   of that changes an answer already stored. The note's sources met the rule of point 2 when it was written, so an
-   included table adds no source that was not checked. A list of hundreds of rows thus reaches the reader whole through
-   an answer of a page, and no row is copied by the model. On a small window it is the only way to answer with a long
-   list: there a reply holds 3,000 tokens (section 3.2).
+   deprecated note of the chain is left out. The mark of a note that shares its line with anything else, a citation
+   after it or a dash before it, fails too, since the answer would hold a path where its rows should be. A mark that
+   fails is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores
+   what the mark stood for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being
+   the path of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the
+   reference it names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored
+   answer and its copies then hold one form of mark. The page and the export show that copy in the mark's place. Its
+   size is bounded by the workspace's: 200 notes of 8,000 characters each at the starting values ([Memory
+   §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200 rows in three or four notes. The
+   `answer` event and a turn's read carry the copies whole, so the page shows a table with no second request. ponytail:
+   a copy per answer and no bound of its own, so a table that grows over several turns is stored once per answer; the
+   read carries paths and the bodies come on request when a stored turn's size is measured to matter. A note is live: a
+   later turn may add rows to it, rename it, deprecate it or delete it, and none of that changes an answer already
+   stored. The note's sources met the rule of point 2 when it was written, so an included table adds no source that was
+   not checked. A list of hundreds of rows thus reaches the reader whole through an answer of a page, and no row is
+   copied by the model. On a small window it is the only way to answer with a long list: there a reply holds 3,000
+   tokens (section 3.2).
 
 This checks that a source exists and was read. It does not check that the source says what the answer claims. That
 is judged on the reference flows ([Flows §7](05-reference-flows.md#7-how-the-flows-are-judged)) and, per answer, by

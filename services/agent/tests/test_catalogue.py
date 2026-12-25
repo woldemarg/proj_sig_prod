@@ -242,7 +242,7 @@ def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
         said, shown = json.loads(result.content), result.counts["results"]
         given = [one["ref"] for one in said["results"]]
         assert given == [ref["ref"] for ref in result.refs] == [f"chunk:{n}" for n in range(1, shown + 1)]
-        assert said.get("cut", "").startswith(f"{shown} of 30 fit") == (bound < len(whole.content))
+        assert said.get("cut", "").startswith(f"{shown} of 30 results fit") == (bound < len(whole.content))
         assert bound - 500 < len(result.content) <= bound  # as many as fit
 
 

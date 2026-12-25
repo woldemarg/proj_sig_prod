@@ -31,7 +31,8 @@ PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
 INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
 FOOTNOTE = re.compile(r"\^[A-Za-z0-9_-]+")
 DEFINED = re.compile(r"^[ \t]*\[\^[^\]\n]+\]:", re.MULTILINE)
-NO_NOTE = "no note to include"
+MARKED = re.compile(rf"{INCLUDED.pattern}|\[\[([^\[\]\n]+\.md)\]\]", re.MULTILINE)  # such a line, or a mark within one
+NO_NOTE, SHARED = "no note to include", "not alone on its line"
 Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
 
 
@@ -202,7 +203,7 @@ def whole(text: str, copies: list[Inclusion]) -> str:
     bodies = dict.fromkeys((one.under for one in copies), "")
     for one in copies:
         bodies[one.under] += f"\n\n{one.body}\n\n"
-    return INCLUDED.sub(lambda mark: bodies[mark[1]], text)
+    return INCLUDED.sub(lambda mark: bodies.get(mark[1], mark[0]), text)
 
 
 def entry(step: ToolStep) -> str:
@@ -316,20 +317,24 @@ class Workspace:
 
     def checked(self, text: str, ledger: Ledger) -> tuple[Checked, list[Inclusion]]:
         """An answer's `text` by the ledger's rule, and what its marks of notes stand for now. That of a note that
-        cannot be included fails. Each note is copied once, under the first mark that reaches it, and a mark that is
-        left with none goes."""
+        cannot be included fails, and so does one that shares its line; one there that names no note is text. Each note
+        is copied once, under the first mark that reaches it, and a mark that is left with none goes."""
         found, copies, missing = ledger.checked(text), dict[str, Inclusion](), list[tuple[str, str]]()
 
         def kept(mark: re.Match[str]) -> str:
-            path, notes = mark[1], self._included(mark[1])
+            path = mark[1] or mark[2]
+            if mark[2] and path not in self.notes:
+                return mark[0]
+            notes = self._included(path)
+            if mark[2] or not notes:
+                missing.append((path, SHARED if notes else NO_NOTE))
+                return ""
             new = [note for note in notes if note.path not in copies]
             for note in new:
                 copies[note.path] = Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
-            if not notes:
-                missing.append((path, NO_NOTE))
             return mark[0] if new else ""
 
-        said = INCLUDED.sub(kept, found.text)
+        said = MARKED.sub(kept, found.text)
         return replace(found, text=said, failed=[*found.failed, *missing]), [*copies.values()]
 
     def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:
