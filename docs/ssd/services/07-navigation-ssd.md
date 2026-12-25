@@ -31,8 +31,8 @@ it turns the published read contracts into bounded, visualisation-ready response
 
 - Any write to another service's data.
 - Generating text. Summary requests are forwarded to `description-api`.
-- Answer synthesis and query routing over several retrieval paths (O-6 in
-  [01 §16](../01-target-architecture.md#16-open-questions)).
+- Answer synthesis: the service `agent`'s, over this service's operations
+  ([ADR 0012](../adr/0012-question-answering-agent.md)). Query routing over several retrieval paths is nobody's.
 - Document upload and pipeline operations; the web application calls `ingestion-api` and the coordinator's
   operations API for those.
 
@@ -954,6 +954,6 @@ of section 6.1. With the stored degrees of PL-164 none was in the readings after
 | N-2 | Layout algorithm and renderer. | Decided for this version (owner, 2026-12-07; PL-61): nested circle packing computed on the server (section 5), drawn on Canvas 2D. On real data at the Stage 9 gate the owner found the map readable enough for now (2026-12-09, [report](../../reports/stage9-mind-map.md)); a force-directed layout and a WebGL renderer stay the later alternatives |
 | N-3 | Is the search endpoint a product feature of the map (a search box) or an API for other systems as well? It decides rate limits and whether results need access filtering per document (C-1 in [10 §12](../infrastructure/10-contracts-and-data-models.md#12-open-questions); corpus-level access only in this version, decided 2026-12-06). | Decided for this version (PL-61): a search box of the map. An API for other systems, with its rate limits and per-document filtering, stays open for the product owner |
 | N-4 | Path finding between two nodes. | Not in the first version; bounded bidirectional search can be added on the same contracts |
-| N-5 | Question answering: synthesis, a query router, a corpus-wide (community-based) path. | Open (O-6); the proposal's Phase 4 includes it, the brief does not |
+| N-5 | Question answering: synthesis, a query router, a corpus-wide (community-based) path. | Synthesis decided 2026-12-25: the agent's, a service of its own ([ADR 0012](../adr/0012-question-answering-agent.md)), whose sweep over domains is the corpus-wide path; a query router is not planned |
 | N-6 | The embedding model at query time must be the corpus's; a hosted model that is later withdrawn forces a `rebuild_corpus`. | Risk, recorded; it is a reason to prefer a self-hosted embedding model |
 | N-7 | The reach-then-rank walk (`DualGraph.reach`) as a retrieval mode. | Not offered: the prototype's evaluation rejected it as a ranking (lac: `docs/v4-entity-bridges/query.md`); the graph it walks is still served for exploration |

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted on 2026-12-25 with [the plan of increment A5](../plans/agent-service.md), which fixes the gate's numbers |
 | **Scope** | Eight kinds of question walked through the tools; what the walk shows about the design; how the agent is judged |
 | **Depends on** | [Toolset](01-toolset-ssd.md), [Descriptions](02-node-descriptions-ssd.md), [Memory](03-working-memory-ssd.md), [Runtime](04-agent-runtime-ssd.md) |
 
@@ -225,13 +225,14 @@ agent does no better than the baseline here, a focused question should be answer
 
 | Step | Calls | Gives |
 |---|---|---|
-| 0 | opening: the index lists the earlier notes | — |
+| 0 | opening: the earlier question and its answer; the index lists the earlier notes | what "it" and "those" refer to |
 | 1 | `notes view` the note the question touches | the earlier finding, its sources and its `scope` |
 | 2 | `search` or `read` with that scope, narrowed | what the earlier turn did not read |
 | last | the answer | cites the earlier note's sources and the new ones |
 
-The earlier turn's messages are gone; the notes carry it. A note's `scope` is what lets step 2 continue where the
-earlier turn stopped.
+The earlier turn's messages are gone; its answer, within a bound, and the notes carry it. An answer short enough to have
+needed no note is followed from its citations, which stay valid for the whole session. A note's `scope` is what lets
+step 2 continue where the earlier turn stopped.
 
 ### 5.4 Chain: from one thing to what other documents tie to its parts
 
@@ -466,11 +467,18 @@ The specification's rule for any claimed improvement is a control and a paired c
 
 ### 7.2 Questions and the baseline
 
-About ten questions per family on the planted corpus, written with the corpus and before any run of the agent.
+About ten questions per family on the planted corpus, written with the corpus and before any run of the agent. A
+follow-up names its parent, another question of the set: the two are asked in one session, the parent first. It refers
+to the parent's subject by a pronoun and never to an item by its place in the parent's answer, which no run repeats.
 
-The baseline answers each with one `search` (`bridge`, the 20 leading chunks) and one call of the same model with
-the same instruction about sources: plain retrieval, no loop. For sweep, profile and roster questions a second baseline
-starts from `find_entities` and reads the entity's 20 leading chunks.
+The baseline answers each with one `search` (`bridge`, the 20 leading chunks) and one call of the same model with the
+same instruction about sources: plain retrieval, no loop. For sweep, profile and roster questions a second baseline
+starts from `find_entities` with the name the question's record gives: the entities it takes are the exact matches, the
+first 200 of them, or, where none is exact, the first item; then one `search` with the question, `bridge`, the 20
+leading chunks, in the scope of the chunks that mention any of them. A question of those families that names no entity
+takes `find_nodes` with the question, among topics, and the same `search` in the scope of the first. Either way the 20
+chunks are read whole, in the order of their rank, and no call rests on a choice. A follow-up is put to a baseline as
+its parent's question and its own. The better baseline is, question by question, the one with the higher recall.
 
 ### 7.3 Measures
 
@@ -481,13 +489,13 @@ starts from `find_entities` and reads the entity's 20 leading chunks.
 | grounding | the share of citations valid against the ledger; expected to be all of them |
 | false merges | on the two-things-one-name questions: answers that mixed them |
 | list precision | on roster questions: the share of the answer's rows that are planted members; the planted bystander among them counts against it |
-| differences | on comparison questions: the planted disagreements reported with both their sources; a planted revision reported as a contradiction counts against it |
+| differences | on comparison questions: the planted disagreements reported with both their sources, which is read from the citations: the answer cites a planted passage of each. A dated one is reported as a revision when the answer also gives both planted dates, and as a contradiction, which counts against it, when it gives the sources without them |
 | cost | steps, tokens, seconds and hand-offs per answer, at each window size a profile is offered for |
 
 ### 7.4 The gate
 
 Fixed before the first run and written into the increment's plan, with the margins, the floor and the counts as
-numbers:
+numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
 
 1. On sweep, profile and roster questions the agent's recall exceeds the better baseline's by the margin, with
    support not lower, by a paired comparison over the questions.
@@ -510,6 +518,6 @@ is; the profile then stays unbound and the map is unchanged.
 
 | # | Topic | Status |
 |---|---|---|
-| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | To be fixed with the planted corpus's size, as numbers in the increment's plan, before the first run with a provider ([Roadmap §3](06-roadmap.md#a5-agent-service)). A margin chosen after the numbers are seen is not a gate. |
+| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | Fixed on 2026-12-25, before the corpus and the agent exist: [the plan of A5](../plans/agent-service.md#a516-inner-gate-3), with the rule of when a planted item counts as stated (its decision 19). A margin chosen after the numbers are seen is not a gate. |
 | FQ-2 | Who writes the planted corpus's filler text. | A generator with a fixed seed and neutral vocabulary; no chat model, so that the corpus does not favour the model that is then tested on it. |
 | FQ-3 | Comparing two nodes or two entities. | One thing described in several places is walked as section 5.6. Two nodes or two entities side by side are not walked: two profiles and a `facet` with both; added if analysts ask it often. |

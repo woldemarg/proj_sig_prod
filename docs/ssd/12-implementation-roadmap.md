@@ -62,6 +62,7 @@ flowchart LR
 | **S2 Lifelong adaptive centring** (after S1; owner, 2026-12-19) | no roadmap stage: script means that follow a corpus's current chunks for its whole life (statistics with retired rows subtracted, a prior that fades, a deadband, centroids re-projected from an anchor), behind two optional growth-profile keys, built only if its harness verdict is `build`, or on the owner's word after `review` | a corpus under the keys centres on its own running means and an existing one behaves as today; a live gate in waves with a retirement equals the harness | proposal Phase 2 (part) |
 | **A1–A2 Node descriptions** (after S2; owner, 2026-12-23) | no roadmap stage: increments A1 and A2 of the [agent's roadmap](../agent/06-roadmap.md): a passport's entity profile, without a model, with the `repassport` campaign that brings it to existing corpora; then descriptions of version 3, one model call per node from its largest parts, with their sources, in one language per corpus | every node of the lifelong demonstration's corpus has an entity profile equal to a count from the read contracts, after a campaign that calls no model; a cold node is described in one call and then served from the store; the owner reads the sample and sets the default profile | — |
 | **A3–A4 Scope and tool calling** (after A1–A2; owner, 2026-12-25) | no roadmap stage: increments A3 and A4 of the [agent's roadmap](../agent/06-roadmap.md), side by side: one way to say which chunks a read works on, with the five read operations and the scoped search that take it; tool calling in the gateway's chat, on the `anthropic` backend and on OpenAI-compatible servers | on a copy of the lifelong demonstration's corpus every count, search and extract of a scope equals one made from the read contracts; the provider accepts every replayed turn of the recorded tool exchanges and reads their history from its cache | — |
+| **A5 Agent service** (after A3–A4; owner, 2026-12-25) | no roadmap stage: increment A5 of the [agent's roadmap](../agent/06-roadmap.md): a ninth service, `agent`, that answers a question over a corpus by calling navigation's operations through a chat model, with sessions, notes and a check of every citation; a chat on the map's page that shows each step and the answer in one canvas; the gateway's chat with tools, streamed | on a synthetic corpus the agent recalls more than plain retrieval by the margin its plan fixes before the first run, on the questions that take many steps, and cites nothing it did not read | proposal Phase 4 (part) |
 
 Stage 3 can start after Stage 1, in parallel with Stage 2; only its `regrow` campaign needs Stage 2. Stage 6 follows Stages 2 and 3. The gateway's chat
 capability can be built any time after Stage 1. M-demo is a path through M1, M2, M4 and M5 that leaves out the scale
@@ -137,6 +138,11 @@ held on 2026-12-24 after two corrections of what the model is asked (PL-143), in
 read the first paragraph of its parts' descriptions beside their passports (PL-144), and A2.8 makes version 3 the
 default of new corpora, as the owner decided on 2026-12-24 (PL-145). A2.9 no longer asks the model for a part that the
 sources of a node leave out where they leave out none (PL-146).
+
+A5 Agent service follows A3–A4 (owner, 2026-12-25): it adds no stage. It answers O-6 with an agent
+([ADR 0012](adr/0012-question-answering-agent.md)) and passes three gates of its own: the loop on the stub, then its
+memory and all its tools on a copy of the lifelong demonstration's corpus, then paid runs against plain retrieval on a
+synthetic corpus. Its plan: [`docs/plans/agent-service.md`](../plans/agent-service.md). It is in work.
 
 **Status on 2026-12-25.**
 
@@ -448,7 +454,7 @@ bounds (G-9); the wanted level sizes (A-2).
 | 1 Persistent core, removal of the quadratic step | Stages 0–4 | the approximate index for concept relations is moved to Stage 5, so that Stage 2 can be an exact port |
 | 2 Extractor scaling, name layer, adaptive chunker | Stage 5 | — |
 | 3 Communities, in-database graph engine | Stage 6; expansion pilot in Stage 9 | the graph engine is not adopted unless the pilot requires it |
-| 4 Map and on-demand summaries, query router | Stages 7–9 | the query router and answer synthesis are not scheduled (O-6) |
+| 4 Map and on-demand summaries, query router | Stages 7–9 | answer synthesis is the agent's, increment A5 ([ADR 0012](adr/0012-question-answering-agent.md)); no query router is scheduled |
 
 ---
 
@@ -466,7 +472,7 @@ bounds (G-9); the wanted level sizes (A-2).
 | Stage 7 | ADR 0009 (the meaning of "Model Relationship and Reconciliation"), accepted 2026-12-07: reading C, the description service (PL-50) | owner |
 | Stage 8 | chat model and L-5 for chat, decided 2026-12-07: Claude Haiku through the Anthropic API, so summary contexts go to a hosted provider, and a corpus whose text may not leave binds no `summary` profile (PL-62); the provider's key | owner, operator |
 | Stage 10 | platform (O-4); recovery objectives (P-2) | operator |
-| any time | whether question answering is in scope (O-6); the design to decide on is [`docs/agent`](../agent/README.md) | owner |
+| increment A5 | whether question answering is in scope (O-6), decided 2026-12-25: yes, as an agent ([ADR 0012](adr/0012-question-answering-agent.md)); before a corpus binds an `agent` profile, the route's chat model (AG-9 of [`docs/agent`](../agent/README.md)) | owner |
 
 ---
 
@@ -528,5 +534,5 @@ gate, passed: [`docs/reports/mrun-clone-to-map.md`](../reports/mrun-clone-to-map
 | The proposal's estimates do not hold on real hardware | Stage 5 | each has a reconsideration trigger in ADR 0002 |
 | Parameters without validated values (caps, weights, resolutions, staleness) | Stages 5, 6, 8 | each is a profile parameter, calibrated in its stage; none is hard-coded |
 | The meaning of "Model Relationship and Reconciliation" differs from the reading taken | Stage 7 | ADR 0009; the cost of a different answer is bounded |
-| Scope growth into question answering | after Stage 9 | kept out explicitly (O-6): the agent is designed apart, in [`docs/agent`](../agent/README.md), and what of it is built was built for the map as well |
+| Scope growth into question answering | after Stage 9 | in scope since 2026-12-25 as a service of its own ([ADR 0012](adr/0012-question-answering-agent.md)): what of it the other services gained was built for the map as well, and no stage waits for it |
 | Access control per document | all read contracts | decided early: corpus-level access only in this version (C-1, 2026-12-06) |

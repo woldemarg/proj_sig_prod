@@ -1,0 +1,177 @@
+# 07. The Loop's Library and a Turn's Trace
+
+| | |
+|---|---|
+| **Status** | AG-15 accepted on 2026-12-25; the trace is not built in the first version (the owner, the same day: RQ-9 stays open) |
+| **Owner** | `agent` |
+| **Decisions** | AG-15 in [Overview §10](00-agent-overview.md#10-decision-register); RQ-8 and RQ-9 in [Runtime §12](04-agent-runtime-ssd.md#12-open-questions) |
+| **Built** | with the agent service: [Roadmap §3](06-roadmap.md#3-the-increments), increment A5, by [its plan](../plans/agent-service.md) |
+
+Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement is [Proposed]. This was §11.1 and §11.2
+of the [Runtime](04-agent-runtime-ssd.md), whose sections it names.
+
+---
+
+## 1. The loop's runtime library
+
+AG-15. The loop of Runtime §7.2 runs as a graph of the LangGraph library inside `agent-api`. Runtime §7 stays the
+specification of what the loop does. This section says what carries each part of it, what stays this service's own
+code, and what of the library is left out.
+
+[Reference, S6] LangGraph is a Python library under the MIT licence. It runs functions, the nodes, over one typed
+state: a node returns a change of the state, and an edge, fixed or chosen by a function of the state, names the node
+that runs next. Around that it has four things: a stream of events out of a running graph; a fan-out of one node's
+work to many, with their results gathered; a pause that waits for a person; and a saver that stores the state after
+every step, so that a run can be resumed. Three things are built on it and are separate from it: a ready agent loop
+with middleware (the `langchain` package), a larger ready agent with files and sub-agents (`deepagents`), and a
+hosted platform with a tracing service.
+
+The loop as a graph, one node per state of the loop in Runtime §7.2:
+
+```mermaid
+flowchart LR
+    ST(["question<br/>(the profile fits)"]) --> OP["open<br/>prefix, opening, step 0"]
+    OP --> MD["model<br/>one call to the gateway"]
+    MD -->|"tool calls"| TL["tools<br/>the step's bound, the ledger,<br/>notices and requests"]
+    TL --> MD
+    MD -->|"tool calls, after a request<br/>to write the notes"| NT["notes only"]
+    NT -->|"hand-off"| RO["open again<br/>from the workspace"]
+    RO --> MD
+    NT -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
+    MD -->|"cut, or empty:<br/>once more"| MD
+    MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, one repair"]
+    AN --> CK
+    CK --> FN(["store, end"])
+```
+
+What carries each part in the first version:
+
+| Part of the design | Carried by | Whose code |
+|---|---|---|
+| a step: one model call, its reply kept unchanged with `replay` (Runtime §7.2 and §6.3) | a node that calls the gateway through the service's client. The history is a key of the graph's state and holds the gateway's own messages, as they were sent and received | this service. No message class, chat-model class or provider integration of the library stands between the loop and the gateway: it is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), and criterion 4 is checked on bytes the service wrote itself. [Reference, S6] The library's stock client for an OpenAI-shaped endpoint keeps a message's standard fields only, by its own documentation, so `replay` would not pass through it. ponytail: no chat-model class of the library; one is written when a part that needs it is taken: the final text's stream did not, since a node emits the pieces the gateway's client gives it (RQ-3); with it a model call is also traced as one with no mark ([section 2](#2-a-turns-trace-and-mlflow)) |
+| the history grows and is never edited (AR-9) | the history key is given a rule that appends; no node returns an edited history | the library's state; the rule is one line |
+| the hand-off, and the context of a budget's end (Runtime §7.4) | a node writes the history key anew, whole: the prefix and an opening built from the workspace | the library's write that replaces a key's value whatever its rule (`Overwrite`); a returned list alone would be appended. No rule of this service's own is written for it |
+| tool execution: validation, reads in parallel, the bound a step's results share, the ledger (Runtime §7.6, AR-5, AR-6) | one node | this service. The library's ready tool node is not used: it gives a wrapper one call at a time, and the bound is on a step's calls together. The node calls the tool catalogue ([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)), which knows nothing of the library |
+| budgets (Runtime §7.3) | counters in the state, read by the edges. The library's own limit on a graph's steps is set above what `budget.steps` allows: a backstop, never the bound | this service; the library's limit |
+| the stream of a turn (AR-3, Runtime §6.1) | the nodes emit the rows of a turn's transcript and its `answer` as the library's custom events; the API forwards them as its own | the library |
+| cancelling (AR-10) | a turn is a thread of the process, since the shared clients and every service are synchronous, and the graph runs with the library's synchronous stream. The state is read before each call (Runtime §7.7), so a cancel that reaches another replica is seen too | this service |
+| the lease, `steps`, the notes, the answer (Runtime §5) | written by the nodes to the `agent` schema, in the transactions Runtime §7.7 names | this service. The library stores nothing |
+| the answer's check and its one repair (Runtime §7.5) | a node, and an edge taken at most once | this service |
+| a profile's fit to the window (Runtime §3.2) | checked before the graph is started | this service |
+| a call's deadline and its retries (Runtime §7.6) | the caller-side pattern already in use (the Reuse row of Runtime §11) | this service. ponytail: the library's retry rule for a node is not used; one place owns a call's deadline |
+
+Later, each opened as [Roadmap §3](06-roadmap.md#3-the-increments) says, not by this choice:
+
+| Later part | Carried by | Needs first |
+|---|---|---|
+| workers per domain (AG-8) | the library's fan-out: the lead sends one run of the same graph per domain, each with a history of its own. A worker writes its notes into the workspace and returns a line; the lines are gathered into the lead's state | the evidence AG-8 asks for; the worker's id on `steps` and `notes` |
+| a turn that asks its reader something and waits | the library's pause: a node stops, the turn waits in a state of its own, and the reader's word resumes it | the saver, since a pause is resumed from stored state (RQ-8). A word from the reader that the turn need not wait for takes no pause: it is appended to the history before the next call |
+| a turn that survives a restart | the library's saver on PostgreSQL; or no saver: a turn whose lease ended is asked again and starts from the notes it wrote, as Runtime §4 already has it | RQ-8 |
+
+Left out, and why:
+
+| Of the library, and of what is built on it | Why |
+|---|---|
+| the ready agent loop and its middleware (summarising, clearing old results, limits on calls, a to-do list) | The loop's own rules are this design: a hand-off in two steps through the notes, one bound on a step, a budget's end that answers from the notes. Summarising and clearing edit a history that AR-9 keeps as it was sent. [Reference, S6] Run once: the ready loop puts no text of its own before the model, so building beside it costs nothing in window, and a middleware can still be taken singly later |
+| `deepagents` | It brings a workspace of files, sub-agents and tools for both. The workspace here is rows with sources and a format (AG-6), and the profile's nine tools already weigh on a small window (AG-12). [Reference, S6] Run once with one tool given: it offered the model eight more of its own, about 10,600 characters of definitions |
+| the library's long-term store | Notes are rows of the `agent` schema, with their own keys and search ([Memory §7](03-working-memory-ssd.md#7-data-model-and-persistence)) |
+| the saver, in the first version | It stores the state after every step, the history with it: corpus text in a second place, against Runtime §5 |
+| the tracing service, the hosted platform and its client | [Reference, S6] The platform's server is a separate package under another licence (Elastic 2.0); run on one's own machines it needs a licence key and reports usage outward. Nothing of it is needed to run a graph inside a service. Corpus text leaves the deployment only for the gateway's provider ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), C3). The tracing client is installed with the library and sends nothing until it is switched on, by a `LANGSMITH_TRACING` variable, its `LANGCHAIN_` form, or in code. No environment here sets one, and criterion 7 of Runtime §10 checks that nothing leaves |
+
+**What was run.** [Reference, S6] Version 1.3.6 on the services' Python, 3.15, with a scripted model, no network and
+no database: a probe, not kept in the repository. Each line is one check that held:
+
+- a reduced form of the graph above (the model, the tools, a hand-off, a budget on steps) runs to its answer with
+  no saver, and events emitted inside a node reach the caller as they happen;
+- a reply's `replay` value comes back to the next call unchanged, as the gateway's own message and inside the
+  library's message class alike;
+- each request begins with the bytes of the one before it, up to a hand-off; the request after a hand-off holds the
+  new opening only;
+- two calls of one step share one bound; counters end a turn at its budget; the library's own limit stops a graph
+  that passes it;
+- a running graph is cancelled as a task, inside a node;
+- a fan-out to three runs gathers three results;
+- a pause is resumed with a saver and refused without one;
+- with a saver the saved state holds the messages' text. A key marked as not saved is absent from it, and absent
+  again after a resume: a history kept out of the saver cannot be resumed;
+- the saved state of one run is deleted by one call;
+- the graph's own time was about 1.5 ms a step;
+- no connection out of the process was tried.
+
+Not run: the saver for PostgreSQL against a database; the graph under the API's concurrency; anything with a
+provider or a real corpus. The first test of increment A5 is a two-node graph on the services' Python, before anything
+rests on the library; the owner is asked if it fails.
+
+**What it costs.** [Reference, S6] As resolved on 2026-12-24 the library adds 27 packages to the 21 a service of
+this repository has today, all under permissive licences (MIT, Apache 2.0, BSD; one adds MPL 2.0). Among them are
+`langchain-core`, the tracing client and the hosted platform's client; the service calls none of the three.
+Version 1.0 is of October 2025; three minor versions have followed, the last in December 2026. Its stated policy
+keeps a stable interface within a major version and removes one only in the next; within it, a stream's output has
+gained a newer form beside the default one. The pin moves on purpose, with the unit tests of Runtime §10 as its check.
+The count is the graph library's alone: MLflow's tracing package, if RQ-9 takes it, adds 13 more (section 2).
+
+**What it gives, and when.** In the first version the graph is not less code than the loop written by hand: the nodes
+are the same functions. It gives the layout (a node per state, each tested alone, and a picture of the graph drawn from
+the code), the stream, and a turn's trace with no tracing code in the nodes ([section 2](#2-a-turns-trace-and-mlflow)).
+Its weight is in the later parts: the fan-out with gathered results, the pause and the stored state are what would
+otherwise be written here. And the choice is cheap to leave: the nodes are plain functions of this service and the graph
+is a page, so the loop of Runtime §7.2 can be run by hand again without a change to a node.
+
+Alternatives considered for the runtime:
+
+| Alternative | Why not |
+|---|---|
+| The loop written by hand, this set's earlier choice | Near equal for the first version, with no dependency: a turn's trace would be marked by hand, span by span ([section 2](#2-a-turns-trace-and-mlflow)). Workers, a pause and a stored turn would each be built here, and they are the roadmap's parts that a runtime changes the cost of |
+| Pydantic AI | [Reference, S6] The nearest alternative, read from its package and its interface and not run. Version 2.84, MIT. A ready agent loop that is neutral to the provider: it takes a model client of one's own, has limits of its own on requests, tool calls and tokens, and reaches a stored run through another engine (Temporal, DBOS and others). It is lighter: 8 packages over a service's 21. Not taken: its loop is ready-made, so the hand-off in two steps, the bound on a step and a budget's end would be fitted into another's loop, where a graph makes each a node of this service; a stored run means one more engine, with a store or a service of its own; and its second major version came nine months after its first. MLflow's package holds a tracing integration for it too. What the later parts need of it, workers that are gathered and a turn that waits, was not examined. The second choice if the graph library proves a burden |
+| A durable-execution engine under a loop written by hand (Temporal, DBOS) | It answers one later part, a turn that survives a restart, and nothing of the first version. The system already keeps durable work as jobs in PostgreSQL ([ADR 0003](../ssd/adr/0003-orchestration-and-messaging.md)), and a turn asked again starts from its notes with no engine. Read from their package pages only |
+| A provider's own agent kit, or its hosted loop | Built around one provider's interface, where here the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)) and the model may be one with a small window on another server (AG-12). On the package index the two kits looked at are at version 0.x, one of them marked alpha. The row "A hosted agent loop" above gives the rest |
+| Another ecosystem's graph or workflow runtime (Google's ADK, Microsoft's Agent Framework, LlamaIndex Workflows) | Not compared in depth: each was read from its package page only, and none is in use in this repository |
+
+---
+
+## 2. A turn's trace, and MLflow
+
+[Existing] Trace context is part of every contract: it crosses HTTP in `traceparent` and the queue in jobs and events.
+The export of spans over OTLP to a telemetry collector is specified and not built
+([11 §7](../ssd/infrastructure/11-deployment-operations-ssd.md#7-observability)). Corpus text must not appear in a trace
+([11 §6](../ssd/infrastructure/11-deployment-operations-ssd.md#6-security), data protection). No back end for traces
+is named, and MLflow is not in this repository.
+
+MLflow is weighed here as that back end for the agent: a turn as one trace, its steps as spans, read beside the runs
+of the reference flows. How easily a runtime is traced in it is one of the things AG-15 is judged on.
+
+[Reference, S7] What was run: MLflow 3.19 with its tracing switched on for a reduced form of the graph of section 1,
+with a scripted model, a local store and no server.
+
+| Asked | Found |
+|---|---|
+| Is the graph traced with no change to it? | Yes, by one call at the start: a trace per run, a span for the graph and a span per node |
+| Does a model call show as a model span, with its token counts? | Not when the gateway's client is a plain function: the node's span is all there is. Yes in two ways, both run: the client marked with MLflow's decorator and its counts set on the span; or the client written as the graph library's chat-model class, which is traced as a model call with no mark |
+| A tool call? | By the same decorator on the function that executes a call |
+| Does a turn's trace join navigation's and the gateway's? | MLflow gives the `traceparent` header for an outgoing call. A trace joined across services was not run |
+| What does a span record? | Its input and its output. For a node that is the graph's state, the history with it: corpus text was in the stored trace, in every form of the client |
+| Can the text be kept out? | Yes, by a filter that MLflow applies to every span before it is stored. With one that keeps sizes only, no text was left in the stored trace, and the spans and the token counts stayed. Run on the way to MLflow's own store; on the way to a collector it is still to be run |
+| Does MLflow itself call out? | Yes, by default: its own usage telemetry, three attempts at a public address in the run. With `MLFLOW_DISABLE_TELEMETRY=true` there was none |
+| Where do the spans go? | The tracing package keeps no store. It sends to an MLflow server, or over OTLP to a collector; an MLflow server takes OTLP in turn. Read in its source, not run. The package adds 13 packages to the service, under the Apache 2.0 licence |
+
+What follows for the agent:
+
+- **The trace is the graph's.** Tracing is switched on once, when the service starts; no node holds tracing code.
+  The gateway's client and the function that executes a tool call carry one mark each, so that a turn's trace shows
+  its model calls with their token counts and its tool calls by name. The trace is tagged with the turn's and the
+  session's id, so that a turn of Runtime §5 and its trace name each other.
+- **Sizes, not text.** The filter is part of the service and is on wherever tracing is, in every environment: a
+  span keeps names, sizes, durations and token counts. This is the rule of 11 §6 and of Runtime §4, not a choice
+  made here, and the service has no setting that lifts it. Whether a corpus's text may ever be held in the
+  deployment's own traces, as a planted corpus's might when the flows are judged, is RQ-9: a yes amends 11 §6.
+- **Nothing else leaves.** `MLFLOW_DISABLE_TELEMETRY=true` is set in every environment. Criterion 7 of Runtime §10
+  counts the tracing store among the addresses a turn may reach, and no other.
+- **The store is not the agent's.** The architecture names a telemetry collector and its back ends
+  ([01 §10](../ssd/01-target-architecture.md#10-infrastructure-components)); none is deployed with the stack today. The
+  agent exports as 11 §7 says, over OTLP to the collector. Whether an MLflow server stands behind it is RQ-9. With no
+  collector, tracing is off and nothing of this section is needed: the ledger and the metrics of Runtime §4 stand
+  without it.
+
+On this criterion the runtimes of section 1 compare so: the graph library is traced by one call (run); MLflow's
+package holds an integration of the same kind for Pydantic AI (present, not run); a loop written by hand is marked
+by hand, span by span.

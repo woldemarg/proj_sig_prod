@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | AG-2, AG-3, AG-11 and AG-14 accepted on 2026-12-25: the scope and the operations of `navigation` are built ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)). The tools as the model sees them, `notes` and AG-16 are A5's and Proposed |
+| **Status** | AG-2, AG-3, AG-11 and AG-14 accepted on 2026-12-25: the scope and the operations of `navigation` are built ([07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9, [gate](../reports/scope-operations.md)). The tools as the model sees them, `notes` and AG-16 are accepted and are A5's, not built yet |
 | **Owners** | `navigation` (the operations behind the graph tools); `agent` (the tool definitions the model sees, and `notes`) |
 | **Amends** | [07 Navigation](../ssd/services/07-navigation-ssd.md): five new operations, and `POST /search` extended; what the map and a node's details needed is built (A1, A2); [02 Ingestion](../ssd/services/02-ingestion-ssd.md): one lexical function in its contract, and two keys of a document's metadata given a meaning |
 | **Decisions** | AG-2, AG-3, AG-11, AG-14, AG-16 in [Overview §10](00-agent-overview.md#10-decision-register) |
@@ -489,10 +489,11 @@ A node's links in the graph.
 | Input | `node_ref`, `relation` (a relationship name of [10 §2.1](../ssd/infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit`; or `seeds`, `hops`, `relations` |
 | Output | `nodes[]`, `edges[]`, `truncated`, `basis` |
 
-[Existing] as built ([07 §7.4](../ssd/services/07-navigation-ssd.md#74-bounded-expansion)). The agent's uses:
-`BRIDGES` from a community, to learn which domains border it; `RELATED_TO` from a concept; `CO_MENTIONED` from an
-entity, which has no weight, so `facet` by `entity` over the entity's chunks is the weighted form of the same
-question. The tool adds each node's title or name to the answer (T5).
+[Existing] as built ([07 §7.4](../ssd/services/07-navigation-ssd.md#74-bounded-expansion)). The agent's uses: `BRIDGES`
+from a community, to learn which domains border it; `RELATED_TO` from a concept; `CO_MENTIONED` from an entity, which
+has no weight, so `facet` by `entity` over the entity's chunks is the weighted form of the same question. Each node's
+title or name comes with the answer, as its `label` (T5): a chunk's document and an entity's form do today, and a
+concept's and a community's title from increment A5 on.
 
 ### 5.8 `notes`
 
@@ -598,10 +599,10 @@ plain strings; the service builds no query text from them, and the function spli
 configuration. A scoped search needs no function of its own: it keeps of `lexical_search_v1`'s hits those of the scope
 (section 5.3).
 
-**Calls between services.** The agent calls navigation as navigation calls description: `Authorization: Bearer` with a
-service token, `X-Caller: agent`, and the user's identity headers forwarded, so navigation authorises the user's role on
-the corpus and its audit names the person
-([10 §9](../ssd/infrastructure/10-contracts-and-data-models.md#9-http-api-conventions)).
+**Calls between services.** The agent calls navigation with the user's identity headers forwarded, `X-User-Id` and
+`X-User-Roles`, so navigation authorises the user's role on the corpus
+([10 §9](../ssd/infrastructure/10-contracts-and-data-models.md#9-http-api-conventions)), and with the turn's correlation
+id. [Existing] Navigation checks no service token: the network is its boundary, as it is for the proxy's requests.
 
 ### 6.1 The same tools for an outside agent
 
@@ -617,7 +618,7 @@ protocol has no session: what one call must hand to the next is a value in a res
 
 | The protocol asks | Here already | Fixed now, for A5 |
 |---|---|---|
-| what a tool does | an HTTP operation of `navigation` (T7, AG-3), which holds every statement and every rule of the graph | nothing more: a second caller needs a token and a reader's identity, as the agent does |
+| what a tool does | an HTTP operation of `navigation` (T7, AG-3), which holds every statement and every rule of the graph | nothing more: a second caller needs a reader's identity to forward, as the agent does |
 | a name, a description and an input schema per tool | the definitions the loop sends to the gateway, in the same three parts ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) | one **tool catalogue**: per tool its definition, its call of navigation and the form of its result. It is a module of the agent's code that imports nothing of the loop, the workspace, the ledger or the graph library ([Runtime §11](04-agent-runtime-ssd.md#11-implementation-considerations)) |
 | a result a model reads | section 8: short flat JSON, counts first, text marked as text | the form is the catalogue's; the bound on its size, and the time `describe` waits for a description (section 5.2), are arguments: the profile's in the loop, settings of its own in a server |
 | a failure as a result | section 8, point 4: the common error object, with what to do | nothing more |

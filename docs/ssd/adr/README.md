@@ -11,8 +11,9 @@ weighed, the reasoning, the consequences, and its status.
 | **Accepted** | approved by the owner. |
 | **Superseded** | replaced by a later record, which it names. |
 
-The owner accepted ten records on 2026-12-04 and ADR 0009 on 2026-12-07, when they confirmed the interpretation it
-rests on (reading C, PL-50). A record's Status section names any condition that still applies.
+The owner accepted ten records on 2026-12-04 and ADR 0009 on 2026-12-07, when they confirmed the interpretation it rests
+on (reading C, PL-50). ADR 0012 was written and accepted on 2026-12-25. A record's Status section names any condition
+that still applies.
 
 ## Index
 
@@ -29,6 +30,7 @@ rests on (reading C, PL-50). A record's Status section names any condition that 
 | [0009](0009-model-relationship-and-reconciliation-scope.md) | "Model Relationship and Reconciliation" is the node description service | Accepted (2026-12-07): reading C | Stage 7 | — |
 | [0010](0010-graph-navigation-and-visualisation.md) | Read-only backend plus web application; relational traversal first | Accepted (2026-12-04) | Stage 4 | — |
 | [0011](0011-identifiers-profiles-and-reprocessing.md) | Stable identifiers, immutable profiles, reprocessing by campaigns | Accepted (2026-12-04) | Stage 0 | — |
+| [0012](0012-question-answering-agent.md) | Questions over the corpus are answered by an agent, a ninth service | Accepted (2026-12-25) | increment A5 of the [agent's roadmap](../../agent/06-roadmap.md) | the route's chat model (AG-9), by the gate |
 
 ## Decisions inherited from the prototype
 
