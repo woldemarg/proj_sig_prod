@@ -69,6 +69,8 @@ flowchart TB
     RP --> INGA
     RP --> COORD
     RP --> AGA
+    AGA --> NAV
+    AGA --> GW
     NAV --> DESA
     NAV --> GW
     DESA --> GW
@@ -101,10 +103,10 @@ Only the reverse proxy is reachable from outside. `description-api` and `llm-gat
 
 [Proposed, PL-165] The ninth service, the agent ([13](../services/13-agent-ssd.md)), has one online deployable,
 `agent-api`, in a container of its own. Users reach it through the reverse proxy; it keeps its state in the schema
-`agent` of the same PostgreSQL and reaches no model server and no blob store. Its calls of `navigation-api` and
-`llm-gateway` enter the diagram with the turn that makes them. A second deployable of the same service, a server that
-offers the graph tools to outside agents, is foreseen later (section 6.1 of the agent's
-[Toolset](../../agent/01-toolset-ssd.md)).
+`agent` of the same PostgreSQL, reads the graph through `navigation-api` and asks its model through `llm-gateway`, and
+reaches no model server and no blob store. A process that stops leaves its running turns to their leases: they read as
+failed, and their readers ask again. A second deployable of the same service, a server that offers the graph tools to
+outside agents, is foreseen later (section 6.1 of the agent's [Toolset](../../agent/01-toolset-ssd.md)).
 
 ### 2.1 Reference packaging
 

@@ -4,10 +4,11 @@
     "name": "window-200k",
     "config": {
       "route": "agent",
+      "prompt": {"version": 1},
+      "tools": ["search", "read"],
       "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 12000, "read_chars": 20000, "step_chars": 60000, "describe_seconds": 60, "parallel": 4, "output_tokens": 8000},
-      "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000, "notes_chars": 160000, "recall_chars": 6000},
-      "answer": {"language": "question"}
+      "context": {"handoff_tokens": 140000, "chars_per_token": 2.2, "card_chars": 30000, "index_chars": 20000, "notes_chars": 160000, "recall_chars": 6000}
     }
   },
   {
@@ -15,10 +16,11 @@
     "name": "window-64k",
     "config": {
       "route": "agent",
+      "prompt": {"version": 1},
+      "tools": ["search", "read"],
       "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 8000, "read_chars": 16000, "step_chars": 24000, "describe_seconds": 60, "parallel": 4, "output_tokens": 4000},
-      "context": {"handoff_tokens": 40000, "chars_per_token": 2.2, "card_chars": 12000, "index_chars": 8000, "notes_chars": 64000, "recall_chars": 3000},
-      "answer": {"language": "question"}
+      "context": {"handoff_tokens": 40000, "chars_per_token": 2.2, "card_chars": 12000, "index_chars": 8000, "notes_chars": 64000, "recall_chars": 3000}
     }
   },
   {
@@ -26,10 +28,11 @@
     "name": "window-32k",
     "config": {
       "route": "agent",
+      "prompt": {"version": 1},
+      "tools": ["search", "read"],
       "budget": {"steps": 40, "seconds": 600, "tokens": 2000000, "notice": 0.8},
       "limits": {"result_chars": 3000, "read_chars": 6000, "step_chars": 6000, "describe_seconds": 60, "parallel": 4, "output_tokens": 3000},
-      "context": {"handoff_tokens": 19500, "chars_per_token": 2.2, "card_chars": 3000, "index_chars": 2000, "notes_chars": 24000, "recall_chars": 2000},
-      "answer": {"language": "question"}
+      "context": {"handoff_tokens": 19500, "chars_per_token": 2.2, "card_chars": 3000, "index_chars": 2000, "notes_chars": 24000, "recall_chars": 2000}
     }
   }
 ]
