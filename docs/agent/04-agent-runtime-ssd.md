@@ -630,12 +630,12 @@ question already uses.
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
 3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
-   gave it, it is no reference), in 1,200 characters at the most, and answers again with `tool_choice = none`; the
-   message says so, and a reply that is no answer is asked for once more (section 6.3). A second miss is a repaired
-   answer that fails the check again, or no repaired answer at all, because the reply was none, held its marks without
-   the answer, or the gateway failed: an answer is not lost for its marks. The failing marks are removed from the last
-   answer there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by
-   itself; those of a bracket that hold stay in it.
+   gave it, it is no reference, a note's mark is not alone on its line), in 1,200 characters at the most, and answers
+   again with `tool_choice = none`; the message says so, and a reply that is no answer is asked for once more (section
+   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all, because the reply
+   was none, held its marks without the answer, or the gateway failed: an answer is not lost for its marks. The failing
+   marks are removed from the last answer there is, and it is stored with `grounded: false` and their count, each
+   reference of a bracket counted by itself; those of a bracket that hold stay in it.
 4. The stored `answer` keeps the references where the model wrote them, those of one bracket separated by a comma and a
    space: they stay valid in an export and for another client. Beside it the service stores `citations[]` `{n, ref,
    title, document?, chunk_id?}`, the valid references numbered in order of first appearance. `chunk_id` is the chunk a
@@ -653,21 +653,23 @@ question already uses.
    continue it, in their order: a table of several notes is named once, by its first, and a note that two marks reach is
    copied under the first of them alone ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the
    note is in the session's workspace, is not `plan.md` and is not deprecated, or has a note after it that is not; a
-   deprecated note of the chain is left out. A mark that fails is repaired as a citation that fails is. The stored
-   answer keeps the mark, and beside it the service stores what the mark stood for when it was checked: `inclusions[]`
-   `{path, under, title, body}`, one per note, `under` being the path of the mark it stands for, copied with no model
-   call. In the copy each footnote mark is written as the reference it names, by its own note's `sources`: two notes of
-   a chain may give one id to two chunks, and a stored answer and its copies then hold one form of mark. The page and
-   the export show that copy in the mark's place. Its size is bounded by the workspace's: 200 notes of 8,000 characters
-   each at the starting values ([Memory §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200
-   rows in three or four notes. The `answer` event and a turn's read carry the copies whole, so the page shows a table
-   with no second request. ponytail: a copy per answer and no bound of its own, so a table that grows over several turns
-   is stored once per answer; the read carries paths and the bodies come on request when a stored turn's size is
-   measured to matter. A note is live: a later turn may add rows to it, rename it, deprecate it or delete it, and none
-   of that changes an answer already stored. The note's sources met the rule of point 2 when it was written, so an
-   included table adds no source that was not checked. A list of hundreds of rows thus reaches the reader whole through
-   an answer of a page, and no row is copied by the model. On a small window it is the only way to answer with a long
-   list: there a reply holds 3,000 tokens (section 3.2).
+   deprecated note of the chain is left out. The mark of a note that shares its line with anything else, a citation
+   after it or a dash before it, fails too, since the answer would hold a path where its rows should be. A mark that
+   fails is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores
+   what the mark stood for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being
+   the path of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the
+   reference it names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored
+   answer and its copies then hold one form of mark. The page and the export show that copy in the mark's place. Its
+   size is bounded by the workspace's: 200 notes of 8,000 characters each at the starting values ([Memory
+   §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200 rows in three or four notes. The
+   `answer` event and a turn's read carry the copies whole, so the page shows a table with no second request. ponytail:
+   a copy per answer and no bound of its own, so a table that grows over several turns is stored once per answer; the
+   read carries paths and the bodies come on request when a stored turn's size is measured to matter. A note is live: a
+   later turn may add rows to it, rename it, deprecate it or delete it, and none of that changes an answer already
+   stored. The note's sources met the rule of point 2 when it was written, so an included table adds no source that was
+   not checked. A list of hundreds of rows thus reaches the reader whole through an answer of a page, and no row is
+   copied by the model. On a small window it is the only way to answer with a long list: there a reply holds 3,000
+   tokens (section 3.2).
 
 This checks that a source exists and was read. It does not check that the source says what the answer claims. That
 is judged on the reference flows ([Flows §7](05-reference-flows.md#7-how-the-flows-are-judged)) and, per answer, by

@@ -40,6 +40,7 @@ from ig_agent import loop, navigation, prompt
 from ig_agent.profile import LOG_TAIL, NOTE, QUESTION, REPAIR
 from ig_agent.transcript import Answer, Basis, ToolStep, WordsStep
 from ig_common.http import ApiError
+from ig_common.worker import JobFailed
 
 
 def test_a_turn_asks_reads_and_answers_and_its_reader_sees_what_is_kept() -> None:
@@ -430,7 +431,7 @@ def test_an_answer_is_not_lost_where_the_gateway_fails_its_repair() -> None:
 
     def failing(body: dict[str, Any], until: float) -> dict[str, Any]:
         if len(script.sent) == 2:
-            raise ApiError(502, "upstream_error", "the model is out of reach", retryable=True)
+            raise JobFailed("upstream_error", "the model is out of reach", True)
         return script(body, until)
 
     kept, client = Kept(), navigation.Navigation(graph(small))

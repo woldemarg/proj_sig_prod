@@ -16,6 +16,7 @@ from itertools import count
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from ig_common.http import ApiError
+from ig_common.worker import JobFailed
 from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
@@ -489,7 +490,7 @@ def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     cap = longer(turn, state["size"] + turn.tokens(REPAIR), 0)  # the answer may have needed as much
     try:
         change = final(runtime, state, history, cap, 0)
-    except ApiError:  # of the gateway: an answer is not lost for its marks
+    except ApiError, JobFailed:  # of the gateway: an answer is not lost for its marks
         return {}
     return change if answers(change["reply"]) else {}
 
