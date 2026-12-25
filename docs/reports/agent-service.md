@@ -50,7 +50,9 @@ probe stays within its 50. Nothing about the default is decided by it.
 ### Results (2026-12-25)
 
 46 requests that were answered, 0.15 USD at list prices. A first run sent 20 requests that the provider refused, since
-the tool was given no valid key; it measured nothing and is not counted.
+the tool was given no valid key; it measured nothing and is not counted. One value was asked for, `summarized`: by the
+provider's reference its text holds the notes that `updates` would show as well, and a turn that did not think has no
+block under any value.
 
 | Over the turns of calls | `claude-haiku-5-5`, `medium` | `claude-sonnet-5-5`, `medium` | `claude-sonnet-5-5`, `high` |
 |---|---|---|---|
@@ -64,14 +66,16 @@ the tool was given no valid key; it measured nothing and is not counted.
 | seconds a request, median and most | 2.5, 3.8 | 1.9, 2.9 | 1.9, 3.3 |
 | USD | 0.006 | 0.088 | 0.056 |
 
+The third run cost less than the second, since it began with the prefix the second had put in the cache.
+
 | # | Read | |
 |---|---|---|
 | 1 | not met by either model: 7 of 11 turns, and none | rules 2 and 3 decide |
 | 2 | does not apply: no turn held a thinking block without its text | `updates` is not asked for, and no beta header is sent |
-| 3 | applies to both: where a model thought, it showed it | `summarized` stands, and the canvas rests on `content` for the other turns |
+| 3 | applies to both. The first model showed each of its 7 blocks; the second had none to show, so that a block of it shows text is the provider's reference's word and was not seen here | `summarized` stands, and the canvas rests on `content` for the other turns |
 | 4 | both models take one value | `summarized` is the default in the gateway's code, for a request with tools on a route that thinks |
 | 5 | holds: 10 of 10 replays accepted, 15 of 15 turns sent back as they came, 10 of 10 later requests read the cache, 5 of 5 exchanges ended in a text | the adapter stands |
-| 6 | not met: at `high` no turn thought either. The other parts of rule 5 hold again | a thinking block of `claude-sonnet-5-5` sent back is read in that model's first live exchange, before gate 3 |
+| 6 | not met: at `high` no turn thought either, and the tool's own line for it, "a thinking block goes back in one of them at least", fails in both runs of that model. The other parts of rule 5 hold again | that a thinking block of `claude-sonnet-5-5` shows its text and is taken back is read in that model's first live exchange, before gate 3 |
 
 **What it means for the page.** On easy questions a turn often has nothing to show beside its calls: 2 of 11 turns on the
 first model, 5 and 3 of 10 on the second. Both said a sentence before the first set of calls and tended to leave it out

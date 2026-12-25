@@ -9,8 +9,8 @@ The routes file is one the gateway takes, with the caller `agent` and the route 
 tokens come from the variables it names. The folder, outside the repository, gets each request as the provider was sent
 it with the answer as it came (`wire/<n>.json`), and a line for each request in `rounds.jsonl`. Every request is paid
 for: they are counted over all runs into the folder, and the 241st is refused before it is sent. The blocks asked for
-run in their order, the first five by default; what the folder holds is then judged and printed, exit code 1 when a rule
-that was read does not hold. `judge` in their place sends nothing.
+run in their order, the first five by default, and E6 alone; what the folder holds is then judged and printed, exit code
+1 when a rule that was read does not hold. `judge` in their place sends nothing.
 
 An assistant turn goes back exactly as the gateway returned it. Whether the provider was sent back what it had answered
 is read from the wire: the answer's blocks are put together from its events here, without the SDK the adapter uses.
@@ -348,9 +348,10 @@ def judged(folder: Path) -> bool:
     uncached = [line for line in later if not line.get("cached_prompt_tokens")]
     rules = {  # how many hold, of how many
         "every request that replays a turn is accepted": (len(replays) - len(refused), len(replays)),
-        "every exchange of E1, E2, E4, E6 ends in a text": (sum(ends), len(ends)),
-        "every turn goes back as it came, thinking among them": (compared - unlike if thought else 0, compared),
-        "every later request of E1, E2, E6 reads the cache": (len(later) - len(uncached), len(later)),
+        f"every exchange of {', '.join(LOOPS)} ends in a text": (sum(ends), len(ends)),
+        "every turn goes back as it came": (compared - unlike, compared),
+        "a thinking block goes back in one of them at least": (min(thought, 1), min(compared, 1)),
+        f"every later request of {', '.join(CACHED)} reads the cache": (len(later) - len(uncached), len(later)),
         f"{CAP} requests at most": (min(len(wires), CAP), len(wires)),
         "every answer asked for without tools is a whole text": (sum(asked), len(asked)),
     }
@@ -382,7 +383,7 @@ def judged(folder: Path) -> bool:
     shares = []
     for key, those in loops.items():
         for before, line in zip(those, those[1:], strict=False):
-            if key[0] in ("E1", "E2") and before["status"] == line["status"] == 200:
+            if key[0] in CACHED and before["status"] == line["status"] == 200:
                 shares.append(line["cached_prompt_tokens"] / before["prompt_tokens"])
     if shares:
         print(
@@ -426,6 +427,8 @@ def main() -> int:
     served = config.backends[config.routes[route].backend].type
     if served != "anthropic":  # the record, the cap and the judge are of that provider's client and its events
         raise SystemExit(f"route {route} is served by an {served} backend, whose requests are not recorded")
+    if "E6" in names and len(names) > 1:  # its cap, its count of turns and its system text are the whole run's
+        raise SystemExit("E6 is run alone")
     (out / "wire").mkdir(parents=True, exist_ok=True)
     wire = Wire(out / "wire")
 

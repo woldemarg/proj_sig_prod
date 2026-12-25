@@ -70,6 +70,12 @@ def test_the_probe_reads_ten_turns_of_calls_for_what_they_show_and_stops_at_its_
         assert shown in capsys.readouterr().out
         wires = sorted((out / "wire").iterdir())
         assert len(wires) == 15 and all(rounds.INTENT.strip() in wire.read_text(encoding="utf-8") for wire in wires)
+        for beside in (["E1", "E6"], ["E6", "E6"]):  # its cap, its count and its system text are the run's
+            monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), *beside])
+            with pytest.raises(SystemExit, match="E6 is run alone"):
+                rounds.main()
+        assert len(list((out / "wire").iterdir())) == 15
+        monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "E6"])
         monkeypatch.setattr(rounds, "PROBE", 4)
         with pytest.raises(SystemExit, match="the cap of 19 requests is spent"):
             rounds.main()
@@ -88,7 +94,8 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         assert "FAILS  every later request of E1, E2, E6 reads the cache (0 of 44)" in said and said.count("FAILS") == 1
         assert "holds  every request that replays a turn is accepted (81 of 81)" in said
         assert "holds  every exchange of E1, E2, E4, E6 ends in a text (32 of 32)" in said
-        assert "holds  every turn goes back as it came, thinking among them (110 of 110)" in said
+        assert "holds  every turn goes back as it came (110 of 110)" in said
+        assert "holds  a thinking block goes back in one of them at least (1 of 1)" in said
         assert "holds  240 requests at most (184 of 184)" in said
         assert "holds  every answer asked for without tools is a whole text (20 of 20)" in said
         assert "accepted: {'4 of 4 strict': True, '0 of 4 strict': True, '2 of 4 strict': True}" in said
@@ -117,7 +124,7 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         path = out / "wire" / f"{number}.json"
         path.write_text(path.read_text().replace("toolu_", "other_"))
     rounds.judged(out)
-    assert "holds  every turn goes back as it came, thinking among them (116 of 116)" in capsys.readouterr().out
+    assert "holds  every turn goes back as it came (116 of 116)" in capsys.readouterr().out
     wires = sorted((out / "wire").glob("*.json"))
     assert len(wires) == 190 and "x-api-key" not in wires[0].read_text().lower()
 
@@ -142,10 +149,7 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
     wire = json.loads(path.read_text())
     wire["request"]["messages"][1]["content"][0]["signature"] = "another"
     path.write_text(json.dumps(wire))
-    assert (
-        not rounds.judged(out)
-        and "FAILS  every turn goes back as it came, thinking among them (115 of 116)" in capsys.readouterr().out
-    )
+    assert not rounds.judged(out) and "FAILS  every turn goes back as it came (115 of 116)" in capsys.readouterr().out
 
     with (out / "rounds.jsonl").open("a") as file:  # a replayed turn refused, by the gateway: nothing was sent
         line = {"block": "E1", "exchange": "1", "round": 2, "run": 0, "wire": None, "replays": 1, "status": 400}
@@ -153,11 +157,13 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
     rounds.judged(out)
     said = capsys.readouterr().out
     assert "FAILS  every request that replays a turn is accepted (85 of 86)" in said
-    assert "thinking among them (115 of 116)" in said
+    assert "every turn goes back as it came (115 of 116)" in said
     for path in (out / "wire").iterdir():
         path.write_text(path.read_text().replace('"thinking"', '"musing"'))
     rounds.judged(out)
-    assert "FAILS  every turn goes back as it came, thinking among them (0 of 116)" in capsys.readouterr().out
+    said = capsys.readouterr().out  # neither the turns nor the answers hold a thinking block now
+    assert "FAILS  a thinking block goes back in one of them at least (0 of 1)" in said
+    assert "FAILS  every turn goes back as it came (115 of 116)" in said
 
 
 def test_a_later_request_is_one_of_a_later_round_that_was_answered(
@@ -228,7 +234,7 @@ def test_a_request_is_sent_again_or_without_strictness_as_its_refusal_says_and_a
         path.unlink()
     capsys.readouterr()
     assert rounds.judged(tmp_path / "none")  # nothing to read is no failure, and nothing holds
-    assert capsys.readouterr().out.count("unread") == 6
+    assert capsys.readouterr().out.count("unread") == 7
     usage["prompt_tokens"] = rounds.LEAST - 1
     with pytest.raises(SystemExit, match="fewer than 6144 tokens"):
         sent.clear()

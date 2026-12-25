@@ -120,7 +120,7 @@ def message(body: dict[str, Any]) -> dict[str, Any] | Response:
     text = SUMMARY.format(words=len(read)) if model == "summary" else f"An answer to {len(read)} words."
     if calls:
         text = "A look at what is there."
-    elif model == "agent" and (named := re.search(r"chunk:\d+", " ".join(read))):
+    elif model == "agent" and (named := re.search(r"chunk:\d+", " ".join(b.get("content") or "" for b in blocks))):
         text += f" It rests on one passage [{named[0]}]."
     reply = [] if model in ("refuse", "empty") else text.split(" ")  # a line break stays inside its word
     kept = reply[: cap - thought]

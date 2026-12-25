@@ -167,7 +167,8 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_to_the_provide
     assert [result["tool_use_id"] for result in rest[3]["content"]] == [c["id"] for c in two["tool_calls"]]
     assert [result["content"] for result in rest[3]["content"]] == ["result 0", "result 1"]  # in the calls' order
     logged = " ".join(record.getMessage() for record in caplog.records)
-    assert "chat route=agent" in logged and "result 0" not in logged and "How many" not in logged
+    assert "chat route=agent" in logged
+    assert not any(text in logged for text in ("result 0", "How many", "A thought", "A look at"))
 
 
 def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -233,7 +234,8 @@ def test_a_request_with_tools_sends_them_strict_with_their_choice_and_marks_what
 def test_the_script_s_text_cites_the_first_chunk_its_results_name(ask: Ask) -> None:
     """What a test of the agent's citations rests on."""
     found = [RESULTS[0] | {"content": "document:7 chunk:12"}, RESULTS[1] | {"content": "chunk:3"}]
-    message, _ = turn(ask(ASK | {"messages": [MORE, TURN, *found], "tool_choice": "none"})[0])
+    asked = [{"role": role, "content": "Cite as in [chunk:9]."} for role in ("system", "user")]
+    message, _ = turn(ask(ASK | {"messages": [*asked, TURN, *found], "tool_choice": "none"})[0])
     assert message["content"].endswith("It rests on one passage [chunk:12].")
 
 
