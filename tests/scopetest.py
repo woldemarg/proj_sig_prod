@@ -1,0 +1,69 @@
+"""The corpus that the tests of a scope and of the operations on one read (07 §7.5; plan A3.1, A3.2)."""
+
+from types import SimpleNamespace
+from typing import Any
+
+import psycopg
+from ingestiontest import add
+from navigationtest import shared
+from pgtest import connect
+
+WORDS = ["alp", "beta", "AB-14", "AB-14.02/C", "gam", "none"]
+
+
+def holding(url: str) -> SimpleNamespace:
+    """`shared` with words in its texts, and documents whose metadata carries the two keys in every form: `a` a date
+    and a kind, `b` a date of another form and a kind that is no string; `d1` to `d6` one chunk each, of concept k2."""
+    m = shared(url)
+    texts = {m.a0: "alpha AB-14.02/C", m.a1: "beta gamma", m.a2: "Alphabet", m.b0: "beta AB-14C", m.b1: "alpha beta"}
+    keys: list[dict[str, Any]] = [
+        {"date": "2024-02-30", "kind": "letter"},  # a day its month does not have sorts inside its month
+        {"date": "2024-13-01", "kind": "k" * 33},  # no month 13; a kind too long
+        {"date": 20240101, "kind": ""},
+        {"date": ["2024-01-01"], "kind": {"a": 1}},
+        {"date": "2024-01-01 ", "kind": "k" * 32},
+        {},
+    ]
+    with connect(url, "ingestion") as conn:
+        extra = [add(conn, f"d{n}", [0], texts=["gamma"], metadata=keys[n - 1])[0] for n in range(1, 7)]
+        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = ANY(%s)", (extra,))
+    with connect(url) as admin:
+        for chunk, text in texts.items():
+            admin.execute("UPDATE ingestion.chunks SET text = %s WHERE chunk_id = %s", (text, chunk))
+        for name, metadata in (
+            ("a", '{"date": "2024-01-15", "kind": "report"}'),
+            ("b", '{"date": "15.01.2024", "kind": 7}'),
+        ):
+            admin.execute("UPDATE ingestion.documents SET metadata = %s WHERE external_id = %s", (metadata, name))
+        admin.cursor().executemany(
+            "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
+            " VALUES ('c', %s, %s, 1, 0.5, 1)",
+            [(chunk, m.k2) for chunk in extra],
+        )
+    return SimpleNamespace(**vars(m), extra=extra)
+
+
+def grown(admin: psycopg.Connection, documents: int) -> None:
+    """So many documents of five current chunks each beside what the corpus holds, on tables without statistics."""
+    [(profile, embedding)] = admin.execute(
+        "SELECT chunking_profile, embedding_profile FROM ingestion.document_versions LIMIT 1"
+    ).fetchall()
+    admin.execute(
+        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, metadata) SELECT 'c',"
+        " 'n' || g, 't', 1, jsonb_build_object('date', '2024-01-01', 'kind', 'k' || g %% 20)"
+        " FROM generate_series(1, %s) g",
+        (documents,),
+    )
+    admin.execute(
+        "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state,"
+        " chunking_profile, embedding_profile) SELECT document_id, 1, md5(external_id) || md5(external_id), 'ready',"
+        " %s, %s FROM ingestion.documents WHERE external_id LIKE 'n%%'",
+        (profile, embedding),
+    )
+    admin.execute(
+        "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal, section_id,"
+        " text, token_count, char_start, char_end, batch_seq) SELECT 'c', d.document_id, 1, %s, g,"
+        " (SELECT min(section_id) FROM ingestion.sections), 'common text', 1, 0, 1, 1"
+        " FROM ingestion.documents d, generate_series(1, 5) g WHERE d.external_id LIKE 'n%%'",
+        (profile,),
+    )

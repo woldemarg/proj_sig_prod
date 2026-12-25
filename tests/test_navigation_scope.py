@@ -7,10 +7,8 @@ import logging
 import random
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
-import psycopg
 import pytest
 import scopes
 import yaml
@@ -18,46 +16,14 @@ from fastapi.routing import APIRoute
 from ig_common import http
 from ig_navigation import scope, scoped
 from ingestiontest import READER, add
-from navigationtest import C, client, continued, planned, shared
+from navigationtest import C, client, continued, planned
 from pgtest import connect, needs_database
 from psycopg.rows import dict_row
 from pydantic import ValidationError
+from scopetest import WORDS, grown, holding
 
 CHUNK, ENTITY = "chunk:1", "entity:1"
-WORDS = ["alp", "beta", "AB-14", "AB-14.02/C", "gam", "none"]
 CONTRACT = Path(__file__).parents[1] / "docs" / "ssd" / "contracts" / "navigation.openapi.yaml"
-
-
-def holding(url: str) -> SimpleNamespace:
-    """`shared` with words in its texts, and documents whose metadata carries the two keys in every form: `a` a date
-    and a kind, `b` a date of another form and a kind that is no string; `d1` to `d6` one chunk each, of concept k2."""
-    m = shared(url)
-    texts = {m.a0: "alpha AB-14.02/C", m.a1: "beta gamma", m.a2: "Alphabet", m.b0: "beta AB-14C", m.b1: "alpha beta"}
-    keys: list[dict[str, Any]] = [
-        {"date": "2024-02-30", "kind": "letter"},  # a day its month does not have sorts inside its month
-        {"date": "2024-13-01", "kind": "k" * 33},  # no month 13; a kind too long
-        {"date": 20240101, "kind": ""},
-        {"date": ["2024-01-01"], "kind": {"a": 1}},
-        {"date": "2024-01-01 ", "kind": "k" * 32},
-        {},
-    ]
-    with connect(url, "ingestion") as conn:
-        extra = [add(conn, f"d{n}", [0], texts=["gamma"], metadata=keys[n - 1])[0] for n in range(1, 7)]
-        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = ANY(%s)", (extra,))
-    with connect(url) as admin:
-        for chunk, text in texts.items():
-            admin.execute("UPDATE ingestion.chunks SET text = %s WHERE chunk_id = %s", (text, chunk))
-        for name, metadata in (
-            ("a", '{"date": "2024-01-15", "kind": "report"}'),
-            ("b", '{"date": "15.01.2024", "kind": 7}'),
-        ):
-            admin.execute("UPDATE ingestion.documents SET metadata = %s WHERE external_id = %s", (metadata, name))
-        admin.cursor().executemany(
-            "INSERT INTO graph.chunk_concepts (corpus_id, chunk_id, concept_id, activation, weight, assigned_batch_seq)"
-            " VALUES ('c', %s, %s, 1, 0.5, 1)",
-            [(chunk, m.k2) for chunk in extra],
-        )
-    return SimpleNamespace(**vars(m), extra=extra)
 
 
 def read(url: str, run: str | None, asked: dict[str, Any]) -> tuple[set[int], dict[str, Any], list[dict[str, Any]]]:
@@ -66,10 +32,10 @@ def read(url: str, run: str | None, asked: dict[str, Any]) -> tuple[set[int], di
         conn.row_factory = dict_row  # type: ignore[assignment]  # as the API reads
         found = scope.compiled(conn, "c", run, scope.Scope.model_validate(asked))  # type: ignore[arg-type]
         rows = conn.execute(f"WITH {found.ctes} SELECT chunk_id FROM scope", found.params).fetchall()
-        size = scope.sized(conn, found)  # type: ignore[arg-type]
+        [size] = conn.execute(f"WITH {found.ctes} SELECT * FROM scope_size", found.params).fetchall()
     chunks = [row["chunk_id"] for row in rows]  # type: ignore[call-overload]
     assert len(chunks) == len(set(chunks))  # each once
-    return set(chunks), size.model_dump(), [r.model_dump(by_alias=True) for r in found.resolved]
+    return set(chunks), size, [r.model_dump(by_alias=True) for r in found.resolved]
 
 
 # The grammar.
@@ -310,32 +276,6 @@ def test_every_fragment_reads_by_an_index_on_tables_with_and_without_statistics(
         planned(url, statements)
 
 
-def grown(admin: psycopg.Connection, documents: int) -> None:
-    """So many documents of five current chunks each beside what the corpus holds, on tables without statistics."""
-    [(profile, embedding)] = admin.execute(
-        "SELECT chunking_profile, embedding_profile FROM ingestion.document_versions LIMIT 1"
-    ).fetchall()
-    admin.execute(
-        "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version, metadata) SELECT 'c',"
-        " 'n' || g, 't', 1, jsonb_build_object('date', '2024-01-01', 'kind', 'k' || g %% 20)"
-        " FROM generate_series(1, %s) g",
-        (documents,),
-    )
-    admin.execute(
-        "INSERT INTO ingestion.document_versions (document_id, document_version, content_hash, state,"
-        " chunking_profile, embedding_profile) SELECT document_id, 1, md5(external_id) || md5(external_id), 'ready',"
-        " %s, %s FROM ingestion.documents WHERE external_id LIKE 'n%%'",
-        (profile, embedding),
-    )
-    admin.execute(
-        "INSERT INTO ingestion.chunks (corpus_id, document_id, document_version, chunking_profile, ordinal, section_id,"
-        " text, token_count, char_start, char_end, batch_seq) SELECT 'c', d.document_id, 1, %s, g,"
-        " (SELECT min(section_id) FROM ingestion.sections), 'common text', 1, 0, 1, 1"
-        " FROM ingestion.documents d, generate_series(1, 5) g WHERE d.external_id LIKE 'n%%'",
-        (profile,),
-    )
-
-
 @needs_database
 def test_no_clause_loops_over_the_corpus_on_tables_without_statistics(url: str) -> None:
     """Broad clauses over 30,000 chunks, each inside two seconds: a loop over the clause's list for each chunk, which
@@ -357,7 +297,9 @@ def test_no_clause_loops_over_the_corpus_on_tables_without_statistics(url: str) 
         sizes = []
         for clause in clauses:
             asked = scope.Scope.model_validate({"all": [clause]})
-            sizes.append(scope.sized(conn, scope.compiled(conn, "c", m.r1, asked)).chunks)  # type: ignore[arg-type]
+            found = scope.compiled(conn, "c", m.r1, asked)  # type: ignore[arg-type]
+            [size] = conn.execute(f"WITH {found.ctes} SELECT chunks FROM scope_size", found.params).fetchall()
+            sizes.append(size["chunks"])  # type: ignore[call-overload]
     assert sizes == [30_000, 30_000, 30_010, 1_500, 30_004, 10, 0, 10]
 
 

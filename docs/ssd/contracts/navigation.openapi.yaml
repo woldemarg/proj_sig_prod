@@ -735,7 +735,6 @@ paths:
     post:
       tags: [search]
       operationId: facetChunks
-      x-implemented-in: A3
       description: >
         (`reader`) The scope's chunks counted over one dimension (docs/agent/01-toolset-ssd.md §5.5). `chunks` counts
         the scope's chunks that belong to the item; `share` is that over the scope's chunks; `of_item` is that over the

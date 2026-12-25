@@ -7,9 +7,9 @@ set operation hashes or sorts its inputs, so the time grows with what the clause
 planner's to choose, and on a table without statistics, as after a first load, it loops over one for each row of the
 other: twenty seconds and more on 50,000 chunks.
 
-It compiles to the common table expressions a statement begins with, the last one `scope (chunk_id, document_id)`, read
-once and first (`MATERIALIZED`). Each clause is constant text with bound parameters: nothing a request holds reaches a
-statement's text.
+It compiles to the common table expressions a statement begins with: `scope (chunk_id, document_id)`, read once and
+first (`MATERIALIZED`), and `scope_size`, its size in one row. Each clause is constant text with bound parameters:
+nothing a request holds reaches a statement's text.
 """
 
 import uuid
@@ -27,7 +27,7 @@ DAY = "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
 REFERENCES, WORDS = 200, 20  # at most in a clause
 
 
-def _sendable(text: str) -> str:
+def sendable(text: str) -> str:
     if "\0" in text:  # no text of the database holds one
         raise ValueError("a text holds no NUL character")
     return text
@@ -36,16 +36,18 @@ def _sendable(text: str) -> str:
 def _item(text: str) -> str:
     if sum(ch.isalpha() or ch.isdecimal() for ch in text) < 3:  # what the index keeps: not `²`, nor `½`
         raise ValueError("an item has three letters or digits at least")
-    return _sendable(text)
+    return sendable(text)
 
 
 Member = Annotated[
     str, StringConstraints(pattern=f"^((chunk|concept|community):[1-9][0-9]*|document:{UUID})$")
 ]  # what a chunk may belong to
 EntityRef = Annotated[str, StringConstraints(pattern="^entity:[1-9][0-9]*$")]
+ChunkRef = Annotated[str, StringConstraints(pattern="^chunk:[1-9][0-9]*$")]
+DocumentRef = Annotated[str, StringConstraints(pattern=f"^document:{UUID}$")]  # not a node of the graph
 IsoDate = Annotated[str, StringConstraints(pattern=DAY)]
 Item = Annotated[str, StringConstraints(min_length=3, max_length=100, pattern=r"^\S+$"), AfterValidator(_item)]
-Word = Annotated[str, StringConstraints(min_length=1, max_length=32), AfterValidator(_sendable)]
+Word = Annotated[str, StringConstraints(min_length=1, max_length=32), AfterValidator(sendable)]
 
 
 class Strict(BaseModel):
@@ -127,19 +129,20 @@ DOCUMENTS = f"""(
                 THEN metadata->>'kind' END COLLATE "C" AS kind
     FROM ingestion_api.documents_v1 WHERE corpus_id = %(corpus)s
 )"""
+# The communities `{ids}` and those under them, in the served run.
+UNDER = """SELECT unnest({ids}::bigint[]) UNION ALL
+            SELECT community_id FROM analytics_api.communities_v1
+            WHERE run_id = %(run)s AND parent_id = ANY({ids}::bigint[])"""
 # The chunks that belong to the nodes `{ids}` of each kind, current or not: a community of level 2 through those under
-# it, in the served run.
+# it.
 BELONGING = {
     "document": f"SELECT chunk_id FROM ingestion_api.chunks_v1 WHERE {CURRENT} AND document_id = ANY({{ids}}::uuid[])",
     "chunk": "SELECT unnest({ids}::bigint[]) AS chunk_id",
     "concept": "SELECT chunk_id FROM graph_api.chunk_concepts_v1"
     " WHERE corpus_id = %(corpus)s AND concept_id = ANY({ids}::bigint[])",
-    "community": """SELECT k.chunk_id
+    "community": f"""SELECT k.chunk_id
         FROM analytics_api.community_members_v1 m JOIN graph_api.chunk_concepts_v1 k USING (corpus_id, concept_id)
-        WHERE m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.community_id IN (
-            SELECT unnest({ids}::bigint[]) UNION ALL
-            SELECT community_id FROM analytics_api.communities_v1
-            WHERE run_id = %(run)s AND parent_id = ANY({ids}::bigint[]))""",
+        WHERE m.corpus_id = %(corpus)s AND m.run_id = %(run)s AND m.community_id IN ({UNDER})""",
 }
 LINKED = """SELECT chunk_id FROM graph_api.chunk_entities_v1
     WHERE corpus_id = %(corpus)s AND entity_id = ANY({ids}::bigint[]) AND link_type = ANY({links}::text[])"""
@@ -149,12 +152,13 @@ HELD = f"SELECT DISTINCT 'document:' || document_id AS ref FROM ingestion_api.ch
 
 @dataclass(frozen=True)
 class Compiled:
-    """A scope's statement: its common table expressions, their parameters, and the references read as others."""
+    """A scope's statement: its common table expressions, their parameters, the references read as others, and the ids
+    of the nodes that its clauses name, by kind: alone or inside `any`, since a `not` names nothing."""
 
     ctes: str
     params: dict[str, Any]
     resolved: list[Resolved]
-    dated: bool
+    named: dict[str, list[str]]
 
 
 def leaves(clause: Leaf | Dated | Kind | AnyOf | Not) -> list[Leaf | Kind]:
@@ -215,12 +219,15 @@ def compiled(conn: http.Conn, corpus: str, run: uuid.UUID | None, scope: Scope) 
     """The scope's statement on the corpus's current chunks, its nodes read under the served run `run`.
 
     With a `dated` clause it has two steps: `base`, the chunks of the other clauses, and `scope`, those of documents
-    within the range. The documents a range leaves out for want of a date are counted from `base`, and no clause is
-    read twice."""
+    within the range. The documents a range leaves out for want of a date, the size's `undated`, are counted from
+    `base`, and no clause is read twice."""
     params: dict[str, Any] = {"corpus": corpus, "run": run}
-    named = [leaf for clause in scope.all for leaf in leaves(clause) if isinstance(leaf, In | Mentions)]
-    refs = [ref for leaf in named for ref in (leaf.in_ if isinstance(leaf, In) else leaf.mentions)]
-    read = current(conn, corpus, run, list(dict.fromkeys(refs)))
+
+    def references(clauses: list[Any]) -> list[str]:
+        named = [leaf for clause in clauses for leaf in leaves(clause) if isinstance(leaf, In | Mentions)]
+        return [ref for leaf in named for ref in (leaf.in_ if isinstance(leaf, In) else leaf.mentions)]
+
+    read = current(conn, corpus, run, list(dict.fromkeys(references(scope.all))))
 
     def bound(value: Any) -> str:
         name = f"s{len(params)}"
@@ -266,22 +273,15 @@ def compiled(conn: http.Conn, corpus: str, run: uuid.UUID | None, scope: Scope) 
         sets = " EXCEPT ".join([" INTERSECT ".join(kept or [f"(SELECT chunk_id FROM ({chosen}) c)"]), *left])
         once = f"SELECT DISTINCT chunk_id FROM ({sets}) c"
         chosen = f"SELECT k.chunk_id, k.document_id FROM {OF_CHUNKS.format(chunks=once)}"
-    ctes = f"scope AS MATERIALIZED ({chosen})"
+    ctes, undated = f"scope AS MATERIALIZED ({chosen})", ""
     if ranges:
         within = f"SELECT document_id FROM {DOCUMENTS} d WHERE {' AND '.join(ranges)}"
         ctes = f"""base AS MATERIALIZED ({chosen}), scope AS MATERIALIZED (
             SELECT chunk_id, document_id FROM base
             INTERSECT SELECT k.chunk_id, k.document_id FROM {OF_DOCUMENTS.format(documents=within)})"""
-    resolved = [Resolved.model_validate({"from": ref, "to": to}) for ref, to in read.items() if to != [ref]]
-    return Compiled(ctes, params, resolved, bool(ranges))
-
-
-def sized(conn: http.Conn, scope: Compiled) -> ScopeSize:
-    """The scope's chunks and their documents; with a `dated` clause, the documents of the other clauses that carry no
-    date."""
-    counts = "count(*) AS chunks, count(DISTINCT document_id) AS documents"
-    if scope.dated:
         dateless = f"SELECT document_id FROM {DOCUMENTS} d WHERE date IS NULL"
-        counts += f", (SELECT count(*) FROM (SELECT document_id FROM base INTERSECT {dateless}) b) AS undated"
-    [row] = conn.execute(f"WITH {scope.ctes} SELECT {counts} FROM scope", scope.params).fetchall()
-    return ScopeSize(**row)
+        undated = f", (SELECT count(*) FROM (SELECT document_id FROM base INTERSECT {dateless}) b) AS undated"
+    size = f"SELECT count(*) AS chunks, count(DISTINCT document_id) AS documents{undated} FROM scope"
+    named = ids(references([clause for clause in scope.all if not isinstance(clause, Not)]))
+    resolved = [Resolved.model_validate({"from": ref, "to": to}) for ref, to in read.items() if to != [ref]]
+    return Compiled(f"{ctes}, scope_size AS ({size})", params, resolved, named)
