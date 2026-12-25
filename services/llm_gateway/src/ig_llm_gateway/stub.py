@@ -23,6 +23,9 @@ The model `agent` runs a script of tool calls over a request's tools, told by th
 call of the first tool, once its result is there two calls in one turn, the first tool's and the last one's, then text;
 text at once where the request's choice is `none`. A call's arguments are its schema's least value (`filled`), and a
 turn leads with a thinking block where the request thinks.
+
+`POST /v1/chat/completions` is the OpenAI chat API's, for the `openai` backend type: the same answers, whole, streamed
+or in error, in that API's shape (`completion`), each message with a field of the server's own, `reasoning`.
 """
 
 import asyncio
@@ -44,6 +47,7 @@ from ig_common import http, logs, settings
 THINKING = 5  # the tokens of the `think` model's thinking block, which count toward `max_tokens`
 OVERLOADED = {"type": "error", "error": {"type": "overloaded_error", "message": "the stub's error"}}
 RECORDED = Path(__file__).with_name("recorded.sse")
+STOPS = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls", "refusal": "content_filter"}
 
 SUMMARY = (
     "The passages hold {words} words between them. This text stands in for their summary, since the stub is no model;"
@@ -169,6 +173,59 @@ def events(answer: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     return out + [("message_stop", {"type": "message_stop"})]
 
 
+def completion(body: dict[str, Any]) -> dict[str, Any] | Response:
+    """The OpenAI chat API's answer to `body`: what `message` answers to the same request, in that API's shape."""
+    turns: list[dict[str, Any]] = []
+    for sent in body["messages"]:
+        if sent["role"] != "tool":
+            turns.append({"role": sent["role"], "content": sent.get("content") or ""})
+        elif isinstance(turns[-1]["content"], list):
+            turns[-1]["content"].append({"content": sent["content"]})
+        else:
+            turns.append({"role": "user", "content": [{"content": sent["content"]}]})
+    asked = {"model": body["model"], "max_tokens": body["max_tokens"], "messages": turns}
+    if tools := body.get("tools"):
+        functions = [tool["function"] for tool in tools]
+        schemas = [{"name": function["name"], "input_schema": function["parameters"]} for function in functions]
+        asked |= {"tools": schemas, "tool_choice": {"type": body["tool_choice"]}}
+    answer = message(asked | {"thinking": {"type": "disabled"}})
+    if isinstance(answer, Response):
+        return answer
+    said: dict[str, Any] = {"role": "assistant", "content": None, "reasoning": "A thought."}
+    for block in answer["content"]:
+        if block["type"] == "text":
+            said["content"] = block["text"]
+        elif block["type"] == "tool_use":
+            function = {"name": block["name"], "arguments": json.dumps(block["input"])}
+            said.setdefault("tool_calls", []).append({"id": block["id"], "type": "function", "function": function})
+    prompt, output = answer["usage"]["input_tokens"], answer["usage"]["output_tokens"]
+    return {
+        "id": answer["id"],
+        "object": "chat.completion",
+        "created": 0,
+        "model": answer["model"],
+        "choices": [{"index": 0, "message": said, "finish_reason": STOPS[answer["stop_reason"]]}],
+        "usage": {
+            "prompt_tokens": prompt,
+            "completion_tokens": output,
+            "total_tokens": prompt + output,
+            "prompt_tokens_details": {"cached_tokens": 0},
+        },
+    }
+
+
+def chunks(answer: dict[str, Any], usage: bool) -> list[dict[str, Any]]:
+    """`answer` as an OpenAI-compatible server streams it, with a last chunk of the `usage` where it was asked for."""
+    [choice] = answer["choices"]
+    words = (choice["message"]["content"] or "").split(" ")
+    deltas = [{"role": "assistant", "content": ""}]
+    deltas += [{"content": (" " if i else "") + word} for i, word in enumerate(words) if word]
+    shared = {"id": answer["id"], "object": "chat.completion.chunk", "created": 0, "model": answer["model"]}
+    out = [shared | {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]} for delta in deltas]
+    out.append(shared | {"choices": [{"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}]})
+    return out + ([shared | {"choices": [], "usage": answer["usage"]}] if usage else [])
+
+
 async def played(stream: str) -> AsyncIterator[str]:
     """The events of a recorded event stream, one at a time."""
     for block in filter(None, stream.split("\n\n")):
@@ -218,14 +275,33 @@ def create(dimensions: int, replay: Path | None = None) -> FastAPI:
             return http.events(played(RECORDED.read_text(encoding="utf-8")))
         sent = events(answer)
         texts = [i for i, (_, data) in enumerate(sent) if data.get("delta", {}).get("type") == "text_delta"]
-        if model in ("break", "fail", "pause"):
-            sent = sent[: texts[0] + 1] + ([("error", OVERLOADED)] if model == "fail" else [])
-        elif model == "fail-first":
-            sent = sent[:1] + [("error", OVERLOADED)]
+        return streamed(model, [http.event(json.dumps(data), name) for name, data in sent], texts, "error")
 
-        async def streamed() -> AsyncIterator[str]:
-            for name, data in sent:
-                yield http.event(json.dumps(data), name)
+    @app.post("/v1/chat/completions", response_model=None)
+    async def completions(request: Request) -> dict[str, Any] | Response:
+        body = await request.json()
+        app.state.asked.append(body)
+        if body["model"] == "slow":
+            await asyncio.sleep(2)
+        answer = completion(body)
+        if not body.get("stream") or isinstance(answer, Response):
+            return answer
+        parts = chunks(answer, body.get("stream_options", {}).get("include_usage", False))
+        texts = [i for i, part in enumerate(parts) if part["choices"] and part["choices"][0]["delta"].get("content")]
+        sent = [http.event(json.dumps(part)) for part in parts] + [http.event("[DONE]")]
+        return streamed(body["model"], sent, texts, None)
+
+    def streamed(model: str, sent: list[str], texts: list[int], error: str | None) -> Response:
+        """The events `sent`, whose texts are at `texts`, as the stream of `model`: one that fails does so with an event
+        named `error`."""
+        if model in ("break", "fail", "pause"):
+            sent = sent[: texts[0] + 1] + ([http.event(json.dumps(OVERLOADED), error)] if model == "fail" else [])
+        elif model == "fail-first":
+            sent = sent[:1] + [http.event(json.dumps(OVERLOADED), error)]
+
+        async def playing() -> AsyncIterator[str]:
+            for event in sent:
+                yield event
             if model == "break":
                 raise ConnectionError("the stub breaks the stream")  # the server drops the connection
             if model == "pause":
@@ -235,7 +311,7 @@ def create(dimensions: int, replay: Path | None = None) -> FastAPI:
                     app.state.left.set()
                     raise
 
-        return http.events(streamed())
+        return http.events(playing())
 
     @app.get("/health")
     def health() -> dict[str, str]:

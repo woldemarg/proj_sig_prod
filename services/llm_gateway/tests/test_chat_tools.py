@@ -255,7 +255,7 @@ def test_a_finished_turn_may_be_empty_and_has_nothing_to_send_back(ask: Ask) -> 
     """The caller asks on: a retry would answer the same, and the turn is not refused content."""
     message, finish = turn(ask(model="empty")[0])
     assert (finish, message) == ("stop", {"role": "assistant", "content": ""})
-    thought = chat.turned(provided("end_turn", "thinking"), "first")
+    thought = chat.answered(provided("end_turn", "thinking"), "first", tools=True)
     assert (thought.finish, thought.text, thought.replay) == ("stop", "", None)
 
 
@@ -301,29 +301,29 @@ def test_every_way_a_turn_with_tools_stops_is_mapped_and_only_a_finished_one_giv
         message = provided(stop, *(("text", "tool_use") if end != "stop" else ("text",)))
         if end in ("content_rejected", "upstream_error"):
             with pytest.raises(ApiError) as failed:
-                chat.turned(message, "first")
+                chat.answered(message, "first", tools=True)
             assert (failed.value.code, failed.value.retryable) == (end, None), stop  # None: the code's own (10 §7)
             continue
-        answer = chat.turned(message, "first")
+        answer = chat.answered(message, "first", tools=True)
         assert (answer.finish, answer.text) == (end, "Some text."), stop
         assert bool(answer.calls) == (end == "tool_calls")
         whole = {"role": "assistant", "content": [BLOCKS["text"], *([BLOCKS["tool_use"]] if answer.calls else [])]}
         assert answer.replay == (None if end == "length" else whole)  # one cut in the middle of a call cannot go back
-    [call] = chat.turned(provided("tool_use", "tool_use"), "first").calls
+    [call] = chat.answered(provided("tool_use", "tool_use"), "first", tools=True).calls
     assert call.function.arguments == '{"é": 1.5, "a": null}'
 
 
-@pytest.mark.parametrize(("stop", "block"), [("tool_use", "text"), ("end_turn", "tool_use")])
-def test_a_turn_whose_calls_and_stop_disagree_is_an_upstream_error(stop: str, block: str) -> None:
+def test_a_turn_s_calls_tell_it_and_one_that_stopped_for_a_call_it_lacks_did_not_finish() -> None:
+    assert chat.answered(provided("end_turn", "text", "tool_use"), "first", tools=True).finish == "tool_calls"
     with pytest.raises(ApiError) as failed:
-        chat.turned(provided(stop, "text", block), "first")
+        chat.answered(provided("tool_use", "text"), "first", tools=True)
     assert failed.value.code == "upstream_error"
 
 
 def test_a_call_whose_input_is_no_object_prints_nothing_of_it(recwarn: pytest.WarningsRecorder) -> None:
     odd = provided("tool_use", "tool_use")
     odd.content[0].input = [1, 2]  # type: ignore[union-attr, assignment]
-    [call] = chat.turned(odd, "first").calls  # the caller's check refuses it
+    [call] = chat.answered(odd, "first", tools=True).calls  # the caller's check refuses it
     assert call.function.arguments == "[1, 2]" and not recwarn.list
 
 

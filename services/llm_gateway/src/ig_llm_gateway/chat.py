@@ -2,7 +2,7 @@
 the provider's Messages API through its official SDK, and the provider's answer and failures in the gateway's terms.
 
 Each backend has a client of its own, with the SDK's retries off: one attempt per backend (08 §7, rule 2). The SDK is
-built on another HTTP library than the gateway's embeddings client, so the two share nothing. `temperature` is never
+built on another HTTP library than the gateway's own client, so the two share nothing. `temperature` is never
 sent, since the model refuses a value other than its default; the route's effort and thinking mode are. Only text
 reaches the caller: thinking blocks are dropped, whole or streamed. A request with tools is answered whole with the
 model's calls and, as `replay`, its turn as the provider sent it, thinking included, which goes back as it came. The SDK
@@ -12,7 +12,7 @@ logs every request's body at debug level, so its logger is held at info: no body
 import json
 import logging
 from collections.abc import AsyncGenerator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Literal, cast
 
 import anthropic
@@ -27,41 +27,24 @@ from anthropic.types import (
 )
 from ig_common.http import ApiError
 
-from ig_llm_gateway.wire import CalledFunction, ChatMessage, Finish, Tool, ToolCall
+from ig_llm_gateway.answers import Answer, Piece, finished, limited, misconfigured, shapeless, turned
+from ig_llm_gateway.wire import CalledFunction, ChatMessage, Tool, ToolCall
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 Thinking = Literal["disabled", "adaptive"]
 CONFIGURATION = {"authentication_error", "billing_error", "permission_error", "not_found_error"}  # 401, 402, 403, 404
 INVALID = {"invalid_request_error", "request_too_large"}  # 400, 413
-LENGTH = {"max_tokens", "model_context_window_exceeded"}  # thinking shares the cap, so text may not have come
-STOP = {"end_turn", "stop_sequence"}  # a finished answer: any other stop with text did not finish (a pause, a tool)
+STOPS = {
+    "end_turn": "stop",
+    "stop_sequence": "stop",
+    "max_tokens": "length",  # thinking shares the cap, so text may not have come
+    "model_context_window_exceeded": "length",
+    "refusal": "content_filter",
+    "tool_use": "tool_calls",
+}
 SPENT = {"enforced_spend_limit_reached", "contract_spend_limit_reached"}  # requests fail until access resumes
 CACHED: CacheControlEphemeralParam = {"type": "ephemeral"}
 logging.getLogger("anthropic").setLevel(logging.INFO)
-
-
-class Empty(ApiError):
-    """A completion without text, which the route's next backend may give (08 §7, rule 3)."""
-
-    def __init__(self, backend: str) -> None:
-        super().__init__("content_rejected", f"backend {backend} answered no text")
-
-
-@dataclass(frozen=True)
-class Piece:
-    """Text of the message `id` of `model`: the whole text, or a streamed part of it."""
-
-    id: str
-    model: str
-    text: str
-
-
-@dataclass(frozen=True)
-class Answer(Piece):
-    finish: Finish
-    usage: dict[str, int]  # prompt_tokens, completion_tokens, total_tokens and, when reported, cached_prompt_tokens
-    calls: list[ToolCall] = field(default_factory=list)
-    replay: dict[str, Any] | None = None  # the provider's message of a finished turn, in a request with tools
 
 
 def client(base_url: str, key: str) -> anthropic.AsyncAnthropic:
@@ -130,31 +113,13 @@ def failure(error: anthropic.APIError, backend: str) -> ApiError:
     if kind == "timeout_error" or status == 504:
         return ApiError("upstream_timeout", f"backend {backend} timed out")
     if kind in CONFIGURATION or status in (401, 402, 403, 404):  # the gateway's configuration, not the request
-        return ApiError("upstream_error", f"backend {backend} refused the gateway's key or model", retryable=False)
+        return misconfigured(backend)
     if kind in INVALID or status in (400, 413):
         details = {"status": status} if status >= 400 else None  # an error inside a stream has the stream's 200
         return ApiError("invalid_request", f"backend {backend} rejected the request", details)
     if kind == "rate_limit_error" or status == 429:
-        after = error.response.headers.get("Retry-After", "")
-        spent = error.error_code in SPENT
-        message = f"backend {backend} " + ("reached its spend limit" if spent else "is rate limiting")
-        retry = {"Retry-After": after if after.isdigit() else "1"}
-        return ApiError("rate_limited", message, retryable=not spent, headers=retry)
+        return limited(backend, error.response.headers.get("Retry-After"), error.error_code in SPENT)
     return ApiError("upstream_error", f"backend {backend} failed")
-
-
-def declined(backend: str) -> ApiError:
-    return ApiError("content_rejected", f"the model of backend {backend} declined the request")
-
-
-def ended(stop: str | None, text: bool, backend: str) -> Finish:
-    """The finish of a message that stopped for `stop` with or without `text`: a refusal is `content_rejected`, and a
-    completion without text that the cap did not cut is `Empty`."""
-    if stop == "refusal":
-        raise declined(backend)
-    if stop not in LENGTH and not text:
-        raise Empty(backend)
-    return "stop" if stop in STOP else "length"
 
 
 def counted(fresh: int, read: int | None, written: int | None, output: int) -> dict[str, int]:
@@ -164,33 +129,20 @@ def counted(fresh: int, read: int | None, written: int | None, output: int) -> d
     return usage | ({"cached_prompt_tokens": read} if read is not None else {})
 
 
-def read(message: Message) -> tuple[str, dict[str, int]]:
-    """The text of `message`, and its usage."""
-    text = "".join(block.text for block in message.content if block.type == "text")
-    used = message.usage
+def stopped(reason: str | None) -> str | None:
+    """A provider's stop reason in the words of `answers`."""
+    return STOPS.get(reason or "", reason)
+
+
+def answered(message: Message, backend: str, tools: bool) -> Answer:
+    """`message`, the whole answer to a request with `tools` or without, in the gateway's terms."""
+    said = Piece(message.id, message.model, "".join(block.text for block in message.content if block.type == "text"))
+    stop, used = stopped(message.stop_reason), message.usage
     cached, written = used.cache_read_input_tokens, used.cache_creation_input_tokens
-    return text, counted(used.input_tokens, cached, written, used.output_tokens)
-
-
-def answered(message: Message, backend: str) -> Answer:
-    """`message` in the gateway's terms."""
-    text, usage = read(message)
-    return Answer(message.id, message.model, text, ended(message.stop_reason, bool(text), backend), usage)
-
-
-def turned(message: Message, backend: str) -> Answer:
-    """`message`, a turn of a request with tools, in the gateway's terms: its text, its calls and its replay. One that
-    the cap cut, which may be inside a call, has its text alone; a finished one may have none of them. A stop this
-    adapter does not know, or none, is a turn that did not finish: an upstream error, which the caller may retry."""
-    stop = message.stop_reason
-    if stop == "refusal":
-        raise declined(backend)
-    if stop != "tool_use" and stop not in STOP | LENGTH:
-        raise ApiError("upstream_error", f"the turn of backend {backend} did not finish: {stop}")
-    text, usage = read(message)
-    if stop in LENGTH:
-        return Answer(message.id, message.model, text, "length", usage)
-    calls = [
+    usage = counted(used.input_tokens, cached, written, used.output_tokens)
+    if not tools:
+        return Answer(said.id, said.model, said.text, finished(stop, bool(said.text), backend), usage)
+    calls = (
         ToolCall(
             id=block.id,
             type="function",
@@ -198,12 +150,9 @@ def turned(message: Message, backend: str) -> Answer:
         )
         for block in message.content
         if block.type == "tool_use"
-    ]
-    if bool(calls) != (stop == "tool_use"):
-        raise shapeless(backend)
+    )
     blocks = [block.to_dict(warnings=False) for block in message.content]  # a warning would print the model's words
-    replay = {"role": "assistant", "content": blocks} if text or calls else None
-    return Answer(message.id, message.model, text, "tool_calls" if calls else "stop", usage, calls, replay)
+    return turned(said, stop, usage, calls, {"role": "assistant", "content": blocks}, backend)
 
 
 @dataclass(frozen=True)
@@ -241,10 +190,6 @@ class Call:
         return sent
 
 
-def shapeless(backend: str) -> ApiError:
-    return ApiError("upstream_error", f"backend {backend} answered in another shape")
-
-
 async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> Answer:
     """One attempt at `call` on `backend`; with tools it is read as a stream, so that a long turn does not wait on a
     silent connection. The SDK does not check an answer's shape: a body that is no JSON, or JSON without a message's
@@ -252,8 +197,8 @@ async def complete(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
     try:
         if call.tools:
             async with sdk.messages.stream(**call.arguments()) as events:
-                return turned(await events.get_final_message(), backend)
-        return answered(await sdk.messages.create(**call.arguments()), backend)
+                return answered(await events.get_final_message(), backend, tools=True)
+        return answered(await sdk.messages.create(**call.arguments()), backend, tools=False)
     except anthropic.APIError as error:
         raise failure(error, backend) from None
     except ValueError, LookupError, AttributeError, TypeError, AssertionError:  # what the SDK trips on
@@ -265,7 +210,7 @@ async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
     finish and the usage, its text empty. It fails as `complete` does, also after text came: an error event, a broken,
     shapeless or unfinished stream, a refusal. Closing it closes the provider's stream."""
     begun: Message | None = None
-    stopped: RawMessageDeltaEvent | None = None
+    end: RawMessageDeltaEvent | None = None
     text = False
     try:
         async with await sdk.messages.create(**call.arguments(), stream=True) as events:
@@ -273,7 +218,7 @@ async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
                 if event.type == "message_start":
                     begun = event.message
                 elif event.type == "message_delta":
-                    stopped = event  # its usage is cumulative
+                    end = event  # its usage is cumulative
                 elif event.type == "content_block_delta" and event.delta.type == "text_delta" and event.delta.text:
                     if begun is None:
                         raise shapeless(backend)
@@ -283,20 +228,14 @@ async def streamed(sdk: anthropic.AsyncAnthropic, backend: str, call: Call) -> A
         raise failure(error, backend) from None
     except ValueError, AttributeError, TypeError:
         raise shapeless(backend) from None
-    if begun is None or stopped is None:
+    if begun is None or end is None:
         raise ApiError("upstream_error", f"the stream of backend {backend} ended before its message did")
-    start, end = begun.usage, stopped.usage  # the end's input counts, where given, are the final ones
+    start, final = begun.usage, end.usage  # the end's input counts, where given, are the final ones
 
     def last(name: str) -> Any:
-        return getattr(start, name) if getattr(end, name) is None else getattr(end, name)
+        return getattr(start, name) if getattr(final, name) is None else getattr(final, name)
 
     usage = counted(
-        last("input_tokens"), last("cache_read_input_tokens"), last("cache_creation_input_tokens"), end.output_tokens
+        last("input_tokens"), last("cache_read_input_tokens"), last("cache_creation_input_tokens"), final.output_tokens
     )
-    yield Answer(begun.id, begun.model, "", ended(stopped.delta.stop_reason, text, backend), usage)
-
-
-def falls_back(error: ApiError) -> bool:
-    """Whether the route's next backend is tried after `error` (08 §7, rule 3): never on a refusal or a rejected
-    request."""
-    return isinstance(error, Empty) or error.code in ("upstream_error", "upstream_timeout")
+    yield Answer(begun.id, begun.model, "", finished(stopped(end.delta.stop_reason), text, backend), usage)

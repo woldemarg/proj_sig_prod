@@ -117,7 +117,7 @@ projects have different route sets and release cycles ([ADR 0008](../adr/0008-ll
 | `fallback` | chat only: further (`backend`, `model`) pairs; not tried for a request with tools (section 7, rule 3) |
 | `max_tokens` | chat only. [Proposed] The most a request may ask for; a request above it is `invalid_request`, so a caller cannot run up the provider's bill (section 4; PL-86) |
 | `context_tokens` | chat only. [Proposed, PL-160] The window of the route's model, in tokens, which `GET /v1/routes` lists beside `max_tokens`: an agent plans by both how much it may send and ask for. Of a route with a `fallback` it is the smallest window of its models, since any of them may answer a request without tools. The gateway checks neither a request's size nor the number itself: it is the deployment's statement about its model. Required of a route that names the caller `agent` |
-| `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) |
+| `effort`, `thinking` | chat only. [Proposed] The provider's effort level (`low` to `max`) and its thinking mode (`disabled` or `adaptive`; the chat model accepts `disabled` up to effort `high`), sent with every request of the route (PL-62) to an `anthropic` backend; an `openai` one is sent neither (PL-162). Every chat route states both, since its backend or a fallback may be of either type |
 | `dimensions`, `normalize`, `query_prefix`, `passage_prefix`, `max_input_tokens`, `max_batch` | embeddings only |
 | `callers` | services allowed to use the route: `ingestion`, `navigation`, `description` or, [Proposed, PL-160] ahead of its service, `agent` ([the agent's design](../../agent/04-agent-runtime-ssd.md)) |
 
@@ -146,9 +146,10 @@ stays, so a corpus bound to it keeps embedding; under `qwen3` there is no Gemini
 
 Backend types. [Proposed] `type` is `openai`, an OpenAI-compatible HTTP endpoint, `anthropic`, the Anthropic
 Messages API, or `vertex`, Vertex AI's publisher models. A backend type is one adapter (section 4). The `anthropic`
-adapter serves chat only, since the provider serves no embeddings; a chat adapter for `openai` arrives with the first
-self-hosted chat server, so until then a chat route names an `anthropic` backend and an embeddings route an `openai`
-or a `vertex` one (PL-62).
+adapter serves chat only, since the provider serves no embeddings, and the `vertex` one embeddings only: a chat route
+names an `anthropic` or an `openai` backend and an embeddings route an `openai` or a `vertex` one, and a route's
+fallbacks may be of another type than its first (PL-62, PL-162). No deployment of the repository names an `openai`
+chat backend yet; the stub is the one server the adapter has met.
 
 [Proposed, PL-109] The `vertex` adapter serves embeddings only. Its `base_url` is the region's publisher-models
 address with the project in it (`https://<region>-aiplatform.googleapis.com/v1/projects/<project>/locations/<region>/publishers/google/models`,
@@ -276,11 +277,31 @@ What it maps back:
 |---|---|
 | `stop_reason` `end_turn` or `stop_sequence` | `finish_reason = stop` |
 | `stop_reason` `max_tokens`, also when no text came (thinking shares the cap); [Proposed] `model_context_window_exceeded` alike, and, in a request without tools, `pause_turn` or `tool_use` with text, a turn that did not finish (PL-86) | `finish_reason = length` |
-| [Proposed, PL-161] `stop_reason` `tool_use`, in a request with tools | `finish_reason = tool_calls`, with or without text |
+| [Proposed, PL-161] in a request with tools, `stop_reason` `tool_use`, or `end_turn` or `stop_sequence` of a turn that holds calls (PL-162) | `finish_reason = tool_calls`, with or without text |
 | [Proposed, PL-161] any other `stop_reason`, or none, in a request with tools: the arguments never fitted the schema, or a reason this version does not know | `502 upstream_error`, retryable, with no call: a turn that did not finish runs nothing |
 | `stop_reason` `refusal` | before any byte: `422 content_rejected`; after the first: an `error` event with `content_rejected` |
 | no text and another stop reason (an empty completion) | the next backend of the route's `fallback`; with none left, `422 content_rejected`. [Proposed, PL-161] In a request with tools, `finish_reason = stop` with an empty `content` |
 | usage | the Messages usage under the names above: `prompt_tokens` counts every input token, those read from or written to the provider's cache included; `completion_tokens` counts the output tokens, thinking included; `cached_prompt_tokens` the input read from the cache |
+
+Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's shape, so a request is one
+`POST {base_url}/chat/completions` over the gateway's own HTTP client, field for field:
+
+- the messages in their places, `system` ones too; `max_tokens`; `temperature`, when the request has it; with tools,
+  `tools` as they came and `tool_choice`;
+- a turn with a `replay` goes back as that object, the server's own message with every field it sent, so a server's own
+  field, such as its reasoning, returns to it;
+- not sent: the route's `effort` and `thinking`, a tool result's `is_error`, whose text says it, and any mark that a
+  tool is strict, since which servers enforce a schema differs and the caller checks the arguments;
+- beside the key, the headers of the caller's correlation id and trace context (GW-12);
+- a stream asks for its usage (`stream_options.include_usage`). A request with tools is not read as a stream: the
+  route's read timeout bounds the whole turn.
+
+A `finish_reason` of `stop` and `length` is passed on; `content_filter`, or a text in the message's own `refusal` field,
+is `content_rejected`; and a turn of calls is `tool_calls` also where the server ends it with `stop`, as some do.
+Everything else follows the table above: any other end of a turn with tools is `upstream_error`, and an answer without
+text an empty completion. Failures follow the table below by their status. A server that reports no usage is counted as
+zero tokens. Servers differ in how they write a stream: only a line break ends a line of it, `[DONE]` ends it where it
+comes, and the chunk of the usage may name neither an id nor choices.
 
 **Error mapping**
 
@@ -292,9 +313,9 @@ What it maps back:
 | body or batch above the limit | 413 | `payload_too_large` | false |
 | the model returned no content and no fallback is left, or refused before the first byte | 422 | `content_rejected` | false |
 | route at `max_concurrency`; provider answered 429 | 429 | `rate_limited` | true, with `Retry-After`; [Proposed] false when the provider says a spend limit is reached (PL-62) |
-| provider rejected the request as invalid (4xx other than 408 and 429; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
-| provider error, connection failure, or provider authentication failure (an `anthropic` backend: also 402 and 404) | 502 | `upstream_error` | true (false for authentication and, on an `anthropic` backend, for 402 and 404) |
-| provider timeout | 504 | `upstream_timeout` | true |
+| provider rejected the request as invalid (a 4xx not named below or above; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
+| provider error, connection failure, or a provider's 401, 402, 403 or 404: a wrong key or model name (402 and 404 of any backend type: PL-162) | 502 | `upstream_error` | true (false for those four) |
+| provider timeout, its 408 and 504 included | 504 | `upstream_timeout` | true |
 | [Proposed, PL-96] an embedding route's backend cannot be reached (no connection) | 503 | `dependency_unavailable` | true |
 
 [Proposed] An `anthropic` backend's failures are mapped by the SDK's exception class and the provider's error type,
@@ -446,7 +467,8 @@ In the Compose project's base file the `summary` route names the stub, which ans
 no model. [Proposed, PL-138] Its text is a valid answer under the prompt's versions 2 and 3, in English: a profile of
 version 3 whose `language` is of another script fails its check on the stub, which is the check working. [Proposed,
 PL-161] Its model `agent` runs a script of tool calls over the tools it is sent: one call, two calls in one turn, then
-text, each told by the request alone.
+text, each told by the request alone. [Proposed, PL-162] It gives the same answers in the OpenAI chat shape, at that
+API's own path.
 
 ---
 
