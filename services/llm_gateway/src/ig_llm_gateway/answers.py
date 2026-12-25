@@ -103,7 +103,7 @@ def failure(response: httpx.Response, backend: str) -> ApiError:
     status = response.status_code
     if status == 429:
         return limited(backend, response.headers.get("Retry-After"))
-    if status == 408:
+    if status in (408, 504):
         return ApiError("upstream_timeout", f"backend {backend} timed out")
     if status in (401, 402, 403, 404):
         return misconfigured(backend)

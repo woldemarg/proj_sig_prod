@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -151,8 +152,10 @@ def test_a_stream_is_the_whole_answer_in_parts_with_the_usage_asked_for_and_last
         ("empty", (422, "content_rejected", False), True),
         ("error:400:bad", (400, "invalid_request", False), False),
         ("error:401:key", (502, "upstream_error", False), True),
+        ("error:402:pay", (502, "upstream_error", False), True),
         ("error:404:model", (502, "upstream_error", False), True),  # the gateway's configuration, not the request
         ("error:408:late", (504, "upstream_timeout", True), True),
+        ("error:504:late", (504, "upstream_timeout", True), True),
         ("error:429:rate", (429, "rate_limited", True), False),
         ("error:500:api", (502, "upstream_error", True), True),
         ("slow", (504, "upstream_timeout", True), True),
@@ -229,7 +232,7 @@ async def answer(handler: Callable[[httpx.Request], httpx.Response], stream: boo
     """The adapter's answer from a server that is `handler`, to a request with tools or to a streamed text."""
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         timeouts = {"connect": 1, "read": 1, "write": 1, "pool": 1}
-        server = openai_chat.Server(client, "first", "http://server/v1", "k1", timeouts)
+        server = openai_chat.Server(client, "first", "http://server/v1", "k1", timeouts, {})
         if not stream:
             return await openai_chat.complete(server, {"model": "m", "tools": TOOLS})
         return [piece async for piece in openai_chat.streamed(server, {"model": "m"})]
@@ -273,6 +276,34 @@ def test_every_way_a_turn_with_tools_stops_is_mapped_and_only_a_finished_one_giv
     whole = {"role": "assistant", "content": None} | message
     assert given.replay == (None if end == "length" or not message else whole)
     assert given.usage == {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+
+def test_the_input_that_a_server_read_from_its_cache_is_counted() -> None:
+    usage = {"prompt_tokens": 7, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 5}}
+    assert openai_chat.counted(usage) == {
+        "prompt_tokens": 7,
+        "completion_tokens": 3,
+        "total_tokens": 10,
+        "cached_prompt_tokens": 5,
+    }
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_server_gets_the_request_s_correlation_id_and_trace_context(stream: bool) -> None:
+    gone: list[httpx.Request] = []
+
+    def keeping(request: httpx.Request) -> httpx.Response:
+        gone.append(request)
+        text = part("Some text.") + part(stop="stop") + DONE
+        return httpx.Response(200, text=text) if stream else said("stop", {"content": "Some text."})(request)
+
+    config = api.Config.model_validate(routed("http://server"))
+    trace = {"traceparent": f"00-{'a' * 32}-{'b' * 16}-01", "X-Correlation-Id": str(uuid.uuid4())}
+    with TestClient(api.create(config, ENVIRON, 65536, httpx.MockTransport(keeping))) as client:
+        response = client.post("/v1/chat/completions", headers=AS_AGENT | trace, json=ASK | {"stream": stream})
+    assert response.status_code == 200, response.text
+    [sent] = gone
+    assert {name: sent.headers[name] for name in trace} == trace and sent.headers["Authorization"] == "Bearer k1"
 
 
 def test_the_key_goes_in_the_request_s_header_and_an_empty_list_of_calls_does_not_go(ask: Ask) -> None:
@@ -359,6 +390,8 @@ def test_a_character_that_ends_a_line_elsewhere_ends_no_event() -> None:
         (part("Some") + 'data: {"error": {"message": "x"}}\n\n', "upstream_error"),
         (part("Some") + part(stop="stop", error={"message": "x"}) + DONE, "upstream_error"),
         (part("Some") + "data: what is this\n\n", "upstream_error"),
+        (part("Some") + part(stop="stop", usage="none") + DONE, "upstream_error"),
+        (part("Some") + part(stop="stop", usage={"prompt_tokens": "many"}) + DONE, "upstream_error"),
         (part(choices=[{"index": 0, "delta": {"refusal": "No."}}]) + part(stop="stop") + DONE, "content_rejected"),
     ],
 )

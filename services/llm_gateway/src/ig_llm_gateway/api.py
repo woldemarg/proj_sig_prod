@@ -201,6 +201,7 @@ class Record:
     caller: Caller
     correlation_id: str
     trace_id: str | None
+    headers: dict[str, str]  # its correlation id and trace context, for a provider that takes them (GW-12)
     provider: str  # the route's backend and model until a backend answers
     model: str
     outcome: str = "internal_error"
@@ -420,6 +421,7 @@ class Gateway:
             caller,
             correlation_id,
             trace[1] if len(trace) == 4 else None,
+            {"X-Correlation-Id": correlation_id} | ({"traceparent": traceparent} if traceparent else {}),
             route.backend if route else "-",
             route.model if route else "-",
         )
@@ -443,12 +445,15 @@ class Gateway:
             extra={"correlation_id": record.correlation_id, "trace_id": record.trace_id},
         )
 
-    def attempt(self, backend: str, model: str, route: ChatRoute, body: ChatRequest) -> Attempt:
-        """The attempt at `body` on `backend`'s `model`, translated for its type: nothing is sent yet."""
+    def attempt(
+        self, backend: str, model: str, route: ChatRoute, body: ChatRequest, headers: dict[str, str]
+    ) -> Attempt:
+        """The attempt at `body` on `backend`'s `model`, translated for its type: nothing is sent yet. The `anthropic`
+        provider takes no trace context, so `headers` go to an `openai` backend alone."""
         timeouts = route.timeouts.model_dump()
         if self.config.backends[backend].type == "openai":
             base_url = self.config.backends[backend].base_url
-            server = openai_chat.Server(self.client, backend, base_url, self.keys[backend], timeouts)
+            server = openai_chat.Server(self.client, backend, base_url, self.keys[backend], timeouts, headers)
             sent = openai_chat.translated(model, body)
             return Attempt(
                 backend, partial(openai_chat.complete, server, sent), partial(openai_chat.streamed, server, sent)
@@ -469,10 +474,11 @@ class Gateway:
         sdk = self.chats[backend]
         return Attempt(backend, partial(chat.complete, sdk, backend, call), partial(chat.streamed, sdk, backend, call))
 
-    def prepared(self, body: ChatRequest, caller: Caller) -> tuple[ChatRoute, list[Attempt]]:
-        """Chat route `body.model` for `caller`, and the attempts at `body` on its backends in order. A request with
-        tools has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule 3)."""
-        route = self.admitted(body.model, ChatRoute, caller)
+    def prepared(self, body: ChatRequest, record: Record) -> tuple[ChatRoute, list[Attempt]]:
+        """Chat route `body.model` for the caller of `record`, and the attempts at `body` on its backends in order. A
+        request with tools has the route's own backend alone: a turn goes back to the model that wrote it (08 §7, rule
+        3)."""
+        route = self.admitted(body.model, ChatRoute, record.caller)
         if body.max_tokens is None:  # the provider has no default
             raise ApiError("invalid_request", "a chat request needs max_tokens")
         if body.max_tokens > route.max_tokens:
@@ -482,7 +488,7 @@ class Gateway:
         backends = [(route.backend, route.model)]
         if not body.tools:
             backends += [(other.backend, other.model) for other in route.fallback]
-        return route, [self.attempt(backend, model, route, body) for backend, model in backends]
+        return route, [self.attempt(backend, model, route, body, record.headers) for backend, model in backends]
 
     def fall_back(self, key: str, backend: str, error: ApiError, last: bool, correlation_id: str) -> None:
         """`error` of `backend` on route `key`, counted, and raised unless the route's next backend may answer (08 §7,
@@ -493,16 +499,17 @@ class Gateway:
         message = "route %s: backend %s failed with %s; the next backend"
         log.warning(message, key, backend, error.code, extra={"correlation_id": correlation_id})
 
-    async def complete(self, body: ChatRequest, caller: Caller, correlation_id: str) -> ChatResponse:
+    async def complete(self, body: ChatRequest, record: Record) -> ChatResponse:
         """The route's backends in order, the next one tried only after a failure that allows it (08 §7, rule 3)."""
-        route, attempts = self.prepared(body, caller)
+        route, attempts = self.prepared(body, record)
         with self.flight(body.model, route.max_concurrency):
             for number, attempt in enumerate(attempts, 1):
                 try:
                     answer = await attempt.complete()
                     break
                 except ApiError as error:
-                    self.fall_back(body.model, attempt.backend, error, number == len(attempts), correlation_id)
+                    last = number == len(attempts)
+                    self.fall_back(body.model, attempt.backend, error, last, record.correlation_id)
         return ChatResponse(
             id=answer.id,
             object="chat.completion",
@@ -530,7 +537,7 @@ class Gateway:
         current: AsyncGenerator[Piece] | None = None  # the backend's stream being read
         sent = False
         try:
-            route, attempts = self.prepared(body, record.caller)
+            route, attempts = self.prepared(body, record)
             with self.flight(body.model, route.max_concurrency):
                 for number, attempt in enumerate(attempts, 1):
                     pieces = current = attempt.streamed()
@@ -678,11 +685,11 @@ def create(
     async def chat_completions(
         request: Request, body: ChatRequest, caller: Authenticated, traceparent: Traceparent = None
     ) -> ChatResponse | Response:
-        """The completion, from the route's first backend that answers. The provider takes no trace context."""
+        """The completion, from the route's first backend that answers."""
         record = gateway.record("chat", body.model, caller, request.state.correlation_id, traceparent)
         if body.stream:
             return await opened(request, gateway.stream(body, record))
-        return await served(request, record, gateway.complete(body, caller, record.correlation_id))
+        return await served(request, record, gateway.complete(body, record))
 
     @app.post(
         "/v1/embeddings",
@@ -694,11 +701,8 @@ def create(
         request: Request, body: EmbeddingsRequest, caller: Authenticated, traceparent: Traceparent = None
     ) -> EmbeddingsResponse | Response:
         """One vector per input, in input order. Embedding routes have no fallback."""
-        headers = {"X-Correlation-Id": request.state.correlation_id} | (
-            {"traceparent": traceparent} if traceparent else {}
-        )
         record = gateway.record("embeddings", body.model, caller, request.state.correlation_id, traceparent)
-        return await served(request, record, gateway.embed(body, caller, headers))
+        return await served(request, record, gateway.embed(body, caller, record.headers))
 
     @app.get("/v1/routes", tags=["introspection"], responses=http.errors(400, 401), response_model_exclude_none=True)
     def routes(caller: Authenticated) -> Routes:
