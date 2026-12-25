@@ -709,7 +709,7 @@ server are one code path with two callers.
 
 Acceptance criteria:
 
-The criteria are read on the gate's corpus: a copy of the lifelong demonstration's, 44,187 current chunks in three
+The criteria are read on the gate's corpus: a copy of the lifelong demonstration's, 44,066 current chunks in three
 languages, with synthetic dates and kinds written on the copy.
 
 1. For 200 random scopes of one to four clauses, `facet` by every dimension equals a count made from the contract views
