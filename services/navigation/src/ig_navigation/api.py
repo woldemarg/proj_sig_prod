@@ -37,7 +37,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
 from ig_navigation import expand, search, served
-from ig_navigation.expand import NODE_REF, NodeRef, Relation, parsed, shown
+from ig_navigation.expand import NODE_REF, NodeRef, NodeStatus, Relation, parsed, shown
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
@@ -112,7 +112,7 @@ class Basis(BaseModel):
 class Node(BaseModel):
     node_ref: NodeRef
     type: Literal["chunk", "entity", "concept", "community"]
-    status: Literal["active", "merged", "split", "dormant", "retired"]
+    status: NodeStatus
     label: str | None
     size: int | None
 

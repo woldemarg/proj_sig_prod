@@ -6,7 +6,7 @@ kinds of its clauses with their counts, its size, whether the answer was cut. No
 """
 
 from collections.abc import Callable, Coroutine
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi.routing import APIRoute
@@ -14,9 +14,9 @@ from ig_common import http
 from ig_common.http import CorpusId
 from pydantic import BaseModel, Field
 
-from ig_navigation import expand, facet
+from ig_navigation import entities, expand, facet
 from ig_navigation.api import Basis, Reader, Snapshot, place
-from ig_navigation.expand import NodeRef
+from ig_navigation.expand import NodeRef, NodeStatus
 from ig_navigation.scope import (
     CURRENT,
     DOCUMENTS,
@@ -47,6 +47,9 @@ SELECT count(*) AS documents, coalesce(sum(chunks), 0)::bigint AS chunks,
        (SELECT count(*) FROM kinds WHERE place > 12) AS other_kinds
 FROM facts
 """
+
+
+WITH_SCOPE = Field(exclude_if=lambda value: value is None)  # a field that an answer without a scope has not
 
 
 class DatedDocuments(BaseModel):
@@ -127,6 +130,30 @@ class FacetResponse(BaseModel):
     basis: Basis
 
 
+class EntityMatch(BaseModel):
+    ref: EntityRef
+    name: str
+    label: str
+    status: NodeStatus
+    redirect: list[EntityRef] | None
+    match: Literal["exact", "words", "prefix"]
+    chunks: Annotated[int, Field(ge=0)]
+    mention_degree: Annotated[int, Field(ge=0)]
+    name_degree: Annotated[int, Field(ge=0)]
+    anchor_status: str
+    name_status: str
+    specificity: float | None
+
+
+class EntitySearchResponse(BaseModel):
+    scope_size: Annotated[ScopeSize | None, WITH_SCOPE] = None
+    resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
+    items: list[EntityMatch]
+    total: Annotated[int, Field(ge=0)]
+    truncated: bool
+    basis: Basis
+
+
 class Logged(APIRoute):
     """A route that writes the line, also of a request refused before its operation runs, as a body that is no JSON."""
 
@@ -138,6 +165,19 @@ class Logged(APIRoute):
             return await handle(request)
 
         return logged
+
+
+def bounded(request: Request, limit: int | None) -> int:
+    """The items of an answer: as many as asked, all that the setting allows without a word of it, and never more."""
+    most: int = request.app.state.bounds[0]
+    return min(limit or most, most)
+
+
+def opened(conn: Snapshot, corpus_id: str) -> tuple[str, Basis]:
+    """The corpus of an id or an alias, and what its answers stand on."""
+    corpus = http.corpus(conn, corpus_id)
+    [row] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+    return corpus, Basis(epoch=row["epoch"], run_id=row["run_id"])
 
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}", route_class=Logged)
@@ -161,11 +201,9 @@ def facet_chunks(
 ) -> FacetResponse:
     request.state.operation |= {"by": body.by, "scope": shape(body.scope)}
     facet.checked(body)
-    offset, most = place(body.cursor), request.app.state.bounds[0]
-    corpus = http.corpus(conn, corpus_id)
-    [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
-    scope = compiled(conn, corpus, basis["run_id"], body.scope)
-    limit = min(body.limit or most, most)
+    offset, limit = place(body.cursor), bounded(request, body.limit)
+    corpus, basis = opened(conn, corpus_id)
+    scope = compiled(conn, corpus, basis.run_id, body.scope)
     [found] = conn.execute(*facet.statement(scope, body, offset, limit)).fetchall()
     more = offset + limit < found["total"]
     request.state.operation |= {"size": found["scope_size"], "truncated": more}
@@ -174,5 +212,22 @@ def facet_chunks(
         resolved=scope.resolved,
         truncated=more,
         next_cursor=f"{offset + limit}" if more else None,
-        basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]),
+        basis=basis,
     )
+
+
+@router.post(
+    "/entities:search", tags=["search"], operation_id="searchEntities", responses=http.errors(400, 401, 403, 404)
+)
+def search_entities(
+    who: Reader, corpus_id: CorpusId, body: entities.EntitySearchRequest, conn: Snapshot, request: Request
+) -> EntitySearchResponse:
+    if body.scope:
+        request.state.operation |= {"scope": shape(body.scope)}
+    limit = bounded(request, body.limit)
+    corpus, basis = opened(conn, corpus_id)
+    scope = compiled(conn, corpus, basis.run_id, body.scope) if body.scope else None
+    [found] = conn.execute(*entities.statement(corpus, scope, body.name, body.labels, limit)).fetchall()
+    cut = limit < found["total"]
+    request.state.operation |= ({"size": found["scope_size"]} if scope else {}) | {"truncated": cut}
+    return EntitySearchResponse(**found, resolved=scope.resolved if scope else None, truncated=cut, basis=basis)

@@ -650,7 +650,6 @@ paths:
     post:
       tags: [search]
       operationId: searchEntities
-      x-implemented-in: A3
       description: >
         (`reader`) Entities by name (docs/agent/01-toolset-ssd.md §5.4). The name is brought to the shared word form,
         and matches in this order: `exact`, a form of the entity equals the name's words, or the entity's own name
