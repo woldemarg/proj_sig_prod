@@ -25,7 +25,6 @@ paths:
     get:
       tags: [operations]
       operationId: health
-      x-implemented-in: A5.1
       description: The process is alive.
       responses:
         '200':
@@ -38,7 +37,6 @@ paths:
     get:
       tags: [operations]
       operationId: ready
-      x-implemented-in: A5.1
       description: The database is reachable and migrated to the schema this release reads (13 §9).
       responses:
         '200':
@@ -52,7 +50,6 @@ paths:
     get:
       tags: [operations]
       operationId: metrics
-      x-implemented-in: A5.1
       description: Metrics in the Prometheus text format.
       responses:
         '200':
@@ -65,7 +62,6 @@ paths:
     get:
       tags: [operations]
       operationId: diagnostics
-      x-implemented-in: A5.1
       description: >
         (`operator`) The version of each of the process's own packages and its effective configuration, every
         credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
@@ -87,7 +83,6 @@ paths:
     get:
       tags: [sessions]
       operationId: listSessions
-      x-implemented-in: A5.1
       description: The caller's sessions in the corpus, the one last used first.
       security:
         - userId: []
@@ -110,7 +105,6 @@ paths:
     post:
       tags: [sessions]
       operationId: createSession
-      x-implemented-in: A5.1
       description: >
         Opens a session. Errors: `conflict` (the corpus binds no `agent` profile, `details` giving the `kind`; or the
         key was used with another request), `not_found` (no such corpus).
@@ -145,7 +139,6 @@ paths:
     get:
       tags: [sessions]
       operationId: getSession
-      x-implemented-in: A5.1
       description: The session, its turns in brief and its workspace's index.
       security:
         - userId: []
@@ -165,7 +158,6 @@ paths:
     delete:
       tags: [sessions]
       operationId: deleteSession
-      x-implemented-in: A5.1
       description: >
         Deletes the session with its turns and its notes. A turn that is running stops before its next call and
         stores nothing.
