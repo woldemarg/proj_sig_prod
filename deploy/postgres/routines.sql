@@ -65,7 +65,7 @@ DECLARE
                        '' ORDER BY l.place) AS phrase, count(*) AS lexemes
             FROM (SELECT t.lexeme, p.place, lag(p.place) OVER (ORDER BY p.place) AS before,
                          max(p.place) OVER () AS last, first_value(t.lexeme) OVER (ORDER BY p.place DESC) AS final
-                  FROM unnest(to_tsvector('simple', w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l
+                  FROM unnest(to_tsvector('simple', ' ' || w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l
         ) i
     );
 BEGIN

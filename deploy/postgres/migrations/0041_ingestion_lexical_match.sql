@@ -1,6 +1,7 @@
 -- `ingestion_api.lexical_match_v1` (02 §6.4; docs/agent/01-toolset-ssd.md §4.2, §6): the current chunks of a corpus whose
 -- text holds a word that begins with one of the items, or a designation written as one of them. An item reaches it as a
--- plain string and is split by the index's own configuration, `simple`, so its lexemes are the index's.
+-- plain string and is split by the index's own configuration, `simple`, after a space as it stands in a text (`~200`
+-- alone would be a path), so its lexemes are the index's.
 --
 -- A designation (`AB-14.02/C`) is several lexemes at consecutive positions, and is matched as they stand: each at its
 -- distance from the one before, those that end the designation by their beginning, so that `AB-14` meets the rest of its
@@ -37,7 +38,7 @@ DECLARE
                        '' ORDER BY l.place) AS phrase, count(*) AS lexemes
             FROM (SELECT t.lexeme, p.place, lag(p.place) OVER (ORDER BY p.place) AS before,
                          max(p.place) OVER () AS last, first_value(t.lexeme) OVER (ORDER BY p.place DESC) AS final
-                  FROM unnest(to_tsvector('simple', w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l
+                  FROM unnest(to_tsvector('simple', ' ' || w.word)) t CROSS JOIN unnest(t.positions) AS p (place)) l
         ) i
     );
 BEGIN

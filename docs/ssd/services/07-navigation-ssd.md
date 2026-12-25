@@ -577,9 +577,9 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
 - **The log.** Each operation of `ig_navigation.scoped` writes one line for each request, a refused one included;
-  search, which takes a scope too, writes none. The line holds the corpus's id, the operation, its status and seconds,
-  the kinds of the scope's clauses with how many references or words each holds, its size, and whether the answer was
-  cut. No reference, word or name of the corpus is in it.
+  search, which takes a scope too, writes none. The line holds the corpus as the request names it, by its id or an
+  alias, the operation, its status and seconds, the kinds of the scope's clauses with how many references or words each
+  holds, its size, and whether the answer was cut. No reference, word or name in the corpus is in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.
@@ -596,11 +596,11 @@ items and a page of them (`ig_navigation.facet`).
   entity's `mention_degree` count something else and are not used.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
-- **No join the planner could turn into a loop.** On tables without statistics it does, as section 7.5 says, so an
-  entity's links and what an item is are read by an index, a row at a time, and a topic's community and an entity's type
-  once for each and not for each of its chunks. The memberships in topics come from a view that itself joins the topics
-  (`chunk_concepts_v1`); looked up for each chunk, they left the planner that join, and it read every topic for every
-  chunk, on analysed tables too. They are therefore read whole beside the scope's chunks, and those of the scope kept.
+- **From the scope outwards.** The scope is made first; an entity's links and what an item is are looked up from it by an
+  index, and a topic's community and an entity's type once for each and not for each of its chunks. The memberships in
+  topics come from a view that itself joins the topics (`chunk_concepts_v1`); looked up for each chunk, they left the
+  planner that join, and it read every topic for every chunk, on analysed tables too. They are therefore read whole
+  beside the scope's chunks, and those of the scope kept.
 - **Order and pages.** Every order ends in the item's number, so it is total. A cursor is a place in the list, as the
   children's pages have it (section 6.1): each page is counted anew on its own basis, and a reader that sees `basis`
   change begins again. A cursor of the last item's counts would save nothing, since each page counts and orders the
@@ -651,10 +651,11 @@ word index on the forms when a registry is too large for that.
   the extract begins at the first chunk of the list at or after it. It gives that chunk whole, and so gives again what
   the chunk shares with the last one of the answer before.
 - **The budget.** An extract may take an equal part of what is left, over the documents still to come, so what one
-  leaves passes on. It holds whole chunks, one at least while the budget holds it. The first document whose first
-  chunk no longer fits ends the answer: its extracts are the first documents of the list, and `left` counts the rest.
-  Only the answer's first chunk is ever cut, when it alone is longer than the budget; its extract is not `complete`,
-  and `next` is the chunk after it.
+  leaves passes on. It holds whole chunks, and where the budget holds them at least those up to the first that was
+  asked for, so that a small part gives no neighbours without it. The first document that this no longer fits ends the
+  answer: its extracts are the first documents of the list, and `left` counts the rest. The answer's first extract is
+  then as much of its list as fits: neighbours alone, or one chunk that is cut when it alone is longer than the budget.
+  Such an extract is not `complete`, and `next` is the chunk after it.
 - **The text.** Two chunks of one section that overlap are joined by their offsets, the common part once; two that
   follow each other without an overlap get a line break, for the white space the splitter drops; anything between them
   that was not chosen is marked by a line `[…]`. The code is the shared library's (`ig_common.documents.extract`), which
@@ -906,7 +907,8 @@ Acceptance criteria:
 7. [Proposed, PL-150] For the same scopes, a facet by every dimension equals that count in its items, `chunks`, `share`
    and `of_item`, no `of_item` passes 1, and a list read page by page neither repeats nor leaves out an item.
 8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
-   found by its own name; inside a scope, `chunks` equals the count of criterion 6's scope.
+   found by its own name, but for a name longer than the 200 characters that a request may hold; inside a scope,
+   `chunks` equals the count of criterion 6's scope.
 9. [Proposed, PL-152] No reading is longer than its `max_chars`; read on by `next`, a document gives each current chunk
    once, in order, and no extract repeats an overlap of its chunks.
 10. [Proposed, PL-153] A scoped search in `lexical` mode returns the scope's chunks in the order of their scores in the
