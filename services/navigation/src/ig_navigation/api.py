@@ -34,11 +34,11 @@ from ig_common import documents, gateway, http
 from ig_common.http import Connection, CorpusId
 from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from ig_navigation import expand, search, served
 from ig_navigation.expand import NODE_REF, NodeRef, NodeStatus, Relation, parsed, shown
-from ig_navigation.scope import DocumentBrief, Resolved, Scope, ScopeSize, Strict, compiled
+from ig_navigation.scope import DocumentBrief, Resolved, Scope, ScopeSize, Strict, compiled, sendable
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
@@ -296,7 +296,7 @@ class EntityTypes(BaseModel):
 
 
 class SearchRequest(Strict):
-    query: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+    query: Annotated[str, StringConstraints(min_length=1, max_length=2000), AfterValidator(sendable)]
     mode: search.Mode
     k: Annotated[int, Field(ge=1, le=100)] = 10
     explain: bool = False

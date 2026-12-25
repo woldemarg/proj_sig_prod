@@ -419,7 +419,14 @@ def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str
             share = (parts["lexical"] or 0.0) / max(lexical.values())
             assert r["score"] == pytest.approx(parts["dense"] + 0.1 * share + (parts["bonus"] or 0.0))
             assert parts["lexical"] == lexical.get(r["chunk_id"]) or r["role"] == "bridge"
-        for refused in [{"k": 0}, {"k": 101}, {"query": ""}, {"query": "a" * 2001}, {"mode": "dense"}]:
+        for refused in [
+            {"k": 0},
+            {"k": 101},
+            {"query": ""},
+            {"query": "a" * 2001},
+            {"query": "a\0"},
+            {"mode": "dense"},
+        ]:
             body = {"query": "alpha", "mode": "hybrid"} | refused
             answer = c.post(f"{C}/search", json=body, headers=READER)
             assert answer.status_code == 400 and answer.json()["error"]["code"] == "invalid_request", refused
