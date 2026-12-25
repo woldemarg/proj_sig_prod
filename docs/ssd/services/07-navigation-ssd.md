@@ -562,11 +562,11 @@ items and a page of them (`ig_navigation.facet`).
   entity's `mention_degree` count something else and are not used.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
-- **No join the planner could turn into a loop.** On tables without statistics it does, as section 7.5 says, so an
-  entity's links and what an item is are read by an index, a row at a time, and a topic's community and an entity's type
-  once for each and not for each of its chunks. The memberships in topics come from a view that itself joins the topics
-  (`chunk_concepts_v1`); looked up for each chunk, they left the planner that join, and it read every topic for every
-  chunk, on analysed tables too. They are therefore read whole beside the scope's chunks, and those of the scope kept.
+- **From the scope outwards.** The scope is made first; an entity's links and what an item is are looked up from it by an
+  index, and a topic's community and an entity's type once for each and not for each of its chunks. The memberships in
+  topics come from a view that itself joins the topics (`chunk_concepts_v1`); looked up for each chunk, they left the
+  planner that join, and it read every topic for every chunk, on analysed tables too. They are therefore read whole
+  beside the scope's chunks, and those of the scope kept.
 - **Order and pages.** Every order ends in the item's number, so it is total. A cursor is a place in the list, as the
   children's pages have it (section 6.1): each page is counted anew on its own basis, and a reader that sees `basis`
   change begins again. A cursor of the last item's counts would save nothing, since each page counts and orders the
