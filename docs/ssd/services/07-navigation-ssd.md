@@ -632,10 +632,11 @@ word index on the forms when a registry is too large for that.
   the extract begins at the first chunk of the list at or after it. It gives that chunk whole, and so gives again what
   the chunk shares with the last one of the answer before.
 - **The budget.** An extract may take an equal part of what is left, over the documents still to come, so what one
-  leaves passes on. It holds whole chunks, one at least while the budget holds it. The first document whose first
-  chunk no longer fits ends the answer: its extracts are the first documents of the list, and `left` counts the rest.
-  Only the answer's first chunk is ever cut, when it alone is longer than the budget; its extract is not `complete`,
-  and `next` is the chunk after it.
+  leaves passes on. It holds whole chunks, and where the budget holds them at least those up to the first that was
+  asked for, so that a small part gives no neighbours without it. The first document that this no longer fits ends the
+  answer: its extracts are the first documents of the list, and `left` counts the rest. The answer's first extract is
+  then as much of its list as fits: neighbours alone, or one chunk that is cut when it alone is longer than the budget.
+  Such an extract is not `complete`, and `next` is the chunk after it.
 - **The text.** Two chunks of one section that overlap are joined by their offsets, the common part once; two that
   follow each other without an overlap get a line break, for the white space the splitter drops; anything between them
   that was not chosen is marked by a line `[…]`. The code is the shared library's (`ig_common.documents.extract`), which

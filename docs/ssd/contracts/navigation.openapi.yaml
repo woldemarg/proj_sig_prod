@@ -787,12 +787,13 @@ paths:
         document's chunks so chosen are one list, the same in every call. Adjacent chunks of a section are joined once,
         without their overlap, and a gap between two runs is a line of its own, `[…]`. `from` begins the extract at that
         chunk; an extract that did not reach the end of its list names in `next` the chunk to go on from. Each extract
-        may take an equal part of `max_chars`, and what one leaves passes to the next. It holds whole chunks, its first
-        also where the part is shorter, as long as what is left holds it; the first document whose first chunk does not
-        fit ends the answer. Only the answer's first chunk is cut, when it alone is longer than `max_chars`. An extract
-        read on begins with the whole of its first chunk, which may share characters with the last one of the answer
-        before. `invalid_request`: neither `refs` nor a `scope`; `from` without exactly one reference, to a document, in
-        `refs`. `not_found`: `from` that is no current chunk of that document. The text is the corpus's, untrusted.
+        may take an equal part of `max_chars`, and what one leaves passes to the next. It holds whole chunks, and also
+        where the part is shorter those up to the first one asked for, as long as what is left holds them; the first
+        document for which it does not ends the answer. The answer's first extract is then as much of its list as fits,
+        its first chunk cut when that alone is longer than `max_chars`. An extract read on begins with the whole of its
+        first chunk, which may share characters with the last one of the answer before. `invalid_request`: neither
+        `refs` nor a `scope`; `from` without exactly one reference, to a document, in `refs`. `not_found`: `from` that
+        is no current chunk of that document. The text is the corpus's, untrusted.
       security:
         - userId: []
           userRoles: []

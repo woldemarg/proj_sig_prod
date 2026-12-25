@@ -193,6 +193,28 @@ def test_a_scope_s_documents_come_by_their_share_and_references_in_their_order(u
 
 
 @needs_database
+def test_an_extract_reaches_the_first_chunk_that_was_asked_for(url: str) -> None:
+    """One chunk in each of thirty documents, at the size a splitter gives them and the default budget: an equal part
+    holds no chunk whole, and its neighbours come before it."""
+    corpus(url)
+    ids = [placed(url, f"d{n}", [("x" * 960, 832 * at) for at in range(15)]) for n in range(30)]
+    chosen = refs(*(chunks[7] for chunks in ids))
+    with client(url) as c:
+        for around, extracts in ((0, 20), (1, 11), (3, 5)):  # as many as the budget holds up to the chosen chunk
+            for asked in ({"scope": {"all": [{"in": chosen}]}}, {"refs": chosen}):
+                parts = read(c, around=around, **asked)["extracts"]
+                assert [len(set(part["chunks"]) & set(chosen)) for part in parts] == [1] * extracts
+        document = {"refs": [read(c, refs=chosen[:1])["extracts"][0]["document"]["ref"]], "around": 1}
+        document["scope"] = {"all": [{"in": refs(ids[0][3], ids[0][7])}]}
+        [part] = read(c, max_chars=1000, **document)["extracts"]  # too little for both: the neighbour, and on
+        assert (part["chunks"], part["next"]) == (refs(ids[0][2]), refs(ids[0][3])[0])
+        several = read(c, refs=chosen[:4], around=3, max_chars=3000)["extracts"]  # all of it towards the first's
+        assert [part["chunks"] for part in several] == [refs(*ids[0][4:7])]
+        [part] = read(c, max_chars=1000, **document, **{"from": refs(ids[0][8])[0]})["extracts"]
+        assert (part["chunks"], part["complete"]) == (refs(ids[0][8]), True)  # what is left is a neighbour alone
+
+
+@needs_database
 def test_what_a_document_leaves_passes_on_and_a_small_budget_gives_some_a_passage(url: str) -> None:
     corpus(url)
     for name, sizes in (("one", [10]), ("two", [40, 40, 40]), ("three", [40, 40, 40]), ("four", [70])):
