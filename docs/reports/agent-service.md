@@ -88,7 +88,10 @@ that the later sets have one too, and gate 2 counts it. A turn that has neither 
 
 **What is asked.** Whether the loop of A5.4 holds as a service: behind the proxy, in its container, on the database and
 the navigation of the Compose project, with the deterministic model of the stub. It says nothing of how good an answer
-is: the stub calls the tools it is offered in their order and cites the first passage it finds.
+is: the stub calls the first tool it is offered, then the first and the last, and cites the first passage it finds. It
+fills an argument only where one is required, so the `read` it asks for names nothing and is refused as
+`invalid_request`: the walk covers a search whole and a refused call's way back, and a reading is covered by the gate's
+tests alone.
 
 **Run.** The Compose project from its base file and the first run's override, on an empty database; the walk
 `tools/compose/first_run.py`, which loads four short articles from its stand-in source and waits for their map; then
@@ -101,10 +104,29 @@ session. The parity workflow does the same on every change from here on.
 | 1 | The turn ends `answered`, with a text; its first call is a search that finds passages, and every call that began has ended | the walk |
 | 2 | The rows of the stream, their answer and their usage equal those of the stored turn, field by field, and the same key gives the same turn and the same rows | the walk |
 | 3 | A second turn, cancelled while it runs, ends `cancelled` without an answer. The stub answers in well under a second, so up to ten questions are asked until a cancel finds its turn running; none found is a failure | the walk |
-| 4 | Criterion 3 of the [runtime's design](../agent/04-agent-runtime-ssd.md): never more model calls than `budget.steps` and three | the gate's tests |
-| 5 | Criterion 4: every request of a turn begins with the one before it, up to a fresh context | the gate's tests |
-| 6 | Criterion 6: on each shipped profile, against a model that asks for the most in every reply, no request is larger than the window less the output's cap. **It is read here with the two tools there are**, `search` and `read`, and with the first system text. It is read again with every tool in A5.8, and on the stand at the second gate | the gate's tests |
-| 7 | Criterion 7: a turn connects to the database, navigation and the gateway alone | the gate's tests |
+| 4 | Criterion 3 of the [runtime's design](../agent/04-agent-runtime-ssd.md): never more model calls than `budget.steps` and three | `test_the_steps_are_never_passed_and_the_model_is_told_once_before_they_end` in `tests/test_agent_loop.py` |
+| 5 | Criterion 4: every request of a turn begins with the one before it, up to a fresh context | `test_a_request_begins_with_the_one_before_it`, there |
+| 6 | Criterion 6: on each shipped profile, against a model that asks for the most in every reply, no request is larger than the window less the output's cap. **It is read here with the two tools there are**, `search` and `read`, and with the first system text. It is read again with every tool in A5.8, and on the stand at the second gate | `test_no_request_passes_the_window_whatever_the_model_asks_for`, there, for each profile |
+| 7 | Criterion 7: a turn connects to the database, navigation and the gateway alone | `test_a_turn_reaches_no_address_but_the_database_s_navigation_s_and_the_gateway_s` in `tests/test_agent_turns.py` |
 
 A rule that fails is mended before the next package builds on the loop. **Reported, deciding nothing:** the seconds of
 the turn, its model calls, tool calls and rows, and the attempts the cancel took.
+
+### Results (2026-12-25)
+
+**Passed.** The images were built from the package's own head, on an empty database.
+
+| # | Read | |
+|---|---|---|
+| 1 | three walks of three | `answered` in 0.2 to 0.9 s with 3 model calls and 3 calls of tools: two searches that found passages, and the refused `read` |
+| 2 | three of three | 8 rows, equal in the stream, in the stored turn and under the repeated key |
+| 3 | three of three | the first question asked was cancelled while it ran, after 1 model call, and has no answer |
+| 4 to 7 | the gate's tests pass at this head | the largest request with its reply took 180,523 tokens of 200,000, 48,570 of 64,000 and 27,668 of 32,000 |
+
+**One fault, in the walk.** Its first run took the empty body of a deleted session for JSON and stopped there. The
+service had answered as its contract says; the walk was mended.
+
+**Beside the rules.** The last step of `first_run.py`, which restarts the whole project, failed on this host in both
+runs, after the corpus was loaded and served: it starts the one-shot containers again beside a database that is itself
+restarting, and `credentials` did not find it. That step is older than this package, reads nothing of the agent, and
+passes in the parity workflow.
