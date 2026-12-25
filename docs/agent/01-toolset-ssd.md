@@ -327,7 +327,8 @@ it:
    hit and not for its leading ones, joined to the scope inside navigation's statement, the best of the scope kept.
    The corpus's leading candidates for a common word mostly lie outside a narrow scope; taken from that short list,
    as a candidate outside it takes 0 today (PL-45), the lexical part of a scoped search would be empty where it is
-   most needed. The scores stay those of the unscoped search, with the corpus's statistics. No list of chunks is sent
+   most needed. The scores stay those of the unscoped search, with the corpus's statistics; a score's share, which
+   the fusion adds, is of the scope's best. No list of chunks is sent
    to a function: the scope is a condition of the same statement, in the same database. ponytail: every hit of the
    corpus is scored and the scope joined after; a function that takes the scope's condition when a common word in a
    large corpus makes that slow.
@@ -351,19 +352,20 @@ The registry by name. The way in for a question that starts from a name.
 | Input | `name`, `labels?`, `scope?`, `limit` |
 | Output | `scope_size?`, `resolved?`, `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis` |
 
-The name is brought to the shared word form (`words` in `ig_common.forms`), as a question's names are in the bridge
-search, so a name's case forms meet its form
-([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)). Three matches, in this order:
+The name is read as the registry reads a mention: without a leading article and the marks around it, then brought to
+the shared word form (`canon` and `words` in `ig_common.forms`). So a name copied from a text meets its form, as its
+case forms do ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)), but for a form the dictionary reads
+as another word. Three matches, in this order:
 
-- `exact`: a form of the entity equals the name's words, or the entity's own name equals the name as written, letter
-  case aside;
+- `exact`: a form of the entity equals the name's words, with its leading article or without, or the entity's own name
+  equals the name, as written or as the registry reads it, letter case aside;
 - `words`: a form holds every word of the name as a whole word, in any order;
 - `prefix`: every word of the name begins a word of a form, so a stem or a shortened name meets its longer forms.
 
 The second half of `exact` is for the entities no form leads to. [Existing] The registry's contract shows the forms
 that name projection uses: long enough, of six words at most, not a number. [Measured] On the lifelong demonstration's
 corpus 1,165 of 89,963 mentioned entities (1.3 %) have none, most of them longer than six words. ponytail: that half
-takes the name as written, not its lemmas.
+takes the name's letters, not its lemmas.
 
 Within a match, entities come by `mention_degree` descending, then by id. `name` is the canonical form; `label` the
 entity's type. With a `scope`, `chunks` counts the scope's chunks linked to the entity by a `mention`, and entities
@@ -457,8 +459,9 @@ Text, on purpose and within a budget.
 - **On from a chunk.** With one document in `refs`, `from` names a chunk of it, and the extract begins there, in the
   document's order ([Existing] `chunks_v1.ordinal`). An extract that stops before the last chunk it was to hold carries
   `next`, the first one it did not reach, and the same call with `from` set to it reads on. A long document, or a table
-  that runs over many chunks, is read to its end in as many calls as its length needs, each chunk once. With a
-  `scope`, the extract holds the document's chunks inside it.
+  that runs over many chunks, is read to its end in as many calls as its length needs, each chunk once. An extract
+  begins with the whole of its first chunk, so where that chunk overlaps the last one of the answer before, the
+  characters they share are given again. With a `scope`, the extract holds the document's chunks inside it.
 - **With its neighbours.** `around` gives every chunk of the references, or of the scope, with that many chunks
   before and after it in its document, joined as one extract. A row of a table is then read with its heading, and a
   sentence with the paragraph before it, where the scope's names or words chose the one chunk and not the other. The
@@ -466,12 +469,15 @@ Text, on purpose and within a budget.
   in every call; the budget, `from` and `next` move along it, so a neighbour too comes once.
 
 The budget is shared: each extract may take an equal part of `max_chars`, and what one leaves unused passes to the next.
-An extract holds whole chunks, its first one also where the part is shorter than it, as long as `max_chars` holds it; a
-document for which nothing is left has no extract. So a small budget over many documents gives some of them a passage
-each, and not all of them crumbs. One chunk is ever cut: the answer's first, when it alone is longer than `max_chars`.
-`complete` says that the extract reached the end of its list with no chunk cut; `left` counts the documents without an
-extract and the chunks not reached. `max_chars` has a maximum in configuration. The text is the corpus's, untrusted, and
-is returned as data ([Runtime §4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
+An extract holds whole chunks, and also where the part is shorter those up to the first one that was asked for, its
+neighbours before it included, as long as what is left of `max_chars` holds them; the first document for which too
+little is left ends the answer. So a small budget over many documents gives the first of them a passage each, with what
+was asked for in it, and not all of them crumbs. Only the answer's first extract may stop short of that chunk, when the
+whole of `max_chars` does not reach it: it holds as many chunks as fit, or its first one cut, when that alone is longer
+than `max_chars`. `complete` says that the extract reached the end of its list with no chunk
+cut; `left` counts the documents without an extract and the chunks not reached. `max_chars` has a maximum in
+configuration. The text is the corpus's, untrusted, and is returned as data ([Runtime
+§4](04-agent-runtime-ssd.md#4-non-functional-requirements)).
 
 ### 5.7 `neighbors`
 
@@ -533,8 +539,10 @@ use a word would not be met. The lexical way to nodes reads every chunk instead:
 concept` or `by: community`, counts where the words occur, exactly. A term of art, a code or a designation is found
 that way, and a subject by `find_nodes`; a question that has both uses both.
 
-When the question cannot be embedded, the ranking is by the question's words in the nodes' titles and top terms, and
-the answer says `mode_used: lexical`, as search does.
+A `level` must be below the `parent`'s; another is `invalid_request`, since nothing of it lies under the parent.
+
+When the question cannot be embedded, the topics are ranked by the share of the question's words that their titles and
+top terms hold, those that hold none left out, and the answer says `mode_used: lexical`, as search does.
 
 Reads [Existing] `graph_api.concepts_v1`, `analytics_api.community_members_v1`, `analytics_api.communities_v1`,
 `description_api.passports_v1`, `description_api.summaries_v1`; and `graph_api.growth_runs_v1`, of which `navigation`
@@ -724,7 +732,7 @@ languages, with synthetic dates and kinds written on the copy.
 3. `find_entities` returns, for every form the registry's contract shows, its entity as an `exact` match, and every
    mentioned entity for its own name; a name's case forms in the
    three languages of [03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles) meet the same entity.
-4. `read` never returns more than `max_chars`, and its extracts joined in document order contain no repeated overlap.
+4. `read` never returns more than `max_chars`, and no extract repeats an overlap of its chunks.
 5. Without a scope, `search` answers exactly as before the change: the retrieval gate of
    [07 §10](../ssd/services/07-navigation-ssd.md#10-testing-and-acceptance-criteria) is run again and holds.
 6. Each flow of [Flows](05-reference-flows.md) can be carried out by hand with the operations alone. Checked once

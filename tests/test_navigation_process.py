@@ -52,19 +52,20 @@ def test_the_process_serves_on_loopback_by_default_and_needs_its_database(monkey
     workers: list[Worker] = []
     monkeypatch.setattr(navigation, "Worker", lambda *made: workers.append(Worker(*made)) or workers[-1])
     monkeypatch.setattr(navigation, "register", lambda conn, package: registered.append((conn, package)))
-    [options] = started(monkeypatch, NEEDED)
+    [options] = started(monkeypatch, NEEDED | {"IG_NAVIGATION_MAX_CHARS": "300"})
     assert registered == [("postgresql://layout", "ig_navigation")]  # as the writer, not as the API's reader
     [worker] = workers
     assert worker.made == ("navigation", {layout.JOB: layout.build_layout})
     assert worker.done == [("start", 1.0), ("release",)]  # released once the server has stopped
-    embedder, candidates = options.pop("app").state.search
+    state = options.pop("app").state
+    (embedder, candidates), chars = state.search, state.max_chars
     assert options == {"host": "127.0.0.1", "port": 8084, "log_config": None}
     assert (str(embedder.base_url), embedder.headers["X-Caller"], embedder.timeout.read) == (
         "http://gateway",
         "navigation",
         2.0,
     )
-    assert candidates == 200
+    assert (candidates, chars) == (200, 300)
     config = settings.load(navigation.Settings, NEEDED)
     bounds = config.navigation_max_nodes, config.navigation_max_edges, config.navigation_statement_timeout
     assert bounds == (200, 1000, 5.0)  # 07 §9

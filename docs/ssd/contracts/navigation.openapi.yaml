@@ -353,7 +353,10 @@ paths:
         (`reader`) The chunks that answer the query (07 §7.3). `hybrid` fuses dense and lexical scores; `bridge` adds
         the chunks that share a bridging name with the two best; `lexical` uses the lexical score alone. When the
         gateway cannot embed the query in time, or the corpus's embedding profile does not allow dense search, the
-        answer is lexical and says so in `mode_used`.
+        answer is lexical and says so in `mode_used`. With a `scope` (docs/agent/01-toolset-ssd.md §4, §5.3) every list
+        is the scope's: the candidates of both scores, the two best a bridge starts from and, by default, the bridges.
+        With `reach: corpus` a bridge may lie anywhere, and `in_scope` tells. `invalid_request`: a key the request does
+        not know, `scope` misspelt among them; `reach` without a scope or in another mode.
       security:
         - userId: []
           userRoles: []
@@ -650,11 +653,11 @@ paths:
     post:
       tags: [search]
       operationId: searchEntities
-      x-implemented-in: A3
       description: >
-        (`reader`) Entities by name (docs/agent/01-toolset-ssd.md §5.4). The name is brought to the shared word form,
-        and matches in this order: `exact`, a form of the entity equals the name's words, or the entity's own name
-        equals the name as written, letter case aside; `words`, a form holds every word of the name as a whole word, in
+        (`reader`) Entities by name (docs/agent/01-toolset-ssd.md §5.4). The name loses its leading article and
+        the marks around it, as a mention does in the registry, is brought to the shared word form, and matches in this
+        order: `exact`, a form of the entity equals the name's words, or the entity's own name equals the name, letter
+        case aside; `words`, a form holds every word of the name as a whole word, in
         any order; `prefix`, every word of the name begins a word of a form. Within a match, entities come by
         `mention_degree`, highest first, then by id. With a `scope`, `chunks` counts the scope's chunks linked to the
         entity by a `mention`, and an entity with none is left out; without one it is the `mention_degree`. An entity
@@ -692,7 +695,6 @@ paths:
     post:
       tags: [search]
       operationId: searchNodes
-      x-implemented-in: A3
       description: >
         (`reader`) Topics, or the communities that hold them, by subject (docs/agent/01-toolset-ssd.md §5.9). The
         question is embedded as a passage, prepared as the active growth run prepares a chunk's vector, and the active
@@ -700,8 +702,9 @@ paths:
         of its best topic and with `concepts`, its topics among the 50 leading. `parent` keeps the ranking, and the 50,
         to one community's topics; a merged or split one is read as its successors, and one outside the served run is
         `not_found`. A concept the served run does not hold yet is listed at level 0 with a null
-        `community` and `domain`, and stands in no community. When the question cannot be embedded, the ranking is by
-        its words in the nodes' titles and top terms, and `mode_used` says `lexical`.
+        `community` and `domain`, and stands in no community. When the question cannot be embedded, the topics are
+        ranked by the share of its words that their titles and top terms hold, and `mode_used` says `lexical`.
+        `invalid_request`: a `level` that is not below the `parent`'s.
       security:
         - userId: []
           userRoles: []
@@ -780,7 +783,6 @@ paths:
     post:
       tags: [search]
       operationId: readChunks
-      x-implemented-in: A3
       description: >
         (`reader`) Text within a budget of characters (docs/agent/01-toolset-ssd.md §5.6): the chunks and documents of
         `refs`, or a scope's text, one extract per document in the document's order. With both, a document's chunks
@@ -788,11 +790,13 @@ paths:
         document's chunks so chosen are one list, the same in every call. Adjacent chunks of a section are joined once,
         without their overlap, and a gap between two runs is a line of its own, `[…]`. `from` begins the extract at that
         chunk; an extract that did not reach the end of its list names in `next` the chunk to go on from. Each extract
-        may take an equal part of `max_chars`, and what one leaves passes to the next. It holds whole chunks, its first
-        also where the part is shorter, as long as `max_chars` holds it; only the answer's first chunk is cut, when it
-        alone is longer than `max_chars`. `invalid_request`: neither `refs` nor a `scope`; `from` without exactly one
-        reference, to a document, in `refs`. `not_found`: `from` that is no current chunk of that document. The text is
-        the corpus's, untrusted.
+        may take an equal part of `max_chars`, and what one leaves passes to the next. It holds whole chunks, and also
+        where the part is shorter those up to the first one asked for, as long as what is left holds them; the first
+        document for which it does not ends the answer. The answer's first extract is then as much of its list as fits,
+        its first chunk cut when that alone is longer than `max_chars`. An extract read on begins with the whole of its
+        first chunk, which may share characters with the last one of the answer before. `invalid_request`: neither
+        `refs` nor a `scope`; `from` without exactly one reference, to a document, in `refs`. `not_found`: `from` that
+        is no current chunk of that document. The text is the corpus's, untrusted.
       security:
         - userId: []
           userRoles: []
@@ -1112,6 +1116,7 @@ components:
       enum: [hybrid, bridge, lexical]
     SearchRequest:
       type: object
+      additionalProperties: false
       required: [query, mode]
       properties:
         query: { type: string, minLength: 1, maxLength: 2000 }
@@ -1119,6 +1124,12 @@ components:
           $ref: '#/components/schemas/SearchMode'
         k: { type: integer, minimum: 1, maximum: 100, default: 10 }
         explain: { type: boolean, default: false }
+        scope:
+          $ref: '#/components/schemas/Scope'
+        reach:
+          type: string
+          description: Where a bridge may lie, with a scope in `bridge` mode; the scope by default.
+          enum: [scope, corpus]
     SearchScores:
       type: object
       description: >
@@ -1131,7 +1142,7 @@ components:
         bonus: { type: [number, 'null'] }
     SearchResult:
       type: object
-      required: [chunk_id, score, rank, role, snippet]
+      required: [chunk_id, score, rank, role, snippet, document]
       properties:
         chunk_id: { type: integer }
         score: { type: number }
@@ -1143,6 +1154,9 @@ components:
           items:
             $ref: '#/components/schemas/NodeRef'
         snippet: { type: string, description: The first 200 characters of the chunk's text. }
+        document:
+          $ref: '#/components/schemas/DocumentBrief'
+        in_scope: { type: boolean, description: With a scope only; false for a bridge that lies outside it. }
         scores:
           $ref: '#/components/schemas/SearchScores'
     SearchResponse:
@@ -1155,6 +1169,13 @@ components:
             $ref: '#/components/schemas/SearchResult'
         mode_used:
           $ref: '#/components/schemas/SearchMode'
+        scope_size:
+          $ref: '#/components/schemas/ScopeSize'
+        resolved:
+          type: array
+          description: With a scope only.
+          items:
+            $ref: '#/components/schemas/Resolved'
         basis:
           $ref: '#/components/schemas/Basis'
     CorpusStatus:

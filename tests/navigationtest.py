@@ -41,8 +41,11 @@ VALUES ('c', %s, 'fresh', 'A title', 'A text.', '[]', %s, now())
 """
 
 
-def client(url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0) -> TestClient:
-    return TestClient(api.create(role_url(url, "navigation_reader"), max_nodes, max_edges, timeout))
+def client(
+    url: str, max_nodes: int = 50, max_edges: int = 50, timeout: float = 5.0, max_chars: int = 20000
+) -> TestClient:
+    reader = role_url(url, "navigation_reader")
+    return TestClient(api.create(reader, max_nodes, max_edges, timeout, max_chars=max_chars))
 
 
 def written(url: str) -> SimpleNamespace:

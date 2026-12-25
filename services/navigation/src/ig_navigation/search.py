@@ -10,6 +10,12 @@ their cosines to the query and their inner products with the seeds' residual que
 base, or its cosine if it is no candidate, plus `LAM` times its best inner product with a residual query. The seeds
 stay first, and every other candidate keeps its base. Ties break by `chunk_id`. The constants are the validated
 configuration (07 §7.3; PL-45).
+
+Inside a scope both lists are the scope's best `n`, the lexical one with the corpus's scores, and so are the seeds; a
+bridge lies in the scope, or anywhere when the search is to reach the corpus.
+
+ponytail: every hit of the corpus is scored and the scope kept of them, and the scope's vectors are read one by one; a
+lexical function that takes the scope's condition, and a vector index, when a scope of that size is too slow.
 """
 
 import json
@@ -20,7 +26,10 @@ import numpy as np
 from ig_common.forms import word_grams
 from ig_common.http import Conn
 
+from ig_navigation.scope import BRIEF, DOCUMENTS, Compiled
+
 Mode = Literal["hybrid", "bridge", "lexical"]
+Reach = Literal["scope", "corpus"]  # where the bridges of a scoped search may lie
 HYBRID, BASE, LAM, SEEDS = 0.3, 0.1, 0.2, 2  # hybrid's lexical weight, the bridge base's, the bonus weight, the seeds
 
 # The corpus's bound embedding and resolution profiles: the query's vector, the question's names.
@@ -62,16 +71,49 @@ JOIN ingestion_api.chunk_vectors_v1 v ON (v.corpus_id, v.chunk_id, v.embedding_p
     %(profile)s)
 WHERE c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
 """
-SNIPPETS = """
-SELECT chunk_id, left(text, 200) AS snippet FROM ingestion_api.chunks_v1
-WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(chunks)s::bigint[])
+SNIPPETS = f"""
+SELECT chunk_id, left(text, 200) AS snippet,
+       (SELECT {BRIEF} FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
+FROM ingestion_api.chunks_v1 c WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(chunks)s::bigint[])
 """
+
+
+def listed(scope: Compiled, dense: bool) -> str:
+    """The statement of a scope's candidates, its `n` best by the corpus's lexical scores and, if `dense`, by cosine: a
+    row for each in each list, or one of neither, with the scope's size. The function gives every hit, since the
+    corpus's best may all lie outside; the scope is kept of them by grouping, no join that a planner without
+    statistics could turn into a loop."""
+    cosines = """UNION ALL SELECT chunk_id, NULL, 1 - distance FROM (
+            SELECT v.chunk_id, v.distance FROM scope s CROSS JOIN LATERAL (
+                SELECT chunk_id, vector OPERATOR(public.<=>) %(query)s::public.vector AS distance
+                FROM ingestion_api.chunk_vectors_v1
+                WHERE corpus_id = %(corpus)s AND embedding_profile = %(profile)s AND chunk_id = s.chunk_id OFFSET 0) v
+            ORDER BY v.distance, v.chunk_id LIMIT %(n)s) d"""
+    return f"""
+WITH {scope.ctes}, lexical AS (
+    SELECT chunk_id, max(score) AS score FROM (
+        SELECT chunk_id, score, false AS held
+        FROM ingestion_api.lexical_search_v1(%(corpus)s, %(text)s, 2147483647)
+        UNION ALL SELECT chunk_id, NULL, true FROM scope) h
+    GROUP BY chunk_id HAVING bool_or(held) AND max(score) IS NOT NULL
+    ORDER BY 2 DESC, chunk_id LIMIT %(n)s
+), found (chunk_id, score, cosine) AS (
+    SELECT chunk_id, score, NULL::float8 FROM lexical {cosines if dense else ""}
+)
+SELECT to_jsonb(z) AS scope_size, f.* FROM scope_size z LEFT JOIN found f ON true
+"""
+
+
+def bridging(scope: Compiled) -> str:
+    """`BRIDGE`, each chunk with whether it lies in the scope."""
+    held = "b.chunk_id IN (SELECT chunk_id FROM scope) AS in_scope"
+    return f"WITH {scope.ctes} SELECT b.*, {held} FROM ({BRIDGE}) b"
 
 
 @dataclass(frozen=True)
 class Hit:
     """A chunk's score and its parts: the cosine, the lexical score as `lexical_search_v1` gives it, and what the
-    bridge adds; for a bridge, the entities it came through."""
+    bridge adds; for a bridge, the entities it came through; whether it lies in the scope that was searched."""
 
     chunk_id: int
     score: float
@@ -80,6 +122,7 @@ class Hit:
     lexical: float | None = None
     bonus: float | None = None
     via: list[int] | None = None
+    in_scope: bool = True
 
 
 def best(hits: dict[int, Hit], k: int) -> list[Hit]:
@@ -98,16 +141,29 @@ def probes(query: np.ndarray, seeds: np.ndarray) -> np.ndarray:
 
 
 def pinned(
-    conn: Conn, named: dict[str, Any], base: dict[int, Hit], seeds: list[int], query: np.ndarray, grams: list[str]
+    conn: Conn,
+    named: dict[str, Any],
+    base: dict[int, Hit],
+    seeds: list[int],
+    query: np.ndarray,
+    grams: list[str],
+    scope: Compiled | None = None,
+    reach: Reach = "scope",
 ) -> dict[int, Hit]:
     """`base` ranked by the bridge query from `seeds` (the prototype's `pinned_ranking`): the seeds first, at their
     base plus `LAM` + 1; a bridged chunk at its base, or its cosine if `base` lacks it, plus `LAM` times its bonus;
-    every other chunk at its base. `grams` are the question's word sequences, whose names do not bridge."""
+    every other chunk at its base. `grams` are the question's word sequences, whose names do not bridge. With a
+    `scope`, whose parameters `named` holds, a bridge outside it is dropped unless `reach` is the corpus."""
     vectors = {row["chunk_id"]: json.loads(row["vector"]) for row in conn.execute(VECTORS, named | {"chunks": seeds})}
     residual = [str(probe.tolist()) for probe in probes(query, np.array([vectors[seed] for seed in seeds]))]
     ranked = dict(base)
-    for row in conn.execute(BRIDGE, named | {"seeds": seeds, "grams": grams, "probes": residual}):
-        hit = base.get(row["chunk_id"]) or Hit(row["chunk_id"], row["cosine"], dense=row["cosine"])  # lexical 0
+    statement = bridging(scope) if scope else BRIDGE
+    for row in conn.execute(statement, named | {"seeds": seeds, "grams": grams, "probes": residual}):
+        held = row.get("in_scope", True)
+        if not held and reach == "scope":
+            continue
+        new = Hit(row["chunk_id"], row["cosine"], dense=row["cosine"], in_scope=held)  # lexical 0
+        hit = base.get(new.chunk_id, new)
         bonus = LAM * row["bonus"]
         ranked[hit.chunk_id] = replace(hit, score=hit.score + bonus, role="bridge", bonus=bonus, via=row["via"])
     for seed in seeds:  # `LAM` + 1 tops any bonus: an inner product of unit vectors is at most 1
@@ -125,15 +181,27 @@ def find(
     longest: int | None,
     n: int,
     k: int,
-) -> list[Hit]:
-    """The `k` best chunks of `corpus` for the question `text` in `mode` over `n` candidates of each list. `query` is
-    the question's vector under the embedding profile `profile`; without it the search is lexical. `longest` is the
-    resolution profile's `max_form_words`, or None if the corpus binds none."""
+    scope: Compiled | None = None,
+    reach: Reach = "scope",
+) -> tuple[list[Hit], dict[str, Any] | None]:
+    """The `k` best chunks of `corpus`, or of its `scope`, for the question `text` in `mode` over `n` candidates of each
+    list, and the scope's size. `query` is the question's vector under the embedding profile `profile`; without it the
+    search is lexical. `longest` is the resolution profile's `max_form_words`, or None if the corpus binds none. The
+    bridges of a scoped search lie where `reach` says."""
     named = {"corpus": corpus, "text": text, "n": n, "profile": profile, "query": str(query)}
-    lexical = {row["chunk_id"]: row["score"] for row in conn.execute(LEXICAL, named)}
-    if query is None or mode == "lexical":
-        return best({chunk: Hit(chunk, score, lexical=score) for chunk, score in lexical.items()}, k)
-    dense = {row["chunk_id"]: row["cosine"] for row in conn.execute(DENSE, named)}
+    by_vector, size = query is not None and mode != "lexical", None
+    if scope:
+        named |= scope.params
+        rows = conn.execute(listed(scope, by_vector), named).fetchall()
+        size = rows[0]["scope_size"]
+        lexical = {row["chunk_id"]: row["score"] for row in rows if row["score"] is not None}
+        dense = {row["chunk_id"]: row["cosine"] for row in rows if row["cosine"] is not None}
+    else:
+        lexical = {row["chunk_id"]: row["score"] for row in conn.execute(LEXICAL, named)}
+        dense = {row["chunk_id"]: row["cosine"] for row in conn.execute(DENSE, named)} if by_vector else {}
+    if not by_vector:
+        hits = {chunk: Hit(chunk, score, lexical=score) for chunk, score in lexical.items()}
+        return best(hits, k), size
     alone = [chunk for chunk in lexical if chunk not in dense]
     dense |= {row["chunk_id"]: row["cosine"] for row in conn.execute(VECTORS, named | {"chunks": alone})}
     top = max(lexical.values(), default=0.0)
@@ -144,5 +212,5 @@ def find(
         hits[chunk] = Hit(chunk, cosine + weight * share, dense=cosine, lexical=lexical.get(chunk))
     if mode == "bridge" and (seeds := [hit.chunk_id for hit in best(hits, SEEDS)]):
         grams = sorted(word_grams(text, longest)) if longest else []
-        hits = pinned(conn, named, hits, seeds, np.array(query), grams)
-    return best(hits, k)
+        hits = pinned(conn, named, hits, seeds, np.array(query), grams, scope, reach)
+    return best(hits, k), size

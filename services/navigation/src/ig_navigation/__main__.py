@@ -32,6 +32,7 @@ class Settings(settings.Settings):
     navigation_http_port: settings.Port = 8084
     navigation_max_nodes: PositiveInt = 200  # at most, an answer (07 §9)
     navigation_max_edges: PositiveInt = 1000
+    navigation_max_chars: PositiveInt = 20000  # of a reading
     navigation_statement_timeout: settings.Seconds = 5.0
     navigation_search_candidates: PositiveInt = 200  # of each list, dense and lexical (07 §7.3)
     navigation_search_deadline: settings.Seconds = 2.0  # for each gateway request of a search (07 §8)
@@ -64,6 +65,7 @@ def main() -> None:
             headers={"Authorization": f"Bearer {config.service_token}", "X-Caller": "navigation"},
             timeout=httpx.Timeout(SUMMARY_TIMEOUT, connect=5.0),
         ),
+        config.navigation_max_chars,
     )
     with serving(worker):
         uvicorn.run(app, host=config.navigation_http_host, port=config.navigation_http_port, log_config=None)

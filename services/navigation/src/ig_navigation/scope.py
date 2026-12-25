@@ -49,6 +49,7 @@ DocumentRef = Annotated[str, StringConstraints(pattern=f"^document:{UUID}$")]  #
 IsoDate = Annotated[str, StringConstraints(pattern=DAY)]
 Item = Annotated[str, StringConstraints(min_length=3, max_length=100, pattern=r"^\S+$"), AfterValidator(_item)]
 Word = Annotated[str, StringConstraints(min_length=1, max_length=32), AfterValidator(sendable)]
+Label = Annotated[str, AfterValidator(sendable)]  # an entity type
 
 
 class Strict(BaseModel):
@@ -106,6 +107,15 @@ class ScopeSize(BaseModel):
     undated: Annotated[int | None, Field(ge=0, exclude_if=lambda value: value is None)] = None
 
 
+class DocumentBrief(BaseModel):
+    """A document as an answer names it (`BRIEF`)."""
+
+    ref: DocumentRef
+    title: str
+    date: str | None
+    kind: str | None
+
+
 class Resolved(BaseModel):
     from_: Annotated[expand.NodeRef, Field(alias="from")]
     to: list[expand.NodeRef]
@@ -118,7 +128,7 @@ CURRENT = "corpus_id = %(corpus)s AND batch_seq IS NOT NULL AND retired_batch_se
 OF_CHUNKS = f"""({{chunks}}) x CROSS JOIN LATERAL (
     SELECT chunk_id, document_id FROM ingestion_api.chunks_v1 WHERE {CURRENT} AND chunk_id = x.chunk_id OFFSET 0) k"""
 OF_DOCUMENTS = f"""({{documents}}) x CROSS JOIN LATERAL (
-    SELECT chunk_id, document_id FROM ingestion_api.chunks_v1
+    SELECT chunk_id, document_id, ordinal FROM ingestion_api.chunks_v1
     WHERE {CURRENT} AND document_id = x.document_id OFFSET 0) k"""
 # The corpus's documents, with the two keys of their metadata that have a meaning (02 §5). A value of another form is
 # none, told by a pattern and never by a cast, so that no value a loader wrote fails a statement; both compare by code
@@ -130,6 +140,8 @@ DOCUMENTS = f"""(
                 THEN metadata->>'kind' END COLLATE "C" AS kind
     FROM ingestion_api.documents_v1 WHERE corpus_id = %(corpus)s
 )"""
+# A document as an answer names it, from a row of these.
+BRIEF = "jsonb_build_object('ref', 'document:' || document_id, 'title', title, 'date', date, 'kind', kind)"
 # The communities `{ids}` and those under them, in the served run.
 UNDER = """SELECT unnest({ids}::bigint[]) UNION ALL
             SELECT community_id FROM analytics_api.communities_v1

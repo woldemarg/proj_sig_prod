@@ -7,26 +7,27 @@ listed by the scope's own fragments: both numbers count a chunk once and alike, 
 The scope is made first, and an entity's links and what an item is are looked up from it by an index. The memberships in
 topics come from a view that joins the topics; a look-up for each chunk left that join to the planner, which made a loop
 over the corpus of it: they are read whole beside the scope and kept where it holds their chunk. ponytail: a third of a
-second for 45,000 chunks, for a narrow scope too. Every item's own chunks are counted at each call where the order needs
-them, a page's otherwise; stored counts when a corpus makes that slow.
+second for 45,000 chunks, for a narrow scope too. Inside a scope with a clause every item's own chunks are counted at
+each call where the order needs them, a page's otherwise; stored counts when a corpus makes that slow.
 """
 
 from typing import Annotated, Any, Literal
 
 from ig_common import http
-from pydantic import AfterValidator, Field
+from pydantic import Field
 
 from ig_navigation.scope import (
     BELONGING,
+    BRIEF,
     DOCUMENTS,
     LINKED,
     OF_CHUNKS,
     OF_LINK,
     UNDER,
     Compiled,
+    Label,
     Scope,
     Strict,
-    sendable,
 )
 
 By = Literal["document", "concept", "community", "entity", "label", "chunk"]
@@ -47,7 +48,7 @@ class FacetRequest(Strict):
     scope: Scope
     by: By
     level: Literal[1, 2] | None = None
-    labels: Annotated[list[Annotated[str, AfterValidator(sendable)]] | None, Field(min_length=1, max_length=25)] = None
+    labels: Annotated[list[Label] | None, Field(min_length=1, max_length=25)] = None
     link: Literal["mention", "name", "any"] | None = None
     order: Order | None = None
     limit: Annotated[int | None, Field(ge=1)] = None
@@ -102,26 +103,29 @@ def _counted(by: By, columns: str, source: str) -> str:
         i.chunks::float8 / coalesce(i.own, {OWN[by]}) AS of_item FROM {source}"""
 
 
-def _described(kind: By) -> str:
-    """A node's title and terms, as the map shows them."""
+def described(kind: By) -> str:
+    """The title and terms of the node `i.key`, as the map shows them."""
     of = f"WHERE corpus_id = %(corpus)s AND node_ref = '{kind}:' || i.key"
     return f"""(SELECT title FROM description_api.summaries_v1 {of}) AS title,
         coalesce((SELECT jsonb_path_query_array(top_terms, '$[*].term') FROM description_api.passports_v1 {of}), '[]')
             AS top_terms"""
 
 
-SHOWN: dict[By, str] = {
-    "document": _counted("document", "title, date, kind", f"{DOCUMENTS} d WHERE document_id = i.key"),
-    "concept": _counted(
-        "concept",
-        f"0 AS level, member_count AS size, {_described('concept')}",
+# What an item shows of the node `i.key`, and where that is read.
+NODE: dict[By, tuple[str, str]] = {
+    "concept": (
+        f"0 AS level, member_count AS size, {described('concept')}",
         "graph_api.concepts_v1 WHERE corpus_id = %(corpus)s AND concept_id = i.key",
     ),
-    "community": _counted(
-        "community",
-        f"level, memberships AS size, {_described('community')}",
+    "community": (
+        f"level, memberships AS size, {described('community')}",
         "analytics_api.communities_v1 WHERE run_id = %(run)s AND community_id = i.key",
     ),
+}
+SHOWN: dict[By, str] = {
+    "document": _counted("document", "title, date, kind", f"{DOCUMENTS} d WHERE document_id = i.key"),
+    "concept": _counted("concept", *NODE["concept"]),
+    "community": _counted("community", *NODE["community"]),
     "entity": _counted(
         "entity",
         "canonical_form AS name, label, anchor_status, specificity",
@@ -130,8 +134,7 @@ SHOWN: dict[By, str] = {
     ),
     "label": "SELECT i.key AS label, i.nodes AS entities, i.chunks",
     "chunk": f"""SELECT 'chunk:' || i.key AS ref, left(c.text, 200) AS snippet, i.weight, (
-            SELECT jsonb_build_object('ref', 'document:' || document_id, 'title', title, 'date', date, 'kind', kind)
-            FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
+            SELECT {BRIEF} FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
         FROM ingestion_api.chunks_v1 c WHERE c.corpus_id = %(corpus)s AND c.chunk_id = i.key""",
 }
 # What weighs a chunk, as rows of its id, a node's and a weight: its memberships in the concepts that a scope names, by
@@ -173,7 +176,10 @@ def statement(scope: Compiled, asked: FacetRequest, offset: int, limit: int) -> 
     """The statement of a facet of `scope`, and its parameters: one row of `scope_size`, `total` and `items`, those
     from `offset` on, `limit` at most."""
     by, order = asked.by, asked.order or next(iter(ORDERS[asked.by]), None)
-    own = OWN[by] if order in ("of_item", "own") else "NULL::bigint"  # else counted for the page alone
+    if by != "chunk" and not asked.scope.all:
+        own = "chunks"  # the scope is every current chunk, and holds each item whole
+    else:
+        own = OWN[by] if order in ("of_item", "own") else "NULL::bigint"  # else counted for the page alone
     kept = ["true"]
     if order == "of_item":
         kept.append("chunks >= 2")

@@ -1,12 +1,12 @@
-"""The operations of a scope (07 §6.1; docs/agent/01-toolset-ssd.md §5), and the document facts a reader needs to write
-one.
+"""The operations of a scope (07 §6.1; docs/agent/01-toolset-ssd.md §5), and what a reader needs to write one: the
+document facts, and the topics by subject.
 
 Each writes one line to the log: its name, status and seconds (`ig_common.http`), and what it adds of its scope: the
 kinds of its clauses with their counts, its size, whether the answer was cut. No name of a corpus's reaches the log.
 """
 
 from collections.abc import Callable, Coroutine
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Request, Response
 from fastapi.routing import APIRoute
@@ -14,13 +14,14 @@ from ig_common import http
 from ig_common.http import CorpusId
 from pydantic import BaseModel, Field
 
-from ig_navigation import expand, facet
-from ig_navigation.api import Basis, Reader, Snapshot, place
-from ig_navigation.expand import NodeRef
+from ig_navigation import entities, expand, facet, nodes, reading
+from ig_navigation.api import Basis, Reader, Snapshot, bound, embedded, place, snapshot
+from ig_navigation.expand import NodeRef, NodeStatus
 from ig_navigation.scope import (
     CURRENT,
     DOCUMENTS,
     ChunkRef,
+    DocumentBrief,
     DocumentRef,
     EntityRef,
     Resolved,
@@ -49,6 +50,9 @@ FROM facts
 """
 
 
+WITH_SCOPE = Field(exclude_if=lambda value: value is None)  # a field an answer has with a scope, or a parent, only
+
+
 class DatedDocuments(BaseModel):
     documents: Annotated[int, Field(ge=0)]
     from_: Annotated[str | None, Field(alias="from")]
@@ -66,13 +70,6 @@ class DocumentFacts(BaseModel):
     dated: DatedDocuments
     kinds: list[KindCount]
     other_kinds: Annotated[int, Field(ge=0)]
-
-
-class DocumentBrief(BaseModel):
-    ref: DocumentRef
-    title: str
-    date: str | None
-    kind: str | None
 
 
 class Counted(BaseModel):
@@ -127,6 +124,74 @@ class FacetResponse(BaseModel):
     basis: Basis
 
 
+class EntityMatch(BaseModel):
+    ref: EntityRef
+    name: str
+    label: str
+    status: NodeStatus
+    redirect: list[EntityRef] | None
+    match: Literal["exact", "words", "prefix"]
+    chunks: Annotated[int, Field(ge=0)]
+    mention_degree: Annotated[int, Field(ge=0)]
+    name_degree: Annotated[int, Field(ge=0)]
+    anchor_status: str
+    name_status: str
+    specificity: float | None
+
+
+class EntitySearchResponse(BaseModel):
+    scope_size: Annotated[ScopeSize | None, WITH_SCOPE] = None
+    resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
+    items: list[EntityMatch]
+    total: Annotated[int, Field(ge=0)]
+    truncated: bool
+    basis: Basis
+
+
+class NodeMatch(BaseModel):
+    ref: NodeRef
+    level: int
+    title: str | None
+    top_terms: list[str]
+    size: int
+    score: float
+    community: nodes.CommunityRef | None
+    domain: nodes.CommunityRef | None
+    concepts: int | None
+
+
+class NodeSearchResponse(BaseModel):
+    resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
+    items: list[NodeMatch]
+    mode_used: Literal["dense", "lexical"]
+    total: Annotated[int, Field(ge=0)]
+    truncated: bool
+    basis: Basis
+
+
+class Extract(BaseModel):
+    document: DocumentBrief
+    chunks: list[ChunkRef]
+    text: str
+    complete: bool
+    next: ChunkRef | None
+
+
+class ReadLeft(BaseModel):
+    documents: Annotated[int, Field(ge=0)]
+    chunks: Annotated[int, Field(ge=0)]
+
+
+class ReadResponse(BaseModel):
+    scope_size: Annotated[ScopeSize | None, WITH_SCOPE] = None
+    resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
+    extracts: list[Extract]
+    chars: Annotated[int, Field(ge=0)]
+    truncated: bool
+    left: ReadLeft
+    basis: Basis
+
+
 class Logged(APIRoute):
     """A route that writes the line, also of a request refused before its operation runs, as a body that is no JSON."""
 
@@ -138,6 +203,19 @@ class Logged(APIRoute):
             return await handle(request)
 
         return logged
+
+
+def bounded(request: Request, limit: int | None) -> int:
+    """The items of an answer: as many as asked, all that the setting allows without a word of it, and never more."""
+    most: int = request.app.state.bounds[0]
+    return min(limit or most, most)
+
+
+def opened(conn: Snapshot, corpus_id: str) -> tuple[str, Basis]:
+    """The corpus of an id or an alias, and what its answers stand on."""
+    corpus = http.corpus(conn, corpus_id)
+    [row] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
+    return corpus, Basis(epoch=row["epoch"], run_id=row["run_id"])
 
 
 router = APIRouter(prefix="/v1/corpora/{corpus_id}", route_class=Logged)
@@ -161,11 +239,9 @@ def facet_chunks(
 ) -> FacetResponse:
     request.state.operation |= {"by": body.by, "scope": shape(body.scope)}
     facet.checked(body)
-    offset, most = place(body.cursor), request.app.state.bounds[0]
-    corpus = http.corpus(conn, corpus_id)
-    [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
-    scope = compiled(conn, corpus, basis["run_id"], body.scope)
-    limit = min(body.limit or most, most)
+    offset, limit = place(body.cursor), bounded(request, body.limit)
+    corpus, basis = opened(conn, corpus_id)
+    scope = compiled(conn, corpus, basis.run_id, body.scope)
     [found] = conn.execute(*facet.statement(scope, body, offset, limit)).fetchall()
     more = offset + limit < found["total"]
     request.state.operation |= {"size": found["scope_size"], "truncated": more}
@@ -174,5 +250,55 @@ def facet_chunks(
         resolved=scope.resolved,
         truncated=more,
         next_cursor=f"{offset + limit}" if more else None,
-        basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]),
+        basis=basis,
     )
+
+
+@router.post(
+    "/entities:search", tags=["search"], operation_id="searchEntities", responses=http.errors(400, 401, 403, 404)
+)
+def search_entities(
+    who: Reader, corpus_id: CorpusId, body: entities.EntitySearchRequest, conn: Snapshot, request: Request
+) -> EntitySearchResponse:
+    if body.scope:
+        request.state.operation |= {"scope": shape(body.scope)}
+    limit = bounded(request, body.limit)
+    corpus, basis = opened(conn, corpus_id)
+    scope = compiled(conn, corpus, basis.run_id, body.scope) if body.scope else None
+    [found] = conn.execute(*entities.statement(corpus, scope, body.name, body.labels, limit)).fetchall()
+    cut = limit < found["total"]
+    request.state.operation |= ({"size": found["scope_size"]} if scope else {}) | {"truncated": cut}
+    return EntitySearchResponse(**found, resolved=scope.resolved if scope else None, truncated=cut, basis=basis)
+
+
+@router.post("/chunks:read", tags=["search"], operation_id="readChunks", responses=http.errors(400, 401, 403, 404))
+def read_chunks(
+    who: Reader, corpus_id: CorpusId, body: reading.ReadRequest, conn: Snapshot, request: Request
+) -> ReadResponse:
+    if body.scope:
+        request.state.operation |= {"scope": shape(body.scope)}
+    reading.checked(body)
+    corpus, basis = opened(conn, corpus_id)
+    scope = compiled(conn, corpus, basis.run_id, body.scope) if body.scope else None
+    chars: int = request.app.state.max_chars
+    budget = min(body.max_chars or chars, chars)
+    found = reading.read(conn, corpus, basis.run_id, scope, body, bounded(request, None), budget)
+    request.state.operation |= ({"size": found["scope_size"]} if scope else {}) | {"truncated": found["truncated"]}
+    return ReadResponse(**found, resolved=scope.resolved if scope else None, basis=basis)
+
+
+@router.post("/nodes:search", tags=["search"], operation_id="searchNodes", responses=http.errors(400, 401, 403, 404))
+def search_nodes(
+    who: Reader, corpus_id: CorpusId, body: nodes.NodeSearchRequest, request: Request
+) -> NodeSearchResponse:
+    request.state.operation |= {"level": body.level}
+    pool = request.app.state.pool
+    with pool.connection() as conn:  # released while the gateway embeds the question
+        corpus = http.corpus(conn, corpus_id)  # once: an alias may move while the gateway answers (10 §9)
+        embedding = bound(conn, corpus, "embedding").get("config")
+    vector = embedded(request.app.state.search[0], embedding, body.query, "passage")
+    with pool.connection() as connection, snapshot(connection) as conn:
+        _, basis = opened(conn, corpus)
+        found = nodes.search(conn, corpus, basis.run_id, body, vector, bounded(request, body.limit))
+    request.state.operation |= {"mode": found["mode_used"], "truncated": found["truncated"]}
+    return NodeSearchResponse(**found, basis=basis)

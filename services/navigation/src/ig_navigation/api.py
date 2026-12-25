@@ -34,10 +34,11 @@ from ig_common import documents, gateway, http
 from ig_common.http import Connection, CorpusId
 from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
 from ig_navigation import expand, search, served
-from ig_navigation.expand import NODE_REF, NodeRef, Relation, parsed, shown
+from ig_navigation.expand import NODE_REF, NodeRef, NodeStatus, Relation, parsed, shown
+from ig_navigation.scope import DocumentBrief, Resolved, Scope, ScopeSize, Strict, compiled, sendable
 
 log = logging.getLogger("ig_navigation")
 POOL_SIZE, POOL_WAIT = 8, 5.0  # connections, and seconds a request waits for one
@@ -64,6 +65,7 @@ READS = {
     "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
     " thresholds",
+    "graph_api.growth_runs_v1": "corpus_id growth_profile script_means",
     "graph_api.concept_redirects_v1": "from_concept_id to_concept_id corpus_id",
     "analytics_api.runs_v1": "run_id corpus_id status based_on_epoch finished_at",
     "analytics_api.communities_v1": "run_id community_id corpus_id level parent_id size memberships status last_run",
@@ -112,7 +114,7 @@ class Basis(BaseModel):
 class Node(BaseModel):
     node_ref: NodeRef
     type: Literal["chunk", "entity", "concept", "community"]
-    status: Literal["active", "merged", "split", "dormant", "retired"]
+    status: NodeStatus
     label: str | None
     size: int | None
 
@@ -294,11 +296,13 @@ class EntityTypes(BaseModel):
     labels: list[str]
 
 
-class SearchRequest(BaseModel):
-    query: Annotated[str, StringConstraints(min_length=1, max_length=2000)]
+class SearchRequest(Strict):
+    query: Annotated[str, StringConstraints(min_length=1, max_length=2000), AfterValidator(sendable)]
     mode: search.Mode
     k: Annotated[int, Field(ge=1, le=100)] = 10
     explain: bool = False
+    scope: Scope | None = None
+    reach: search.Reach | None = None
 
 
 class SearchScores(BaseModel):
@@ -314,12 +318,16 @@ class SearchResult(BaseModel):
     role: Literal["seed", "bridge", "base"]
     via: list[NodeRef] | None = None
     snippet: str
+    document: DocumentBrief
+    in_scope: bool | None = None
     scores: SearchScores | None = None
 
 
 class SearchResponse(BaseModel):
     results: list[SearchResult]
     mode_used: search.Mode
+    scope_size: ScopeSize | None = None
+    resolved: list[Resolved] | None = None
     basis: Basis
 
 
@@ -410,7 +418,14 @@ def graph(
     return [node(rows[ref]) for ref in refs], found, truncated
 
 
-def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text: str) -> list[float] | None:
+def bound(conn: http.Conn, corpus: str, kind: str) -> dict[str, Any]:
+    """The corpus's bound profile of `kind`, `embedding` or `resolution`; empty without one."""
+    return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
+
+
+def embedded(
+    embedder: httpx.Client | None, config: dict[str, Any] | None, text: str, input_type: Literal["query", "passage"]
+) -> list[float] | None:
     """The question's vector under the corpus's embedding profile `config`; None where dense search is refused for
     the profile (unbound, centring, not the gateway's route) or the gateway does not answer with one within its
     deadline (07 §8). ponytail: a search asks the gateway twice, the route and the vector, the deadline bounding the
@@ -424,9 +439,9 @@ def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text:
     call = partial(gateway.request, embedder)
     try:
         gateway.check_route(call, profile)
-        [vector] = gateway.vectors(call, profile, [text], "query")
-        if not all(math.isfinite(value) for value in vector):
-            raise ValueError("the vector is not finite")
+        [vector] = gateway.vectors(call, profile, [text], input_type)
+        if not all(math.isfinite(value) for value in vector) or not any(vector):
+            raise ValueError("the vector is not finite, or has no direction")
     except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
         reason = failure.code if isinstance(failure, JobFailed) else type(failure).__name__
         log.warning("the question is not embedded: the search is lexical", extra={"code": reason})
@@ -719,41 +734,45 @@ def get_health_report(
     "/search",
     tags=["search"],
     response_model=SearchResponse,
-    response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request
+    response_model_exclude_unset=True,  # `via` for a bridge, `scores` on request, what a scope adds with a scope
     responses=http.errors(400, 401, 403, 404),
 )
 def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: Request) -> SearchResponse:
+    if body.reach and (body.scope is None or body.mode != "bridge"):
+        raise http.ApiError("invalid_request", "`reach` goes with a scope, in the bridge mode")
     pool = request.app.state.pool
-
-    def bound(conn: http.Conn, kind: str) -> dict[str, Any]:
-        return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
-
     with pool.connection() as conn:  # released while the gateway embeds the question
         corpus = http.corpus(conn, corpus_id)
-        embedding = bound(conn, "embedding")
+        embedding = bound(conn, corpus, "embedding")
     embedder, candidates = request.app.state.search
-    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query)
+    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query, "query")
     mode = body.mode if query else "lexical"
     # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
     # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
     with pool.connection() as connection, snapshot(connection) as conn:
-        longest = bound(conn, "resolution").get("config", {}).get("max_form_words")
+        longest = bound(conn, corpus, "resolution").get("config", {}).get("max_form_words")
         [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
         profile = embedding.get("profile_id")
-        hits = search.find(conn, corpus, body.query, mode, query, profile, longest, candidates, body.k)
+        scope = compiled(conn, corpus, basis["run_id"], body.scope) if body.scope else None
+        hits, size = search.find(
+            conn, corpus, body.query, mode, query, profile, longest, candidates, body.k, scope, body.reach or "scope"
+        )
         named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
-        snippets = {row["chunk_id"]: row["snippet"] for row in conn.execute(search.SNIPPETS, named)}
+        passages = {row["chunk_id"]: row for row in conn.execute(search.SNIPPETS, named)}
     results = []
     for rank, hit in enumerate(hits, 1):
-        result = SearchResult(
-            chunk_id=hit.chunk_id, score=hit.score, rank=rank, role=hit.role, snippet=snippets[hit.chunk_id]
-        )
+        result = SearchResult(**passages[hit.chunk_id], score=hit.score, rank=rank, role=hit.role)
         if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
             result.via = [f"entity:{entity}" for entity in hit.via]
+        if scope:
+            result.in_scope = hit.in_scope
         if body.explain:
             result.scores = SearchScores(dense=hit.dense, lexical=hit.lexical, bonus=hit.bonus)
         results.append(result)
-    return SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
+    answer = SearchResponse(results=results, mode_used=mode, basis=Basis(epoch=basis["epoch"], run_id=basis["run_id"]))
+    if scope and size:
+        answer.scope_size, answer.resolved = ScopeSize(**size), scope.resolved
+    return answer
 
 
 def create(
@@ -764,17 +783,20 @@ def create(
     embedder: httpx.Client | None = None,
     candidates: int = 200,
     description: httpx.AsyncClient | None = None,
+    max_chars: int = 20000,
 ) -> FastAPI:
     """The navigation API on the database at `url`, connected as role `navigation_reader`: at most `max_nodes`
-    nodes and `max_edges` edges an answer, each statement at most `statement_timeout` seconds. A search embeds its
-    question with `embedder`, the gateway's client (without one it is lexical), over `candidates` of each list. A
-    summary is relayed to the description API by its client `description` (`ig_navigation.summary`)."""
+    nodes and `max_edges` edges an answer, `max_chars` characters of a reading, each statement at most
+    `statement_timeout` seconds. A search embeds its question with `embedder`, the gateway's client (without one it is
+    lexical), over `candidates` of each list. A summary is relayed to the description API by its client `description`
+    (`ig_navigation.summary`)."""
     from ig_navigation import scoped, summary  # they read this module's types
 
     milliseconds = max(1, round(statement_timeout * 1000))
     # A statement is planned for each request's parameters. The plan that a connection may keep for any of them, once it
-    # has run the statement ten times, took over twenty seconds for an entity facet that takes one.
-    ours = f"-c statement_timeout={milliseconds} -c plan_cache_mode=force_custom_plan"
+    # has run the statement ten times, took over twenty seconds for an entity facet that takes one. Nor is it compiled:
+    # over a scope of one chunk a facet by community took 1.3 s, all but 0.1 s of it the compiler's.
+    ours = f"-c statement_timeout={milliseconds} -c plan_cache_mode=force_custom_plan -c jit=off"
     options = f"{conninfo_to_dict(url).get('options') or ''} {ours}"  # beside the URL's
     pool = http.pool(make_conninfo(url, options=options.strip()), POOL_SIZE, POOL_WAIT)
     logged: list[str] = []
@@ -798,6 +820,7 @@ def create(
 
     app = http.create_app("InsightGraph Navigation", "1.0.0", ready=ready, metrics=measured, pool=pool)
     app.state.bounds = (max_nodes, max_edges)
+    app.state.max_chars = max_chars
     app.state.search = (embedder, candidates)
     app.state.description = description
 

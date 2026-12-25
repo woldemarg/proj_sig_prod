@@ -320,6 +320,18 @@ def test_every_facet_reads_by_an_index_on_tables_with_and_without_statistics(url
 
 
 @needs_database
+def test_an_item_s_own_chunks_are_not_counted_where_the_scope_is_the_whole_corpus(url: str) -> None:
+    """The count takes most of a facet by entity's time over a large corpus."""
+    m = holding(url)
+    with connect(url, "navigation_reader") as conn:
+        conn.row_factory = dict_row  # type: ignore[assignment]
+        for one, counted in (({}, False), ({"all": [{"in": [f"concept:{m.k1}"]}]}, True)):
+            found = scope.compiled(conn, "c", m.r1, scope.Scope.model_validate(one))  # type: ignore[arg-type]
+            query, _ = facet.statement(found, facet.FacetRequest.model_validate({"scope": one, "by": "entity"}), 0, 2)
+            assert (f"{facet.OWN['entity']} AS own" in query, "chunks AS own" in query) == (counted, not counted)
+
+
+@needs_database
 def test_an_items_own_chunks_are_counted_once_for_the_order_and_the_page(url: str) -> None:
     """Read off the plan: without the statement's `OFFSET 0` they are counted twice, and a wide facet takes twice as
     long."""

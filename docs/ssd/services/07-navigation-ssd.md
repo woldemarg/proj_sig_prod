@@ -156,7 +156,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /nodes/{node_ref}/neighbors` | `relation` (one of the relationship names of [10 §2.1](../infrastructure/10-contracts-and-data-models.md#21-node-and-edge-references)), `limit` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /subgraph` | `seeds` (up to 20 `node_ref`), `hops` (1 or 2), `relations`, `max_nodes`, `max_edges` | `nodes[]`, `edges[]`, `truncated`, `basis` |
 | `GET /chunks/{chunk_id}` | `context` (`none` or `section`) | `{chunk_id, text, ordinal, char_start, char_end, document, section, concepts[], entities[], retired}`, `basis` |
-| `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet}`, `mode_used`, `basis` |
+| `POST /search` | `{query, mode: "hybrid" \| "bridge" \| "lexical", k, explain?, scope?, reach?}` | `results[]` `{chunk_id, score, rank, role: "seed" \| "bridge" \| "base", via?: [entity node_ref], snippet, document: {ref, title, date, kind}}`, `mode_used`, `basis`; with a scope also `scope_size`, `resolved` and each result's `in_scope` |
 | `POST /nodes/{node_ref}/summary` | as [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) | forwarded to `description-api`; the stream is passed through |
 | `GET /status` | — | newest sealed batch, epoch, run, served layout, the map's state, pipeline lag, bound profiles |
 | `GET /health-report` | `run_id` (default: the served run) | the markers of `analytics_api.health_reports_v1` (role `operator`) |
@@ -165,6 +165,9 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/entity-types` | — | `{extractor_profile, labels[]}` |
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
+| `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
 arrive with Stages 9 and 8. Fields that later stages fill are null in v0: `parent`, `passport`, `summary` and
@@ -213,6 +216,25 @@ entity, entity type or chunk. What an item shows, its three numbers and the orde
 [Toolset §5.5](../../agent/01-toolset-ssd.md); section 7.6 says how they are counted. An option that the dimension does
 not have, an order it does not know and a cursor this API did not give are `invalid_request`. A page holds `limit`
 items, all that the setting allows when it is left out, and never more than `IG_NAVIGATION_MAX_NODES`.
+
+[Proposed, PL-151] `POST /entities:search` finds entities by name, in a corpus or in a scope: the way in for a question
+that starts from a name. The answer is candidates in the order of the [Toolset §5.4](../../agent/01-toolset-ssd.md), at
+most as many as a facet's page, and has no cursor: a name that meets more is a name to narrow, by its words, by `labels`
+or by a scope. Section 7.7 says how a name is matched.
+
+[Proposed, PL-152] `POST /chunks:read` returns text, one extract a document: a document from its beginning or from a
+chunk on, the part of a corpus that a scope names, or named chunks, each with up to three neighbours on either side.
+The answer holds at most `max_chars` characters, all that `IG_NAVIGATION_MAX_CHARS` allows when it is left out, and at
+most `IG_NAVIGATION_MAX_NODES` extracts; `next` of an extract is where the same document is read on. The rules are
+those of the [Toolset §5.6](../../agent/01-toolset-ssd.md); section 7.8 says how the text is chosen and joined. A
+request with neither `refs` nor a scope, and `from` without one document alone in `refs`, are `invalid_request`; a
+retired chunk, and a `from` of another document, are `not_found`.
+
+[Proposed, PL-154] `POST /nodes:search` finds topics, or with `level` 1 or 2 the communities that hold them, by subject:
+the way in for a question that names no entity. The answer is at most as many nodes as a facet's page, and has no
+cursor. `parent` keeps it to one community's topics; a merged or split one is read as its successors, which `resolved`
+names, one outside the served run is `not_found`, and a `level` that is not below the parent's is `invalid_request`.
+The rules are those of the [Toolset §5.9](../../agent/01-toolset-ssd.md); section 7.9 says how the question is read.
 
 Map. [Proposed] One level of the served layout (PL-60). Without `parent`, `level` defaults to the top level; with
 `parent`, the map serves that node's children, one level below the parent, and a `level` that contradicts it is
@@ -289,12 +311,13 @@ run's by default. A marker's `value` is null where it cannot be computed. A run 
 markers (pruned, or never finished) and a corpus without a served run are `not_found`. The report carries no
 validator (PL-80).
 
-Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; `via` names a
-bridge's entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's
-score: `dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge
-adds, 1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score
-is `dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score, plus `bonus`; a
-`lexical` score is `lexical` (PL-45).
+Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; [Proposed, PL-153] its
+`document` is the chunk's, with the two keys of its metadata read as a scope reads them; `via` names a bridge's
+entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's score:
+`dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge adds,
+1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score is
+`dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score (inside a scope, the
+scope's best), plus `bonus`; a `lexical` score is `lexical` (PL-45).
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known
@@ -329,7 +352,9 @@ Statement timeout. [Proposed] Every statement of a request runs under `IG_NAVIGA
 API's connections; a statement that exceeds it is cancelled and the request is `503 dependency_unavailable`,
 retryable (PL-44). [Proposed, PL-150] The same connections plan every statement for the parameters of its request
 (`plan_cache_mode = force_custom_plan`): the plan that a connection may otherwise keep for any parameters, once it has
-run a statement ten times, took an entity facet from one second to over twenty.
+run a statement ten times, took an entity facet from one second to over twenty. Nor do they compile a statement
+(`jit = off`): the compiler is started by a plan's estimated cost, and of the 1.3 s of a facet by community over one
+chunk it took 1.2.
 
 Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model).
 
@@ -339,7 +364,7 @@ Errors: [10 §7](../infrastructure/10-contracts-and-data-models.md#7-error-model
 |---|---|---|
 | consumes job | `navigation.build_layout` | scope: run; input `{run_id, based_on_epoch}`; result `{run_id, levels, nodes, layout_profile}` |
 | emits | `navigation.layout.built.v1` | the result, appended in the transaction that sets the layout `ready` and switches `served` |
-| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query` | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
+| calls | `llm-gateway` `GET /v1/routes` (section 8) and `POST /v1/embeddings`, the route of the corpus's `embedding` profile, `input_type = query`, and `passage` for topics by subject (section 7.9) | [08 §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts) |
 | calls | `description-api` | [06 §6.1](06-description-reconciliation-ssd.md#61-http-description-api-internal-called-by-navigation-only) |
 | reads | every `*_api` contract of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) | |
 
@@ -473,6 +498,17 @@ question; `n` is 200 (`IG_NAVIGATION_SEARCH_CANDIDATES`) until the gate's develo
 dense and bridge search are refused for the corpus's embedding profile (section 8); the response then has
 `mode_used = lexical`.
 
+[Proposed, PL-153] **Inside a scope** (section 7.5) the ranking is the same, over the scope's chunks as if they were the
+corpus. Its candidates come from one statement: the exact cosine to each of its vectors, the best `n`; and the corpus's
+lexical ranking, every hit of it and not its best `n`, of which the scope's best `n` are kept, since the corpus's best
+for a common word mostly lie outside a narrow scope. A lexical score is the one the corpus gives, counted over the
+corpus's statistics, and its share is of the scope's best. The seeds are the scope's best two. A bridge lies in the
+scope; with `reach: corpus` it may lie anywhere, and `in_scope` says whether it does, so that a search which starts
+inside one domain finds what its names lead to in another. `reach` without a scope, or in another mode, is
+`invalid_request`. Since then the request is refused for a key it does not know: `scope` misspelt would search the
+corpus. ponytail: each scoped search scores every hit of the corpus and reads the scope's vectors one by one; a lexical
+function that takes the scope's condition, and a vector index, when that is too slow.
+
 ### 7.4 Bounded expansion
 
 `/neighbors` and `/subgraph` are fixed SQL statements over the read contracts: a recursive query with a depth limit,
@@ -542,10 +578,10 @@ clauses that must all hold. Its grammar, bounds and meaning are those of the
   statement.
 - **Words.** A clause of words is `ingestion_api.lexical_match_v1`
   ([02 §6.4](02-ingestion-ssd.md#64-read-contracts)).
-- **The log.** An operation that takes a scope, and `GET /status/documents`, write one line for each request, a refused
-  one included: the corpus as the request names it, by its id or an alias, the operation, its status and seconds, the
-  kinds of the scope's clauses with how many references or words each holds, its size, and whether the answer was cut.
-  No reference, word or name in the corpus is in it.
+- **The log.** Each operation of `ig_navigation.scoped` writes one line for each request, a refused one included;
+  search, which takes a scope too, writes none. The line holds the corpus as the request names it, by its id or an
+  alias, the operation, its status and seconds, the kinds of the scope's clauses with how many references or words each
+  holds, its size, and whether the answer was cut. No reference, word or name in the corpus is in it.
 
 ponytail: a clause of a `kind` reads each document of the corpus, and a scope without a clause each current chunk; an
 index on the two keys, or stored counts, when a corpus makes them slow.
@@ -559,7 +595,8 @@ items and a page of them (`ig_navigation.facet`).
   of one community is one of the community's, a chunk linked to an entity by both links one of the entity's. An item's
   own chunks, by which `of_item` divides, are the chunks of a scope that names the item, listed by the scope's own
   fragments (section 7.5), so the two are counted alike and the ratio never passes 1. A community's `size` and an
-  entity's `mention_degree` count something else and are not used.
+  entity's `mention_degree` count something else and are not used. A scope without a clause is every current chunk: there
+  an item's own chunks are those it counts, and they are not counted twice.
 - **What is left out.** A topic that has grown since the served run is in no community yet, and a facet by community
   passes over its chunks. In a corpus without a served run a facet by community is empty.
 - **From the scope outwards.** The scope is made first; an entity's links and what an item is are looked up from it by an
@@ -576,11 +613,79 @@ items and a page of them (`ig_navigation.facet`).
   else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
   comes last.
 
-ponytail: over a whole corpus of 45,000 chunks with 1,000 topics and 250,000 links to 25,000 entities, a facet takes
-one second at most, and by entity under both links two. The memberships read whole cost a third of a second, for a
-narrow scope too. An item's own chunks are counted at each call, a page's or, where the order divides by them, every
-item's, so a facet by entity grows with the links. Stored counts by topic, community and entity type when a corpus
-makes that slow.
+ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second at most, but by entity and entity
+type up to 4.5 s, and more under both links ([times](../../reports/scope-operations.md)). The memberships read
+whole cost a third of a second, for a narrow scope too. An item's own chunks are counted at each call, a page's or,
+where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts of each
+item's own chunks, an entity's by link, when a corpus makes that slow.
+
+### 7.7 Entities by name
+
+[Proposed, PL-151] One statement, as a facet's (`ig_navigation.entities`).
+
+- **Two sides.** The name is read as the registry reads a mention ([03 §3.2](03-entity-ssd.md#32-resolution-profiles)):
+  its leading article and the marks around it are dropped, so that a name copied from a text meets the entity made of
+  it; a form that itself begins as an article does ("a b", of a name "A/B") is met by the name's words with it. Its
+  words, in the form that entities, texts and questions share (`ig_common.forms`), are held against the corpus's
+  forms: equal, `exact`; every word whole and in any order, `words`; every word the beginning of one of the form's,
+  `prefix`. The name itself, as written and as the registry reads it, letter case aside, is held against the entities'
+  own names, an `exact` match too: a name longer than six words, shorter than the profile's bound or all digits has no
+  form that the contract shows ([03 §3.2](03-entity-ssd.md#32-resolution-profiles)). An entity comes once, by its best
+  match. A name without a letter or a digit has no words and meets own names alone.
+- **Lemmas.** A Cyrillic word meets another by its lemma, which is taken from the word alone. A case form that the
+  dictionary reads as another word, an adjective's as a verb's, does not meet the name; its `prefix` match on a stem
+  does.
+- **Inside a scope** `chunks` is the count of a facet by entity over `mention` links (section 7.6), by its own
+  statement; an entity that no chunk of the scope mentions is left out. Without one it is the `mention_degree`.
+- **An entity that the graph has not linked**, new since the last epoch, has the degrees 0 and is a `singleton`. A
+  merged one is listed under its own forms with the entity it became in `redirect`.
+
+ponytail: each search reads the corpus's forms and own names whole, about a tenth of a second for 90,000 entities; a
+word index on the forms when a registry is too large for that.
+
+### 7.8 Reading
+
+[Proposed, PL-152] The list first, then the texts (`ig_navigation.reading`).
+
+- **The list.** One statement gives each document its chunks to read, in the document's order: those that were asked
+  for and, with `around`, those as near to one of them. References come in the order they are given in, a document at
+  its first; a scope's documents by the number of their chunks in it, then by reference. With both, a document is read
+  inside the scope and a named chunk as it is. The list is whole before the budget cuts it, so two calls that differ
+  in `from` alone see one list, and reading on by `next` meets each chunk once. `from` itself need not be in the list:
+  the extract begins at the first chunk of the list at or after it. It gives that chunk whole, and so gives again what
+  the chunk shares with the last one of the answer before.
+- **The budget.** An extract may take an equal part of what is left, over the documents still to come, so what one
+  leaves passes on. It holds whole chunks, and where the budget holds them at least those up to the first that was
+  asked for, so that a small part gives no neighbours without it. The first document that this no longer fits ends the
+  answer: its extracts are the first documents of the list, and `left` counts the rest. The answer's first extract is
+  then as much of its list as fits: neighbours alone, or one chunk that is cut when it alone is longer than the budget.
+  Such an extract is not `complete`, and `next` is the chunk after it.
+- **The text.** Two chunks of one section that overlap are joined by their offsets, the common part once; two that
+  follow each other without an overlap get a line break, for the white space the splitter drops; anything between them
+  that was not chosen is marked by a line `[…]`. The code is the shared library's (`ig_common.documents.extract`), which
+  a description's sources are joined with ([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)).
+
+ponytail: a scope of a whole corpus lists every chunk of it to read the first few documents; a cut of the list by
+document when a corpus makes that slow.
+
+### 7.9 Topics by subject
+
+[Proposed, PL-154] The topics the question would join if it were a passage (`ig_navigation.nodes`).
+
+- **The question is prepared as growth prepares a chunk**: embedded with `input_type: passage`, then less the mean of
+  its script that the active growth run centres by, the run's own or else its profile's
+  ([04 §3.3](04-graph-ssd.md#33-calibrating-a-growth-profile-for-an-embedding-model)), through the shared library's
+  `ig_common.centring`. Search (section 7.3) embeds a question as a query, since it compares it with single passages.
+- **The ranking** is the cosine to the centroid of every active topic, ties by reference; a dormant topic, which no
+  chunk holds, is not ranked. A topic grown since the served run comes with a null `community` and `domain`.
+- **Communities** come by their best topic's score. `concepts` counts a community's topics among the 50 leading ones,
+  which a `parent` narrows to its own. A topic in no community counts among the 50 and stands in no group.
+- **Without a vector** (section 8) the same topics are ranked by the share of the question's words, as lemmas
+  (`ig_common.forms`), that a topic's title and top terms hold; one that holds none is left out, and `mode_used` is
+  `lexical`. The communities are grouped as above.
+
+ponytail: each search compares the question with every active centroid, about a thousand on the largest corpus so far;
+an index when a corpus holds too many topics for that.
 
 ---
 
@@ -589,7 +694,7 @@ makes that slow.
 | With | Interaction | Failure scenario and behaviour |
 |---|---|---|
 | all data services | read contracts | a contract view missing a column the API expects fails the start-up check, not a request |
-| `llm-gateway` | query embedding | unavailable or slow beyond the request deadline: lexical fallback, reported in the response |
+| `llm-gateway` | the embedding of a question, for search and for the topics by subject (PL-154) | unavailable or slow beyond the request deadline: lexical fallback, reported in the response |
 | `description-api` | summary on demand | unavailable: `503 dependency_unavailable` for the summary; the node details endpoint is unaffected |
 | `analytics` | a run triggers a layout | covered by section 7.1; [Proposed] a served run that analytics has pruned is answered as no served run (PL-59) |
 | `coordinator` | the layout job; `pipeline_api` for status | [Proposed] The web application polls `GET /status` for progress; the coordinator's `events:stream` is not used before Stage 10 (PL-59) |
@@ -600,7 +705,7 @@ A start-up check compares the corpus's `embedding` profile with what the gateway
 `profile_mismatch`, because a query vector from another model would rank silently wrong. [Proposed] In place of the
 start-up check, the comparison runs with each `hybrid` or `bridge` search, before its question is embedded, since
 corpora are bound after start-up. A search is answered by `lexical` when the route does not match, when the gateway
-fails or answers outside its contract (a vector that is not finite among it), or when it does not answer within
+fails or answers outside its contract (a vector that is not finite or is zero among it), or when it does not answer within
 `IG_NAVIGATION_SEARCH_DEADLINE`, which bounds the connect and each read and write of each of the two requests. The
 search holds no database connection while it waits. The status endpoint reports what the database shows, an unbound
 or centring profile, and not the route (PL-45). [Proposed] The same holds
@@ -620,14 +725,15 @@ Sequence: the last steps of
 |---|---|---|---|
 | Runtime | CPU container, stateless | CPU container | static files (`web/`) served by the reverse proxy |
 | Replicas | two or more where availability is required | one | — |
-| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
+| Configuration | `IG_NAVIGATION_MAX_NODES`, `IG_NAVIGATION_MAX_EDGES`, `IG_NAVIGATION_MAX_CHARS`, `IG_NAVIGATION_SEARCH_CANDIDATES`, `IG_NAVIGATION_SEARCH_DEADLINE`, `IG_NAVIGATION_STATEMENT_TIMEOUT`, `IG_LLM_GATEWAY_URL`; from Stage 8 `IG_DESCRIPTION_API_URL` (PL-63) | `IG_NAVIGATION_LAYOUT_MEMORY_LIMIT`. [Proposed] Not in this version: the worker shares the API's container, whose limit is the service's; `IG_NAVIGATION_POLL_SECONDS`, 1 second by default (PL-79) | none: the page calls the API on its own origin (PL-61) |
 | Secrets | database credential of a read-only role (`SELECT` on the `navigation` schema and on `*_api`), service token. [Proposed] The role is `navigation_reader` (migration 0031; PL-59, PL-78), at `IG_DATABASE_URL`: `SELECT` on the contracts navigation reads, on its own schema and on the migration ledger, the lexical functions (`EXECUTE` on `lexical_search_v1` and `lexical_match_v1`; `dense_search_v1` runs with its caller's rights, over the contracts it reads), and default privileges for later contract objects and navigation tables, per migration role | database credential (role `navigation`, the writer of its schema); [Proposed] at `IG_NAVIGATION_LAYOUT_DATABASE_URL` (PL-78) | none; the reader's token is typed into the page (below) |
 | External dependencies | PostgreSQL; `llm-gateway`; `description-api` | PostgreSQL | `navigation-api` |
 | Health | `/ready` when the database is reachable and the contract check passed. [Proposed] The check covers only the views that the release reads (PL-34) | `/ready` when the database is reachable | — |
 
 [Proposed] Release v0's defaults: `IG_NAVIGATION_MAX_NODES` 200, `IG_NAVIGATION_MAX_EDGES` 1,000,
 `IG_NAVIGATION_STATEMENT_TIMEOUT` 5 seconds (PL-44), `IG_NAVIGATION_SEARCH_CANDIDATES` 200,
-`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45).
+`IG_NAVIGATION_SEARCH_DEADLINE` 2 seconds (PL-45). `IG_NAVIGATION_MAX_CHARS`, the most a reading returns, is 20,000
+(PL-152), what one reading of the agent may hold ([Agent Runtime §6](../../agent/04-agent-runtime-ssd.md)).
 
 A read replica of the database can serve `navigation-api` when read load requires it; nothing in the design depends
 on it.
@@ -804,6 +910,19 @@ Acceptance criteria:
    service, for every clause and for random scopes of one to four clauses (`tools/compose/scopes.py`).
 7. [Proposed, PL-150] For the same scopes, a facet by every dimension equals that count in its items, `chunks`, `share`
    and `of_item`, no `of_item` passes 1, and a list read page by page neither repeats nor leaves out an item.
+8. [Proposed, PL-151] Every form that the contract shows finds its entity as `exact`, and every mentioned entity is
+   found by its own name, but for a name longer than the 200 characters that a request may hold; inside a scope,
+   `chunks` equals the count of criterion 6's scope.
+9. [Proposed, PL-152] No reading is longer than its `max_chars`; read on by `next`, a document gives each current chunk
+   once, in order, and no extract repeats an overlap of its chunks.
+10. [Proposed, PL-153] A scoped search in `lexical` mode returns the scope's chunks in the order of their scores in the
+    corpus; in the other modes its seeds are the scope's, and with `reach: scope` no result lies outside it. Without a
+    scope the answers are those of the release before, but for each result's `document`.
+11. [Proposed, PL-154] A question whose vector, centred as the active growth run centres a chunk's, is a topic's centroid
+    finds that topic first; no dormant topic is found, and with a `parent` none outside it.
+
+Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
+`tools/compose/scope_gate.py`: they hold ([report](../../reports/scope-operations.md)).
 
 ---
 

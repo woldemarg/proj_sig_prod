@@ -131,7 +131,8 @@ Gateway:
    `develop`, the next branch built on the previous, rebased after each merge. The chains share four files, each a small
    rebase: the status table of `docs/ssd/12-implementation-roadmap.md` §2, the layout table of `AGENTS.md`, the report,
    and the traceability matrix, where A3 takes `PL-149` to `PL-159` and A4 those from `PL-160`. The plan is copied to
-   `docs/plans/scope-and-tool-calling.md`; the gates report in `docs/reports/scope-and-tool-calling.md`.
+   `docs/plans/scope-and-tool-calling.md`; A4's gate reports in `docs/reports/scope-and-tool-calling.md`, A3's in
+   `docs/reports/scope-operations.md`, so that the chains do not write one file.
 
 **A3**
 
