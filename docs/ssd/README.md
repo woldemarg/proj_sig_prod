@@ -72,7 +72,7 @@ docs/ssd/
 │   └── 11-deployment-operations-ssd.md        topology, configuration, security, observability, benchmarks
 ├── 12-implementation-roadmap.md               stages, gates, prerequisites, first milestone
 ├── traceability-matrix.md                     existing code / proposal / brief → component → section → stage; gaps
-├── adr/                                       eleven decision records and their index
+├── adr/                                       twelve decision records and their index
 ├── contracts/                                 machine-readable contracts
 │   ├── common.schema.json
 │   ├── jobs.schema.json
@@ -81,7 +81,8 @@ docs/ssd/
 │   ├── coordinator.openapi.yaml
 │   ├── ingestion.openapi.yaml
 │   ├── navigation.openapi.yaml
-│   └── description.openapi.yaml
+│   ├── description.openapi.yaml
+│   └── agent.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```
@@ -121,7 +122,8 @@ docs/ssd/
 
 ## Status of the architectural decisions
 
-**All eleven decision records are accepted**: ten by the owner on 2026-12-04, ADR 0009 on 2026-12-07 (below). The plans
+**All twelve decision records are accepted**: ten by the owner on 2026-12-04, ADR 0009 on 2026-12-07 (below), and
+[ADR 0012](adr/0012-question-answering-agent.md), the agent that answers questions, on 2026-12-25. The plans
 the milestones were built to are in [`docs/plans`](../plans/), their gates and measurements in
 [`docs/reports`](../reports/); [12 §2](12-implementation-roadmap.md#2-stages-at-a-glance) links both for each milestone.
 The decisions taken while building are the rows `PL-nn` of the [traceability matrix](traceability-matrix.md).

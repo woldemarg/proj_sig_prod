@@ -1,0 +1,774 @@
+openapi: 3.1.0
+info:
+  title: InsightGraph Agent API
+  version: 1.0.0-proposed
+  summary: Questions over a corpus, answered by an agent that works through its graph; its sessions, turns and notes.
+  description: >
+    Proposed contract. Specified in services/13-agent-ssd.md, section 6.1; until that document exists, in
+    docs/agent/04-agent-runtime-ssd.md, section 6.1. Every /v1 operation needs the identity headers of 10 §9 and the
+    role `reader`; a session belongs to the user who opened it, and any other user's is `not_found`. A request may
+    carry `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a
+    corpus alias, resolved at request entry. Operations marked `x-implemented-in` arrive with that package of
+    docs/plans/agent-service.md; an operation's answer is whole from the package that takes its mark off, and a list
+    that a later package fills is empty until then.
+servers:
+  - url: http://127.0.0.1:8080
+    description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
+      paths are the process's own, inside the project
+tags:
+  - name: sessions
+  - name: turns
+  - name: workspace
+  - name: operations
+paths:
+  /health:
+    get:
+      tags: [operations]
+      operationId: health
+      x-implemented-in: A5.1
+      description: The process is alive.
+      responses:
+        '200':
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+  /ready:
+    get:
+      tags: [operations]
+      operationId: ready
+      x-implemented-in: A5.1
+      description: The database is reachable and migrated to the schema this release reads (13 §9).
+      responses:
+        '200':
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503': { $ref: '#/components/responses/Error' }
+  /metrics:
+    get:
+      tags: [operations]
+      operationId: metrics
+      x-implemented-in: A5.1
+      description: Metrics in the Prometheus text format.
+      responses:
+        '200':
+          description: Metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /diagnostics:
+    get:
+      tags: [operations]
+      operationId: diagnostics
+      x-implemented-in: A5.1
+      description: >
+        (`operator`) The version of each of the process's own packages and its effective configuration, every
+        credential left out (11 §4); through the proxy at `/diagnostics/{service}`.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The diagnostics.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Diagnostics'
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/agent/sessions:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+    get:
+      tags: [sessions]
+      operationId: listSessions
+      x-implemented-in: A5.1
+      description: The caller's sessions in the corpus, the one last used first.
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of sessions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionList'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [sessions]
+      operationId: createSession
+      x-implemented-in: A5.1
+      description: >
+        Opens a session. Errors: `conflict` (the corpus binds no `agent` profile, `details` giving the `kind`; or the
+        key was used with another request), `not_found` (no such corpus).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionRequest'
+      responses:
+        '201':
+          description: The session's id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionCreated'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/agent/sessions/{session_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [sessions]
+      operationId: getSession
+      x-implemented-in: A5.1
+      description: The session, its turns in brief and its workspace's index.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [sessions]
+      operationId: deleteSession
+      x-implemented-in: A5.1
+      description: >
+        Deletes the session with its turns and its notes. A turn that is running stops before its next call and
+        stores nothing.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '204':
+          description: Deleted.
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [turns]
+      operationId: askQuestion
+      x-implemented-in: A5.4
+      description: >
+        Asks a question. The turn runs in the service, not in the request: a reader that leaves does not stop it, and
+        reads it again with `getTurn`. `Accept: application/json` answers at once with the turn's id;
+        `text/event-stream` streams the events below. The same key returns the same turn, its stream from the first
+        event. Events, each a server-sent event whose name is its type, in the order the turn made them: `turn`
+        (`Turn`, as it stands when the stream opens, without steps), `think` and `say` (`WordsStep`), `step`
+        (`ToolStep`: with `outcome` `started` when a call begins, then the same `seq` whole), `mark` (`MarkStep`),
+        `answer` (`Answer`), and last `done` (`TurnEnd`: the turn is `answered` or `cancelled`) or `error`
+        (`ErrorResponse`: it is `failed`). From package A5.11 also `delta` (`TurnDelta`: text of a reply as it is
+        written; the reply's own `think`, `say` or `answer` event replaces it, and so does a `mark` of the same `call`
+        with the code `again` or `repair`, which takes it back; text that nothing has replaced when `done` or `error`
+        comes is dropped, since the stored turn does not hold it). A reader ignores an event it does not know. A
+        comment line comes after 15 seconds without an event. Errors before the turn starts: `invalid_request`,
+        `not_found`, `conflict` (a turn of the session is running, `details` giving its `turn_id`; the corpus binds no
+        `agent` profile, `details` giving the `kind`; the profile does not fit the window of the route's model,
+        `details` naming the `rule` with its numbers; or the key was used with another request), `rate_limited` (as
+        many turns run as the deployment allows), `dependency_unavailable` (the gateway cannot be reached, or serves
+        no route for the agent).
+      security:
+        - userId: []
+          userRoles: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TurnRequest'
+      responses:
+        '200':
+          description: The turn's events.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '202':
+          description: The turn has started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnAccepted'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    get:
+      tags: [turns]
+      operationId: getTurn
+      x-implemented-in: A5.4
+      description: >
+        The turn with the steps stored so far, the same rows its stream carried. A turn whose process stopped reads
+        as `failed` once its lease has passed.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The turn.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Turn'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}:cancel:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/SessionId'
+      - $ref: '#/components/parameters/TurnId'
+    post:
+      tags: [turns]
+      operationId: cancelTurn
+      x-implemented-in: A5.4
+      description: >
+        Cancels a running turn: it stops before its next call, and its steps and notes stay. A turn that has ended is
+        left as it is, so a repeat changes nothing.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '202':
+          description: The turn's state now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TurnState'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace:
+    parameters:
+      - $ref: '#/components/parameters/CorpusId'
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [workspace]
+      operationId: getWorkspace
+      x-implemented-in: A5.7
+      description: >
+        The session's notes. `Accept: application/json` gives them as fields; `application/zip` as an archive of
+        Markdown files with YAML front matter, with `index.md` and `log.md`, in the Open Knowledge Format's layout.
+      security:
+        - userId: []
+          userRoles: []
+      responses:
+        '200':
+          description: The notes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workspace'
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    userId:
+      type: apiKey
+      in: header
+      name: X-User-Id
+      description: Set by the reverse proxy; every /v1 operation needs it and `X-User-Roles` (10 §9).
+    userRoles:
+      type: apiKey
+      in: header
+      name: X-User-Roles
+      description: Comma-separated role names (11 §6), set by the reverse proxy.
+  parameters:
+    CorpusId:
+      name: corpus_id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9-]{0,39}$'
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TurnId:
+      name: turn_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Cursor:
+      name: cursor
+      in: query
+      description: Opaque; the `next_cursor` of the page before.
+      schema: { type: string, pattern: '^[0-9]{1,18}\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: The same key with the same request returns the first response; with another request, `conflict`.
+      schema: { type: string, minLength: 1, maxLength: 128 }
+  responses:
+    Error:
+      description: An error (10 §7).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+  schemas:
+    Diagnostics:
+      type: object
+      required: [build, settings]
+      properties:
+        build:
+          type: object
+          additionalProperties: { type: string }
+          description: The version of each of the process's own packages.
+        settings:
+          type: object
+          description: The effective configuration by setting, its credentials left out.
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+    Error:
+      type: object
+      required: [code, message, retryable, correlation_id]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        details: { type: object }
+        correlation_id: { type: string, format: uuid }
+        trace_id: { type: string }
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: '#/components/schemas/Error'
+    Ref:
+      type: string
+      description: A node reference of navigation's API (10 §2.1), or a document's.
+      pattern: '^(document:[0-9a-f-]{36}|(chunk|entity|concept|community):[1-9][0-9]*)$'
+    SessionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+    SessionCreated:
+      type: object
+      required: [session_id]
+      properties:
+        session_id: { type: string, format: uuid }
+    SessionBrief:
+      type: object
+      description: A session in a list. Without a title of its own a session takes the head of its first question.
+      required: [session_id, title, created_at, last_turn_at]
+      properties:
+        session_id: { type: string, format: uuid }
+        title: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        last_turn_at: { type: [string, 'null'], format: date-time }
+    SessionList:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SessionBrief'
+        next_cursor: { type: [string, 'null'] }
+    Session:
+      type: object
+      required: [session_id, title, created_at, last_turn_at, turns, notes]
+      properties:
+        session_id: { type: string, format: uuid }
+        title: { type: [string, 'null'] }
+        created_at: { type: string, format: date-time }
+        last_turn_at: { type: [string, 'null'], format: date-time }
+        turns:
+          type: array
+          description: In the order they were asked.
+          items:
+            $ref: '#/components/schemas/TurnBrief'
+        notes:
+          type: array
+          description: The workspace's index, by path.
+          items:
+            $ref: '#/components/schemas/NoteBrief'
+    State:
+      type: string
+      enum: [running, answered, failed, cancelled]
+    TurnBrief:
+      type: object
+      required: [turn_id, question, state, started_at, finished_at]
+      properties:
+        turn_id: { type: string, format: uuid }
+        question: { type: string }
+        state:
+          $ref: '#/components/schemas/State'
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    TurnRequest:
+      type: object
+      additionalProperties: false
+      required: [question]
+      properties:
+        question: { type: string, minLength: 1, maxLength: 2000 }
+    TurnAccepted:
+      type: object
+      required: [turn_id]
+      properties:
+        turn_id: { type: string, format: uuid }
+    TurnState:
+      type: object
+      required: [turn_id, state]
+      properties:
+        turn_id: { type: string, format: uuid }
+        state:
+          $ref: '#/components/schemas/State'
+    Turn:
+      type: object
+      description: >
+        A question and what became of it. `steps` is the turn's transcript in order; a stored turn and a stream hold
+        the same rows. `answer` stands with the state `answered`, `error` with `failed`: its `details.reason` tells
+        apart what one code covers, `no_answer` (two replies in a row that were none) and `interrupted` (the process
+        that ran the turn stopped).
+      required: [turn_id, session_id, question, state, agent_profile, budget, basis, steps, answer, usage, error,
+        started_at, finished_at]
+      properties:
+        turn_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        question: { type: string }
+        state:
+          $ref: '#/components/schemas/State'
+        agent_profile: { type: string }
+        budget:
+          $ref: '#/components/schemas/Budget'
+        basis:
+          description: The epoch and the run the turn last read; null until its first read of the graph.
+          oneOf:
+            - $ref: '#/components/schemas/Basis'
+            - type: 'null'
+        steps:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/WordsStep'
+              - $ref: '#/components/schemas/ToolStep'
+              - $ref: '#/components/schemas/MarkStep'
+        answer:
+          oneOf:
+            - $ref: '#/components/schemas/Answer'
+            - type: 'null'
+        usage:
+          $ref: '#/components/schemas/Usage'
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/Error'
+            - type: 'null'
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+    TurnEnd:
+      type: object
+      description: The data of a `done` event.
+      required: [state, basis, usage, finished_at]
+      properties:
+        state:
+          $ref: '#/components/schemas/State'
+        basis:
+          oneOf:
+            - $ref: '#/components/schemas/Basis'
+            - type: 'null'
+        usage:
+          $ref: '#/components/schemas/Usage'
+        finished_at: { type: string, format: date-time }
+    TurnDelta:
+      type: object
+      description: The data of a `delta` event, a piece of the text of model call `call` as it is written.
+      required: [call, kind, text]
+      properties:
+        call: { type: integer, minimum: 1 }
+        kind: { type: string, enum: [think, say] }
+        text: { type: string }
+    Budget:
+      type: object
+      description: The bounds the turn runs under, as its profile gives them.
+      required: [steps, seconds, tokens]
+      properties:
+        steps: { type: integer, minimum: 1 }
+        seconds: { type: integer, minimum: 1 }
+        tokens: { type: integer, minimum: 1 }
+    Basis:
+      type: object
+      description: The derived state the graph was read in (10 §9).
+      required: [epoch, run_id]
+      properties:
+        epoch: { type: [integer, 'null'] }
+        run_id: { type: [string, 'null'], format: uuid }
+    Usage:
+      type: object
+      description: What the turn's model calls took, as the gateway reported it.
+      required: [model, calls, prompt_tokens, cached_prompt_tokens, completion_tokens]
+      properties:
+        model: { type: [string, 'null'] }
+        calls: { type: integer, minimum: 0 }
+        prompt_tokens: { type: integer, minimum: 0 }
+        cached_prompt_tokens: { type: integer, minimum: 0 }
+        completion_tokens: { type: integer, minimum: 0 }
+    WordsStep:
+      type: object
+      description: >
+        What the model wrote on the way: `think`, its reasoning as the gateway returned it, or `say`, what it wrote
+        beside its calls. At most 4,000 characters are kept.
+      required: [seq, call, kind, at, text]
+      properties:
+        seq: { type: integer, minimum: 0 }
+        call:
+          type: integer
+          minimum: 0
+          description: The model call the row belongs to, from 1; 0 for what the service did before the first.
+        kind: { type: string, enum: [think, say] }
+        at: { type: string, format: date-time }
+        text: { type: string }
+    ToolStep:
+      type: object
+      description: >
+        A tool call: its input as the model gave it, and what came back by its counts and references, never its text.
+        Arguments that are not a JSON object are shown as `{}`, with the outcome `error` and the code
+        `invalid_arguments`. `started` is seen in a stream only; `error` stands with the outcome `error`.
+      required: [seq, call, kind, at, tool, input, outcome, error, counts, refs, result_chars, duration_ms]
+      properties:
+        seq: { type: integer, minimum: 0 }
+        call: { type: integer, minimum: 0 }
+        kind: { type: string, const: tool }
+        at: { type: string, format: date-time }
+        tool: { type: string }
+        input: { type: object }
+        outcome: { type: string, enum: [started, ok, error] }
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/StepError'
+            - type: 'null'
+        counts:
+          type: object
+          description: The result's sizes by name, such as `results`, `chunks`, `documents`.
+          additionalProperties: { type: integer }
+        refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/StepRef'
+        result_chars: { type: integer, minimum: 0 }
+        duration_ms: { type: integer, minimum: 0 }
+    StepError:
+      type: object
+      description: >
+        Why a call failed. `code` is the common one (10 §7) of an answer that navigation refused or did not give, or the
+        name of the rule that a call broke here, such as `unknown_tool`, `invalid_arguments` or a rule of the notes.
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+    StepRef:
+      type: object
+      description: >
+        A reference the result returned; `read` when its text was returned too, and it may be cited for it. `document` is
+        a chunk's, and null for any other. A reader opens a document by a chunk of it, so one listed with no chunk read
+        has nothing to open yet.
+      required: [ref, read, title, document]
+      properties:
+        ref:
+          $ref: '#/components/schemas/Ref'
+        read: { type: boolean }
+        title: { type: [string, 'null'] }
+        document: { type: [string, 'null'], pattern: '^document:[0-9a-f-]{36}$' }
+    MarkStep:
+      type: object
+      description: >
+        What the loop did: `notice` (a budget is close to its end), `budget` (a budget ended: the notes, then the
+        answer from them), `handoff` (a fresh context from the notes), `again` (a reply that was no answer is asked
+        for once more), `repair` (the answer's sources did not hold: it is written once more), `basis` (the graph
+        moved on during the turn).
+      required: [seq, call, kind, at, code, details]
+      properties:
+        seq: { type: integer, minimum: 0 }
+        call: { type: integer, minimum: 0 }
+        kind: { type: string, const: mark }
+        at: { type: string, format: date-time }
+        code: { type: string, enum: [notice, budget, handoff, again, repair, basis] }
+        details:
+          type: object
+          description: The mark's numbers, such as `steps_left` of a notice or `failed` of a repair.
+    Answer:
+      type: object
+      description: >
+        The stored answer and the data of an `answer` event. `text` is Markdown and keeps the references as the model
+        wrote them, in square brackets, one or several separated by commas; a line that holds only a note's path in
+        double square brackets stands for the copies of `inclusions` from that path on. `grounded` is false when marks
+        that failed the check were removed, `removed` of them; `partial` says that a budget ended the turn.
+      required: [text, citations, inclusions, notes, grounded, removed, partial]
+      properties:
+        text: { type: string }
+        citations:
+          type: array
+          description: The references of the text and of its included notes, in the order they first appear.
+          items:
+            $ref: '#/components/schemas/Citation'
+        inclusions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Inclusion'
+        notes:
+          type: array
+          description: The paths of the notes the answer used.
+          items: { type: string }
+        grounded: { type: boolean }
+        removed: { type: integer, minimum: 0 }
+        partial: { type: boolean }
+    Citation:
+      type: object
+      description: >
+        One reference under its number. `document` is the document of a cited chunk, or the cited document itself;
+        `chunk_id` the chunk a reader opens: the chunk itself, or for a document the first of its chunks that the
+        session read; both are null for a node or an entity.
+      required: [n, ref, title, document, chunk_id]
+      properties:
+        n: { type: integer, minimum: 1 }
+        ref:
+          $ref: '#/components/schemas/Ref'
+        title: { type: [string, 'null'] }
+        document: { type: [string, 'null'], pattern: '^document:[0-9a-f-]{36}$' }
+        chunk_id: { type: [integer, 'null'] }
+    Inclusion:
+      type: object
+      description: >
+        A note as it stood when the answer included it. `under` is the path of the mark it stands for; the notes
+        that continue the marked one follow it. Its body cites by reference, as the answer does, and the answer's
+        `citations` number its references too.
+      required: [path, under, title, body]
+      properties:
+        path: { type: string }
+        under: { type: string }
+        title: { type: string }
+        body: { type: string }
+    Source:
+      type: object
+      required: [id, resource, title]
+      properties:
+        id: { type: string }
+        resource:
+          $ref: '#/components/schemas/Ref'
+        title: { type: [string, 'null'] }
+    NoteBrief:
+      type: object
+      required: [path, type, title, description, status, updated_at]
+      properties:
+        path: { type: string }
+        type: { type: string, enum: [plan, finding, entity, node] }
+        title: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [draft, stable, deprecated] }
+        updated_at: { type: string, format: date-time }
+    Note:
+      type: object
+      description: >
+        A note, its front matter as fields, less what every note of the first version has alike: `generated` and
+        `verified` are in the archive's files. `body` is Markdown in which every source is cited by its reference; the
+        archive keeps the footnotes as the model wrote them, with their definitions.
+      required: [path, type, title, description, status, updated_at, resource, tags, sources, scope, basis, continues,
+        body]
+      properties:
+        path: { type: string }
+        type: { type: string, enum: [plan, finding, entity, node] }
+        title: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [draft, stable, deprecated] }
+        updated_at: { type: string, format: date-time }
+        resource:
+          oneOf:
+            - $ref: '#/components/schemas/Ref'
+            - type: 'null'
+        tags:
+          type: array
+          items: { type: string }
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/Source'
+        scope:
+          type: [object, 'null']
+          description: The scope a finding was drawn from, in navigation's grammar (07 §7.5).
+        basis:
+          oneOf:
+            - $ref: '#/components/schemas/Basis'
+            - type: 'null'
+        continues: { type: [string, 'null'] }
+        body: { type: string }
+    Workspace:
+      type: object
+      required: [notes]
+      properties:
+        notes:
+          type: array
+          description: Every note of the session, by path.
+          items:
+            $ref: '#/components/schemas/Note'

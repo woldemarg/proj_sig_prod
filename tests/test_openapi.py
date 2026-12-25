@@ -24,6 +24,20 @@ from ig_navigation import api as navigation
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
+    "agent": [  # its packages, docs/plans/agent-service.md
+        ("A5.1", "delete /v1/corpora/{corpus_id}/agent/sessions/{session_id}"),
+        ("A5.1", "get /diagnostics"),
+        ("A5.1", "get /health"),
+        ("A5.1", "get /metrics"),
+        ("A5.1", "get /ready"),
+        ("A5.1", "get /v1/corpora/{corpus_id}/agent/sessions"),
+        ("A5.1", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}"),
+        ("A5.1", "post /v1/corpora/{corpus_id}/agent/sessions"),
+        ("A5.4", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}"),
+        ("A5.4", "post /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns"),
+        ("A5.4", "post /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}:cancel"),
+        ("A5.7", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace"),
+    ],
     "coordinator": [
         ("Stage 10", "get /v1/corpora/{corpus_id}/events:stream"),  # sorted as text
         ("Stage 5", "put /v1/aliases/{alias}"),
@@ -141,7 +155,7 @@ def test_the_generated_openapi_equals_the_committed_contract_for_the_implemented
         assert generated["operations"][operation] == expected, operation
 
 
-@pytest.mark.parametrize("service", APIS)
+@pytest.mark.parametrize("service", sorted(path.name.split(".")[0] for path in CONTRACTS.glob("*.openapi.yaml")))
 def test_the_contract_marks_only_the_operations_of_later_stages(service: str) -> None:
     doc = yaml.safe_load((CONTRACTS / f"{service}.openapi.yaml").read_text(encoding="utf-8"))
     later = sorted(

@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted on 2026-12-25 with [the plan that builds it](../plans/agent-service.md); the library of section 9 stays open (AG-10) |
 | **Owner** | `agent` |
 | **Decisions** | AG-6, AG-10 in [Overview §10](00-agent-overview.md#10-decision-register) |
 | **Built** | with the agent service: [Roadmap §3](06-roadmap.md#3-the-increments), increment A5 |
@@ -73,9 +73,9 @@ nodes/<slug>.md                what was learned about one domain, community or t
   The root index carries the format's version. In an opening it is bounded: the newest lines that fit the profile's
   `context.index_chars`, then a count of the older notes by folder
   ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)); `view` shows it whole and `search` finds in it.
-- **`log.md`** is rendered from the turn's steps ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)):
-  a dated entry per step with the tool, the shape of its input and the counts of its result. No corpus text. It is what
-  a fresh context reads to learn what was already done.
+- **`log.md`** is rendered from the turn's steps ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)): a
+  dated entry per tool call with the tool, the shape of its input and the counts of its result. No corpus text. It is
+  what a fresh context reads to learn what was already done.
 - **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart
@@ -109,7 +109,7 @@ sources:
   - {id: c4410, resource: "chunk:4410", title: "<title of its document>"}
 generated: {by: "agent:<agent profile id>", at: "2026-12-22T10:14:05Z"}
 status: draft
-basis: {epoch: 118, run_id: 42}
+basis: {epoch: 118, run_id: "5f0c2c1e-8a57-4d0e-9d6b-3b8f0a1c7d42"}
 scope: {"all": [{"mentions": ["entity:5512"]}, {"mentions": ["entity:871"]}]}
 ---
 
@@ -128,7 +128,7 @@ describes the link as ended.[^c4410]
 | `tags` | free words | the format |
 | `sources` | what the note's statements rest on: `id` (the footnote's name), `resource` (a `node_ref`), `title` | the format |
 | `generated` | who wrote it and when: `agent:` and the agent profile | the format |
-| `verified` | who confirmed it: `human:` and a user id, added when an analyst marks the note as checked | the format |
+| `verified` | who confirmed it: `human:` and a user id. Nothing sets it in the first version: a person's word on a note begins to matter with the library (section 9) | the format |
 | `status` | `draft` as written; `stable` once the turn's answer used it; `deprecated` when a later step contradicts it | the format |
 | `basis` | the epoch and the run the note was read from | an extension key |
 | `scope` | the scope a finding was drawn from ([Toolset §4](01-toolset-ssd.md#4-the-scope)), so the finding can be run again | an extension key |
@@ -136,10 +136,14 @@ describes the link as ended.[^c4410]
 
 Rules:
 
-- **A statement carries a footnote** naming a source. The footnote definitions at the end are rendered from
-  `sources`; the model writes the marks only. One kind of statement needs none: what the tools say of the note's own
-  `resource` (a node's description, terms and counts; an entity's degrees). The `resource` is its source, and it is
-  in the ledger. What the text says, in any note, is cited by the chunk or the document that was read.
+- **A statement names its source**, in one of two ways: by a footnote whose id is one of the note's `sources`, or as an
+  answer does, by the reference in square brackets, `[chunk:1203]`. The definitions of footnotes at the end are rendered
+  from `sources`; the model writes the marks only. A reference cited in the body is listed in `sources`, under an id
+  made from it, unless the note lists it already. The body is stored as it was written, so `str_replace` finds what the
+  model wrote; where a note is shown to a reader or copied into an answer, each footnote mark is written as the
+  reference it names. One kind of statement needs none: what the tools say of the note's own `resource` (a node's
+  description, terms and counts; an entity's degrees). The `resource` is its source, and it is in the ledger. What the
+  text says, in any note, is cited by the chunk or the document that was read.
 - **A source meets the rule of a citation**, the table of
   [Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding), in the session's ledger: a chunk was read,
   not only listed; a document had a chunk read; a node or an entity was returned by a tool. A
@@ -161,8 +165,9 @@ Rules:
   notes of one row each would serve the index and nothing else: after a hand-off, and at a budget's end, the answer
   is written from the notes themselves, within a bound ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)), so what
   the answer needs must sit in few of them.
-- **An answer keeps what it included.** A table note that an answer includes is copied, body and sources, into the
-  stored answer ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)). The note stays free to
+- **An answer keeps what it included.** A table note that an answer includes is copied, its title and body, into the
+  stored answer ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)), its footnote marks written as
+  references: two notes of a chain may give one id to two chunks. The note stays free to
   grow, to be renamed or to be deprecated in a later turn, and no stored answer changes with it.
 - **A contradicted note is deprecated, not deleted**, and says what replaced it. The log then stays true and the
   answer leaves it out.
@@ -179,7 +184,8 @@ Rules:
 
 ## 6. The `notes` tool
 
-One tool with a `command`:
+One tool with a `command`, sent with `strict: false`, since `create` takes a scope
+([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)); its arguments are checked here:
 
 | Command | Input | Does |
 |---|---|---|
@@ -215,7 +221,7 @@ Validation, on every write:
 | sizes | a description at most 200 characters; a body at most 8,000; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
 | `continues` | names a note of the workspace of the same `type`, not `plan.md`, that no other note continues |
 | type rules | the table of section 4 |
-| sources | each `resource` meets the citation rule in the session's ledger (section 5); each footnote in the body names a source of the note |
+| sources | each `resource`, and each reference cited in the body, meets the citation rule in the session's ledger (section 5); each footnote in the body names a source of the note. A refusal names the reference and the rule |
 | scope | it parses by the grammar of [Toolset §4](01-toolset-ssd.md#4-the-scope), and every reference in it is in the session's ledger |
 
 ---
@@ -251,10 +257,13 @@ flowchart LR
     A --> X["export: a bundle of files"]
 ```
 
-- **A turn starts from the index.** A follow-up question does not replay the earlier turn's messages: it starts with
-  the question, the index and the plan, and opens the notes it needs. This is also the hand-off within a long turn
-  ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the
-  answer is written from a context that holds the turn's notes whole, the most recently changed first.
+- **A turn starts from the index.** A follow-up question does not replay the earlier turn's messages: it starts with the
+  question, the index, the plan and the session's earlier questions and answers within a bound of the profile
+  (`context.recall_chars`), and opens the notes it needs. A short answer writes no note, and a question about "the
+  second of those" must still mean something. This is also the hand-off within a long turn ([Runtime
+  §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the answer is written
+  from a context that holds, whole, the notes the turn wrote or changed, the most recently changed first, and after them
+  those it opened.
 - **The answer cites what was read**, through a note or directly: a question answered in a few steps needs no note.
   The notes an answer used become `stable`. A table note is included in the answer by its path and not written
   again ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
@@ -322,5 +331,5 @@ Acceptance criteria:
 | WQ-1 | Conformance with the format's current version. | The design follows version 0.2 as read on 2026-12-22 from a frozen copy; the specification's canonical home was not read, and no validator is published. Needed before the export claims conformance: a reading of the current specification for the reserved names, the `type` values it allows and the root index's keys. |
 | WQ-2 | The bounds: notes per workspace, a body's size. | Starting values; set on the reference flows. A body's bound also sizes the opening and the context of a budget's end ([Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window)): a profile for a small window may need it lower, and it would then move into the agent profile. |
 | WQ-3 | A library of the corpus. | AG-10; section 9. |
-| WQ-4 | Editing by a person. | The page shows the workspace read-only in the first version, with one action: mark a note verified. Editing a note by hand is added when analysts ask for it. |
+| WQ-4 | Editing by a person. | The page shows the workspace read-only in the first version. Marking a note verified comes with the library (AG-10), which is the first thing to read the mark; editing a note by hand when analysts ask for it. |
 | WQ-5 | A key that links a note to other notes (`related`). | Not added. The version of the format read here (WQ-1) was not checked for such a key, and inside one session notes are already tied by `resource`, `tags`, the `scope` and the plan; a body may name another note by its path. Decided with the library (AG-10), where notes outlive a session and links between them begin to matter. |

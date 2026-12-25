@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; the rest Proposed |
+| **Status** | A1 and A2 built, 2026-12-24; A3 and A4 built, 2026-12-25, with one rule of A4's gate failed as written; A5 accepted on 2026-12-25 and being built by [its plan](../plans/agent-service.md); A6 Proposed |
 | **Scope** | The increments that build the node descriptions, the tools and the agent; their gates, order and dependencies; what each changes in `docs/ssd` |
 | **Depends on** | the decisions of [Overview §10](00-agent-overview.md#10-decision-register) |
 
@@ -110,11 +110,12 @@ it (section 5). What it waits for are the decisions of section 4.
 
 | | |
 |---|---|
+| **State** | Accepted by the owner on 2026-12-25 and being built, by [its plan](../plans/agent-service.md), whose numbers and departures are written into this set |
 | **Specification** | [Runtime](04-agent-runtime-ssd.md), [Memory](03-working-memory-ssd.md), [Toolset §5](01-toolset-ssd.md#5-the-tools) |
-| **Builds** | the service as a deployable and a container of its own, its schema and role; the tool catalogue as a module apart from the loop (AG-16); the loop as a graph of the LangGraph library ([Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)), budgets, the ledger and the citation check; a turn's trace, with text cut to sizes, where a collector is deployed ([Runtime §11.2](04-agent-runtime-ssd.md#112-a-turns-trace-and-mlflow)); a note included in an answer, its body stored with the answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream; the page's question panel with steps, answer, citations and workspace; the planted corpus and its questions |
+| **Builds** | the service as a deployable and a container of its own, its schema and role; the tool catalogue as a module apart from the loop (AG-16); the loop as a graph of the LangGraph library ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)), budgets, the ledger and the citation check; a note included in an answer, its body stored with the answer; the profile's fit to the route's window, the bound on a step, the hand-off and the budget's end through the notes; the `notes` tool and the workspace; the API and its stream, whole turns first and then text as it is written; the page's chat, a tab beside a node's details: one canvas of the model's lines, the tools it called and the answer, with its citations and the workspace; the planted corpora and their questions. No trace: the owner left RQ-9 open for this increment |
 | **Gate** | the acceptance criteria of [Runtime §10](04-agent-runtime-ssd.md#10-testing-and-acceptance) and [Memory §11](03-working-memory-ssd.md#11-testing-and-acceptance); criterion 6 of [Toolset §10](01-toolset-ssd.md#10-testing-and-acceptance); the gate of [Flows §7.4](05-reference-flows.md#74-the-gate), whose margins, floor and counts (FQ-1) are numbers in the increment's plan before the first run with a provider |
 | **Tells us** | AG-9: steps, tokens and quality per model; whether one loop carries a sweep (AG-8); the tools and the system text in tokens, and the steps between hand-offs at each window size (RQ-6); steps and tokens per row of a list, and whether one budget serves short and long questions (RQ-7) |
-| **Needs decided** | AG-1, AG-6, AG-8, AG-13, AG-15, AG-16; AG-9 is decided by its result |
+| **Decided** | AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 on 2026-12-25; AG-9 is decided by its result |
 | **Gates inside** | three, each passed before the next part is begun, so that a broken loop is found in its first week and not at the end. (1) The loop against the stub with two tools (`search`, `read`), which is the focused flow: the unit and failure rows of Runtime §10, its criterion 6: on each starting profile a scripted model that asks for the most never sends a request past the window; and its criterion 7: a turn opens no connection but to the database, navigation and the gateway. (2) `notes`, the ledger, the citation check and the other tools: the criteria of Memory §11 and criterion 6 of Toolset §10. (3) The page, the planted corpus with its questions and margins, then the runs with a provider: the gate of Flows §7.4 |
 
 ### A6. Later
@@ -126,7 +127,7 @@ Each is opened by evidence from A5, not by this plan:
 | Workers per domain | a sweep that runs out of budget on a real corpus (AG-8) |
 | A stored state of a running turn | a turn that must wait for its reader, or turns long enough that losing one matters (RQ-8 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions)) |
 | A library of verified notes | analysts verifying notes and asking for them in the next session (AG-10) |
-| Streaming the final text | a reader's wait for the answer after the steps end (RQ-3) |
+| A turn's trace in a store of its own | a turn that the ledger, the metrics and a debug run do not explain (RQ-9) |
 | A server of the Model Context Protocol over the tool catalogue | an outside agent that is to work with the graph (AG-16); TQ-12 of the [Toolset](01-toolset-ssd.md#12-open-questions) is decided then |
 | A support check of each citation | a support rate below what the owner accepts (RQ-5) |
 | Entity merging | split entities found to break the profile flow (OQ-2); it belongs to the `entity` service and Stage 5 |
@@ -138,17 +139,13 @@ Each is opened by evidence from A5, not by this plan:
 ## 4. Decisions before work
 
 AG-2 to AG-5, AG-7, AG-11 and AG-14 are accepted and built, AG-2 and AG-3 as the operations under the agent's tools: the
-tools themselves are A5's. What waits:
+tools themselves are A5's. AG-1, AG-6, AG-8, AG-12, AG-13, AG-15 and AG-16 were accepted on 2026-12-25 with
+[the plan of A5](../plans/agent-service.md). What waits:
 
 | Before | Decision | Whose |
 |---|---|---|
-| A5 | AG-12: the window of the agent's model. A profile per window size is specified; 64,000 tokens is the smallest with room to spare and 32,000 the floor. | the owner |
-| A5 | AG-1: question answering by an agent is in scope (closes O-6); AG-6; AG-8 | the owner |
 | binding an `agent` profile to a corpus | AG-9, and the gate of [Flows §7.4](05-reference-flows.md#74-the-gate) | the owner, on the measurements |
-| A5 | AG-13: a list is answered by the same loop, from a table note that the answer includes | the owner |
-| A5 | AG-15: the loop runs as a graph of the LangGraph library; the first version takes the graph, its state and its stream only | the owner: stated as the direction on 2026-12-24, if the design fits the library |
-| A5 | AG-16: the graph tools kept as one catalogue apart from the loop, so that a server for outside agents can be added later without a copy | the owner: stated as the direction on 2026-12-24 |
-| the third gate inside A5 | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
+| a turn's trace (no part of A5) | RQ-9 of the [Runtime](04-agent-runtime-ssd.md#12-open-questions): the back end of traces, MLflow as the candidate, and whether a corpus's text may be held in its traces | the owner |
 | loading a corpus that will be asked for lists and comparisons | its entity types, chosen from the kinds its questions list ([03 §3.1](../ssd/services/03-entity-ssd.md#31-extractor-profile), PL-134); what its loader writes as a document's `date` and `kind`, and what it turns a source of rows into ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), AS-4 and AS-5) | the owner |
 
 ---
@@ -181,12 +178,12 @@ by a `repassport` (A1), and the provider accepts the replayed turn (A4).
 | The agent does not beat plain search. | The gate of [Flows §7.4](05-reference-flows.md#74-the-gate). | No `agent` profile is bound. A1 to A3 stand on their own; the cost of A4 and A5 is what was risked. |
 | The capable model is too costly per question. | A5's cost per flow. | A smaller model on the route; shorter budgets; the focused flow routed to search and one call. |
 | The agent's model has a small window, and its turns are spent on hand-offs. | A5's hand-offs per answer and steps between them. | A profile sized for the window ([Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window)); fewer tools in the profile, which shortens the prefix; a higher `budget.steps`. Below about 32,000 tokens no profile fits. |
-| A model with such a window does not drive nine tools. | The first gate inside A5: wrong tools, arguments that fail their schema, notes not written. | Another model on the route: this is AG-9's measurement. The window rules make a turn fit; they do not make a model able. |
+| A model with such a window does not drive nine tools. | The live turns of A5's second inner gate: wrong tools, arguments that fail their schema, notes not written. | Another model on the route: this is AG-9's measurement. The window rules make a turn fit; they do not make a model able. |
 | A corpus's entity types do not cover what its questions list. | The corpus's facts on the card: a kind asked for has no type. | The types are chosen before the corpus is loaded ([Overview §9](00-agent-overview.md#9-constraints-and-assumptions), AS-5): another set is another extraction. A kind left without a type is listed by reading (L16 of [Flows §6.2](05-reference-flows.md#62-limits-the-walk-found)). |
 | Sources that are rows outweigh the prose. | Domains whose terms are a table's values; names marked with no sentence around them. | The loader's decision, outside this set: what such a source is turned into before it is chunked (AS-4). The agent's side is `kind`, which keeps such documents in a scope or out of it. |
 | The documents carry no date. | The corpus's facts: few or no dated documents. | A question of time is answered from what the text says of its own time, and says so (L6). |
 | Split names distort a list, and the counts made over it. | On the planted corpus, the rows an answer gives for one planted organization; on a real corpus, the merges a list needed. | OQ-2: a resolution profile that drops a name's legal form and keys a registry number ([03 §3.2](../ssd/services/03-entity-ssd.md#32-resolution-profiles)); it belongs to the `entity` service. |
-| The graph library changes under the loop, or one of the packages it brings has a fault. | An update of the pin breaks the unit tests of Runtime §10; an advisory against a package the service does not call. | The pin moves on purpose, and the first gate inside A5 runs those tests on the services' Python before anything is built on the graph. The nodes are functions of this service and the graph is a page: the loop of Runtime §7.2 can be run by hand again with no change to a node ([Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)). The pin and the advisories cover MLflow's tracing package in the same way, if RQ-9 takes it. |
+| The graph library changes under the loop, or one of the packages it brings has a fault. | An update of the pin breaks the unit tests of Runtime §10; an advisory against a package the service does not call. | The pin moves on purpose, and the first gate inside A5 runs those tests on the services' Python before anything is built on the graph. The nodes are functions of this service and the graph is a page: the loop of Runtime §7.2 can be run by hand again with no change to a node ([Loop §1](07-loop-library.md#1-the-loops-runtime-library)). The pin and the advisories cover MLflow's tracing package in the same way, if RQ-9 takes it. |
 
 ---
 
@@ -202,8 +199,8 @@ works, and tells it where to work.
 | | |
 |---|---|
 | **The idea** | While a turn runs, the map shows where the agent is working: the nodes a step asks about, the nodes its results fall in, down to the chunks it read. After the turn the trace stays as the answer's footprint: where its sources lie, where it looked and found nothing, where it did not go |
-| **Already in the design** | The stream's `step` event carries each call's input as the call starts, so the nodes and entities a scope names reach the page live ([Runtime §6.1](04-agent-runtime-ssd.md#61-http-agent-api-behind-the-edge-proxy)). The ledger stores every reference a result returned, `seen` or `read` ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)). `plan.md` holds a sweep's three lists. `facet` over a list of chunks, `by: community` or `by: concept`, places any set of chunks on the map ([Toolset §5.5](01-toolset-ssd.md#55-facet)): placing a step's chunks needs no new operation |
-| **It would add** | A step's returned references on the stream and on a stored turn: identifiers and counts, no text. The page's layer: what is lit, and in a node's panel the chunks read in it |
+| **Already in the design** | The stream's `step` event carries each call's input as the call starts, so the nodes and entities a scope names reach the page live ([Runtime §6.1](04-agent-runtime-ssd.md#61-http-agent-api-behind-the-edge-proxy)), and its row then holds the references the result returned. The ledger stores each of them, `seen` or `read` ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)). `plan.md` holds a sweep's three lists. `facet` over a list of chunks, `by: community` or `by: concept`, places any set of chunks on the map ([Toolset §5.5](01-toolset-ssd.md#55-facet)): placing a step's chunks needs no new operation |
+| **It would add** | The page's layer: what is lit, and in a node's panel the chunks read in it |
 | **To think through** | (1) Asked about, returned and read are three things: one mark or three. A scope of the whole corpus asks about every node and should light none. (2) A chunk activates up to three topics: all lit, or by weight. (3) The map shows one level at a time; a step's chunks are placed at the level shown, which is one `facet` call a step, made by the page or by the agent. (4) Time: parallel calls arrive together; what stays lit and for how long; the step against the turn so far. (5) What the analyst does with it. Watching needs only the trace. Stopping a turn and sending it elsewhere needs a way to steer a running turn, and today a turn can only be cancelled |
 | **The least first form** | After an answer, the page places its cited chunks on the map with one `facet` call and colours the plan's three lists: no change to the agent. Next, the nodes named in a step's input are lit as the step starts: the stream already carries them |
 | **Planned when** | Analysts ask where an answer came from beyond the lists it gives ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)), or B-2 is built |

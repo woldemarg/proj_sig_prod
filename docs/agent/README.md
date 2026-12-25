@@ -5,23 +5,27 @@ the map: it looks at how documents are grouped, how entities are spread over the
 writes down what it found, and moves on. It also keeps the design of the node descriptions, which the agent and the map
 share.
 
-**Status on 2026-12-25.** Increments A1 to A4 are built: the node descriptions
-([plan](../plans/node-descriptions.md), [gates](../reports/node-descriptions.md)), and the read operations of a scope
-and the gateway's tool calling ([plan](../plans/scope-and-tool-calling.md); the gates of
-[A3](../reports/scope-operations.md) and [A4](../reports/scope-and-tool-calling.md)). Each gate left one rule unmet:
-the owner closed A4's on 2026-12-25 on a condition for the agent's loop, and A3's, the timeout, was mended by a package
-of its own, A5.0 ([Roadmap §3](06-roadmap.md#3-the-increments)). The agent's memory and runtime are Proposed. The set
-sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built, and
-follows its conventions.
+**Status on 2026-12-25.** Increments A1 to A4 are built: the node descriptions ([plan](../plans/node-descriptions.md),
+[gates](../reports/node-descriptions.md)), and the read operations of a scope and the gateway's tool calling
+([plan](../plans/scope-and-tool-calling.md); the gates of [A3](../reports/scope-operations.md) and
+[A4](../reports/scope-and-tool-calling.md)). Each gate left one rule unmet: the owner closed A4's on 2026-12-25 on a
+condition for the agent's loop, and A3's, the timeout, was mended by a package of its own, A5.0 ([Roadmap
+§3](06-roadmap.md#3-the-increments)). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the
+agent reads and everything that is built, and follows its conventions.
+
+The owner accepted the design of the agent, its memory and its runtime on 2026-12-25, with
+[the plan of increment A5](../plans/agent-service.md): what those documents mark as proposed is being built, and is not
+built yet.
 
 | Date | Revision |
 |---|---|
 | 2026-12-22 | the first iteration |
 | 2026-12-23 | after five reviews and the measurements of [Descriptions §11.1](02-node-descriptions-ssd.md#111-measured-on-a-real-corpus) |
-| 2026-12-24 | report questions: lists and comparisons walked as flows ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); the loop's library (AG-15, [Runtime §11.1](04-agent-runtime-ssd.md#111-the-loops-runtime-library)); the tools for outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)). Nothing of it was run on a corpus |
+| 2026-12-24 | report questions: lists and comparisons walked as flows ([Flows §5.5](05-reference-flows.md#55-roster-everything-of-one-kind-that-is-tied-to-one-thing), [§5.6](05-reference-flows.md#56-comparison-one-thing-described-in-more-than-one-place)); the loop's library (AG-15, [Loop §1](07-loop-library.md#1-the-loops-runtime-library)); the tools for outside agents (AG-16, [Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)). Nothing of it was run on a corpus |
 | 2026-12-24 | reconciled with `docs/ssd` after A1 and A2: what is built is specified there, and this set keeps the reasons and what is still to be built |
 | 2026-12-25 | the decisions of A3 and A4 accepted, and the design corrected where their plan, read against the code, found it wrong or silent: a designation's lexemes, the divisor of `of_item`, entities without a form, offsets within a section, topics newer than the served run ([Toolset §4](01-toolset-ssd.md#4-the-scope), [§5](01-toolset-ssd.md#5-the-tools)); no fallback with tools, the cached history, the second adapter ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) |
 | 2026-12-25 | A3 and A4 built: what is built is specified in `docs/ssd`, their gates' measurements stand beside the questions they answer ([Roadmap §3](06-roadmap.md#3-the-increments)) |
+| 2026-12-25 | the agent accepted ([ADR 0012](../ssd/adr/0012-question-answering-agent.md)): the set brought to [the plan of A5](../plans/agent-service.md) and to the gateway and navigation as built. The model's own lines are shown and stored, the answer is streamed once the loop works, and a follow-up sees the earlier turns. The loop's library and the trace have a document of their own, [Loop](07-loop-library.md) |
 
 ---
 
@@ -35,7 +39,8 @@ follows its conventions.
 5. To order the work into increments that can each be checked.
 
 It answers open question O-6 of the specification, "is retrieval for question answering in scope?"
-([01 §16](../ssd/01-target-architecture.md#16-open-questions)), with a proposal. The owner decides it.
+([01 §16](../ssd/01-target-architecture.md#16-open-questions)), with a proposal, which the owner accepted
+on 2026-12-25: [ADR 0012](../ssd/adr/0012-question-answering-agent.md).
 
 ---
 
@@ -44,7 +49,7 @@ It answers open question O-6 of the specification, "is retrieval for question an
 | Tag | Meaning |
 |---|---|
 | **[Existing]** | true of this repository today; a specification section or a module is cited |
-| **[Proposed]** | a design choice of this set, awaiting the owner |
+| **[Proposed]** | a design choice of this set that is not built; the document's status says whether the owner has accepted it |
 | **[Open]** | undecided; the text says what is needed to decide |
 | **[Reference]** | a fact about an outside approach (GraphRAG, the Open Knowledge Format, Claude's memory tool), with its source |
 | **[Measured]** | a figure counted on a named corpus; one corpus and one run unless the text says more |
@@ -70,7 +75,8 @@ docs/agent/
 ├── 03-working-memory-ssd.md      the workspace of notes an agent keeps while it works
 ├── 04-agent-runtime-ssd.md       the agent service: the loop, its API, the gateway's tool calling, budgets, grounding
 ├── 05-reference-flows.md         the questions walked through tool by tool; the set's acceptance scenarios
-└── 06-roadmap.md                 increments, gates, dependencies, what each changes in docs/ssd; a backlog of ideas
+├── 06-roadmap.md                 increments, gates, dependencies, what each changes in docs/ssd; a backlog of ideas
+└── 07-loop-library.md            the library the loop runs on, and a turn's trace
 ```
 
 ### How the documents relate
@@ -82,7 +88,8 @@ docs/agent/
 - **[Descriptions](02-node-descriptions-ssd.md)** gives the reasons for what the description service
   ([06](../ssd/services/06-description-reconciliation-ssd.md)) does: the text a node's panel shows, and what the tool
   `describe` returns.
-- **[Memory](03-working-memory-ssd.md)** and **[Runtime](04-agent-runtime-ssd.md)** specify the new service, `agent`.
+- **[Memory](03-working-memory-ssd.md)** and **[Runtime](04-agent-runtime-ssd.md)** specify the new service, `agent`;
+  **[Loop](07-loop-library.md)** says what the Runtime's loop takes from its library and what it does not.
 - **[Flows](05-reference-flows.md)** tests the tool design on paper and later on a corpus;
   **[Roadmap](06-roadmap.md)** orders the work.
 
@@ -100,7 +107,7 @@ contract files in the pull request that builds it, and until then is a proposal 
 
 | If you want to… | Read |
 |---|---|
-| decide whether to approve the direction | this page → [Overview](00-agent-overview.md) §3, §5–§7 and §10 → [Roadmap](06-roadmap.md) §2 |
+| see what was approved, and why | this page → [Overview](00-agent-overview.md) §3, §5–§7 and §10 → [Roadmap](06-roadmap.md) §2 |
 | see what the agent can do with the graph | [Flows](05-reference-flows.md), then [Toolset](01-toolset-ssd.md) §4–§5 |
 | change the node descriptions | [06 of the specification](../ssd/services/06-description-reconciliation-ssd.md) for what they are, [Descriptions](02-node-descriptions-ssd.md) for why |
 | build the tools | [Toolset](01-toolset-ssd.md), with [07 of the specification](../ssd/services/07-navigation-ssd.md) |
@@ -112,7 +119,7 @@ contract files in the pull request that builds it, and until then is a proposal 
 
 The register, with recommendations and alternatives, is [Overview §10](00-agent-overview.md#10-decision-register).
 
-| Accepted and built | Awaiting the owner | Open until measured or needed |
+| Accepted and built | Accepted, being built | Open until measured or needed |
 |---|---|---|
 | AG-2, AG-3 the operations under the agent's tools and where they live (the tools are A5's); AG-4 how a node is described; AG-5 entity statistics in the passport; AG-7 tool calling in the gateway; AG-11 no SQL tool; AG-14 a document's date and kind | AG-1 the agent in scope (O-6); AG-6 its working memory; AG-8 one loop; AG-12 small windows; AG-13 long lists; AG-15 the loop's library; AG-16 the tools for outside agents | AG-9 the route's chat model; AG-10 notes that outlive a session |
 
@@ -126,6 +133,6 @@ The register, with recommendations and alternatives, is [Overview §10](00-agent
 - A requirement has an id (`TL-`, `ND-`, `WM-`, `AR-`), a decision `AG-`, an idea of the backlog `B-`, so that a
   plan and a test can name it.
 - A link named by a number, such as "06 §7.5", leads to the specification in `docs/ssd`. A document of this set is
-  linked by its name: Overview, Toolset, Descriptions, Memory, Runtime, Flows, Roadmap.
+  linked by its name: Overview, Toolset, Descriptions, Memory, Runtime, Flows, Roadmap, Loop.
 - Relative links and heading anchors resolve; the check of [`docs/ssd`](../ssd/README.md#keeping-the-set-consistent)
   covers its own folder only, so a change here is checked by following its links.
