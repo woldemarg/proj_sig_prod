@@ -20,6 +20,7 @@ from ig_agent import api, navigation, turns
 log = logging.getLogger("ig_agent")
 POOL_SIZE = 8
 POOL_WAIT = 5.0  # seconds a request waits for a connection before it is dependency_unavailable
+STOP = 5  # seconds from a signal to stop until the streams that are still open are left; Docker kills after ten
 SCHEMA_VERSION = 46  # the last migration this release reads; `/ready` needs the database at it or beyond
 METRICS = """
 SELECT 'sessions' AS name, corpus_id, count(*) AS n FROM agent.sessions GROUP BY 2
@@ -80,7 +81,8 @@ def main() -> None:
         config.agent_turn_concurrency,
         config.agent_turn_lease,
     )
-    uvicorn.run(app, host=config.agent_http_host, port=config.agent_http_port, log_config=None)
+    host, port = config.agent_http_host, config.agent_http_port
+    uvicorn.run(app, host=host, port=port, log_config=None, timeout_graceful_shutdown=STOP)
 
 
 if __name__ == "__main__":
