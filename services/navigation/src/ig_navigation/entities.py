@@ -15,10 +15,11 @@ import re
 from typing import Annotated, Any
 
 from ig_common.forms import canon, words
+from ig_common.scope import Label, Scope, Strict, sendable
 from pydantic import AfterValidator, Field, StringConstraints
 
 from ig_navigation import facet
-from ig_navigation.scope import Compiled, Label, Scope, Strict, sendable
+from ig_navigation.scope import Compiled
 
 
 class EntitySearchRequest(Strict):
