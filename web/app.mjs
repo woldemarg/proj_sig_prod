@@ -4,7 +4,6 @@
 // `#<corpus>/documents` on its documents and files added; polls the list, the documents or the corpus's status.
 
 import { client } from "./api.mjs";
-import { place } from "./chat.mjs";
 import {
   entityTypes,
   fresh,
@@ -30,6 +29,7 @@ import {
   showSummary,
   summarisable,
 } from "./panels.mjs";
+import { address, kept, place } from "./place.mjs";
 import { held, read } from "./sse.mjs";
 import { epochLine, showEpochs, showTypes, STRIP } from "./epochs.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
@@ -137,20 +137,21 @@ function forget() {
 }
 
 // Shows `request`'s answer in the panel, unless another request was made since; the panel it replaces is kept for
-// `Back`, unless it is `returning` to one.
+// `Back`, unless it is `returning` to one. The panel comes to the front at once, not when the answer does: the reader
+// may be back in the chat by then.
 async function showing(request, show, returning = false) {
   const ticket = ++shown;
+  const beside = $("chat").contains(document.activeElement); // asked from the chat, which the panel now covers
+  side("panel");
+  if (beside) $("tab-panel").focus();
   try {
     const answer = await request();
     if (ticket !== shown) return;
     unread(); // the panel's stream ends only when another panel takes its place, not when the request for it fails
     const inside = panel.contains(document.activeElement); // asked from the panel, not from the map
-    const beside = $("chat").contains(document.activeElement); // or from the chat, which the panel now covers
     if (!returning && current && visited.push(current) > HISTORY) visited.shift();
     current = () => showing(request, show, true);
     show(answer);
-    side("panel");
-    if (beside) $("tab-panel").focus();
     if (visited.length) {
       const back = Object.assign(button("← Back", () => visited.pop()()), { className: "back" });
       panel.prepend(back);
@@ -303,7 +304,7 @@ function openMap(token, corpus, front) {
   panel.replaceChildren(...blank.cloneNode(true).childNodes);
   $("tab-chat").hidden = true; // until the corpus's record names an agent, or its chat is asked for
   $("ask").reset();
-  chat = Object.assign(talk({ log: $("turns"), form: $("ask") }, { api, go, kept: kept(corpus), told, failed }), { corpus });
+  chat = Object.assign(talk({ log: $("turns"), form: $("ask") }, { api, go, kept: kept(corpus, sessionStorage), told, failed }), { corpus });
   header(token, corpus, "tab-map");
   $("status").textContent = "";
   views("mapped");
@@ -334,32 +335,30 @@ function route() {
   side(front);
 }
 
-// The chat's session of a corpus, kept with the token: signing out clears both.
-const kept = (corpus, key = `chat ${corpus}`) => ({
-  get: () => sessionStorage.getItem(key),
-  set: (id) => sessionStorage.setItem(key, id),
-  remove: () => sessionStorage.removeItem(key),
-});
+// The address says which side is in front, and names the chat's session.
+function addressed() {
+  if (!chat) return;
+  const now = { corpus: chat.corpus, view: $("chat").hidden ? "map" : "chat", session: chat.session() };
+  history.replaceState(null, "", address(now));
+}
 
 const told = {
   busy: (on) => ($("tab-chat").textContent = on ? "Chat · answering" : "Chat"),
-  session: () => chat && !$("chat").hidden && side("chat"), // the address names it
+  session: addressed,
 };
 
-// Brings one of the pane's two sides to the front, `panel` or `chat`; the address says which.
+// Brings one of the pane's two sides to the front, `panel` or `chat`.
 function side(front) {
+  chat?.seen();
   for (const id of ["panel", "chat"]) {
     $(id).hidden = id !== front;
     $(`tab-${id}`).ariaSelected = String(id === front);
     $(`tab-${id}`).tabIndex = id === front ? 0 : -1;
   }
-  if (!chat) return;
-  const session = chat.session();
-  const part = front === "chat" ? `/chat${session ? `/${session}` : ""}` : "";
-  history.replaceState(null, "", `#${chat.corpus}${part}`);
+  addressed();
   if (front !== "chat") return;
   $("tab-chat").hidden = false;
-  chat.front();
+  chat.follow();
 }
 for (const id of ["panel", "chat"]) $(`tab-${id}`).addEventListener("click", () => side(id));
 $("sides").addEventListener("keydown", (event) => {
@@ -387,6 +386,7 @@ $("sign-in").addEventListener("submit", (event) => {
 });
 $("sign-out").addEventListener("click", () => {
   sessionStorage.clear();
+  history.replaceState(null, "", address({ ...place(location.hash), session: null })); // the chat's session goes too
   location.reload();
 });
 $("corpus").addEventListener("click", () => (location.hash = ""));

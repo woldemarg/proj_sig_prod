@@ -8,6 +8,7 @@ import { refusal } from "./start.mjs";
 
 export const POLL = 2000;
 const NEAR = 40; // px from the canvas's end within which it follows it
+const GONE = [400, 404]; // a session that was deleted, is another user's, or never was one
 
 // Why the service did not take a question, or has no session to show, in words of the page's own where it has them.
 export function refused(error) {
@@ -15,8 +16,8 @@ export function refused(error) {
   if (error.code === "conflict" && error.details.turn_id) return "The question before this one is still being answered.";
   if (error.code === "dependency_unavailable" && error.details.route) return "This deployment has no chat model for the agent.";
   if (error.code === "rate_limited") return "The agent is answering as many questions as it may at once: send it again in a while.";
-  if (error.status === 404) return "This conversation is no longer kept: the next question starts another.";
-  return error.status ? refusal(error) : "The service cannot be reached: send it again.";
+  if (GONE.includes(error.status)) return "This conversation is no longer kept: the next question starts another.";
+  return error.status ? refusal(error) : "The service cannot be reached.";
 }
 
 // `on` holds the parts of the page: the `log` the turns are shown in, and the `form` with its `question`, `send`,
@@ -28,7 +29,7 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
   let running = null; // the turn that runs, by its id once the service has named it
   let sent = {}; // the question last sent and its key, which it keeps until the service has taken it
   let reading = null; // its stream
-  let behind = false; // something was drawn while another tab was in front
+  let following = true; // the canvas follows its end: the reader had not scrolled up from it when it was last seen
 
   const say = (text = "") => (form.note.textContent = text);
   function busy(turn) {
@@ -45,20 +46,48 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     told.session(id);
   }
 
-  const last = () => (log.scrollTop = log.scrollHeight);
-
-  // Draws a turn; the canvas follows its end unless the reader has scrolled up from it.
+  // Notes where the reader is, before anything is drawn or the tab goes behind another: a hidden canvas has no place.
+  function seen() {
+    if (log.clientHeight) following = log.scrollHeight - log.scrollTop - log.clientHeight < NEAR;
+  }
+  // Goes to the canvas's end, unless the reader has scrolled up from it.
+  function follow() {
+    if (following) log.scrollTop = log.scrollHeight;
+  }
   function drawn(part, turn) {
-    const near = log.scrollHeight - log.scrollTop - log.clientHeight < NEAR;
+    seen();
     paint(part, turn, go);
-    if (near) last();
-    behind ||= !log.clientHeight;
+    follow();
   }
 
-  // The tab has come to the front: a place in a hidden canvas cannot be moved.
-  function front() {
-    if (behind) last();
-    behind = false;
+  // Whether a failure has nothing more to say here: another chat is shown by now, or the token is refused.
+  function over(mine, error) {
+    if (mine !== shown) return true;
+    if (error.status !== 401) return false;
+    close();
+    failed(error);
+    return true;
+  }
+
+  // `request`'s answer, asked for again every POLL ms until it comes; null where the session is gone, or this chat.
+  async function read(mine, request) {
+    while (mine === shown) {
+      try {
+        const answer = await request();
+        if (mine !== shown) return null;
+        say();
+        return answer;
+      } catch (error) {
+        if (over(mine, error)) return null;
+        say(refused(error));
+        if (GONE.includes(error.status)) {
+          named(null);
+          return null;
+        }
+      }
+      await wait(POLL);
+    }
+    return null;
   }
 
   function added(question) {
@@ -67,24 +96,14 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     return part;
   }
 
-  // Reads a turn again until it has ended.
+  // Reads a turn again until it has ended, or is gone with its session.
   async function followed(mine, part, id) {
-    for (let turn = null; !turn?.ended; ) {
-      try {
-        turn = stored(await api.turn(session, id));
-        if (mine !== shown) return;
-        drawn(part, turn);
-        say();
-      } catch (error) {
-        if (mine !== shown) return;
-        if (error.status === 401) return failed(error);
-        say(refused(error));
-        if (error.status === 404) break; // the session was deleted, its turn with it
-      }
-      if (!turn?.ended) await wait(POLL);
-      if (mine !== shown) return;
+    for (let answer; (answer = await read(mine, () => api.turn(session, id))); await wait(POLL)) {
+      const turn = stored(answer);
+      drawn(part, turn);
+      if (turn.ended) break;
     }
-    busy(null);
+    if (mine === shown) busy(null);
   }
 
   // Shows a session, the one last on without a name: its turns, the last followed where it still runs.
@@ -96,24 +115,19 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     const mine = shown;
     named(id);
     form.send.disabled = true; // until its turns are shown: a question goes under them
-    try {
-      const { turns } = await api.session(id);
-      const read = await Promise.all(turns.map((turn) => api.turn(id, turn.turn_id)));
-      if (mine !== shown) return;
-      const parts = read.map((turn) => added(turn.question));
-      read.forEach((turn, n) => drawn(parts[n], stored(turn)));
-      form.send.disabled = false;
-      const newest = read.at(-1);
-      if (newest?.state !== "running") return;
-      busy({ id: newest.turn_id });
-      await followed(mine, parts.at(-1), newest.turn_id);
-    } catch (error) {
-      if (mine !== shown) return;
-      if (error.status === 401) return failed(error);
-      form.send.disabled = false;
-      if ([400, 404].includes(error.status)) named(null); // deleted, or another user's: a new one begins
-      say(refused(error));
-    }
+    const turns = await read(mine, async () => {
+      const held = await api.session(id);
+      return Promise.all(held.turns.map((turn) => api.turn(id, turn.turn_id)));
+    });
+    if (mine !== shown) return;
+    form.send.disabled = false;
+    if (!turns) return;
+    const parts = turns.map((turn) => added(turn.question));
+    turns.forEach((turn, n) => drawn(parts[n], stored(turn)));
+    const newest = turns.at(-1);
+    if (newest?.state !== "running") return;
+    busy({ id: newest.turn_id });
+    await followed(mine, parts.at(-1), newest.turn_id);
   }
 
   // Sends the question in the box and shows its turn as it goes.
@@ -124,10 +138,12 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     const part = added(question);
     let turn = asked(question);
     form.question.value = "";
+    form.question.focus(); // the button that was pressed goes
     say();
     busy({ id: null });
     drawn(part, turn);
-    last();
+    following = true;
+    follow();
     if (sent.question !== question) sent = { question, key: crypto.randomUUID() };
     reading = new AbortController();
     try {
@@ -151,13 +167,12 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
       }
       if (!turn.turn_id) throw new Error("the stream ended before its turn");
     } catch (error) {
-      if (mine !== shown) return;
-      if (error.status === 401) return failed(error);
+      if (over(mine, error)) return;
       if (!turn.turn_id) {
         // not taken: the question goes back to its box, and is sent again under the same key
         part.box.remove();
         form.question.value ||= question;
-        if (error.status === 404) named(null);
+        if (GONE.includes(error.status)) named(null);
         say(refused(error));
         return busy(null);
       }
@@ -168,11 +183,12 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
   async function stop() {
     const mine = shown;
     form.stop.disabled = true;
+    form.question.focus();
     say("It stops before its next step.");
     try {
       await api.cancel(session, running.id);
     } catch (error) {
-      if (mine !== shown || !running) return;
+      if (over(mine, error) || !running) return;
       form.stop.disabled = false;
       say(refused(error));
     }
@@ -183,7 +199,8 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     shown = {};
     reading?.abort();
     session = null;
-    behind = false;
+    sent = {}; // a key belongs to a question in its session
+    following = true;
     form.send.disabled = false;
     log.replaceChildren();
     say();
@@ -191,5 +208,5 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
   }
 
   close(); // nothing of the corpus before
-  return { open, ask, stop, close, front, session: () => session };
+  return { open, ask, stop, close, seen, follow, session: () => session };
 }

@@ -5,17 +5,14 @@
 
 import { button, el } from "./panels.mjs";
 
-// The parts of the page's hash: a corpus, its view, and the session of its chat.
-export function place(hash) {
-  const [corpus, part, session] = hash.replace(/^#/, "").split("/");
-  return { corpus, view: ["documents", "chat"].includes(part) ? part : "map", session: (part === "chat" && session) || null };
-}
-
 // The turn.
 
 export const asked = (question) => ({ question, rows: [], answer: null, error: null, state: "running", ended: false });
 
 export const stored = ({ steps, ...turn }) => ({ ...turn, rows: steps, ended: turn.state !== "running" });
+
+// Ended: a call that was still running then has no row, and none is stored.
+const over = (turn, end) => ({ ...turn, ...end, rows: turn.rows.filter((row) => row.outcome !== "started"), ended: true });
 
 // A turn after an event of its stream. A call's row comes twice, `started` and whole, under one `seq`.
 export function stepped(turn, event, data) {
@@ -30,9 +27,9 @@ export function stepped(turn, event, data) {
     case "answer":
       return { ...turn, answer: data };
     case "done":
-      return { ...turn, ...data, ended: true };
+      return over(turn, data);
     case "error":
-      return { ...turn, state: "failed", error: data.error, ended: true };
+      return over(turn, { state: "failed", error: data.error });
     default: // an event this page does not know
       return turn;
   }
@@ -41,11 +38,12 @@ export function stepped(turn, event, data) {
 // What is said of it.
 
 const cut = (text, most) => (text.length > most ? `${text.slice(0, most).trimEnd()}…` : text);
+const plain = (value) => (typeof value === "object" ? JSON.stringify(value) : String(value));
 const some = (value) => {
-  const all = [value].flat().map(String);
+  const all = [value].flat().map(plain);
   return cut(all.slice(0, 3).join(", "), 90) + (all.length > 3 ? ` and ${all.length - 3} more` : "");
 };
-const quoted = (value) => `“${cut(String(value), 90)}”`;
+const quoted = (value) => `“${cut(plain(value), 90)}”`;
 
 // A clause of a scope in words (07 §7.5). The model writes it, so any part of it may be missing or of another shape.
 function clause(given) {
@@ -55,9 +53,9 @@ function clause(given) {
   if (given?.text) return `with ${some([given.text].flat().map(quoted))}${wide}`;
   if (given?.dated) return `dated ${given.dated.from ?? "…"} to ${given.dated.to ?? "…"}`;
   if (given?.kind) return `of kind ${some(given.kind)}`;
-  if (given?.any) return [given.any].flat().map(clause).join(" or ");
-  if (given?.not) return `not ${clause(given.not)}`;
-  return "";
+  if (given?.any) return [given.any].flat().map(clause).filter(Boolean).join(" or ");
+  const not = given?.not ? clause(given.not) : "";
+  return not && `not ${not}`;
 }
 
 // A call's input in a line: its words first, then what says itself, then the rest by name; a note's text is left out.
@@ -71,7 +69,7 @@ export function account({ tool, input }) {
     else if (["query", "name"].includes(key)) words.push(quoted(value));
     else if (["command", "path", "refs", "node_ref", "mode"].includes(key)) rest.push(some(value));
     else if (key === "by") rest.unshift(`by ${some(value).replaceAll("_", " ")}`);
-    else rest.push(`${key.replaceAll("_", " ")} ${typeof value === "object" && !Array.isArray(value) ? "…" : some(value)}`);
+    else rest.push(`${key.replaceAll("_", " ")} ${some(value)}`);
   }
   return [...words, ...rest].join(" · ");
 }
@@ -159,19 +157,26 @@ export function canvas(question) {
   return { box, kept: new Map(), last: null };
 }
 
-// Draws `turn`. A row that has not changed keeps its node, so that what the reader opened, chose or reads stays.
+// Draws `turn`. A row is written once, a call's when it starts and when it ends: until its outcome is another it keeps
+// its node, so that what the reader opened, chose or reads stays. A row the turn no longer has goes.
 export function paint(part, turn, go) {
   const [, rows, end] = part.box.children;
+  const now = new Set(turn.rows.map((row) => row.seq));
+  for (const [seq, { node }] of part.kept) {
+    if (now.has(seq)) continue;
+    node.remove();
+    part.kept.delete(seq);
+  }
   for (const [at, row] of turn.rows.entries()) {
     const had = part.kept.get(row.seq);
-    if (had?.row === row) continue;
+    if (had && had.outcome === row.outcome) continue;
     const node = rowed(row, go);
     if (!had) rows.insertBefore(node, rows.children[at] ?? null);
     else {
       if (had.node.open) node.open = true;
       had.node.replaceWith(node);
     }
-    part.kept.set(row.seq, { row, node });
+    part.kept.set(row.seq, { outcome: row.outcome, node });
   }
   const shown = ending(turn);
   const said = shown.map((one) => one.textContent).join();

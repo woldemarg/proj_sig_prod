@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { account, asked, came, canvas, opener, paint, place, rowed, stepped, stored } from "../../web/chat.mjs";
+import { account, asked, came, canvas, opener, paint, rowed, stepped, stored } from "../../web/chat.mjs";
 import { all, page } from "./dom.mjs";
 
 beforeEach(page);
@@ -21,23 +21,30 @@ const USAGE = { model: "m", calls: 2, prompt_tokens: 9, cached_prompt_tokens: 4,
 const TURN = {
   turn_id: "t1", session_id: "s1", question: "What is alpha?", state: "running", agent_profile: "p", budget: BUDGET,
   basis: null, steps: [], answer: null, usage: { ...USAGE, calls: 0 }, error: null, started_at: "2026-12-25T10:00:00Z", finished_at: null,
-}; // prettier-ignore
+};
 const END = { state: "answered", basis: { epoch: 7, run_id: null }, usage: USAGE, finished_at: "2026-12-25T10:00:09Z" };
-
-test("the address names a corpus, its view and the session of its chat", () => {
-  assert.deepEqual(place("#a"), { corpus: "a", view: "map", session: null });
-  assert.deepEqual(place("#a/documents"), { corpus: "a", view: "documents", session: null });
-  assert.deepEqual(place("#a/chat"), { corpus: "a", view: "chat", session: null });
-  assert.deepEqual(place("#a/chat/s1"), { corpus: "a", view: "chat", session: "s1" });
-  assert.deepEqual(place("#a/other/s1"), { corpus: "a", view: "map", session: null });
-  assert.equal(place("").corpus, "");
-});
 
 test("a turn is the same from its stream and from its stored rows, a call's row that comes twice among them", () => {
   const started = { ...SEARCH, outcome: "started", counts: {}, duration_ms: 0 };
   const stream = [["turn", TURN], ["think", ROWS[0]], ["say", ROWS[1]], ["step", started], ["step", SEARCH], ["answer", ANSWER], ["done", END]];
   const live = stream.reduce((turn, [event, data]) => stepped(turn, event, data), asked(TURN.question));
   assert.deepEqual(live, stored({ ...TURN, ...END, steps: ROWS, answer: ANSWER }));
+});
+
+test("a call that runs when its turn ends has no row, as none is stored, whatever ended the turn", () => {
+  const started = { ...SEARCH, outcome: "started", counts: {}, duration_ms: 0 };
+  const running = [["turn", TURN], ["say", ROWS[1]], ["step", started]].reduce((turn, [event, data]) => stepped(turn, event, data), asked("q"));
+  const part = canvas("q");
+  paint(part, running);
+  assert.equal(part.box.children[1].children.length, 2);
+  const error = { code: "internal_error", message: "it broke", retryable: true };
+  for (const [event, data] of [["done", { ...END, state: "cancelled" }], ["error", { error }]]) {
+    assert.deepEqual(stepped(running, event, data).rows, [ROWS[1]]);
+  }
+  paint(part, stored({ ...TURN, steps: [ROWS[1]] })); // the stream broke in the call: the stored turn does not have it yet
+  assert.deepEqual(part.box.children[1].children.map((node) => node.className), ["row say"]);
+  paint(part, stored({ ...TURN, steps: ROWS }));
+  assert.deepEqual(part.box.children[1].children.map((node) => node.className), ["row think", "row say", "row tool ok"]);
 });
 
 test("an event this page does not know changes nothing, and an error ends the turn", () => {
@@ -79,6 +86,8 @@ test("a scope of any shape a model may write has a line, and never an error", ()
   const line = (scope) => account({ tool: "facet", input: { scope } });
   assert.equal(line({ all: [{ dated: { from: "2026-01-01" } }, { kind: ["a", "b"] }] }), "dated 2026-01-01 to … · of kind a, b");
   assert.equal(line({ all: [{ any: [{ in: "community:1" }, { text: ["x", "y"] }] }] }), "in community:1 or with “x”, “y”");
+  assert.equal(line({ all: [{ in: { a: 1 } }, { any: [{ in: "community:1" }, {}] }, { not: {} }] }), 'in {"a":1} · in community:1');
+  assert.equal(account({ tool: "search", input: { query: { toString: 1 }, near: { a: [1] } } }), '“{"toString":1}” · near {"a":[1]}');
   for (const odd of [{}, { all: null }, { all: [null, 7, {}] }, { all: { in: null } }, "community:1", { all: [{ not: null }] }]) {
     assert.equal(typeof line(odd), "string", JSON.stringify(odd));
   }
@@ -153,7 +162,9 @@ test("a row that has not changed keeps its node, one that has is replaced in its
   assert.equal(rows.children[1], said);
   assert.equal(rows.children[2].open, true);
   const shown = end.children[0];
-  paint(part, { ...turn });
+  const before = [...rows.children];
+  paint(part, JSON.parse(JSON.stringify(turn))); // read again: the same rows, other objects
+  assert.deepEqual(rows.children.map((node, n) => node === before[n]), [true, true, true]);
   assert.equal(end.children[0], shown); // the line that says how far it is, unchanged, is not announced again
 });
 

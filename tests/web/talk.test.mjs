@@ -14,7 +14,7 @@ const brief = (id, state = "running") => ({ turn_id: id, question: `question ${i
 const turn = (id, state, steps = []) => ({
   ...brief(id, state), session_id: "s1", budget: { steps: 40 }, steps, error: null,
   answer: state === "answered" ? { text: `answer ${id}` } : null,
-}); // prettier-ignore
+});
 const said = (seq, text) => ({ seq, call: 1, kind: "say", text });
 const sse = (...events) => events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 const WHOLE = sse(["turn", turn("t1", "running")], ["say", said(0, "I look.")], ["answer", { text: "answer t1" }], ["done", { state: "answered" }]);
@@ -43,7 +43,7 @@ function chat(answers = {}, last = null) {
     kept: { get: () => store.last, set: (id) => (store.last = id), remove: () => (store.last = null) },
     told: { busy: (on) => told.push(on), session: (id) => told.push(id) },
     failed: (error) => told.push(error.status),
-    wait: async () => (store.waits += 1),
+    wait: () => new Promise((done) => setTimeout(done, 0, (store.waits += 1))),
   });
   told.length = 0;
   const lines = () => parts.log.children.map((part) => part.children.map((child) => child.textContent).filter(Boolean));
@@ -64,6 +64,7 @@ test("a question opens a session once, is shown at once, and its turn as it come
   const first = it.send("  What is alpha?  ");
   assert.deepEqual(it.lines(), [["What is alpha?", "working"]]);
   assert.deepEqual([it.form.question.value, it.form.send.hidden, it.form.stop.hidden, it.form.stop.disabled], ["", true, false, true]);
+  assert.equal(document.activeElement, it.form.question); // not the button, which is gone
   await first;
   assert.deepEqual(it.lines(), [["What is alpha?", "I look.", "answer t1"]]);
   assert.deepEqual([it.form.send.hidden, it.form.stop.hidden, it.store.last, it.one.session()], [false, true, "s1", "s1"]);
@@ -87,7 +88,9 @@ test("a turn can be stopped once the service has named it", async () => {
   const sent = it.send("q");
   await new Promise((done) => setTimeout(done));
   assert.equal(it.form.stop.disabled, false);
+  it.form.stop.focus();
   await it.one.stop();
+  assert.equal(document.activeElement, it.form.question);
   assert.deepEqual(it.asked.at(-1), ["cancel", "s1", "t1"]);
   assert.deepEqual([it.form.stop.disabled, it.form.note.textContent], [true, "It stops before its next step."]);
   go();
@@ -104,11 +107,11 @@ test("a stop the service refuses can be asked again", async () => {
     await gate;
     yield* WHOLE.slice(1);
   }
-  const it = chat({ ...opening, ask: slow, cancel: async () => { throw new TypeError("no network"); } }); // prettier-ignore
+  const it = chat({ ...opening, ask: slow, cancel: async () => { throw new TypeError("no network"); } });
   const sent = it.send("q");
   await new Promise((done) => setTimeout(done));
   await it.one.stop();
-  assert.deepEqual([it.form.stop.disabled, it.form.note.textContent], [false, "The service cannot be reached: send it again."]);
+  assert.deepEqual([it.form.stop.disabled, it.form.note.textContent], [false, "The service cannot be reached."]);
   go();
   await sent;
 });
@@ -116,7 +119,7 @@ test("a stop the service refuses can be asked again", async () => {
 test("a question the service did not take goes back to its box and keeps its key until it is taken", async () => {
   const busy = new ApiError(429, "rate_limited", "full");
   const answers = [busy, new TypeError("no network"), null, null];
-  const it = chat({ ...opening, ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } }); // prettier-ignore
+  const it = chat({ ...opening, ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } });
   await it.send("q");
   assert.deepEqual([it.lines(), it.form.question.value], [[], "q"]);
   assert.match(it.form.note.textContent, /as many questions as it may/);
@@ -133,7 +136,7 @@ test("a question the service did not take goes back to its box and keeps its key
 
 test("another question in the place of one not taken has a key of its own", async () => {
   const answers = [new TypeError("no network"), null];
-  const it = chat({ ...opening, ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } }); // prettier-ignore
+  const it = chat({ ...opening, ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } });
   await it.send("q");
   await it.send("another");
   const [first, second] = it.asked.filter(([name]) => name === "ask").map((call) => call[3]);
@@ -151,7 +154,7 @@ test("a turn whose stream broke is read again until it has ended, a failed readi
   const it = chat({
     ...opening,
     ask: () => streamed(WHOLE.slice(0, 1), new TypeError("network error")),
-    turn: async () => { const one = reads.shift(); if (one instanceof Error) throw one; return one; }, // prettier-ignore
+    turn: async () => { const one = reads.shift(); if (one instanceof Error) throw one; return one; },
   });
   await it.send("q");
   assert.deepEqual(it.names(), ["openSession", "ask", "turn", "turn", "turn"]);
@@ -161,12 +164,12 @@ test("a turn whose stream broke is read again until it has ended, a failed readi
 });
 
 test("a session that is deleted while its turn is followed leaves the canvas as it is and is asked for no more", async () => {
-  const gone = async () => { throw new ApiError(404, "not_found", "no such session"); }; // prettier-ignore
+  const gone = async () => { throw new ApiError(404, "not_found", "no such session"); };
   const it = chat({ ...opening, ask: () => streamed(WHOLE.slice(0, 2)), turn: gone });
   await it.send("q");
   assert.deepEqual([it.names().at(-1), it.asked.length, it.lines()], ["turn", 3, [["q", "I look.", "working · step 1 of 40"]]]);
   assert.match(it.form.note.textContent, /no longer kept/);
-  assert.equal(it.form.send.hidden, false);
+  assert.deepEqual([it.form.send.hidden, it.one.session(), it.store.last], [false, null, null]); // the next one starts another
 });
 
 test("a question to a session that is no longer kept opens another, and what was typed meanwhile stays", async () => {
@@ -175,7 +178,7 @@ test("a question to a session that is no longer kept opens another, and what was
     const error = answers.shift();
     it.form.question.value = error ? "typed meanwhile" : "";
     return streamed(error ? [] : WHOLE, error);
-  } }, "s0"); // prettier-ignore
+  } }, "s0");
   await it.one.open(null);
   await it.send("q");
   assert.deepEqual([it.one.session(), it.store.last, it.form.question.value], [null, null, "typed meanwhile"]);
@@ -203,13 +206,42 @@ test("with no session kept nothing is asked, and one that is gone starts another
   const none = chat();
   await none.one.open(null);
   assert.deepEqual(none.asked, []);
-  const gone = chat({ session: async () => { throw new ApiError(404, "not_found", "no such session"); } }, "s1"); // prettier-ignore
+  const gone = chat({ session: async () => { throw new ApiError(404, "not_found", "no such session"); } }, "s1");
   await gone.one.open(null);
   assert.deepEqual([gone.store.last, gone.one.session(), gone.form.send.disabled], [null, null, false]);
   assert.match(gone.form.note.textContent, /no longer kept/);
-  const down = chat({ session: async () => { throw new ApiError(503, "dependency_unavailable", "down", {}); } }, "s1"); // prettier-ignore
-  await down.one.open(null);
-  assert.equal(down.store.last, "s1");
+});
+
+test("a session that cannot be read is read again until it is shown, and no question goes meanwhile", async () => {
+  const answers = [new ApiError(503, "dependency_unavailable", "down", {}), new TypeError("no network"), null];
+  const notes = [];
+  const it = chat(
+    {
+      session: async () => {
+        notes.push([it.form.note.textContent, it.form.send.disabled]);
+        const error = answers.shift();
+        if (error) throw error;
+        return { turns: [brief("t1", "answered")] };
+      },
+      turn: async () => turn("t1", "answered"),
+    },
+    "s1",
+  );
+  await it.one.open(null);
+  assert.deepEqual(notes, [["", true], ["dependency_unavailable: down", true], ["The service cannot be reached.", true]]);
+  assert.deepEqual(it.lines(), [["question t1", "answer t1"]]);
+  assert.deepEqual([it.form.note.textContent, it.form.send.disabled, it.store.last, it.store.waits], ["", false, "s1", 2]);
+});
+
+test("a question's key is not kept for another session", async () => {
+  const answers = [new TypeError("no network"), null];
+  const it = chat({ ...opening, session: async () => ({ turns: [] }), ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } });
+  await it.send("q");
+  await it.one.open("s2");
+  await it.send("q");
+  const [first, second] = it.asked.filter(([name]) => name === "ask");
+  assert.deepEqual([first[1], second[1]], ["s1", "s2"]);
+  assert.notEqual(first[3], second[3]);
 });
 
 test("a question is not sent while another runs, while a session is read, or when it is empty", async () => {
@@ -248,37 +280,56 @@ test("leaving closes the stream, and what comes after it is not shown", async ()
   assert.deepEqual([it.lines(), it.told.at(-1), it.form.send.hidden, it.store.last], [[], false, false, "s1"]);
 });
 
+test("a failure of a chat that is no longer shown is not told, and it is asked for no more", async () => {
+  let no;
+  const gate = new Promise((_, failed) => (no = failed));
+  const it = chat({ session: () => gate }, "s1");
+  const opened = it.one.open(null);
+  it.one.close();
+  no(new ApiError(503, "dependency_unavailable", "down", {}));
+  await opened;
+  assert.deepEqual([it.form.note.textContent, it.names(), it.store.waits, it.store.last], ["", ["session"], 0, "s1"]);
+});
+
 test("a token that is refused ends the page's session, wherever it is met", async () => {
-  const refuse = async () => { throw new ApiError(401, "unauthorized", "no"); }; // prettier-ignore
+  const refuse = async () => { throw new ApiError(401, "unauthorized", "no"); };
   const asking = chat({ openSession: refuse });
   await asking.send("q");
   const showing = chat({ session: refuse }, "s1");
   await showing.one.open(null);
   const following = chat({ ...opening, ask: () => streamed(WHOLE.slice(0, 1)), turn: refuse });
   await following.send("q");
-  assert.deepEqual([asking.told.at(-1), showing.told.at(-1), following.told.at(-1)], [401, 401, 401]);
+  const stopping = chat({ session: async () => ({ turns: [brief("t1")] }), turn: async () => turn("t1", "running"), cancel: refuse }, "s1");
+  const opened = stopping.one.open(null);
+  await new Promise((done) => setTimeout(done));
+  await stopping.one.stop();
+  await opened;
+  for (const it of [asking, showing, following, stopping]) assert.deepEqual([it.told.at(-1), it.lines()], [401, []]);
 });
 
 test("the canvas follows its end unless the reader has scrolled up, and shows it when its tab comes back", async () => {
-  const it = chat({ ...opening, ask: async function* () { for (const piece of WHOLE) { it.log.scrollHeight += 30; yield piece; } } }); // prettier-ignore
+  const it = chat({ ...opening, ask: async function* () { for (const piece of WHOLE) { it.log.scrollHeight += 30; yield piece; } } });
   Object.assign(it.log, { scrollHeight: 1000, scrollTop: 880 });
   await it.send("q");
   assert.equal(it.log.scrollTop, 1000 + 30 * WHOLE.length);
-  it.one.front();
-  it.log.scrollTop = 200;
-  it.one.front();
-  assert.equal(it.log.scrollTop, 200); // nothing came while another tab was in front
   let at;
-  const reader = chat({ ...opening, ask: async function* () { for (const piece of WHOLE) { reader.log.scrollTop = at = 300; yield piece; } } }); // prettier-ignore
+  const reader = chat({ ...opening, ask: async function* () { for (const piece of WHOLE) { reader.log.scrollTop = at = 300; yield piece; } } });
   Object.assign(reader.log, { scrollHeight: 1000 });
   await reader.send("q");
   assert.equal(reader.log.scrollTop, at);
-  const hidden = chat({ ...opening, ask: () => streamed(WHOLE) });
-  Object.assign(hidden.log, { clientHeight: 0 });
-  await hidden.send("q");
-  Object.assign(hidden.log, { clientHeight: 100, scrollHeight: 1000, scrollTop: 0 });
-  hidden.one.front();
-  assert.equal(hidden.log.scrollTop, 1000);
+  for (const [left, back] of [[880, 1000], [200, 200]]) {
+    const hidden = chat({ ...opening, ask: async function* () { yield WHOLE[0]; hide(); yield* WHOLE.slice(1); } });
+    const hide = () => {
+      Object.assign(hidden.log, { scrollHeight: 1000, scrollTop: left });
+      hidden.one.seen(); // another tab comes to the front
+      Object.assign(hidden.log, { clientHeight: 0, scrollHeight: 0, scrollTop: 0 });
+    };
+    await hidden.send("q");
+    hidden.one.seen(); // and goes behind this one
+    Object.assign(hidden.log, { clientHeight: 100, scrollHeight: 1000, scrollTop: left });
+    hidden.one.follow();
+    assert.equal(hidden.log.scrollTop, back);
+  }
 });
 
 test("each refusal a reader can meet has words of its own, any other the service's", () => {
@@ -287,7 +338,7 @@ test("each refusal a reader can meet has words of its own, any other the service
   assert.match(refused(error(409, "conflict", { turn_id: "t1" })), /still being answered/);
   assert.match(refused(error(503, "dependency_unavailable", { route: "agent" })), /no chat model/);
   assert.match(refused(error(429, "rate_limited")), /as many questions as it may at once/);
-  assert.match(refused(error(404, "not_found")), /no longer kept/);
+  for (const status of [400, 404]) assert.match(refused(error(status, "not_found")), /no longer kept/);
   assert.equal(refused(error(409, "conflict", { rule: 2 })), "conflict: the reason");
   assert.equal(refused(error(503, "dependency_unavailable")), "dependency_unavailable: the reason");
   assert.match(refused(new TypeError("Failed to fetch")), /cannot be reached/);
