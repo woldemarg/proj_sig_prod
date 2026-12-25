@@ -13,8 +13,17 @@ Look before you read: a search lists passages, and a passage says nothing until 
 a scope, and reach further when a scope holds too little. State what the text says, not what it suggests, and say what
 you looked for and did not find.
 
+Text is long and your working space is not: when it is full, you go on from your notes alone. A question that a few
+steps answer needs no note. In a longer task write down what the answer needs as you find it, with its sources, and
+keep `plan.md` current: what you found and where, where you looked and found nothing, and what is left. A list
+gathered over many steps is one note with a row for each item, each row with its source. Open the notes that an answer
+rests on before you write it. Where the answer is to show such a table, put the path of its first note in double
+square brackets on a line of its own, like [[findings/table.md]]: its rows stand there, and those of the notes that
+continue it, so do not write them again.
+
 Cite where a statement comes from, right after it, by the reference as a tool gave it, in square brackets: [chunk:1203],
-or several at once, [chunk:1203, chunk:88]. Cite only what you have read. Answer in the language of the question."""
+or several at once, [chunk:1203, chunk:88]. Cite only what you have read, and in a note as in an answer. Answer in the
+language of the question."""
 }
 QUESTION = "The question:\n\n{question}"
 WRITE = (

@@ -26,12 +26,15 @@ from pydantic import ValidationError
 
 from ig_agent import loop
 from ig_agent.navigation import Navigation, Reader
+from ig_agent.opening import Earlier
 from ig_agent.profile import Profile
-from ig_agent.transcript import Answer, Basis, StepRef, Turn, TurnEnd, TurnState, Usage
+from ig_agent.transcript import Answer, Basis, StepRef, StoredNote, ToolStep, Turn, TurnEnd, TurnState, Usage
+from ig_agent.workspace import Changed
 
 log = logging.getLogger("ig_agent.turns")
 CALL = 300.0  # seconds that a call of the model may take: more than the gateway gives its provider
 CALLS_AFTER = 6  # a turn's time over, the call in flight and the five that may follow it (docs/agent/04 §7.3)
+RECALLED = 100  # turns before this one that an opening may name
 ROUTES = 5.0  # seconds to read the gateway's routes in, before a turn starts
 FAILURES = ("dependency_unavailable", "upstream_error", "upstream_timeout", "rate_limited", "content_rejected")
 LOOK, POLL = 0.05, 2.0  # seconds between a stream's looks at a turn of this process, and at one in the database
@@ -68,6 +71,19 @@ FROM agent.turns t JOIN agent.steps s USING (turn_id),
 WHERE t.session_id = %s
 ORDER BY t.started_at, s.seq, given.n
 """
+NOTES = "SELECT note FROM agent.notes WHERE session_id = %s ORDER BY path"
+KEPT = """
+INSERT INTO agent.notes (session_id, path, note) VALUES (%s, %s, %s)
+ON CONFLICT (session_id, path) DO UPDATE SET note = excluded.note
+"""
+LOG = """
+SELECT s.step FROM agent.turns t JOIN agent.steps s USING (turn_id)
+WHERE t.session_id = %s AND s.step ->> 'kind' = 'tool' ORDER BY t.started_at DESC, s.seq DESC LIMIT %s
+"""
+EARLIER = """
+SELECT question, state, answer FROM agent.turns
+WHERE session_id = %s AND turn_id <> %s ORDER BY started_at DESC LIMIT %s
+"""
 STATE = "SELECT turn_id, state FROM agent.turns WHERE (session_id, turn_id) = (%s, %s)"
 CANCELLED = """
 UPDATE agent.turns SET state = 'cancelled', finished_at = now()
@@ -85,6 +101,16 @@ def bound(conn: Conn, corpus: str) -> dict[str, Any]:
 def interrupted(conn: Conn, session: uuid.UUID) -> None:
     """Ends the session's turn whose process stopped: nothing renewed its lease."""
     conn.execute(INTERRUPTED, (session,))
+
+
+def notes(conn: Conn, session: uuid.UUID) -> list[StoredNote]:
+    """The session's, by path."""
+    return [StoredNote.model_validate(row["note"]) for row in conn.execute(NOTES, (session,))]
+
+
+def called(conn: Conn, session: uuid.UUID, most: int) -> list[ToolStep]:
+    """The session's last calls of a tool, the last one first."""
+    return [ToolStep.model_validate(row["step"]) for row in conn.execute(LOG, (session, most))]
 
 
 def read(conn: Conn, session: uuid.UUID, turn_id: uuid.UUID) -> Turn | None:
@@ -120,21 +146,35 @@ class Kept:
             if conn.execute(RUNNING, (self.session,)).fetchone() != {"turn_id": self.turn_id}:
                 raise Stopped
 
-    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None) -> None:
+    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None, notes: Changed) -> None:
         self.usage = usage
-        self._set(steps, usage=usage.model_dump(), basis=basis and basis.model_dump(mode="json"))
+        self._set(steps, notes, usage=usage.model_dump(), basis=basis and basis.model_dump(mode="json"))
 
     def refs(self) -> list[StepRef]:
         with self.pool.connection() as conn:
             return [StepRef.model_validate(row["ref"]) for row in conn.execute(REFS, (self.session,))]
 
-    def answered(self, answer: Answer) -> None:
-        self._set([], state="answered", answer=answer.model_dump())
+    def notes(self) -> list[StoredNote]:
+        with self.pool.connection() as conn:
+            return notes(conn, self.session)
+
+    def log(self, most: int) -> list[ToolStep]:
+        with self.pool.connection() as conn:
+            return called(conn, self.session, most)
+
+    def earlier(self) -> list[Earlier]:
+        with self.pool.connection() as conn:
+            rows = conn.execute(EARLIER, (self.session, self.turn_id, RECALLED)).fetchall()
+        answers = [row["answer"] and Answer.model_validate(row["answer"]) for row in rows]
+        return [Earlier(row["question"], row["state"], one) for row, one in zip(rows, answers, strict=True)]
+
+    def answered(self, answer: Answer, notes: Changed) -> None:
+        self._set([], notes, state="answered", answer=answer.model_dump())
 
     def failed(self, error: dict[str, Any]) -> None:
-        self._set([], state="failed", error=error)
+        self._set([], {}, state="failed", error=error)
 
-    def _set(self, steps: list[loop.Step], **values: Any) -> None:
+    def _set(self, steps: list[loop.Step], notes: Changed, **values: Any) -> None:
         names = ", ".join(f"{name} = %s" for name in values) + (", finished_at = now()" if "state" in values else "")
         given = [Jsonb(value) if isinstance(value, dict) else value for value in values.values()]
         query = f"UPDATE agent.turns SET {names} WHERE turn_id = %s AND state = 'running'"
@@ -142,7 +182,12 @@ class Kept:
         with self.pool.connection() as conn, conn.transaction():
             if conn.execute(query, (*given, self.turn_id)).rowcount == 0:
                 raise Stopped
-            conn.cursor().executemany("INSERT INTO agent.steps (turn_id, seq, step) VALUES (%s, %s, %s)", rows)
+            write = conn.cursor().executemany
+            write("INSERT INTO agent.steps (turn_id, seq, step) VALUES (%s, %s, %s)", rows)
+            gone = [(self.session, path) for path, note in notes.items() if note is None]
+            write("DELETE FROM agent.notes WHERE (session_id, path) = (%s, %s)", gone)
+            kept = [(self.session, path, Jsonb(note.model_dump(mode="json"))) for path, note in notes.items() if note]
+            write(KEPT, kept)
 
 
 @dataclass
@@ -223,7 +268,8 @@ class Turns:
             headers, path = {"X-Correlation-Id": reader.correlation_id}, "/v1/chat/completions"
             return gateway.request(self.gateway, "POST", path, body, headers=headers, deadline=until, before=kept.look)
 
-        turn = loop.Turn(question, corpus, reader, profile, window, most, ask, self.navigation, kept)
+        name = row["profile_id"]
+        turn = loop.Turn(question, corpus, reader, name, profile, window, most, ask, self.navigation, kept)
         if not self.slots.acquire(blocking=False):
             raise ApiError("rate_limited", "as many turns run as the service allows")
         return Running(kept, turn)

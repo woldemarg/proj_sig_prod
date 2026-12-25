@@ -7,9 +7,10 @@ another agent would be its second caller (§6.1).
 """
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import accumulate
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 from ig_common.http import ApiError
@@ -221,6 +222,9 @@ TOOLS = {
 }
 
 
+Described = tuple[str, dict[str, Any]]  # what a tool does, and the JSON schema of its arguments
+
+
 def slim(schema: Any) -> Any:
     """A JSON schema without the titles pydantic writes and the null of a field that may be left out, and with `anyOf`
     for `oneOf`, which fewer servers take."""
@@ -238,19 +242,21 @@ def slim(schema: Any) -> Any:
     return kept
 
 
-def definitions(names: list[str]) -> list[dict[str, Any]]:
-    """The `tools` of a request to the gateway (08 §6), in the order of `names`. The grammar of a scope, most of a
-    definition's length, stands in the first of them that takes one. Such a tool is not strict: a scope takes half of
-    what a provider bounds over all the strict ones (docs/agent/04 §6.3)."""
+def definitions(names: list[str], more: Mapping[str, Described] = MappingProxyType({})) -> list[dict[str, Any]]:
+    """The `tools` of a request to the gateway (08 §6), in the order of `names`; `more` is what those of the caller's
+    own do and take. The grammar of a scope, most of a definition's length, stands in the first of them that takes one.
+    Such a tool is not strict: a scope takes half of what a provider bounds over all the strict ones (docs/agent/04
+    §6.3)."""
     tools, first = [], None
     for name in names:
-        schema = slim(TOOLS[name].arguments.model_json_schema())
+        does, schema = more[name] if name in more else (TOOLS[name].does, TOOLS[name].arguments.model_json_schema())
+        schema = slim(schema)
         if scoped := schema["properties"].get("scope"):
             if first:
                 del schema["$defs"], scoped["$ref"]
                 scoped |= {"type": "object", "description": f"{scoped['description']} Written as in `{first}`."}
             first = first or name
-        function = {"name": name, "description": TOOLS[name].does, "parameters": schema, "strict": not scoped}
+        function = {"name": name, "description": does, "parameters": schema, "strict": not scoped}
         tools.append({"type": "function", "function": function})
     return tools
 
@@ -265,7 +271,7 @@ def told(error: ValidationError) -> str:
         said.append(clipped(f"{''.join(steps).removeprefix('.') or 'the arguments'}: {says}", 200))
     if len(found) > TOLD:
         said.append(f"and {len(found) - TOLD} more")
-    if any(one["loc"][:1] == ("scope",) for one in found):
+    if any("scope" in one["loc"][:2] for one in found):  # of `notes` a command's name comes first
         said.append(FORM)
     return "; ".join(said)
 

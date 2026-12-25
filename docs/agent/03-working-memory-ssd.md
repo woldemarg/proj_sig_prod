@@ -138,12 +138,13 @@ Rules:
 
 - **A statement names its source**, in one of two ways: by a footnote whose id is one of the note's `sources`, or as an
   answer does, by the reference in square brackets, `[chunk:1203]`. The definitions of footnotes at the end are rendered
-  from `sources`; the model writes the marks only. A reference cited in the body is listed in `sources`, under an id
-  made from it, unless the note lists it already. The body is stored as it was written, so `str_replace` finds what the
-  model wrote; where a note is shown to a reader or copied into an answer, each footnote mark is written as the
-  reference it names. One kind of statement needs none: what the tools say of the note's own `resource` (a node's
-  description, terms and counts; an entity's degrees). The `resource` is its source, and it is in the ledger. What the
-  text says, in any note, is cited by the chunk or the document that was read.
+  from `sources`; the model writes the marks only. A reference cited in the body is listed in `sources` by the service,
+  the reference itself being its id, unless the note lists it already, and is left out again once no mark names it. The
+  body is stored as it was written, so `str_replace` finds what the model wrote; where a note is shown to a reader or
+  copied into an answer, each footnote mark is written as the reference it names. One kind of statement needs none: what
+  the tools say of the note's own `resource` (a node's description, terms and counts; an entity's degrees). The
+  `resource` is its source, and it is in the ledger. What the text says, in any note, is cited by the chunk or the
+  document that was read.
 - **A source meets the rule of a citation**, the table of
   [Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding), in the session's ledger: a chunk was read,
   not only listed; a document had a chunk read; a node or an entity was returned by a tool. A
@@ -189,14 +190,14 @@ One tool with a `command`, sent with `strict: false`, since `create` takes a sco
 
 | Command | Input | Does |
 |---|---|---|
-| `view` | `path?` | without a path: the index. With one: the note as a file. `log.md`: the last steps. |
-| `create` | `path`, `type`, `title`, `description`, `body`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note; refused when the path exists |
+| `view` | `path?`, `line?` | without a path: the index. With one: the note's fields and what its footnotes stand for, and its body after so many lines, as many as fit, with the line to go on from. `log.md`: the last 200 calls. |
+| `create` | `path`, `title`, `description`, `body`, `resource?`, `tags?`, `sources?`, `scope?`, `continues?` | writes a new note, whose `type` is that of its folder; refused when the path exists |
 | `str_replace` | `path`, `old`, `new`, `sources?` | replaces text of the body; `old` must occur exactly once |
 | `insert` | `path`, `line`, `text`, `sources?` | inserts text into the body at a line; `line` 0 is the start and `-1` the end, so a row is added without reading the note first |
 | `delete` | `path` | removes a note; `plan.md` cannot be removed |
-| `rename` | `path`, `new_path` | moves a note |
-| `search` | `query`, `type?`, `tag?` | notes whose title, description or body hold the words, each with the matching line |
-| `deprecate` | `path`, `reason`, `replaced_by?` | sets the note's `status` to `deprecated` and adds the reason, and the path of the note that replaces it, to the body; `plan.md` cannot be deprecated |
+| `rename` | `path`, `new_path` | gives a note another name in its folder; `plan.md` keeps its own |
+| `search` | `query` | notes whose title, description, tags and body hold all the words, each with the first line that holds one |
+| `deprecate` | `path`, `reason`, `replaced_by?` | sets the note's `status` to `deprecated` and adds the reason, and the path of the note that replaces it, to the body; `plan.md` cannot be deprecated. The note takes no edit after that, and may be renamed or deleted |
 
 - The first six are the commands of Claude's memory tool [Reference], so a model that knows that tool needs no new
   habit. `search` is added for a workspace too large to scan by its index, and `deprecate` because a contradicted note
@@ -210,16 +211,16 @@ One tool with a `command`, sent with `strict: false`, since `create` takes a sco
   with an opening and not with every write: a workspace of 40 notes has an index of about 10,000 characters, and
   thirty writes would carry it thirty times. A refusal is an error with the rule
   it broke, which the model can act on ([Toolset §8](01-toolset-ssd.md#8-what-a-tool-result-looks-like-to-the-model)).
-- ponytail: `search` is PostgreSQL full text with the `simple` configuration over a session's notes; no vector index
-  until a workspace holds more notes than its index can list.
+- ponytail: `search` compares words as they are written, through the notes that the turn has in memory; full text of the
+  database, or an index of vectors, when a workspace holds more notes than its index can list.
 
 Validation, on every write:
 
 | Rule | Value |
 |---|---|
 | a path's form | `plan.md`, or `findings/`, `entities/`, `nodes/` and a slug of lower-case letters, digits and hyphens, `.md`; `index.md` and `log.md` are reserved |
-| sizes | a description at most 200 characters; a body at most 8,000; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
-| `continues` | names a note of the workspace of the same `type`, not `plan.md`, that no other note continues |
+| sizes | a title, a tag and a description at most 200 characters, a line each; a body at most 8,000; a workspace at most 200 notes (starting values). A write that would pass a body's bound is refused, and the refusal says to go on in a note created with `continues` |
+| `continues` | names a note of the same folder that no other note continues |
 | type rules | the table of section 4 |
 | sources | each `resource`, and each reference cited in the body, meets the citation rule in the session's ledger (section 5); each footnote in the body names a source of the note. A refusal names the reference and the rule |
 | scope | it parses by the grammar of [Toolset §4](01-toolset-ssd.md#4-the-scope), and every reference in it is in the session's ledger |
@@ -232,11 +233,13 @@ In the `agent` schema ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-pe
 
 | Table | Key | Main columns |
 |---|---|---|
-| `notes` | (`session_id`, `path`) | `corpus_id`, `type`, `title`, `description`, `front` (jsonb: resource, tags, sources, generated, verified, status, basis, scope, continues), `body`, `lexemes` (generated, for `search`), `created_step`, `updated_step`, `created_at`, `updated_at` |
+| `notes` | (`session_id`, `path`) | `note` (jsonb): the fields of section 5 and the body, with `updated_at` |
 
 - Rows, not files: the database is the system of record
   ([ADR 0002](../ssd/adr/0002-postgresql-single-system-of-record.md)), a second replica of the service sees the same
   workspace, and a session's deletion is one statement.
+- A turn reads its session's notes once and keeps them in memory, since one process alone runs a session's turn. What a
+  call changed is written in the transaction of its step.
 - `index.md` and `log.md` are never stored: they are rendered from `notes` and `steps`.
 - A note's history is the steps that wrote it: each write is a step with its input. No version table.
 
@@ -264,9 +267,10 @@ flowchart LR
   §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the answer is written
   from a context that holds, whole, the notes the turn wrote or changed, the most recently changed first, and after them
   those it opened.
-- **The answer cites what was read**, through a note or directly: a question answered in a few steps needs no note.
-  The notes an answer used become `stable`. A table note is included in the answer by its path and not written
-  again ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
+- **The answer cites what was read**, through a note or directly: a question answered in a few steps needs no note. The
+  notes an answer used become `stable`: those it included, and those its turn wrote or opened that rest on a source it
+  cites. A table note is included in the answer by its path and not written again ([Runtime
+  §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
 - **Export.** `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace` gives the index and the notes as
   JSON, or, asked for `application/zip`, the files of section 4 as an archive: a bundle another tool can read.
 - **Retention.** A session and its notes are deleted `IG_AGENT_RETENTION` after its last turn, or by its owner at

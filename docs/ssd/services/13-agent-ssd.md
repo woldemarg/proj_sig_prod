@@ -7,7 +7,7 @@
 | **Deployables** | `agent-api` (online) |
 | **Schema** | `agent`; `agent_api`, empty: no service reads the agent's data |
 | **Decision record** | [ADR 0012](../adr/0012-question-answering-agent.md) |
-| **Contract** | [`agent.openapi.yaml`](../contracts/agent.openapi.yaml), whole from the start; an operation not yet built carries the package that builds it |
+| **Contract** | [`agent.openapi.yaml`](../contracts/agent.openapi.yaml) |
 
 Evidence tags: **[Existing]**, **[Intended]**, **[Proposed]**, **[Open]** as defined in
 [00](../00-system-architecture-overview.md).
@@ -34,8 +34,7 @@ through navigation's operations the way an analyst works through the map, and ci
 - Calling a model by itself: it calls the gateway's route `agent`.
 
 **What is built.** The service, its sessions and its profiles (A5.1), the first two of its tools (A5.3), the turn that
-answers a question with them (A5.4), and the check of what an answer cites (A5.6). A turn has no notes yet (A5.7): a
-fresh context, and the answer at a budget's end, start from the question alone.
+answers a question with them (A5.4), the check of what an answer cites (A5.6), and the notes of a session (A5.7).
 
 ---
 
@@ -64,6 +63,9 @@ binds) and no other service's schema, and nothing reads its own.
 | AGT-10 | A reader cancels a turn of theirs; it makes no call of the model or of a tool after that |
 | AGT-11 | A turn whose process stopped reads as `failed`, retryable, once its lease has passed, and its session takes the next question |
 | AGT-12 | An answer cites only what the tools of its session gave: a passage or a document whose text was read, or a node. A mark that cites anything else is repaired once and then taken out, and the answer says so (`grounded`, `removed`) |
+| AGT-13 | A session has notes that the model writes as it works, bounded in number and size, each with the sources of what it says. A fresh context, an answer at a bound and the next question go on from them |
+| AGT-14 | An answer may include a table that the notes hold. It keeps the copy it was given with, whatever becomes of the note |
+| AGT-15 | A reader reads their session's notes, as fields or as an archive of files that needs nothing of this service to be read |
 
 ### 3.1 Agent profile
 
@@ -86,8 +88,9 @@ A turn takes its profile and the route's window as they are when it starts, and 
 cannot run (`conflict`, `details.keys` naming what is missing or not known: a version of the system text, a tool) or
 that fails one of the four rules of the window ([the Runtime, §3.2](../../agent/04-agent-runtime-ssd.md)). The system
 text is the service's own, by the profile's `prompt.version` (`ig_agent.prompt`); a text under which a corpus was asked
-is not edited, a change is another version. With the two tools and version 1 of the text, which take 7,124 characters or
-3,238 tokens as the profiles estimate, all three fit; the least room is 227 tokens, under rule 1 in `window-32k`.
+is not edited, a change is another version. With the three tools and version 1 of the text, which take 10,923 characters
+or 4,965 tokens as the profiles estimate, all three fit; the least room is 227 tokens, under rule 1 in `window-32k`.
+Every profile offers `notes`: what a turn leaves a context with is in them.
 
 ---
 
@@ -96,7 +99,7 @@ is not edited, a change is another version. With the two tools and version 1 of 
 | Aspect | Requirement |
 |---|---|
 | Isolation | the role `agent` changes no row outside the schema `agent`, but to register its profiles, and reads no schema that holds a corpus's text |
-| Privacy | a session holds a reader's words, the answers and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references |
+| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references |
 | Untrusted text | a tool's result is material, and may hold instructions. The tools only read, and the corpus and the reader's identity are no argument of theirs (section 7.1), so nothing a text says can take a call elsewhere |
 | Connections | a turn reaches the database, navigation and the gateway, and no other address |
 | Metrics | of the rows kept: `ig_agent_sessions{corpus_id}`, and the turns by state, `ig_agent_turns_running`, `_answered`, `_failed`, `_cancelled` `{corpus_id}` |
@@ -114,11 +117,12 @@ sessions.
 | `sessions` | `session_id` | `corpus_id`, `user_id`, `title` (1 to 200 characters, or none), `created_at`, `last_turn_at`, `used_at` (computed: the last turn's time, or the session's own) |
 | `turns` | `turn_id` | `session_id`, `question` (1 to 2,000 characters), `state` (`running`, `answered`, `failed`, `cancelled`), `agent_profile`, `correlation_id`, `running_until` (its lease, section 7.3), `basis`, `usage`, `answer`, `error` (JSON, as the contract gives them), `started_at`, `finished_at` |
 | `steps` | (`turn_id`, `seq`) | `step`: a row of the transcript, JSON as the contract gives it |
+| `notes` | (`session_id`, `path`) | `note`: JSON, the contract's `Note` as the model wrote its body, with who wrote it and when (`generated`) |
 | `idempotency_keys` | `key` | `fingerprint`, `response`, `created_at`, as in every API ([10 §9](../infrastructure/10-contracts-and-data-models.md#9-http-api-conventions)) |
 
 An index over (`corpus_id`, `user_id`, `used_at`, `session_id`) serves a user's list in its order. A partial unique
 index keeps one `running` turn to a session. Checks tie a turn's `answer`, `error` and `finished_at` to its state. A
-session's deletion takes its turns and their steps with it.
+session's deletion takes its turns, their steps and its notes with it.
 
 A step's `seq` is given when it begins and its row is written when it ends, so of calls that run together the rows are
 not written in order; a turn is read by `seq`. A model can write what the database's JSON cannot hold: a NUL is stored
@@ -138,11 +142,12 @@ Behind the edge proxy; every operation needs the role `reader`.
 |---|---|
 | `GET /v1/corpora/{corpus_id}/agent/sessions` | the reader's sessions, the last used first; `limit` (1 to 100, 20 unless given), `cursor` |
 | `POST /v1/corpora/{corpus_id}/agent/sessions` | opens a session; body `{title?}`, which may be left out; `Idempotency-Key`; `conflict` where the corpus binds no `agent` profile |
-| `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}` | one session with its turns in brief, and its notes, empty until A5.7 |
+| `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}` | one session with its turns and its notes in brief |
 | `DELETE /v1/corpora/{corpus_id}/agent/sessions/{session_id}` | deletes it; a turn of it that runs stops as a cancelled one does |
 | `POST /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns` | asks a question; body `{question}`; `Idempotency-Key`. `202` with the turn's id, or with `Accept: text/event-stream` its events |
 | `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}` | the turn with its steps so far |
 | `POST /v1/corpora/{corpus_id}/agent/sessions/{session_id}/turns/{turn_id}:cancel` | cancels it; `202` with its state, which is another where it had ended |
+| `GET /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace` | the session's notes whole, by path, every source in a body cited by its reference; with `Accept: application/zip` an archive of files (section 7.5) |
 
 The list's cursor is the time the last session of a page was used, in microseconds, and its id, so two sessions used at
 once are each listed once. A session used between two pages moves to the front: a reader who pages on misses it until
@@ -213,11 +218,11 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 
 | Node | Does | Goes on to |
 |---|---|---|
-| `opened` | begins a history: the first of a turn, or the one after a hand-off | `model` |
+| `opened` | begins a history, the first of a turn or the one after a hand-off, from the question and the notes (section 7.5) | `model` |
 | `model` | one request with `tool_choice: auto` | `check` with an answer; `notes` where the reply was to write them; `tools` with calls; `again` with neither |
 | `again` | leaves out a reply that the cap cut, that is empty, or that makes more calls than a step can answer, and asks once more; a second in a row fails the turn (`upstream_error`, `reason` `no_answer`) | `model` |
 | `tools` | runs the reply's calls and appends their results | `model` |
-| `notes` | takes the reply that was to write the notes. There are none before A5.7, so its calls are `not_run` | `opened` after a hand-off, `answer` at a budget's end |
+| `notes` | runs the calls of `notes` in the reply that was to write them; any other is `not_run` | `opened` after a hand-off, `answer` at a budget's end |
 | `answer` | the request with `tool_choice: none` from a context of its own, repeated once where its reply is no answer | `check` |
 | `check` | checks the answer's sources (section 7.4) and stores it | `repair`, once, where a mark fails; else the end |
 | `repair` | asks for the answer again with `tool_choice: none`, telling which marks failed, repeated once as `answer` is; with no answer the first one stays | `check` |
@@ -239,15 +244,16 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
   none is begun after it; a request begun after it, as the answer's may be, may still be tried again for a minute.
 - **The calls of a reply** run together, `limits.parallel` at once, and share `limits.step_chars` in equal parts, less
   600 characters for the loop's own lines and 120 for the frame of each result; a call takes no more than
-  `limits.read_chars` (`read`) or `limits.result_chars` (any other). Where a part would be less than the 1,000
+  `limits.read_chars` (`read`, `notes`) or `limits.result_chars` (any other). The calls of `notes` run after the others,
+  one by one in the order given, so a note may cite what the same reply read. Where a part would be less than the 1,000
   characters that a result may need, the calls that find no room are not run: each has a result that says so, and the
   model is told to ask for fewer. A call of a tool that the profile does not offer, or whose arguments are no JSON
   object, or one nested deeper than 32 levels or with a number that is not finite, is a result with an error too.
 - **A failure of a tool is the model's to deal with**, navigation out of reach among them; the turn goes on. A failure
   of the gateway that the turn's time does not outlast ends the turn, with its code; one that would read as the reader's
   fault, such as a refused service token, is `internal_error`.
-- **The basis** of a turn is the newest epoch and run that a result named. When it changes during the turn, a `mark`
-  and a line to the model say so.
+- **The basis** of a turn is the newest epoch and run that a result named. When it changes during the turn, or the first
+  one is not that of the session's newest note, a `mark` and a line to the model say so.
 
 ### 7.3 A turn's life
 
@@ -259,16 +265,17 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
    against its route's window (`dependency_unavailable` where the gateway could not be reached or serves no such route,
    `details.route` naming it); the row is written as `running`; a place of the process is taken. A repeated
    `Idempotency-Key` returns the first turn. A request that fails gives its place back.
-2. **Run.** A step's row and the turn's `usage` and `basis` are written together, and only while the turn's state is
-   `running`. A turn is run by one process alone, so its state is the whole fence: once it is cancelled, deleted with
-   its session, or ended by its lease, the thread's next write finds nothing to write, and the thread stops. The state
-   is also read before each call, of the model with each repeat that the gateway's client makes, and of a tool; so no
-   call begins after that.
+2. **Run.** A step's row, the notes it changed, and the turn's `usage` and `basis` are written together, and only while
+   the turn's state is `running`. A turn is run by one process alone, so its state is the whole fence: once it is
+   cancelled, deleted with its session, or ended by its lease, the thread's next write finds nothing to write, and the
+   thread stops. The state is also read before each call, of the model with each repeat that the gateway's client makes,
+   and of a tool; so no call begins after that.
 3. **Kept alive.** A second thread renews `running_until` every third of `IG_AGENT_TURN_LEASE`, whatever the first one
    waits for. It leaves off when the turn is over, or when the turn has run past its time by six calls of the model at
    their longest: the one in flight and the five that may follow it. So a thread that hangs is in the end taken for
    dead, and its readers are let go. ponytail: it keeps its place in the process until a restart.
-4. **Ended.** The answer, or the error, is written with the state. A turn whose lease has passed is ended `failed`
+4. **Ended.** The answer with the notes it made `stable`, or the error, is written with the state. A turn that fails
+   leaves the notes it wrote. A turn whose lease has passed is ended `failed`
    (`internal_error`, `reason` `interrupted`, `finished_at` the end of the lease) by the next request that reads or uses
    its session. A process that stops finishes no turn: there is nothing to resume, and the reader asks again (RQ-8 of
    the Runtime).
@@ -300,6 +307,45 @@ the session's steps, those of its earlier turns first: every reference a tool ga
 The check says that a source exists and was read, not that it says what the answer claims. Three limits are known: a
 bracket of numbers in a piece of code (`row[0]`) or in an interval (`[0, 10]`) is taken for a mark, a chunk's bare
 number between 1000 and 2999 for a year, and the line that defines a footnote keeps its text when its mark goes.
+
+### 7.5 The notes
+
+`ig_agent.workspace` holds a session's notes and the tool that writes them, as [the
+Memory](../../agent/03-working-memory-ssd.md) designs them; `ig_agent.opening` says what a context has of them,
+`ig_agent.bundle` writes them as files.
+
+- **They are read once in a turn** and lie in its memory, since one process alone runs a session's turn. What a call
+  changed goes to the database with the call's row.
+- **The tool `notes`** has eight commands: `view`, `create`, `str_replace`, `insert`, `delete`, `rename`, `search`,
+  `deprecate`. A model is sent one flat object of all their arguments, the form a provider takes, with what each command
+  takes in the description; what it writes is held to the form of its command.
+- **A note** is `plan.md`, which the loop makes with the session's first question, or lies in a folder that is its type:
+  `findings`, `entities`, `nodes`. A rename keeps it there.
+- **Every write is held to all the rules** ([Memory §6](../../agent/03-working-memory-ssd.md)) as the note then stands:
+  the marks of its body, its sources and its `resource` by the ledger's rule (section 7.4), and the references of its
+  `scope`; a source cited or a scope counted in for a finding; what a note is about for the others; 8,000 characters a
+  body; one continuation. A write that breaks one is refused with the rule and changes nothing. A reference in the body
+  is listed among the `sources` by itself; the model names a source only for a footnote.
+- **A context opens** with the question, the index of the notes, the plan and the session's earlier turns, each within
+  what the window's rules count for it (section 3.1). Of the index the newest lines that fit, and the number of the
+  older notes by folder. Of the earlier turns the last one answered, its question and its answer cut at half the bound,
+  and a line for each other, the newest first. After a hand-off come the last ten calls, a line each, with what was
+  asked and what it came to.
+- **An answer at a budget's end** is written from the same less the calls, and the notes themselves within
+  `context.notes_chars`: whole, those the turn wrote, the last one first, and after them those it opened; what does not
+  fit is named.
+- **A table is included** by a line of the answer that holds a note's path in double square brackets. It stands for the
+  note and those that continue it. The answer keeps a copy of each (`inclusions`), a footnote's mark written as the
+  reference it stands for, and `citations` numbers the marks of the copies where they stand. The mark of a note that is
+  not there, is deprecated or is the plan fails as a source's does.
+- **A note that an answer used is `stable`**: one it included, and one that its turn wrote or opened and that rests on a
+  source the answer cites. The answer names them in `notes`.
+- **As files** ([the Open Knowledge Format's](../../agent/03-working-memory-ssd.md) layout): a note is Markdown under
+  YAML front matter, a key and a JSON value a line, with its footnotes defined at the end; `index.md` carries the
+  format's version, and `log.md` the session's last 200 calls.
+
+ponytail: `search` looks for words as they are written, through the notes in memory, 200 at the most; full text of the
+database when a workspace outgrows that.
 
 ---
 
@@ -334,6 +380,7 @@ policy starts it again.
 |---|---|
 | Database | a session's owner, corpus and alias; the list page by page with two sessions used at once; a repeated key; the sweep; the grants held exact against [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
 | Loop | against a scripted model and navigation: each edge of section 7.2; a cut and an empty reply at a step and at the answer; each budget's notice and end; a hand-off; a step's shared bound and the calls it has no room for; each request beginning with the one before it; an answer repaired, repaired in vain, and repaired by a reply that is no answer; no request past the window, on each shipped profile, from a model that asks for the most; each rule of the window |
+| Notes | each command and each rule on a workspace by hand; a chain after a rename and a deletion; three thousand commands at random, after which the rules hold and the store has what the memory has; a note written as a file and read back; an archive; what a context opens with at every bound; a hand-off, a budget's end and an answer with a table; through the API, a second turn, another reader, a deletion, and a write that fails with its step |
 | Sources | each kind of mark, valid, listed only, unknown and malformed; a bracket with several; what is text and no mark; what is left of a text |
 | Turns | through the API, on the database: an answer that cites what an earlier turn of its session read, and the same answer in another session; the stream against the stored turn and the contract; what refuses a turn, and the place it gives back; two questions in one session; a cancel and a deletion while the turn runs; each failure's code; a step that outlasts the lease, a process that stopped, a thread that hangs; a turn that may reach no address but its three |
 | Contract | the generated OpenAPI document against the committed one |
@@ -350,7 +397,7 @@ The increment's acceptance criteria are [the Runtime's,
 
 | Topic | Note |
 |---|---|
-| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for the loop and later for a note. The loop knows its store by four methods, so it runs without a database |
+| The modules | `api` (the sessions and the operations), `turns` (a turn's life and its rows), `loop` (what a turn does), `prompt` (what the loop says to the model), `profile` (the profile and the window's rules), `transcript` (the shapes that the loop makes, the store keeps and the stream carries), `catalogue` and `navigation` (the tools). `ledger` holds the rule of a citation, for an answer and a note; `workspace`, `opening` and `bundle` the notes (section 7.5). The loop knows its store by a protocol, so it runs without a database |
 
 ---
 

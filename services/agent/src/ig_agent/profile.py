@@ -11,10 +11,12 @@ from ig_agent.catalogue import LEAST, TOOLS
 QUESTION, NOTE, LOG_TAIL, REPAIR = 2000, 8000, 1000, 1200
 
 
-def offered(tool: str) -> str:
-    if tool not in TOOLS:
-        raise ValueError(f"the tools are {', '.join(TOOLS)}")
-    return tool
+def offered(tools: list[str]) -> list[str]:
+    if unknown := {*tools} - {*TOOLS, "notes"}:
+        raise ValueError(f"no tool {', '.join(sorted(unknown))}")
+    if "notes" not in tools:  # a fresh context, and the answer at a budget's end, start from them
+        raise ValueError("the tools have `notes` among them")
+    return tools
 
 
 class Prompt(BaseModel):
@@ -49,7 +51,7 @@ class Context(BaseModel):
 class Profile(BaseModel):
     route: str
     prompt: Prompt
-    tools: Annotated[list[Annotated[str, AfterValidator(offered)]], Field(min_length=1)]
+    tools: Annotated[list[str], AfterValidator(offered)]
     budget: Budget
     limits: Limits
     context: Context

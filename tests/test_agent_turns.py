@@ -4,18 +4,20 @@ stored, a repeated key, what refuses a turn, a cancel, the lease, and the addres
 import contextlib
 import datetime as dt
 import hashlib
+import io
 import json
 import socket
 import threading
 import time
 import uuid
+import zipfile
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
 import psycopg
 import pytest
-from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, Model, calls, extract, found, graph, says, small, valid
+from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, SHIPPED, Model, calls, extract, found, graph, says, small, valid
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
@@ -23,7 +25,6 @@ from ig_agent.transcript import Usage
 from ingestiontest import READER
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
-from test_agent_loop import SHIPPED
 
 pytestmark = needs_database
 SESSIONS = "/v1/corpora/c/agent/sessions"
@@ -174,6 +175,69 @@ def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, s
         assert (answer["grounded"], answer["removed"]) == (False, 2)
 
 
+NOTED = calls(("read", {"refs": ["chunk:1"]}), ("notes", {
+    "command": "create", "path": "findings/t.md", "title": "Rows", "description": "The table.",
+    "body": "| a[^s] |", "sources": [{"id": "s", "resource": "chunk:1"}],
+}))  # fmt: skip
+
+
+def test_a_session_keeps_its_notes_for_the_turn_after_and_for_its_reader(url: str, session: str) -> None:
+    adds = calls(("notes", {"command": "insert", "path": "findings/t.md", "line": -1, "text": "| b |"}))
+    model = Model(NOTED, says("So:\n\n[[findings/t.md]]"), adds, says("Of B nothing more."))
+    path = f"{SESSIONS}/{session}/workspace"
+    with served(url, model) as client:
+        assert client.get(path).json() == {"notes": []}
+        turn = begun(client, session)
+        answer = ended(client, session, turn)["answer"]
+        copy = {"path": "findings/t.md", "under": "findings/t.md", "title": "Rows", "body": "| a[chunk:1] |"}
+        assert (answer["inclusions"], answer["notes"], answer["grounded"]) == ([copy], ["findings/t.md"], True)
+        assert [one["ref"] for one in answer["citations"]] == ["chunk:1"]
+
+        ended(client, session, begun(client, session, "And of B?"))
+        said = model.sent[2]["messages"][1]["content"]
+        assert "- [Rows](findings/t.md): The table." in said and "Asked: What is said of A?" in said
+        assert "[[findings/t.md]] (Rows)" in said and "Your last calls" not in said
+
+        told = client.get(path)
+        valid("agent", "Workspace", told.json())
+        table, plan = told.json()["notes"]
+        assert (plan["path"], plan["type"], plan["description"]) == ("plan.md", "plan", "What is said of A?")
+        assert (table["body"], table["status"], table["basis"]) == ("| a[chunk:1] |\n| b |", "stable", BASIS)
+        assert table["sources"] == [{"id": "s", "resource": "chunk:1", "title": DOCUMENT["title"]}]
+        seen = client.get(f"{SESSIONS}/{session}").json()
+        valid("agent", "Session", seen)
+        assert [note["path"] for note in seen["notes"]] == ["findings/t.md", "plan.md"]
+        assert client.get(f"{SESSIONS}/{session}/turns/{turn}").json()["answer"]["inclusions"] == [copy]  # as it was
+
+        packed = client.get(path, headers={"Accept": "application/zip"})
+        assert packed.headers["content-type"] == "application/zip"
+        files = zipfile.ZipFile(io.BytesIO(packed.content))
+        assert sorted(files.namelist()) == ["findings/t.md", "index.md", "log.md", "plan.md"]
+        assert files.read("findings/t.md").decode().endswith("| a[^s] |\n| b |\n\n[^s]: chunk:1\n")
+        assert [line.split(" ")[3] for line in files.read("log.md").decode().splitlines()] == ["notes", "notes", "read"]
+
+        refused(client.get(path, headers=OTHER), 404, "not_found")
+        refused(client.get(path.replace(session, str(uuid.uuid4()))), 404, "not_found")
+        assert client.delete(f"{SESSIONS}/{session}").status_code == 204
+        refused(client.get(path), 404, "not_found")
+    assert rows(url, "SELECT count(*) FROM agent.notes") == [(0,)]
+
+
+def test_a_note_is_kept_with_the_step_that_wrote_it_or_not_at_all(url: str, session: str) -> None:
+    drops = calls(("notes", {"command": "rename", "path": "findings/t.md", "new_path": "findings/u.md"}))
+    with served(url, Model(NOTED, drops, EMPTY)) as client:  # the turn fails, and its notes stay
+        assert ended(client, session, begun(client, session))["state"] == "failed"
+        assert rows(url, "SELECT path FROM agent.notes ORDER BY path") == [("findings/u.md",), ("plan.md",)]
+        with connect(url) as conn:
+            conn.execute("REVOKE UPDATE ON agent.notes FROM agent")
+    with served(url, Model(NOTED, says("An answer."))) as client:
+        turn = ended(client, session, begun(client, session))
+        with connect(url) as conn:
+            conn.execute("GRANT UPDATE ON agent.notes TO agent")
+    assert turn["state"] == "failed" and [step["tool"] for step in turn["steps"]] == ["read"]
+    assert rows(url, "SELECT count(*) FROM agent.notes") == [(2,)]
+
+
 def test_a_question_is_one_reader_s_and_holds_what_can_be_sent(url: str, session: str) -> None:
     with served(url, Model(says("An answer."))) as client:
         turn = begun(client, session)
@@ -216,7 +280,7 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
         rebound(url)
         assert refused(asked(client, session), 409, "conflict")["details"] == {"kind": "agent"}
         rebound(url, **fine | {"tools": ["search", "map"], "prompt": {"version": 9}})
-        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools.1"]
+        assert refused(asked(client, session), 409, "conflict")["details"]["keys"] == ["prompt.version", "tools"]
         rebound(url, **fine)
         with connect(url) as conn:  # a turn that has its place, and is not kept
             conn.execute("REVOKE UPDATE ON agent.idempotency_keys FROM agent")

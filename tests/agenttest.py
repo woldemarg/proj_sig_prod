@@ -1,6 +1,7 @@
 """A model by script and a navigation by rule, for the tests of the agent's loop and of its turns."""
 
 import copy
+import datetime as dt
 import functools
 import json
 import threading
@@ -11,7 +12,12 @@ from typing import Any
 
 import httpx
 import yaml
-from ig_agent import navigation
+from ig_agent import loop, navigation
+from ig_agent.opening import Earlier
+from ig_agent.profile import NOTE, QUESTION, Profile
+from ig_agent.transcript import Answer, Basis, Generated, MarkStep, StepRef, StoredNote, ToolStep, Usage
+from ig_agent.workspace import FOLDERS, Changed
+from ig_agent.workspace import MOST as NOTES
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -110,3 +116,97 @@ def graph(answer: Callable[[str, dict[str, Any]], dict[str, Any]]) -> httpx.Clie
 
 def small(path: str, body: dict[str, Any]) -> dict[str, Any]:
     return found() if path == "search" else extract("The text.")
+
+
+SHIPPED = {
+    one["name"]: one["config"]
+    for one in json.loads((Path(loop.__file__).parent / "profiles.json").read_text(encoding="utf-8"))
+}
+WINDOWS = {"window-200k": 200_000, "window-64k": 64_000, "window-32k": 32_000}
+MOST = 16_384
+
+
+class Stopped(Exception):
+    pass
+
+
+class Kept:
+    """A store in memory (`loop.Store`), which may stop the turn at a write."""
+
+    def __init__(self, stop: int | None = None, earlier: list[Earlier] | None = None) -> None:
+        self.steps, self.usage, self.basis = list[loop.Step](), Usage(), None
+        self.answer: Answer | None = None
+        self.held, self.before = dict[str, StoredNote](), earlier or []
+        self.writes, self.stop = 0, stop
+
+    def look(self) -> None:
+        if self.writes == self.stop:
+            raise Stopped
+
+    def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None, notes: Changed) -> None:
+        self.look()
+        self.writes += 1
+        self.steps, self.usage, self.basis = self.steps + steps, usage, basis
+        self.held = {path: note for path, note in (self.held | notes).items() if note}
+
+    def refs(self) -> list[StepRef]:
+        return [ref for step in self.steps if isinstance(step, ToolStep) for ref in step.refs]
+
+    def notes(self) -> list[StoredNote]:
+        return [*self.held.values()]
+
+    def log(self, most: int) -> list[ToolStep]:
+        return [step for step in reversed(self.steps) if isinstance(step, ToolStep)][:most]
+
+    def earlier(self) -> list[Earlier]:
+        return self.before
+
+    def answered(self, answer: Answer, notes: Changed) -> None:
+        self.answer = answer
+        self.held |= {path: note for path, note in notes.items() if note}
+
+
+def profile(name: str = "window-200k", **changed: dict[str, Any]) -> Profile:
+    config = SHIPPED[name]
+    return Profile.model_validate(config | {part: config[part] | more for part, more in changed.items()})
+
+
+def turned(
+    model: Model,
+    given: Profile | None = None,
+    answer: Callable[[str, dict[str, Any]], dict[str, Any]] = small,
+    kept: Kept | None = None,
+    question: str = "What is said of A?",
+    window: int = 200_000,
+    most: int = MOST,
+) -> tuple[list[Any], Kept]:
+    """A turn to its end: what its stream gave, and what was kept."""
+    store = kept or Kept()
+    client = navigation.Navigation(graph(answer))
+    turn = loop.Turn(question, "c", READER, "agent@1", given or profile(), window, most, model, client, store)
+    return [*loop.run(turn)], store
+
+
+def marks(kept: Kept) -> list[tuple[int, str, dict[str, Any]]]:
+    return [(step.call, step.code, step.details) for step in kept.steps if isinstance(step, MarkStep)]
+
+
+def asked(model: Model) -> list[tuple[str, int]]:
+    return [(body["tool_choice"], body["max_tokens"]) for body in model.sent]
+
+
+def note(path: str, body: str, **more: Any) -> StoredNote:
+    """A note of a session, as one that an earlier turn wrote."""
+    now = dt.datetime.now(dt.UTC)
+    fields = {"title": "T", "description": "D", "status": "draft", "updated_at": now}
+    fields |= {"type": FOLDERS.get(path.partition("/")[0], "plan"), "generated": Generated(by="agent:a@1", at=now)}
+    return StoredNote(path=path, body=body, **fields | more)
+
+
+def full() -> Kept:
+    """The store of a turn whose session is at every one of its bounds."""
+    long = {"title": "t" * 200, "description": "d" * 200}
+    paths = ["plan.md", *(f"findings/n-{n}.md" for n in range(NOTES - 1))]
+    kept = Kept(earlier=[Earlier("q" * QUESTION, "answered", Answer(text="a" * 30_000))] * 100)
+    kept.held = {path: note(path, "b" * NOTE, **long) for path in paths}
+    return kept

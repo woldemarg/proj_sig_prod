@@ -1,0 +1,460 @@
+"""A session's notes (docs/agent/03): the tool that a model writes them with, the rules of a write, their index, and
+what an answer includes of them.
+
+They lie in memory while a turn runs, since one process alone runs a session's turn. What a call changed is `taken` by
+the loop, which keeps it with the call's row."""
+
+import datetime as dt
+import re
+from collections.abc import Iterable, Iterator
+from dataclasses import replace
+from itertools import accumulate
+from typing import Annotated, Any, Literal, get_args
+
+from ig_common.http import ApiError
+from ig_common.scope import Ref, Scope, Strict
+from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, ValidationError, WithJsonSchema
+
+from ig_agent import catalogue
+from ig_agent.catalogue import Described, Result, clipped, spelt
+from ig_agent.ledger import UNKNOWN, Checked, Ledger
+from ig_agent.profile import NOTE
+from ig_agent.transcript import Basis, Generated, Inclusion, NoteType, Source, StepRef, StoredNote, ToolStep
+
+PLAN, INDEX, LOG = "plan.md", "index.md", "log.md"
+FOLDERS: dict[str, NoteType] = {"findings": "finding", "entities": "entity", "nodes": "node"}  # the type of its notes
+ABOUT = {"entity": ("entity:",), "node": ("concept:", "community:")}  # what such a note's `resource` is
+MOST = 200  # notes of a session
+PLANNED = "## Found\n\n## Looked, and found nothing\n\n## Left to look at"
+INCLUDED = re.compile(r"^[ \t]*\[\[([^\[\]\n]+\.md)\]\][ \t]*$", re.MULTILINE)  # a line that stands for a note
+NO_NOTE = "no note to include"
+Changed = dict[str, StoredNote | None]  # each path's note now, or None where there is none any more
+
+
+def plain(text: str) -> str:
+    if any(ch < " " for ch in text):
+        raise ValueError("it is one line")
+    return text
+
+
+TEXT = WithJsonSchema({"type": "string"})  # what a model is told of a form that its call is held to
+Line = Annotated[str, StringConstraints(min_length=1, max_length=200), AfterValidator(plain)]
+Text = Annotated[str, StringConstraints(min_length=1), TEXT]
+NEW = r"^(findings|entities|nodes)/[a-z0-9]+(-[a-z0-9]+)*\.md$"
+NewPath = Annotated[str, StringConstraints(max_length=100, pattern=NEW), TEXT]
+Passed = Annotated[
+    int,
+    Field(ge=-1, description="So many lines of the body are passed over: `view` goes on after them, `insert` writes"
+          " after them, or at the end with -1."),
+]  # fmt: skip
+
+
+class Named(Strict):
+    id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,50}$"), TEXT]
+    resource: Annotated[Ref, TEXT]
+
+
+Sources = Annotated[
+    list[Named], Field(description="Only what footnotes in the body, [^id], stand for; [chunk:1203] needs none.")
+]
+
+
+class View(Strict):
+    command: Literal["view"]
+    path: Annotated[
+        str,
+        Field(description="`findings/<name>.md`, `entities/<name>.md` or `nodes/<name>.md`, a name of lower-case words"
+              " and hyphens; `plan.md`; to view also `index.md` and `log.md`, your last calls."),
+    ] = INDEX  # fmt: skip
+    line: Passed = 0
+
+
+class Create(Strict):
+    command: Literal["create"]
+    path: NewPath
+    title: Line
+    description: Annotated[Line, Field(description="One sentence that says, in the index, when to open the note.")]
+    body: Annotated[Text, Field(description=f"Markdown, at most {NOTE} characters.")]
+    resource: Annotated[
+        Annotated[Ref, TEXT] | None,
+        Field(description="What the note is about: the entity in `entities`, the topic or community in `nodes`."),
+    ] = None
+    tags: list[Line] = []
+    sources: Sources = []
+    scope: Annotated[Scope | None, Field(description="What a finding's count, or its absence, was counted in.")] = None
+    continues: Annotated[str | None, Field(description="The full note that this one goes on from.")] = None
+
+
+class Replace(Strict):
+    command: Literal["str_replace"]
+    path: str
+    old: Annotated[Text, Field(description="Text that stands once in the body.")]
+    new: str
+    sources: Sources = []
+
+
+class Insert(Strict):
+    command: Literal["insert"]
+    path: str
+    line: Passed
+    text: Text
+    sources: Sources = []
+
+
+class Delete(Strict):
+    command: Literal["delete"]
+    path: str
+
+
+class Rename(Strict):
+    command: Literal["rename"]
+    path: str
+    new_path: NewPath
+
+
+class Search(Strict):
+    command: Literal["search"]
+    query: Annotated[Text, Field(description="Words, all of which a note holds.")]
+
+
+class Deprecate(Strict):
+    command: Literal["deprecate"]
+    path: str
+    reason: Line
+    replaced_by: str | None = None
+
+
+Asked = View | Create | Replace | Insert | Delete | Rename | Search | Deprecate
+ASKED: TypeAdapter[Asked] = TypeAdapter(Annotated[Asked, Field(discriminator="command")])
+DONE = {"create": "created", "str_replace": "changed", "insert": "changed", "delete": "deleted", "rename": "renamed"}
+DONE |= {"deprecate": "deprecated"}
+DOES = (
+    "Your notes, which outlive this conversation: a text you read leaves it, a note stays. A finding cites its sources"
+    " in its body, as an answer does, or has the scope it was counted in. A table of many rows is one note: add rows"
+    " with `insert` at line -1, and when it is full go on in a note that `continues` it. A note that was contradicted"
+    " is deprecated, not deleted. The commands: "
+)
+
+
+def tool() -> Described:
+    """What the tool does, with what each command takes, and the arguments of all of them as one object, the form that
+    a provider takes."""
+    said, names, properties, defs = list[str](), list[str](), dict[str, Any](), dict[str, Any]()
+    for command in get_args(Asked):
+        schema = command.model_json_schema()
+        own = schema["properties"]
+        names.append(own.pop("command")["const"])
+        said.append(f"`{names[-1]}`: {', '.join(key if key in schema['required'] else f'{key}?' for key in own)}")
+        properties |= {key: one for key, one in own.items() if key not in properties}
+        defs |= schema.get("$defs", {})
+    properties = {"command": {"type": "string", "enum": names}} | properties
+    properties["sources"]["items"] = defs.pop("Named")  # the others are a scope's, which another tool may hold
+    schema = {"type": "object", "additionalProperties": False, "properties": properties, "required": ["command"]}
+    return f"{DOES}{'; '.join(said)}.", schema | {"$defs": defs}
+
+
+def refused(message: str, code: str = "invalid_arguments") -> ApiError:
+    return ApiError(code, message)
+
+
+def references(part: Any) -> Iterator[str]:
+    """Those in a scope, whichever of its clauses hold them."""
+    if isinstance(part, dict):
+        yield from (ref for key in ("in", "mentions") for ref in part.get(key, []))
+        part = part.values()
+    for one in part:
+        if isinstance(one, dict | list):
+            yield from references(one)
+
+
+def line(note: StoredNote) -> str:
+    """The note's line of the index."""
+    gone = " (deprecated)" if note.status == "deprecated" else ""
+    return f"- [{note.title}]({note.path}): {note.description}{gone}"
+
+
+def shown(note: StoredNote) -> dict[str, Any]:
+    """A note as its model reads it, but for the body: what its fields say, and what the body's footnotes stand for."""
+    fields = note.model_dump(exclude_none=True, include={"path", "title", "status", "resource", "scope", "continues"})
+    marks = {mark: ref for mark, ref in footnotes(note).items() if mark in note.body}
+    return fields | ({"footnotes": marks} if marks else {})
+
+
+def footnotes(note: StoredNote) -> dict[str, str]:
+    """What a footnote's mark in the body may stand for."""
+    return {f"^{one.id}": one.resource for one in note.sources}
+
+
+def cited(note: StoredNote) -> str:
+    """The note's body with every source cited by its reference, each of which is among the note's `sources`."""
+    own = Ledger(StepRef(ref=one.resource, read=True, title=one.title, document=None) for one in note.sources)
+    return own.checked(note.body, footnotes(note)).text
+
+
+def whole(text: str, copies: list[Inclusion]) -> str:
+    """An answer's text with the copies in the place of the marks that they stand for."""
+    bodies = {one.under: "" for one in copies}
+    for one in copies:
+        bodies[one.under] += f"\n\n{one.body}\n\n"
+    return INCLUDED.sub(lambda mark: bodies[mark[1]], text)
+
+
+def entry(step: ToolStep) -> str:
+    """A call's line of the log: when, what it asked, less what it wrote, and what it came to."""
+    given = {key: one for key, one in step.input.items() if step.tool != "notes" or key in ("command", "path")}
+    came = ", ".join(f"{count} {name}" for name, count in step.counts.items())
+    outcome = step.error.code if step.error else came or step.outcome
+    return f"- {step.at:%Y-%m-%d %H:%M:%S} {step.tool} {clipped(spelt(given), 160)}: {outcome}"
+
+
+def sound(note: StoredNote, ledger: Ledger) -> StoredNote:
+    """The note as it is kept, each reference that its body cites among its sources, or the rule it breaks (03 §6)."""
+    own = [one for one in note.sources if one.id != one.resource]  # less those listed for a mark of the body before
+    names = {f"^{one.id}": one.resource for one in own}
+    if len(names) < len(own):
+        raise refused("each of a note's sources has an id of its own")
+    found = ledger.checked(note.body, names)
+    others = [*names.values(), *filter(None, [note.resource])]
+    failed = [*found.failed, *((ref, why) for ref in others if (why := ledger.fault(ref)))]
+    failed += [(ref, UNKNOWN) for ref in references(note.scope or {}) if ref not in ledger.given]
+    if failed:
+        raise refused(f"{replace(found, failed=failed).faults()}. Read a text before you cite it")
+    if note.type == "finding" and not found.cited and not note.scope:
+        raise refused("a finding cites a source in its body, [chunk:1203], or has the `scope` it was counted in")
+    if (about := ABOUT.get(note.type)) and not (note.resource or "").startswith(about):
+        raise refused(f"a note there is about one thing: its `resource` begins with {' or '.join(about)}")
+    if len(note.body) > NOTE and note.status != "deprecated":
+        raise refused(f"a body holds {NOTE} characters: go on in a new note with `continues`: {note.path}")
+    for ref in found.cited:
+        if ref not in names.values():
+            names[f"^{ref}"] = ref  # its id is the reference, which that of no `Named` is
+    sources = [Source(id=name[1:], resource=ref, title=ledger.given[ref].title) for name, ref in names.items()]
+    return note.model_copy(update={"sources": sources, "updated_at": dt.datetime.now(dt.UTC)})
+
+
+class Workspace:
+    def __init__(self, kept: Iterable[StoredNote], by: str) -> None:
+        self.notes = {note.path: note for note in kept}
+        self.by = by  # who writes them now: `agent:` and its profile
+        self.wrote, self.opened = dict[str, None](), dict[str, None]()  # in this turn, the last one last
+        self.changed: Changed = {}
+
+    def taken(self) -> Changed:
+        """What changed since the last call."""
+        changed, self.changed = self.changed, {}
+        return changed
+
+    def planned(self, question: str) -> None:
+        """The session's plan, made with its first question."""
+        if PLAN not in self.notes:
+            title, asked = "Plan", clipped(" ".join(question.split()), 200)
+            self._put(None, self._new(PLAN, "plan", title=title, description=asked, body=PLANNED))
+
+    def basis(self) -> Basis | None:
+        """The newest that a note was written on."""
+        written = [note.basis for note in self.notes.values() if note.basis]
+        return max(written, key=lambda one: one.epoch or 0, default=None)
+
+    def in_order(self) -> list[StoredNote]:
+        return sorted(self.notes.values(), key=lambda note: (note.path != PLAN, note.generated.at, note.path))
+
+    def index(self, most: int | None = None) -> str:
+        """A line for each note under its folder, the newest last. Within `most` characters: the newest that fit, and
+        the number of the older ones by folder."""
+        notes = self.in_order()
+        ends = accumulate(len(line(note)) + 1 for note in reversed(notes))
+        fit = len(notes) if most is None else sum(end <= most - 120 for end in ends)  # 120 for the lines around them
+        old, new = notes[: len(notes) - fit], notes[len(notes) - fit :]
+        rows = [line(note) for note in new if note.path == PLAN]
+        for folder, kind in FOLDERS.items():
+            if of := [line(note) for note in new if note.type == kind]:
+                rows += [f"## {folder}", *of]
+        if older := [f"{n} in {folder}" for folder, kind in FOLDERS.items() if (n := sum(o.type == kind for o in old))]:
+            rows.append(f"Older: {', '.join(older)}.")
+        return "\n".join(rows)
+
+    def at_hand(self, most: int) -> str:
+        """The notes that the turn wrote, the last one first, and after them those it opened: whole, as many as `most`
+        characters hold, and then the names of the others."""
+        rows, left, room = list[str](), list[str](), most - 500
+        for path in dict.fromkeys([*reversed(self.wrote), *reversed(self.opened)]):
+            text = spelt(shown(self.notes[path]) | {"body": self.notes[path].body})
+            if path == PLAN:
+                continue
+            if len(text) < room:
+                room -= len(text) + 1
+                rows.append(text)
+            else:
+                left.append(path)
+        return "\n".join([*rows, *([clipped(f"Not shown: {', '.join(left)}", 499)] if left else [])])
+
+    # What an answer has of them.
+
+    def _included(self, path: str) -> list[StoredNote]:
+        """The note that a mark stands for, and after it those that continue it; none where the mark fails."""
+        note, after = self.notes.get(path), {one.continues: one for one in self.notes.values() if one.continues}
+        if note is None or note.type == "plan" or note.status == "deprecated":
+            return []
+        chain = [note]
+        while note := after.get(chain[-1].path):
+            chain.append(note)
+        return [one for one in chain if one.status != "deprecated"]
+
+    def checked(self, text: str, ledger: Ledger) -> Checked:
+        """An answer's `text` by the ledger's rule, where a mark of a note that cannot be included fails too."""
+        missing = [path for path in INCLUDED.findall(text) if not self._included(path)]
+        found = ledger.checked(INCLUDED.sub(lambda mark: "" if mark[1] in missing else mark[0], text))
+        return replace(found, failed=[*found.failed, *((path, NO_NOTE) for path in missing)])
+
+    def copies(self, text: str) -> list[Inclusion]:
+        """What the marks of `text` stand for now."""
+        return [
+            Inclusion(path=note.path, under=path, title=note.title, body=cited(note))
+            for path in dict.fromkeys(INCLUDED.findall(text))
+            for note in self._included(path)
+        ]
+
+    def used(self, refs: set[str], copies: list[Inclusion]) -> list[str]:
+        """The notes that an answer used: those it included, and those written or opened in its turn that rest on a
+        source it cites. A draft among them becomes stable."""
+        near = [path for path in {**self.wrote, **self.opened} if path != PLAN]
+        near = [path for path in near if refs & {one.resource for one in self.notes[path].sources}]
+        used = [*dict.fromkeys([*(copy.path for copy in copies), *near])]
+        for path in used:
+            if (note := self.notes[path]).status == "draft":
+                self.notes[path] = self.changed[path] = note.model_copy(update={"status": "stable"})
+        return used
+
+    # The tool.
+
+    def run(
+        self, arguments: dict[str, Any], ledger: Ledger, basis: Basis | None, log: Iterable[ToolStep], bound: int
+    ) -> Result:
+        """A call of the tool: its result, or its refusal as one, within `bound` characters."""
+        try:
+            asked = ASKED.validate_python(arguments)
+            if isinstance(asked, Search):
+                return self._search(asked.query, bound)
+            if isinstance(asked, View):
+                return self._view(asked, log, bound)
+            was = None if isinstance(asked, Create) else self._note(asked.path)
+            now = self._after(asked, was, basis)
+            now = now and sound(now, ledger)
+        except ValidationError as error:
+            return catalogue.failed("invalid_arguments", catalogue.told(error), bound)
+        except ApiError as error:
+            return catalogue.failed(error.code, error.message, bound)
+        self._put(was, now)
+        done = {"path": asked.path, "done": DONE[asked.command]}
+        if now is None:
+            return Result(spelt(done))
+        counts = {"chars": len(now.body), "sources": len(now.sources)}
+        return Result(spelt(done | {"path": now.path, "index": line(now)}), counts)
+
+    def _note(self, path: str) -> StoredNote:
+        if (note := self.notes.get(path)) is None:
+            raise refused(f"no note {clipped(path, 100)}", "not_found")
+        return note
+
+    def _new(self, path: str, kind: NoteType, **fields: Any) -> StoredNote:
+        now = dt.datetime.now(dt.UTC)
+        made = Generated(by=self.by, at=now)
+        return StoredNote(path=path, type=kind, status="draft", updated_at=now, generated=made, **fields)
+
+    def _put(self, was: StoredNote | None, now: StoredNote | None) -> None:
+        """`now` in the place of `was`. A note that continued one which is gone from its path continues what is in its
+        place, or what that one continued."""
+        if was and (now is None or now.path != was.path):
+            for of in (self.notes, self.wrote, self.opened):
+                of.pop(was.path, None)
+            self.changed[was.path] = None
+            for after in [one for one in self.notes.values() if one.continues == was.path]:
+                moved = after.model_copy(update={"continues": now.path if now else was.continues})
+                self.notes[after.path] = self.changed[after.path] = moved
+        if now:
+            self.notes[now.path] = self.changed[now.path] = now
+            self.wrote.pop(now.path, None)
+            self.wrote[now.path] = None
+
+    def _after(self, asked: Asked, was: StoredNote | None, basis: Basis | None) -> StoredNote | None:
+        """The note as a command that writes leaves it, before it is held to the rules; None where it is deleted."""
+        if isinstance(asked, Create):
+            return self._created(asked, basis)
+        assert was
+        if was.status == "deprecated" and not isinstance(asked, Rename | Delete):
+            raise refused(f"{was.path} is deprecated: write into another note", "conflict")
+        if isinstance(asked, Replace):
+            if (times := was.body.count(asked.old)) != 1:
+                raise refused(f"`old` stands {times} times in the body, and it is to stand there once")
+            return self._changed(was, was.body.replace(asked.old, asked.new), asked.sources)
+        if isinstance(asked, Insert):
+            rows = was.body.split("\n")
+            if asked.line > len(rows):
+                raise refused(f"the body has {len(rows)} lines")
+            at = len(rows) if asked.line < 0 else asked.line
+            return self._changed(was, "\n".join([*rows[:at], asked.text, *rows[at:]]), asked.sources)
+        if was.path == PLAN:
+            raise refused(f"{PLAN} stays: change its body")
+        if isinstance(asked, Rename):
+            self._free(asked.new_path)
+            if asked.new_path.partition("/")[0] != was.path.partition("/")[0]:
+                raise refused("a note stays in its folder")
+            return was.model_copy(update={"path": asked.new_path})
+        if isinstance(asked, Deprecate):
+            by = f" Replaced by {self._note(asked.replaced_by).path}." if asked.replaced_by else ""
+            body = f"{was.body}\n\nDeprecated: {asked.reason}{by}"
+            return was.model_copy(update={"body": body, "status": "deprecated"})
+        return None
+
+    def _free(self, path: str) -> None:
+        if path in self.notes:
+            raise refused(f"{path} is there already", "conflict")
+
+    def _created(self, asked: Create, basis: Basis | None) -> StoredNote:
+        self._free(asked.path)
+        if len(self.notes) >= MOST:
+            raise refused(f"a session has {MOST} notes at the most", "conflict")
+        folder = asked.path.partition("/")[0]
+        if asked.continues:
+            if self._note(asked.continues).path.partition("/")[0] != folder:
+                raise refused("a note continues one of its own folder")
+            if other := next((one.path for one in self.notes.values() if one.continues == asked.continues), None):
+                raise refused(f"{other} continues it already: continue that one", "conflict")
+        fields = asked.model_dump(by_alias=True, exclude_none=True, exclude={"command", "path"})
+        return self._new(asked.path, FOLDERS[folder], basis=basis, **fields)
+
+    def _changed(self, was: StoredNote, body: str, more: list[Named]) -> StoredNote:
+        added = [Source(id=one.id, resource=one.resource) for one in more]
+        known = {(one.id, one.resource): one for one in [*was.sources, *added]}
+        return was.model_copy(update={"body": body, "sources": [*known.values()]})
+
+    def _search(self, query: str, bound: int) -> Result:
+        words, found = query.casefold().split(), list[dict[str, Any]]()
+        for note in self.in_order():
+            rows = [note.title, note.description, *note.tags, *note.body.split("\n")]
+            if all(word in "\n".join(rows).casefold() for word in words):
+                first = next((row for row in rows if any(word in row.casefold() for word in words)), note.title)
+                found.append({"path": note.path, "title": note.title, "line": clipped(first, 200)})
+        content, fit = catalogue.fitted({}, "notes", found, bound)
+        return Result(content, {"notes": fit})
+
+    def _view(self, asked: View, log: Iterable[ToolStep], bound: int) -> Result:
+        """A file after so many of its lines, as many whole ones as fit; one that alone is too long is cut."""
+        if asked.path in (INDEX, LOG):
+            head: dict[str, Any] = {"path": asked.path}
+            text = self.index() if asked.path == INDEX else "\n".join(map(entry, log))
+        else:
+            note = self._note(asked.path)
+            head, text = shown(note), note.body
+            self.opened.pop(note.path, None)
+            self.opened[note.path] = None
+        lines, start = text.split("\n"), max(0, asked.line)
+        for end in range(len(lines), start, -1):
+            content = spelt(head | ({"next": end} if end < len(lines) else {}) | {"body": "\n".join(lines[start:end])})
+            if len(content) <= bound:
+                break
+        else:
+            head |= {"next": start + 1} if start + 1 < len(lines) else {}
+            room = bound - len(spelt(head | {"body": ""}))
+            content = spelt(head | {"body": clipped("".join(lines[start : start + 1]), room // 2)})
+        return Result(content, {"lines": len(lines)})
