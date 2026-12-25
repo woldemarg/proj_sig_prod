@@ -661,11 +661,11 @@ server are one code path with two callers.
 
 ## 8. What a tool result looks like to the model
 
-1. **Short and flat.** A result is JSON of at most the profile's `result_chars`
-   ([Runtime §3.1](04-agent-runtime-ssd.md#31-agent-profile)); the agent trims `limit` to keep it so and says what it
-   trimmed. `read` is the one exception: its text is bounded by its own `max_chars`, at most the profile's
-   `read_chars`. The results of one step together stay within the profile's `step_chars`, so a call made beside
-   many others returns less ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)).
+1. **Short and flat.** A result is JSON of at most the profile's `result_chars` ([Runtime
+   §3.1](04-agent-runtime-ssd.md#31-agent-profile)); the agent trims `limit` to keep it so and says what it trimmed.
+   `read` is the one exception: its text is bounded by its own `max_chars`, and its result by the profile's
+   `read_chars`. The results of one step together stay within the profile's `step_chars`, so a call made beside many
+   others returns less ([Runtime §7.6](04-agent-runtime-ssd.md#76-tool-execution)).
 2. **Counts open it**: `scope_size`, `total`, `truncated`; and of a listing that is cut how many of its items fit.
 3. **References are ready to use**, with the name beside each. No vector, hash or internal sequence is returned.
    A document comes with its `date` and `kind` where its metadata holds them (section 4.2), null where it does not:

@@ -148,16 +148,19 @@ same tools for another agent would copy nothing of it.
   and the others refer to that one.
 - **The bound.** A result, a failure among them, is one line of JSON of at most the characters it is called with, which
   are 1,000 at the least. A listing is cut at an item, and `cut` says how many of how many fit and what makes room. Of
-  the references read as others a result shows the first twenty, one for each 200 characters of its bound where those
-  are fewer, and their number; a document's title is cut at 200 characters. A reading is not cut: navigation is asked
-  for nine tenths of the bound, the rest being for the JSON around the text, and where that takes more, as around many
-  short extracts, for less, three times at most (`too_large` where even that does not fit). So `left` and `next` say
-  where to read on, but for one case: navigation cuts a first chunk that is longer than the whole budget and goes on
-  after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is to be read alone with more
-  room.
+  the references read as others, each with all it became, a result shows the first ones, at most twenty and at most a
+  quarter of its bound, and their number; a document's title is cut at 200 characters. A reading is not cut: navigation
+  is asked for nine tenths of the bound, the rest being for the JSON around the text, and where that takes more, as
+  around many short extracts, for less, three times at most and the last time for less than half in proportion, since
+  the JSON around one text does not shrink with it (`too_large` where even that does not fit). So `left` and `next` say
+  where to read on, and where the room and not the model's own `max_chars` ended the reading, `cut` says that fewer
+  calls leave more. In one case the rest of a text is not reached so: navigation cuts a first chunk that is longer than
+  the whole budget and goes on after it ([07 §7.8](07-navigation-ssd.md#78-reading)). There `cut` says that the chunk is
+  to be read alone with more room.
 - **Beside the text for the model** a result has its sizes by name, the epoch and the run it was computed from, and the
-  references it gave, each once, with whether its text was given too: what a turn's step shows, and what a citation will
-  be checked against.
+  references it gave, each once, with whether its text was given too, for which it may be cited (a chunk that `search`
+  lists is `read`, for its snippet; [Runtime §5](../../agent/04-agent-runtime-ssd.md)): what a turn's step shows, and
+  what a citation will be checked against.
 - **A failure is a result**: the common error object ([10
   §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)), and for one that may pass what to do meanwhile.
   Its message is cut at 1,000 characters, and at half the bound.

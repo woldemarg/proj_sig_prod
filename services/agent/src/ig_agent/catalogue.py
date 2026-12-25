@@ -9,6 +9,7 @@ another agent would be its second caller (§6.1).
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from itertools import accumulate
 from typing import Annotated, Any, Literal
 
 from ig_common.http import ApiError
@@ -18,14 +19,14 @@ from pydantic import AfterValidator, Field, StringConstraints, ValidationError
 from ig_agent.navigation import Navigation, Reader
 
 LEAST = 1000  # characters: the smallest bound that every result keeps to
-READINGS = 3  # at most, to bring a reading within its bound
-RESOLVED = 20  # of the references read as others, how many a result shows
+RESOLVED = 20  # of the references read as others, how many a result shows, within a quarter of its bound
 TITLE = 200  # characters of a document's title in a result
 TOLD = 3  # of a call's wrong fields, how many it is told
 LONGER = (
     "the chunk is longer than its room, and `next` is the one after it: read it alone with a larger max_chars, or make"
     " fewer calls at once"
 )
+SHORT = "this call's room ended: fewer calls at once leave more"
 FORM = f'a scope is {{"all": [clause, ...]}}, a clause an object with one of the keys {", ".join(FORMS)}'
 
 
@@ -116,10 +117,11 @@ def named(document: dict[str, Any]) -> dict[str, Any]:
 
 
 def sized(answer: dict[str, Any], bound: int) -> tuple[dict[str, Any], dict[str, int], list[dict[str, Any]]]:
-    """What every answer over a scope opens with: its size and the first references read as others, fewer in a small
-    result; the size as counts; and those others."""
+    """What every answer over a scope opens with: its size and the first references read as others, which take a quarter
+    of the bound at the most, since a node may have split into any number; the size as counts; and those others."""
     size, resolved = answer.get("scope_size", {}), answer.get("resolved", [])
-    first = resolved[: min(RESOLVED, bound // 200)]
+    ends = accumulate(len(spelt(one)) + 1 for one in resolved[:RESOLVED])
+    first = [one for one, end in zip(resolved, ends, strict=False) if end <= bound // 4]
     head = {key: value for key, value in (("scope_size", size), ("resolved", first)) if value}
     if len(resolved) > len(first):
         head["resolved_in_all"] = len(resolved)
@@ -156,7 +158,7 @@ def search(ask: Ask, asked: Search, bound: int) -> Result:
     content, shown = fitted(head, "results", results, bound)
     kept, refs = results[:shown], []
     for one in kept:
-        refs += [listed(one["chunk_ref"], one["document"]), *map(listed, one.get("via", []))]
+        refs += [listed(one["chunk_ref"], one["document"], read=True), *map(listed, one.get("via", []))]
     counts |= {"results": shown, "documents": len({one["document"]["ref"] for one in kept})}
     return Result(content, counts, once(refs + successors), answer["basis"])
 
@@ -164,23 +166,26 @@ def search(ask: Ask, asked: Search, bound: int) -> Result:
 def read(ask: Ask, asked: Read, bound: int) -> Result:
     """A text is not cut here, which would drop what was asked for. A tenth of the bound is left for the JSON around it;
     where that takes more, as around many short extracts, the text is asked for again with a smaller budget, so that it
-    is navigation that says where to read on. It cuts one thing, a first chunk longer than the whole budget, and goes on
+    is navigation that says where to read on; and a second time with less than half in proportion, since the JSON around
+    one text does not shrink with it. Navigation cuts one thing, a first chunk longer than the whole budget, and goes on
     after it: of the rest of that chunk the result tells by itself."""
     body = asked.model_dump(by_alias=True, exclude_none=True)
     most = min(asked.max_chars or bound, bound * 9 // 10)
-    for _ in range(READINGS):
+    for part in (9, 4, 4):  # tenths of the budget in proportion that the next reading would get
         answer = ask("chunks:read", body | {"max_chars": most})
         head, counts, successors = sized(answer, bound)
         head |= {key: answer[key] for key in ("chars", "truncated", "left")}
         given = answer["extracts"]
         if answer["chars"] == most and not given[0]["complete"] and len(given[0]["chunks"]) == 1:
             head["cut"] = LONGER
+        elif answer["truncated"] and most < (asked.max_chars or bound):
+            head["cut"] = SHORT
         order = ("chunks", "complete", "next", "text")
         extracts = [{"document": named(one["document"])} | {key: one[key] for key in order} for one in given]
         content = spelt(head | {"extracts": extracts})
         if len(content) <= bound:
             break
-        most = max(1, answer["chars"] * bound * 9 // (len(content) * 10))
+        most = max(1, answer["chars"] * bound * part // (len(content) * 10))
     else:
         return failed("too_large", "the frame of a text alone passes this call's room: make fewer calls at once", bound)
     refs = [listed(ref, one["document"], read=True) for one in given for ref in one["chunks"]]
@@ -201,16 +206,16 @@ TOOLS = {
         Search,
         "Find the passages (chunks) that answer a question or hold its words, best first, in the whole corpus or in a"
         " scope. A result is a listing: a chunk's reference, its document and its first 200 characters. Read a chunk"
-        " before you say what it states. When `mode_used` is `lexical` and you asked for another mode, the ranking is"
-        " by words alone.",
+        " before you say more of it than those state. When `mode_used` is `lexical` and you asked for another mode, the"
+        " ranking is by words alone.",
         search,
     ),
     "read": Tool(
         Read,
         "Read text: chunks by reference, a document, or everything in a scope, one extract per document. Name `refs`, a"
-        " `scope` or both. Only what you have read can be cited for what it says. An extract that is not `complete`"
-        " names in `next` the chunk to go on `from`; `left` counts what was not reached; `cut` says that a chunk was"
-        " longer than its room.",
+        " `scope` or both. Only a text you were given can be cited for what it says. An extract that is not `complete`"
+        " names in `next` the chunk to go on `from`; `left` counts what was not reached; `cut` says what makes"
+        " room for more.",
         read,
     ),
 }

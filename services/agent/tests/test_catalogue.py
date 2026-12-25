@@ -214,7 +214,7 @@ def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> Non
     assert "«" in result.content and str(BASIS["run_id"]) not in result.content  # the loop tells of a changed basis
     assert (result.basis, result.error) == (BASIS, None)
     assert result.counts == {"results": 3, "documents": 1, "scope_chunks": 214, "scope_documents": 9}
-    chunk = {"read": False, "title": DOCUMENT["title"], "document": DOCUMENT["ref"]}
+    chunk = {"read": True, "title": DOCUMENT["title"], "document": DOCUMENT["ref"]}  # its snippet was
     node = {"read": False, "title": None, "document": None}
     assert result.refs == [
         {"ref": "chunk:12"} | chunk,
@@ -250,16 +250,16 @@ def test_references_read_as_others_are_told_of_up_to_a_number() -> None:
 
 def test_nothing_that_comes_back_is_longer_than_the_bound(monkeypatch: pytest.MonkeyPatch) -> None:
     long = {"document": DOCUMENT | {"title": 'A "title" ' * 100}}
-    merged = [{"from": f"concept:{n}", "to": [f"concept:{n + 1000}"]} for n in range(1, 201)]
+    split = [{"from": f"concept:{n}", "to": [f"concept:{n * 1000 + to}" for to in range(10)]} for n in range(1, 201)]
     wrong = {"query": "q", "scope": {"all": [{"in": ["entity:5"] * 200}]}}
 
     def lists(_: dict[str, Any]) -> httpx.Response:
-        return hits(0, results=[hit(n, **long) for n in range(1, 31)], resolved=merged)({})
+        return hits(0, results=[hit(n, **long) for n in range(1, 31)], resolved=split)({})
 
     def reads(body: dict[str, Any]) -> httpx.Response:
         answer = texts(body, 40, 120).json()
         extracts = [one | long for one in answer["extracts"]]
-        return httpx.Response(200, json=answer | {"extracts": extracts, "resolved": merged})
+        return httpx.Response(200, json=answer | {"extracts": extracts, "resolved": split})
 
     for bound in (catalogue.LEAST, 1500, 4000, 12000):
         for answer, name, arguments, failed in (
@@ -271,6 +271,28 @@ def test_nothing_that_comes_back_is_longer_than_the_bound(monkeypatch: pytest.Mo
             result, _ = asked(answer, name, arguments, bound)
             assert len(result.content) <= bound and bool(result.error) == failed, (name, bound, result.content)
             assert failed or result.refs[0]["ref"] == "chunk:1", (name, bound)  # something of it is shown
+
+
+def test_a_chunk_that_must_be_cut_is_read_within_the_smallest_bound() -> None:
+    titled = DOCUMENT | {"title": "A title. " * 25}
+
+    def cut(body: dict[str, Any]) -> httpx.Response:
+        answer = texts(body, 1, 900).json()
+        return httpx.Response(200, json=answer | {"extracts": [answer["extracts"][0] | {"document": titled}]})
+
+    result, sent = asked(cut, "read", {"refs": ["chunk:1"]}, catalogue.LEAST)
+    assert result.error is None and len(result.content) <= catalogue.LEAST and len(sent) == 3
+    assert json.loads(result.content)["extracts"][0]["text"]
+
+
+def test_a_reading_that_its_room_ended_says_what_leaves_more() -> None:
+    long = lambda body: texts(body, 30, 200)  # noqa: E731
+    for asked_for, says in (({"max_chars": 20_000}, True), ({}, True), ({"max_chars": 1000}, False)):
+        result, _ = asked(long, "read", {"refs": ["chunk:1"], **asked_for}, 4000)
+        said = json.loads(result.content)
+        assert said["truncated"] and ("fewer calls" in said.get("cut", "")) == says, asked_for
+    result, _ = asked(lambda body: texts(body, 2, 200), "read", {"refs": ["chunk:1"], "max_chars": 20_000}, 4000)
+    assert "cut" not in json.loads(result.content)  # it was read whole
 
 
 def test_a_reading_whose_frame_alone_passes_the_bound_is_a_failure_that_says_so() -> None:

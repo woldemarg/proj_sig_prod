@@ -27,7 +27,7 @@ def called(graph: navigation.Navigation, name: str, **arguments: Any) -> tuple[c
     return result, json.loads(result.content)
 
 
-def test_what_a_search_lists_a_reading_reads_and_its_chunks_can_then_be_cited(
+def test_a_search_gives_a_chunk_by_its_snippet_and_a_reading_whole_and_both_can_be_cited(
     url: str, graph: navigation.Navigation
 ) -> None:
     m = holding(url)
@@ -39,7 +39,7 @@ def test_what_a_search_lists_a_reading_reads_and_its_chunks_can_then_be_cited(
     assert (hit["chunk_ref"], hit["in_scope"]) == (f"chunk:{m.a0}", True)
     assert hit["document"] == {"ref": a, "title": "t", "date": "2024-01-15", "kind": "report"}
     assert found.counts == {"scope_chunks": 3, "scope_documents": 1, "results": 1, "documents": 1}
-    assert [ref["read"] for ref in found.refs] == [False]
+    assert [ref["read"] for ref in found.refs] == [True]
 
     whole, said = called(graph, "read", refs=[a])
     [extract] = said["extracts"]

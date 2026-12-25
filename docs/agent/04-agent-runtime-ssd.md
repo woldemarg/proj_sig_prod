@@ -96,7 +96,7 @@ A new profile kind, `agent`, bound per corpus like the others
 | `budget.tokens` | prompt and completion tokens per turn, as the gateway reports them | 2,000,000 |
 | `budget.notice` | the share of a budget at which the model is told | 0.8 |
 | `limits.result_chars` | the most a tool result may hold, `read` excepted | 12,000 |
-| `limits.read_chars` | the most `read` may be asked for, and so may return | 20,000 |
+| `limits.read_chars` | the most a result of `read` may hold, the JSON around the text included | 20,000 |
 | `limits.step_chars` | the most the results of one step may hold together, however many calls the reply made | 60,000 |
 | `limits.describe_seconds` | the longest `describe` waits for a description that is being generated; a call took about 6 seconds, a cold domain whose parts are written first about 30 ([Toolset §5.2](01-toolset-ssd.md#52-describe)) | 60 |
 | `limits.parallel` | tool calls executed at once; a reply may ask for more, and they wait their turn. The process also holds at most four requests at navigation at once, half of navigation's pool, which the page shares | 4 |
