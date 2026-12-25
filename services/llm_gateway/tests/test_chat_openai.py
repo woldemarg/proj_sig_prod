@@ -114,13 +114,14 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_as_the_server_
     assert [turn["finish_reason"] for turn in turns] == ["tool_calls", "tool_calls", "stop"]
     named = [[call["function"]["name"] for call in turn["message"].get("tool_calls", [])] for turn in turns]
     assert named == [["count"], ["count", "list"], []]
-    assert turns[0]["message"]["content"] == "" and turns[2]["message"]["content"]
+    assert turns[0]["message"]["content"] and turns[2]["message"]["content"]
+    assert {turn["message"]["reasoning"] for turn in turns} == {"A thought."}
     assert json.loads(turns[0]["message"]["tool_calls"][0]["function"]["arguments"]) == {"word": "stub"}
 
     assert (sent[0]["tools"], sent[0]["tool_choice"]) == (TOOLS, "auto")  # as they came, and not marked strict
     answered = [stub.completion(request) for request in sent[:2]]
     given = [answer["choices"][0]["message"] for answer in answered if isinstance(answer, dict)]
-    assert given[0]["reasoning"] and given[0]["content"] is None  # a field of the server's own, and a null
+    assert given[0]["reasoning"] and given[0]["tool_calls"]  # with a field of the server's own
     [first, result, second, *results] = sent[2]["messages"][2:]
     assert [first, second] == given
     assert result == {"role": "tool", "tool_call_id": first["tool_calls"][0]["id"], "content": "3"}
@@ -288,6 +289,23 @@ def test_the_input_that_a_server_read_from_its_cache_is_counted() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("shown", "reasoning"),
+    [
+        ({"reasoning": "A thought."}, "A thought."),
+        ({"reasoning_content": "A thought."}, "A thought."),  # as other servers name it
+        ({"reasoning": "", "reasoning_content": "A thought."}, "A thought."),
+        ({"reasoning": None}, ""),
+        ({"reasoning": {"text": "A thought."}}, ""),  # another shape shows nothing, and fails nothing
+        ({}, ""),
+    ],
+)
+@pytest.mark.parametrize("stop", ["tool_calls", "length"])
+def test_a_server_s_own_field_of_reasoning_is_the_turn_s(stop: str, shown: dict[str, Any], reasoning: str) -> None:
+    given = asyncio.run(answer(said(stop, {"tool_calls": [CALL]} | shown)))
+    assert (given.finish, given.reasoning) == (stop, reasoning)
+
+
 @pytest.mark.parametrize("stream", [False, True])
 def test_a_server_gets_the_request_s_correlation_id_and_trace_context(stream: bool) -> None:
     gone: list[httpx.Request] = []
@@ -315,7 +333,8 @@ def test_the_key_goes_in_the_request_s_header_and_an_empty_list_of_calls_does_no
 
     asyncio.run(answer(keeping))
     assert keys == ["Bearer k1"]
-    history = [*ASK["messages"], {"role": "assistant", "content": "Four.", "tool_calls": []}, ASK["messages"][1]]
+    turn = {"role": "assistant", "content": "Four.", "tool_calls": [], "reasoning": "A thought."}  # for a reader
+    history = [*ASK["messages"], turn, ASK["messages"][1]]
     _, [sent] = ask(ASK | {"messages": history})
     assert sent["messages"][2] == {"role": "assistant", "content": "Four."}
 

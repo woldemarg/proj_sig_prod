@@ -521,7 +521,11 @@ class Gateway:
                 ChatChoice(
                     index=0,
                     message=AssistantMessage(
-                        role="assistant", content=answer.text, tool_calls=answer.calls or None, replay=answer.replay
+                        role="assistant",
+                        content=answer.text,
+                        tool_calls=answer.calls or None,
+                        replay=answer.replay,
+                        reasoning=answer.reasoning or None,
                     ),
                     finish_reason=answer.finish,
                 )

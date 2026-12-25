@@ -197,7 +197,7 @@ service generates keeps the `422` the contract declares for chat, so the two sti
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /v1/chat/completions` | `model` (route key), `messages[]` `{role, content}`, `temperature?`, `max_tokens?`, `stream?`; [Proposed, PL-161] `tools[]?`, `tool_choice?`, and in the messages `tool_calls[]?`, `replay?` of an `assistant` and `tool_call_id`, `is_error?` of a `tool` | `id`, `created`, `model` (provider model), `route`, `provider`, `choices[]` `{index, message, finish_reason}`, `usage`; `message` holds `tool_calls[]?` and `replay?` |
+| `POST /v1/chat/completions` | `model` (route key), `messages[]` `{role, content}`, `temperature?`, `max_tokens?`, `stream?`; [Proposed, PL-161] `tools[]?`, `tool_choice?`, and in the messages `tool_calls[]?`, `replay?` of an `assistant` and `tool_call_id`, `is_error?` of a `tool` | `id`, `created`, `model` (provider model), `route`, `provider`, `choices[]` `{index, message, finish_reason}`, `usage`; `message` holds `tool_calls[]?`, `replay?` and [Proposed, PL-166] `reasoning?` |
 | `POST /v1/embeddings` | `model` (route key), `input` (string or array of strings), `input_type` (`query` or `passage`) | `data[]` `{index, embedding}`, `model`, `route`, `provider`, `dimensions`, `usage` |
 | `GET /v1/routes` | — | `routes[]` `{route, capability, provider, model, max_tokens?, context_tokens?, dimensions?, normalize?, query_prefix?, passage_prefix?, max_input_tokens?, max_batch?}` |
 | `GET /health` | — | process is alive |
@@ -238,11 +238,16 @@ provider is asked:
   with, which the provider has cached and which its thinking belongs to;
 - `stream: true` with `tools`: the answer comes whole.
 
-An answer that `max_tokens` cut is `length`, with its text and with neither calls nor a `replay`, since the cut may fall
-inside a call: the caller does not send it back and asks again with a higher `max_tokens`. A finished turn may hold
-neither text nor calls, `stop` with an empty `content` and no `replay`: no refusal, and nothing to send back; the caller
-asks on with a message of its own. The gateway does not check a call's arguments: the caller does, before it runs
-anything.
+[Proposed, PL-166] A turn also carries `reasoning`, what the provider shows of the model's thinking in it, for a reader
+to see; it is absent where the provider shows none and in the answer to a request without tools. A turn sent back may
+hold it, since the caller returns the turn unchanged, and it is not read there: what returns to the model is the
+`replay`.
+
+An answer that `max_tokens` cut is `length`, with its text and its `reasoning` and with neither calls nor a `replay`,
+since the cut may fall inside a call: the caller does not send it back and asks again with a higher `max_tokens`. A
+finished turn may hold neither text nor calls, `stop` with an empty `content` and no `replay`: no refusal, and nothing
+to send back; the caller asks on with a message of its own. The gateway does not check a call's arguments: the caller
+does, before it runs anything.
 
 Chat on an `anthropic` backend. [Proposed] The adapter translates the contract above (PL-62). It calls the provider's
 Messages API through the provider's official SDK, with a client of its own, the SDK's retries off (section 7, rule 2)
@@ -254,7 +259,9 @@ and the route's timeouts. What it sends and refuses:
 - `temperature` is not sent, since the model refuses a value other than its default. `max_tokens` is sent; the
   provider has no default, so a request without it is `invalid_request`.
 - The route's `effort` and `thinking` are sent. Without tools, thinking blocks are not passed on: only text reaches the
-  caller.
+  caller. [Proposed, PL-166] With tools an `adaptive` route asks to have the thinking shown (`display: summarized`): the
+  provider otherwise returns it empty, and bills it the same. The turn's `reasoning` is the text of its thinking blocks,
+  those that hold any, a blank line between two.
 - [Proposed, PL-161] With tools: each tool as a strict one, so that the provider holds the arguments to its schema,
   unless the caller says otherwise. [Reference] The provider bounds what the strict tools of a request hold together: 24
   optional parameters and 16 that are a union in its models up to version 5.5, a limit without a number in later ones;
@@ -292,8 +299,11 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
   `tools` as they came and `tool_choice`;
 - a turn with a `replay` goes back as that object, the server's own message with every field it sent, so a server's own
   field, such as its reasoning, returns to it;
-- not sent: the route's `effort` and `thinking`, a tool result's `is_error`, whose text says it, and any mark that a
-  tool is strict, since which servers enforce a schema differs and the caller checks the arguments;
+- [Proposed, PL-166] a turn's `reasoning` is the field a server has for it, `reasoning` or `reasoning_content`, where it
+  holds text: the API itself names none;
+- not sent: the route's `effort` and `thinking`, a `reasoning` in a turn sent back, a tool result's `is_error`, whose
+  text says it, and any mark that a tool is strict, since which servers enforce a schema differs and the caller checks
+  the arguments;
 - beside the key, the headers of the caller's correlation id and trace context (GW-12);
 - a stream asks for its usage (`stream_options.include_usage`). A request with tools is not read as a stream: the
   route's read timeout bounds the whole turn.
@@ -476,8 +486,8 @@ In the Compose project's base file the `summary` route names the stub, which ans
 no model. [Proposed, PL-138] Its text is a valid answer under the prompt's versions 2 and 3, in English: a profile of
 version 3 whose `language` is of another script fails its check on the stub, which is the check working. [Proposed,
 PL-161] Its model `agent` runs a script of tool calls over the tools it is sent: one call, two calls in one turn, then
-text, each told by the request alone. [Proposed, PL-162] It gives the same answers in the OpenAI chat shape, at that
-API's own path.
+text that cites the first chunk its results name, each told by the request alone. [Proposed, PL-162] It gives the same
+answers in the OpenAI chat shape, at that API's own path.
 
 ---
 

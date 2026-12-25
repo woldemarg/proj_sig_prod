@@ -20,9 +20,10 @@ recorded by WP8.2's smoke with its message id replaced. `app.state.asked` holds 
 requests.
 
 The model `agent` runs a script of tool calls over a request's tools, told by the request alone (docs/agent/04 §9): one
-call of the first tool, once its result is there two calls in one turn, the first tool's and the last one's, then text;
-text at once where the request's choice is `none`. A call's arguments are its schema's least value (`filled`), and a
-turn leads with a thinking block where the request thinks.
+call of the first tool, once its result is there two calls in one turn, the first tool's and the last one's, then text,
+which cites the first chunk that the results name; text at once where the request's choice is `none`. A call's arguments
+are its schema's least value (`filled`), and a sentence stands beside it. A turn leads with a thinking block where the
+request thinks, its text empty unless the request has it shown, as the provider's is.
 
 `POST /v1/chat/completions` is the OpenAI chat API's, for the `openai` backend type: the same answers, whole, streamed
 or in error, in that API's shape (`completion`), each message with a field of the server's own, `reasoning`.
@@ -33,6 +34,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import threading
 from collections import deque
 from collections.abc import AsyncIterator
@@ -113,9 +115,14 @@ def message(body: dict[str, Any]) -> dict[str, Any] | Response:
     thinks = model == "think" or model == "agent" and body["thinking"]["type"] == "adaptive"
     thought = min(THINKING, cap) if thinks else 0
     if thought:
-        content.append({"type": "thinking", "thinking": "A thought.", "signature": "stub"})
+        shown = "A thought." if body["thinking"].get("display") == "summarized" else ""
+        content.append({"type": "thinking", "thinking": shown, "signature": "stub"})
     text = SUMMARY.format(words=len(read)) if model == "summary" else f"An answer to {len(read)} words."
-    reply = [] if model in ("refuse", "empty") or calls else text.split(" ")  # a line break stays inside its word
+    if calls:
+        text = "A look at what is there."
+    elif model == "agent" and (named := re.search(r"chunk:\d+", " ".join(read))):
+        text += f" It rests on one passage [{named[0]}]."
+    reply = [] if model in ("refuse", "empty") else text.split(" ")  # a line break stays inside its word
     kept = reply[: cap - thought]
     if kept:
         content.append({"type": "text", "text": " ".join(kept)})

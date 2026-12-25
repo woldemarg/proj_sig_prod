@@ -66,6 +66,7 @@ class AssistantMessage(Strict):
     content: str
     tool_calls: list[ToolCall] | None = None
     replay: dict[str, Any] | None = None  # the provider's own message of the turn, opaque to the caller
+    reasoning: str | None = None  # what the provider shows of it, for a reader; not read in a turn sent back
 
 
 class ToolMessage(Strict):

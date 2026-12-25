@@ -126,7 +126,7 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_to_the_provide
     caplog.set_level(logging.DEBUG)
     response, [first] = ask()
     one, finish = turn(response)
-    assert (finish, one["content"], len(one["tool_calls"])) == ("tool_calls", "", 1)
+    assert (finish, one["content"], len(one["tool_calls"])) == ("tool_calls", "A look at what is there.", 1)
     [call] = one["tool_calls"]
     assert (call["function"]["name"], json.loads(call["function"]["arguments"])) == (
         "count",
@@ -142,6 +142,7 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_to_the_provide
     response, [third] = ask(ASK | {"messages": history})
     last, finish = turn(response)
     assert finish == "stop" and last["content"] and "tool_calls" not in last and last["replay"]
+    assert {message["reasoning"] for message in (one, two, last)} == {"A thought."}  # sent back in `one` and `two`
 
     def blocks(sent: dict[str, Any]) -> list[dict[str, Any]]:
         answered = stub.message(sent)
@@ -158,7 +159,7 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_to_the_provide
     assert question == {"role": "user", "content": "How many?"}
     assert [message["role"] for message in rest] == ["assistant", "user", "assistant", "user", "user"]
     assert [rest[0]["content"], rest[2]["content"]] == [blocks(first), blocks(second)]
-    thinking, used = rest[0]["content"]
+    thinking, _, used = rest[0]["content"]
     assert thinking["type"] == "thinking"  # the turn's thinking is part of what goes back
     assert list(used["input"]) == ["word", "order"]  # in the order the model wrote them
     [failed] = rest[1]["content"]
@@ -198,6 +199,7 @@ def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(mo
     assert sent == [recorded["messages"][:end] for end in (1, 3, 5)]
     assert ends == [("tool_calls", 1), ("tool_calls", 2), ("stop", 0)] and "Paper 20" in message["content"]
     assert [used["cached_prompt_tokens"] for used in usage] == [0, 13255, usage[1]["prompt_tokens"] - 2]
+    assert not any("reasoning" in message for message in history)  # the provider was not asked to show it
 
 
 def test_a_request_with_tools_sends_them_strict_with_their_choice_and_marks_what_the_provider_caches(ask: Ask) -> None:
@@ -214,6 +216,7 @@ def test_a_request_with_tools_sends_them_strict_with_their_choice_and_marks_what
     assert schema["properties"]["order"] == {"anyOf": [{"const": "name"}, {"const": "number"}]}
     assert schema["properties"]["word"] == {"type": "string", "description": "{minLength: 1}"}  # the model may read it
     assert sent["tool_choice"] == {"type": "auto"}
+    assert sent["thinking"] == {"type": "adaptive", "display": "summarized"}  # the reasoning is for a reader
     marker = {"type": "ephemeral"}
     assert sent["cache_control"] == marker  # the history, up to the last block
     assert sent["system"] == [{"type": "text", "text": "Use the tools.", "cache_control": marker}]  # with `none` too
@@ -221,9 +224,22 @@ def test_a_request_with_tools_sends_them_strict_with_their_choice_and_marks_what
     _, [bare] = ask(ASK | {"messages": [MORE]})
     assert "system" not in bare  # an empty text has no block to mark
 
-    _, [plain] = ask({k: v for k, v in ASK.items() if k != "tools"})
+    response, [plain] = ask({k: v for k, v in ASK.items() if k != "tools"})
     assert plain["system"] == "Use the tools."
+    assert plain["thinking"] == {"type": "adaptive"} and "reasoning" not in turn(response)[0]
     assert not {"tools", "tool_choice", "cache_control"} & plain.keys()  # a text chat is sent as it was
+
+
+def test_the_script_s_text_cites_the_first_chunk_its_results_name(ask: Ask) -> None:
+    """What a test of the agent's citations rests on."""
+    found = [RESULTS[0] | {"content": "document:7 chunk:12"}, RESULTS[1] | {"content": "chunk:3"}]
+    message, _ = turn(ask(ASK | {"messages": [MORE, TURN, *found], "tool_choice": "none"})[0])
+    assert message["content"].endswith("It rests on one passage [chunk:12].")
+
+
+def test_a_route_that_does_not_think_asks_for_no_reasoning_and_gets_none(ask: Ask) -> None:
+    response, [sent] = ask(thinking="disabled")
+    assert sent["thinking"] == {"type": "disabled"} and "reasoning" not in turn(response)[0]
 
 
 def test_no_tool_choice_answers_in_text_and_still_sends_the_tools(ask: Ask) -> None:
@@ -290,6 +306,19 @@ def test_a_finished_turn_may_be_empty_and_has_nothing_to_send_back(ask: Ask) -> 
     assert (finish, message) == ("stop", {"role": "assistant", "content": ""})
     thought = chat.answered(provided("end_turn", "thinking"), "first", tools=True)
     assert (thought.finish, thought.text, thought.replay) == ("stop", "", None)
+
+
+def test_what_the_provider_shows_of_a_turn_s_reasoning_is_its_reasoning_however_the_turn_ends() -> None:
+    def thought(text: str) -> dict[str, Any]:
+        return {"type": "thinking", "thinking": text, "signature": "s"}
+
+    kept = {"type": "redacted_thinking", "data": "d"}
+    message = provided("tool_use", "text", "tool_use")
+    message.content[:0] = Message.construct(content=[thought("One."), thought(""), kept, thought("Two.")]).content
+    for stop in ("tool_use", "max_tokens"):
+        message.stop_reason = stop
+        assert chat.answered(message, "first", tools=True).reasoning == "One.\n\nTwo."
+    assert chat.answered(provided("end_turn", "thinking", "text"), "first", tools=True).reasoning == ""
 
 
 @pytest.mark.parametrize(("failing", "status"), [("error:500:api_error", 502), ("break", 502)])

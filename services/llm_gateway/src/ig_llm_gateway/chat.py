@@ -3,10 +3,11 @@ the provider's Messages API through its official SDK, and the provider's answer 
 
 Each backend has a client of its own, with the SDK's retries off: one attempt per backend (08 §7, rule 2). The SDK is
 built on another HTTP library than the gateway's own client, so the two share nothing. `temperature` is never
-sent, since the model refuses a value other than its default; the route's effort and thinking mode are. Only text
-reaches the caller: thinking blocks are dropped, whole or streamed. A request with tools is answered whole with the
-model's calls and, as `replay`, its turn as the provider sent it, thinking included, which goes back as it came. The SDK
-logs every request's body at debug level, so its logger is held at info: no body is logged (08 §4).
+sent, since the model refuses a value other than its default; the route's effort and thinking mode are. Of a request
+without tools only text reaches the caller: thinking blocks are dropped, whole or streamed. One with tools is answered
+whole with the model's calls, what the provider shows of its thinking as `reasoning` and, as `replay`, its turn as the
+provider sent it, thinking included, which goes back as it came. The SDK logs every request's body at debug level, so
+its logger is held at info: no body is logged (08 §4).
 """
 
 import json
@@ -136,7 +137,9 @@ def stopped(reason: str | None) -> str | None:
 
 def answered(message: Message, backend: str, tools: bool) -> Answer:
     """`message`, the whole answer to a request with `tools` or without, in the gateway's terms."""
-    said = Piece(message.id, message.model, "".join(block.text for block in message.content if block.type == "text"))
+    text = "".join(block.text for block in message.content if block.type == "text")
+    thoughts = [block.thinking for block in message.content if block.type == "thinking" and block.thinking]
+    said = Piece(message.id, message.model, text, reasoning="\n\n".join(thoughts))
     stop, used = stopped(message.stop_reason), message.usage
     cached, written = used.cache_read_input_tokens, used.cache_creation_input_tokens
     usage = counted(used.input_tokens, cached, written, used.output_tokens)
@@ -172,8 +175,11 @@ class Call:
 
     def arguments(self) -> dict[str, Any]:
         """The SDK's arguments. With tools the provider is asked to cache the request up to its last block, since the
-        next one of a loop begins with it, and up to the system text, which a change of `choice` leaves standing."""
-        mode: ThinkingConfigParam = {"type": "adaptive"} if self.thinking == "adaptive" else {"type": "disabled"}
+        next one of a loop begins with it, and up to the system text, which a change of `choice` leaves standing; and to
+        show a summary of the thinking, which it otherwise leaves empty and bills the same."""
+        mode: ThinkingConfigParam = {"type": "disabled"}
+        if self.thinking == "adaptive":
+            mode = {"type": "adaptive", "display": "summarized"} if self.tools else {"type": "adaptive"}
         sent = {
             "model": self.model,
             "max_tokens": self.max_tokens,

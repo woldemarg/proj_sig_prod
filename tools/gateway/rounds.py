@@ -1,15 +1,16 @@
 """The A4 gate (docs/plans/scope-and-tool-calling.md, A4.4): exchanges of tool calls through the gateway's own app with
 the chat provider behind a route, over a made-up corpus (`made_up.py`), and its rules
-(docs/reports/scope-and-tool-calling.md).
+(docs/reports/scope-and-tool-calling.md); and, as the block E6, the probe of what a turn's reasoning shows
+(docs/reports/agent-service.md).
 
-    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4 E5 | judge]
+    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4 E5 E6 | judge]
 
 The routes file is one the gateway takes, with the caller `agent` and the route on an `anthropic` backend; keys and
 tokens come from the variables it names. The folder, outside the repository, gets each request as the provider was sent
 it with the answer as it came (`wire/<n>.json`), and a line for each request in `rounds.jsonl`. Every request is paid
 for: they are counted over all runs into the folder, and the 241st is refused before it is sent. The blocks asked for
-run in their order, all five by default; what the folder holds is then judged and printed, exit code 1 when a rule that
-was read does not hold. `judge` in their place sends nothing.
+run in their order, the first five by default; what the folder holds is then judged and printed, exit code 1 when a rule
+that was read does not hold. `judge` in their place sends nothing.
 
 An assistant turn goes back exactly as the gateway returned it. Whether the provider was sent back what it had answered
 is read from the wire: the answer's blocks are put together from its events here, without the SDK the adapter uses.
@@ -37,7 +38,10 @@ CAP = 240  # requests, over every run into one folder
 LEAST = 6144  # tokens of the first request: half as many again as the largest smallest cacheable prefix, 4,096
 ROUNDS = 16  # the most requests of one exchange
 MOST = 4096  # tokens of an answer, thinking among them
-LOOPS = ("E1", "E2", "E4")  # the blocks of whole exchanges
+LOOPS = ("E1", "E2", "E4", "E6")  # the blocks of whole exchanges
+CACHED = ("E1", "E2", "E6")  # those whose every request but the first of an exchange begins with the one before it
+CALLED, PROBE = 10, 25  # E6: the turns of calls it reads, and the most requests it sends for them
+INTENT = "\n\nBefore a set of tool calls say in one sentence what you will look for."
 RETRIES, PAUSE = 2, 20.0  # of a failure the gateway calls retryable, and the seconds before each
 
 
@@ -109,6 +113,7 @@ class Run:
         self.log = folder / "rounds.jsonl"
         self.wire = Wire(folder / "wire")
         self.begun = self.wire.sent()  # tells this run's exchanges from an earlier one's of the same names
+        self.cap, self.called = CAP, 0  # the turns of calls of this run
         self.strict = True  # the tool that takes a scope, until the provider refuses its schema
         self.system = made_up.system()
 
@@ -125,8 +130,8 @@ class Run:
         } | more
         for attempt in range(RETRIES + 1):
             before = self.wire.sent()
-            if before >= CAP:  # with tools the gateway sends one request for one, or none
-                raise SystemExit(f"the cap of {CAP} requests is spent")
+            if before >= self.cap:  # with tools the gateway sends one request for one, or none
+                raise SystemExit(f"the cap of {self.cap} requests is spent")
             begun = time.perf_counter()
             response = self.client.post("/v1/chat/completions", headers=self.headers, json=body)
             said, sent = response.json(), self.wire.sent()
@@ -141,6 +146,8 @@ class Run:
                 [choice] = said["choices"]
                 calls = choice["message"].get("tool_calls") or []
                 kept |= {"model": said["model"], "finish": choice["finish_reason"], "calls": len(calls)} | said["usage"]
+                kept |= {name: len(choice["message"].get(name) or "") for name in ("reasoning", "content")}
+                self.called += bool(calls)
             else:
                 kept |= {"error": said["error"]}
             with self.log.open("a", encoding="utf-8") as log:
@@ -296,6 +303,17 @@ class Run:
         self.four("E5", 0)
         self.four("E5", 2)
 
+    def e6(self) -> None:
+        """Exchanges of E1 under a system text that asks for a sentence before a set of calls, until ten turns of calls
+        were read."""
+        self.system += INTENT
+        self.cap = min(CAP, self.begun + PROBE)
+        for number, (question, title) in enumerate(made_up.largest(), 1):
+            text = self.exchange("E6", str(number), question)
+            self.noted("E6", str(number), text=text, right=concludes(text or "", title))
+            if self.called >= CALLED:
+                return
+
 
 def judged(folder: Path) -> bool:
     """The rules over what the folder holds, printed with what is only reported; whether every rule holds."""
@@ -325,14 +343,14 @@ def judged(folder: Path) -> bool:
             compared += len(sent)
             unlike += sum(back != came for back, came in zip(sent, answers, strict=False))
             thought += sum(any(block["type"] == "thinking" for block in back) for back in sent)
-    later = [line for (block, *_), those in loops.items() if block in ("E1", "E2") for line in those]
+    later = [line for (block, *_), those in loops.items() if block in CACHED for line in those]
     later = [line for line in later if line["round"] > 1 and line["status"] == 200]
     uncached = [line for line in later if not line.get("cached_prompt_tokens")]
     rules = {  # how many hold, of how many
         "every request that replays a turn is accepted": (len(replays) - len(refused), len(replays)),
-        "every exchange of E1, E2, E4 ends in a text": (sum(ends), len(ends)),
+        "every exchange of E1, E2, E4, E6 ends in a text": (sum(ends), len(ends)),
         "every turn goes back as it came, thinking among them": (compared - unlike if thought else 0, compared),
-        "every later request of E1, E2 reads the cache": (len(later) - len(uncached), len(later)),
+        "every later request of E1, E2, E6 reads the cache": (len(later) - len(uncached), len(later)),
         f"{CAP} requests at most": (min(len(wires), CAP), len(wires)),
         "every answer asked for without tools is a whole text": (sum(asked), len(asked)),
     }
@@ -346,7 +364,7 @@ def judged(folder: Path) -> bool:
         "models",
         sorted({line["model"] for line in lines if "model" in line}),
     )
-    for block in ("E1", "E2", "E4"):
+    for block in LOOPS:
         right = [one["right"] for one in ended if one["block"] == block]
         seconds = [
             line["seconds"]
@@ -384,6 +402,14 @@ def judged(folder: Path) -> bool:
         tokens = [line["completion_tokens"] for line in lines if line.get("arm") == arm and line["status"] == 200]
         ended_right = {key: sum(one.get(key, False) for one in those) for key in ("ended", "right")}
         print(f"E5 {arm}:", ended_right, "of", len(those), "tokens of an answer", sorted(tokens))
+    called = [line for line in lines if line["block"] == "E6" and line.get("calls")]
+    kinds = [{block["type"] for block in blocks(wires[line["wire"]]["events"])} for line in called]
+    print(
+        f"E6: of {len(called)} turns of calls {sum('thinking' in types for types in kinds)} hold thinking,",
+        f"{sum(line['reasoning'] > 0 for line in called)} show it,",
+        f"{sum(line['content'] > 0 for line in called)} say what they look for,",
+        f"{sum(line['reasoning'] + line['content'] > 0 for line in called)} do either",
+    )
     print("a scope in four tools accepted:", {one["exchange"]: one["accepted"] for one in ended if "accepted" in one})
     for number, wire in sorted(wires.items()):
         if wire.get("status") not in (None, 200):
@@ -411,7 +437,7 @@ def main() -> int:
     with TestClient(api.create(config, os.environ, 4_000_000)) as client:
         run = Run(client, route, os.environ[config.callers["agent"]], out)
         for name in names or ("E1", "E2", "E3", "E4", "E5"):
-            {"E1": run.e1, "E2": run.e2, "E3": run.e3, "E4": run.e4, "E5": run.e5}[name]()
+            {"E1": run.e1, "E2": run.e2, "E3": run.e3, "E4": run.e4, "E5": run.e5, "E6": run.e6}[name]()
     return 0 if judged(out) else 1
 
 
