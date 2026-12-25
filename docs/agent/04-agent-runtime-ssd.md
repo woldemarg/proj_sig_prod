@@ -146,6 +146,7 @@ c  = context.chars_per_token
 O  = limits.output_tokens                 the most one reply adds, thinking included
 S  = limits.step_chars / c                the most the results of one step add
 F  = the tools and the system text, in tokens
+R  = 1,200 characters / c                 the request to repair an answer (section 7.5)
 Op = the largest opening: (a question + card_chars + index_chars + plan.md + the log's tail + recall_chars) / c
 ```
 
@@ -153,9 +154,9 @@ a profile fits when four rules hold:
 
 | # | Rule | So that |
 |---|---|---|
-| 1 | `handoff_tokens + S + 3·O ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
+| 1 | `handoff_tokens + S + 3·O + R ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
 | 2 | `F + Op + S + O ≤ handoff_tokens` | a fresh context holds at least one full step before the next hand-off |
-| 3 | `F + (a question + plan.md + index_chars + notes_chars + recall_chars) / c + 2·O ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
+| 3 | `F + (a question + plan.md + index_chars + notes_chars + recall_chars) / c + 2·O + R ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
 | 4 | `O ≤` the route's `max_tokens` | the gateway accepts the request ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)) |
 
 The agent checks the four when a turn starts. `F` is estimated from the tools and the system text it is about to
@@ -178,9 +179,9 @@ run:
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
-| tokens to spare under rule 1 | 8,727 | 1,091 | 773 |
+| tokens to spare under rule 1 | 8,182 | 545 | 227 |
 | tokens to spare under rule 2 | 69,273 | 4,636 | 591 |
-| tokens to spare under rule 3 | 89,909 | 12,364 | 3,727 |
+| tokens to spare under rule 3 | 89,364 | 11,818 | 3,182 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn works with room to spare**: a step may return 24,000 characters, and a fresh context
@@ -671,10 +672,12 @@ question already uses.
    is cited by its chunk or its document, which must have been read. So a statement of how much, or of nothing
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
-3. A mark that fails takes one repair: the model is told which, and answers
-   again with `tool_choice = none`; the message says so, and a reply that is no answer is asked for once more (section
-   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all: the failing marks
-   are removed from the last answer there is, and it is stored with `grounded: false` and their count.
+3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
+   gave it, it is no reference), in 1,200 characters at the most, and answers again with `tool_choice = none`; the
+   message says so, and a reply that is no answer is asked for once more (section 6.3). A second miss is a repaired
+   answer that fails the check again, or no repaired answer at all: the failing marks are removed from the last answer
+   there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by itself;
+   those of a bracket that hold stay in it.
 4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
    client. Beside it the service stores `citations[]` `{n, ref, title, document?, chunk_id?}`, the valid references
    numbered in order of first appearance. `chunk_id` is the chunk a reader opens: the chunk itself, or for a document

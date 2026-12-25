@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from ig_agent import loop
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.profile import Profile
-from ig_agent.transcript import Answer, Basis, Turn, TurnEnd, TurnState, Usage
+from ig_agent.transcript import Answer, Basis, StepRef, Turn, TurnEnd, TurnState, Usage
 
 log = logging.getLogger("ig_agent.turns")
 CALL = 300.0  # seconds that a call of the model may take: more than the gateway gives its provider
@@ -60,6 +60,13 @@ SELECT t.turn_id, t.session_id, t.question, t.state, t.agent_profile, p.config -
        t.usage, t.error, t.started_at, t.finished_at
 FROM agent.turns t JOIN pipeline_api.profiles_v1 p ON p.profile_id = t.agent_profile
 WHERE (t.session_id, t.turn_id) = (%s, %s)
+"""
+REFS = """
+SELECT given.ref
+FROM agent.turns t JOIN agent.steps s USING (turn_id),
+     jsonb_array_elements(s.step -> 'refs') WITH ORDINALITY AS given (ref, n)
+WHERE t.session_id = (SELECT session_id FROM agent.turns WHERE turn_id = %s)
+ORDER BY t.started_at, s.seq, given.n
 """
 STATE = "SELECT turn_id, state FROM agent.turns WHERE (session_id, turn_id) = (%s, %s)"
 CANCELLED = """
@@ -116,6 +123,10 @@ class Kept:
     def put(self, steps: list[loop.Step], usage: Usage, basis: Basis | None) -> None:
         self.usage = usage
         self._set(steps, usage=usage.model_dump(), basis=basis and basis.model_dump(mode="json"))
+
+    def refs(self) -> list[StepRef]:
+        with self.pool.connection() as conn:
+            return [StepRef.model_validate(row["ref"]) for row in conn.execute(REFS, (self.turn_id,))]
 
     def answered(self, answer: Answer) -> None:
         self._set([], state="answered", answer=answer.model_dump())

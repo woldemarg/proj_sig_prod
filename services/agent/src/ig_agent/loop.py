@@ -15,14 +15,15 @@ from itertools import count
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from ig_common.http import ApiError
-from langgraph.graph import END, START, StateGraph
+from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
-from langgraph.types import Overwrite
+from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt
+from ig_agent.ledger import Checked, Ledger
 from ig_agent.navigation import Navigation, Reader
-from ig_agent.profile import Profile
-from ig_agent.transcript import Answer, Basis, MarkStep, ToolStep, Usage, WordsStep, storable
+from ig_agent.profile import REPAIR, Profile
+from ig_agent.transcript import Answer, Basis, MarkStep, StepRef, ToolStep, Usage, WordsStep, storable
 
 Message = dict[str, Any]
 Step = WordsStep | ToolStep | MarkStep
@@ -35,11 +36,13 @@ clock = time.monotonic
 
 
 class Store(Protocol):
-    """Where a running turn is kept. Each of the three raises, and nothing is kept, once the turn no longer runs."""
+    """Where a running turn is kept. All but `refs` raise, and keep nothing, once the turn no longer runs."""
 
     def look(self) -> None: ...  # asked before a call begins
 
     def put(self, steps: list[Step], usage: Usage, basis: Basis | None) -> None: ...
+
+    def refs(self) -> list[StepRef]: ...  # what the tools gave in the turn's session so far, in order
 
     def answered(self, answer: Answer) -> None: ...
 
@@ -51,6 +54,7 @@ class State(TypedDict):
     reply: Message  # the last one, with its `finish_reason`
     missed: bool  # the reply before the last was no answer
     last: Literal["", "handoff", "budget"]  # why the next reply is to write the notes
+    failed: Checked | None  # the answer whose marks failed, while it is repaired
     noticed: frozenset[str]  # the budgets whose coming end the model was told of
     usage: Usage
     basis: Basis | None
@@ -180,6 +184,24 @@ def longer(turn: Turn, size: int, kept: int) -> int:
     return max(turn.profile.limits.output_tokens, min(turn.most, turn.window - size - kept))
 
 
+def back(reply: Message) -> Message:
+    """A reply as it goes back: as it came, but for the reasoning, which is a reader's."""
+    return {key: reply[key] for key in ("role", "content", "tool_calls", "replay") if reply.get(key) is not None}
+
+
+def final(runtime: Runtime[Turn], state: State, history: list[Message], kept: int) -> dict[str, Any]:
+    """The change after a request in which no tool can be called, as `history` says at its end. Where its reply is no
+    answer it goes once more, after a cut one with a higher cap, which leaves `kept` tokens of the window."""
+    turn, output = runtime.context, runtime.context.profile.limits.output_tokens
+    change = asked(runtime, state, history, "none", output)
+    if answers(change["reply"]):
+        return change
+    reason = why(change["reply"])
+    keep(runtime, change["usage"], state["basis"], turn.mark(change["usage"], "again", {"reason": reason}))
+    cap = longer(turn, change["size"], kept) if reason == "cut" else output
+    return asked(runtime, state | {"usage": change["usage"]}, history, "none", cap)
+
+
 def parsed(call: Message) -> dict[str, Any] | None:
     """A call's arguments as they are kept, or None where they are no JSON object that can be."""
     try:
@@ -283,14 +305,12 @@ def opened(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 
 def model(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """One call of the model. Its reply goes back as it came, but for the reasoning, which is a reader's; one that is
-    nothing is left out, as if it had not been asked for."""
+    """One call of the model. A reply that is nothing is left out, as if it had not been asked for."""
     change = asked(runtime, state, state["history"], "auto", state["cap"])
-    reply = change["reply"]
-    if nothing(reply):
+    if nothing(change["reply"]):
         return change
-    back = {key: reply[key] for key in ("role", "content", "tool_calls", "replay") if reply.get(key) is not None}
-    return change | {"history": [back], "missed": False, "cap": runtime.context.profile.limits.output_tokens}
+    output = runtime.context.profile.limits.output_tokens
+    return change | {"history": [back(change["reply"])], "missed": False, "cap": output}
 
 
 def again(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
@@ -302,7 +322,7 @@ def again(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
     keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "again", {"reason": reason}))
     lines = {"cut": [], "empty": [prompt.EMPTY], "crowded": [prompt.CROWDED]}[reason]
     change = onward(state, runtime, [], lines)
-    kept = turn.tokens(limits.step_chars) + 2 * limits.output_tokens
+    kept = turn.tokens(limits.step_chars + REPAIR) + 2 * limits.output_tokens
     cap = longer(turn, change["size"], kept) if reason == "cut" else limits.output_tokens
     return change | {"missed": True, "cap": cap}
 
@@ -337,27 +357,44 @@ def notes(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
 
 
 def answer(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """The answer at a budget's end, from a context of its own in which no tool can be called; asked for once more
-    where the reply is none, with room kept for its repair."""
+    """The answer at a budget's end, from a context of its own, with room kept for its repair."""
     turn, output = runtime.context, runtime.context.profile.limits.output_tokens
     history = [{"role": "user", "content": f"{prompt.QUESTION.format(question=turn.question)}\n\n{prompt.ANSWER}"}]
-    change = asked(runtime, state, history, "none", output)
+    change = final(runtime, state, history, turn.tokens(REPAIR) + output)
     if not answers(change["reply"]):
-        reason = why(change["reply"])
-        keep(runtime, change["usage"], state["basis"], turn.mark(change["usage"], "again", {"reason": reason}))
-        cap = longer(turn, change["size"], output) if reason == "cut" else output
-        change = asked(runtime, state | {"usage": change["usage"]}, history, "none", cap)
-        if not answers(change["reply"]):
-            raise no_answer()
-    return change
+        raise no_answer()
+    return change | {"history": Overwrite([*history, back(change["reply"])])}
 
 
-def check(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
-    """The turn's answer. ponytail: its sources are not checked yet (A5.6), so no citation is told of."""
-    given = Answer(text=state["reply"]["content"], partial=state["last"] == "budget")
-    runtime.context.store.answered(given)
+def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__end__"]]:
+    """The turn's answer, kept once each of its marks names what the session's tools gave (§7.5). One that does not is
+    repaired once; what fails after that is taken out, and the answer says so."""
+    turn = runtime.context
+    found = Ledger(turn.store.refs()).checked(state["reply"]["content"])
+    if found.failed and not state["failed"]:
+        return Command(goto="repair", update={"failed": found})
+    given = Answer(
+        text=found.text,
+        citations=found.citations,
+        grounded=not found.failed,
+        removed=len(found.failed),
+        partial=state["last"] == "budget",
+    )
+    turn.store.answered(given)
     runtime.stream_writer(given)
-    return {}
+    return Command(goto="__end__")
+
+
+def repair(state: State, runtime: Runtime[Turn]) -> dict[str, Any]:
+    """The answer written once more by a model that is told which of its marks failed. Where that gives no answer, the
+    one there is stays."""
+    turn, failed = runtime.context, state["failed"]
+    assert failed
+    keep(runtime, state["usage"], state["basis"], turn.mark(state["usage"], "repair", {"failed": len(failed.failed)}))
+    faults = catalogue.clipped(failed.faults(), REPAIR - len(prompt.REPAIR))
+    history = [*state["history"], {"role": "user", "content": prompt.REPAIR.format(faults=faults)}]
+    change = final(runtime, state, history, 0)
+    return change if answers(change["reply"]) else {"usage": change["usage"]}
 
 
 def after_model(state: State) -> str:
@@ -378,12 +415,12 @@ def no_answer() -> ApiError:
 
 def graph() -> Any:
     built = StateGraph(State, context_schema=Turn)
-    for node in (opened, model, again, tools, notes, answer, check):
+    for node in (opened, model, again, tools, notes, answer, check, repair):
         built.add_node(node.__name__, node)
     built.add_edge(START, "opened")
-    for before, after in (("opened", "model"), ("again", "model"), ("tools", "model"), ("answer", "check")):
+    edges = (("opened", "model"), ("again", "model"), ("tools", "model"), ("answer", "check"), ("repair", "check"))
+    for before, after in edges:
         built.add_edge(before, after)
-    built.add_edge("check", END)
     built.add_conditional_edges("model", after_model, ["check", "notes", "again", "tools"])
     built.add_conditional_edges("notes", after_notes, ["opened", "answer"])
     return built.compile()
@@ -396,6 +433,6 @@ def run(turn: Turn) -> Iterator[Step | Answer]:
     """The rows of the turn's transcript as they are made, a call's also as it begins, and its answer last. A turn that
     fails raises: `ApiError` or the gateway's `JobFailed`, or what the store raises of a turn that runs no longer."""
     start = {"history": [], "size": 0, "cap": turn.profile.limits.output_tokens, "reply": {}, "missed": False}
-    start |= {"last": "", "noticed": frozenset(), "usage": Usage(), "basis": None}
+    start |= {"last": "", "failed": None, "noticed": frozenset(), "usage": Usage(), "basis": None}
     backstop = {"recursion_limit": 3 * turn.profile.budget.steps + 10}  # above what the budget allows, never the bound
     yield from GRAPH.stream(start, context=turn, stream_mode="custom", config=backstop)

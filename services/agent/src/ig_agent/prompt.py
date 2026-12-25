@@ -24,6 +24,11 @@ WRITE = (
 HANDOFF = f"{WRITE} you go on in a new one that opens with the question and your notes."
 BUDGET = f"{WRITE} you answer from your notes, without tools."
 ANSWER = "No tool can be called any more. Answer the question now, and say what is missing in the answer."
+REPAIR = (
+    "These marks of your answer name no source of it. {faults}. No tool can be called any more. Write the whole answer"
+    " again: in the place of each of them cite what you have read, as a tool gave it, [chunk:1203], or leave out what"
+    " rests on it."
+)
 EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
 CROWDED = "The last calls were not run: the results of one reply share a bound. Ask for fewer at once."
 MOVED = "The collection was brought up to date as you worked: numbers you read before may differ."
