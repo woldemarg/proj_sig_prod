@@ -108,6 +108,7 @@ def map_(call: Call, asked: Map) -> Result:
         if len(content) <= call.bound:
             break
     else:
+        head |= {"left_out": f"{without}, borders"} if borders else {}
         content, shown = fitted(head, "nodes", items, call.bound, "the largest")
     refs = [listed(one["ref"], read="lead" in one, title=one.get("title")) for one in items[:shown]]
     return Result(content, {"nodes": shown} | counts, refs, found["basis"])

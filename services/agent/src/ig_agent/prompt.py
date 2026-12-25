@@ -73,8 +73,8 @@ square brackets on a line of its own, like [[findings/table.md]]: its rows stand
 continue it, so do not write them again.
 
 Cite where a statement comes from, right after it, by the reference as a tool gave it, in square brackets: [chunk:1203],
-or several at once, [chunk:1203, chunk:88]. Cite only what you have read, and in a note as in an answer. What you say of
-a part of the map, or by a count, is cited by its node or its entity, [community:7].""",
+or [chunk:1203, chunk:88]. Cite only what you have read, in a note as in an answer, and a note's footnote, [^s1], by the
+reference it stands for. A count or a part of the map is cited by its node or entity, [community:7].""",
         ),
         (
             ("describe",),

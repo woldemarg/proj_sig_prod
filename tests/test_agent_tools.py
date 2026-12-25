@@ -151,6 +151,8 @@ def test_the_map_comes_in_the_fullest_form_that_its_bound_holds() -> None:
     result, said, keys = at(1200)  # the largest of them
     shown = len(said["nodes"])
     assert 0 < shown < 20 and said["cut"] == f"{shown} of 20 nodes fit: the largest" and "borders" not in said
+    assert said["left_out"].endswith(", states, borders")  # which would look like domains that do not touch
+    assert called(over(top(*many)), "map", 1200)[1]["left_out"].endswith(", states")
     assert [ref for ref, _ in refs(result)] == [f"community:{n}" for n in range(1, shown + 1)]
 
 
@@ -438,9 +440,10 @@ def test_a_page_of_a_facet_that_does_not_fit_is_asked_for_again_as_long_as_what_
     assert 2 <= len(sent) <= catalogue.PAGES and sent[-1][2]["limit"] == shown
     _, said, sent = called(pages, "facet", 2000, by="label", limit=50, cursor=said["next_cursor"])
     assert said["items"][0]["label"].startswith(f"type {shown} ") and sent[0][2]["cursor"] == str(shown)
-    wide = counts({"label": "x" * 3000, "entities": 1, "chunks": 1})
+    wide = counts({"label": "x" * 3000, "entities": 1, "chunks": 1}, total=9, truncated=True, next_cursor="1")
     _, said, sent = called(lambda *_: wide, "facet", 2000, by="label")
     assert (said["items"], len(sent)) == ([], 1) and said["cut"].startswith("0 of 1 items fit")
+    assert "next_cursor" not in said  # what goes on from there would pass over the whole page
     apart = [DOCUMENT | {"ref": f"document:{uuid.UUID(int=n)}"} for n in range(30)]
     many = [{"ref": f"chunk:{n + 1}", "document": one, "snippet": "s", "weight": 0.5} for n, one in enumerate(apart)]
     result, said, _ = called(lambda *_: counts(*many), "facet", 2000, by="chunk")
