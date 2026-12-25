@@ -29,8 +29,9 @@ class EntitySearchRequest(Strict):
 
 
 # The entities the name meets, each by its best match: 1 `exact`, 2 `words`, 3 `prefix`. A name without a word meets no
-# form. Both sides are lower case under one collation, whatever the server's.
-NAMED = """SELECT entity_id, CASE WHEN form_words = %(name_words)s THEN 1
+# form. A form may begin as an article does ("a b", of a name A/B), so it is equal to the name's words with its article
+# too. Both sides are lower case under one collation, whatever the server's.
+NAMED = """SELECT entity_id, CASE WHEN form_words IN (%(name_words)s, %(all_words)s) THEN 1
                 WHEN string_to_array(form_words, ' ') @> string_to_array(%(name_words)s, ' ') THEN 2 ELSE 3 END AS match
         FROM entity_api.forms_v1
         WHERE corpus_id = %(corpus)s AND %(name_words)s <> '' AND ' ' || form_words LIKE ALL (%(begun)s::text[])
@@ -78,6 +79,7 @@ def statement(
         "name": name.strip(),
         "key": key,
         "name_words": asked,
+        "all_words": words(name),
         "begun": ["% " + re.sub(r"([\\%_])", r"\\\1", word) + "%" for word in asked.split()],
         "labels": labels,
         "links": ["mention"],

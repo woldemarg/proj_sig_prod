@@ -120,6 +120,16 @@ def test_a_name_s_case_forms_and_punctuation_meet_its_form(url: str) -> None:
 
 
 @needs_database
+def test_a_form_that_begins_as_an_article_does_is_met_by_its_own_words(url: str) -> None:
+    m = named(url)
+    with connect(url) as admin:
+        admin.execute(FORM, ("a gamma", m.under, True))  # of a name such as A/Gamma
+    with client(url) as c:
+        for name in ("A/Gamma", "a gamma"):
+            assert matches(c, name) == listed("exact", m.under), name
+
+
+@needs_database
 def test_a_name_as_a_text_has_it_meets_the_entity_the_registry_made_of_that_text(url: str) -> None:
     """Through the resolver itself: the article and the marks a mention loses, a searched name loses too."""
     bound(url)

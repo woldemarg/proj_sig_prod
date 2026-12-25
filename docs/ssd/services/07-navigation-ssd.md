@@ -625,7 +625,8 @@ makes that slow.
 
 - **Two sides.** The name is read as the registry reads a mention ([03 §3.2](03-entity-ssd.md#32-resolution-profiles)):
   its leading article and the marks around it are dropped, so that a name copied from a text meets the entity made of
-  it. Its words, in the form that entities, texts and questions share (`ig_common.forms`), are held against the corpus's
+  it; a form that itself begins as an article does ("a b", of a name "A/B") is met by the name's words with it. Its
+  words, in the form that entities, texts and questions share (`ig_common.forms`), are held against the corpus's
   forms: equal, `exact`; every word whole and in any order, `words`; every word the beginning of one of the form's,
   `prefix`. The name itself, as written and as the registry reads it, letter case aside, is held against the entities'
   own names, an `exact` match too: a name longer than six words, shorter than the profile's bound or all digits has no
