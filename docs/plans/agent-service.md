@@ -59,8 +59,9 @@ library fails its first test. Only the owner merges.
 
 ## What the code says (origin `develop` @ `cc2b6c7`)
 
-A3 and A4 are closed there: PRs #399, #400 and #402 merged on 2026-12-25, and no PR is open. Earlier versions of
-this plan were read on trees behind it: the first on a local `develop` at `ea3477b`, the third at `0835f39`, before
+A3 and A4 are closed there: PRs #399, #400 and #402 merged on 2026-12-25; the one PR open is #403, A5.0's. Earlier
+versions of this plan were read on trees behind it: the first on a local `develop` at `ea3477b`, the third at `0835f39`,
+before
 #402. What the three merges changed is navigation's `api.py`, `entities.py` and `facet.py`, the gate's tools, and
 documents; #402 changed the Toolset (the scope's operations are called built), the Runtime (the repeat of a reply
 that is no answer, and criterion 3) and the two roadmaps. Every fact below was read in a file they left alone, or
@@ -184,21 +185,17 @@ the second model and 0.03 on the configured one.
    gateway, **P** the page, **Q** the quality harness. They do not have separate folders throughout, so each file
    that two chains reach has one owner:
 
-   | Files | Owner | The others | |---|---|---| | the routes files, `compose.yaml`, `Caddyfile`, `env.sample`; 08 §3.1 |
-   A5.1 | A5.2 sets the display in the gateway's code, for a request that carries tools, and writes 08 §6: it edits no
-   routes file and no other package sets the display. If the probe shows that the two models need different values, the
-   value becomes a key of the route, and that line is A5.2's too, added after A5.1 has merged | |
-   `services/llm_gateway`, its contract, 08 §6 and §7; `ig_common/gateway.py` | A5.2, A5.10 | A5.4 reads `reasoning` as
-   an optional field and needs no commit of A5.2 | | `services/graph`, `facet.py`'s statements, navigation's `READS`,
-   04, 07 §7.6, the row of `entity_nodes_v1` in 10 §8, migration 0042, PL-164; the Roadmap's rows of A3, A5.0 and A5,
-   Toolset §9, `docs/agent/README.md` | PR #403, another run's | nothing here edits its branch. Once it has merged, A0
-   is written on its text of the Roadmap, A5.1 takes the next migration number and edits other rows of 10 §8, and A5.3
-   changes only import lines of `facet.py`; a package of this plan that meets it unmerged rebases when it merges | |
-   `ig_navigation/scope.py`, `ig_common/scope.py` | A5.3 | – | | `expand.NODES`, the contract's sentence on `label`, the
-   page's fixtures that hold a label | A5.8 | P rebases on A5.8 before A5.13's PR | | `web`, `tests/web` | A5.12, A5.13
-   | the fixture lines above | | `docs/ssd/services/13-agent-ssd.md` | S | its chapter on the page is A5.13's alone | |
-   migrations | A5.1, A5.4, A5.7 | a number is taken at the rebase before a PR (decision 9) | | the matrix, 12 §2,
-   `README.md`, `AGENTS.md` | the package that merges later rebases | rows are appended at the rebase |
+   | Files | Owner | The others |
+   |---|---|---|
+   | the routes files, `compose.yaml`, `Caddyfile`, `env.sample`; 08 §3.1 | A5.1 | A5.2 sets the display in the gateway's code, for a request that carries tools, and writes 08 §6: it edits no routes file and no other package sets the display. If the probe shows that the two models need different values, the value becomes a key of the route, and that line is A5.2's too, added after A5.1 has merged |
+   | `services/llm_gateway`, its contract, 08 §6 and §7; `ig_common/gateway.py` | A5.2, A5.10 | A5.4 reads `reasoning` as an optional field and needs no commit of A5.2 |
+   | `services/graph`, `facet.py`'s statements, navigation's `READS`, 04, 07 §7.6, the row of `entity_nodes_v1` in 10 §8, migration 0042, PL-164; the Roadmap's rows of A3, A5.0 and A5, Toolset §9, `docs/agent/README.md` | PR #403, another run's | nothing here edits its branch. Once it has merged, A0 is written on its text of the Roadmap, A5.1 takes the next migration number and edits other rows of 10 §8, and A5.3 changes only import lines of `facet.py`; a package of this plan that meets it unmerged rebases when it merges |
+   | `ig_navigation/scope.py`, `ig_common/scope.py` | A5.3 | – |
+   | `expand.NODES`, the contract's sentence on `label`, the page's fixtures that hold a label | A5.8 | P rebases on A5.8 before A5.13's PR |
+   | `web`, `tests/web` | A5.12, A5.13 | the fixture lines above |
+   | `docs/ssd/services/13-agent-ssd.md` | S | its chapter on the page is A5.13's alone |
+   | migrations | A5.1, A5.4, A5.7 | a number is taken at the rebase before a PR (decision 9) |
+   | the matrix, 12 §2, `README.md`, `AGENTS.md` | the package that merges later rebases | rows are appended at the rebase |
 
    The plan is copied to `docs/plans/agent-service.md`; the gates
    report in `docs/reports/agent-service.md`.
@@ -210,50 +207,40 @@ the second model and 0.03 on the configured one.
    the paid runs (A5.16). A part is not begun before the gate before it holds.
 4. **Where this plan departs from `docs/agent`.** A0 amends the set, so that the design and the build agree:
 
-   | Design | This plan | Why | |---|---|---| | the stream shows a tool call by counts; no reasoning; the answer whole |
-   the model's words between calls are shown and streamed (decisions 5, 6, 16) | the brief | | "the model's messages are
-   not stored"; "never text" | the model's own lines beside its calls are stored with the turn, as the question and the
-   answer are; tool results still never | a reloaded chat must show what a live one showed | | a `note` event;
-   `notes:verify`; the page's one action, to mark a note verified (Memory WQ-4) | none of them: a note's write is a step
-   of the tool `notes`; the first page shows notes read-only; nothing reads `verified` until the library (AG-10) | fewer
-   parts | | a follow-up starts from the workspace alone | it also sees the session's earlier questions and answers,
-   within a bound of the profile (decision 12) | a short answer writes no note, and "the second of those" must mean
-   something | | the 32,000 profile: a card of 4,000 characters, an index of 3,000 | 3,000 and 2,000, with 2,000 for the
-   earlier turns | the window's rule 2 has 591 tokens to spare there, and the earlier turns are part of the opening | |
-   a note's statement carries a footnote, and the model gives its `sources` | a body may also cite as an answer does,
-   `[chunk:1203]`: the workspace checks the mark and lists the reference in `sources`; a body is stored as written
-   (decision 14) | one way to cite for the model; a refused write is a step lost | | an included note is copied with its
-   footnote marks | in the copy each footnote mark is written as the reference it names; `sources` go with it as
-   designed | the page, the export and the scorer read one form of mark | | a budget's end holds the notes the turn
-   wrote or changed | and after them the notes it opened, within the same bound | a follow-up answers from a note of an
-   earlier turn | | a cut or an empty reply at a step is asked again; no count is given | one repeat, a step of the
-   budget; a second in a row fails the turn (decision 14) | "no answer twice" of the turn's states, said for a step too
-   | | a citation `[document:88]`; `citations[]` `{n, ref, title, document?}` | a document's reference is
-   `document:<uuid>`, as navigation gives it; a citation gains `chunk_id?` (decision 14) | as built; the page must know
-   which chunk to open | | navigation accepts the agent's token | the reader's identity headers, forwarded; no token |
-   as built; the network is the boundary today | | the role reads two views of `pipeline_api` | it reads that schema; an
-   empty `agent_api` | grants are per schema and held exact; the schema holds no text of a corpus | | a turn is a task;
-   cancelling stops it inside a node | a turn is a thread; a cancel is read before each call, and from A5.11 between the
-   pieces of a streamed one | the shared client and every service are synchronous | | a turn's lease is renewed at each
-   step | by a heartbeat, every third of the lease (decision 7) | a step may wait longer than a lease; the job worker's
-   way | | the tool `neighbors` adds each node's title | navigation's graph answer carries it as `label` (A5.8) | one
-   join there, against a request per neighbour here | | comparison is judged by whether a revision is "reported as a
-   contradiction" | read by a rule a program can apply (A5.16, rule 5) | no model judges an answer | | a trace per turn
-   | not built; a debug sink (decision 18) | the owner | | `limits.parallel` 8 | 4 a step, and at most 4 requests at
-   navigation at once from the whole process | navigation's pool of 8 is shared with the page | | a session is deleted
-   after `IG_AGENT_RETENTION` | swept when a session is opened | the service runs no job | | rule "whole answers first"
-   of §6.3 | a turn with tools may be streamed (A5.10) | the owner |
+   | Design | This plan | Why |
+   |---|---|---|
+   | the stream shows a tool call by counts; no reasoning; the answer whole | the model's words between calls are shown and streamed (decisions 5, 6, 16) | the brief |
+   | "the model's messages are not stored"; "never text" | the model's own lines beside its calls are stored with the turn, as the question and the answer are; tool results still never | a reloaded chat must show what a live one showed |
+   | a `note` event; `notes:verify`; the page's one action, to mark a note verified (Memory WQ-4) | none of them: a note's write is a step of the tool `notes`; the first page shows notes read-only; nothing reads `verified` until the library (AG-10) | fewer parts |
+   | a follow-up starts from the workspace alone | it also sees the session's earlier questions and answers, within a bound of the profile (decision 12) | a short answer writes no note, and "the second of those" must mean something |
+   | the 32,000 profile: a card of 4,000 characters, an index of 3,000 | 3,000 and 2,000, with 2,000 for the earlier turns | the window's rule 2 has 591 tokens to spare there, and the earlier turns are part of the opening |
+   | a note's statement carries a footnote, and the model gives its `sources` | a body may also cite as an answer does, `[chunk:1203]`: the workspace checks the mark and lists the reference in `sources`; a body is stored as written (decision 14) | one way to cite for the model; a refused write is a step lost |
+   | an included note is copied with its footnote marks | in the copy each footnote mark is written as the reference it names; its `sources` stay with the note, since `citations[]` numbers the copy's references with their titles | the page, the export and the scorer read one form of mark |
+   | a budget's end holds the notes the turn wrote or changed | and after them the notes it opened, within the same bound | a follow-up answers from a note of an earlier turn |
+   | a cut or an empty reply at a step is asked again; no count is given | one repeat, a step of the budget; a second in a row fails the turn (decision 14) | "no answer twice" of the turn's states, said for a step too |
+   | a citation `[document:88]`; `citations[]` `{n, ref, title, document?}` | a document's reference is `document:<uuid>`, as navigation gives it; a citation gains `chunk_id?` (decision 14) | as built; the page must know which chunk to open |
+   | navigation accepts the agent's token | the reader's identity headers, forwarded; no token | as built; the network is the boundary today |
+   | the role reads two views of `pipeline_api` | it reads that schema; an empty `agent_api` | grants are per schema and held exact; the schema holds no text of a corpus |
+   | a turn is a task; cancelling stops it inside a node | a turn is a thread; a cancel is read before each call, and from A5.11 between the pieces of a streamed one | the shared client and every service are synchronous |
+   | a turn's lease is renewed at each step | by a heartbeat, every third of the lease (decision 7) | a step may wait longer than a lease; the job worker's way |
+   | the tool `neighbors` adds each node's title | navigation's graph answer carries it as `label` (A5.8) | one join there, against a request per neighbour here |
+   | comparison is judged by whether a revision is "reported as a contradiction" | read by a rule a program can apply (A5.16, rule 5) | no model judges an answer |
+   | a trace per turn | not built; a debug sink (decision 18) | the owner |
+   | `limits.parallel` 8 | 4 a step, and at most 4 requests at navigation at once from the whole process | navigation's pool of 8 is shared with the page |
+   | a session is deleted after `IG_AGENT_RETENTION` | swept when a session is opened | the service runs no job |
+   | rule "whole answers first" of §6.3 | a turn with tools may be streamed (A5.10) | the owner |
 
    The Runtime document is at 961 lines and these changes add to it: its §11 (the runtime library, the trace) moves
    to a document of its own in A0, so that no document of the set passes 1,000.
 5. **A turn's transcript is its rows in `agent.steps`, in order, and the stream is those rows as they are written.**
    One renderer on the page serves a live turn and a stored one. Four kinds:
 
-   | `kind` | Holds | On the canvas | |---|---|---| | `think` | `text`: the reasoning the gateway returned for a reply |
-   a dim line | | `say` | `text`: what the model wrote beside its calls | a line | | `tool` | `tool`, `input`,
-   `outcome`, `counts`, `refs`, `result_chars`, `duration_ms` (the ledger's row, as designed) | the tool's name, a
-   one-line account of its input, then its counts and time; opened: the input whole and the references it returned | |
-   `mark` | a code: `handoff`, `notice`, `budget`, `repair`, `again`, `basis` | a rule line saying what the loop did |
+   | `kind` | Holds | On the canvas |
+   |---|---|---|
+   | `think` | `text`: the reasoning the gateway returned for a reply | a dim line |
+   | `say` | `text`: what the model wrote beside its calls | a line |
+   | `tool` | `tool`, `input`, `outcome`, `counts`, `refs`, `result_chars`, `duration_ms` (the ledger's row, as designed) | the tool's name, a one-line account of its input, then its counts and time; opened: the input whole and the references it returned |
+   | `mark` | a code: `handoff`, `notice`, `budget`, `repair`, `again`, `basis` | a rule line saying what the loop did |
 
    `call` names the model call a row belongs to, so the canvas can say "step 7 of 40". Events: `turn`, `think`,
    `say`, `step` (`started`, then the row), `mark`, `answer`, `done`, `error`; `delta` from A5.11. `GET` on a turn
@@ -305,11 +292,11 @@ the second model and 0.03 on the configured one.
 11. **The gateway's route `agent`**, in the stub's routes file (`gateway.json`) and the two that serve chat
     (`gateway.qwen3-chat.json`, `gateway.gemini-chat.json`): the model `IG_AGENT_MODEL` (default: the value of
     `IG_ANTHROPIC_MODEL`), `context_tokens` from `IG_AGENT_CONTEXT_TOKENS` (default 200,000), thinking `adaptive`,
-    effort `medium`, `max_tokens` 8,192, `max_concurrency` 4; the token `IG_GATEWAY_TOKEN_AGENT`. Each of the three
-    variables has a default in the Compose file, as the tokens there have now, so a deployment that sets none of
-    them starts as before. The agent reads the window and the bound from `GET /v1/routes` at a turn's start; a
-    deployment without a chat key has no such route, and a turn there is refused as `dependency_unavailable`,
-    naming the route.
+    effort `medium`, `max_tokens` 16,384 (twice the largest `limits.output_tokens`, so that a reply the cap cut has a
+    higher one to be asked again with), `max_concurrency` 4; the token `IG_GATEWAY_TOKEN_AGENT`. Each of the three
+    variables has a default in the Compose file, as the tokens there have now, so a deployment that sets none of them
+    starts as before. The agent reads the window and the bound from `GET /v1/routes` at a turn's start; a deployment
+    without a chat key has no such route, and a turn there is refused as `dependency_unavailable`, naming the route.
 12. **A follow-up sees the conversation, within a bound of the profile.** An opening of a turn, the first and the
     one after a hand-off, holds the session's earlier turns within `context.recall_chars`: the newest first, its
     question and then its answer cut at half the bound; the older ones a line each, as many as fit; a cut says so.
@@ -356,7 +343,8 @@ the second model and 0.03 on the configured one.
         second reply that is no answer, the answer's request fails the turn, retryable, and the notes it wrote
         stay; the repair's leaves the first answer, stored ungrounded with its failing marks removed.
       - *A step with `auto`.* A cut reply is asked again with the higher cap, an empty one after a line of the
-        loop's own. The repeat is a step of `budget.steps`, since criterion 3 leaves out three calls and no more.
+        loop's own. The repeat is a step of `budget.steps`, since criterion 3 leaves out three calls and no more, and
+        the budgets are read before it as before any step: with two calls left the line asks for the notes.
         A second reply in a row that is no answer fails the turn, retryable, and the notes stay. That count is
         this plan's: §6.3 names the repeat and no count, and A0 writes it there.
       - The reply that writes the notes is not asked again: cut, it leaves the notes there are.
@@ -585,7 +573,7 @@ the build that retires it would take it off a second time.
 ### A5.4 The loop
 
 - `profile` (shape, `fits()` with the earlier turns in the opening), `context` (prefix, opening, the estimate
-  re-based on the gateway's usage), `loop` (the nodes and edges of Runtime §11.1), `turns` (threads, the heartbeat,
+  re-based on the gateway's usage), `loop` (the nodes and edges of Loop §1), `turns` (threads, the heartbeat,
   the fenced write, cancel), `api` (turns, the stream, cancel).
 - The migration of `turns` and `steps`. Rows of decision 5 written in the transaction of their step. The
   hand-off's mechanism is here; what it carries comes with A5.7.
@@ -629,8 +617,8 @@ gate 2.
   (decision 13) and its arguments are validated here; a refusal names the rule and the field.
 - The loop: the opening's index and plan within their bounds, the earlier turns (decision 12); the notes-only reply
   of a hand-off; the context of a budget's end, which holds the notes the turn wrote or changed and after them
-  those it opened, within `context.notes_chars`; `[[path]]` checked and copied into `inclusions[]` `{path, title,
-  body, sources}`, each footnote mark of the body written as its reference; notes an answer used set `stable`.
+  those it opened, within `context.notes_chars`; `[[path]]` checked and copied into `inclusions[]` `{path, under,
+  title, body}`, each footnote mark of the body written as its reference; notes an answer used set `stable`.
 - Tests: Memory §11's levels and its four criteria; the rest of Runtime §10's unit row (hand-off, budget's end, the
   included chain at the workspace's bound, a note changed after an answer); a body that cites as an answer does is
   taken and its reference listed in `sources`, one that cites a chunk only listed is refused, naming it, and

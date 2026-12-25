@@ -222,7 +222,7 @@ run:
 |---|---|---|
 | `sessions` | `session_id` | `corpus_id`, `user_id`, `title`, `created_at`, `last_turn_at` |
 | `turns` | `turn_id` | `session_id`, `seq`, `question`, `state`, `agent_profile`, `running_until`, `answer` (jsonb: the text, `citations`, `inclusions`, `notes`, `grounded`, `removed`, `partial`), `basis` (jsonb), `usage` (jsonb), `error` (jsonb), `started_at`, `finished_at` |
-| `steps` | (`turn_id`, `seq`) | `call`, the model call the row belongs to; `kind`; `at`; `text` of a `think` or a `say`; of a `tool`: `tool`, `input` (jsonb), `outcome`, `counts` (jsonb), `refs` (jsonb: the references the result returned, each `read` or only seen, with its title), `result_chars`, `duration_ms`; `code` and `details` (jsonb) of a `mark` |
+| `steps` | (`turn_id`, `seq`) | `call`, the model call the row belongs to; `kind`; `at`; `text` of a `think` or a `say`; of a `tool`: `tool`, `input` (jsonb), `outcome`, `counts` (jsonb), `refs` (jsonb: the references the result returned, each `read` or only seen, with its title and, of a chunk, its document), `error` (jsonb: the code and the message of a call that failed), `result_chars`, `duration_ms`; `code` and `details` (jsonb) of a `mark` |
 | `notes` | (`session_id`, `path`) | [Memory §7](03-working-memory-ssd.md#7-data-model-and-persistence) |
 
 - **A turn's transcript is its rows in `steps`, in order, and its stream is those rows as they are written** (section
@@ -274,8 +274,8 @@ Stream events of a turn:
 |---|---|
 | `turn` | the turn as its read gives it, without steps yet; at once, before anything is asked of the graph |
 | `think`, `say` | a row of text: `{seq, call, kind, at, text}` |
-| `delta` | `{call, kind, text}`: a piece of a reply as it is written; the reply's own event replaces it |
-| `step` | the row of a tool call: with the outcome `started` when it begins, then whole, `ok` or `error`, with its counts, its references and its time. A result is shown by its counts and references, never its text; a note's write is a step of the tool `notes` |
+| `delta` | `{call, kind, text}`: a piece of a reply as it is written; the reply's own event replaces it, and what no event has replaced when the turn ends (a cancel, a failure) is dropped |
+| `step` | the row of a tool call: with the outcome `started` when it begins, then whole, `ok` or `error`, with its counts, its references and its time, or the code and the message of what failed. A result is shown by its counts and references, never its text; a note's write is a step of the tool `notes` |
 | `mark` | `{seq, call, kind, at, code, details}` |
 | `answer` | `{text, citations[], inclusions[], notes[], grounded, removed, partial}` |
 | `done`, `error` | the end; `done` carries the state, the basis and the usage; `error` carries the common error object ([10 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)) |
@@ -289,9 +289,11 @@ A turn runs on a thread of the process and is not the request's: a reader that l
 again with `GET` on the turn. One turn runs per session at a time; a second is `conflict`. Turns in flight per
 deployment are bounded by `IG_AGENT_TURN_CONCURRENCY`; beyond it a new turn is `rate_limited`.
 
-Errors: `not_found` (a session of another user, an unknown turn), `conflict` (a turn is running; the corpus binds no
-`agent` profile; the profile does not fit the route's window, section 3.2), `rate_limited`, `dependency_unavailable`
-(navigation or the gateway cannot be reached before the first step), `invalid_request`.
+Errors before a turn starts: `not_found` (a session of another user, an unknown turn), `conflict` (`details` tell the
+cause: `turn_id` of the turn that is running; `kind` where the corpus binds no profile of it; `rule` and its numbers
+where the profile does not fit the route's window, section 3.2; none where the key was used with another request),
+`rate_limited`, `dependency_unavailable` (the gateway cannot be reached, or serves no route for the agent),
+`invalid_request`. A turn that started and failed carries one of the codes of section 7.1.
 
 Machine-readable: [`agent.openapi.yaml`](../ssd/contracts/agent.openapi.yaml), committed before the API is built; it is
 where the fields of each answer and event are defined.
@@ -302,7 +304,7 @@ where the fields of each answer and event are defined.
 |---|---|---|
 | `navigation-api` | the operations behind the eight graph tools | [Toolset §6](01-toolset-ssd.md#6-navigation-operations) |
 | `llm-gateway` | `POST /v1/chat/completions`, route `agent`, with tools | section 6.3 |
-| `pipeline_api.profiles_v1`, `corpus_profiles_v1` | the corpus's `agent` profile | [10 §8](../ssd/infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
+| `pipeline_api.corpora_v1`, `profiles_v1`, `corpus_profiles_v1` | the corpus and its aliases; its `agent` profile | [10 §8](../ssd/infrastructure/10-contracts-and-data-models.md#8-read-contracts) |
 
 ### 6.3 The gateway's chat with tools
 
@@ -422,6 +424,18 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
+A failed turn says why in its `error`, by the catalogue's codes
+([10 §7](../ssd/infrastructure/10-contracts-and-data-models.md#7-error-model)); where one code has several causes,
+`details.reason` tells them apart:
+
+| Cause | `code` | `reason` | Retryable |
+|---|---|---|---|
+| the gateway or navigation stays out of reach for the turn's time | `dependency_unavailable` | — | yes |
+| the gateway's own error | its code: `upstream_error`, `upstream_timeout`, `rate_limited`, or `content_rejected` where the model declined | — | as the gateway says |
+| two replies in a row that are no answer | `upstream_error` | `no_answer` | yes |
+| the lease ended: the process that ran the turn stopped | `internal_error` | `interrupted` | yes |
+| anything else | `internal_error` | — | yes |
+
 ### 7.2 The loop
 
 What the loop does. [Loop §1](07-loop-library.md#1-the-loops-runtime-library) lays the same steps out as the graph that
@@ -440,23 +454,25 @@ turn(question):
   last := none                                                      # or handoff, or budget
   repeat:
       reply := gateway.chat(history, tools, tool_choice = auto)     # one step
-      if reply is cut, or holds neither a call nor text:            # no answer; section 6.3
-          a second one in a row fails the turn, retryable; else ask again: a cut one with a higher cap, an empty one
-          after a line of the loop's own; continue                  # the reply is left out; its repeat is a step
-      history += reply                                              # unchanged, with its replay value
-      if reply has no tool calls:  break                            # the answer: it finished, and holds text
-      if last is not none:                                          # this reply writes the notes
-          execute its notes calls; any other call is answered with an error and not run
+      void := reply is cut, or holds neither a call nor text        # no answer; section 6.3
+      if not void:  history += reply                                # unchanged, with its replay value; else left out
+      if reply finished with text and no call:  break               # the answer
+      if last is not none:                                          # this reply was to write the notes
+          execute its notes calls, if any; any other call is answered with an error and not run
           if last = budget, or budget.steps leaves no more than two calls:      # the answer, from the notes
               history := prefix + [question, plan.md, the index, the earlier turns, the notes the turn wrote or
                                    changed and then those it opened, within context.notes_chars,
                                    "no tool can be called: answer now, and say what is missing"]
               reply := gateway.chat(history, tools, tool_choice = none); break         # no answer: once more, 6.3
           history := prefix + [a new opening]; last := none; continue
-      results := execute every call, read-only ones in parallel,    # section 7.6
-                 the results together within limits.step_chars
-      record each call in steps with its refs; apply note writes
-      history += results (+ a budget notice when due)
+      if void:
+          the second in a row fails the turn, retryable; the next step asks again: after a cut reply with a higher
+          cap, after an empty one with a line of the loop's own
+      else:
+          results := execute every call, read-only ones in parallel,    # section 7.6
+                     the results together within limits.step_chars
+          record each call in steps with its refs; apply note writes
+          history += results (+ a budget notice when due)
       if a budget is spent, or budget.steps leaves no more than two calls:
           last := budget
           history += "write what the answer needs into your notes: after your next reply you answer from them, without tools"
@@ -556,8 +572,9 @@ write the answer in the language of the question.
 A turn that ends on a budget is `answered` with `partial: true`, and the answer says what was not covered, from
 `plan.md`. The steps budget, counted so, is never passed. Time and tokens may be passed by five calls at the most: the
 two kept back, the repair, and a repeat of the answer and of the repair. The reply that writes the notes is not asked
-again: when the cap cuts it, the answer is written from the notes there are. A budget is never extended inside a turn;
-the reader asks a follow-up, which starts from the workspace.
+again: when the cap cuts it, or it comes empty, the answer is written, or the fresh context opened, from the notes there
+are. A repeat at a step is a step like any other: the budgets are read before it, and with two calls left what is asked
+is the notes. A budget is never extended inside a turn; the reader asks a follow-up, which starts from the workspace.
 
 ### 7.4 Context
 
@@ -673,7 +690,7 @@ question already uses.
    §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the note is in the session's workspace, is not
    `plan.md` and is not deprecated; a deprecated note further down the chain is left out. A mark that fails is repaired
    as a citation that fails is. The stored answer keeps the mark, and beside it the service stores what the mark stood
-   for when it was checked: `inclusions[]` `{path, under, title, body, sources}`, one per note, `under` being the path
+   for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being the path
    of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the reference it
    names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored answer and its
    copies then hold one form of mark. The page and the export show that copy in the mark's place. Its size is bounded by
@@ -732,7 +749,7 @@ the reader, for whom every citation is one click from its text.
 | `navigation` | every graph tool | down: the turn fails before its first step, or a step's error is reported to the model, which may continue with other tools; a served run that changes during a turn: the next result's basis differs, the model is told once, and references resolve to successors |
 | `description` | through navigation's `describe` | a description is generating, or the corpus binds no `summary` profile: [Toolset §5.2](01-toolset-ssd.md#52-describe) |
 | `llm-gateway` | every model call; the route's window and output bound, read when a turn starts | rate-limited: waited for within the turn's time; refusal: the turn fails `content_rejected`; a route whose model changed: applies to the next turn, which is checked against the new window and not started if the profile does not fit it |
-| `coordinator` | reads the profile contracts only | — |
+| `coordinator` | reads the corpora's and the profiles' contracts, and registers its own profiles at its start | — |
 | the page | sessions, turns, the workspace | a stream that breaks: the page reads the turn and continues from its steps |
 
 ---
@@ -748,7 +765,7 @@ the reader, for whom every citation is one click from its text.
 | Secrets | the database credential of the role `agent`; the service token it presents to the gateway |
 | Database role | `agent`: all rights on the schema `agent`; `SELECT` on the views of `pipeline_api` (the corpora, their profiles and bindings; no text of a corpus is there) and the function that registers a profile; nothing else. [Existing] Grants are per schema |
 | External dependencies | PostgreSQL; `navigation-api`; `llm-gateway` |
-| Health | `/ready` when the database is reachable; navigation's and the gateway's states are reported, not required |
+| Health | `/ready` when the database is reachable and migrated; navigation and the gateway are not required, and a turn says which of them it cannot reach |
 
 The agent forwards the reader's identity headers to navigation, which authorises them as the proxy's. [Existing]
 Navigation checks no service token: the network is its boundary. The gateway's routes file gains the route `agent` and
@@ -766,13 +783,13 @@ services and inside none of them. What it is connected to:
 | out | `llm-gateway` | every model call, on the route `agent`. No provider and no model server is reached from this container |
 | out, where tracing is on | the telemetry collector | spans that hold sizes and counts ([Loop §2](07-loop-library.md#2-a-turns-trace-and-mlflow)) |
 
-Nothing else: no blob store, no other service's schema, no address outside the deployment (acceptance criterion 7).
-The proxy gains the path segment `agent` and sends it here, and its list of diagnostics gains the service. In the
-single-node packaging the service is one more container of the Compose file
-([11 §2.1](../ssd/infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), which starts and is ready
-without navigation or the gateway, whose states it reports. A second deployable of the service, a server that offers
-the graph tools to outside agents, is foreseen and not built
-([Toolset §6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)).
+Nothing else: no blob store, no other service's schema, no address outside the deployment (acceptance criterion 7). The
+proxy gains the path segment `agent` and sends it here, and its list of diagnostics gains the service. In the
+single-node packaging the service is one more container of the Compose file ([11
+§2.1](../ssd/infrastructure/11-deployment-operations-ssd.md#21-reference-packaging)), which starts and is ready without
+navigation or the gateway: a turn says which of them it cannot reach. A second deployable of the service, a server that
+offers the graph tools to outside agents, is foreseen and not built ([Toolset
+§6.1](01-toolset-ssd.md#61-the-same-tools-for-an-outside-agent)).
 
 ---
 
@@ -780,7 +797,7 @@ the graph tools to outside agents, is foreseen and not built
 
 | Level | Expectation |
 |---|---|
-| Unit | the loop against a scripted model: every request with `tool_choice = none` ends in the message of section 6.3, and a reply to it that is empty or that the cap cut is asked for once more and no more, after which an answer's request fails the turn and a repair's leaves the first answer, stored ungrounded; at a step with `auto` a cut or an empty reply is left out and asked again as a step of the budget, and a second in a row fails the turn; tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
+| Unit | the loop against a scripted model: every request with `tool_choice = none` ends in the message of section 6.3, and a reply to it that is empty or that the cap cut is asked for once more and no more, after which an answer's request fails the turn and a repair's leaves the first answer, stored ungrounded; at a step with `auto` a cut or an empty reply is left out and asked again as a step of the budget, and a second in a row fails the turn; one with two calls left asks for the notes, so `budget.steps` holds; one in place of the notes is not asked again; tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
 | Integration | a turn against a fixture corpus with the stub model: steps and ledger stored, notes written, answer cited; two replicas, one turn per session; a cancelled turn stops |
 | Contract | the API and its stream against `agent.openapi.yaml`; the gateway's chat with tools against its contract, with the stub and with the provider's adapter |
 | Failure | navigation down, the gateway down, rate-limited and refusing; a tool error mid-turn; a process stopped mid-turn |
@@ -790,7 +807,8 @@ Acceptance criteria:
 
 1. No answer, when it is stored, cites a reference outside its session's ledger or includes a note outside its
    session's workspace. What it included is stored with it, and no later write to a note changes a stored answer.
-2. No request of the agent's database role or service token changes a row outside the `agent` schema.
+2. No request of the agent's database role or service token changes a row outside the `agent` schema; the one exception
+   is the registration of the service's own profiles at its start.
 3. A turn never makes more model calls than `budget.steps` and three: the repair of an answer, and one repeat of the
    answer's request and of the repair's. It passes its time or token budget by at most five calls: the reply that writes
    the notes, the answer, and those three.
@@ -825,7 +843,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 | Risk | The model reads too much and notes too little, and a long turn ends on its token budget. Seen in steps per answer and notes per turn; answered by the prompt, then by lower `limits`. |
 | Risk | A list question spends its budget on reading a chunk to learn one line of it. Seen in steps and tokens per row of a list (RQ-7); answered by a snippet cut around the match (TQ-11 of the [Toolset](01-toolset-ssd.md#12-open-questions)), then by workers (AG-8). |
 | Risk | On a small window a turn is spent on hand-offs. Seen in hand-offs per answer and steps between them; answered by a profile with fewer tools, which shortens the prefix, then by a larger window. The rules of section 3.2 make a turn fit; they do not make it efficient. |
-| Risk | A model that has a small window may also drive nine tools badly: wrong tools, arguments that fail their schema, notes not written. That is AG-9's measurement and not the window's; the first gate inside increment A5 shows it. |
+| Risk | A model that has a small window may also drive nine tools badly: wrong tools, arguments that fail their schema, notes not written. That is AG-9's measurement and not the window's; the first live turns, at A5's second inner gate, show it. |
 | Risk | Entities split by spelling make a profile incomplete without a sign of it. The system text asks for the check; OQ-2 of the [Overview](00-agent-overview.md#11-open-questions) is the real answer. |
 | Risk | A capable model costs per question what a summary costs per hundred nodes. AG-9. |
 

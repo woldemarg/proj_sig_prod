@@ -14,8 +14,8 @@ between them. The proposal's Phase 4 included answer synthesis and a query route
 specification kept both out as open question O-6 ([01 §16](../01-target-architecture.md#16-open-questions)).
 
 Constraint K2 ([00 §7](../00-system-architecture-overview.md#7-key-architectural-constraints)) says that no model other
-than the question embedder runs at query time. It was written of retrieval: the graph walk and the rerankers tried in
-the prototype did not beat the bridge query.
+than the question embedder runs at query time. It was written of retrieval: the graph walks tried in the prototype did not
+beat the bridge query.
 
 What an agent needs of the graph is built, and serves the map as well: descriptions with sources, a scope with its read
 operations, and tool calling in the gateway.

@@ -305,7 +305,7 @@ Eight families of question. [Flows](05-reference-flows.md) walks one of each thr
 | Chain | from one thing to what other documents tie to its parts, through text that holds no entity for them | search, and the words of the text |
 | Roster | everything of one kind that the documents tie to one thing, each with what it is to it: a list that may run to hundreds of rows | the entity layer, page by page; the text for each row |
 | Comparison | one thing described in several places or at several times: do the descriptions agree, and which is current | the thing's names, designations and subject; the documents' dates |
-| Follow-up | a further question in the same session | the workspace |
+| Follow-up | a further question in the same session | the workspace, and the session's earlier questions and answers |
 
 ---
 

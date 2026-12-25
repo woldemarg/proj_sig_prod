@@ -32,13 +32,12 @@ The loop as a graph, one node per state of the loop in Runtime §7.2:
 flowchart LR
     ST(["question<br/>(the profile fits)"]) --> OP["open<br/>prefix, opening, step 0"]
     OP --> MD["model<br/>one call to the gateway"]
-    MD -->|"tool calls"| TL["tools<br/>the step's bound, the ledger,<br/>notices and requests"]
+    MD -->|"tool calls; or no answer,<br/>to be asked again"| TL["tools<br/>the calls, if any, the step's bound,<br/>the ledger, notices and requests"]
     TL --> MD
-    MD -->|"tool calls, after a request<br/>to write the notes"| NT["notes only"]
+    MD -->|"any other reply, after a<br/>request to write the notes"| NT["notes only"]
     NT -->|"hand-off"| RO["open again<br/>from the workspace"]
     RO --> MD
     NT -->|"a budget's end,<br/>or two calls left"| AN["answer<br/>from the notes, no tools"]
-    MD -->|"cut, or empty:<br/>once more"| MD
     MD -->|"text that finished,<br/>no tool calls"| CK["check<br/>the sources, one repair"]
     AN --> CK
     CK --> FN(["store, end"])
@@ -124,7 +123,7 @@ Alternatives considered for the runtime:
 | The loop written by hand, this set's earlier choice | Near equal for the first version, with no dependency: a turn's trace would be marked by hand, span by span ([section 2](#2-a-turns-trace-and-mlflow)). Workers, a pause and a stored turn would each be built here, and they are the roadmap's parts that a runtime changes the cost of |
 | Pydantic AI | [Reference, S6] The nearest alternative, read from its package and its interface and not run. Version 2.84, MIT. A ready agent loop that is neutral to the provider: it takes a model client of one's own, has limits of its own on requests, tool calls and tokens, and reaches a stored run through another engine (Temporal, DBOS and others). It is lighter: 8 packages over a service's 21. Not taken: its loop is ready-made, so the hand-off in two steps, the bound on a step and a budget's end would be fitted into another's loop, where a graph makes each a node of this service; a stored run means one more engine, with a store or a service of its own; and its second major version came nine months after its first. MLflow's package holds a tracing integration for it too. What the later parts need of it, workers that are gathered and a turn that waits, was not examined. The second choice if the graph library proves a burden |
 | A durable-execution engine under a loop written by hand (Temporal, DBOS) | It answers one later part, a turn that survives a restart, and nothing of the first version. The system already keeps durable work as jobs in PostgreSQL ([ADR 0003](../ssd/adr/0003-orchestration-and-messaging.md)), and a turn asked again starts from its notes with no engine. Read from their package pages only |
-| A provider's own agent kit, or its hosted loop | Built around one provider's interface, where here the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)) and the model may be one with a small window on another server (AG-12). On the package index the two kits looked at are at version 0.x, one of them marked alpha. The row "A hosted agent loop" above gives the rest |
+| A provider's own agent kit, or its hosted loop | Built around one provider's interface, where here the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)) and the model may be one with a small window on another server (AG-12). On the package index the two kits looked at are at version 0.x, one of them marked alpha. The row "A hosted agent loop" of Runtime §11 gives the rest |
 | Another ecosystem's graph or workflow runtime (Google's ADK, Microsoft's Agent Framework, LlamaIndex Workflows) | Not compared in depth: each was read from its package page only, and none is in use in this repository |
 
 ---

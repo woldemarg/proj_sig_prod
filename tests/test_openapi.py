@@ -155,7 +155,7 @@ def test_the_generated_openapi_equals_the_committed_contract_for_the_implemented
         assert generated["operations"][operation] == expected, operation
 
 
-@pytest.mark.parametrize("service", LATER)
+@pytest.mark.parametrize("service", sorted(path.name.split(".")[0] for path in CONTRACTS.glob("*.openapi.yaml")))
 def test_the_contract_marks_only_the_operations_of_later_stages(service: str) -> None:
     doc = yaml.safe_load((CONTRACTS / f"{service}.openapi.yaml").read_text(encoding="utf-8"))
     later = sorted(

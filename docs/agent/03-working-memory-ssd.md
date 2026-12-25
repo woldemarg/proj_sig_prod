@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Proposed |
+| **Status** | Accepted on 2026-12-25 with [the plan that builds it](../plans/agent-service.md); the library of section 9 stays open (AG-10) |
 | **Owner** | `agent` |
 | **Decisions** | AG-6, AG-10 in [Overview §10](00-agent-overview.md#10-decision-register) |
 | **Built** | with the agent service: [Roadmap §3](06-roadmap.md#3-the-increments), increment A5 |
@@ -73,9 +73,9 @@ nodes/<slug>.md                what was learned about one domain, community or t
   The root index carries the format's version. In an opening it is bounded: the newest lines that fit the profile's
   `context.index_chars`, then a count of the older notes by folder
   ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)); `view` shows it whole and `search` finds in it.
-- **`log.md`** is rendered from the turn's steps ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)):
-  a dated entry per step with the tool, the shape of its input and the counts of its result. No corpus text. It is what
-  a fresh context reads to learn what was already done.
+- **`log.md`** is rendered from the turn's steps ([Runtime §5](04-agent-runtime-ssd.md#5-data-model-and-persistence)): a
+  dated entry per tool call with the tool, the shape of its input and the counts of its result. No corpus text. It is
+  what a fresh context reads to learn what was already done.
 - **`plan.md`** is the one note every session has. The loop creates it with the question; the model keeps in it the
   sub-questions it raised, what it covered and what is left. For a sweep over forty domains it is the list of domains
   with a mark on each: found; looked and found nothing; not visited. The answer reports the three apart
@@ -109,7 +109,7 @@ sources:
   - {id: c4410, resource: "chunk:4410", title: "<title of its document>"}
 generated: {by: "agent:<agent profile id>", at: "2026-12-22T10:14:05Z"}
 status: draft
-basis: {epoch: 118, run_id: 42}
+basis: {epoch: 118, run_id: "5f0c2c1e-8a57-4d0e-9d6b-3b8f0a1c7d42"}
 scope: {"all": [{"mentions": ["entity:5512"]}, {"mentions": ["entity:871"]}]}
 ---
 
@@ -165,7 +165,7 @@ Rules:
   notes of one row each would serve the index and nothing else: after a hand-off, and at a budget's end, the answer
   is written from the notes themselves, within a bound ([Runtime §7.4](04-agent-runtime-ssd.md#74-context)), so what
   the answer needs must sit in few of them.
-- **An answer keeps what it included.** A table note that an answer includes is copied, body and sources, into the
+- **An answer keeps what it included.** A table note that an answer includes is copied, its title and body, into the
   stored answer ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)), its footnote marks written as
   references: two notes of a chain may give one id to two chunks. The note stays free to
   grow, to be renamed or to be deprecated in a later turn, and no stored answer changes with it.

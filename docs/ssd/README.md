@@ -81,7 +81,8 @@ docs/ssd/
 │   ├── coordinator.openapi.yaml
 │   ├── ingestion.openapi.yaml
 │   ├── navigation.openapi.yaml
-│   └── description.openapi.yaml
+│   ├── description.openapi.yaml
+│   └── agent.openapi.yaml
 └── tools/
     └── check-contract-names.mjs               consistency check for this folder
 ```

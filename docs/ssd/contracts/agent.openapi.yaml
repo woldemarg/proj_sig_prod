@@ -112,8 +112,8 @@ paths:
       operationId: createSession
       x-implemented-in: A5.1
       description: >
-        Opens a session. Errors: `conflict` (the corpus binds no `agent` profile; or the key was used with another
-        request), `not_found` (no such corpus).
+        Opens a session. Errors: `conflict` (the corpus binds no `agent` profile, `details` giving the `kind`; or the
+        key was used with another request), `not_found` (no such corpus).
       security:
         - userId: []
           userRoles: []
@@ -198,10 +198,12 @@ paths:
         `answer` (`Answer`), and last `done` (`TurnEnd`: the turn is `answered` or `cancelled`) or `error`
         (`ErrorResponse`: it is `failed`). From package A5.11 also `delta` (`TurnDelta`: text of a reply as it is
         written; the reply's own `think`, `say` or `answer` event replaces it, and so does a `mark` of the same `call`
-        with the code `again` or `repair`, which takes it back). A reader ignores an event it does not know. A
+        with the code `again` or `repair`, which takes it back; text that nothing has replaced when `done` or `error`
+        comes is dropped, since the stored turn does not hold it). A reader ignores an event it does not know. A
         comment line comes after 15 seconds without an event. Errors before the turn starts: `invalid_request`,
-        `not_found`, `conflict` (a turn of the session is running; the corpus binds no `agent` profile; the profile
-        does not fit the window of the route's model, `details` naming the rule and its numbers), `rate_limited` (as
+        `not_found`, `conflict` (a turn of the session is running, `details` giving its `turn_id`; the corpus binds no
+        `agent` profile, `details` giving the `kind`; the profile does not fit the window of the route's model,
+        `details` naming the `rule` with its numbers; or the key was used with another request), `rate_limited` (as
         many turns run as the deployment allows), `dependency_unavailable` (the gateway cannot be reached, or serves
         no route for the agent).
       security:
@@ -356,8 +358,8 @@ components:
     Cursor:
       name: cursor
       in: query
-      description: The `next_cursor` of the page before.
-      schema: { type: string, maxLength: 200 }
+      description: Opaque; the `next_cursor` of the page before.
+      schema: { type: string, pattern: '^[0-9]{1,18}\.[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -488,7 +490,9 @@ components:
       type: object
       description: >
         A question and what became of it. `steps` is the turn's transcript in order; a stored turn and a stream hold
-        the same rows. `answer` stands with the state `answered`, `error` with `failed`.
+        the same rows. `answer` stands with the state `answered`, `error` with `failed`: its `details.reason` tells
+        apart what one code covers, `no_answer` (two replies in a row that were none) and `interrupted` (the process
+        that ran the turn stopped).
       required: [turn_id, session_id, question, state, agent_profile, budget, basis, steps, answer, usage, error,
         started_at, finished_at]
       properties:
@@ -590,8 +594,8 @@ components:
       type: object
       description: >
         A tool call: its input as the model gave it, and what came back by its counts and references, never its text.
-        `started` is seen in a stream only.
-      required: [seq, call, kind, at, tool, input, outcome, counts, refs, result_chars, duration_ms]
+        `started` is seen in a stream only; `error` stands with the outcome `error`.
+      required: [seq, call, kind, at, tool, input, outcome, error, counts, refs, result_chars, duration_ms]
       properties:
         seq: { type: integer, minimum: 0 }
         call: { type: integer, minimum: 0 }
@@ -600,6 +604,10 @@ components:
         tool: { type: string }
         input: { type: object }
         outcome: { type: string, enum: [started, ok, error] }
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/StepError'
+            - type: 'null'
         counts:
           type: object
           description: The result's sizes by name, such as `results`, `chunks`, `documents`.
@@ -610,15 +618,28 @@ components:
             $ref: '#/components/schemas/StepRef'
         result_chars: { type: integer, minimum: 0 }
         duration_ms: { type: integer, minimum: 0 }
+    StepError:
+      type: object
+      description: >
+        Why a call failed. `code` is the common one (10 §7) of an answer that navigation refused or did not give, or the
+        name of the rule that a call broke here, such as `unknown_tool`, `invalid_arguments` or a rule of the notes.
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
     StepRef:
       type: object
-      description: A reference the result returned; `read` when its text was returned too, and it may be cited for it.
-      required: [ref, read, title]
+      description: >
+        A reference the result returned; `read` when its text was returned too, and it may be cited for it. `document` is
+        a chunk's, and null for any other. A reader opens a document by a chunk of it, so one listed with no chunk read
+        has nothing to open yet.
+      required: [ref, read, title, document]
       properties:
         ref:
           $ref: '#/components/schemas/Ref'
         read: { type: boolean }
         title: { type: [string, 'null'] }
+        document: { type: [string, 'null'], pattern: '^document:[0-9a-f-]{36}$' }
     MarkStep:
       type: object
       description: >
@@ -665,9 +686,9 @@ components:
     Citation:
       type: object
       description: >
-        One reference under its number. `document` is the document of a cited chunk; `chunk_id` the chunk a reader
-        opens: the chunk itself, or for a document the first of its chunks that the session read; both are null for a
-        node or an entity.
+        One reference under its number. `document` is the document of a cited chunk, or the cited document itself;
+        `chunk_id` the chunk a reader opens: the chunk itself, or for a document the first of its chunks that the
+        session read; both are null for a node or an entity.
       required: [n, ref, title, document, chunk_id]
       properties:
         n: { type: integer, minimum: 1 }
@@ -680,17 +701,14 @@ components:
       type: object
       description: >
         A note as it stood when the answer included it. `under` is the path of the mark it stands for; the notes
-        that continue the marked one follow it. Its body cites by reference, as the answer does.
-      required: [path, under, title, body, sources]
+        that continue the marked one follow it. Its body cites by reference, as the answer does, and the answer's
+        `citations` number its references too.
+      required: [path, under, title, body]
       properties:
         path: { type: string }
         under: { type: string }
         title: { type: string }
         body: { type: string }
-        sources:
-          type: array
-          items:
-            $ref: '#/components/schemas/Source'
     Source:
       type: object
       required: [id, resource, title]
@@ -712,7 +730,8 @@ components:
     Note:
       type: object
       description: >
-        A note, its front matter as fields. `body` is Markdown in which every source is cited by its reference; the
+        A note, its front matter as fields, less what every note of the first version has alike: `generated` and
+        `verified` are in the archive's files. `body` is Markdown in which every source is cited by its reference; the
         archive keeps the footnotes as the model wrote them, with their definitions.
       required: [path, type, title, description, status, updated_at, resource, tags, sources, scope, basis, continues,
         body]

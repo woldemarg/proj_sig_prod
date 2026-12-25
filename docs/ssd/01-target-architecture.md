@@ -623,6 +623,7 @@ Each is recorded as an ADR with its trade-offs and the conditions for reconsider
 | Model relationship management | descriptions and their reconciliation as a dedicated service; latent relations in `graph`; model-version reprocessing in the coordinator | a single "model" service for all three; no dedicated component | [0009](adr/0009-model-relationship-and-reconciliation-scope.md) |
 | Graph navigation | read-only backend plus separate web application; relational traversal | front end querying the database; graph extension from the start | [0010](adr/0010-graph-navigation-and-visualisation.md) |
 | Identity and reprocessing | stable ids on natural keys; immutable profiles; campaigns | positional ids; mutable configuration | [0011](adr/0011-identifiers-profiles-and-reprocessing.md) |
+| Question answering | an agent as a service of its own, a client of navigation and the gateway | synthesis inside navigation; a router over fixed retrieval paths; no answers at all | [0012](adr/0012-question-answering-agent.md) |
 
 ---
 
