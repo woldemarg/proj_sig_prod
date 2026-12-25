@@ -146,6 +146,7 @@ c  = context.chars_per_token
 O  = limits.output_tokens                 the most one reply adds, thinking included
 S  = limits.step_chars / c                the most the results of one step add
 F  = the tools and the system text, in tokens
+R  = 1,200 characters / c                 the request to repair an answer (section 7.5)
 Op = the largest opening: (a question + card_chars + index_chars + plan.md + the log's tail + recall_chars) / c
 ```
 
@@ -153,9 +154,9 @@ a profile fits when four rules hold:
 
 | # | Rule | So that |
 |---|---|---|
-| 1 | `handoff_tokens + S + 3·O ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
+| 1 | `handoff_tokens + S + 3·O + R ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
 | 2 | `F + Op + S + O ≤ handoff_tokens` | a fresh context holds at least one full step before the next hand-off |
-| 3 | `F + (a question + plan.md + index_chars + notes_chars + recall_chars) / c + 2·O ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
+| 3 | `F + (a question + plan.md + index_chars + notes_chars + recall_chars) / c + 2·O + R ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
 | 4 | `O ≤` the route's `max_tokens` | the gateway accepts the request ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)) |
 
 The agent checks the four when a turn starts. `F` is estimated from the tools and the system text it is about to
@@ -178,9 +179,9 @@ run:
 | `context.recall_chars` | 6,000 | 3,000 | 2,000 |
 | `context.notes_chars` | 160,000 | 64,000 | 24,000 |
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
-| tokens to spare under rule 1 | 8,727 | 1,091 | 773 |
+| tokens to spare under rule 1 | 8,182 | 545 | 227 |
 | tokens to spare under rule 2 | 69,273 | 4,636 | 591 |
-| tokens to spare under rule 3 | 89,909 | 12,364 | 3,727 |
+| tokens to spare under rule 3 | 89,364 | 11,818 | 3,182 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn works with room to spare**: a step may return 24,000 characters, and a fresh context
@@ -344,11 +345,12 @@ Rules:
   text is asked for once more.
 - **One repeat for each request with `none`.** A reply to it is no answer when it holds no text, or when the cap cut it:
   in each empty one that the gate saw the model had thought until the cap. Either way the reply is left out and the same
-  request goes once more, its message still last, for a cut one with the higher cap of the rule above. There is no other
-  repeat beside this one. It is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply
-  is no answer either, an answer and a repair differ. Without an answer there is nothing to store: the turn fails,
-  retryable, and the notes it wrote stay. Without a repair the first answer is there: that is the second miss of section
-  7.5, and it is stored ungrounded.
+  request goes once more, its message still last, for a cut one with the higher cap of the rule above, which a repair
+  has from its start, since the answer it writes again may have needed it. There is no other repeat beside this one. It
+  is not counted in `budget.steps`, as the repair is not (section 7.3). When the second reply is no answer either, an
+  answer and a repair differ. Without an answer there is nothing to store: the turn fails, retryable, and the notes it
+  wrote stay. Without a repair the first answer is there: that is the second miss of section 7.5, and it is stored
+  ungrounded.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -643,9 +645,9 @@ after a hand-off, has only what it opened: the system text asks it to open the n
 which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only when its
 prompt is at most `handoff_tokens`. The step it opens adds a reply and the results of a step, so the next prompt is at
 most `handoff_tokens + O + S`, and its reply, the notes, adds `O`. If the model answers there instead, the answer and
-its one repair add `2·O`. That is rule 1 of section 3.2; rule 3 is the same count for the context of a budget's end. A
-repeat adds nothing, since the reply it replaces is left out (section 6.3). Neither depends on what the model chooses to
-ask for.
+its one repair add `2·O`, and the request for the repair `R`. That is rule 1 of section 3.2; rule 3 is the same count
+for the context of a budget's end. A repeat adds nothing, since the reply it replaces is left out (section 6.3). Neither
+depends on what the model chooses to ask for.
 
 [Reference] A provider can clear old tool results or summarise earlier turns on its side. Neither is used: the
 gateway keeps the agent provider-neutral, and a hand-off through the workspace is the same mechanism a follow-up
@@ -655,9 +657,10 @@ question already uses.
 
 1. The model's final text cites inline, by reference in navigation's forms: `[chunk:1203]`, `[document:<uuid>]`,
    `[community:7]`. A bracket holds one reference, or several separated by commas, each a citation of its own. A bracket
-   that holds a reference and something else, or numbers alone (`[3]`, `[1, 2]`), is a mark that fails, and so is a
-   footnote mark (`[^c1203]`) in an answer. Any other bracket is text and is left alone: a Markdown link, a year, a
-   word.
+   that holds a reference and something else, a bracket of its own among them, or numbers alone (`[3]`, `[1, 2]`), is a
+   mark that fails, and so is a footnote mark (`[^c1203]`) in an answer. Each part between commas is checked by itself.
+   Any other bracket is text and is left alone: a Markdown link, a year, a word. So a chunk's number without its kind is
+   seen as a mark, but for one between 1000 and 2999, which cannot be told from a year.
 2. The service checks every citation. The same table is the rule for a source of a note
    ([Memory §5](03-working-memory-ssd.md#5-a-note)):
 
@@ -671,16 +674,20 @@ question already uses.
    is cited by its chunk or its document, which must have been read. So a statement of how much, or of nothing
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
-3. A mark that fails takes one repair: the model is told which, and answers
-   again with `tool_choice = none`; the message says so, and a reply that is no answer is asked for once more (section
-   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all: the failing marks
-   are removed from the last answer there is, and it is stored with `grounded: false` and their count.
-4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
-   client. Beside it the service stores `citations[]` `{n, ref, title, document?, chunk_id?}`, the valid references
-   numbered in order of first appearance. `chunk_id` is the chunk a reader opens: the chunk itself, or for a document
-   the first of its chunks the session read; a node or an entity has none and is opened as such; those of an included
-   note (point 7) follow the mark that includes it, taken from the copy stored with the answer. The numbers are the
-   page's: it shows each reference as `[n]`, a link that opens the chunk in its document.
+3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
+   gave it, it is no reference), in 1,200 characters at the most, and answers again with `tool_choice = none`; the
+   message says so, and a reply that is no answer is asked for once more (section 6.3). A second miss is a repaired
+   answer that fails the check again, or no repaired answer at all, because the reply was none, held its marks without
+   the answer, or the gateway failed: an answer is not lost for its marks. The failing marks are removed from the last
+   answer there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by
+   itself; those of a bracket that hold stay in it.
+4. The stored `answer` keeps the references where the model wrote them, those of one bracket separated by a comma and a
+   space: they stay valid in an export and for another client. Beside it the service stores `citations[]` `{n, ref,
+   title, document?, chunk_id?}`, the valid references numbered in order of first appearance. `chunk_id` is the chunk a
+   reader opens: the chunk itself, or for a document the first of its chunks the session read; a node or an entity has
+   none and is opened as such; those of an included note (point 7) follow the mark that includes it, taken from the copy
+   stored with the answer. The numbers are the page's: it shows each reference as `[n]`, a link that opens the chunk in
+   its document.
 5. An answer without a citation is stored as it is, with `citations: []`; the page shows that it names no source.
 6. **What was not found.** An answer to a question about the whole corpus says where it looked: the parts where it
    found something, the parts it checked and found nothing in, and the parts it did not reach, from the marks of

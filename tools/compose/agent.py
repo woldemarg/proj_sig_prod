@@ -7,6 +7,7 @@ host once the first run's walk has loaded its corpus, whose agent's model is the
 - The administrator binds the corpus to the service's profile for the largest window, beside its other profiles.
 - A reader opens a session, asks, and reads the turn's stream to its end: the turn is answered, its first call finds
   passages, and every call that began has ended.
+- Its answer cites a passage that a search gave it, and nothing was taken out of it.
 - The turn read again holds the rows, the answer and the usage of the stream.
 - The same key gives the same turn and its events again.
 - A second question's turn is cancelled while it runs, and has no answer.
@@ -76,6 +77,10 @@ def main() -> int:
     assert calls[0]["tool"] == "search" and calls[0]["counts"]["results"] > 0 and calls[0]["refs"], calls[0]
     assert (stored["state"], stored["answer"]) == ("answered", events[-2][1]) and stored["answer"]["text"], stored
     assert (stored["usage"], stored["basis"]) == (events[-1][1]["usage"], events[-1][1]["basis"]), stored
+    given = {ref["ref"]: ref for row in calls for ref in row["refs"]}
+    [cited] = stored["answer"]["citations"]
+    assert stored["answer"]["grounded"] and stored["answer"]["removed"] == 0, stored["answer"]
+    assert given[cited["ref"]]["read"] and cited["ref"] == f"chunk:{cited['chunk_id']}" and cited["title"], cited
     model = stored["usage"]["calls"]
     print(f"answered in {took:.1f} s: {model} model calls, {len(rows)} rows, {len(calls)} of them tool calls")
     print("calls: " + ", ".join(f"{row['tool']} {(row['error'] or {'code': 'ok'})['code']}" for row in calls))

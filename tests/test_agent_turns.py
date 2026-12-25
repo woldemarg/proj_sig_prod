@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from agenttest import BASIS, EMPTY, LOOK, Model, calls, graph, says, small, valid
+from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, Model, calls, extract, found, graph, says, small, valid
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
@@ -150,6 +150,28 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
         assert [turn["question"] for turn in seen["turns"]] == ["What is said of A?", "And of B?"]
         assert (seen["turns"][0]["turn_id"], seen["turns"][0]["state"]) == (opened["turn_id"], "answered")
         assert 'ig_agent_turns_answered{corpus_id="c"} 2' in client.get("/metrics").text
+
+
+def test_an_answer_cites_what_its_session_was_given_and_nothing_else(url: str, session: str) -> None:  # criterion 1
+    def reads(path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return found() if path == "search" else extract("The text.", 2)
+
+    cites = f"So it is [chunk:1, {DOCUMENT['ref']}]."
+    script = [calls(("read", {"refs": ["chunk:2"]}), say="I read."), says("Read [chunk:2]."), LOOK, says(cites)]
+    with served(url, Model(*script), answer=reads) as client:
+        ended(client, session, begun(client, session))
+        answer = ended(client, session, begun(client, session))["answer"]
+        assert (answer["text"], answer["grounded"], answer["removed"]) == (cites, True, 0)
+        told = [(one["ref"], one["title"], one["document"], one["chunk_id"]) for one in answer["citations"]]
+        title, ref = DOCUMENT["title"], DOCUMENT["ref"]
+        assert told == [("chunk:1", title, ref, 1), (ref, title, ref, 2)]  # the first read, in the turn before
+
+        other = client.post(SESSIONS, json={}, headers={"Idempotency-Key": "s"}).json()["session_id"]
+        turn = ended(client, other, begun(client, other))
+        assert [step["code"] for step in turn["steps"]] == ["repair"] and turn["usage"]["calls"] == 2
+        answer = turn["answer"]
+        assert (answer["text"], answer["citations"]) == ("So it is.", [])
+        assert (answer["grounded"], answer["removed"]) == (False, 2)
 
 
 def test_a_question_is_one_reader_s_and_holds_what_can_be_sent(url: str, session: str) -> None:
@@ -408,6 +430,16 @@ def test_a_gateway_out_of_reach_for_the_turn_s_time_ends_it_and_it_may_be_asked_
     with served(url, lambda body: dict(down)) as client:
         error = ended(client, session, begun(client, session))["error"]
     assert (error["code"], error["retryable"]) == ("dependency_unavailable", True)
+
+
+def test_an_answer_is_kept_where_the_gateway_refuses_its_repair(url: str, session: str) -> None:
+    refused = {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}
+    model = Model(LOOK, says("A is so [chunk:1], and B [chunk:77]."))
+    with served(url, lambda body: dict(refused) if len(model.sent) == 2 else model(body)) as client:
+        turn = ended(client, session, begun(client, session))
+    answer = turn["answer"]
+    assert (turn["state"], answer["grounded"], answer["removed"]) == ("answered", False, 1)
+    assert answer["text"] == "A is so [chunk:1], and B."
 
 
 # The lease.
