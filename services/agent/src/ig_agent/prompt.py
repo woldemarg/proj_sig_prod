@@ -64,13 +64,13 @@ may explain it. What is current is what the newest dated documents say: say as o
         (
             EVERY,
             """\
-Text is long and your working space is not: when it is full, you go on from your notes alone. A question that a few
-steps answer needs no note. In a longer task write down what the answer needs as you find it, with its sources, and
-keep `plan.md` current: what you found and where, where you looked and found nothing, and what is left. A list
-gathered over many steps is one note with a row for each item, each row with its source. Open the notes that an answer
-rests on before you write it. Where the answer is to show such a table, put the path of its first note in double
-square brackets on a line of its own, like [[findings/table.md]]: its rows stand there, and those of the notes that
-continue it, so do not write them again.
+What you read is gone when your working space is full, and once you have answered: only your notes are left, and the
+next question starts from them. Unless one reading answers the question, keep them as you go: with your next calls send
+one of `notes`, what the answer needs of the text just read, with its sources, and keep `plan.md` current: what you
+found and where, where you found nothing, what is left. A list is one note with a row for each item, each with its
+source. Open a note the answer rests on if you no longer see it. To show such a table in the answer, put the path of
+its first note in double square brackets alone on a line, [[findings/table.md]]: its rows stand there, and those of the
+notes that continue it. Do not repeat them.
 
 Cite where a statement comes from, right after it, by the reference as a tool gave it, in square brackets: [chunk:1203],
 or several at once, [chunk:1203, chunk:88]. Cite only what you have read, and in a note as in an answer. What you say of
@@ -113,4 +113,8 @@ REPAIR = (
 EMPTY = "Your last reply was empty. Go on: call a tool, or answer the question."
 CROWDED = "The last calls were not run: the results of one reply share a bound. Ask for fewer at once."
 MOVED = "The collection has been brought up to date since: numbers you read before may differ."
+KEEP = (
+    "You have read twice and written nothing down. With your next calls send one of `notes`: what the answer needs of"
+    " all you have read, each statement with its source, [chunk:1203]."
+)
 LEFT = "Left for this question: {steps} replies, {seconds} seconds, {tokens} tokens."

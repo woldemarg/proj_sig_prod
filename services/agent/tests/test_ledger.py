@@ -5,7 +5,7 @@ import time
 import uuid
 
 import pytest
-from ig_agent.ledger import Ledger
+from ig_agent.ledger import Ledger, bracketed
 from ig_agent.transcript import StepRef
 
 A, B, C = (f"document:{uuid.UUID(int=n)}" for n in (10, 11, 12))
@@ -34,6 +34,27 @@ def test_a_mark_is_numbered_as_it_comes_first_with_what_a_reader_opens() -> None
         (5, "community:2", "Topic", None, None),
         (6, "concept:9", "Told of", None, None),
     ]
+
+
+def test_a_run_of_chunks_is_each_of_them() -> None:
+    found = LEDGER.checked("One [chunk:3-4]. Two [entity:7, chunk:3 – chunk:4].")
+    assert (found.text, found.failed) == ("One [chunk:3, chunk:4]. Two [entity:7, chunk:3, chunk:4].", [])
+    assert bracketed("One (chunk:3-4), or chunk:3–4.") == "One ([chunk:3-4]), or [chunk:3–4]."
+    assert LEDGER.checked("One [chunk:3-5].").failed == [("chunk:5", "not read")]  # each is held to the rule
+    for odd in ("chunk:4-3", "chunk:3-3", "chunk:3-13", "chunk:3-", "entity:7-8"):  # ten chunks at the most
+        assert LEDGER.checked(f"One [{odd}].").failed == [(odd, "no reference")]
+    long = Ledger(StepRef(ref=f"chunk:{n}", read=True, title=None, document=A) for n in range(3, 13))
+    assert len(long.checked("One [chunk:3-12].").cited) == 10
+
+
+def test_a_reference_outside_a_mark_is_given_its_brackets_and_a_mark_stays_as_it_is() -> None:
+    text = f"Most (community:2, 90 passages) name entity:7. So does {A}; see [chunk:3, chunk:4] and [see chunk:3]."
+    assert bracketed(text) == (
+        f"Most ([community:2], 90 passages) name [entity:7]. So does [{A}]; see [chunk:3, chunk:4] and [see chunk:3]."
+    )
+    assert bracketed(bracketed(text)) == bracketed(text)
+    for said in ("community:02 or subchunk:3", "chunk:3a, chunk:", "at https://a.b/chunk:3", "document:88", ""):
+        assert bracketed(said) == said
 
 
 @pytest.mark.parametrize(

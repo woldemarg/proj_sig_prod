@@ -22,7 +22,7 @@ from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
 from ig_agent import catalogue, prompt, workspace
-from ig_agent.ledger import Checked, Ledger
+from ig_agent.ledger import Checked, Ledger, bracketed
 from ig_agent.navigation import Navigation, Reader
 from ig_agent.opening import LAST, TITLED, Earlier, closing, opening
 from ig_agent.profile import REPAIR, Profile
@@ -324,6 +324,14 @@ def results(runtime: Runtime[Turn], state: State) -> list[Result]:
     return found
 
 
+def unkept(history: list[Message]) -> bool:
+    """Whether the last reply of a context is the second that reads, and none of them has written a note."""
+    called = [{call["function"]["name"] for call in message.get("tool_calls") or []} for message in history]
+    return (
+        "read" in called[-1] and sum("read" in names for names in called) == 2 and "notes" not in set().union(*called)
+    )
+
+
 def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: list[str]) -> dict[str, Any]:
     """The next request: `more` appended, and the loop's own `lines` after it. Where a budget ended, or a fresh context
     is due, they say that the next reply is to write the notes."""
@@ -341,6 +349,8 @@ def onward(state: State, runtime: Runtime[Turn], more: list[Message], lines: lis
         change["noticed"] = state["noticed"] | near
         marks.append(turn.mark(usage, "notice", {f"{name}_left": left for name, left in turn.left(usage).items()}))
         lines = [*lines, prompt.LEFT.format(**turn.left(usage))]
+    elif unkept(state["history"]):
+        lines = [*lines, prompt.KEEP]
     keep(runtime, usage, state["basis"], *marks)
     said = "\n".join(lines)
     if more and said:  # a message of its own after the results would teach the model to end its turn there (§6.3)
@@ -459,7 +469,7 @@ def check(state: State, runtime: Runtime[Turn]) -> Command[Literal["repair", "__
     """The turn's answer, kept once each of its marks names what the session's tools gave, or a note of it (§7.5). One
     that does not is repaired once; what fails after that is taken out, and the answer says so."""
     turn, ledger = runtime.context, Ledger(runtime.context.store.refs())
-    found, copies = turn.notes.checked(state["reply"]["content"], ledger)
+    found, copies = turn.notes.checked(bracketed(state["reply"]["content"]), ledger)
     if found.failed and not state["failed"]:
         return Command(goto="repair", update={"failed": (found, copies)})
     if state["failed"] and found.bare:  # the marks came back without their answer

@@ -648,10 +648,11 @@ components:
     Answer:
       type: object
       description: >
-        The stored answer and the data of an `answer` event. `text` is Markdown and keeps the references where the model
-        wrote them, in square brackets, one or several separated by a comma and a space; a line that holds only a note's
-        path in double square brackets stands for the copies of `inclusions` from that path on. `grounded` is false when
-        marks that failed the check were removed, `removed` of them; `partial` says that a budget ended the turn.
+        The stored answer and the data of an `answer` event. `text` is Markdown and holds the references where the model
+        wrote them, each in square brackets, one or several separated by a comma and a space; a line that holds only a
+        note's path in double square brackets stands for the copies of `inclusions` from that path on. `grounded` is
+        false when marks that failed the check were removed, `removed` of them; `partial` says that a budget ended the
+        turn.
       required: [text, citations, inclusions, notes, grounded, removed, partial]
       properties:
         text: { type: string }

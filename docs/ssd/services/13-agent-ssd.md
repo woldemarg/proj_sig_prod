@@ -257,7 +257,8 @@ Navigation silent for thirty seconds is `upstream_timeout`, and an answer that i
 - **The loop's own lines** (`ig_agent.prompt`) stand at the end of the last result of a step, never in a message of
   their own after it, and are a message where a reply was left out and there is no result ([08
   §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)): what is left of the budgets once the notice share of any is
-  spent, that calls were not run, that the graph moved on, and the request to write the notes.
+  spent, that calls were not run, that the graph moved on, that a second reading ended with nothing written down, and
+  the request to write the notes.
 - **The budgets** are read before each request with `auto`. Of the steps two are kept, for the reply that writes the
   notes and for the answer, so a turn makes `budget.steps` calls and three more at the most: a repeat of the answer's
   request, the repair, and its repeat. A call begun before the turn's time ended is waited for, and of a step's calls
@@ -314,6 +315,10 @@ the session's steps, those of its earlier turns first: every reference a tool ga
   word, a note's path, numbers that all have a year's four digits, and one that its paragraph does not close. The
   brackets are read in one pass, so a mark inside another or over two lines is not missed, and the time grows with the
   length alone.
+- **Two forms are written out before the check**, as a model writes them on its own. A run of neighbours,
+  `chunk:12-15`, at most ten, stands for each chunk in it. In an answer a whole reference that stands outside a mark,
+  bare or in round brackets, is given its own: a reader opens it and it is held to the rule. A note's bare reference is
+  text, since a plan names what is still to be read.
 - **It holds** part by part, between commas. A part holds when it is a reference in navigation's forms and in the
   ledger: a chunk with its text, a document with the text of a chunk of it, a node by any tool that gave it.
 - **It fails** as `not read`, `given by no tool` or `no reference`. The model is told each part that failed once, by its

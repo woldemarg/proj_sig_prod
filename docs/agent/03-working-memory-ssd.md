@@ -267,7 +267,7 @@ flowchart LR
   §7.4](04-agent-runtime-ssd.md#74-context)). At a budget's end the loop opens the notes itself: the answer is written
   from a context that holds, whole, the notes the turn wrote or changed, the most recently changed first, and after them
   those it opened.
-- **The answer cites what was read**, through a note or directly: a question answered in a few steps needs no note. The
+- **The answer cites what was read**, through a note or directly: a question that one reading answers needs no note. The
   notes an answer used become `stable`: those it included, and those its turn wrote or opened that rest on a source it
   cites. A table note is included in the answer by its path and not written again ([Runtime
   §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)).
