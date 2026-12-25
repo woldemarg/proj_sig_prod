@@ -1,4 +1,4 @@
-"""The A4 gate's tool (`tools/gateway/rounds.py`): its questions, what it reads from the wire, and its four blocks run
+"""The A4 gate's tool (`tools/gateway/rounds.py`): its questions, what it reads from the wire, and its five blocks run
 against the stub's scripted model."""
 
 import json
@@ -55,21 +55,23 @@ def test_the_blocks_run_and_are_judged_from_what_went_over_the_wire(
         assert rounds.main() == 1  # the stub keeps no cache
         said = capsys.readouterr().out
         assert "FAILS  every later request of E1, E2 reads the cache (0 of 44)" in said and said.count("FAILS") == 1
-        assert "holds  every request that replays a turn is accepted (61 of 61)" in said
-        assert "holds  every exchange ends in a text (32 of 32)" in said
-        assert "holds  every turn goes back as it came (90 of 90, 90 with thinking)" in said
-        assert "holds  240 requests at most (142)" in said
-        assert "E3 four strict tools accepted: [True]" in said and "'called': 24, 'parses': 24, 'right': 0" in said
+        assert "holds  every request that replays a turn is accepted (81 of 81)" in said
+        assert "holds  every exchange of E1, E2, E4 ends in a text (32 of 32)" in said
+        assert "holds  every turn goes back as it came (110 of 110, 110 with thinking)" in said
+        assert "holds  240 requests at most (184)" in said
+        assert "holds  every answer asked for without tools is a whole text (20 of 20)" in said
+        assert "accepted: {'four strict': True, '0 of 4 strict': True, '2 of 4 strict': True}" in said
+        assert "'called': 24, 'parses': 24, 'right': 0" in said
 
-        monkeypatch.setattr(rounds, "CAP", 142)
+        monkeypatch.setattr(rounds, "CAP", 184)
         monkeypatch.setattr("sys.argv", ["rounds.py", str(routes), "agent", str(out), "E2"])
-        with pytest.raises(SystemExit, match="the cap of 142 requests is spent"):
+        with pytest.raises(SystemExit, match="the cap of 184 requests is spent"):
             rounds.main()
     wires = sorted((out / "wire").glob("*.json"))
-    assert len(wires) == 142 and "x-api-key" not in wires[0].read_text().lower()
+    assert len(wires) == 184 and "x-api-key" not in wires[0].read_text().lower()
 
     path = out / "wire" / "2.json"  # a turn that went back changed
     wire = json.loads(path.read_text())
     wire["request"]["messages"][1]["content"][0]["signature"] = "another"
     path.write_text(json.dumps(wire))
-    assert not rounds.judged(out) and "FAILS  every turn goes back as it came (89 of 90" in capsys.readouterr().out
+    assert not rounds.judged(out) and "FAILS  every turn goes back as it came (109 of 110" in capsys.readouterr().out

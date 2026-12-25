@@ -2,12 +2,12 @@
 the chat provider behind a route, over a made-up corpus (`made_up.py`), and its rules
 (docs/reports/scope-and-tool-calling.md).
 
-    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4]
+    python tools/gateway/rounds.py <routes file> <route> <folder> [E1 E2 E3 E4 E5]
 
 The routes file is one the gateway takes, with the caller `agent`; keys and tokens come from the variables it names. The
 folder, outside the repository, gets each request as the provider was sent it with the answer as it came
 (`wire/<n>.json`), and a line for each request in `rounds.jsonl`. Every request is paid for: they are counted over all
-runs into the folder, and the 241st is refused before it is sent. The blocks asked for run in their order, all four by
+runs into the folder, and the 241st is refused before it is sent. The blocks asked for run in their order, all five by
 default; what the folder holds is then judged and printed, exit code 1 when a rule does not hold.
 
 An assistant turn goes back exactly as the gateway returned it. Whether the provider was sent back what it had answered
@@ -16,6 +16,7 @@ is read from the wire: the answer's blocks are put together from its events here
 
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -35,6 +36,7 @@ CAP = 240  # requests, over every run into one folder
 LEAST = 6144  # tokens of the first request: half as many again as the largest smallest cacheable prefix, 4,096
 ROUNDS = 16  # the most requests of one exchange
 MOST = 4096  # tokens of an answer, thinking among them
+LOOPS = ("E1", "E2", "E4")  # the blocks of whole exchanges
 RETRIES, PAUSE = 2, 20.0  # of a failure the gateway calls retryable, and the seconds before each
 
 
@@ -259,6 +261,43 @@ class Run:
             text = self.exchange("E4", f"none {number + 1}", question, last=1)
             self.noted("E4", f"none {number + 1}", text=text, right=text is not None)
 
+    def e5(self) -> None:
+        """Ten first rounds, each ended without tools in three ways: at once; told that no tool can be called and asked
+        for the answer; and so asked on a new history that holds what the round had read. Then the scope in four tools
+        that are not strict, and in four of which two are."""
+        documents, ask = made_up.documents(), "No tool can be called any more. Answer now from what you have read, and"
+        ask += " say what is missing."
+        for number, document in enumerate(documents[:10], 1):
+            question = f"Which values do {document.ref} and {documents[number + 12].ref} state? Read them one after the"
+            user = {"role": "user", "content": f"{question} other, not at once."}
+            turn = self.asked({"block": "E5", "exchange": str(number), "round": 1}, [user], made_up.tools(self.strict))
+            calls = turn["message"].get("tool_calls") or [] if turn else []
+            if not turn or len(calls) != 1:
+                continue  # no round of one tool to end
+            content, _ = made_up.answer(calls[0])
+            history = [user, turn["message"], {"role": "tool", "tool_call_id": calls[0]["id"], "content": content}]
+            notes = f"{user['content']}\n\nRead so far, {document.ref}:\n{content}\n\n{ask}"
+            for arm, messages in (
+                ("bare", history),
+                ("told", [*history, {"role": "user", "content": ask}]),
+                ("fresh", [{"role": "user", "content": notes}]),
+            ):
+                line = {"block": "E5", "exchange": str(number), "round": 2, "arm": arm}
+                last = self.asked(line, messages, made_up.tools(self.strict), tool_choice="none")
+                text = last["message"]["content"] if last else ""
+                stated = set(re.findall(r"(?<![\w-])\d{4}(?![\w-])", text))
+                ended = bool(text) and last["finish_reason"] == "stop"
+                self.noted("E5", str(number), arm=arm, ended=ended, right=stated == {str(document.value)}, said=text)
+        scoped = {"scope": made_up.scope_schema()}
+        for strict in (0, 2):
+            four = [
+                made_up.tool(name, f"The tool {name}.", scoped, place < strict)
+                for place, name in enumerate(("search", "find_entities", "facet", "read"))
+            ]
+            message = {"role": "user", "content": "Count the chunks of concept:2."}
+            turn = self.asked({"block": "E5", "exchange": f"{strict} of 4 strict", "round": 1}, [message], four)
+            self.noted("E5", f"{strict} of 4 strict", accepted=turn is not None)
+
 
 def judged(folder: Path) -> bool:
     """The rules over what the folder holds, printed with what is only reported; whether every rule holds."""
@@ -275,7 +314,8 @@ def judged(folder: Path) -> bool:
     loops = {key: those for key, those in exchanges.items() if key[0] != "E3"}
     replays = [line for those in loops.values() for line in those if line["replays"]]
     refused = [line for line in replays if line["status"] == 400]
-    unended = [f"{one['block']} {one['exchange']}" for one in ended if "text" in one and not one["text"]]
+    ends = [bool(one["text"]) for one in ended if one["block"] in LOOPS]
+    asked = [one["ended"] for one in ended if one.get("arm") in ("told", "fresh")]
 
     unlike, thought, compared = 0, 0, 0  # turns sent back, against what the provider had answered in their exchange
     for those in loops.values():
@@ -292,11 +332,12 @@ def judged(folder: Path) -> bool:
     ]
     rules = {
         f"every request that replays a turn is accepted ({len(replays) - len(refused)} of {len(replays)})": not refused,
-        f"every exchange ends in a text ({len(loops) - len(unended)} of {len(loops)})": not unended,
+        f"every exchange of E1, E2, E4 ends in a text ({sum(ends)} of {len(ends)})": all(ends),
         f"every turn goes back as it came ({compared - unlike} of {compared}, {thought} with thinking)": not unlike
         and bool(thought),
         f"every later request of E1, E2 reads the cache ({len(later) - len(uncached)} of {len(later)})": not uncached,
         f"{CAP} requests at most ({len(wires)})": len(wires) <= CAP,
+        f"every answer asked for without tools is a whole text ({sum(asked)} of {len(asked)})": all(asked),
     }
     for rule, holds in rules.items():
         print("holds " if holds else "FAILS ", rule)
@@ -350,7 +391,12 @@ def judged(folder: Path) -> bool:
             len(those),
         )
         print("  not right:", [one["exchange"] for one in those if not one["right"]])
-    print("E3 four strict tools accepted:", [one["accepted"] for one in ended if "accepted" in one])
+    for arm in ("bare", "told", "fresh"):
+        those = [one for one in ended if one.get("arm") == arm]
+        tokens = [line["completion_tokens"] for line in lines if line.get("arm") == arm and line["status"] == 200]
+        ended_right = {key: sum(one.get(key, False) for one in those) for key in ("ended", "right")}
+        print(f"E5 {arm}:", ended_right, "of", len(those), "tokens of an answer", sorted(tokens))
+    print("a scope in four tools accepted:", {one["exchange"]: one["accepted"] for one in ended if "accepted" in one})
     for number, wire in sorted(wires.items()):
         if wire.get("status") not in (None, 200):
             print("refused", number, wire["status"], wire.get("body", "")[:400])
@@ -371,8 +417,8 @@ def main() -> int:
     chat.client = recorded
     with TestClient(api.create(config, os.environ, 4_000_000)) as client:
         run = Run(client, route, os.environ[config.callers["agent"]], out)
-        for name in names or ("E1", "E2", "E3", "E4"):
-            {"E1": run.e1, "E2": run.e2, "E3": run.e3, "E4": run.e4}[name]()
+        for name in names or ("E1", "E2", "E3", "E4", "E5"):
+            {"E1": run.e1, "E2": run.e2, "E3": run.e3, "E4": run.e4, "E5": run.e5}[name]()
     return 0 if judged(out) else 1
 
 

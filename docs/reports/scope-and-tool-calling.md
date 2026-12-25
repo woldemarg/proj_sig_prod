@@ -50,3 +50,29 @@ The gate passes when all six hold.
 contract's schema, and those that select the chunks the question asks for, strict and not; the cached tokens against the
 prompt of the request before, which says how much of the history was read from the cache; seconds a request; turns with
 several calls; whether four strict scopes are taken in one request.
+
+### A fifth block (2026-12-25, after E1 to E4 were read and before its first call)
+
+**Why.** Rule 3 failed in E4: of the three exchanges that may call no tool after the first round, two ended without a
+text. Each time the model spent all 4,096 tokens of its answer on thinking, and the third said that it was reading the
+next document. The request took the tools away and did not say so. The agent never asks like that: at a budget's end it
+puts `tool_choice: none` on a new history whose opening asks for the answer
+([Agent Runtime §7.4](../agent/04-agent-runtime-ssd.md#74-context)), and a repair adds a
+message that says what is wrong (§7.5). So the failure stands as read, and the block asks whether those two ways hold.
+
+**The calls**, about 42:
+
+| Part | What is run | Requests |
+|---|---|---|
+| ten first rounds | a question about two documents, of which the model reads one | 10 |
+| each ended in three ways, with `tool_choice: none` | *bare*: at once, as in E4; *told*: after a message that no tool can be called any more and the answer is wanted now, with what is missing; *fresh*: on a new history of the question, what was read, and that message | 30 |
+| the scope in four tools | none of them strict; two of them strict, which holds 24 optional parameters, the most the provider takes | 2 |
+
+A first round that calls no tool, or two, is left out and counted.
+
+| # | Rule | Passes when |
+|---|---|---|
+| 7 | An answer asked for without tools is one | every *told* and every *fresh* answer is a text that ended by itself (`stop`) |
+
+**Reported, deciding nothing:** how often *bare* ends so; the tokens of each way's answers; the answers that state the
+value read and no other; whether the two sets of four tools are taken.
