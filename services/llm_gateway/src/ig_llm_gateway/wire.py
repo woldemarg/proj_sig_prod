@@ -109,8 +109,6 @@ class ChatRequest(Strict):
         if not self.tools:
             used = any(m.role == "tool" or m.role == "assistant" and (m.tool_calls or m.replay) for m in spoken)
             return "a history of tool calls needs its tools" if used else None
-        if self.stream:
-            return "an answer with tools is not streamed"
         if any(message.role == "system" for message in self.messages[len(self.messages) - len(spoken) :]):
             return "with tools, the system messages come before the others"  # a later one would change the prefix
         waiting: list[str] = []  # the calls of the last turn that no message has answered yet
@@ -155,11 +153,13 @@ class ChatResponse(BaseModel):
 class ChunkDelta(BaseModel):
     role: Literal["assistant"] | None = None
     content: str | None = None
+    reasoning: str | None = None
 
 
 class ChunkChoice(BaseModel):
     index: int = Field(ge=0)
     delta: ChunkDelta
+    message: AssistantMessage | None = None  # the whole turn, in the closing chunk of a request with tools
     finish_reason: Finish | None = None
 
 

@@ -223,6 +223,12 @@ caller that leaves closes the provider's stream. The time to the first chunk, fr
 request's start, is counted by route and caller (`ig_gateway_first_token_seconds_total` over
 `ig_gateway_first_tokens_total`) (PL-87).
 
+[Proposed, PL-172] A request with `tools` is streamed too. A chunk's `delta` then holds a piece of the turn's `content`
+or of its `reasoning`, each as the provider sends it, and the closing chunk holds the whole turn in `message`, the one
+the same request without `stream` answers, `tool_calls` and `replay` included. The pieces are for a reader; the caller
+keeps the `message`. No part of a call comes before it. A turn that shows neither text nor reasoning, and any turn of an
+`openai` backend, is the closing chunk alone. There is no fallback, as in the answer that is not streamed.
+
 Tools. [Proposed, PL-161] A request may carry `tools`, each a function's name, description and the JSON Schema of its
 arguments, with `strict: false` where the provider is not to hold them to it, and `tool_choice`, `auto` or `none`; no
 tool can be forced. The model's turn comes back as an `assistant` message with its text in `content`, empty when it only
@@ -235,8 +241,7 @@ provider is asked:
 - a turn with `tool_calls` goes back with its `replay`, and a history that holds calls, results or a `replay` with its
   `tools`;
 - the `system` messages come before the others, since a later one would change what every request of the loop begins
-  with, which the provider has cached and which its thinking belongs to;
-- `stream: true` with `tools`: the answer comes whole.
+  with, which the provider has cached and which its thinking belongs to.
 
 [Proposed, PL-166] A turn also carries `reasoning`, what the provider shows of the model's thinking in it, for a reader
 to see; it is absent where the provider shows none and in the answer to a request without tools. A turn sent back may
@@ -277,8 +282,9 @@ and the route's timeouts. What it sends and refuses:
   marker on it, since by the provider's reference a change of `tool_choice` drops what is cached of the messages and
   leaves the tools and the system text; PL-163's gate did not see the messages dropped. A prefix below the model's
   smallest cacheable one is not cached, and no error says so.
-- [Proposed, PL-161] With tools the provider's answer is read as a stream and returned whole, so a long turn does not
-  wait on a silent connection until the read timeout.
+- [Proposed, PL-161] With tools the provider's answer is read as a stream also when the caller wants it whole, so a long
+  turn does not wait on a silent connection until the read timeout. [Proposed, PL-172] One reading serves both: the
+  whole answer is the end of the streamed one.
 
 What it maps back:
 
@@ -306,7 +312,7 @@ Chat on an `openai` backend. [Proposed, PL-162] The contract is in that API's sh
   the arguments;
 - beside the key, the headers of the caller's correlation id and trace context (GW-12);
 - a stream asks for its usage (`stream_options.include_usage`). A request with tools is not read as a stream: the
-  route's read timeout bounds the whole turn.
+  route's read timeout bounds the whole turn, and a caller that asked for a stream gets the closing chunk alone.
 
 A `finish_reason` of `stop` and `length` is passed on; `content_filter`, or a text in the message's own `refusal` field,
 is `content_rejected`; and a turn of calls is `tool_calls` also where the server ends it with `stop`, as some do.

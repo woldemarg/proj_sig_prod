@@ -359,12 +359,11 @@ Rules:
 - **Several calls in one turn.** The model may ask for several tools at once; the caller answers every one, in one
   step, each `tool` message naming its call. A history that leaves a call of a turn unanswered, answers one twice or
   answers one that was not made is `invalid_request`, naming the call: the provider would refuse it too.
-- **Whole answers first, then streamed.** The loop is built and gated on whole turns; then a request with `tools` may be
-  streamed too (the owner, 2026-12-25; increment A5): its closing message is the one the whole path returns, `replay`
-  included, and a call's arguments do not come in pieces. Until that package a request with `tools` is not streamed
-  (`stream: true` with `tools` is `invalid_request`). The `anthropic` adapter reads the provider's answer as a stream
-  and returns it whole, so a long step does not sit on a silent connection; the `openai` one sends a plain request,
-  which the route's read timeout bounds.
+- **Whole answers first, then streamed.** The loop is built and gated on whole turns. [Existing] A request with `tools`
+  may be streamed too (the owner, 2026-12-25): its text and its reasoning come in pieces, and its closing chunk holds
+  the message the whole path returns, `replay` included. No part of a call comes before that chunk. The `anthropic`
+  adapter reads the provider's answer as a stream in either case, so a long step does not sit on a silent connection;
+  the `openai` one sends a plain request, which the route's read timeout bounds, and gives the closing chunk alone.
 - **A reply's reasoning is shown, and never sent back.** [Existing] The assistant message holds `reasoning`: on an
   `anthropic` backend the text of the reply's thinking blocks as the provider shows them, on an OpenAI-compatible one
   the server's own reasoning field, absent where there is none. It is for a reader; what returns to the model is

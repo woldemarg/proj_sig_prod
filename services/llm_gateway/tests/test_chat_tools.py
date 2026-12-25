@@ -112,6 +112,18 @@ def turn(response: Any) -> tuple[dict[str, Any], str]:
     return choice["message"], choice["finish_reason"]
 
 
+def streamed(response: Any) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """What a streamed answer shows of the turn as it comes, and its closing chunk."""
+    assert (response.status_code, response.headers["Content-Type"].split(";")[0]) == (200, "text/event-stream")
+    *chunks, done = [
+        json.loads(line[6:]) if line != "data: [DONE]" else None for line in response.text.split("\n\n")[:-1]
+    ]
+    for chunk in chunks:
+        valid("ChatChunk", chunk)
+    assert done is None and not any("message" in chunk["choices"][0] for chunk in chunks[:-1])
+    return [chunk["choices"][0]["delta"] for chunk in chunks], chunks[-1]
+
+
 def results(message: dict[str, Any], **fields: Any) -> list[dict[str, Any]]:
     """A `tool` message per call of the turn `message`."""
     return [
@@ -171,7 +183,32 @@ def test_two_rounds_of_tools_end_in_text_and_every_turn_goes_back_to_the_provide
     assert not any(text in logged for text in ("result 0", "How many", "A thought", "A look at"))
 
 
-def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_streamed_turn_shows_its_words_as_they_come_and_closes_with_what_it_is_whole(ask: Ask) -> None:
+    history = ASK["messages"]
+    for end in ("tool_calls", "tool_calls", "stop"):
+        body = ASK | {"messages": history}
+        (whole, [one]), (parts, [two]) = ask(body), ask(body | {"stream": True})
+        message, finish = turn(whole)
+        shown, closing = streamed(parts)
+        assert closing["choices"] == [{"index": 0, "delta": {}, "message": message, "finish_reason": finish}]
+        assert one == two and finish == end and closing["usage"] == whole.json()["usage"]
+        assert shown[0] == {"role": "assistant", "reasoning": "A thought."}
+        words = [delta["content"] for delta in shown[1:-1]]
+        assert len(words) > 3 and "".join(words) == message["content"]
+        history = [*history, message, *(results(message) if finish == "tool_calls" else [])]
+
+
+def test_a_streamed_turn_that_fails_after_its_first_words_ends_in_an_error_event(ask: Ask) -> None:
+    for model, code in (("break", "upstream_error"), ("fail", "upstream_error"), ("late-refusal", "content_rejected")):
+        response, asked = ask(ASK | {"stream": True}, model=model)
+        *_, (name, said) = [block.split("\ndata: ") for block in response.text.split("\n\n")[:-1]]
+        assert (name, json.loads(said)["error"]["code"], len(asked)) == ("event: error", code, 1)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(
+    stream: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     recorded = json.loads(Path(__file__).with_name("recorded_rounds.json").read_text(encoding="utf-8"))
     question, *rest = recorded["messages"]  # as the provider was last sent them; its answers are the events
     answers, sent = iter(recorded["answers"]), []
@@ -189,10 +226,12 @@ def test_a_recorded_exchange_with_the_provider_is_sent_and_returned_as_it_was(mo
     history, ends, usage = [question], [], []
     with TestClient(api.create(api.Config.model_validate(config("http://p")), ENVIRON, 65536)) as client:
         for results in [*rest[1::2], None]:
-            response = client.post("/v1/chat/completions", headers=AS_AGENT, json=ASK | {"messages": history})
-            message, finish = turn(response)
-            ends.append((finish, len(message.get("tool_calls", []))))
-            usage.append(response.json()["usage"])
+            body = ASK | {"messages": history, "stream": stream}
+            response = client.post("/v1/chat/completions", headers=AS_AGENT, json=body)
+            answer = streamed(response)[1] if stream else response.json()
+            [choice], message = answer["choices"], answer["choices"][0]["message"]
+            ends.append((choice["finish_reason"], len(message.get("tool_calls", []))))
+            usage.append(answer["usage"])
             history += [message]
             for result in results["content"] if results else []:
                 answer = {"tool_call_id": result["tool_use_id"], "content": result["content"]}
@@ -280,7 +319,6 @@ MORE = {"role": "user", "content": "More."}
         ({"messages": [MORE, {**TURN, "replay": {}}, *RESULTS]}, "goes back with its replay"),
         ({"messages": [MORE, TURN, *RESULTS, {"role": "system", "content": "s"}]}, "system messages come before"),
         ({"messages": [MORE, {"role": "assistant", "content": "a"}]}, "ends with a user"),
-        ({"stream": True}, "an answer with tools is not streamed"),
         ({"tools": [tool("odd", {"type": "object", "properties": {"a": {}}})]}, "the schema of tool odd"),
         ({"tools": [tool("odd", {"type": ["object", "null"]})]}, "the schema of tool odd"),
         ({"tools": [tool("odd", {"type": "object", "properties": 5})]}, "the schema of tool odd"),

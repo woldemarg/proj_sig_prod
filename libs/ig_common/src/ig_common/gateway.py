@@ -1,6 +1,6 @@
 """A client of the LLM gateway (08 §6, §7), shared by its callers: requests as a caller with its service token, the
 route check of an embedding profile (ING-9; 07 §8, 08 §8), the vectors of passages or a query, and a chat completion
-streamed."""
+streamed, a turn with tools among them."""
 
 import json
 import time
@@ -89,13 +89,25 @@ def request(
     `bounded`, the deadline bounds the whole call: each attempt is given what is left of it, none starts after it,
     and a gateway silent past it is `upstream_timeout`. `before` is called before each attempt; what it raises ends the
     call."""
+
+    def attempt() -> dict[str, Any]:
+        before()
+        return _attempt(client, method, path, body, headers, _left(deadline) if bounded else None)
+
+    return _persistent(attempt, deadline)
+
+
+def _persistent(
+    attempt: Callable[[], dict[str, Any]], deadline: float, over: Callable[[], bool] = lambda: False
+) -> dict[str, Any]:
+    """What `attempt` gives, made again after a retryable failure and a pause, doubling, while the pause ends before
+    `deadline` and it is not `over`."""
     pause = PAUSE
     while True:
-        before()
         try:
-            return _attempt(client, method, path, body, headers, _left(deadline) if bounded else None)
+            return attempt()
         except JobFailed as failure:
-            if not failure.retryable or time.monotonic() + pause > deadline:
+            if over() or not failure.retryable or time.monotonic() + pause > deadline:
                 raise
         time.sleep(pause)
         pause = min(2 * pause, MAX_PAUSE)
@@ -146,34 +158,57 @@ def streamed(
     deadline: float,
     headers: dict[str, str] | None = None,
 ) -> tuple[str, str, dict[str, int]]:
-    """The gateway's chat completion of `body`, streamed (08 §6): each chunk's text passed to `piece` as it comes; the
-    whole text, the finish reason and the usage of the last chunk. A failure before any text is the gateway's error,
-    after it the `error` event's, a stream that ends before its last chunk or holds an unreadable one is
-    `upstream_error`; each is raised as a `JobFailed`. A retryable one is sent again, as `request` does, until text has
-    come; the call ends by `deadline` (`time.monotonic`): each attempt is given what is left of it, and a stream still
-    open at its next line after it, or silent past it, is `upstream_timeout`."""
-    pause = PAUSE
-    while True:
-        texts: list[str] = []
-        try:
-            return _streamed(client, body, piece, deadline, texts, headers)
-        except JobFailed as failure:
-            if texts or not failure.retryable or time.monotonic() + pause > deadline:
-                raise
-        time.sleep(pause)
-        pause = min(2 * pause, MAX_PAUSE)
+    """The gateway's chat completion of `body`, a request without tools, streamed as `turn` is: each chunk's text passed
+    to `piece` as it comes; the whole text, the finish reason and the usage."""
+    texts: list[str] = []
+
+    def heard(delta: dict[str, Any]) -> None:
+        texts.append(delta["content"])
+        piece(delta["content"])
+
+    closing = turn(client, body, heard, deadline, headers)
+    return "".join(texts), closing["choices"][0]["finish_reason"], closing["usage"]
+
+
+def turn(
+    client: httpx.Client,
+    body: dict[str, Any],
+    piece: Callable[[dict[str, Any]], None],
+    deadline: float,
+    headers: dict[str, str] | None = None,
+    before: Callable[[], None] = lambda: None,
+) -> dict[str, Any]:
+    """The gateway's answer to `body`, streamed (08 §6): each chunk's `delta` that shows a text or a reasoning passed to
+    `piece` as it comes, and at the end the closing chunk, which holds the finish reason, the usage and, with tools, the
+    whole turn. A failure before anything was shown is the gateway's error, after it the `error` event's; a stream that
+    ends before its closing chunk, or holds an unreadable one, is `upstream_error`; each is raised as a `JobFailed`. A
+    retryable one is sent again, as `request` does, until something was shown. The call ends by `deadline`
+    (`time.monotonic`): each attempt is given what is left of it, and a stream still open at its next line after it, or
+    silent past it, is `upstream_timeout`. `before` is called before each attempt; what it or `piece` raises ends the
+    call and closes the stream."""
+    shown = False
+
+    def heard(delta: dict[str, Any]) -> None:
+        nonlocal shown
+        shown = True
+        piece(delta)
+
+    def attempt() -> dict[str, Any]:
+        before()
+        return _streamed(client, body, heard, deadline, headers)
+
+    return _persistent(attempt, deadline, lambda: shown)
 
 
 def _streamed(
     client: httpx.Client,
     body: dict[str, Any],
-    piece: Callable[[str], None],
+    piece: Callable[[dict[str, Any]], None],
     deadline: float,
-    texts: list[str],
     headers: dict[str, str] | None,
-) -> tuple[str, str, dict[str, int]]:
-    finish, usage, name = None, None, None
-    path = "/v1/chat/completions"
+) -> dict[str, Any]:
+    closing: dict[str, Any] | None = None
+    name, path = None, "/v1/chat/completions"
     try:
         with client.stream(
             "POST", path, json=body | {"stream": True}, headers=headers, timeout=_left(deadline)
@@ -194,12 +229,11 @@ def _streamed(
                     if data == "[DONE]":
                         break
                     chunk = json.loads(data)
-                    for choice in chunk["choices"]:
-                        if text := choice["delta"].get("content"):
-                            texts.append(text)
-                            piece(text)
-                        finish = choice.get("finish_reason") or finish
-                    usage = chunk.get("usage") or usage
+                    [choice] = chunk["choices"]
+                    if choice["delta"].get("content") or choice["delta"].get("reasoning"):
+                        piece(choice["delta"])
+                    if choice.get("finish_reason") and chunk["usage"]:
+                        closing = chunk
                 elif not line:
                     name = None
     except httpx.ReadTimeout:  # the attempt is given what is left of the deadline
@@ -209,6 +243,6 @@ def _streamed(
         raise JobFailed("dependency_unavailable", message, retryable=True) from None
     except ValueError, KeyError, TypeError, AttributeError:  # a chunk that is not one, as `_failure` reads a body
         raise JobFailed("upstream_error", "the gateway's stream held an unreadable chunk", retryable=True) from None
-    if finish is None or usage is None:
+    if closing is None:
         raise JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True)
-    return "".join(texts), finish, usage
+    return closing

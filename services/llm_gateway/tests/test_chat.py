@@ -8,7 +8,7 @@ import json
 import logging
 import socket
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ import httpx2
 import pydantic
 import pytest
 import yaml
-from anthropic.types import Message, RawMessageStreamEvent
+from anthropic.types import Message
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from ig_common.http import ApiError
@@ -668,15 +668,19 @@ def test_a_stream_is_logged_as_the_backend_that_answered_and_counted_with_its_ti
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
+TOOL = {"name": "list", "description": "What there is.", "parameters": {"type": "object", "properties": {}}}
+
+
+@pytest.mark.parametrize("more", [{}, {"tools": [{"type": "function", "function": TOOL}]}])
 def test_a_stream_s_first_chunk_comes_as_the_text_does_and_a_caller_that_leaves_ends_the_upstream_call(
-    provider: Any,
+    provider: Any, more: dict[str, Any]
 ) -> None:  # rule 5 of 08 §7; the provider pauses after its first word until its reader leaves
     url, app = provider
     routes = config(url, model="pause", timeouts={"connect": 2, "read": 10, "write": 2, "pool": 2})
     gateway = api.create(api.Config.model_validate(routes), ENVIRON, 4096)
     app.state.left.clear()
     with serving(gateway) as address, httpx.Client(base_url=address, timeout=5) as client:
-        with client.stream("POST", "/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM) as response:
+        with client.stream("POST", "/v1/chat/completions", headers=AS_DESCRIPTION, json=STREAM | more) as response:
             first = next(response.iter_lines())  # while the provider waits
         assert app.state.left.wait(5)  # the gateway closed the provider's stream
         deadline, metrics = time.monotonic() + 5, ""
@@ -736,36 +740,18 @@ def test_a_stream_whose_handler_is_stopped_before_the_first_chunk_ends_its_upstr
     assert 'ig_gateway_in_flight{route="summary"} 0' in metrics
 
 
-class Provider:
-    """A provider's client whose every stream is `events`, for what the stub never sends."""
-
-    def __init__(self, events: list[dict[str, Any]]) -> None:
-        self.messages, self.events = (
-            self,
-            [pydantic.TypeAdapter(RawMessageStreamEvent).validate_python(e) for e in events],
-        )
-
-    async def create(self, **_: Any) -> Provider:
-        return self
-
-    async def __aenter__(self) -> Provider:
-        return self
-
-    async def __aexit__(self, *_: object) -> None:
-        return None
-
-    async def __aiter__(self) -> AsyncIterator[RawMessageStreamEvent]:
-        for event in self.events:
-            yield event
-
-
 def pieces(events: list[dict[str, Any]]) -> list[Piece]:
+    """What the adapter gives of a provider's stream that is `events`, for what the stub never sends."""
+    sent = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+    answer = httpx2.Response(200, text=sent, headers={"content-type": "text/event-stream"})
+    carried = httpx2.AsyncClient(transport=httpx2.MockTransport(lambda _: answer))
+    sdk = anthropic.AsyncAnthropic(api_key="k", base_url="http://p", max_retries=0, http_client=carried)
     call = adapter.Call(
         "m", "low", "disabled", {"connect": 1, "read": 1, "write": 1, "pool": 1}, "", [], 10, [], "auto"
     )
 
     async def streamed() -> list[Piece]:
-        return [piece async for piece in adapter.streamed(Provider(events), "first", call)]  # type: ignore[arg-type]
+        return [piece async for piece in adapter.streamed(sdk, "first", call)]
 
     return asyncio.run(streamed())
 

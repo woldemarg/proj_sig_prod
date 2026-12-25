@@ -36,7 +36,6 @@ from pydantic import BaseModel, Field, PositiveFloat, model_validator
 from ig_llm_gateway import answers, chat, openai_chat, vertex
 from ig_llm_gateway.answers import Answer, Piece
 from ig_llm_gateway.wire import (
-    AssistantMessage,
     Caller,
     ChatChoice,
     ChatChunk,
@@ -49,7 +48,6 @@ from ig_llm_gateway.wire import (
     EmbeddingsRequest,
     EmbeddingsResponse,
     EmbeddingsUsage,
-    Finish,
     InputType,
     RouteInfo,
     RouteKey,
@@ -518,17 +516,7 @@ class Gateway:
             route=body.model,
             provider=attempt.backend,
             choices=[
-                ChatChoice(
-                    index=0,
-                    message=AssistantMessage(
-                        role="assistant",
-                        content=answer.text,
-                        tool_calls=answer.calls or None,
-                        replay=answer.replay,
-                        reasoning=answer.reasoning or None,
-                    ),
-                    finish_reason=answer.finish,
-                )
+                ChatChoice(index=0, message=answer.message(), finish_reason=answer.finish),
             ],
             usage=ChatUsage(**answer.usage),
         )
@@ -557,8 +545,8 @@ class Gateway:
                 self.counts["ig_gateway_first_tokens_total", first] += 1
                 record.provider, record.model, created = attempt.backend, piece.model, int(time.time())
 
-                def chunk(delta: ChunkDelta, finish: Finish | None = None, usage: ChatUsage | None = None) -> str:
-                    choice = ChunkChoice(index=0, delta=delta, finish_reason=finish)
+                def chunk(delta: ChunkDelta, usage: ChatUsage | None = None, **closing: Any) -> str:
+                    choice = ChunkChoice(index=0, delta=delta, **closing)
                     shaped = ChatChunk(
                         id=piece.id,
                         object="chat.completion.chunk",
@@ -574,9 +562,10 @@ class Gateway:
                 role: Literal["assistant"] | None = "assistant"  # in the first chunk only
                 sent = True
                 while not isinstance(piece, Answer):
-                    yield chunk(ChunkDelta(role=role, content=piece.text))
+                    yield chunk(ChunkDelta(role=role, content=piece.text or None, reasoning=piece.reasoning or None))
                     role, piece = None, await anext(pieces)
-                yield chunk(ChunkDelta(role=role), piece.finish, ChatUsage(**piece.usage))
+                turn = piece.message() if body.tools else None
+                yield chunk(ChunkDelta(role=role), ChatUsage(**piece.usage), finish_reason=piece.finish, message=turn)
                 record.outcome, record.used = "ok", piece.usage["total_tokens"]
                 yield http.event("[DONE]")
         except ApiError as error:

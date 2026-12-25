@@ -109,6 +109,32 @@ def test_a_retryable_failure_before_any_text_is_sent_again_and_one_after_it_is_n
     assert (raised.value.code, answers) == ("rate_limited", [busy])  # text had come: one attempt
 
 
+def test_a_streamed_turn_gives_what_it_shows_and_then_its_closing_chunk_and_is_not_asked_again_once_it_showed() -> None:
+    message = {"role": "assistant", "content": "Hello.", "replay": {"role": "assistant"}}
+    last = json.loads(chunk(None, "stop", USAGE).removeprefix("data: "))
+    last["choices"][0] |= {"message": message}
+    thought = chunk().replace('"delta": {}', '"delta": {"role": "assistant", "reasoning": "So."}')
+    busy = httpx.Response(429, json={"error": {"code": "rate_limited", "message": "busy", "retryable": True}})
+    good = httpx.Response(200, text=thought + chunk("Hello.") + f"data: {json.dumps(last)}\n\ndata: [DONE]\n\n")
+    answers, shown, begun = [busy, good], list[dict[str, Any]](), list[int]()
+    client = gateway.client("http://gateway", "t", "agent", httpx.MockTransport(lambda _: answers.pop(0)))
+    until = time.monotonic() + 5
+    assert gateway.turn(client, BODY, shown.append, until, before=lambda: begun.append(len(answers))) == last
+    assert shown == [{"role": "assistant", "reasoning": "So."}, {"content": "Hello."}] and begun == [2, 1]
+    answers[:] = [httpx.Response(200, text=thought + FAILED), busy]
+    with pytest.raises(JobFailed) as raised:
+        gateway.turn(client, BODY, shown.append, time.monotonic() + 5)
+    assert (raised.value.code, answers) == ("rate_limited", [busy])
+
+    def stops(_: dict[str, Any]) -> None:
+        raise InterruptedError
+
+    answers[:] = [httpx.Response(200, text=thought), busy]
+    with pytest.raises(InterruptedError):  # what is raised where a piece is taken ends the call
+        gateway.turn(client, BODY, stops, time.monotonic() + 5)
+    assert answers == [busy]
+
+
 def test_a_bounded_call_and_a_stream_end_by_their_deadline() -> None:
     timeouts: list[float] = []
 
