@@ -1,0 +1,121 @@
+"""The gate of the scope's operations (`tools/compose/scope_gate.py`) on the fixture's corpus: it finds nothing wrong
+with the API, and each planted fault of an answer under the count that is of it."""
+
+import json
+from collections import Counter
+from typing import Any
+
+import httpx
+import scope_gate
+import scopes
+from fastapi.testclient import TestClient
+from ingestiontest import READER
+from navigationtest import client
+from pgtest import connect, needs_database
+from scopetest import holding
+
+pytestmark = needs_database
+
+
+class Altered(httpx.BaseTransport):
+    """The API behind `api`, each answer of `path` changed by `fault`."""
+
+    def __init__(self, api: TestClient, path: str, fault: Any) -> None:
+        self.api, self.path, self.fault = api, path, fault
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        answer = self.api.request(request.method, str(request.url), content=request.read(), headers=request.headers)
+        found = answer.json()
+        if request.url.path.endswith(self.path) and answer.status_code == 200:
+            self.fault(found)
+        return httpx.Response(answer.status_code, json=found)
+
+
+def test_it_finds_nothing_wrong_with_the_api_and_counts_each_planted_fault(url: str) -> None:
+    holding(url)
+    with connect(url) as admin, client(url, 200, 200) as api:
+        api.headers.update(READER)
+        admin.execute(  # each text at a place of its own, as the fixture's replaced texts are not
+            "UPDATE ingestion.chunks SET char_start = ordinal * 100, char_end = ordinal * 100 + length(text)"
+        )
+        admin.execute(
+            "INSERT INTO entity.forms (corpus_id, form_words, entity_id, origin, projectable, resolution_profile)"
+            " SELECT corpus_id, lower(canonical_form), entity_id, 'canonical', true, 'x' FROM entity.entities"
+        )
+
+        def read(
+            block: str, path: str = "", fault: Any = lambda _: None, scopes: int = 30
+        ) -> tuple[dict[str, Any], scope_gate.Api]:
+            http = httpx.Client(base_url="http://api", transport=Altered(api, path, fault), headers=READER)
+            gate = scope_gate.Gate(scope_gate.Api(http, "c"), admin, "c", scopes)
+            return scope_gate.BLOCKS[block](gate), gate.api
+
+        for block in ("facets", "documents", "names", "reading", "search", "burst", "reported"):
+            found, asked = read(block)
+            assert not any(found["wrong"].values()) and not found.get("over_one"), (block, found)
+            assert not asked.failed and not asked.broken and asked.seconds, (block, asked.told())
+            json.dumps(found | asked.told())
+        assert found["words"]["items"] and sum(asked.told()["seconds"]["/status/documents"]["to 100"][:1]) == 5
+
+        def of_first(**change: Any) -> Any:
+            def fault(answer: dict[str, Any]) -> None:
+                for item in answer.get("items", answer.get("results", answer.get("extracts")))[:1]:
+                    item |= {key: change[key] for key in change.keys() & item.keys()}
+
+            return fault
+
+        for block, path, fault, under in (
+            ("facets", ":facet", of_first(chunks=99), "items"),
+            ("facets", ":facet", lambda answer: answer["items"].extend(answer["items"][-1:]), "items"),
+            ("facets", ":facet", lambda answer: answer.update(total=answer["total"] + 1), "items"),
+            ("facets", ":facet", lambda answer: answer["scope_size"].update(documents=99), "scope size"),
+            ("documents", ":facet", of_first(chunks=99), "documents"),
+            ("names", "entities:search", of_first(match="words"), "form"),
+            ("names", "entities:search", lambda answer: answer["items"].clear(), "own name"),
+            ("reading", ":read", of_first(text="other"), "text"),
+            ("reading", ":read", of_first(chunks=[]), "chunks of a document"),
+            ("reading", ":read", lambda answer: answer.update(chars=10**6), "over the budget"),
+            ("reading", ":read", lambda answer: answer["left"].update(chunks=99), "chunks of a scope"),
+            ("search", "/search", of_first(score=99.0), "results"),
+            ("search", "/search", of_first(in_scope=False), "outside"),
+        ):
+            found, _ = read(block, path, fault, 4)
+            assert found["wrong"][under], (block, under, found)
+        _, asked = read("facets", ":facet", lambda answer: answer.pop("basis"), 1)
+        assert set(asked.broken) == asked.seconds.keys() - {"/status"}
+
+
+def test_two_releases_are_compared_but_for_the_document_that_the_newer_names(url: str) -> None:
+    holding(url)
+    with connect(url) as admin, client(url, 200, 200) as api:
+        api.headers.update(READER)
+        gate = scope_gate.Gate(scope_gate.Api(api, "c"), admin, "c", 5)
+
+        def older(answer: dict[str, Any]) -> None:
+            for result in answer["results"]:
+                del result["document"]
+
+        def release(fault: Any) -> httpx.Client:
+            return httpx.Client(base_url="http://api", transport=Altered(api, "/search", fault), headers=READER)
+
+        found = scope_gate.same(gate, release(older), release(lambda answer: None))
+        assert found["results"] and found["wrong"]["no document"] == found["wrong"]["lexical"] == 0
+        assert found["wrong"]["another mode"] == 10  # this API has no gateway: `hybrid` and `bridge` fell back
+        moved = scope_gate.same(gate, release(older), release(lambda answer: answer["results"].pop()))
+        assert moved["wrong"]["lexical"] == 5
+        assert scope_gate.same(gate, release(older), release(older))["wrong"]["no document"]
+
+
+def test_the_marks_of_a_copy_are_dates_and_kinds_and_values_that_are_neither(url: str) -> None:
+    holding(url)
+    with connect(url) as admin:
+        admin.execute(
+            "INSERT INTO ingestion.documents (corpus_id, external_id, title, current_version)"
+            " SELECT 'c', 'n' || g, 't', 1 FROM generate_series(1, 400) g"
+        )
+        marked = admin.execute(scope_gate.MARKS, ("c",)).rowcount
+        rows = admin.execute("SELECT metadata FROM ingestion.documents WHERE external_id LIKE 'n%'").fetchall()
+    assert marked >= 400
+    days = Counter(scopes.day(metadata) is not None if "date" in metadata else None for (metadata,) in rows)
+    kinds = Counter(scopes.kind(metadata) is not None if "kind" in metadata else None for (metadata,) in rows)
+    assert 150 < days[True] < 250 and 40 < days[False] < 120 and 190 < kinds[True] < 290 and 10 < kinds[False] < 70

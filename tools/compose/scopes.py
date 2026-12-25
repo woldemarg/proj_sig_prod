@@ -1,7 +1,7 @@
 """A scope's chunks counted without the service (docs/agent/01-toolset-ssd.md §4, §10): the contract views read whole
 into plain sets, each clause evaluated on them by the letter of the specification, and random scopes over what a corpus
 holds. The fixture's tests hold navigation's statements to it, and the gate of increment A3 does on a corpus
-(docs/plans/scope-and-tool-calling.md, A3.7).
+(`scope_gate.py`).
 
 It shares no statement and no function with the service. The words of a text are its lexemes, read from ingestion's
 table: no contract shows them, so the connection is an administrator's. `written` reads the texts instead.
@@ -242,46 +242,62 @@ class Corpus:
         ]
 
 
-def drawn(corpus: Corpus, words: list[str], rng: random.Random, clauses: int) -> dict[str, Any]:
-    """A random scope of `clauses` clauses of every kind, over what the corpus holds and the text items `words`."""
+def drawn(
+    corpus: Corpus, words: list[str], rng: random.Random, clauses: int, near: int | None = None
+) -> dict[str, Any]:
+    """A random scope of `clauses` clauses of every kind, over what the corpus holds and the text items `words`. With
+    `near`, each list of references outside a `not` names one that this chunk belongs to or mentions: on a large corpus
+    clauses drawn apart from each other have no chunk in common."""
     kinds = sorted({k for k in corpus.kind.values() if k}) or ["none"]
     days = sorted({d for d in corpus.day.values() if d}) or ["2020-01-01"]
-    concepts, communities = sorted(corpus.weight), sorted(corpus.level)
-    entities = sorted({entity for _, entity in corpus.linked})
-    documents, chunks = sorted(corpus.held), sorted(corpus.document)
+    of: dict[str, list[Any]] = {
+        "concept": sorted(corpus.weight),
+        "community": sorted(corpus.level),
+        "document": sorted(corpus.held),
+        "chunk": sorted(corpus.document),
+        "entity": sorted({entity for _, entity in corpus.linked}),
+    }
+    held: dict[str, list[Any]] = {}
+    if near is not None:
+        activated = {concept for concept, weights in corpus.weight.items() if near in weights}
+        held = {
+            "concept": sorted(activated),
+            "community": [community for community in of["community"] if activated & corpus.concepts[community]],
+            "document": [corpus.document[near]],
+            "chunk": [near],
+            "entity": [
+                entity for (kind, entity), of_it in corpus.linked.items() if kind == "mention" and near in of_it
+            ],
+        }
 
-    def some(values: list[Any], most: int) -> list[Any]:
-        return rng.sample(values, min(len(values), rng.randint(1, most)))
+    def some(values: list[Any], most: int, held: list[Any] | None = None) -> list[Any]:
+        found = rng.sample(values, min(len(values), rng.randint(1, most)))
+        return list(dict.fromkeys([rng.choice(held), *found[1:]])) if held else found
 
-    def leaf() -> dict[str, Any]:
+    def leaf(held: dict[str, list[Any]]) -> dict[str, Any]:
         which = rng.choice(["in", "in", "mentions", "mentions", "text"])
         if which == "in":
-            refs: dict[str, list[Any]] = {
-                "concept": concepts,
-                "community": communities,
-                "document": documents,
-                "chunk": chunks,
-            }
-            of = rng.choice([k for k, values in refs.items() if values])
-            also = rng.choice(["chunk", of])
-            return {"in": [f"{of}:{n}" for n in some(refs[of], 3)] + [f"{also}:{n}" for n in some(refs[also], 1)]}
+            kind = rng.choice([k for k, values in of.items() if values and k != "entity"])
+            also = rng.choice(["chunk", kind])
+            refs = [f"{kind}:{n}" for n in some(of[kind], 3, held.get(kind))]
+            return {"in": refs + [f"{also}:{n}" for n in some(of[also], 1)]}
         found: dict[str, Any] = {"within": "document"} if rng.random() < 0.3 else {}
-        if which == "mentions" and entities:
+        if which == "mentions" and of["entity"]:
             link = {} if rng.random() < 0.5 else {"link": rng.choice(["mention", "name", "any"])}
-            return {"mentions": [f"entity:{n}" for n in some(entities, 4)]} | link | found
+            return {"mentions": [f"entity:{n}" for n in some(of["entity"], 4, held.get("entity"))]} | link | found
         return {"text": some(words, 3)} | found
 
     def clause() -> dict[str, Any]:
         which = rng.choice(["leaf", "leaf", "leaf", "any", "not", "dated", "kind"])
         if which == "any":
-            return {"any": [leaf() for _ in range(rng.randint(2, 4))]}
+            return {"any": [leaf(held) for _ in range(rng.randint(2, 4))]}
         if which == "not":
-            return {"not": {"kind": some(kinds, 2)} if rng.random() < 0.2 else leaf()}
+            return {"not": {"kind": some(kinds, 2)} if rng.random() < 0.2 else leaf({})}
         if which == "kind":
             return {"kind": some(kinds, 2)}
         if which == "dated":
             low, high = sorted([rng.choice(days), rng.choice(days)])
             return {"dated": rng.choice([{"from": low}, {"to": high}, {"from": low, "to": high}, {}])}
-        return leaf()
+        return leaf(held)
 
     return {"all": [clause() for _ in range(clauses)]}
