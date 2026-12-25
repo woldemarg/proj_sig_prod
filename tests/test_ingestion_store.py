@@ -329,6 +329,7 @@ def test_a_lexical_function_is_called_by_its_callers_only(url: str, function: st
         ("14-14", ["14-14", "14-145"], ["145-14"]),  # its first part is also how it ends
         ("it's-3a", ["it's-3a", "it's-3ab"], ["it's-3b"]),  # a compound within it ends it too
         ("a\\b'c", ["a\\b'c", "a b c"], ["a c b"]),  # marks of a query's syntax, which the index drops
+        ("~200", ["~200", "200"], ["~300"]),  # a mark that begins a path to the parser where a text begins with it
         ("①②③", [], ["①②③", "word"]),  # no lexeme: it meets nothing, and is no error
     ],
 )

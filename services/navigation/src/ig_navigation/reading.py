@@ -64,8 +64,8 @@ def statement(
     corpus: str, scope: Compiled | None, asked: ReadRequest, start: int, most: int
 ) -> tuple[str, dict[str, Any]]:
     """The statement of the lists, and its parameters: one row of the number of `documents` and of `chunks` in all of
-    them, the first `most` of the `lists` and, with a `scope`, its `scope_size`. A list begins at the ordinal `start`.
-    """
+    them, the first `most` of the `lists` and, with a `scope`, its `scope_size`. A list begins at the ordinal `start`;
+    its `least` first chunks are those up to the first one that was chosen."""
     chosen = "SELECT chunk_id, document_id, NULL::integer AS place FROM scope"
     if asked.refs:  # a document inside the scope, where there is one; a chunk as it is
         whole = OF_DOCUMENTS.format(documents="SELECT DISTINCT unnest(%(documents)s::uuid[]) AS document_id")
@@ -78,11 +78,13 @@ def statement(
     query = f"""
         WITH {f"{scope.ctes}, " if scope else ""}chosen AS MATERIALIZED ({chosen}), lists AS (
             SELECT document_id, array_agg(chunk_id ORDER BY ordinal) FILTER (WHERE kept) AS chunks,
+                   count(*) FILTER (WHERE kept AND ordinal <= first) AS least,
                    row_number() OVER (ORDER BY min(place), count(*) FILTER (WHERE named) DESC, document_id) AS place
             FROM (
                 SELECT *, ordinal >= %(start)s AND bool_or(named) OVER (
                     PARTITION BY document_id ORDER BY ordinal
-                    ROWS BETWEEN %(around)s PRECEDING AND %(around)s FOLLOWING) AS kept
+                    ROWS BETWEEN %(around)s PRECEDING AND %(around)s FOLLOWING) AS kept,
+                    min(ordinal) FILTER (WHERE named) OVER (PARTITION BY document_id) AS first
                 FROM (
                     SELECT document_id, chunk_id, max(ordinal) AS ordinal, bool_or(named) AS named, min(place) AS place
                     FROM (
@@ -94,7 +96,8 @@ def statement(
         )
         SELECT {"(SELECT to_jsonb(z) FROM scope_size z)" if scope else "NULL::jsonb"} AS scope_size,
                count(*) AS documents, coalesce(sum(cardinality(chunks)), 0)::bigint AS chunks, coalesce((
-                   SELECT jsonb_agg(jsonb_build_object('document', b.brief, 'chunks', l.chunks) ORDER BY l.place)
+                   SELECT jsonb_agg(jsonb_build_object('document', b.brief, 'chunks', l.chunks, 'least', l.least)
+                                    ORDER BY l.place)
                    FROM lists l CROSS JOIN LATERAL (
                        SELECT {BRIEF} AS brief FROM {DOCUMENTS} d WHERE document_id = l.document_id OFFSET 0) b
                    WHERE l.place <= %(most)s), '[]') AS lists
@@ -110,9 +113,9 @@ def statement(
     }
 
 
-def filled(conn: http.Conn, corpus: str, chunks: list[int], part: int, left: int) -> tuple[int, str]:
-    """The text of the first of `chunks` that `part` characters hold whole, and how many they are: one at least where
-    `left` characters hold it, else none, with the text of the first."""
+def filled(conn: http.Conn, corpus: str, chunks: list[int], part: int, left: int, least: int) -> tuple[int, str]:
+    """The text of the first of `chunks` that `part` characters hold whole, and how many they are: `least` at least
+    where `left` characters hold them, else none, with the text of the first."""
     rows: list[dict[str, Any]] = []
     for some in batched(chunks, BATCH, strict=False):
         rows += conn.execute(TEXTS, {"corpus": corpus, "chunks": list(some)})
@@ -120,7 +123,9 @@ def filled(conn: http.Conn, corpus: str, chunks: list[int], part: int, left: int
         ends = list(accumulate(map(len, pieces)))
         if ends[-1] > part:
             break
-    held = bisect_right(ends, part) or int(ends[0] <= left)
+    held = bisect_right(ends, part)
+    if held < least:
+        held = least if ends[least - 1] <= left else 0
     return held, "".join(pieces[: held or 1])
 
 
@@ -134,8 +139,8 @@ def read(
     budget: int,
 ) -> dict[str, Any]:
     """The answer to `asked`, but for its basis and what its scope resolved to: at most `most` extracts and `budget`
-    characters. The first document whose first chunk no longer fits ends it, so its documents are the first of those
-    asked for."""
+    characters. The first document whose first chosen chunk no longer fits ends it, so its documents are the first of
+    those asked for."""
     refs = asked.refs or []
     current(conn, corpus, run, refs)  # `not_found` for one that is not, or no longer
     start = 0
@@ -148,11 +153,13 @@ def read(
     extracts: list[dict[str, Any]] = []
     reached, left, cut = 0, budget, False
     for number, listed in enumerate(found["lists"]):
-        chunks = listed["chunks"]
-        held, text = filled(conn, corpus, chunks, left // (len(found["lists"]) - number), left)
+        chunks, part = listed["chunks"], left // (len(found["lists"]) - number)
+        held, text = filled(conn, corpus, chunks, part, left, listed["least"])
         if not held:
             if extracts:
                 break
+            held, text = filled(conn, corpus, chunks, left, left, 1)  # as far towards that chunk as the budget goes
+        if not held:
             held, text, cut = 1, text[:left], True
         after = f"chunk:{chunks[held]}" if held < len(chunks) else None
         extracts.append(
