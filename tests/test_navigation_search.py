@@ -376,9 +376,10 @@ def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_v
     other = Gateway()
     other.route |= {"model": "provider/model-b"}  # the route does not report the profile
     assert fallback(other) == lexical and other.requests == []  # the route is checked first
-    short = Gateway()
-    short.vector = lambda _: [1.0, 0.0]  # a vector of another dimension
-    assert fallback(short) == lexical
+    for vector in ([1.0, 0.0], [0.0] * 4):  # of another dimension; of no direction
+        odd = Gateway()
+        odd.vector = lambda _, vector=vector: vector  # type: ignore[misc]
+        assert fallback(odd) == lexical
     with connect(url) as admin:
         admin.execute(
             'UPDATE pipeline.profiles SET config = config || \'{"centring": "running_mean"}\''
@@ -553,6 +554,11 @@ def test_a_scoped_search_reads_by_index_and_a_whole_corpus_in_time(url: str) -> 
         for scope in ({}, {"all": [{"text": ["common"]}]}):
             found = asked(c, "common text", "bridge", scope=scope, reach="corpus")
             assert found["mode_used"] == "bridge" and len(found["results"]) == 100
+    same = [chunk for (chunk,) in rows(url, "SELECT chunk_id FROM ingestion.chunks WHERE text = 'common text' ORDER BY 1")]
+    with TestClient(api.create(reader, 50, 50, 3.0, navigation(fake), 10)) as c:  # ten candidates of one score each
+        for query, mode in (("common text", "lexical"), ("absent", "hybrid")):  # of each list alone
+            found = asked(c, query, mode, k=5, scope={"all": [{"text": ["common"]}]})
+            assert [r["chunk_id"] for r in found["results"]] == same[:5]
 
 
 # The reference corpus.

@@ -332,8 +332,8 @@ def test_an_item_s_own_chunks_are_not_counted_where_the_scope_is_the_whole_corpu
 
 @needs_database
 def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url: str) -> None:
-    """The whole of 30,000 chunks, three of a thousand topics each, on tables without statistics, by every dimension:
-    each inside three seconds."""
+    """The whole of 30,000 chunks, three of a thousand topics and six links to 5,000 entities each, on tables without
+    statistics, by every dimension: each inside three seconds."""
     m = holding(url)
     with connect(url) as admin:
         grown(admin, 6000)
@@ -354,6 +354,18 @@ def test_no_facet_loops_over_the_corpus_and_ratios_a_digit_apart_stay_apart(url:
             " JOIN grown ON run_ordinal = 101 + (chunk_id * (n + 1) + n) %% 1000 WHERE text = 'common text'"
             " ON CONFLICT DO NOTHING",
             (m.run,),
+        )
+        admin.execute(
+            "WITH grown AS (INSERT INTO entity.entities (corpus_id, canonical_key, canonical_form, label,"
+            " resolution_profile, created_change_seq) SELECT 'c', 'grown ' || g, 'Of ' || g, 'type ' || g % 7, 'p', 1"
+            " FROM generate_series(0, 4999) g RETURNING entity_id, canonical_key),"
+            " nodes AS (INSERT INTO graph.entity_nodes (entity_id, corpus_id, anchor_status, name_status)"
+            " SELECT entity_id, 'c', 'bridging', 'bridging' FROM grown)"
+            " INSERT INTO graph.chunk_entities (corpus_id, chunk_id, entity_id, link_type, score)"
+            " SELECT 'c', chunk_id, entity_id, CASE n % 2 WHEN 0 THEN 'mention' ELSE 'name' END, 0.5"
+            " FROM ingestion.chunks CROSS JOIN generate_series(0, 5) n"
+            " JOIN grown ON canonical_key = 'grown ' || (chunk_id * (n + 1) + n) % 5000 WHERE text = 'common text'"
+            " ON CONFLICT DO NOTHING"
         )
         [(last,)] = admin.execute("SELECT max(chunk_id) FROM ingestion.chunks WHERE text = 'common text'").fetchall()
     with client(url, max_nodes=1100, timeout=3.0) as c:
