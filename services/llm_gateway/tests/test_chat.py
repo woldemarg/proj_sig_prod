@@ -312,6 +312,8 @@ def test_no_message_text_reaches_the_log(provider: Any, caplog: pytest.LogCaptur
     with TestClient(api.create(api.Config.model_validate(config(url)), ENVIRON, 4096)) as client:
         assert client.post("/v1/chat/completions", headers=AS_DESCRIPTION, json=ASK | {"messages": messages}).is_success
     logged = " ".join(record.getMessage() for record in caplog.records)
+    libraries = {record.name.partition(".")[0] for record in caplog.records}
+    assert not libraries & {"httpx", "httpcore", "httpx2", "httpcore2"}  # they name the provider's address (11 §4)
     assert "chat route=summary" in logged and "confidential" not in logged and "An answer" not in logged
 
 
