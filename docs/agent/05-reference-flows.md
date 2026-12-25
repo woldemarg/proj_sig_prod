@@ -465,6 +465,10 @@ The specification's rule for any claimed improvement is a control and a paired c
 | **A planted corpus**, generated: documents assembled from neutral filler text into which known facts are planted: entities of each type with invented names, placed in known documents; pairs that co-occur in known chunks; names that cross known groups of documents; a name with two spellings; two things with one name; a subject carried by passages that hold no planted name, in two languages; a question answered in parts by several known groups of documents, two of the groups joined by a planted name; an item whose parts are listed in one document and named, without the item, in documents of another group, where each such document names an organization in another of its passages and gives a detail of it as plain text, one part being a designation with marks; a set of organizations tied to one item: some named in the item's passages, some only elsewhere in its documents, one under two spellings, one named in those documents with no tie to the item, each of the others with a stated role; two items, one with one provider and one with three; one item tied to more names than one note's body holds; one thing whose stated value differs between two groups of documents, once with a later date on one source and once with no date on either; one thing whose state is told in documents of three dates. Its documents carry a `date` and a `kind` | exact scoring: for every question the expected names, documents and chunks are known |
 | **The reference corpus** [Existing] | a reviewed sample of answers, as descriptions are reviewed (D-2 of [06 §12](../ssd/services/06-description-reconciliation-ssd.md#12-open-questions-and-decisions)); its text stays outside the repository |
 
+The planted corpus is made by `tools/agent/planted.py` from a seed, with the counts of `tools/agent/design.json`: one
+seed for the corpus on which the agent is tuned, another for the one on which it is judged. `tools/agent/ready.py` loads
+it and says whether it can be judged on at all, before any model is asked.
+
 ### 7.2 Questions and the baseline
 
 About ten questions per family on the planted corpus, written with the corpus and before any run of the agent. A
@@ -481,6 +485,9 @@ chunks are read whole, in the order of their rank, and no call rests on a choice
 its parent's question and its own. The better baseline is, question by question, the one with the higher recall.
 
 ### 7.3 Measures
+
+When a planted item counts as stated, and what a citation is held against, is written down at the head of
+`tools/agent/score.py`, which reads every measure below from the stored answer. No model judges one.
 
 | Measure | Read as |
 |---|---|
