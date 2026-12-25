@@ -552,8 +552,10 @@ Path finding between two nodes is not offered in the first version (section 12, 
 ### 7.5 The scope
 
 [Proposed, PL-149] A scope says which part of a corpus an operation works on: a set of current chunks, written as
-clauses that must all hold. Its grammar, bounds and meaning are those of the
-[Toolset §4](../../agent/01-toolset-ssd.md); this section says how it is built (`ig_navigation.scope`).
+clauses that must all hold. Its grammar, bounds and meaning are those of the [Toolset
+§4](../../agent/01-toolset-ssd.md); this section says how it is built (`ig_navigation.scope`). The grammar and the forms
+of a reference are the shared library's (`ig_common.scope`), one definition for these requests and for the tools of the
+agent ([13 §7.1](13-agent-ssd.md#71-the-tools)).
 
 - **The request.** The schema is two levels deep, as the grammar is: `any` holds clauses of nodes, entities or words,
   `not` one of these or a kind. Every object of it refuses a key it does not know, so a misspelt clause is

@@ -1,0 +1,330 @@
+"""The agent's tools (docs/agent/01-toolset-ssd.md §5, §6.1, §8; plan A5.3) without a corpus: their definitions, what a
+bad call is told, a result cut to its bound, a failure of navigation, and the client's share of navigation."""
+
+import json
+import subprocess
+import sys
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import yaml
+from ig_agent import catalogue, navigation
+from jsonschema import Draft202012Validator
+from referencing import Registry
+from referencing.jsonschema import DRAFT202012
+
+CONTRACTS = Path(__file__).resolve().parents[3] / "docs" / "ssd" / "contracts"
+READER = navigation.Reader("reader-1", "reader", str(uuid.uuid4()))
+BASIS = {"epoch": 3, "run_id": "00000000-0000-4000-8000-0000000000aa"}
+DOCUMENT = {"ref": f"document:{uuid.UUID(int=7)}", "title": "Notes «A»", "date": "2024-01-15", "kind": None}
+
+
+def valid(contract: str, schema: str, document: Any) -> None:
+    """Raises unless `document` is a `schema` of the contract file `contract`."""
+    loaded = yaml.safe_load((CONTRACTS / f"{contract}.openapi.yaml").read_text(encoding="utf-8"))
+    registry: Registry = Registry().with_resource("urn:c", DRAFT202012.create_resource(loaded))
+    Draft202012Validator({"$ref": f"urn:c#/components/schemas/{schema}"}, registry=registry).validate(document)
+
+
+@pytest.fixture(autouse=True)
+def no_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(navigation, "PAUSE", 0.0)
+
+
+Answer = Callable[[dict[str, Any]], httpx.Response]
+
+
+def asked(answer: Answer, name: str, arguments: dict[str, Any], bound: int = 12000) -> tuple[Any, list[httpx.Request]]:
+    """A call of the tool on a navigation that answers with `answer`, and the requests it got."""
+    sent: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return answer(json.loads(request.content))
+
+    graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
+    return catalogue.run(graph, name, arguments, "c", READER, bound), sent
+
+
+def hit(number: int, **more: Any) -> dict[str, Any]:
+    found = {"chunk_id": number, "score": 1 / number, "rank": number, "role": "base", "document": DOCUMENT}
+    return found | {"snippet": f"Snippet {number}. " * 10} | more
+
+
+def hits(count: int, **more: Any) -> Answer:
+    body = {"results": [hit(n) for n in range(1, count + 1)], "mode_used": "bridge", "basis": BASIS} | more
+    valid("navigation", "SearchResponse", body)
+    return lambda _: httpx.Response(200, json=body)
+
+
+# The definitions.
+
+
+def test_the_catalogue_imports_nothing_of_the_loop() -> None:  # criterion 9
+    script = "import sys, ig_agent.catalogue; print(*(m for m in sys.modules if m.partition('.')[0] in {names}))"
+    names = {"ig_agent", "langgraph", "langchain_core", "psycopg_pool"}
+    said = subprocess.run(
+        [sys.executable, "-c", script.format(names=names)], capture_output=True, text=True, check=True
+    )
+    assert {m for m in said.stdout.split() if not m.startswith("psycopg_pool")} == {
+        "ig_agent",
+        "ig_agent.catalogue",
+        "ig_agent.navigation",
+    }
+
+
+def keys(schema: Any) -> Iterator[str]:
+    """Every property name of a JSON schema, nested ones too."""
+    if isinstance(schema, dict):
+        yield from schema.get("properties", {})
+        for value in schema.values():
+            yield from keys(value)
+    elif isinstance(schema, list):
+        for value in schema:
+            yield from keys(value)
+
+
+def test_each_definition_is_the_gateway_s_and_names_no_corpus_and_no_reader() -> None:
+    tools = catalogue.definitions(["search", "read"])
+    assert [tool["function"]["name"] for tool in tools] == ["search", "read"]
+    for tool in tools:
+        valid("llm-gateway", "Tool", tool)
+        function = tool["function"]
+        Draft202012Validator.check_schema(function["parameters"])
+        assert function["strict"] is False  # it takes a scope (Runtime §6.3)
+        held = set(keys(function["parameters"]))
+        assert {"scope", "all", "in", "mentions", "text", "dated", "kind", "any", "not"} <= held
+        assert not {name for name in held if "corpus" in name or "user" in name or "role" in name}
+        assert "title" not in json.dumps(function["parameters"]) and "null" not in json.dumps(function["parameters"])
+    assert catalogue.definitions(["read"]) == tools[1:]
+
+
+SCOPE = {"all": [{"in": ["community:7"]}, {"any": [{"text": ["AB-14"]}, {"mentions": ["entity:5"], "link": "any"}]}]}
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "filled"),
+    [
+        ("search", {"query": "What is said?"}, {"mode": "bridge", "k": 10}),
+        ("search", {"query": "q", "mode": "hybrid", "scope": SCOPE, "reach": "corpus", "k": 5}, {}),
+        ("read", {"refs": ["chunk:12", DOCUMENT["ref"]], "max_chars": 90}, {"around": 0}),
+        ("read", {"refs": [DOCUMENT["ref"]], "scope": SCOPE, "from": "chunk:3", "around": 1}, {"max_chars": 10800}),
+    ],
+)
+def test_a_call_is_one_request_of_navigation_with_the_reader_s_identity(
+    name: str, arguments: dict[str, Any], filled: dict[str, Any]
+) -> None:
+    [tool] = catalogue.definitions([name])
+    Draft202012Validator(tool["function"]["parameters"]).validate(arguments)
+    empty = {"extracts": [], "chars": 0, "truncated": False, "left": {"documents": 0, "chunks": 0}, "basis": BASIS}
+    empty |= {"results": [], "mode_used": "bridge"}
+    result, [request] = asked(lambda _: httpx.Response(200, json=empty), name, arguments)
+    assert result.error is None
+    path, schema = {"search": ("search", "SearchRequest"), "read": ("chunks:read", "ReadRequest")}[name]
+    assert (request.method, request.url.path) == ("POST", f"/v1/corpora/c/{path}")
+    assert (request.headers["X-User-Id"], request.headers["X-User-Roles"]) == ("reader-1", "reader")
+    assert request.headers["X-Correlation-Id"] == READER.correlation_id
+    body = json.loads(request.content)
+    valid("navigation", schema, body)
+    assert body == arguments | filled
+
+
+# What a bad call is told.
+
+
+def test_a_call_that_breaks_the_schema_is_told_the_field_and_what_it_takes() -> None:
+    def told(name: str, arguments: dict[str, Any]) -> str:
+        result, sent = asked(hits(1), name, arguments)
+        assert not sent and result.error["code"] == "invalid_arguments" and not result.refs
+        assert json.loads(result.content)["error"]["message"] == result.error["message"]
+        return str(result.error["message"])
+
+    assert told("search", {}) == "query: Field required"
+    assert told("search", {"query": "q", "k": 101}) == "k: Input should be less than or equal to 100"
+    assert told("search", {"quary": "q", "query": "q"}).startswith("quary: Extra inputs are not permitted")
+    assert told("search", {"query": "a\0"}).startswith("query: ")
+
+    def clause(value: Any) -> str:
+        return told("search", {"query": "q", "scope": {"all": [{"in": ["chunk:1"]}, value]}})
+
+    assert clause({"in": ["entity:5"]}).startswith("scope.all[1].in[0]: String should match pattern '^((chunk|concept|")
+    assert clause({"mentions": ["entity:5"], "link": "all"}).startswith("scope.all[1].link: Input should be 'mention'")
+    assert clause({"in": ["chunk:1"], "link": "any"}) == "scope.all[1].link: Extra inputs are not permitted"
+    takes = "takes one of the keys in, mentions, text"
+    assert clause({"about": ["chunk:1"]}) == clause("chunk:1") == f"scope.all[1]: {takes}, dated, kind, any, not"
+    assert clause({"any": [{"text": ["alp"]}, {"kind": ["k"]}]}) == f"scope.all[1].any[1]: {takes}"
+    assert clause({"not": {"dated": {"from": "2024-01-01"}}}) == f"scope.all[1].not: {takes}, kind"
+
+
+# A result.
+
+
+def test_a_search_gives_references_ready_to_use_with_their_counts_first() -> None:
+    found = [hit(12, role="seed", in_scope=True), hit(40, role="bridge", via=["entity:5"], in_scope=False), hit(13)]
+    sizes = {"scope_size": {"chunks": 214, "documents": 9}, "resolved": [{"from": "concept:3", "to": ["concept:9"]}]}
+    result, _ = asked(hits(0, results=found, **sizes), "search", {"query": "q", "scope": SCOPE, "reach": "corpus"})
+    said = json.loads(result.content)
+    assert list(said) == ["scope_size", "resolved", "mode_used", "of", "shown", "results"]
+    assert (said["scope_size"], said["resolved"], said["of"], said["shown"]) == (*sizes.values(), 3, 3)
+    seed, bridge, _ = said["results"]
+    assert seed == {
+        "chunk_ref": "chunk:12",
+        "rank": 12,
+        "score": 0.083,
+        "role": "seed",
+        "in_scope": True,
+        "document": DOCUMENT,
+        "snippet": hit(12)["snippet"],
+    }
+    assert (bridge["via"], bridge["in_scope"]) == (["entity:5"], False)
+    assert "«" in result.content and str(BASIS["run_id"]) not in result.content  # the loop tells of a changed basis
+    assert (result.basis, result.error) == (BASIS, None)
+    assert result.counts == {"results": 3, "documents": 1, "scope_chunks": 214, "scope_documents": 9}
+    chunk = {"read": False, "title": DOCUMENT["title"], "document": DOCUMENT["ref"]}
+    node = {"read": False, "title": None, "document": None}
+    assert result.refs == [
+        {"ref": "chunk:12"} | chunk,
+        {"ref": "chunk:40"} | chunk,
+        {"ref": "entity:5"} | node,
+        {"ref": "chunk:13"} | chunk,
+        {"ref": "concept:9"} | node,
+    ]
+    for ref in result.refs:
+        valid("agent", "StepRef", ref)
+
+
+def test_a_result_past_its_bound_is_cut_at_an_item_and_says_so() -> None:
+    whole, _ = asked(hits(30), "search", {"query": "q", "k": 30})
+    assert len(whole.content) > 9000 and json.loads(whole.content)["shown"] == 30 and "cut" not in whole.content
+    for bound in (len(whole.content), len(whole.content) - 1, 3000, 40):
+        result, _ = asked(hits(30), "search", {"query": "q", "k": 30}, bound)
+        said = json.loads(result.content)
+        shown = [f"chunk:{n}" for n in range(1, said["shown"] + 1)]
+        assert [one["chunk_ref"] for one in said["results"]] == [ref["ref"] for ref in result.refs] == shown
+        assert result.counts["results"] == said["shown"] and said["of"] == 30
+        assert ("smaller k" in said.get("cut", "")) == (bound < len(whole.content))
+        assert len(result.content) <= bound or not shown
+        assert bound < 3000 or len(result.content) > bound - 500  # as many as fit
+
+
+def texts(body: dict[str, Any], documents: int, chunk: int) -> httpx.Response:
+    """Navigation's reading of `documents` documents of one chunk each: those that its budget holds whole, or the first
+    one cut."""
+    budget = body["max_chars"]
+    given = min(documents, budget // chunk) or 1
+    text = ('A "b"\n' * chunk)[: min(chunk, budget)]
+    whole = len(text) == chunk
+    extracts = [
+        {"document": DOCUMENT, "chunks": [f"chunk:{n}"], "text": text}
+        | {"complete": whole, "next": None if whole else f"chunk:{n}"}
+        for n in range(1, given + 1)
+    ]
+    left = {"documents": documents - given, "chunks": documents - given * whole}
+    answer = {"extracts": extracts, "chars": given * len(text), "truncated": left["chunks"] > 0, "left": left}
+    valid("navigation", "ReadResponse", answer | {"basis": BASIS})
+    return httpx.Response(200, json=answer | {"basis": BASIS})
+
+
+def test_a_reading_gives_its_text_and_marks_its_chunks_as_read() -> None:
+    result, [request] = asked(lambda body: texts(body, 2, 60), "read", {"refs": ["chunk:1", "chunk:2"]}, 20000)
+    assert json.loads(request.content)["max_chars"] == 18000  # room for what stands around the text
+    said = json.loads(result.content)
+    assert list(said) == ["chars", "truncated", "left", "extracts"]
+    assert list(said["extracts"][0]) == ["document", "chunks", "complete", "next", "text"]
+    assert result.counts == {"documents": 2, "chunks": 2, "chars": 120}
+    assert result.refs == [
+        {"ref": f"chunk:{n}", "read": True, "title": DOCUMENT["title"], "document": DOCUMENT["ref"]} for n in (1, 2)
+    ]
+
+
+@pytest.mark.parametrize(("documents", "chunk", "asked_for"), [(1, 9000, 2), (12, 700, 2), (60, 90, 2)])
+def test_a_reading_stays_within_its_bound_with_all_that_stands_around_the_text(
+    documents: int, chunk: int, asked_for: int
+) -> None:
+    result, sent = asked(lambda body: texts(body, documents, chunk), "read", {"refs": ["chunk:1"]}, 6000)
+    said = json.loads(result.content)
+    assert 4500 < len(result.content) <= 6000 and len(sent) == asked_for and said["truncated"]
+    assert result.counts["chars"] == said["chars"] == sum(len(one["text"]) for one in said["extracts"])
+    _, [first] = asked(lambda body: texts(body, 1, 60), "read", {"refs": ["chunk:1"], "max_chars": 500}, 6000)
+    assert json.loads(first.content)["max_chars"] == 500  # what the model asked, when it is less
+    _, sent = asked(lambda body: texts(body, 1, 60), "read", {"refs": ["chunk:1"]}, 20)
+    assert len(sent) == 3 and json.loads(sent[-1].content)["max_chars"] >= 1  # a bound that nothing meets
+
+
+# Navigation's failures, and its share.
+
+
+def refusal(status: int, code: str, retryable: bool, **more: Any) -> httpx.Response:
+    error = {"code": code, "message": f"it is {code}", "retryable": retryable, "correlation_id": READER.correlation_id}
+    return httpx.Response(status, json={"error": error | more})
+
+
+def test_a_failure_is_a_result_and_one_that_may_pass_is_asked_once_more() -> None:
+    gone = refusal(404, "not_found", False, details={"ref": "community:7"})
+    result, sent = asked(lambda _: gone, "search", {"query": "q"})
+    assert (len(sent), result.error) == (1, {"code": "not_found", "message": "it is not_found"})
+    said = {"code": "not_found", "message": "it is not_found", "details": {"ref": "community:7"}}
+    assert json.loads(result.content) == {"error": said} and (result.counts, result.refs) == ({}, [])
+
+    slow = refusal(503, "dependency_unavailable", True)
+    result, sent = asked(lambda _: slow, "search", {"query": "q"})
+    assert len(sent) == 2 and "Narrow the scope" in json.loads(result.content)["error"]["do"]
+
+    answers = iter([slow, hits(1)({})])
+    result, sent = asked(lambda _: next(answers), "search", {"query": "q"})
+    assert (len(sent), result.error) == (2, None)
+
+    result, sent = asked(lambda _: httpx.Response(502, text="<html>"), "search", {"query": "q"})
+    assert (len(sent), result.error["code"]) == (2, "upstream_error")
+    result, sent = asked(lambda _: httpx.Response(404, text="none"), "search", {"query": "q"})
+    assert (len(sent), result.error["code"]) == (1, "upstream_error")
+
+    def down(_: dict[str, Any]) -> httpx.Response:
+        raise httpx.ConnectError("refused by 10.0.0.1")
+
+    result, sent = asked(down, "search", {"query": "q"})
+    assert (len(sent), result.error["code"]) == (2, "dependency_unavailable") and "10.0.0.1" not in result.content
+
+
+def test_a_fifth_request_waits_for_a_slot() -> None:
+    let, inside = threading.Semaphore(0), threading.Semaphore(0)
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        inside.release()
+        assert let.acquire(timeout=10)
+        return hits(1)({})
+
+    graph = navigation.Navigation(httpx.Client(base_url="http://n", transport=httpx.MockTransport(handle)))
+    call = (graph, "search", {"query": "q"}, "c", READER, 12000)
+    threads = [threading.Thread(target=catalogue.run, args=call) for _ in range(5)]
+    for thread in threads:
+        thread.start()
+    assert all(inside.acquire(timeout=10) for _ in range(4))
+    assert not inside.acquire(timeout=0.3)  # the fifth is not sent
+    let.release()
+    assert inside.acquire(timeout=10)  # until one is answered
+    let.release(4)
+    for thread in threads:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in threads)
+
+
+def test_a_slot_is_held_for_a_request_and_not_for_the_pause_before_its_repeat(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(navigation, "AT_ONCE", 1)
+    answers = iter([refusal(503, "dependency_unavailable", True), hits(1)({})])
+    graph = navigation.Navigation(
+        httpx.Client(base_url="http://n", transport=httpx.MockTransport(lambda _: next(answers)))
+    )
+    free: list[bool] = []
+
+    def paused(_: float) -> None:
+        free.append(graph.slots.acquire(blocking=False))
+        graph.slots.release()
+
+    monkeypatch.setattr(navigation.time, "sleep", paused)
+    assert catalogue.run(graph, "search", {"query": "q"}, "c", READER, 12000).error is None and free == [True]

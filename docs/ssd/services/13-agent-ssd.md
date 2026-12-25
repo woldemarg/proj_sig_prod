@@ -33,8 +33,8 @@ through navigation's operations the way an analyst works through the map, and ci
   [00 §7](../00-system-architecture-overview.md#7-key-architectural-constraints)).
 - Calling a model by itself: it calls the gateway's route `agent`.
 
-**What is built.** Package A5.1: the service, its sessions and its profiles. A turn, which answers a question, comes
-with A5.4 of the plan.
+**What is built.** The service, its sessions and its profiles (A5.1), and the first two of its tools, which nothing
+calls yet (A5.3). A turn, which answers a question, comes with A5.4 of the plan.
 
 ---
 
@@ -126,6 +126,38 @@ the list is read anew. `/health`, `/ready`, `/metrics` and `/diagnostics` are th
 
 A session has no state. Its turns will: [the Runtime, §7](../../agent/04-agent-runtime-ssd.md).
 
+### 7.1 The tools
+
+`ig_agent.catalogue` holds the tools over a corpus's graph, as [the Toolset](../../agent/01-toolset-ssd.md) designs
+them: of each the definition that a model is sent (a name, a description, a JSON Schema of its arguments), its call of
+navigation, and the form of its result. It imports nothing of the loop, of the graph library or of the database, so that
+a server of the same tools for another agent would copy nothing of it.
+
+| Tool | Navigation's operation | The result opens with | and lists |
+|---|---|---|---|
+| `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `scope_size` and `resolved` (with a scope), `mode_used`, `of` and `shown` | `results`: `chunk_ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
+| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `scope_size` and `resolved` (with a scope), `chars`, `truncated`, `left` | `extracts`: the document, `chunks`, `complete`, `next`, the text |
+
+- **The arguments.** The corpus, the reader and the bound of the result are arguments of every call and stand in no
+  definition: nothing the model writes chooses them. What it writes is held to the whole schema, whatever its provider
+  enforced. A call that breaks it is not sent, and is told each wrong field and what that takes; a scope's clause is
+  told as the form whose key it holds. A tool that takes a scope is sent `strict: false` ([08
+  §6](08-llm-gateway-ssd.md#6-interfaces-and-contracts)).
+- **The bound.** A result is one line of JSON of at most the characters it is called with. A listing is cut at an item:
+  `shown` of `of`, and `cut` says how to ask for less. A reading is not cut: navigation is asked for nine tenths of the
+  bound, the rest being for the JSON around the text, and where that takes more, as around many short extracts, for
+  less, three times at most. So `left` and `next` always say where to read on.
+- **Beside the text for the model** a result has its sizes by name, the epoch and the run it was computed from, and the
+  references it gave, each with whether its text was given too: what a turn's step shows, and what a citation will be
+  checked against.
+- **A failure is a result**: the common error object ([10
+  §7](../infrastructure/10-contracts-and-data-models.md#7-error-model)), and for one that may pass what to do meanwhile.
+
+`ig_agent.navigation` is the client. A request carries the reader's `X-User-Id` and `X-User-Roles` and the turn's
+`X-Correlation-Id`. At most four are at navigation from the whole process, half of its pool of connections, which the
+map's page shares; a place is held for one request. A failure that is retryable is asked once more after a second, and
+then reported: a statement that navigation cancelled at its timeout is one, so its report says to narrow the scope.
+
 ---
 
 ## 8. Integration requirements
@@ -133,6 +165,7 @@ A session has no state. Its turns will: [the Runtime, §7](../../agent/04-agent-
 | With | Carries |
 |---|---|
 | PostgreSQL | the schema `agent`; reads of `pipeline_api`; `pipeline.register_profile` at the start |
+| `navigation` | each tool's request, as the reader (section 7.1) |
 
 The gateway's route `agent` and its caller are configured ([08 §3.1](08-llm-gateway-ssd.md#31-route-configuration))
 ahead of the turn that calls them.
@@ -162,6 +195,7 @@ policy starts it again.
 | Contract | the generated OpenAPI document against the committed one |
 | Process | registers three profiles, the same twice; ends without its database; a graph of two nodes run and streamed by the library on the services' Python |
 | Edge | every path of the contract reaches `agent-api` through the proxy |
+| Tools | what the catalogue imports; each definition against the gateway's contract, with no name of a corpus or a reader in it; each request against navigation's; a bad call's message; each result's form, its cut at a bound and its references; a failure that passes and one that does not; a fifth request that waits; both tools against navigation's own app on a small corpus |
 
 The increment's acceptance criteria are [the Runtime's,
 §10](../../agent/04-agent-runtime-ssd.md).

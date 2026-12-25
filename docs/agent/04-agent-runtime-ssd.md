@@ -722,8 +722,9 @@ the reader, for whom every citation is one click from its text.
 - Navigation unreachable, or the gateway failing with a retryable error, is retried within the turn's time; a
   failure that is not retryable (a refused key, a missing route, a spend limit) fails the turn at once.
 - A result longer than `limits.result_chars` is cut at an item boundary and says so. `read` is not cut this way: an
-  extract is one item, and cutting at its boundary would drop the text that was asked for. Its result is bounded by
-  its own `max_chars`, at most `limits.read_chars`, and an extract that did not fit says `complete: false`.
+  extract is one item, and cutting at its boundary would drop the text that was asked for. Its result is bounded by its
+  own `max_chars`, at most `limits.read_chars`, the JSON around the text included, and an extract that did not fit says
+  `complete: false`.
 - **The results of a step share `limits.step_chars`.** Each of a reply's `n` calls may return at most
   `step_chars / n`, and no more than its own limit; a `read` is made with its `max_chars` lowered to that. A result
   cut for this reason says so, and says that fewer calls in a step leave more for each. ponytail: equal parts; parts
