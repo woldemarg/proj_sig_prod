@@ -756,6 +756,15 @@ def pieces(events: list[dict[str, Any]]) -> list[Piece]:
     return asyncio.run(streamed())
 
 
+def test_a_thinking_that_the_provider_shows_unasked_is_no_piece_of_a_stream_without_tools() -> None:
+    asked = {"model": "think", "max_tokens": 90, "messages": [{"role": "user", "content": "a b c"}]}
+    answer = stub.message(asked | {"thinking": {"type": "adaptive", "display": "summarized"}})
+    assert isinstance(answer, dict)
+    assert any(data.get("delta", {}).get("thinking") for _, data in stub.events(answer))
+    *shown, last = pieces([data for _, data in stub.events(answer)])
+    assert shown and all(piece.text and not piece.reasoning for piece in shown) and isinstance(last, Answer)
+
+
 def test_a_stream_s_usage_takes_the_input_counts_its_end_reports_and_else_those_of_its_start() -> None:
     answer = stub.message({"model": "m", "max_tokens": 10, "messages": [{"role": "user", "content": "a b c"}]})
     assert isinstance(answer, dict)

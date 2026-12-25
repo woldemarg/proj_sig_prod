@@ -226,8 +226,10 @@ request's start, is counted by route and caller (`ig_gateway_first_token_seconds
 [Proposed, PL-172] A request with `tools` is streamed too. A chunk's `delta` then holds a piece of the turn's `content`
 or of its `reasoning`, each as the provider sends it, and the closing chunk holds the whole turn in `message`, the one
 the same request without `stream` answers, `tool_calls` and `replay` included. The pieces are for a reader; the caller
-keeps the `message`. No part of a call comes before it. A turn that shows neither text nor reasoning, and any turn of an
-`openai` backend, is the closing chunk alone. There is no fallback, as in the answer that is not streamed.
+keeps the `message`. No part of a call comes before it, so the stream is silent while the model writes its calls. A turn
+that shows neither text nor reasoning, and any turn of an `openai` backend, is the closing chunk alone. There is no
+fallback, as in the answer that is not streamed; a failure after a piece of reasoning is the `error` event, though no
+text had come.
 
 Tools. [Proposed, PL-161] A request may carry `tools`, each a function's name, description and the JSON Schema of its
 arguments, with `strict: false` where the provider is not to hold them to it, and `tool_choice`, `auto` or `none`; no
