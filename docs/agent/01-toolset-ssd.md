@@ -451,7 +451,7 @@ Text, on purpose and within a budget.
 | | |
 |---|---|
 | Input | `refs?` (chunks and documents), `scope?`, `from?` (a chunk), `around?` (0 to 3; default 0), `max_chars` |
-| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
+| Output | `scope_size?`, `resolved?`, `extracts[]` `{document: {ref, title, date, kind}, chunks: [ref], starts, text, complete, next}`, `chars`, `truncated`, `left: {documents, chunks}`, `basis` |
 
 - A **chunk** reference gives the chunk's text.
 - A **document** reference gives its current chunks in document order as one extract. With a `scope`, only the
@@ -459,6 +459,9 @@ Text, on purpose and within a budget.
   their section's text (`char_start`, `char_end`;
   [02 §5](../ssd/services/02-ingestion-ssd.md#5-data-model-and-persistence)), and a gap between two runs is marked. This
   is "the part of the document that belongs to this topic".
+- **Which chunk says what** is a part of the answer: `starts` holds the place in `text` where each chunk's part begins,
+  and the agent's tool gives the model the text chunk by chunk, under their references. A statement is then cited by
+  the chunk that makes it, also from a document read whole.
 - A **scope** without references gives the scope's text as one extract per document, documents by their share of the
   scope.
 - **On from a chunk.** With one document in `refs`, `from` names a chunk of it, and the extract begins there, in the

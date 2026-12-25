@@ -162,6 +162,7 @@ class NodeSearchResponse(BaseModel):
 class Extract(BaseModel):
     document: DocumentBrief
     chunks: list[ChunkRef]
+    starts: list[Annotated[int, Field(ge=0)]]
     text: str
     complete: bool
     next: ChunkRef | None

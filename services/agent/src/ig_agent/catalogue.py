@@ -193,6 +193,15 @@ def facet(call: Call, asked: Facet) -> Result:
     return result
 
 
+def by_chunk(extract: dict[str, Any]) -> dict[str, Any]:
+    """An extract with its text chunk by chunk, so that a statement can be cited by the chunk that makes it."""
+    text, starts = extract["text"], extract["starts"]
+    ends = [*starts[1:], len(text)]
+    pieces = {ref: text[start:end] for ref, start, end in zip(extract["chunks"], starts, ends, strict=True)}
+    head = {"document": named(extract["document"]), "complete": extract["complete"], "next": extract["next"]}
+    return head | {"text": pieces}
+
+
 def read(call: Call, asked: Read) -> Result:
     """A text is not cut here, which would drop what was asked for. A tenth of the bound is left for the JSON around it;
     where that takes more, as around many short extracts, the text is asked for again with a smaller budget, so that it
@@ -210,9 +219,7 @@ def read(call: Call, asked: Read) -> Result:
             head["cut"] = LONGER
         elif answer["truncated"] and most < (asked.max_chars or bound):
             head["cut"] = SHORT
-        order = ("chunks", "complete", "next", "text")
-        extracts = [{"document": named(one["document"])} | {key: one[key] for key in order} for one in parts]
-        content = spelt(head | {"extracts": extracts})
+        content = spelt(head | {"extracts": [by_chunk(one) for one in parts]})
         if len(content) <= bound:
             break
         most = max(1, answer["chars"] * bound * part // (len(content) * 10))

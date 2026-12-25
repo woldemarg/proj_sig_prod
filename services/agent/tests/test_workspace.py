@@ -72,6 +72,13 @@ def test_a_note_is_written_with_its_sources_and_told_in_a_line() -> None:
     assert workspace.cited(note) == "So [chunk:2, chunk:1]. Also[entity:7]."
 
 
+def test_a_source_under_the_name_of_a_reference_is_that_reference_alone() -> None:
+    space, listed = made(), [{"id": "chunk:1", "resource": B}, {"id": "chunk:2", "resource": B}]
+    assert did(space, "create", **FINDING | {"body": "So [chunk:1].", "sources": listed})["done"] == "created"
+    [source] = space.notes["findings/x.md"].sources  # as a model lists the document that each chunk is in
+    assert (source.id, source.resource) == ("chunk:1", "chunk:1")
+
+
 def test_a_write_that_a_bound_holds_is_told_within_it_whatever_its_words() -> None:
     told = did(made(), "create", 1000, **FINDING | {"title": '"' * 200, "description": '"' * 200})
     assert told["done"] == "created" and told["index"].endswith("…")

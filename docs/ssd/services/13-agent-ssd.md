@@ -180,7 +180,7 @@ same tools for another agent would copy nothing of it.
 | Tool | Navigation's operation | The result opens with | and lists |
 |---|---|---|---|
 | `search` | `POST /search` ([07 §7.3](07-navigation-ssd.md#73-search)) | `mode_used` | `results`: `ref`, `rank`, `score`, `role`, `via`, `in_scope`, the document, the snippet |
-| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `chunks`, `complete`, `next`, the text |
+| `read` | `POST /chunks:read` ([07 §7.8](07-navigation-ssd.md#78-reading)) | `chars`, `truncated`, `left` | `extracts`: the document, `complete`, `next`, the text of each chunk under its reference |
 | `find_entities` | `POST /entities:search` | `total` | `entities`: `ref`, `name`, `label`, `match`, `chunks` (in a scope), the two degrees, `anchor_status`; `status` and `became` of one that is not active |
 | `find_nodes` | `POST /nodes:search` | `mode_used`; `total` where it is `lexical`, since by meaning every node is ranked | `nodes`: `ref`, `title`, five leading `terms`, `size`, `score`, `community`, `domain`, `concepts` |
 | `facet` | `POST /chunks:facet` ([07 §7.6](07-navigation-ssd.md#76-the-facet)), the whole corpus where no scope is given | `total`, `truncated`, `next_cursor` | `items`: `ref` with what it is called, `chunks`, `share`, `of_item`, and what the dimension adds |

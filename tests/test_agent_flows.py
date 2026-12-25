@@ -56,7 +56,7 @@ def test_a_name_is_taken_by_the_entities_that_carry_it(profile: Profile) -> None
 @pytest.mark.parametrize(
     ("read", "held", "said"),
     [
-        ({"extracts": [{"chunks": ["chunk:1"], "text": "T"}]}, True, "focused: 1/1, 2, 4, 0, 0"),
+        ({"extracts": [{"text": {"chunk:1": "T"}}]}, True, "focused: 1/1, 2, 4, 0, 0"),
         ({"cut": "0 of 1 extracts fit", "extracts": []}, False, "{'no text': 1}"),
         (failed("invalid_arguments", "refs: no such reference", 1000), False, "{'invalid_arguments': 1}"),
         (failed("timeout", "too long", 1000), False, "{'timeout': 1}"),

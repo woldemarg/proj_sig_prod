@@ -166,7 +166,7 @@ All paths are under `/v1/corpora/{corpus_id}`; a corpus alias is accepted in its
 | `GET /status/documents` | — | `{documents, chunks, dated {documents, from, to}, kinds[] {kind, documents}, other_kinds}` |
 | `POST /chunks:facet` | `{scope, by, level?, labels?, link?, order?, limit?, cursor?}` | `items[]` by the dimension, `total`, `truncated`, `next_cursor`, `scope_size {chunks, documents, undated?}`, `resolved`, `basis` |
 | `POST /entities:search` | `{name, labels?, scope?, limit?}` | `items[]` `{ref, name, label, status, redirect, match, chunks, mention_degree, name_degree, anchor_status, name_status, specificity}`, `total`, `truncated`, `basis`; with a scope also `scope_size`, `resolved` |
-| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
+| `POST /chunks:read` | `{refs?, scope?, from?, around?, max_chars?}` | `extracts[]` `{document: {ref, title, date, kind}, chunks, starts, text, complete, next}`, `chars`, `truncated`, `left` `{documents, chunks}`, `basis`; with a scope also `scope_size`, `resolved` |
 | `POST /nodes:search` | `{query, level?, parent?, limit?}` | `items[]` `{ref, level, title, top_terms, size, score, community, domain, concepts}`, `mode_used`, `total`, `truncated`, `basis`; with a `parent` also `resolved` |
 
 Release v0. [Proposed] Stage 4 serves the node, neighbours, subgraph, chunk, search and status endpoints; the others
@@ -672,7 +672,8 @@ word index on the forms when a registry is too large for that.
   Such an extract is not `complete`, and `next` is the chunk after it.
 - **The text.** Two chunks of one section that overlap are joined by their offsets, the common part once; two that
   follow each other without an overlap get a line break, for the white space the splitter drops; anything between them
-  that was not chosen is marked by a line `[…]`. The code is the shared library's (`ig_common.documents.extract`), which
+  that was not chosen is marked by a line `[…]`. `starts` says where in the text each chunk's part begins, a line
+  between two parts being the later one's, so that a reader can tell which chunk says what (PL-173). The code is the shared library's (`ig_common.documents.extract`), which
   a description's sources are joined with ([06 §7.5](06-description-reconciliation-ssd.md#75-generation-step-shared)).
 
 ponytail: a scope of a whole corpus lists every chunk of it to read the first few documents; a cut of the list by

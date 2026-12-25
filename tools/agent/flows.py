@@ -125,11 +125,11 @@ def refs(answer: Json, name: str = "items") -> list[str]:
 
 
 def texts(answer: Json) -> list[str]:
-    return [one["text"] for one in answer.get("extracts", [])]
+    return [text for one in answer.get("extracts", []) for text in one["text"].values()]
 
 
 def chunks(*answers: Json) -> list[str]:
-    return [ref for answer in answers for one in answer.get("extracts", []) for ref in one["chunks"]]
+    return [ref for answer in answers for one in answer.get("extracts", []) for ref in one["text"]]
 
 
 def facet(by: str, scope: Json, **more: Any) -> Asked:
