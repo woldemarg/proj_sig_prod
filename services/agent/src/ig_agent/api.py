@@ -6,7 +6,7 @@ Every operation needs the role `reader`, and a session belongs to the user who o
 
 import datetime as dt
 import uuid
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, Depends, Header, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -15,9 +15,9 @@ from ig_common.http import Conn, Connection, CorpusId, IdempotencyKey
 from psycopg import sql
 from pydantic import BaseModel, ConfigDict, Field
 
-from ig_agent import navigation, turns
+from ig_agent import bundle, loop, navigation, turns, workspace
 from ig_agent.profile import QUESTION
-from ig_agent.transcript import Turn, TurnBrief, TurnState
+from ig_agent.transcript import Note, NoteBrief, Turn, TurnBrief, TurnState
 
 IDEMPOTENCY = sql.Identifier("agent", "idempotency_keys")
 SWEEP = "DELETE FROM agent.sessions WHERE used_at < now() - %s"
@@ -59,18 +59,13 @@ class SessionList(BaseModel):
     next_cursor: str | None
 
 
-class NoteBrief(BaseModel):
-    path: str
-    type: Literal["plan", "finding", "entity", "node"]
-    title: str
-    description: str
-    status: Literal["draft", "stable", "deprecated"]
-    updated_at: dt.datetime
-
-
 class Session(SessionBrief):
     turns: list[TurnBrief]
     notes: list[NoteBrief]
+
+
+class Workspace(BaseModel):
+    notes: list[Note]
 
 
 class TurnRequest(BaseModel):
@@ -83,6 +78,8 @@ class TurnAccepted(BaseModel):
     turn_id: uuid.UUID
 
 
+ZIP = "application/zip"
+ARCHIVE = {ZIP: {"schema": {"type": "string", "format": "binary"}}}
 router = APIRouter(prefix="/v1/corpora/{corpus_id}/agent")
 STARTED: dict[int | str, dict[str, Any]] = {
     200: {"description": "The turn's events.", "content": {"text/event-stream": {"schema": {"type": "string"}}}},
@@ -141,7 +138,7 @@ def get_session(who: Reader, corpus_id: CorpusId, session_id: uuid.UUID, conn: C
     row = owned(conn, http.corpus(conn, corpus_id), session_id, who)
     turns.interrupted(conn, session_id)
     asked = conn.execute(TURNS, (session_id,)).fetchall()
-    return Session(**row, turns=[TurnBrief(**turn) for turn in asked], notes=[])
+    return Session(**row, turns=[TurnBrief(**turn) for turn in asked], notes=[*turns.notes(conn, session_id)])
 
 
 @router.delete(
@@ -222,3 +219,25 @@ def cancel_turn(
     if (state := running.cancel(conn, session_id, turn_id)) is None:
         raise turns.gone(turn_id)
     return state
+
+
+@router.get(
+    "/sessions/{session_id}/workspace",
+    tags=["workspace"],
+    response_model=Workspace,
+    responses=http.errors(400, 401, 403, 404, 503) | {200: {"content": ARCHIVE}},
+)
+def get_workspace(
+    who: Reader,
+    corpus_id: CorpusId,
+    session_id: uuid.UUID,
+    conn: Connection,
+    accept: Annotated[str, Header(include_in_schema=False)] = "",
+) -> Any:
+    """The session's notes, as fields or as an archive of files."""
+    owned(conn, http.corpus(conn, corpus_id), session_id, who)
+    notes = turns.notes(conn, session_id)
+    if ZIP in accept:
+        log = turns.called(conn, session_id, loop.LOGGED)
+        return Response(bundle.archive(workspace.Workspace(notes, ""), log), media_type=ZIP)
+    return Workspace(notes=[note.model_copy(update={"body": workspace.cited(note)}) for note in notes])

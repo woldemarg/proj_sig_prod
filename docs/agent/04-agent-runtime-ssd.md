@@ -156,7 +156,7 @@ a profile fits when four rules hold:
 |---|---|---|
 | 1 | `handoff_tokens + S + 3·O + R ≤ W` | the reply that writes the notes before a hand-off fits, and so do an answer given in its place and that answer's one repair (section 7.4) |
 | 2 | `F + Op + S + O ≤ handoff_tokens` | a fresh context holds at least one full step before the next hand-off |
-| 3 | `F + (a question + plan.md + index_chars + notes_chars + recall_chars) / c + 2·O + R ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
+| 3 | `F + (a question + plan.md + index_chars + notes_chars + the log's tail + recall_chars) / c + 2·O + R ≤ W` | the answer at a budget's end, written from the notes, fits with its repair |
 | 4 | `O ≤` the route's `max_tokens` | the gateway accepts the request ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)) |
 
 The agent checks the four when a turn starts. `F` is estimated from the tools and the system text it is about to
@@ -181,7 +181,7 @@ run:
 | one full step, `O + S`, in tokens | 35,273 | 14,909 | 5,727 |
 | tokens to spare under rule 1 | 8,182 | 545 | 227 |
 | tokens to spare under rule 2 | 69,273 | 4,636 | 591 |
-| tokens to spare under rule 3 | 89,364 | 11,818 | 3,182 |
+| tokens to spare under rule 3 | 88,909 | 11,364 | 2,727 |
 | the card of 20 domains (section 7.4) | whole, its edges cut | brief | a list |
 
 - **At 64,000 tokens a turn works with room to spare**: a step may return 24,000 characters, and a fresh context
@@ -606,10 +606,11 @@ If the list does not fit either, the largest nodes that fit are given with the c
 `describe` give what a form left out. The index comes as its newest lines within `context.index_chars`, with a
 count of the older notes by folder; `notes` shows it whole and searches it.
 
-**A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest first, its
-question and then its answer, cut at half the bound; the older ones a line each, as many as fit. A cut says so. An
-answer is given as it is stored, so a table it included stays its mark, with the note's title beside it: the note is in
-the workspace to open. The citations of an earlier answer are valid in this one, since the ledger is the session's.
+**A follow-up sees the conversation.** The earlier turns come within `context.recall_chars`: the newest that was
+answered first, its question cut at a quarter of the bound and its answer at half; the others a line each, the newest
+first, as many as fit. A cut says so. An answer is given as it is stored, so a table it included stays its mark, with
+the note's title beside it: the note is in the workspace to open. The citations of an earlier answer are valid in this
+one, since the ledger is the session's.
 
 Four things keep the rest small, in this order:
 
@@ -621,25 +622,26 @@ Four things keep the rest small, in this order:
 3. **Notes.** What matters from a result is written down, so nothing needs to be read twice. A list gathered over
    many steps is one note that grows by a row, not a note per item
    ([Memory §5](03-working-memory-ssd.md#5-a-note)).
-4. **A hand-off, in two steps.** The loop keeps an estimate of the next prompt: the prompt and the reply of the
-   last call, as the gateway reported them, and the characters appended since, at `context.chars_per_token`. When
-   the estimate passes `context.handoff_tokens`, that step's results carry a request: write what the answer needs
-   into the notes and bring `plan.md` up to date, because the next reply is the last before a fresh context. The
-   model writes with everything still in front of it, the results of that step included. In that next reply only
-   `notes` calls are executed; any other call is answered with an error that says so and is not run, so nothing is
-   read that would be lost at once. The loop then starts a new history: the same prefix, and an opening with the
-   question, the corpus card, the current index, the plan, the earlier turns and the log's last ten entries. The earlier
-   history is dropped whole, never edited.
+4. **A hand-off, in two steps.** The loop keeps an estimate of the next prompt: the prompt and the reply of the last
+   call, as the gateway reported them, and the characters appended since, at `context.chars_per_token`. When the
+   estimate passes `context.handoff_tokens`, that step's results carry a request: write what the answer needs into the
+   notes and bring `plan.md` up to date, because the next reply is the last before a fresh context. The model writes
+   with everything still in front of it, the results of that step included. In that next reply only `notes` calls are
+   executed; any other call is answered with an error that says so and is not run, so nothing is read that would be lost
+   at once. The loop then starts a new history: the same prefix, and an opening with the question, the corpus card, the
+   current index, the plan, the earlier turns and the log's tail: of the last ten calls, the last one first, as many as
+   1,000 characters hold. The earlier history is dropped whole, never edited.
 
 **A budget's end is a hand-off into a context without tools.** The same request goes out when a budget is spent, and
 when `budget.steps` leaves two calls (section 7.3). The reply that follows writes the notes. The answer is then asked
 for with `tool_choice = none` on a new history: the prefix, the question, the plan, the index, the session's earlier
-turns, and the notes this turn wrote or changed, whole, the most recently changed first, then those it opened, as many
-as fit `context.notes_chars`: a follow-up may answer from a note of an earlier turn that it only read; and last a line
-that no tool can be called and the answer is wanted now, with what is missing (section 6.3). A note that did not fit is
-named. So an answer at a bound is written with its notes in front of the model, their sources included, and not from
-their index lines; and what the last step returned is noted before it is dropped. An answer the model gives on its own,
-after a hand-off, has only what it opened: the system text asks it to open the notes the answer rests on.
+turns, the log's tail, which says what the last writes came to, and the notes this turn wrote or changed, whole, the
+most recently changed first, then those it opened, as many as fit `context.notes_chars`: a follow-up may answer from a
+note of an earlier turn that it only read; and last a line that no tool can be called and the answer is wanted now, with
+what is missing (section 6.3). A note that did not fit is named. So an answer at a bound is written with its notes in
+front of the model, their sources included, and not from their index lines; and what the last step returned is noted
+before it is dropped. An answer the model gives on its own, after a hand-off, has only what it opened: the system text
+asks it to open the notes the answer rests on.
 
 **Why a turn fits.** The estimate errs high as long as `context.chars_per_token` is not above the text's real ratio,
 which is why it is measured for the corpus's scripts. A call is therefore made with no hand-off pending only when its
@@ -675,12 +677,12 @@ question already uses.
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
 3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
-   gave it, it is no reference), in 1,200 characters at the most, and answers again with `tool_choice = none`; the
-   message says so, and a reply that is no answer is asked for once more (section 6.3). A second miss is a repaired
-   answer that fails the check again, or no repaired answer at all, because the reply was none, held its marks without
-   the answer, or the gateway failed: an answer is not lost for its marks. The failing marks are removed from the last
-   answer there is, and it is stored with `grounded: false` and their count, each reference of a bracket counted by
-   itself; those of a bracket that hold stay in it.
+   gave it, it is no reference, a note's mark is not alone on its line), in 1,200 characters at the most, and answers
+   again with `tool_choice = none`; the message says so, and a reply that is no answer is asked for once more (section
+   6.3). A second miss is a repaired answer that fails the check again, or no repaired answer at all, because the reply
+   was none, held its marks without the answer, or the gateway failed: an answer is not lost for its marks. The failing
+   marks are removed from the last answer there is, and it is stored with `grounded: false` and their count, each
+   reference of a bracket counted by itself; those of a bracket that hold stay in it.
 4. The stored `answer` keeps the references where the model wrote them, those of one bracket separated by a comma and a
    space: they stay valid in an export and for another client. Beside it the service stores `citations[]` `{n, ref,
    title, document?, chunk_id?}`, the valid references numbered in order of first appearance. `chunk_id` is the chunk a
@@ -695,15 +697,17 @@ question already uses.
    never moves a part into the second.
 7. **A table is included, not written again.** A line of the answer that holds only a note's path in double square
    brackets, `[[findings/x-table.md]]`, stands for that note's body, and after it for the bodies of the notes that
-   continue it, in their order: a table of several notes is named once, by its first ([Memory
-   §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the note is in the session's workspace, is not
-   `plan.md` and is not deprecated; a deprecated note further down the chain is left out. A mark that fails is repaired
-   as a citation that fails is. The stored answer keeps the mark, and beside it the service stores what the mark stood
-   for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being the path
-   of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the reference it
-   names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored answer and its
-   copies then hold one form of mark. The page and the export show that copy in the mark's place. Its size is bounded by
-   the workspace's: 200 notes of 8,000 characters each at the starting values ([Memory
+   continue it, in their order: a table of several notes is named once, by its first, and a note that two marks reach is
+   copied under the first of them alone ([Memory §5](03-working-memory-ssd.md#5-a-note)). The mark is valid when the
+   note is in the session's workspace, is not `plan.md` and is not deprecated, or has a note after it that is not; a
+   deprecated note of the chain is left out. The mark of a note that shares its line with anything else, a citation
+   after it or a dash before it, fails too, since the answer would hold a path where its rows should be. A mark that
+   fails is repaired as a citation that fails is. The stored answer keeps the mark, and beside it the service stores
+   what the mark stood for when it was checked: `inclusions[]` `{path, under, title, body}`, one per note, `under` being
+   the path of the mark it stands for, copied with no model call. In the copy each footnote mark is written as the
+   reference it names, by its own note's `sources`: two notes of a chain may give one id to two chunks, and a stored
+   answer and its copies then hold one form of mark. The page and the export show that copy in the mark's place. Its
+   size is bounded by the workspace's: 200 notes of 8,000 characters each at the starting values ([Memory
    §6](03-working-memory-ssd.md#6-the-notes-tool)), far above the sized case of 200 rows in three or four notes. The
    `answer` event and a turn's read carry the copies whole, so the page shows a table with no second request. ponytail:
    a copy per answer and no bound of its own, so a table that grows over several turns is stored once per answer; the

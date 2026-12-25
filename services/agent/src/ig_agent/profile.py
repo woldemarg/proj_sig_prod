@@ -7,14 +7,16 @@ from pydantic import AfterValidator, BaseModel, Field, PositiveInt
 
 from ig_agent.catalogue import LEAST, TOOLS
 
-# Characters at most: a question, a note's body, the log in an opening, the request to repair an answer.
+# Characters at most: a question, a note's body, the last calls in a context, the request to repair an answer.
 QUESTION, NOTE, LOG_TAIL, REPAIR = 2000, 8000, 1000, 1200
 
 
-def offered(tool: str) -> str:
-    if tool not in TOOLS:
-        raise ValueError(f"the tools are {', '.join(TOOLS)}")
-    return tool
+def offered(tools: list[str]) -> list[str]:
+    if unknown := {*tools} - {*TOOLS, "notes"}:
+        raise ValueError(f"no tool {', '.join(sorted(unknown))}")
+    if "notes" not in tools:  # a fresh context, and the answer at a budget's end, start from them
+        raise ValueError("the tools have `notes` among them")
+    return tools
 
 
 class Prompt(BaseModel):
@@ -49,7 +51,7 @@ class Context(BaseModel):
 class Profile(BaseModel):
     route: str
     prompt: Prompt
-    tools: Annotated[list[Annotated[str, AfterValidator(offered)]], Field(min_length=1)]
+    tools: Annotated[list[str], AfterValidator(offered)]
     budget: Budget
     limits: Limits
     context: Context
@@ -64,7 +66,7 @@ class Profile(BaseModel):
         rules = (
             (context.handoff_tokens + step + 3 * reply + repair, window),
             (first + (asked + context.card_chars + LOG_TAIL) / rate + step + reply, context.handoff_tokens),
-            (first + (asked + context.notes_chars) / rate + 2 * reply + repair, window),
+            (first + (asked + context.notes_chars + LOG_TAIL) / rate + 2 * reply + repair, window),
             (reply, most),
         )
         for rule, (needs, holds) in enumerate(rules, 1):

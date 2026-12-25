@@ -26,7 +26,7 @@ def test_a_mark_is_numbered_as_it_comes_first_with_what_a_reader_opens() -> None
     text = f"One [entity:7]. Two [chunk:4, chunk:3], again [chunk:4]. Three [{A}], four [community:2][concept:9]."
     found = LEDGER.checked(text)
     assert (found.text, found.failed) == (text, [])
-    assert [tuple(one.model_dump().values()) for one in found.citations] == [
+    assert [tuple(one.model_dump().values()) for one in LEDGER.citations(text)] == [
         (1, "entity:7", None, None, None),
         (2, "chunk:4", "Of A", A, 4),
         (3, "chunk:3", "Of A", A, 3),
@@ -70,7 +70,7 @@ def test_a_mark_that_names_nothing_read_or_no_reference_alone_fails_and_is_taken
     found = LEDGER.checked(f"A statement {mark}. Another [chunk:3].")
     link = mark.partition("(")[1:]
     assert found.failed == [(name, why)] and found.text == f"A statement{''.join(link)}. Another [chunk:3]."
-    assert [one.ref for one in found.citations] == ["chunk:3"]
+    assert found.cited == ["chunk:3"]
 
 
 def test_the_model_is_told_each_fault_once_and_no_name_at_length() -> None:
@@ -81,7 +81,7 @@ def test_the_model_is_told_each_fault_once_and_no_name_at_length() -> None:
 
 def test_of_a_bracket_with_several_references_those_that_hold_stay() -> None:
     found = LEDGER.checked("A statement [chunk:5, chunk:3,entity:8, chunk:4].")
-    assert found.text == "A statement [chunk:3, chunk:4]." and [one.n for one in found.citations] == [1, 2]
+    assert found.text == "A statement [chunk:3, chunk:4]." and found.cited == ["chunk:3", "chunk:4"]
     assert found.failed == [("chunk:5", "not read"), ("entity:8", "given by no tool")]
     found = LEDGER.checked("A statement [chunk:3, 4]. Another [1, 2]. A third [chunk:998,\nchunk:4,].")
     assert found.text == "A statement [chunk:3]. Another. A third [chunk:4]."
@@ -110,7 +110,7 @@ def test_what_a_mark_leaves_is_no_mark_that_nobody_checked() -> None:
 )
 def test_a_statement_beside_a_mark_or_around_it_is_kept(text: str) -> None:
     found = LEDGER.checked(text)
-    assert (found.text, found.failed) == (text, []) and found.citations[0].ref == "chunk:3"
+    assert (found.text, found.failed) == (text, []) and found.cited[0] == "chunk:3"
     unread = text.replace("chunk:3", "chunk:5")
     assert LEDGER.checked(unread).text == re.sub(r" ?\[chunk:5\]", "", unread)
 
@@ -145,4 +145,4 @@ def test_a_text_is_checked_in_time_that_grows_with_its_length() -> None:
 )
 def test_any_other_bracket_is_text(text: str) -> None:
     found = LEDGER.checked(text)
-    assert (found.text, found.citations, found.failed) == (text, [], [])
+    assert (found.text, found.cited, found.failed) == (text, [], [])

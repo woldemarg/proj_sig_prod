@@ -8,9 +8,7 @@ info:
     docs/agent/04-agent-runtime-ssd.md, section 6.1. Every /v1 operation needs the identity headers of 10 §9 and the
     role `reader`; a session belongs to the user who opened it, and any other user's is `not_found`. A request may
     carry `X-Correlation-Id`; the response returns it, or the one the API created. A `{corpus_id}` in a path may be a
-    corpus alias, resolved at request entry. Operations marked `x-implemented-in` arrive with that package of
-    docs/plans/agent-service.md; an operation's answer is whole from the package that takes its mark off, and a list
-    that a later package fills is empty until then.
+    corpus alias, resolved at request entry.
 servers:
   - url: http://127.0.0.1:8080
     description: The Compose project's edge proxy, with a role token (11 §6), for the `/v1/` operations; the operations
@@ -288,7 +286,6 @@ paths:
     get:
       tags: [workspace]
       operationId: getWorkspace
-      x-implemented-in: A5.7
       description: >
         The session's notes. `Accept: application/json` gives them as fields; `application/zip` as an archive of
         Markdown files with YAML front matter, with `index.md` and `log.md`, in the Open Knowledge Format's layout.
@@ -613,7 +610,8 @@ components:
       type: object
       description: >
         Why a call failed. `code` is the common one (10 §7) of an answer that navigation refused or did not give, or the
-        name of the rule that a call broke here, such as `unknown_tool`, `invalid_arguments` or a rule of the notes.
+        name of the rule that a call broke here, such as `unknown_tool`, `not_run`, `invalid_arguments`, or, of a note,
+        `unread` (it cites what the session has not read), `unsourced` (a finding rests on nothing) and `too_long`.
       required: [code, message]
       properties:
         code: { type: string }
@@ -721,9 +719,9 @@ components:
     Note:
       type: object
       description: >
-        A note, its front matter as fields, less what every note of the first version has alike: `generated` and
-        `verified` are in the archive's files. `body` is Markdown in which every source is cited by its reference; the
-        archive keeps the footnotes as the model wrote them, with their definitions.
+        A note, its front matter as fields, less `generated`, who wrote it and when, which the archive's files have.
+        `body` is Markdown in which every source is cited by its reference; the archive keeps the footnotes as the
+        model wrote them, with their definitions.
       required: [path, type, title, description, status, updated_at, resource, tags, sources, scope, basis, continues,
         body]
       properties:

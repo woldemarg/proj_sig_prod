@@ -27,9 +27,7 @@ from ig_navigation import api as navigation
 
 CONTRACTS = Path(__file__).resolve().parents[1] / "docs" / "ssd" / "contracts"
 LATER = {
-    "agent": [  # its packages, docs/plans/agent-service.md
-        ("A5.7", "get /v1/corpora/{corpus_id}/agent/sessions/{session_id}/workspace"),
-    ],
+    "agent": [],
     "coordinator": [
         ("Stage 10", "get /v1/corpora/{corpus_id}/events:stream"),  # sorted as text
         ("Stage 5", "put /v1/aliases/{alias}"),
