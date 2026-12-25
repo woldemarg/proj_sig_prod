@@ -581,7 +581,8 @@ components:
       type: object
       description: >
         A tool call: its input as the model gave it, and what came back by its counts and references, never its text.
-        `started` is seen in a stream only; `error` stands with the outcome `error`.
+        Arguments that are not a JSON object are shown as `{}`, with the outcome `error` and the code
+        `invalid_arguments`. `started` is seen in a stream only; `error` stands with the outcome `error`.
       required: [seq, call, kind, at, tool, input, outcome, error, counts, refs, result_chars, duration_ms]
       properties:
         seq: { type: integer, minimum: 0 }
