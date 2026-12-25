@@ -31,8 +31,9 @@ Evidence tags as in the [Overview](00-agent-overview.md). An untagged statement 
 |---|---|---|---|---|---|
 | A1 | Entity profile in the passport | `description`, `navigation`, the page; `coordinator` with `repassport` | no | — | **built**; gate held 2026-12-23 |
 | A2 | Descriptions, version 3 | `description`, the page | the `summary` route | A1 | **built**; gate held 2026-12-24 |
-| A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | **built**; gate of 2026-12-25: rule 8 of nine, the timeout, does not hold reliably, and the stored counts that would mend it are the owner's |
-| A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | **built**; gate of 2026-12-25: rule 3 of seven failed as written, and closing it is the owner's |
+| A3 | Scope and read tools | `navigation`, `ingestion`'s lexical function | no | — (A1's `entity_counts` are on the map) | **built**; gate of 2026-12-25: eight rules of nine, the timeout is A5.0's |
+| A4 | Tool calling in the gateway | `llm-gateway` | the stub; then a provider | — | **built**; gate closed 2026-12-25 by the owner, one rule of seven having failed as written |
+| A5.0 | Stored degrees of an entity | `graph`, `navigation` | no | A3 | small |
 | A5 | Agent service | `agent` (new), the page | the `agent` route | A3, A4 | large |
 | A6 | Later | | | A5 | — |
 
@@ -43,6 +44,7 @@ flowchart LR
     A4["A4 gateway tool calling"] --> A5["A5 agent service"]
     A2 --> A5
     A3 --> A5
+    A3 --> A50["A5.0 stored degrees"] --> A5
     A5 --> A6["A6 later:<br/>workers, library, outside clients"]
 ```
 
@@ -81,7 +83,7 @@ it (section 5). What it waits for are the decisions of section 4.
 | **Specified in** | [07](../ssd/services/07-navigation-ssd.md) §6.1 and §7.3 to §7.9; the words of a `text` clause and the two metadata keys, [02](../ssd/services/02-ingestion-ssd.md) §5 and §6.4. The reasons stay in [Toolset §4–§6](01-toolset-ssd.md#4-the-scope) |
 | **Gate** | Read on 2026-12-25: eight of nine rules hold, and the timeout does not hold reliably for a facet by entity ([report](../reports/scope-operations.md)). On a copy of the lifelong demonstration's corpus every count, text and lexical ranking read over 263 random scopes equals one made without the service. 48 forms of 91,750 were not met at first; that was corrected and read again. 2 facets by entity of 2,954 were cancelled at the last reading |
 | **Told us** | [Measured] A facet by entity over the whole corpus fits the statement timeout: 0.7 s, and 1.7 s under both links. Inside a scope that has a clause, under `name` or both links, it passes the timeout now and then: 4 requests of 440, in each of two passes; by `mention` none of 146. A scoped lexical ranking takes a third longer than an unscoped one, for the commonest word over a wide scope twice as long: 0.38 s (TQ-2). A chunk's own text leads `find_nodes` to a topic of the chunk 169 times of 200 |
-| **Left open** | Stored counts for the facet by entity, which the timeout asks for on this corpus already ([Toolset §9](01-toolset-ssd.md#9-non-functional-requirements)). The retrieval gate was not run again, its saved questions being gone; 600 unscoped searches equal to the release before stand in its place. No corpus carries `date` and `kind` yet: the clauses were read on made-up values. TQ-1 waits for a labelled sample, TQ-6 for the planted corpus |
+| **Left open** | The timeout of the facet by entity: A5.0. The retrieval gate was not run again, its saved questions being gone; 600 unscoped searches equal to the release before stand in its place. No corpus carries `date` and `kind` yet: the clauses were read on made-up values. TQ-1 waits for a labelled sample, TQ-6 for the planted corpus |
 | **What the page could take from it** | a name search over entities; "what else is here" for any selection; a document's part inside a node; a selection's documents by date |
 
 ### A4. Tool calling in the gateway
@@ -90,9 +92,17 @@ it (section 5). What it waits for are the decisions of section 4.
 |---|---|
 | **State** | Built (the same plan, PL-160 to PL-163), on the `anthropic` backend and on OpenAI-compatible servers. No route `agent` is shipped: its model is AG-9's |
 | **Specified in** | [08](../ssd/services/08-llm-gateway-ssd.md) §3.1, §6, §7 and §10. The reasons stay in [Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools) |
-| **Gate** | Of 2026-12-25, on the stack's configured model, 201 requests ([report](../reports/scope-and-tool-calling.md)). Every replayed turn was accepted, unchanged, thinking on, and every later request read its history from the cache. **One rule failed as written**: 30 exchanges of 32 ended in a text. The two others asked with `tool_choice: none` in the middle of a loop without telling the model. A rule added for it, written before its requests, held: told, it answered 20 times of 20. Whether the gate is closed is the owner's to say |
+| **Gate** | Of 2026-12-25, on the stack's configured model, 201 requests ([report](../reports/scope-and-tool-calling.md)). Every replayed turn was accepted, unchanged, thinking on, and every later request read its history from the cache. **One rule failed as written**: 30 exchanges of 32 ended in a text. The two others asked with `tool_choice: none` in the middle of a loop without telling the model. A rule added for it, written before its requests, held: told, it answered 20 times of 20. The owner closed the gate on 2026-12-25, on the condition that A5 says it with every such request and asks once more for an empty answer ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) |
 | **Told us** | [Measured] A round of a growing history costs what it adds: 96 % of all prompt tokens came from the cache. The model writes the scope's grammar, 48 arguments of 48, and picks the chunks asked for in 45. The provider takes a scope in one strict tool and refuses it in two of four, so A5's catalogue is to send those tools with `strict: false` |
 | **Left open** | One small model and histories of 16,500 tokens; a turn of the agent may hold ten times as many. No OpenAI-compatible server was met but the stub |
+
+### A5.0. Stored degrees of an entity
+
+| | |
+|---|---|
+| **Why** | A facet by entity counts each entity's own chunks at every request, and under `name` or both links it passes the timeout now and then ([A3](#a3-scope-and-read-tools)). The agent asks up to eight such calls in one step, and its flows ask with both links |
+| **Builds** | in `graph`, an entity's exact number of current chunks by `mention`, by `name` and by either, stored on the entity's node and kept batch by batch; in `navigation`, `of_item`'s divisor read from it by the primary key. The plans are read first, to learn why one request takes up to three times longer than another; aggregates per community only if the measurements ask for them |
+| **When** | decided by the owner on 2026-12-25, as a package of its own. A5 may begin beside it: its first inner gate needs `search` and `read` only. It is done before A5's second inner gate |
 
 ### A5. Agent service
 
@@ -130,7 +140,6 @@ tools themselves are A5's. What waits:
 
 | Before | Decision | Whose |
 |---|---|---|
-| A5 | whether A4's gate is closed with the rule it added (section 3) | the owner |
 | A5 | AG-12: the window of the agent's model. A profile per window size is specified; 64,000 tokens is the smallest with room to spare and 32,000 the floor. | the owner |
 | A5 | AG-1: question answering by an agent is in scope (closes O-6); AG-6; AG-8 | the owner |
 | binding an `agent` profile to a corpus | AG-9, and the gate of [Flows §7.4](05-reference-flows.md#74-the-gate) | the owner, on the measurements |
@@ -166,7 +175,7 @@ by a `repassport` (A1), and the provider accepts the replayed turn (A4).
 | The cards of different domains lead with the same names. | A reader of the map cannot tell two domains by their cards. The names are ranked by how much of each lies in the node, and at A1's gate a domain's eight held seven of its own at the median. | A type's leading names leave out the entities spread over most domains. |
 | A text written from the parts' passports reads worse than one written from their descriptions. | [Measured] It does: at A2's gate communities read better from descriptions on seven nodes and worse on two, and domains, once they read their parts' first paragraphs, better on 12 of 15 and worse on none ([report](../reports/node-descriptions.md#after-the-gate-a-domain-reads-its-parts-first-paragraphs-issue-362)). | The text is marked `upgradable` when its parts gain descriptions, and is written again by the pre-warm or on request. Writing the parts in advance was tried twice and not taken: seven times the calls (NQ-10), and no better domains. |
 | A description says what its sources do not. | [Measured] At A2's gate most texts held one small unsupported statement, and in the last reading 1 text of 21 a wrong main one. | The agent takes a description as orientation and cites the chunks under it ([Runtime §7.5](04-agent-runtime-ssd.md#75-the-answer-and-its-grounding)); a check of support is NQ-4. |
-| A facet by entity over a wide scope passes the statement timeout. | [Measured] It does: at A3's gate, over 44,000 chunks, 4 of 440 requests by entity were cancelled in each of two passes, all under `name` or both links ([report](../reports/scope-operations.md#rule-8-at-the-last-reading)). | Stored counts of each entity's own chunks, by link ([Toolset §9](01-toolset-ssd.md#9-non-functional-requirements)). Until then the order `chunks`, or the link `mention` alone. |
+| A facet by entity over a wide scope passes the statement timeout. | [Measured] It does: at A3's gate, over 44,000 chunks, 4 of 440 requests by entity were cancelled in each of two passes, all under `name` or both links ([report](../reports/scope-operations.md#rule-8-at-the-last-reading)). | A5.0 (section 3). Until then the order `chunks`, or the link `mention` alone. |
 | The agent does not beat plain search. | The gate of [Flows §7.4](05-reference-flows.md#74-the-gate). | No `agent` profile is bound. A1 to A3 stand on their own; the cost of A4 and A5 is what was risked. |
 | The capable model is too costly per question. | A5's cost per flow. | A smaller model on the route; shorter budgets; the focused flow routed to search and one call. |
 | The agent's model has a small window, and its turns are spent on hand-offs. | A5's hand-offs per answer and steps between them. | A profile sized for the window ([Runtime §3.2](04-agent-runtime-ssd.md#32-a-profile-fits-its-window)); fewer tools in the profile, which shortens the prefix; a higher `budget.steps`. Below about 32,000 tokens no profile fits. |

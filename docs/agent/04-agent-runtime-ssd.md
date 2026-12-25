@@ -315,7 +315,10 @@ Rules:
   for the answer: the opening of a budget's end (section 7.4) and the repair (section 7.5) both do. [Measured] After a
   round of tools `none` alone gave no answer in 10 exchanges: 3 times the model thought until the cap cut it, 6 times it
   said what it would read next, once it repeated the tool's result. With such a message, on the same history or on a new
-  one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)).
+  one, it answered 20 times of 20 ([report](../reports/scope-and-tool-calling.md)). The owner closed A4's gate on
+  2026-12-25 on this condition: no request with `none` is sent without the message, and an answer that comes without a
+  text is left out and asked for once more, with the same message. That one repeat is not counted in `budget.steps`, as
+  the repair is not. A second empty answer fails the turn, retryable; the notes it wrote stay.
 - **No fallback with tools.** A request that carries tools is served by the route's own backend and model, or fails: a
   replayed turn belongs to the model that wrote it. A stop reason the adapter does not know returns no call; it is an
   upstream error the caller may retry.
@@ -409,7 +412,7 @@ turn(question):
           if last = budget, or budget.steps leaves no more than two calls:      # the answer, from the notes
               history := prefix + [question, plan.md, the index, the turn's notes within context.notes_chars,
                                    "no tool can be called: answer now, and say what is missing"]
-              reply := gateway.chat(history, tools, tool_choice = none); break
+              reply := gateway.chat(history, tools, tool_choice = none); break         # empty: asked once more, 6.3
           history := prefix + [a new opening]; last := none; continue
       results := execute every call, read-only ones in parallel,    # section 7.6
                  the results together within limits.step_chars
@@ -597,7 +600,7 @@ question already uses.
    found, has something valid to cite, and a statement of content cannot rest on a listing.
 
 3. A citation that fails, or a bracket that is no reference, takes one repair: the model is told which, and answers
-   again with `tool_choice = none`; the message says so (section 6.3). After a second miss the failing marks are removed
+   again with `tool_choice = none`; the message says so, and an empty answer is asked for once more (section 6.3). After a second miss the failing marks are removed
    and the answer is stored with `grounded: false` and their count.
 4. The stored `answer` keeps the references as the model wrote them: they stay valid in an export and for another
    client. Beside it the service stores `citations[]` `{n, ref, title, document?}`, the valid references numbered in
@@ -720,7 +723,7 @@ the graph tools to outside agents, is foreseen and not built
 
 | Level | Expectation |
 |---|---|
-| Unit | the loop against a scripted model: tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
+| Unit | the loop against a scripted model: every request with `tool_choice = none` ends in the message of section 6.3, and an empty answer to it is asked for once more and no more; tools called, results returned in one step, budgets end a turn; a reply of many calls returns within `step_chars`; a hand-off is asked for by the estimate and starts a fresh history after the reply that writes the notes, and a graph call in that reply is not run; a budget's end writes the notes and answers from a context that holds them; the four rules of section 3.2, one failing profile each; the card in each of its forms; a `read` longer than `result_chars` is returned whole; the citation check, one case per row of section 7.5, for an answer and for a note; an answer that includes a note, one whose mark names a note that is missing or deprecated, one that includes the first of two table notes and shows both in their order, and one whose note gains a row and is then deleted by a later step, which still shows the body it was stored with; an answer that includes a chain at the workspace's bound, stored and streamed whole; an import test: the tool catalogue loads with the loop, the workspace and the graph library absent |
 | Integration | a turn against a fixture corpus with the stub model: steps and ledger stored, notes written, answer cited; two replicas, one turn per session; a cancelled turn stops |
 | Contract | the API and its stream against `agent.openapi.yaml`; the gateway's chat with tools against its contract, with the stub and with the provider's adapter |
 | Failure | navigation down, the gateway down, rate-limited and refusing; a tool error mid-turn; a process stopped mid-turn |
@@ -731,7 +734,7 @@ Acceptance criteria:
 1. No answer, when it is stored, cites a reference outside its session's ledger or includes a note outside its
    session's workspace. What it included is stored with it, and no later write to a note changes a stored answer.
 2. No request of the agent's database role or service token changes a row outside the `agent` schema.
-3. A turn never makes more model calls than `budget.steps`, the repair of an answer apart, and passes its time or
+3. A turn never makes more model calls than `budget.steps`, the repair of an answer and one repeat of an empty one apart, and passes its time or
    token budget by at most two calls and that repair: the reply that writes the notes and the answer.
 4. Within a turn, every request to the gateway begins with the bytes of the request before it, up to a hand-off.
 5. With no `agent` profile bound, no request of a corpus's text reaches the gateway's `agent` route.
