@@ -695,7 +695,6 @@ paths:
     post:
       tags: [search]
       operationId: searchNodes
-      x-implemented-in: A3
       description: >
         (`reader`) Topics, or the communities that hold them, by subject (docs/agent/01-toolset-ssd.md §5.9). The
         question is embedded as a passage, prepared as the active growth run prepares a chunk's vector, and the active
@@ -703,8 +702,9 @@ paths:
         of its best topic and with `concepts`, its topics among the 50 leading. `parent` keeps the ranking, and the 50,
         to one community's topics; a merged or split one is read as its successors, and one outside the served run is
         `not_found`. A concept the served run does not hold yet is listed at level 0 with a null
-        `community` and `domain`, and stands in no community. When the question cannot be embedded, the ranking is by
-        its words in the nodes' titles and top terms, and `mode_used` says `lexical`.
+        `community` and `domain`, and stands in no community. When the question cannot be embedded, the topics are
+        ranked by the share of its words that their titles and top terms hold, and `mode_used` says `lexical`.
+        `invalid_request`: a `level` that is not below the `parent`'s.
       security:
         - userId: []
           userRoles: []

@@ -65,6 +65,7 @@ READS = {
     "graph_api.entity_comention_v1": "entity_lo entity_hi corpus_id",
     "graph_api.epochs_v1": "epoch corpus_id cause through_batch_seq growth_run structural_profile published_at counts"
     " thresholds",
+    "graph_api.growth_runs_v1": "corpus_id growth_profile script_means",
     "graph_api.concept_redirects_v1": "from_concept_id to_concept_id corpus_id",
     "analytics_api.runs_v1": "run_id corpus_id status based_on_epoch finished_at",
     "analytics_api.communities_v1": "run_id community_id corpus_id level parent_id size memberships status last_run",
@@ -417,7 +418,14 @@ def graph(
     return [node(rows[ref]) for ref in refs], found, truncated
 
 
-def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text: str) -> list[float] | None:
+def bound(conn: http.Conn, corpus: str, kind: str) -> dict[str, Any]:
+    """The corpus's bound profile of `kind`, `embedding` or `resolution`; empty without one."""
+    return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
+
+
+def embedded(
+    embedder: httpx.Client | None, config: dict[str, Any] | None, text: str, input_type: Literal["query", "passage"]
+) -> list[float] | None:
     """The question's vector under the corpus's embedding profile `config`; None where dense search is refused for
     the profile (unbound, centring, not the gateway's route) or the gateway does not answer with one within its
     deadline (07 §8). ponytail: a search asks the gateway twice, the route and the vector, the deadline bounding the
@@ -431,7 +439,7 @@ def embedded(embedder: httpx.Client | None, config: dict[str, Any] | None, text:
     call = partial(gateway.request, embedder)
     try:
         gateway.check_route(call, profile)
-        [vector] = gateway.vectors(call, profile, [text], "query")
+        [vector] = gateway.vectors(call, profile, [text], input_type)
         if not all(math.isfinite(value) for value in vector):
             raise ValueError("the vector is not finite")
     except (JobFailed, ValueError, KeyError, TypeError) as failure:  # also an answer that is not the contract's
@@ -733,20 +741,16 @@ def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: 
     if body.reach and (body.scope is None or body.mode != "bridge"):
         raise http.ApiError("invalid_request", "`reach` goes with a scope, in the bridge mode")
     pool = request.app.state.pool
-
-    def bound(conn: http.Conn, kind: str) -> dict[str, Any]:
-        return {row["kind"]: row for row in conn.execute(search.PROFILES, {"corpus": corpus})}.get(kind, {})
-
     with pool.connection() as conn:  # released while the gateway embeds the question
         corpus = http.corpus(conn, corpus_id)
-        embedding = bound(conn, "embedding")
+        embedding = bound(conn, corpus, "embedding")
     embedder, candidates = request.app.state.search
-    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query)
+    query = None if body.mode == "lexical" else embedded(embedder, embedding.get("config"), body.query, "query")
     mode = body.mode if query else "lexical"
     # The embedding profile cannot change meanwhile: a corpus changes it only before its first seal, with no chunk yet.
     # A `reresolve` rebinds the resolution profile after seals, so it is read in the snapshot of the forms it governs.
     with pool.connection() as connection, snapshot(connection) as conn:
-        longest = bound(conn, "resolution").get("config", {}).get("max_form_words")
+        longest = bound(conn, corpus, "resolution").get("config", {}).get("max_form_words")
         [basis] = conn.execute(expand.BASIS, {"corpus": corpus}).fetchall()
         profile = embedding.get("profile_id")
         scope = compiled(conn, corpus, basis["run_id"], body.scope) if body.scope else None

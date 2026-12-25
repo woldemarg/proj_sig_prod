@@ -1,5 +1,5 @@
-"""The operations of a scope (07 §6.1; docs/agent/01-toolset-ssd.md §5), and the document facts a reader needs to write
-one.
+"""The operations of a scope (07 §6.1; docs/agent/01-toolset-ssd.md §5), and what a reader needs to write one: the
+document facts, and the topics by subject.
 
 Each writes one line to the log: its name, status and seconds (`ig_common.http`), and what it adds of its scope: the
 kinds of its clauses with their counts, its size, whether the answer was cut. No name of a corpus's reaches the log.
@@ -14,8 +14,8 @@ from ig_common import http
 from ig_common.http import CorpusId
 from pydantic import BaseModel, Field
 
-from ig_navigation import entities, expand, facet, reading
-from ig_navigation.api import Basis, Reader, Snapshot, place
+from ig_navigation import entities, expand, facet, nodes, reading
+from ig_navigation.api import Basis, Reader, Snapshot, bound, embedded, place, snapshot
 from ig_navigation.expand import NodeRef, NodeStatus
 from ig_navigation.scope import (
     CURRENT,
@@ -50,7 +50,7 @@ FROM facts
 """
 
 
-WITH_SCOPE = Field(exclude_if=lambda value: value is None)  # a field that an answer without a scope has not
+WITH_SCOPE = Field(exclude_if=lambda value: value is None)  # a field an answer has with a scope, or a parent, only
 
 
 class DatedDocuments(BaseModel):
@@ -143,6 +143,27 @@ class EntitySearchResponse(BaseModel):
     scope_size: Annotated[ScopeSize | None, WITH_SCOPE] = None
     resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
     items: list[EntityMatch]
+    total: Annotated[int, Field(ge=0)]
+    truncated: bool
+    basis: Basis
+
+
+class NodeMatch(BaseModel):
+    ref: NodeRef
+    level: int
+    title: str | None
+    top_terms: list[str]
+    size: int
+    score: float
+    community: nodes.CommunityRef | None
+    domain: nodes.CommunityRef | None
+    concepts: int | None
+
+
+class NodeSearchResponse(BaseModel):
+    resolved: Annotated[list[Resolved] | None, WITH_SCOPE] = None
+    items: list[NodeMatch]
+    mode_used: Literal["dense", "lexical"]
     total: Annotated[int, Field(ge=0)]
     truncated: bool
     basis: Basis
@@ -264,3 +285,19 @@ def read_chunks(
     found = reading.read(conn, corpus, basis.run_id, scope, body, bounded(request, None), budget)
     request.state.operation |= ({"size": found["scope_size"]} if scope else {}) | {"truncated": found["truncated"]}
     return ReadResponse(**found, resolved=scope.resolved if scope else None, basis=basis)
+
+
+@router.post("/nodes:search", tags=["search"], operation_id="searchNodes", responses=http.errors(400, 401, 403, 404))
+def search_nodes(
+    who: Reader, corpus_id: CorpusId, body: nodes.NodeSearchRequest, request: Request
+) -> NodeSearchResponse:
+    request.state.operation |= {"level": body.level}
+    pool = request.app.state.pool
+    with pool.connection() as conn:  # released while the gateway embeds the question
+        embedding = bound(conn, http.corpus(conn, corpus_id), "embedding").get("config")
+    vector = embedded(request.app.state.search[0], embedding, body.query, "passage")
+    with pool.connection() as connection, snapshot(connection) as conn:
+        corpus, basis = opened(conn, corpus_id)
+        found = nodes.search(conn, corpus, basis.run_id, body, vector, bounded(request, body.limit))
+    request.state.operation |= {"mode": found["mode_used"], "truncated": found["truncated"]}
+    return NodeSearchResponse(**found, basis=basis)
