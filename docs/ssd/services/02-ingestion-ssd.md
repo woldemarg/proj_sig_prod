@@ -201,8 +201,16 @@ its questions to Google Cloud. It binds its own growth profile, also `gemini`, f
 A document's state is its current version's: no column of `documents` copies it, and its readers join the current version (IM-36).
 
 A chunk is current once sealed and until retired (`batch_seq IS NOT NULL AND retired_batch_seq IS NULL`): a chunk
-never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23). A
-`token_count` counts with the chunking profile's `tokenizer`; under a profile without one, such as
+never sealed, of a version deleted, superseded or failed before its seal, is never searched (IM-23).
+
+[Proposed, PL-149] Two keys of a document's `metadata` have a meaning to readers, and a loader that knows them writes
+them: `date`, the day the document gives for itself or, failing that, its file's, as `YYYY-MM-DD`; and `kind`, one short
+word of the loader's choosing for what sort of document it is, of 1 to 32 characters. Ingestion checks neither: a value
+of another form is none to the operations that read it ([07 §7.5](07-navigation-ssd.md#75-the-scope)). No loader writes
+them yet. They stand on the document and not on its version, so a registration changes them at once, before the batch
+that seals its chunks.
+
+A `token_count` counts with the chunking profile's `tokenizer`; under a profile without one, such as
 `recursive_char`, it is null.
 
 Indexes: a lexical index on `chunks.text` (section 6.4) and a vector index on `chunk_vectors.vector`, both restricted to the
@@ -325,11 +333,12 @@ whose current version has no dead or cancelled job to retry; deletion of a docum
 
 `ingestion_api.documents_v1`, `chunks_v1`, `sections_v1`, `chunk_vectors_v1`, `batches_v1`, `batch_chunks_v1`
 (columns in [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts); `batch_chunks_v1` also
-exposes `position`), and two functions:
+exposes `position`), and three functions:
 
 | Function | Semantics |
 |---|---|
 | `lexical_search_v1(corpus_id, query, k)` | the `k` best current chunks by the lexical index's score; returns `chunk_id`, `score`. Until Stage 4 it raises `feature_not_supported` (12 Stage 1). [Proposed] The query is an OR of the question's words under the index's configuration `simple` (section 5; PL-30). Its score is BM25 computed in SQL (O-3, decided 2026-12-07: PL-42), as the evaluation kit scores: k1 1.5, b 0.75, the IDF ln(1 + (N − df + 0.5) / (df + 0.5)), and a word counted as often as the question holds it; ties fall by `chunk_id`. The Stage 4 lexical spike found that the built-in cover-density rank `ts_rank_cd` costs the bridge query recall beyond the owner's rule at every normalisation ([report](../../reports/stage4-lexical-spike.md)). No table is kept (PL-43): the chunks the query matches are every current chunk that holds a word of the question, so the document frequencies are counted on them, and N and the mean `lexical_length` on the corpus's current chunks, on each call. The statement is planned on each call with the question's words and is not compiled (JIT). The function reads the table with its owner's rights and only its callers of [10 §8](../infrastructure/10-contracts-and-data-models.md#8-read-contracts) may call it. On the development questions, BM25 on the configuration's lexemes keeps `bridge` within the owner's rule at every list size, within 0.002 of recall@5 of BM25 on the kit's `\w+` tokens ([report](../../reports/stage4-lexical-spike.md)). The spike selected a score of 0 for chunks outside the candidate list ([07 §7.3](07-navigation-ssd.md#73-search)), so no keyed score function is added. The tokenisation is that of the index; callers that need exact phrase matches verify them on the text. |
+| `lexical_match_v1(corpus_id, words)` | [Proposed, PL-149] the current chunks whose text holds a word that begins with one of `words`, or a designation written as one of them; returns `chunk_id`, without a score or an order. Each item comes as a plain string and is split by the index's configuration. An item of several lexemes, a designation such as `AB-14.02/C`, is matched as it stands in the index: its lexemes at their distances, and those that end it by their beginning, so that `AB-14` meets `AB-14.02/C` and `AB-14/C` and not `AB-15`. A compound of letters is indexed whole and in its parts, so both the whole and the last part end it. A longer designation may be split in another way: a lexeme that begins with the whole item meets it too (`AB-14C`), and so does its last number without its sign before a point (`AB-14.02.03`; `AB 14.5` with it). A mark the index does not keep, such as an apostrophe, is not told from a space. An item without a lexeme matches nothing. The function is planned on each call and has its owner's rights, as `lexical_search_v1` |
 | `dense_search_v1(corpus_id, vector, k)` | the `k` nearest current chunks by cosine under the corpus's active `embedding` profile; returns `chunk_id`, `cosine`. The index may be approximate. Where the approximate index also holds rows the query filters out (retired chunks), the query uses the extension's iterative scan, re-sorting its rows if the scan's order is relaxed; without it the search can return fewer than `k` rows. The scan stops at the extension's tuple limit ([Stage 0 extension spike](../../reports/stage0-extension-spike.md)). [Proposed] Until Stage 5 creates the per-corpus vector index (section 5), it is the exact scan (PL-30). |
 
 ### 6.5 Corpus loader (tool)

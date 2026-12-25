@@ -31,7 +31,6 @@ LATER = {
     "ingestion": [],
     "llm-gateway": [],
     "navigation": [
-        ("A3", "get /v1/corpora/{corpus_id}/status/documents"),
         ("A3", "post /v1/corpora/{corpus_id}/chunks:facet"),
         ("A3", "post /v1/corpora/{corpus_id}/chunks:read"),
         ("A3", "post /v1/corpora/{corpus_id}/entities:search"),
