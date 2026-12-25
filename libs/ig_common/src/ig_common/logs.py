@@ -9,7 +9,7 @@ import logging
 import sys
 from datetime import UTC, datetime
 
-CONTEXT = ("corpus_id", "job_id", "correlation_id", "trace_id")
+CONTEXT = ("corpus_id", "job_id", "correlation_id", "trace_id", "operation")
 
 
 class EcsFormatter(logging.Formatter):

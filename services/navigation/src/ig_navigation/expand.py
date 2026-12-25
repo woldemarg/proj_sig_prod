@@ -10,8 +10,12 @@ same order, nearest hop first.
 """
 
 import math
+import uuid
 from collections.abc import Sequence
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
+
+from ig_common import http
+from pydantic import StringConstraints
 
 Relation = Literal["ACTIVATES", "RELATED_TO", "MENTIONS", "NAMES", "CO_MENTIONED", "BRIDGES", "PART_OF"]
 RELATIONS: tuple[Relation, ...] = get_args(Relation)
@@ -233,8 +237,31 @@ FROM (SELECT 1) AS one LEFT JOIN LATERAL (
 ) e ON true LEFT JOIN navigation.served s ON s.corpus_id = %(corpus)s
 """
 
+NODE_REF = r"^(chunk|entity|concept|community):[1-9][0-9]*$"
+NodeRef = Annotated[str, StringConstraints(pattern=NODE_REF)]
+BIGINT = 2**63 - 1  # the largest id
 Ref = tuple[str, int]  # a node's type and id
 Edge = tuple[Relation, Ref, Ref]  # relation, source, target
+
+
+def parsed(ref: str) -> Ref:
+    kind, _, number = ref.partition(":")
+    if len(number) > 19 or int(number) > BIGINT:  # no id is larger (and `int` refuses 4,300 digits)
+        raise http.ApiError("not_found", f"no node {ref} in the corpus")
+    return kind, int(number)
+
+
+def shown(conn: http.Conn, corpus: str, refs: list[Ref], run: uuid.UUID | None) -> dict[Ref, dict[str, Any]]:
+    """The corpus's nodes `refs`, as `NODES` gives them under the served run `run`; `not_found` for the first that is
+    none."""
+    ids = {kind: [number for t, number in refs if t == kind] for kind in ("chunk", "concept", "entity", "community")}
+    named: dict[str, Any] = {"corpus": corpus, "run": run, "chunks": ids["chunk"], "concepts": ids["concept"]}
+    named |= {"entities": ids["entity"], "communities": ids["community"]}
+    found = {(row["type"], row["id"]): row for row in conn.execute(NODES, named)}
+    for ref in refs:
+        if ref not in found:
+            raise http.ApiError("not_found", f"no node {ref[0]}:{ref[1]} in the corpus")
+    return found
 
 
 def walk(

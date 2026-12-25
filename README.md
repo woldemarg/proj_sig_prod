@@ -698,13 +698,17 @@ curl -s -H "Authorization: Bearer dev-operator" http://127.0.0.1:8080/v1/corpora
 curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/status
 curl -s -H "Authorization: Bearer dev-reader" "http://127.0.0.1:8080/v1/corpora/articles/status/epochs?limit=20"
 curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/status/entity-types
+curl -s -H "Authorization: Bearer dev-reader" http://127.0.0.1:8080/v1/corpora/articles/status/documents
 ```
 
 `submissions` — пакети завантаження, від найновішого: документи за станами проти оголошених і, для завантаження назв,
 стан і результат його завдання. `progress` (роль `operator`) — завдання кожного батча з їхнім станом, спробами й часом;
 `events` — журнал подій корпусу. `status` — найновіші батч і епоха та стан карти. `status/epochs` — епохи від
 найновішої, кожна з батчем, який вона додала, і своїм прогоном аналітики (обслуговуваний, інакше найпізніший),
-сторінками через `next_cursor`; `status/entity-types` — типи сутностей, які шукає екстрактор корпусу.
+сторінками через `next_cursor`; `status/entity-types` — типи сутностей, які шукає екстрактор корпусу;
+`status/documents` — скільки документів корпусу мають чинні чанки, скільки з них датовано і за який проміжок та яких
+вони видів. Дату й вид дає сам завантажувач двома ключами метаданих документа: `date` (`РРРР-ММ-ДД`) і `kind` (одне
+слово, до 32 символів).
 
 ### 5.5 Граф, карта і пошук
 
