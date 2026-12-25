@@ -613,8 +613,9 @@ items and a page of them (`ig_navigation.facet`).
   else null. A chunk of the scope in none of the named topics weighs 0; one whose link has no score weighs null and
   comes last.
 
-ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second at most, but by entity and entity
-type up to 4.5 s, and more under both links ([times](../../reports/scope-operations.md)). The memberships read
+ponytail: over a corpus of 44,000 chunks with 940,000 links a facet takes one second or two at most, but by entity type
+up to 2.7 s, and by entity, under `name` or both links, it passes the timeout now and then
+([times](../../reports/scope-operations.md)). The memberships read
 whole cost a third of a second, for a narrow scope too. An item's own chunks are counted at each call, a page's or,
 where the order divides by them, every item's, so a facet by entity grows with the links. Stored counts of each
 item's own chunks, an entity's by link, when a corpus makes that slow.
@@ -922,7 +923,8 @@ Acceptance criteria:
     finds that topic first; no dormant topic is found, and with a `parent` none outside it.
 
 Criteria 6 to 10 are tests on the fixture's corpus, and were read on a corpus of 44,066 chunks on 2026-12-25 by
-`tools/compose/scope_gate.py`: they hold ([report](../../reports/scope-operations.md)).
+`tools/compose/scope_gate.py`: every answer holds them, but a facet by entity is now and then cancelled at the timeout
+of section 6.1 ([report](../../reports/scope-operations.md)).
 
 ---
 
