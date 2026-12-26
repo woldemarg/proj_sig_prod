@@ -1,10 +1,10 @@
-// The chat's canvas (web/chat.mjs): one model of a turn from its stream and from its stored rows, each row's line, what
-// a reference opens, and a canvas that keeps the nodes of the rows that have not changed.
+// The chat's canvas (web/chat.mjs): one model of a turn from its stream and from its stored rows, each row's line, a
+// reply's draft, and a canvas that keeps the nodes of the rows that have not changed.
 
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import { account, asked, came, canvas, opener, paint, rowed, stepped, stored } from "../../web/chat.mjs";
+import { account, asked, came, canvas, paint, rowed, stepped, stored } from "../../web/chat.mjs";
 import { all, page } from "./dom.mjs";
 
 beforeEach(page);
@@ -15,7 +15,7 @@ const tool = (seq, name, input, rest) =>
   row(seq, 1, "tool", { tool: name, input, outcome: "ok", error: null, counts: {}, refs: [], result_chars: 0, duration_ms: 40, ...rest });
 const SEARCH = tool(2, "search", { query: "alpha", scope: null }, { counts: { results: 10, documents: 6 }, duration_ms: 812 });
 const ROWS = [row(0, 1, "think", { text: "Where to look." }), row(1, 1, "say", { text: "I will look for alpha." }), SEARCH];
-const ANSWER = { text: "Alpha is a letter [chunk:12].", citations: [], inclusions: [], notes: [], grounded: true, removed: 0, partial: false };
+const ANSWER = { text: "Alpha is a letter [chunk:12].", citations: [{ n: 1, ref: "chunk:12", title: null, document: DOC, chunk_id: 12 }], inclusions: [], notes: [], grounded: true, removed: 0, partial: false };
 const BUDGET = { steps: 40, seconds: 600, tokens: 1000000 };
 const USAGE = { model: "m", calls: 2, prompt_tokens: 9, cached_prompt_tokens: 4, completion_tokens: 3 };
 const TURN = {
@@ -42,14 +42,14 @@ test("a call that runs when its turn ends has no row, as none is stored, whateve
     assert.deepEqual(stepped(running, event, data).rows, [ROWS[1]]);
   }
   paint(part, stored({ ...TURN, steps: [ROWS[1]] })); // the stream broke in the call: the stored turn does not have it yet
-  assert.deepEqual(part.box.children[1].children.map((node) => node.className), ["row say"]);
+  assert.deepEqual(part.box.children[1].children.map((node) => node.className), ["row say md"]);
   paint(part, stored({ ...TURN, steps: ROWS }));
-  assert.deepEqual(part.box.children[1].children.map((node) => node.className), ["row think", "row say", "row tool ok"]);
+  assert.deepEqual(part.box.children[1].children.map((node) => node.className), ["row think", "row say md", "row tool ok"]);
 });
 
 test("an event this page does not know changes nothing, and an error ends the turn", () => {
   const turn = stepped(asked("q"), "turn", TURN);
-  assert.equal(stepped(turn, "delta", { call: 1, kind: "say", text: "Al" }), turn);
+  assert.equal(stepped(turn, "later", { call: 1 }), turn);
   const error = { code: "upstream_error", message: "no answer came", retryable: true };
   const failed = stepped(turn, "error", { error });
   assert.deepEqual([failed.state, failed.error, failed.ended], ["failed", error, true]);
@@ -111,7 +111,9 @@ test("what the loop did is said in words, and a mark this page does not know by 
   assert.equal(said("notice", { steps_left: 5, seconds_left: 80, tokens_left: 40000 }), "close to the end of its budget: 5 steps, 80 seconds, 40k tokens left");
   assert.equal(said("budget", { budget: "steps" }), "its budget of steps has ended: the answer is written from the notes");
   assert.equal(said("handoff"), "a fresh context, started again from the notes");
-  assert.equal(said("again"), "that reply was no answer: asked for once more");
+  const again = { cut: "that reply was cut short", empty: "that reply was empty", crowded: "that reply made too many calls", broken: "that reply broke off" };
+  for (const [reason, why] of Object.entries(again)) assert.equal(said("again", { reason }), `${why}: asked for once more`);
+  assert.equal(said("again", { reason: "later" }), "that reply was no answer: asked for once more");
   assert.equal(said("repair", { failed: 2 }), "2 of its sources did not hold: the answer is written once more");
   assert.equal(said("basis", { before: 7, epoch: 8 }), "the graph moved on while it worked: epoch 7 to 8");
   assert.equal(said("later"), "later");
@@ -121,13 +123,46 @@ test("what the model wrote stands without the blank lines around it", () => {
   for (const kind of ["think", "say"]) assert.equal(rowed(row(0, 1, kind, { text: "\nI look.\n\n" })).textContent, "I look.");
 });
 
-test("a reference opens its node, its entity or its chunk, and a document the chunk of it that was read", () => {
-  const opened = [];
-  const go = Object.fromEntries(["node", "entity", "chunk", "document"].map((name) => [name, (id) => opened.push([name, id])]));
-  for (const ref of ["concept:3", "community:4", "entity:5", "chunk:6"]) opener(ref, go)();
-  opener(DOC, go, new Map([[DOC, "12"]]))();
-  assert.deepEqual(opened, [["node", "concept:3"], ["node", "community:4"], ["entity", "entity:5"], ["chunk", "6"], ["document", "12"]]);
-  assert.equal(opener(DOC, go), null);
+test("what the model wrote is Markdown, a reference in it a button by its name", () => {
+  const node = rowed(row(0, 1, "say", { text: "I **look** at [chunk:12]." }), {});
+  assert.equal(node.textContent, "I look at [chunk:12].");
+  assert.deepEqual(all(node, (n) => ["strong", "button"].includes(n.tag)).map((n) => n.textContent), ["look", "[chunk:12]"]);
+});
+
+const piece = (call, kind, text) => ["delta", { call, kind, text }];
+const after = (...events) => events.reduce((turn, [event, data]) => stepped(turn, event, data), stepped(asked("q"), "turn", TURN));
+const drafted = ({ draft }) => draft && [draft.think, draft.say];
+
+test("the pieces of a reply add up to its draft, which another reply's first piece replaces", () => {
+  const pieces = [piece(1, "think", "Wh"), piece(1, "think", "ere?"), piece(1, "say", "I "), piece(1, "say", "look.")];
+  assert.deepEqual(drafted(after(...pieces)), ["Where?", "I look."]);
+  assert.deepEqual(drafted(after(...pieces, piece(2, "say", "So"))), ["", "So"]);
+  assert.equal(after(...pieces).rows.length, 0); // no row until it is stored
+});
+
+test("what comes after a draft takes its place: a thought its reasoning alone, anything else the whole of it", () => {
+  const pieces = [piece(1, "think", "Where?"), piece(1, "say", "It is")];
+  assert.deepEqual(drafted(after(...pieces, ["think", ROWS[0]])), ["", "It is"]);
+  assert.equal(after(["think", ROWS[0]]).draft, null);
+  const marked = (code) => ["mark", row(3, 1, "mark", { code, details: {} })];
+  const error = { code: "upstream_error", message: "broken", retryable: true };
+  for (const next of [["say", ROWS[1]], ["step", SEARCH], marked("repair"), marked("again"), ["answer", ANSWER], ["done", END], ["error", { error }]]) {
+    assert.equal(after(...pieces, next).draft, null, next[0]);
+  }
+  assert.deepEqual(drafted(after(...pieces, ["later", {}])), ["Where?", "It is"]);
+});
+
+test("a draft is shown under the rows as a row of its kind, above how far the turn is", () => {
+  const part = canvas("q");
+  const shown = (...events) => {
+    paint(part, after(...events));
+    return part.box.children.slice(2).flatMap((place) => place.children).map((n) => [n.className, n.textContent, n.ariaBusy]);
+  };
+  const busy = ["row busy", "working", undefined];
+  assert.deepEqual(shown(piece(1, "think", "Wh")), [["row think", "Wh", "true"], busy]);
+  assert.deepEqual(shown(piece(1, "think", "Wh"), piece(1, "say", "It **is**")), [["row think", "Wh", "true"], ["row say md", "It is", "true"], busy]);
+  assert.deepEqual(shown(piece(1, "say", "\n")), [busy]); // nothing to read yet
+  assert.equal(shown(piece(1, "say", "It is"), ["answer", ANSWER])[0][0], "answer md");
 });
 
 test("a call's row holds its input whole and its references, a document's button only where a chunk of it was read", () => {
@@ -142,7 +177,7 @@ test("a call's row holds its input whole and its references, a document's button
   assert.equal(node.className, "row tool ok");
   assert.deepEqual(JSON.parse(all(node, (n) => n.tag === "pre")[0].textContent), SEARCH.input);
   const buttons = all(node, (n) => n.tag === "button");
-  assert.deepEqual(buttons.map((b) => b.textContent), ["chunk:12", "chunk:13", `A title · ${DOC}`]);
+  assert.deepEqual(buttons.map((b) => b.textContent), ["chunk:12", "chunk:13", "A title"]);
   buttons[2].onclick();
   assert.deepEqual(opened, ["12"]);
   assert.equal(all(node, (n) => n.textContent === "read" && n.tag === "span").length, 1);
@@ -150,7 +185,7 @@ test("a call's row holds its input whole and its references, a document's button
 
 test("a row that has not changed keeps its node, one that has is replaced in its place and stays open", () => {
   const part = canvas("What is alpha?");
-  const [question, rows, end] = part.box.children;
+  const [question, rows, draft, end] = part.box.children;
   assert.equal(question.textContent, "What is alpha?");
   let turn = stepped(asked("What is alpha?"), "turn", TURN);
   paint(part, turn);
@@ -161,13 +196,15 @@ test("a row that has not changed keeps its node, one that has is replaced in its
   const [said, search] = rows.children;
   search.open = true;
   paint(part, (turn = stepped(stepped(turn, "step", SEARCH), "think", ROWS[0]))); // an earlier row, come late
-  assert.deepEqual(rows.children.map((n) => n.className), ["row think", "row say", "row tool ok"]);
+  assert.deepEqual(rows.children.map((n) => n.className), ["row think", "row say md", "row tool ok"]);
   assert.equal(rows.children[1], said);
   assert.equal(rows.children[2].open, true);
   const shown = end.children[0];
   const before = [...rows.children];
   paint(part, JSON.parse(JSON.stringify(turn))); // read again: the same rows, other objects
   assert.deepEqual(rows.children.map((node, n) => node === before[n]), [true, true, true]);
+  for (const text of ["Alpha ", "is"]) paint(part, (turn = stepped(turn, "delta", { call: 2, kind: "say", text })));
+  assert.equal(draft.textContent, "Alpha is");
   assert.equal(end.children[0], shown); // the line that says how far it is, unchanged, is not announced again
 });
 
@@ -175,10 +212,10 @@ test("a turn ends in its answer, in why it has none, or stopped", () => {
   const ends = (turn) => {
     const part = canvas("q");
     paint(part, turn);
-    return part.box.children[2].children.map((n) => [n.className, n.textContent]);
+    return part.box.children[3].children.map((n) => [n.className, n.textContent]);
   };
   const turn = stored({ ...TURN, ...END });
-  assert.deepEqual(ends({ ...turn, answer: ANSWER }), [["answer text", ANSWER.text]]);
+  assert.deepEqual(ends({ ...turn, answer: ANSWER })[0], ["answer md", "Alpha is a letter [1]."]);
   const error = { code: "upstream_error", message: "no answer came" };
   assert.deepEqual(ends({ ...turn, state: "failed", error }), [["row failed", "No answer: no answer came (upstream_error)"]]);
   assert.deepEqual(ends({ ...turn, state: "cancelled" }), [["row did", "stopped"]]);

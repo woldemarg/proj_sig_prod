@@ -33,6 +33,7 @@ import { address, kept, place } from "./place.mjs";
 import { held, read } from "./sse.mjs";
 import { epochLine, showEpochs, showTypes, STRIP } from "./epochs.mjs";
 import { around, kind, showAround, showDocument } from "./sources.mjs";
+import { shelf } from "./shelf.mjs";
 import { count, demoId, refusal, row, showCorpora, size, titles } from "./start.mjs";
 import { talk } from "./talk.mjs";
 
@@ -53,6 +54,7 @@ let selected = null;
 let served; // the served run, layout profile and map state the last status named: another drops the map
 let generation = 0; // moves when the map is dropped or a session starts: an answer or failure asked before is dropped
 let shown = 0; // the panel's latest request: an earlier one's answer or failure, arriving later, is dropped
+const drawers = { sessions: $("sessions"), notes: $("notes") }; // the chat's
 const visited = []; // the panels shown before this one, each a way to show it again, the latest last
 let current = null; // the way to show the panel again
 let chat = null; // the chat of the corpus whose map is open
@@ -305,6 +307,7 @@ function openMap(token, corpus, front) {
   $("tab-chat").hidden = true; // until the corpus's record names an agent, or its chat is asked for
   $("ask").reset();
   chat = Object.assign(talk({ log: $("turns"), form: $("ask") }, { api, go, kept: kept(corpus, sessionStorage), told, failed }), { corpus });
+  for (const drawer of Object.values(drawers)) drawer.hidePopover(); // one that was open is another corpus's
   header(token, corpus, "tab-map");
   $("status").textContent = "";
   views("mapped");
@@ -372,6 +375,11 @@ $("ask").addEventListener("submit", (event) => {
   chat?.ask();
 });
 $("ask").stop.addEventListener("click", () => chat?.stop());
+$("fresh").addEventListener("click", () => chat?.fresh());
+const filled = shelf(drawers, { go, failed, sure: (question) => confirm(question) });
+for (const [name, drawer] of Object.entries(drawers)) {
+  drawer.addEventListener("toggle", ({ newState }) => newState === "open" && chat && filled[name]({ api, chat }));
+}
 $("ask").question.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
   event.preventDefault();

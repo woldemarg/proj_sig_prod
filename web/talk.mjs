@@ -8,7 +8,7 @@ import { refusal } from "./start.mjs";
 
 export const POLL = 2000;
 const NEAR = 40; // px from the canvas's end within which it follows it
-const GONE = [400, 404]; // a session that was deleted, is another user's, or never was one
+export const GONE = [400, 404]; // a session that was deleted, is another user's, or never was one
 
 // Why the service did not take a question, or has no session to show, in words of the page's own where it has them.
 export function refused(error) {
@@ -221,6 +221,14 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     busy(null);
   }
 
+  // Leaves the session for a new one, which the next question opens.
+  function fresh() {
+    close();
+    kept.remove();
+    named(null);
+    form.question.focus();
+  }
+
   close(); // nothing of the corpus before
-  return { open, ask, stop, close, seen, follow, session: () => session };
+  return { open, ask, fresh, stop, close, seen, follow, session: () => session };
 }

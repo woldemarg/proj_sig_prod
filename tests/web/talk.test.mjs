@@ -11,13 +11,14 @@ import { element, page } from "./dom.mjs";
 beforeEach(page);
 
 const brief = (id, state = "running") => ({ turn_id: id, question: `question ${id}`, state });
+const answer = (id) => ({ text: `answer ${id}`, citations: [], inclusions: [], grounded: true });
 const turn = (id, state, steps = []) => ({
   ...brief(id, state), session_id: "s1", budget: { steps: 40 }, steps, error: null,
-  answer: state === "answered" ? { text: `answer ${id}` } : null,
+  answer: state === "answered" ? answer(id) : null,
 });
 const said = (seq, text) => ({ seq, call: 1, kind: "say", text });
 const sse = (...events) => events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-const WHOLE = sse(["turn", turn("t1", "running")], ["say", said(0, "I look.")], ["answer", { text: "answer t1" }], ["done", { state: "answered" }]);
+const WHOLE = sse(["turn", turn("t1", "running")], ["say", said(0, "I look.")], ["answer", answer("t1")], ["done", { state: "answered" }]);
 
 // A chat over `answers`, one per operation; what it asked, what it told the page, and its parts.
 function chat(answers = {}, last = null) {
@@ -231,6 +232,25 @@ test("a session that cannot be read is read again until it is shown, and no ques
   assert.deepEqual(notes, [["", true], ["dependency_unavailable: down", true], ["The service cannot be reached.", true]]);
   assert.deepEqual(it.lines(), [["question t1", "answer t1"]]);
   assert.deepEqual([it.form.note.textContent, it.form.send.disabled, it.store.last, it.store.waits], ["", false, "s1", 2]);
+});
+
+test("a new conversation leaves the one shown, whose turn goes on, and the next question opens it", async () => {
+  let signal;
+  let opened = 0;
+  const it = chat({
+    openSession: async () => ({ session_id: `s${(opened += 1)}` }),
+    ask: (id, question, key, given) => ((signal ??= given), id === "s1" ? streamed(WHOLE.slice(0, 1)) : streamed(WHOLE)),
+    turn: () => new Promise(() => {}),
+  });
+  it.send("q"); // its turn runs on
+  await new Promise((done) => setTimeout(done, 5));
+  assert.equal(it.one.session(), "s1");
+  it.form.stop.focus();
+  it.one.fresh();
+  assert.deepEqual([it.lines(), it.one.session(), it.store.last, signal.aborted], [[], null, null, true]);
+  assert.deepEqual([it.form.send.hidden, it.told.at(-1), document.activeElement], [false, null, it.form.question]);
+  await it.send("another");
+  assert.deepEqual([it.one.session(), it.names().includes("cancel")], ["s2", false]);
 });
 
 test("a session that is read again asks only for the turns that did not come", async () => {
