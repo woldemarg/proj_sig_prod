@@ -418,8 +418,8 @@ the second model and 0.03 on the configured one.
     Questions are written with the generator and before any run of the agent. Every measure is mechanical: no model
     judges an answer.
 
-    **When a planted item counts as stated** is written in the design file before any model run, and the scorer is
-    tested on each case:
+    **When a planted item counts as stated** is written at the head of the scorer, `tools/agent/score.py`, before any
+    model run, and the scorer is tested on each case:
     - text is compared after Unicode NFKC and case folding; an answer is its stored text with, in the place of
       each inclusion mark, the copies stored for it, whose marks are references (decision 14);
     - **a name** is stated when its words are begun, in their order, by words of the answer that stand next to one
@@ -428,10 +428,11 @@ the second model and 0.03 on the configured one.
       the vocabularies begins with that stem. A name with two planted spellings counts once, by either;
     - **a document or a chunk** is given when a mark of the answer names a planted chunk of the item, or its
       document;
-    - **a link** of two names is stated when both are stated in one sentence, list item or table row;
+    - **a link** of two names is stated when both are stated in one sentence, list item or table row, each read with
+      what it stands under: its headings, the line that leads to it, the items above it (A5.14);
     - **support**: a mark in a sentence, list item or table row that states a planted item is supported when it
       names one of that item's planted chunks, or their document; a mark beside no planted item is left out of the
-      measure;
+      measure, but where the items are documents, which no words state, every mark is judged (A5.14);
     - **a row** of a roster answer is a list item or a table row. It is a member's when it states a planted member,
       and counts against precision when it states the bystander or no planted name;
     - two recalls are compared as fractions, and equal ones are a tie;
@@ -716,13 +717,15 @@ Nothing here imports `ig_agent`, so the chain starts from A0.
 
 - `tools/agent/planted.py` (seed → documents with `metadata`, and the truth: per fact its documents and character spans;
   per name its spellings and stems; per question its family, the name it asks about where it has one, its parent where
-  it is a follow-up, and what is expected), `words/` (the vocabularies), `design.json` (the seeds and counts, the rule
-  of when an item counts as stated, the gate's numbers and its test, the caps, the price table), `score.py` (the
-  measures of Flows §7.3 by that rule, and the test of rule 1), `corpus.py` (the load through the API and the checks
-  below).
+  it is a follow-up, and what is expected), `words/` (the vocabularies), `design.json` (the seeds and counts, the
+  gate's numbers and its test, the caps, the price table), `score.py` (the rule of when an item counts as stated, the
+  measures of Flows §7.3 by it, and the test of rule 1), `ready.py` (the load through the API and the checks below).
 - **Before any model run** the harness must show: a served map of at least 4 domains on each corpus; at least 80 %
   of the planted mentions linked to an entity; every planted fact inside a current chunk; the scorer giving 1 to an
-  answer built from the truth and 0 to an empty one. A corpus that fails is changed, not the threshold; after
+  answer built from the truth and 0 to an empty one. A corpus that fails is changed, not the threshold. Two
+  revisions failed, one of the generator's texts and one of its seed: at the shipped first resolution of the domains,
+  0.25, such a corpus forms two to five of them by the order of its load. The third changed what it is loaded under,
+  an analytics profile of its own with that resolution at 1.25, and holds on both corpora: 7 and 6 domains. After
   three revisions of the generator that still fail, the package is `blocked` and the counts go to the owner, while
   the chains that do not need it go on.
 - Tests: the generator is the same for the same seed, and no stem begins another name or a word of the
@@ -859,7 +862,7 @@ corpus gets its agent and what the chat shows.
 | A facet by entity type under both links over a whole corpus comes within 0.7 s of the timeout (PR #403's report), and the agent's flows ask with both links | one retry, then a result that says to narrow the scope; cancelled calls are counted per tool and dimension at gates 2 and 3, and the count goes to the owner with the report |
 | Two runs build one package | before any issue or branch of this plan is created, the open pull requests and the issues of origin are read; what exists is adopted or left to its run, never made a second time |
 | Generated text forms no topics, or its names are not extracted | the harness's checks run before any model call; templates and vocabularies change until they hold, three times at most |
-| A score rests on spelling | the rule of decision 19 is in the design file before any model run, with a test per case; tables are rebuilt from the stored answers |
+| A score rests on spelling | the rule of decision 19 is written with the scorer before any model run, with a test per case; tables are rebuilt from the stored answers |
 | The system text is fitted to the questions that gate it | tuned on dev, frozen at a commit, read once on test |
 | The agent does not beat plain retrieval | reported as it is; no profile is offered; the service, the page and the tools stand |
 | Several turns at once starve the page's reads | at most 4 requests at navigation from the whole process, half its pool, a request at a time; tool waits and navigation's refusals are reported at gate 2 |
