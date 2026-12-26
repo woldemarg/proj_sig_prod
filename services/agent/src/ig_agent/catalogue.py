@@ -109,7 +109,7 @@ class Read(Strict):
         int, Field(ge=0, le=3, description="So many chunks before and after each one, joined to it: a table's heading.")
     ] = 0
     max_chars: Annotated[
-        int | None, Field(ge=1, description="At most so many characters of text, shared by the documents.")
+        int | None, Field(ge=1, description="At most so many characters of text; left out, all there is room for.")
     ] = None
 
 

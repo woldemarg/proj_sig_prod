@@ -56,11 +56,13 @@ and widen it when it holds too little.""",
         ),
         (
             ("facet",),
-            """Read enough. Where a few dozen passages name what is asked about, read them all; those that one reading has no room for
-are listed by `facet`, by `chunk`. A passage is a piece of its document: what one names, the next may tell of without
-the name, so read on `around` it, or the document, before you say that something is not told. A collection tells one
-thing in many words and may hold several languages: search again in each, and in the words of what you found, until
-nothing new comes.""",
+            """\
+Read enough. A listing shows how a passage begins, not what it says of your subject: read whole what may speak of it,
+twenty or thirty passages at a call. What is asked of a thing that has a name is told where it is named: `facet` by
+`chunk` lists those passages. Where they are a few dozen, read every one; where they are ten or fewer, read them with
+`around` 1, since a passage is a piece of its document and the next may go on about the thing without its name. For a
+subject without a name read the leading results of each search, then search again in the words you found and in each
+language of the texts, until nothing new comes.""",
         ),
         (
             EVERY,
