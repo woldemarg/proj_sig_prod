@@ -165,7 +165,8 @@ send, and every size is taken at its bound: a question at most 2,000 characters,
 `conflict`, naming the rule and its numbers.
 
 Starting values by window, computed from the rules with `c` at 2.2 and the tools and the system text as they ship. The
-first answered the questions of the second inner gate; the two others were not run with a provider:
+first answered the questions of the second and the third inner gate, the two others twelve questions each of the third
+(RQ-6):
 
 | | 200,000 or more | 64,000 | 32,000 |
 |---|---|---|---|
@@ -834,9 +835,9 @@ Whether the answers are good is judged on the reference flows against a baseline
 | Risk | The model reads too much and notes too little, and a long turn ends on its token budget. Seen in steps per answer and notes per turn; answered by the prompt, then by lower `limits`. |
 | Risk | A list question spends its budget on reading a chunk to learn one line of it. Not seen at A5's gate, where no turn met its end; seen was the reverse, a chunk passed by for the line that its snippet did not show. Answered by a snippet cut around the match (TQ-11 of the [Toolset](01-toolset-ssd.md#12-open-questions)), then by workers (AG-8). |
 | Risk | On a small window a turn is spent on hand-offs. [Measured] Two hand-offs in 12 turns at 32,000 tokens and three at 64,000: what the smallest window loses, it loses by its fewer tools ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Answered by a profile with fewer tools, which shortens the prefix, then by a larger window. The rules of section 3.2 make a turn fit; they do not make it efficient. |
-| Risk | A model that has a small window may also drive nine tools badly: wrong tools, arguments that fail their schema, notes not written. That is AG-9's measurement and not the window's; the first live turns, at A5's second inner gate, show it. |
+| Risk | A model that has a small window may also drive nine tools badly: wrong tools, arguments that fail their schema, notes not written. Of the two models measured neither does, 6 calls refused of 772 and 7 of 453 ([report](../reports/agent-service.md#results-on-test-2026-12-26)), but their windows are a million tokens. A model whose own window is small was not run. |
 | Risk | Entities split by spelling make a profile incomplete without a sign of it. The system text asks for the check; OQ-2 of the [Overview](00-agent-overview.md#11-open-questions) is the real answer. |
-| Risk | A capable model costs per question what a summary costs per hundred nodes. AG-9. |
+| Risk | A capable model costs per question what a summary costs per hundred nodes. [Measured] 0.065 US dollars an answer on `claude-sonnet-5-5`, 0.009 on the configured model. AG-9. |
 
 ---
 
@@ -844,7 +845,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 
 | # | Topic | Status |
 |---|---|---|
-| AG-9 | The model of the `agent` route, its effort and thinking. | Open; the owner's, on measurement. The route's fields exist ([08 §3.1](../ssd/services/08-llm-gateway-ssd.md#31-route-configuration)). The owner named two for increment A5's gate on 2026-12-25: the stack's configured chat model, `claude-haiku-5-5`, and `claude-sonnet-5-5`; `claude-opus-5-5` was the third candidate. An estimate, not a measurement: a turn of 40 steps whose context grows to 60,000 tokens, read from the provider's cache at each step, with 20,000 output tokens, costs a few cents on the first at list prices read on 2026-11-03, about half a US dollar on the second and of the order of one on the third. Needed: the reference flows run on each, with the checks of [Flows §7](05-reference-flows.md#7-how-the-flows-are-judged). |
+| AG-9 | The model of the `agent` route, its effort and thinking. | The owner's, on what was measured on 2026-12-26 with effort `medium` and adaptive thinking ([report](../reports/agent-service.md#results-on-test-2026-12-26)). `claude-haiku-5-5`, the stack's configured chat model, and `claude-sonnet-5-5` both hold every rule of the gate, with a gain in recall of 0.233 and 0.257 over plain retrieval. An answer of the first costs 0.009 US dollars at the mean and 0.075 at the most, of the second 0.065 and 0.270. The second finds more in sweeps and profiles; in lists of one kind it reads less and falls behind plain retrieval, where the first is ahead of it. Recommended: the configured model as the default, the other where a corpus is asked for sweeps and its price is accepted. `claude-opus-5-5`, the third candidate, was not run. |
 | RQ-1 | A cost limit per user or per corpus. | Open. The budget bounds a turn; nothing bounds a day. Needed with the first deployment that has more than a few users. |
 | RQ-2 | A cheaper model for simple steps. | Not planned. One model per turn keeps one cache and one history; a second model is considered only if AG-9 shows the capable model is needed for few steps. |
 | RQ-3 | Streaming the final text. | Closed: built. What the model writes is streamed, the final text with it (sections 6.1, 6.3; decided by the owner on 2026-12-25). |

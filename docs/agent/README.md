@@ -9,10 +9,10 @@ share.
 [gates](../reports/node-descriptions.md)), the read operations of a scope and the gateway's tool calling
 ([plan](../plans/scope-and-tool-calling.md); the gates of [A3](../reports/scope-operations.md) and
 [A4](../reports/scope-and-tool-calling.md)), and the agent as a service with its chat on the map's page
-([plan](../plans/agent-service.md), [gates](../reports/agent-service.md)). @@GATE@@ What is left is in the
-[Roadmap, A6](06-roadmap.md#a6-later). The set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the
-agent reads and everything that is built, the agent in [13](../ssd/services/13-agent-ssd.md), and follows its
-conventions.
+([plan](../plans/agent-service.md), [gates](../reports/agent-service.md)). The gate held on both models that were asked;
+which of them the route takes is the owner's (AG-9). What is left is in the [Roadmap, A6](06-roadmap.md#a6-later). The
+set sits beside [`docs/ssd/`](../ssd/README.md), which specifies the graph the agent reads and everything that is built,
+the agent in [13](../ssd/services/13-agent-ssd.md), and follows its conventions.
 
 | Date | Revision |
 |---|---|
@@ -23,6 +23,7 @@ conventions.
 | 2026-12-25 | the decisions of A3 and A4 accepted, and the design corrected where their plan, read against the code, found it wrong or silent: a designation's lexemes, the divisor of `of_item`, entities without a form, offsets within a section, topics newer than the served run ([Toolset §4](01-toolset-ssd.md#4-the-scope), [§5](01-toolset-ssd.md#5-the-tools)); no fallback with tools, the cached history, the second adapter ([Runtime §6.3](04-agent-runtime-ssd.md#63-the-gateways-chat-with-tools)) |
 | 2026-12-25 | A3 and A4 built: what is built is specified in `docs/ssd`, their gates' measurements stand beside the questions they answer ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 | 2026-12-25 | the agent accepted ([ADR 0012](../ssd/adr/0012-question-answering-agent.md)): the set brought to [the plan of A5](../plans/agent-service.md) and to the gateway and navigation as built. The model's own lines are shown and stored, the answer is streamed once the loop works, and a follow-up sees the earlier turns. The loop's library and the trace have a document of their own, [Loop](07-loop-library.md) |
+| 2026-12-26 | A5 built: what is built is specified in [13](../ssd/services/13-agent-ssd.md), and the measurements of its three gates stand beside the questions they answer: AG-9, RQ-6, RQ-7, FQ-1, TQ-11 ([Roadmap §3](06-roadmap.md#3-the-increments)) |
 
 ---
 

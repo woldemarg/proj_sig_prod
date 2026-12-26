@@ -197,7 +197,9 @@ provider accepts every replayed turn and reads the history from its cache, but 2
 without being told that no tool can be called, ended without one. A rule added for that held, and the owner closed the
 gate the same day: the agent's loop says it with every such request ([report](../reports/scope-and-tool-calling.md)).
 A5 Agent service adds no stage ([plan](../plans/agent-service.md)); its three gates were read on 2026-12-25 and 26.
-@@GATE@@ ([report](../reports/agent-service.md)).
+All three hold. On a synthetic corpus asked once, the agent states more of what was planted than plain retrieval with
+one call of the same model, by 0.233 on the configured chat model and 0.257 on `claude-sonnet-5-5`, and cites nothing
+that it had not read ([report](../reports/agent-service.md)).
 
 Campaign kinds are delivered with the stage that first needs them: `regrow`, `reresolve` and `restructure` with Stage 3
 (Stage 2's parity is checked against an in-memory replay of the engine and needs no campaign); `repassport` with the
@@ -479,7 +481,7 @@ bounds (G-9); the wanted level sizes (A-2).
 | Stage 7 | ADR 0009 (the meaning of "Model Relationship and Reconciliation"), accepted 2026-12-07: reading C, the description service (PL-50) | owner |
 | Stage 8 | chat model and L-5 for chat, decided 2026-12-07: Claude Haiku through the Anthropic API, so summary contexts go to a hosted provider, and a corpus whose text may not leave binds no `summary` profile (PL-62); the provider's key | owner, operator |
 | Stage 10 | platform (O-4); recovery objectives (P-2) | operator |
-| increment A5 | whether question answering is in scope (O-6), decided 2026-12-25: yes, as an agent ([ADR 0012](adr/0012-question-answering-agent.md)); before a corpus binds an `agent` profile, the route's chat model (AG-9 of [`docs/agent`](../agent/README.md)) | owner |
+| increment A5 | whether question answering is in scope (O-6), decided 2026-12-25: yes, as an agent ([ADR 0012](adr/0012-question-answering-agent.md)); before a corpus binds an `agent` profile, the route's chat model (AG-9 of [`docs/agent`](../agent/README.md)), measured on 2026-12-26 | owner |
 
 ---
 

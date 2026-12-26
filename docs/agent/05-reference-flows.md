@@ -529,12 +529,18 @@ numbers ([A5.16](../plans/agent-service.md#a516-inner-gate-3)):
 An `agent` profile is offered to a corpus only when the gate holds for it. A result below the gate is reported as it
 is; the profile then stays unbound and the map is unchanged.
 
+[Measured] On 2026-12-26 the gate held on both models, on a synthetic corpus that was asked once
+([report](../reports/agent-service.md#results-on-test-2026-12-26)). Two things it showed are open. Rule 2 passes, and a
+focused question gains one answer of ten for up to twice the price: whether such questions go to the baseline is the
+owner's. Rule 5 sees dates and not words: all four dated differences were given with both dates, and every answer called
+them a disagreement, none a revision.
+
 ---
 
 ## 8. Open questions
 
 | # | Topic | Status |
 |---|---|---|
-| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | Fixed on 2026-12-25, before the corpus and the agent exist: [the plan of A5](../plans/agent-service.md#a516-inner-gate-3), with the rule of when a planted item counts as stated (its decision 19). A margin chosen after the numbers are seen is not a gate. |
+| FQ-1 | The numbers of the gate: its margins, the floor of list precision, the counts allowed on comparison questions. | Closed. Fixed on 2026-12-25, before the corpus and the agent existed: [the plan of A5](../plans/agent-service.md#a516-inner-gate-3), with the rule of when a planted item counts as stated (its decision 19). Read on 2026-12-26 as they were fixed. |
 | FQ-2 | Who writes the planted corpus's filler text. | A generator with a fixed seed and neutral vocabulary; no chat model, so that the corpus does not favour the model that is then tested on it. |
 | FQ-3 | Comparing two nodes or two entities. | One thing described in several places is walked as section 5.6. Two nodes or two entities side by side are not walked: two profiles and a `facet` with both; added if analysts ask it often. |
