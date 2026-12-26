@@ -157,8 +157,8 @@ paths:
       tags: [sessions]
       operationId: deleteSession
       description: >
-        Deletes the session with its turns and its notes. A turn that is running stops before its next call and
-        stores nothing.
+        Deletes the session with its turns and its notes. A turn that is running stops at the next piece of a reply or
+        before its next call, and stores nothing.
       security:
         - userId: []
           userRoles: []
@@ -181,21 +181,21 @@ paths:
         Asks a question. The turn runs in the service, not in the request: a reader that leaves does not stop it, and
         reads it again with `getTurn`. `Accept: application/json` answers at once with the turn's id;
         `text/event-stream` streams the events below. The same key returns the same turn, its stream from the first
-        event. Events, each a server-sent event whose name is its type, in the order the turn made them: `turn`
-        (`Turn`, as it stands when the stream opens, without steps), `think` and `say` (`WordsStep`), `step`
-        (`ToolStep`: with `outcome` `started` when a call begins, then the same `seq` whole), `mark` (`MarkStep`),
-        `answer` (`Answer`), and last `done` (`TurnEnd`: the turn is `answered` or `cancelled`) or `error`
-        (`ErrorResponse`: it is `failed`). From package A5.11 also `delta` (`TurnDelta`: text of a reply as it is
-        written; the reply's own `think`, `say` or `answer` event replaces it, and so does a `mark` of the same `call`
-        with the code `again` or `repair`, which takes it back; text that nothing has replaced when `done` or `error`
-        comes is dropped, since the stored turn does not hold it). A reader ignores an event it does not know. A
-        comment line comes after 15 seconds without an event. Errors before the turn starts: `invalid_request`,
-        `not_found`, `conflict` (a turn of the session is running, `details` giving its `turn_id`; the corpus binds no
-        `agent` profile, `details` giving the `kind`; the release cannot run the profile, `details` naming its `keys`;
-        the profile does not fit the window of the route's model, `details` naming the `rule` with its numbers; or the
-        key was used with another request), `rate_limited` (as many turns run as the service allows),
-        `dependency_unavailable` (the gateway cannot be reached, or serves the agent no route, `details` naming the
-        `route`).
+        event. Events, each a server-sent event whose name is its type, in the order the turn made them: `turn` (`Turn`,
+        as it stands when the stream opens, without steps), `think` and `say` (`WordsStep`), `step` (`ToolStep`: with
+        `outcome` `started` when a call begins, then the same `seq` whole), `mark` (`MarkStep`), `answer` (`Answer`),
+        and last `done` (`TurnEnd`: the turn is `answered` or `cancelled`) or `error` (`ErrorResponse`: it is `failed`).
+        Between them `delta` (`TurnDelta`: text of a reply as it is written): a draft that the stored turn does not
+        hold. What comes next takes its place: a `delta` of another `call`, or any event of another name, such as the
+        reply's own `say` or `answer`, a `mark` that takes it back (`again`, `repair`), or the turn's end; a `think`
+        takes that of the draft's reasoning alone, since the text of an answer goes on standing. A reader ignores an
+        event it does not know. A comment line comes after 15 seconds without an event. Errors before the turn starts:
+        `invalid_request`, `not_found`, `conflict` (a turn of the session is running, `details` giving its `turn_id`;
+        the corpus binds no `agent` profile, `details` giving the `kind`; the release cannot run the profile, `details`
+        naming its `keys`; the profile does not fit the window of the route's model, `details` naming the `rule` with
+        its numbers; or the key was used with another request), `rate_limited` (as many turns run as the service
+        allows), `dependency_unavailable` (the gateway cannot be reached, or serves the agent no route, `details` naming
+        the `route`).
       security:
         - userId: []
           userRoles: []
@@ -262,8 +262,8 @@ paths:
       tags: [turns]
       operationId: cancelTurn
       description: >
-        Cancels a running turn: it stops before its next call, and its steps and notes stay. A turn that has ended is
-        left as it is, so a repeat changes nothing.
+        Cancels a running turn: it stops at the next piece of a reply or before its next call, and its steps and notes
+        stay. A turn that has ended is left as it is, so a repeat changes nothing.
       security:
         - userId: []
           userRoles: []
@@ -619,9 +619,9 @@ components:
     StepRef:
       type: object
       description: >
-        A reference the result returned; `read` when its text was returned too, and it may be cited for it. `document` is
-        a chunk's, and null for any other. A reader opens a document by a chunk of it, so one listed with no chunk read
-        has nothing to open yet.
+        A reference the result returned; `read` when its text was returned too, and it may be cited for it. `document`
+        is a chunk's, and null for any other. A reader opens a document by a chunk of it, so one listed with no chunk
+        read has nothing to open yet.
       required: [ref, read, title, document]
       properties:
         ref:
@@ -632,10 +632,10 @@ components:
     MarkStep:
       type: object
       description: >
-        What the loop did: `notice` (a budget is close to its end), `budget` (a budget ended: the notes, then the
-        answer from them), `handoff` (a fresh context from the notes), `again` (a reply that was no answer is asked
-        for once more), `repair` (the answer's sources did not hold: it is written once more), `basis` (the graph
-        moved on during the turn).
+        What the loop did: `notice` (a budget is close to its end), `budget` (a budget ended: the notes, then the answer
+        from them), `handoff` (a fresh context from the notes), `again` (a reply that was no answer, or did not come to
+        its end, is asked for once more), `repair` (the answer's sources did not hold: it is written once more), `basis`
+        (the graph moved on during the turn).
       required: [seq, call, kind, at, code, details]
       properties:
         seq: { type: integer, minimum: 0 }
@@ -645,7 +645,9 @@ components:
         code: { type: string, enum: [notice, budget, handoff, again, repair, basis] }
         details:
           type: object
-          description: The mark's numbers, such as `steps_left` of a notice or `failed` of a repair.
+          description: >
+            The mark's numbers, such as `steps_left` of a notice or `failed` of a repair; of `again`, the `reason`: the
+            reply was `cut` by its cap, `empty` or `crowded` with calls, or the gateway's stream was `broken` off.
     Answer:
       type: object
       description: >

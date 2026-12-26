@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from agenttest import (
     BASIS,
+    BROKEN,
     EMPTY,
     LOOK,
     WINDOWS,
@@ -139,6 +140,11 @@ def test_a_budget_s_end_is_answered_from_the_notes_written_and_those_opened() ->
     assert "(findings/other.md)" in said  # in the index
     answer = kept.answer
     assert answer and answer.partial and answer.notes == ["findings/t.md", "findings/old.md"]
+
+
+def test_the_reply_that_writes_the_notes_is_asked_for_again_where_it_breaks_off() -> None:
+    _, kept = turned(Model(LOOK, BROKEN, calls(WRITE), says(TABLE)), profile(budget=BRIEF))
+    assert kept.answer and kept.answer.grounded and kept.answer.notes == ["findings/t.md"]
 
 
 def test_a_note_is_written_though_the_turn_s_time_is_over(monkeypatch: pytest.MonkeyPatch) -> None:

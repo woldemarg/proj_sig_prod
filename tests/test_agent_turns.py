@@ -17,13 +17,29 @@ from typing import Any
 import httpx
 import psycopg
 import pytest
-from agenttest import BASIS, DOCUMENT, EMPTY, LOOK, SHIPPED, Model, calls, extract, found, graph, says, small, valid
+from agenttest import (
+    BASIS,
+    DOCUMENT,
+    EMPTY,
+    LOOK,
+    SHIPPED,
+    Model,
+    calls,
+    extract,
+    found,
+    graph,
+    pieces,
+    says,
+    small,
+    valid,
+)
 from fastapi.testclient import TestClient
 from ig_agent import __main__ as agent
 from ig_agent import loop, turns
 from ig_agent.results import LEAST
 from ig_agent.transcript import Usage
 from ingestiontest import READER
+from loopback import serving
 from pgtest import connect, needs_database, role_url, rows
 from pipelinetest import bind
 
@@ -37,7 +53,7 @@ Chat = Callable[[dict[str, Any]], dict[str, Any]]
 
 
 def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
-    """The gateway's client over `chat`; an `ApiError`-like dict with a status refuses."""
+    """The gateway's client over `chat`, whose answer it streams; an `ApiError`-like dict with a status refuses."""
 
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/routes":
@@ -45,10 +61,26 @@ def gateway(chat: Chat, routes: Any = ROUTES) -> httpx.Client:
                 routes()
                 return httpx.Response(200, json=ROUTES)
             return routes if isinstance(routes, httpx.Response) else httpx.Response(200, json=routes)
-        answer = chat(json.loads(request.content))
-        return httpx.Response(answer.pop("status", 200), json=answer)
+        body = json.loads(request.content)
+        assert body.pop("stream") and request.headers.get("X-Correlation-Id")
+        answer = chat(body)
+        if isinstance(answer, httpx.Response) or "status" in answer:
+            return answer if isinstance(answer, httpx.Response) else httpx.Response(answer.pop("status"), json=answer)
+        return httpx.Response(200, content=b"".join(streamed(answer)))
 
     return httpx.Client(base_url="http://g", transport=httpx.MockTransport(handle))
+
+
+def streamed(answer: dict[str, Any]) -> list[bytes]:
+    """The events in which the gateway gives a whole answer (08 §6)."""
+    [choice] = answer["choices"]
+    head = {key: value for key, value in answer.items() if key != "usage"} | {"object": "chat.completion.chunk"}
+    chunks = [head | {"choices": [{"index": 0, "delta": delta}]} for delta in pieces(choice.get("message") or {})]
+    chunks.append(head | {"choices": [choice | {"delta": {}}], "usage": answer["usage"]})
+    if "message" in choice:
+        for chunk in chunks:
+            valid("llm-gateway", "ChatChunk", chunk)
+    return [f"data: {json.dumps(chunk)}\n\n".encode() for chunk in chunks] + [b"data: [DONE]\n\n"]
 
 
 @contextlib.contextmanager
@@ -120,12 +152,13 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
     model = Model(look, says("Alpha is said [chunk:1]."))
     with served(url, model) as client:
         first = asked(client, session, **STREAM, **{"Idempotency-Key": "k"})
-        told = events(first)
+        every = events(first)
+        schemas = {"turn": "Turn", "think": "WordsStep", "say": "WordsStep", "step": "ToolStep"}
+        for name, data in every:
+            valid("agent", (schemas | {"delta": "TurnDelta", "answer": "Answer", "done": "TurnEnd"})[name], data)
+        told = [(name, data) for name, data in every if name != "delta"]
         names = [name for name, _ in told]
         assert names == ["turn", "step", "step", "think", "say", "step", "step", "step", "step", "answer", "done"]
-        schemas = {"turn": "Turn", "think": "WordsStep", "say": "WordsStep", "step": "ToolStep"}
-        for name, data in told:
-            valid("agent", (schemas | {"answer": "Answer", "done": "TurnEnd"})[name], data)
         opened, end = told[0][1], told[-1][1]
         assert (opened["state"], opened["steps"], opened["answer"]) == ("running", [], None)
         assert opened["budget"] == {"steps": 40, "seconds": 600, "tokens": 2_000_000}
@@ -136,6 +169,12 @@ def test_a_turn_streams_the_rows_that_are_stored_and_a_repeated_key_gives_them_a
         assert stored["answer"] == dict(told)["answer"] and stored["state"] == end["state"] == "answered"
         assert (end["usage"], end["basis"], end["finished_at"]) == (stored["usage"], BASIS, stored["finished_at"])
         assert (stored["question"], stored["error"]) == ("What is said of A?", None)
+        drafts = [(data["call"], data["kind"], data["text"]) for name, data in every if name == "delta"]
+        assert drafts[:2] == [(1, "think", "Hm."), (1, "say", "I look.")]
+        assert {draft[:2] for draft in drafts[2:]} == {(2, "say")}
+        assert "".join(draft[2] for draft in drafts[2:]) == stored["answer"]["text"]
+        order = [name for name, _ in every]
+        assert order[3:7] == ["delta", "delta", "think", "say"] and order[-3:] == ["delta", "answer", "done"]
 
         again = events(asked(client, session, **STREAM, **{"Idempotency-Key": "k"}))
         assert [name for name, _ in again] == ["turn", "step", "think", "say", "step", "step", "answer", "done"]
@@ -313,6 +352,75 @@ def test_what_refuses_a_turn_leaves_nothing_and_holds_no_slot(url: str, session:
     assert rows(url, "SELECT state FROM agent.turns") == [("answered",)]
 
 
+class Slow(httpx.SyncByteStream):
+    """The gateway's stream of an answer, which waits before its last piece until it is let go, or is closed."""
+
+    def __init__(self, *script: Any) -> None:
+        self.model, self.go, self.closed, self.given = Model(*script), threading.Event(), threading.Event(), 0
+
+    def __call__(self, body: dict[str, Any]) -> httpx.Response | dict[str, Any]:
+        answer = self.model(body)
+        self.chunks = streamed(answer)
+        return answer if answer["choices"][0]["message"].get("tool_calls") else httpx.Response(200, stream=self)
+
+    def __iter__(self) -> Iterator[bytes]:
+        for chunk in self.chunks:
+            self.given += 1
+            assert self.given < len(self.chunks) - 2 or self.go.wait(20)
+            yield chunk
+
+    def close(self) -> None:
+        self.closed.set()
+
+
+def test_a_cancel_closes_the_gateway_s_stream_at_its_next_piece_and_keeps_nothing_of_the_reply(
+    url: str, session: str
+) -> None:
+    slow, told = Slow(LOOK, says("Alpha is said [chunk:1].", think="So.")), list[tuple[str, dict[str, Any]]]()
+    with served(url, slow) as client:
+        reader = threading.Thread(target=lambda: told.extend(events(asked(client, session, **STREAM))))
+        reader.start()
+        turn = running(client, 2)
+        assert client.post(f"{SESSIONS}/{session}/turns/{turn}:cancel").json()["state"] == "cancelled"
+        reader.join(20)
+        assert not reader.is_alive() and not slow.closed.is_set()  # nothing has come of it since
+        slow.go.set()
+        assert slow.closed.wait(20) and slow.given == len(slow.chunks) - 2  # the end of the reply was not read
+        stored = ended(client, session, turn)
+    assert [name for name, _ in told[-2:]] == ["delta", "done"] and told[-1][1]["state"] == "cancelled"
+    assert (stored["state"], stored["answer"], stored["usage"]["calls"]) == ("cancelled", None, 1)
+    assert [step["kind"] for step in stored["steps"]] == ["tool", "tool"]
+
+
+def running(client: TestClient, calls: int) -> str:
+    """The one turn that runs, once some of the reply to its call of that number was shown."""
+    for _ in range(400):
+        for turn, one in [*client.app.state.turns.running.items()]:  # type: ignore[attr-defined]
+            if any(event.startswith("event: delta") and f'"call":{calls},' in event for event in one.events):
+                return str(turn)
+        time.sleep(0.05)
+    raise AssertionError("nothing was shown")
+
+
+def test_a_reader_that_leaves_in_the_middle_of_an_answer_finds_the_turn_whole(url: str, session: str) -> None:
+    slow, keep = Slow(LOOK, says("Alpha is said [chunk:1].")), dt.timedelta(days=90)
+    app = agent.create(role_url(url, "agent"), keep, gateway(slow), graph(small), 4, 120.0)
+    path = f"{SESSIONS}/{session}/turns"
+    with serving(app) as address, httpx.Client(base_url=address, headers=READER, timeout=20) as client:
+        with client.stream("POST", path, json={"question": "What is said of A?"}, headers=STREAM) as got:
+            lines = got.iter_lines()
+            opened = json.loads(next(line for line in lines if line.startswith("data: ")).removeprefix("data: "))
+            while not next(lines).startswith("event: delta"):
+                pass
+        slow.go.set()
+        for _ in range(400):
+            if (stored := client.get(f"{path}/{opened['turn_id']}").json())["state"] != "running":
+                break
+            time.sleep(0.05)
+    assert (stored["state"], stored["answer"]["text"]) == ("answered", "Alpha is said [chunk:1].")
+    assert [step["tool"] for step in stored["steps"]] == ["map", "search"]
+
+
 class Held:
     """A model that waits in its first call until it is let go."""
 
@@ -488,7 +596,7 @@ def test_a_deleted_session_lets_go_its_own_readers_alone(url: str, session: str)
         ([LOOK, EMPTY, EMPTY], "upstream_error", {"reason": "no_answer"}, True),
         ([LOOK, {"status": 422, "error": {"code": "content_rejected", "message": "m", "retryable": False}}],
          "content_rejected", None, False),
-        ([LOOK, {"choices": []}], "internal_error", None, True),
+        ([LOOK, {"choices": [{"finish_reason": "stop"}], "usage": {"prompt_tokens": 1}}], "internal_error", None, True),
     ],
 )  # fmt: skip
 def test_a_failed_turn_says_why_and_keeps_its_steps(

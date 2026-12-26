@@ -18,6 +18,7 @@ from ig_agent.profile import NOTE, QUESTION, Profile
 from ig_agent.transcript import Answer, Basis, Generated, MarkStep, StepRef, StoredNote, ToolStep, Usage
 from ig_agent.workspace import FOLDERS, Changed
 from ig_agent.workspace import MOST as NOTES
+from ig_common.worker import JobFailed
 from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
@@ -58,18 +59,31 @@ def says(text: str, finish: str = "stop", think: str | None = None) -> Reply:
 
 
 LOOK = calls(("search", {"query": "q"}))
-CUT, EMPTY = says("The first wo", "length"), says("")
+CUT, EMPTY, BROKEN = says("The first wo", "length"), says(""), says("The first wo", "broken")
+BREAKS = {  # what the gateway's client raises once a part of a reply was shown
+    "broken": JobFailed("upstream_error", "the gateway's stream ended before its last chunk", retryable=True),
+    "declined": JobFailed("content_rejected", "the model declined", retryable=False),
+}
+
+
+def pieces(message: dict[str, Any]) -> list[dict[str, str]]:
+    """A message's texts as the gateway streams them."""
+    empty = dict.fromkeys(("reasoning", "content"), "")
+    of = {name: message.get(name) or "" for name in empty}
+    return [empty | {name: text[i : i + 7]} for name, text in of.items() for i in range(0, len(text), 7)]
 
 
 class Model:
     """The gateway's chat: it answers by `script`, the last reply again and again, and keeps what it was sent. Its usage
-    counts a token for every `rate` characters."""
+    counts a token for every `rate` characters. What it says is given to `piece` first; one of `BREAKS` ends there."""
 
     def __init__(self, *script: Reply | Callable[[dict[str, Any]], Reply], rate: float = 2.2) -> None:
         self.script, self.rate, self.sent, self.until = script, rate, list[dict[str, Any]](), list[float]()
         self.lock = threading.Lock()
 
-    def __call__(self, body: dict[str, Any], until: float = 0.0) -> dict[str, Any]:
+    def __call__(
+        self, body: dict[str, Any], until: float = 0.0, piece: Callable[[dict[str, Any]], None] = lambda delta: None
+    ) -> dict[str, Any]:
         with self.lock:
             valid("llm-gateway", "ChatRequest", body)
             self.sent.append(copy.deepcopy(body))
@@ -77,6 +91,10 @@ class Model:
             reply = self.script[min(len(self.sent), len(self.script)) - 1]
         reply = reply(body) if callable(reply) else reply
         message = {key: value for key, value in reply["message"].items() if value is not None}
+        for delta in pieces(message):
+            piece(delta)
+        if failure := BREAKS.get(reply["finish_reason"]):
+            raise failure
         choice = {"index": 0, "message": {"role": "assistant"} | message, "finish_reason": reply["finish_reason"]}
         prompt, given = round(len(json.dumps([body["messages"], body["tools"]], ensure_ascii=False)) / self.rate), 50
         usage = {"prompt_tokens": prompt, "completion_tokens": given, "total_tokens": prompt + given}
