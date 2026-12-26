@@ -41,9 +41,12 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
   }
   function named(id) {
     session = id;
-    if (id) kept.set(id);
-    else kept.remove();
     told.session(id);
+  }
+  // The service does not know the session: it is left, and forgotten where it was the one last on.
+  function gone() {
+    if (kept.get() === session) kept.remove();
+    named(null);
   }
 
   // Notes where the reader is, before anything is drawn or the tab goes behind another: a hidden canvas has no place.
@@ -81,7 +84,7 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
         if (over(mine, error)) return null;
         say(refused(error));
         if (GONE.includes(error.status)) {
-          named(null);
+          gone();
           return null;
         }
       }
@@ -115,14 +118,19 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
     const mine = shown;
     named(id);
     form.send.disabled = true; // until its turns are shown: a question goes under them
-    const come = {}; // the turns that came, by id: a second try asks for the others alone
+    const come = {}; // the turns that came as they ended, by id: a second try asks for the others alone
     const turns = await read(mine, async () => {
       const held = await api.session(id);
-      return Promise.all(held.turns.map(async ({ turn_id: turn }) => (come[turn] ??= await api.turn(id, turn))));
+      return Promise.all(held.turns.map(async ({ turn_id: turn }) => {
+        const one = come[turn] ?? (await api.turn(id, turn));
+        if (one.state !== "running") come[turn] = one;
+        return one;
+      }));
     });
     if (mine !== shown) return;
     form.send.disabled = false;
     if (!turns) return;
+    kept.set(id);
     const parts = turns.map((turn) => added(turn.question));
     turns.forEach((turn, n) => drawn(parts[n], stored(turn)));
     const newest = turns.at(-1);
@@ -152,6 +160,7 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
         const { session_id: id } = await api.openSession();
         if (mine !== shown) return;
         named(id);
+        kept.set(id);
       }
       for await (const { event, data } of events(api.ask(session, question, sent.key, reading.signal))) {
         if (mine !== shown) return;
@@ -173,9 +182,13 @@ export function talk({ log, form }, { api, go, kept, told, failed, wait = (ms) =
         // not taken: the question goes back to its box, and is sent again under the same key
         part.box.remove();
         form.question.value ||= question;
-        if (GONE.includes(error.status)) named(null);
+        if (GONE.includes(error.status)) gone();
         say(refused(error));
-        return busy(null);
+        busy(null);
+        if (error.code !== "conflict" || !error.details.turn_id) return;
+        const id = session; // another turn of it runs, asked elsewhere: the session is shown again, with that turn
+        close();
+        return open(id);
       }
     }
     await followed(mine, part, turn.turn_id); // the stream broke; the turn goes on

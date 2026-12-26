@@ -247,6 +247,61 @@ test("a session that is read again asks only for the turns that did not come", a
   assert.deepEqual(it.asked.filter(([name]) => name === "turn").map(([, , id]) => id), ["t1", "t2", "t3", "t2"]);
 });
 
+test("a turn read as it ran is read again with those that did not come: it may have ended since", async () => {
+  const held = [[brief("t1", "answered"), brief("t2")], ["t1", "t2", "t3"].map((id) => brief(id, "answered"))];
+  let first = true;
+  const it = chat({
+    session: async () => ({ turns: held.shift() }),
+    turn: async (_, id) => {
+      if (first && id === "t1") throw new TypeError("no connection");
+      const one = turn(id, first ? "running" : "answered");
+      first = false;
+      return one;
+    },
+  }, "s1");
+  await it.one.open();
+  assert.deepEqual(it.asked.filter(([name]) => name === "turn").map(([, , id]) => id), ["t1", "t2", "t1", "t2", "t3"]);
+  assert.deepEqual(it.lines(), ["t1", "t2", "t3"].map((id) => [`question ${id}`, `answer ${id}`]));
+});
+
+test("a question refused because a turn of its session runs shows that turn, with a stop for it", async () => {
+  const stops = [];
+  const turns = [brief("t0", "answered")];
+  const it = chat({
+    ask: () => {
+      turns.push(brief("t1")); // from another tab
+      return streamed([], new ApiError(409, "conflict", "a turn runs", { turn_id: "t1" }));
+    },
+    session: async () => ({ turns }),
+    turn: async (_, id) => {
+      if (id === "t0") return turn(id, "answered");
+      stops.push([it.form.stop.hidden, it.form.stop.disabled]);
+      return turn(id, stops.length < 3 ? "running" : "answered");
+    },
+  }, "s1");
+  await it.one.open();
+  await it.send("q");
+  assert.deepEqual(stops, [[true, true], [false, false], [false, false]]);
+  assert.deepEqual(it.lines(), [["question t0", "answer t0"], ["question t1", "answer t1"]]);
+  assert.deepEqual([it.form.question.value, it.form.send.hidden, it.store.last], ["q", false, "s1"]);
+  const other = chat({ ...opening, ask: () => streamed([], new ApiError(409, "conflict", "the window", { rule: 2 })) });
+  await other.send("q");
+  assert.deepEqual([other.names(), other.form.note.textContent], [["openSession", "ask"], "conflict: the window"]);
+});
+
+test("an address that names a session the service does not know leaves the one last on", async () => {
+  const it = chat({
+    session: async (id) => {
+      if (id === "s9") throw new ApiError(404, "not_found", "no such session");
+      return { turns: [] };
+    },
+  }, "s1");
+  await it.one.open("s9");
+  assert.deepEqual([it.store.last, it.one.session(), it.told.at(-1)], ["s1", null, null]);
+  await it.one.open("s2");
+  assert.deepEqual([it.store.last, it.one.session()], ["s2", "s2"]);
+});
+
 test("a question's key is not kept for another session", async () => {
   const answers = [new TypeError("no network"), null];
   const it = chat({ ...opening, session: async () => ({ turns: [] }), ask: () => { const error = answers.shift(); return streamed(error ? [] : WHOLE, error); } });
