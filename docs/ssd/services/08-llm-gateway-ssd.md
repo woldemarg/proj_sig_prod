@@ -175,8 +175,8 @@ the sum of the token counts of its predictions.
 | Availability | Chat: degraded by fallback where configured. Embeddings: no substitute; callers queue and retry. |
 | Reliability | No request is retried by the gateway, so a caller's deadline is honoured exactly and no request is duplicated behind its back. |
 | Performance | No target is set here. The proposal's Phase 4 gate for interactive summaries (time to first token under 0.5 seconds) includes this hop; it is quoted in the [roadmap](../12-implementation-roadmap.md). To measure: added latency of the hop; time to first token; embedding throughput at the batch sizes ingestion uses. |
-| Security | Service tokens per caller; provider keys only in the gateway's environment; outbound access restricted to configured endpoints; request and response bodies are never logged; limits on body size, batch size and `max_tokens`. |
-| Observability | Metrics by route, caller and outcome: requests, latency, time to first token, tokens in and out, upstream errors by backend, in-flight requests, rejected requests. Logs: one line per request with route, caller, provider, model, status, duration, usage, correlation id. |
+| Security | Service tokens per caller; provider keys only in the gateway's environment; outbound access restricted to configured endpoints; request and response bodies are never logged ([Proposed, PL-180] but for what section 6 lets through of a provider's refusal); limits on body size, batch size and `max_tokens`. |
+| Observability | Metrics by route, caller and outcome: requests, latency, time to first token, tokens in and out, upstream errors by backend, in-flight requests, rejected requests. Logs: one line per request with route, caller, provider, model, status, duration, usage, correlation id. [Proposed, PL-180] A warning for each request that an `anthropic` backend refused, with the provider's reason (section 6). |
 | Maintainability | A backend type is one adapter with the operations its type supports (chat, chat stream, embed; the `anthropic` type has no embed, the `vertex` type only embed). A route is configuration. |
 
 ---
@@ -332,9 +332,9 @@ comes, and the chunk of the usage may name neither an id nor choices.
 | unknown route | 404 | `not_found` | false |
 | body or batch above the limit | 413 | `payload_too_large` | false |
 | the model returned no content and no fallback is left, or refused before the first byte | 422 | `content_rejected` | false |
-| route at `max_concurrency`; provider answered 429 | 429 | `rate_limited` | true, with `Retry-After`; [Proposed] false when the provider says a spend limit is reached (PL-62) |
-| provider rejected the request as invalid (a 4xx not named below or above; an `anthropic` backend: 400 and 413) | 400 (the provider's status in `details`) | `invalid_request` | false |
-| provider error, connection failure, or a provider's 401, 402, 403 or 404: a wrong key or model name (402 and 404 of any backend type: PL-162) | 502 | `upstream_error` | true (false for those four) |
+| route at `max_concurrency`; provider answered 429 | 429 | `rate_limited` | true, with `Retry-After`; [Proposed] false when the provider says a spend limit is reached (PL-62), its own or, in a 400, one that the account's owner set (PL-180) |
+| provider rejected the request as invalid (a 4xx not named below or above; an `anthropic` backend: 400 and 413, but for the 400s about its account: PL-180) | 400 (the provider's status in `details`) | `invalid_request` | false |
+| provider error, connection failure, or a provider's 401, 402, 403 or 404: a wrong key or model name (402 and 404 of any backend type: PL-162); [Proposed, PL-180] an `anthropic` backend's 400 for an account without credit | 502 | `upstream_error` | true (false for those four and that 400) |
 | provider timeout, its 408 and 504 included | 504 | `upstream_timeout` | true |
 | [Proposed, PL-96] an embedding route's backend cannot be reached (no connection) | 503 | `dependency_unavailable` | true |
 
@@ -349,6 +349,22 @@ fields, is `upstream_error` too, and the route's fallback may answer (PL-86). [P
 route a connection failure is `dependency_unavailable`, not `upstream_error`, so that a caller can tell a backend
 that is away, which comes back, from a failure that an input may cause again (02 §7.2); a chat route keeps
 `upstream_error`, which its fallback reads.
+
+[Proposed, PL-180] Two of the provider's 400s are about the account that the gateway's key belongs to and not about the
+request, though their type is `invalid_request_error` as a malformed request's is: one for an account without credit,
+which is mapped as the 402 `billing_error` is, and one for a spend limit that the account's owner set, which is mapped
+as the provider's own spend limit is. Neither has an error code, so the start of its message tells it: `Your credit
+balance is too low`, as the provider answered on 2026-12-26, and [Reference] `You have reached your specified API usage
+limits` or `You have reached your specified workspace API usage limits`. Should the provider word one anew, it is
+`invalid_request` again.
+
+[Proposed, PL-180] A request that an `anthropic` backend refused (any 4xx, and an error inside a stream) has a warning
+in the log beside its line, under the same correlation id: the backend, the provider's status, error type, error code
+and request id, and its message where that is about the account, the model or a limit (`billing_error`,
+`permission_error`, `not_found_error`, `rate_limit_error` and the two 400s above). The provider's message about the
+request itself may quote it, as its reference shows, and one about the key may quote the key. Of these the log has the
+position alone that such a message begins with (`messages.3.content.0`), or `withheld`; the request id is what the
+provider's support finds the request by.
 
 Versioning: `/v1`; [10 §10](../infrastructure/10-contracts-and-data-models.md#10-versioning-and-compatibility).
 

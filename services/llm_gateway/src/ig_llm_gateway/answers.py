@@ -99,7 +99,7 @@ def shapeless(backend: str) -> ApiError:
 
 def misconfigured(backend: str) -> ApiError:
     """The gateway's configuration is at fault, not the caller's request: the same request fails again."""
-    return ApiError("upstream_error", f"backend {backend} refused the gateway's key or model", retryable=False)
+    return ApiError("upstream_error", f"backend {backend} refused the gateway's key, account or model", retryable=False)
 
 
 def limited(backend: str, after: str | None, spent: bool = False) -> ApiError:

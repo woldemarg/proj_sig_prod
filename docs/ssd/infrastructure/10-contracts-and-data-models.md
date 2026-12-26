@@ -339,9 +339,9 @@ HTTP responses wrap it as `{"error": {...}}`.
 | `conflict` | 409 | false | idempotency key reused with a different body; state transition not allowed |
 | `payload_too_large` | 413 | false | `ingestion`, `llm-gateway` |
 | `unsupported_media_type` | 415 | false | `ingestion` |
-| `rate_limited` | 429 | true (false when the chat provider reports a spend limit, PL-62) | `llm-gateway`, public APIs; carries `Retry-After` |
+| `rate_limited` | 429 | true (false when the chat provider reports a spend limit, PL-62, one that its account's owner set too, PL-180) | `llm-gateway`, public APIs; carries `Retry-After` |
 | `dependency_unavailable` | 503 | true | a required dependency is down |
-| `upstream_error` | 502 | true (false when the provider refuses the gateway's configuration: 401, 402, 403 or 404, PL-62) | `llm-gateway`: the model provider failed |
+| `upstream_error` | 502 | true (false when the provider refuses the gateway's configuration: 401, 402, 403 or 404, PL-62, or an account without credit, PL-180) | `llm-gateway`: the model provider failed |
 | `upstream_timeout` | 504 | true | `llm-gateway`; the edge proxy, when a service does not answer in time |
 | `content_rejected` | 422 | false | `llm-gateway`: a refusal, or an empty completion with no fallback left (a cut-off answer is `finish_reason = length`, PL-62); `ingestion`: unparseable document; `entity`: the failed texts of a batch exceed the extractor profile's `failure_ratio` ([03 §7.2](../services/03-entity-ssd.md#72-extraction-entityextract)); `description`: a generated summary failed validation |
 | `profile_mismatch` | 409 | false | a stored row or a model endpoint does not match the bound profile |

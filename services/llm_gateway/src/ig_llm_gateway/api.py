@@ -468,6 +468,7 @@ class Gateway:
             max_tokens=body.max_tokens,
             tools=chat.offered(body.tools),
             choice=body.tool_choice,
+            correlation_id=headers["X-Correlation-Id"],
         )
         sdk = self.chats[backend]
         return Attempt(backend, partial(chat.complete, sdk, backend, call), partial(chat.streamed, sdk, backend, call))
