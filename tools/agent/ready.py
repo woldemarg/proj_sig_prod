@@ -26,10 +26,12 @@ from typing import Any
 
 import httpx
 import psycopg
-import waves
 from ig_ingestion import loader
 from planted import DESIGN
 from score import folded, score, share, stated, truthful
+
+sys.path.append(str(Path(__file__).resolve().parents[1] / "compose"))  # as pytest's `pythonpath` has it
+import waves  # noqa: E402
 
 Json = dict[str, Any]
 Rows = list[tuple[Any, ...]]

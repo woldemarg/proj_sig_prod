@@ -1,6 +1,8 @@
 """A synthetic corpus's way into a deployment, and what it shows before a model is asked (tools/agent/ready.py)."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,11 @@ NAMES = {
 }
 TEXT = "Orvel Works holds 417. Orvel Works is far."
 FACTS = {"f1": {"document": "one", "start": 0, "end": 22}, "f2": {"document": "one", "start": 23, "end": 42}}
+
+
+def test_it_runs_as_its_head_says() -> None:
+    run = subprocess.run([sys.executable, ready.__file__], capture_output=True, text=True)
+    assert "missing 3 required positional arguments" in run.stderr
 
 
 def test_a_sentence_is_given_by_the_chunks_that_hold_it_whole() -> None:
