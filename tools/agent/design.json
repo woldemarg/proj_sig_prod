@@ -1,5 +1,10 @@
 {
-  "corpora": {"dev": 5101, "test": 7207},
+  "corpora": {
+    "dev": {"seed": 5101, "comparison": {"dated": 4, "undated": 3, "state": 3}},
+    "test": {"seed": 7207, "comparison": {"dated": 4, "undated": 3, "state": 3}},
+    "dev-cases": {"seed": 5309, "cases": true, "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}},
+    "test-cases": {"seed": 7413, "cases": true, "comparison": {"dated": 8, "undated": 4, "state": 4, "variant": 4}}
+  },
   "documents": 800,
   "analytics": {"resolution_l2": 1.25},
   "entity_types": ["organization", "person", "location", "device", "vessel", "festival", "award", "publication"],
@@ -8,17 +13,21 @@
     "profile_links": 12, "profile_others": 6, "profile_passing": 26,
     "roster_papers": 5, "roster_long": 34, "chain_parts": 8
   },
-  "questions": {"sweep": 10, "profile": 10, "roster": 10, "focused": 10, "comparison": 10, "chain": 6, "follow-up": 6, "overview": 4},
+  "questions": {"sweep": 10, "profile": 10, "roster": 10, "focused": 10, "chain": 6, "follow-up": 6, "overview": 4},
   "checks": {"domains": 4, "linked": 0.8, "revisions": 3},
   "gate": {
     "margin": 0.15, "p": 0.05, "support": 0.05, "focused": -0.10, "better": 0.10, "precision": 0.80,
     "comparison": {"differences": 7, "reported": 6, "contradictions": 1, "states": 3, "newest": 2}
   },
+  "passes": {
+    "led": 7, "led_uk": 3, "claimed": 1, "dateless": 2, "fall": 0.5, "loss": 0.03, "loss_each": 0.05,
+    "comparison": {"differences": 16, "reported": 14, "contradictions": 2, "states": 4, "newest": 3}
+  },
   "spend": {
-    "cap": 120, "passes": 6,
+    "package": "A5F", "cap": 20,
     "first": {
       "claude-haiku-5-5": {"agent": 0.02, "baseline": 0.003},
-      "claude-sonnet-5-5": {"agent": 0.40, "baseline": 0.05}
+      "claude-sonnet-5-5": {"agent": 0.08, "baseline": 0.05}
     }
   },
   "prices": {

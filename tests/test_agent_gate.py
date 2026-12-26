@@ -6,7 +6,6 @@ import csv
 import json
 import subprocess
 import sys
-import uuid
 from collections.abc import Callable, Iterator
 from functools import partial
 from pathlib import Path
@@ -16,18 +15,16 @@ import agent_gate
 import httpx
 import pytest
 from agent_gate import Refused, Run, usd
+from gatetest import DOCUMENT, HAIKU, SIZE, SONNET, TOOK, Asked, Truth
 from planted import DESIGN, WORDS, built
-from score import truthful
 
 Json = dict[str, Any]
-HAIKU, SONNET = DESIGN["prices"]["usd_per_million"]
 PARENT = {"id": "profile-1", "family": "profile", "question": "What of Orvel?", "about": "n1", "items": []}
 AFTER = {"id": "follow-up-1", "family": "follow-up", "question": "Where is it?", "about": "n1", "after": "profile-1"}
 OTHERS = [
     {"id": "sweep-1", "family": "sweep", "question": "Which guilds are named?", "about": None},
     {"id": "focused-1", "family": "focused", "question": "Who keeps the bell?"},
 ]
-TOOK = {"prompt_tokens": 50_000, "cached_prompt_tokens": 40_000, "completion_tokens": 1_000}
 EACH = [TOOK | {"prompt_tokens": 49_000}, TOOK | {"prompt_tokens": 51_000}]  # two calls, of which it is the mean
 
 
@@ -77,7 +74,7 @@ def spend(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def run(tmp_path: Path, spend: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Run]:
-    names = {"n1": {"label": "organization", "form": "Orvel Works", "forms": [["orvel"]]}}
+    names = {"n1": {"label": "organization", "form": "Orvel Works", "other": "Орвел", "forms": [["orvel"]]}}
     truth = {"names": names, "questions": [PARENT, *OTHERS, AFTER]}
     (tmp_path / "truth.json").write_text(json.dumps(truth), encoding="utf-8")
     monkeypatch.setattr(agent_gate, "POLL", 0)
@@ -314,6 +311,24 @@ def test_a_baseline_is_given_a_question_at_a_time(
     assert len(paid(spend)) == len(given)
 
 
+def test_the_second_baseline_is_given_the_name_as_the_question_writes_it(
+    run: Callable[..., Run], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = list[Json]()
+
+    def command(*_: Any, input: str, **__: Any) -> subprocess.CompletedProcess[str]:
+        asked.append(json.loads(input))
+        done = {"state": "answered", "usage": {"model": HAIKU, "calls": 1} | TOOK}
+        return subprocess.CompletedProcess([], 0, json.dumps(done))
+
+    monkeypatch.setattr(agent_gate.subprocess, "run", command)
+    monkeypatch.setenv("IG_AGENT_BASELINE", "none")
+    second = run("second")
+    second.questions["profile-1"] = PARENT | {"question": "Хто пов'язаний з Орвелом?"}
+    second.run(["profile"])
+    assert [one["name"] for one in asked] == ["Орвел"]
+
+
 def test_a_baseline_s_turn_that_failed_is_paid_for_and_asked_again(
     run: Callable[..., Run], spend: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -346,59 +361,11 @@ def test_a_baseline_whose_command_gives_no_turn_stops_the_run_and_is_paid_for(
     assert run("first").record("focused-1") is None  # it is asked again
 
 
-DOCUMENT = f"document:{uuid.UUID(int=7)}"
-Truth = tuple[Json, dict[str, list[str]]]
-
-
 @pytest.fixture(scope="module")
 def truth() -> Truth:
     """The test corpus's truth, each fact in a chunk of its own."""
-    _, told = built(DESIGN["corpora"]["test"])
+    _, told = built(**DESIGN["corpora"]["test"])
     return told, {key: [f"chunk:{n}", DOCUMENT] for n, key in enumerate(told["facts"], 1)}
-
-
-class Asked:
-    """Records of the three arms: the agent states the truth, and the baselines nothing."""
-
-    def __init__(self, at: Path, truth: Truth) -> None:
-        self.at, (told, where) = at, truth
-        self.questions = {one["id"]: one for one in told["questions"]}
-        for name, one in (("truth", told), ("where", where)):
-            (at / f"{name}.json").write_text(json.dumps(one), encoding="utf-8")
-        given = {key: set(refs) for key, refs in where.items()}
-        self.true = {key: truthful(one, told["names"], given)["text"] for key, one in self.questions.items()}
-        for key, text in self.true.items():
-            self.answers("agent", key, text)
-            self.answers("first", key, "Nothing is said of it.")
-            if self.questions[key]["family"] in agent_gate.LISTED:
-                self.answers("second", key, "Nothing is said of it.")
-
-    def answers(self, arm: str, key: str, text: str | None, *steps: Json, read: bool = True, **more: Any) -> None:
-        refs = sorted({ref for ref in agent_gate.refs(text or "") if ref.startswith("chunk:")})
-        seen = [{"ref": ref, "read": read, "title": None, "document": DOCUMENT} for ref in refs]
-        step = {"kind": "tool", "tool": "read", "input": {}, "error": None, "refs": seen}
-        cited = [{"ref": ref} for ref in refs]
-        answer = {"text": text, "inclusions": [], "citations": cited, "partial": False, "removed": 0} | more
-        usage = {"model": HAIKU, "calls": 1} | TOOK
-        turn = {"state": "failed" if text is None else "answered", "answer": None if text is None else answer}
-        turn |= {
-            "steps": [step, *steps],
-            "usage": usage,
-            "error": None if text is not None else {"code": "upstream_error"},
-        }
-        turn |= {"started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:00:30Z"}
-        (self.at / "out" / arm).mkdir(parents=True, exist_ok=True)
-        record = {"session": "s", "turn": turn, "calls": [TOOK], "usd": 0.01, "lost": 1}
-        (self.at / "out" / arm / f"{key}.json").write_text(json.dumps(record), encoding="utf-8")
-
-    def of(self, family: str, by: str | None = None) -> list[str]:
-        return [key for key, one in self.questions.items() if one["family"] == family and by in (None, one.get("by"))]
-
-    def rules(self) -> dict[str, tuple[bool, str]]:
-        return {
-            name[0]: (holds, said)
-            for name, holds, said in agent_gate.rules(*agent_gate.scored(self.at, self.at / "out"))
-        }
 
 
 @pytest.fixture
@@ -429,6 +396,7 @@ def test_every_rule_holds_of_answers_that_state_the_truth(asked: Asked, capsys: 
     assert "| sweep | agent | 10/10 | 1.00 | 1.00 | 1.0 | 1.0 | 30 | 50k | 80% | 1000 | 0.0100 | 0 | 0 | 0 |" in told
     assert "| overview | first | 4/4 | 0.00 |" in told and "| overview | second |" not in told
     assert "| USD | 0.66 |" in told and "| 5 comparison | yes |" in told
+    assert "| sweep, en | agent | 7/7 | 1.00 |" in told and "| sweep, uk | agent | 3/3 | 1.00 |" in told
 
 
 def test_the_agent_is_held_to_the_better_baseline_of_each_question(asked: Asked) -> None:
@@ -588,9 +556,29 @@ def test_no_rule_is_read_before_every_question_was_asked(asked: Asked) -> None:
         asked.rules()
 
 
+def test_the_tools_that_a_run_used_are_counted_by_turn_family_and_language(
+    asked: Asked, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def called(tool: str, chars: int, took: int, error: str | None = None) -> Json:
+        size = {"result_chars": chars, "duration_ms": took}
+        return {"kind": "tool", "tool": tool, "input": {}, "error": error and {"code": error}, "refs": []} | size
+
+    steps = [called("search", 300, 7), called("search", 900, 9, "invalid_arguments"), called("facet", 20, 3)]
+    asked.answers("agent", "focused-3", asked.true["focused-3"], *steps)  # in Ukrainian, one of three
+    asked.answers("agent", "focused-1", asked.true["focused-1"], steps[0])
+    agent_gate.read(asked.at, asked.out)
+    told = capsys.readouterr().out
+    assert "agent: 70 tool calls in 66 turns, 1.1 a turn" in told and "first: " not in told
+    assert "| read | 66 | 94% | 66/66 | 1.0 | 0 | 100 | 5 |" in told
+    assert "| search | 3 | 4% | 2/66 | 0.0 | 1 | 300 | 7 |" in told
+    assert "| calls a turn | read | search | facet |" in told and "| focused | 1.0 | 0.3 | 0.1 |" in told
+    uk = sum(one["language"] == "uk" for one in asked.questions.values())
+    assert f"| uk | 1.0 | {2 / uk:.1f} | {1 / uk:.1f} |" in told
+
+
 def test_what_went_wrong_is_counted(asked: Asked, capsys: pytest.CaptureFixture[str]) -> None:
     def failed(tool: str, code: str, **given: Any) -> Json:
-        return {"kind": "tool", "tool": tool, "input": given, "error": {"code": code}, "refs": []}
+        return {"kind": "tool", "tool": tool, "input": given, "error": {"code": code}, "refs": []} | SIZE
 
     [system] = {agent_gate.prompt.system(1, ["search"])}
     quoted = " ".join(system.split()[20:40])
