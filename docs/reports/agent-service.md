@@ -611,3 +611,23 @@ No model is called. Each rule is read by itself, and one that fails is reported 
 While the change was planned a sketch of it was read on the same 67 items and showed 65, and the letters that two forms
 share were chosen on 43 case forms written for that. So the first rule guards the build against the sketch, and is no
 independent evidence; the second and the gate of the follow-up are.
+
+### Rule 1, the stored listings (2026-12-26)
+
+| | `claude-haiku-5-5` | `claude-sonnet-5-5` |
+|---|---|---|
+| items listed, not read and not stated | 67 | 27 |
+| **shown by a preview** | **67** | 17 |
+| of them on questions in English | 51 of 51 | 6 of 11 |
+| of them on questions in Ukrainian | 16 of 16 | 11 of 16 |
+| of them in passages in English | 42 of 42 | 8 of 13 |
+| of them in passages in Ukrainian | 25 of 25 | 9 of 14 |
+
+**The rule holds: 67 of 67.** Shown is not yet stated: whether a model reads such a passage is for the follow-up's gate
+to say. The ten that stay hidden on the second model are members of rosters. Each stands in a passage that names the
+roster's subject in two places, with another member at each: the preview shows one place, the first of equals, and so
+the other member. Only reading the passage gives both. The table of the gate above counts 28 items for the second
+model, one more than this reading does; the cause of that one was not looked for.
+
+To cut the 1,249 passages of the 61 listings took 0.6 seconds in all, the dictionary's first look at each word among
+them.

@@ -314,13 +314,30 @@ run's by default. A marker's `value` is null where it cannot be computed. A run 
 markers (pruned, or never finished) and a corpus without a served run are `not_found`. The report carries no
 validator (PL-80).
 
-Search answers. [Proposed] A result's `snippet` is the first 200 characters of its chunk's text; [Proposed, PL-153] its
-`document` is the chunk's, with the two keys of its metadata read as a scope reads them; `via` names a bridge's
-entities, those of the names it shares with a seed. With `explain`, `scores` gives the parts of a result's score:
+Search answers. [Proposed] A result's `snippet` is the preview of its passage; [Proposed, PL-153] its `document` is the
+chunk's, with the two keys of its metadata read as a scope reads them; `via` names a bridge's entities, those of the
+names it shares with a seed. With `explain`, `scores` gives the parts of a result's score:
 `dense`, the cosine; `lexical`, the score of `lexical_search_v1`, null outside its list; `bonus`, what the bridge adds,
 1.2 for a seed and 0.2 times the best residual cosine for a bridge, null otherwise. A `hybrid` or `bridge` score is
 `dense` plus the mode's lexical weight times `lexical` divided by the question's best lexical score (inside a scope, the
 scope's best), plus `bonus`; a `lexical` score is `lexical` (PL-45).
+
+Previews. [Proposed, PL-179] The preview of a passage, in an answer of search or of a facet by chunk, is the part of its
+text that holds most of what it was asked by, at most 200 characters (`ig_navigation.preview`). It shows and does no
+more: no result, count or order depends on it.
+
+- **What it is asked by**: the words of the question; the items of the scope's `text` clauses; the own names of the
+  entities that its `mentions` clauses name, merged ones followed; and for a bridge the names of the entities in its
+  `via`, for that result alone. The names are read by one statement, and only here.
+- **What a word meets.** An item of a `text` clause meets what begins with it, as the index does. Another word meets a
+  word of the text that the entities' forms join with it (`ig_common.forms`): the same word, letter case aside, and for
+  a Cyrillic one the same lemma. The dictionary knows few names, so two Cyrillic words also meet when they begin with
+  five letters alike and end in four others at most. That joins some words that are not akin, which costs a preview
+  its place and nothing else; it is why no search and no count may use it. A Latin word has no such rule.
+- **Which place.** A word weighs one part in as many as there are places of it in the passages listed together, so that
+  a common word does not choose the place; a word met twice in one place counts once. The heaviest 200 characters are
+  shown, the first of equals, cut between words, with `…` at an end that was cut.
+- **Nothing met**: the first 200 characters. So it is where a scope names a topic or a document and nothing else.
 
 Reference resolution. A request for a node whose status is `merged` or `split` returns `200` with `status` and
 `redirect: [node_ref, ...]`; the web application follows it. A `retired` or `dormant` node returns its last known

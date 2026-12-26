@@ -37,7 +37,7 @@ from ig_common.worker import JobFailed
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from pydantic import AfterValidator, BaseModel, Field, StringConstraints, ValidationError
 
-from ig_navigation import expand, search, served
+from ig_navigation import expand, preview, search, served
 from ig_navigation.expand import NodeStatus, Relation, parsed, shown
 from ig_navigation.scope import DocumentBrief, Resolved, ScopeSize, compiled
 
@@ -760,10 +760,14 @@ def post_search(who: Reader, corpus_id: CorpusId, body: SearchRequest, request: 
             conn, corpus, body.query, mode, query, profile, longest, candidates, body.k, scope, body.reach or "scope"
         )
         named = {"corpus": corpus, "chunks": [hit.chunk_id for hit in hits]}
-        passages = {row["chunk_id"]: row for row in conn.execute(search.SNIPPETS, named)}
+        passages = {row["chunk_id"]: row for row in conn.execute(search.PASSAGES, named)}
+        texts = {chunk: row.pop("text") for chunk, row in passages.items()}
+        via = {hit.chunk_id: hit.via for hit in hits if hit.via}
+        snippets = preview.shown(conn, corpus, texts, body.scope, scope, body.query, via)
     results = []
     for rank, hit in enumerate(hits, 1):
-        result = SearchResult(**passages[hit.chunk_id], score=hit.score, rank=rank, role=hit.role)
+        passage, snippet = passages[hit.chunk_id], snippets[hit.chunk_id]
+        result = SearchResult(**passage, snippet=snippet, score=hit.score, rank=rank, role=hit.role)
         if hit.via is not None:  # an assigned field is set, and `exclude_unset` keeps it
             result.via = [f"entity:{entity}" for entity in hit.via]
         if scope:

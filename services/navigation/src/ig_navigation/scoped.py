@@ -15,7 +15,7 @@ from ig_common.http import CorpusId
 from ig_common.scope import ChunkRef, CommunityRef, DocumentRef, EntityRef, NodeRef
 from pydantic import BaseModel, Field
 
-from ig_navigation import entities, expand, facet, nodes, reading
+from ig_navigation import entities, expand, facet, nodes, preview, reading
 from ig_navigation.api import Basis, Reader, Snapshot, bound, embedded, place, snapshot
 from ig_navigation.expand import NodeStatus
 from ig_navigation.scope import CURRENT, DOCUMENTS, DocumentBrief, Resolved, ScopeSize, compiled, shape
@@ -234,6 +234,11 @@ def facet_chunks(
     corpus, basis = opened(conn, corpus_id)
     scope = compiled(conn, corpus, basis.run_id, body.scope)
     [found] = conn.execute(*facet.statement(scope, body, offset, limit)).fetchall()
+    if body.by == "chunk":
+        texts = {item["ref"]: item.pop("text") for item in found["items"]}
+        snippets = preview.shown(conn, corpus, texts, body.scope, scope)
+        for item in found["items"]:
+            item["snippet"] = snippets[item["ref"]]
     more = offset + limit < found["total"]
     request.state.operation |= {"size": found["scope_size"], "truncated": more}
     return FacetResponse(

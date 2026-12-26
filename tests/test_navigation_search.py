@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from graphtest import ABSOLUTE
 from ig_common import gateway
 from ig_common.forms import word_grams
-from ig_navigation import api, search
+from ig_navigation import api, preview, search
 from ig_navigation.scope import Scope, compiled
 from ingestiontest import DIMENSIONS, EMBEDDING, FIXTURE, JOURNAL, READER, ROUTED, Gateway, add
 from jsonschema import Draft202012Validator
@@ -284,10 +284,10 @@ def test_the_bridge_reaches_current_chunks_through_bridging_names_the_question_d
             )
         assert conn.execute(search.BRIDGE, named | {"grams": [], "seeds": [bare]}).fetchall() == []  # nor a mention
         conn.execute("SET enable_seqscan = off")  # every statement reads through its indexes
-        for name in ("PROFILES", "VECTORS", "BRIDGE", "SNIPPETS"):
-            statement = getattr(search, name)
+        statements = {name: getattr(search, name) for name in ("PROFILES", "VECTORS", "BRIDGE", "PASSAGES")}
+        for name, statement in (statements | {"NAMES": preview.NAMES}).items():
             plan = "\n".join(line for (line,) in conn.execute("EXPLAIN " + statement, named | {
-                "grams": ["nu"], "chunks": [holder]}).fetchall())  # fmt: skip
+                "grams": ["nu"], "chunks": [holder], "entities": [bridging]}).fetchall())  # fmt: skip
             assert "Seq Scan" not in plan, (name, plan)
             lines = plan.splitlines()
             for at, line in enumerate(lines):
@@ -393,7 +393,7 @@ def test_search_falls_back_to_lexical_when_the_query_cannot_be_embedded_as_the_v
 
 
 @needs_database
-def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str) -> None:
+def test_a_search_names_its_basis_and_its_parts_on_request(url: str) -> None:
     g = generated(url)
     fake = Gateway()
     fake.vector = lambda _: g.x[3].tolist()
@@ -417,8 +417,6 @@ def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str
         assert plain["basis"] == {"epoch": 1, "run_id": None} and len(plain["results"]) == 5
         assert [r["rank"] for r in plain["results"]] == [1, 2, 3, 4, 5]
         assert all("scores" not in r for r in plain["results"])
-        texts = dict(zip(g.chunks, g.texts, strict=True))
-        assert all(r["snippet"] == texts[r["chunk_id"]][:200] for r in plain["results"])
         explained = asked(c, "gamma kappa", "bridge", explain=True)["results"]
         lexical = lexical_scores(url, "gamma kappa")
         for r in explained:
@@ -441,12 +439,25 @@ def test_a_search_names_its_basis_its_snippets_and_its_parts_on_request(url: str
         assert (
             c.post("/v1/corpora/none/search", json={"query": "a", "mode": "hybrid"}, headers=READER).status_code == 404
         )
-    long = "word " * 100
-    with connect(url, "ingestion") as conn:
-        [chunk] = add(conn, "l", [0], texts=[long])
-        conn.execute("UPDATE ingestion.chunks SET batch_seq = 1 WHERE chunk_id = %s", (chunk,))
-    [hit] = once(client(url), "word", "lexical")["results"]
-    assert hit["snippet"] == long[:200]
+
+
+@needs_database
+def test_a_bridge_shows_the_name_it_came_by_and_shows_it_for_itself_alone(url: str) -> None:
+    g = generated(url)
+    fake = Gateway()
+    fake.vector = lambda _: g.x[3].tolist()
+    names = {f"entity:{number}": form for number, form in g.entities}
+    with client(url, fake) as c:
+        bridged = [r for r in asked(c, "omega", "bridge")["results"] if r["role"] == "bridge"]
+        behind = "Nothing of use is said in this sentence. " * 6
+        with connect(url) as admin:
+            admin.execute("UPDATE ingestion.chunks SET text = %s || text", (behind,))
+        after = {r["chunk_id"]: r for r in asked(c, "omega", "bridge")["results"]}
+        texts = {chunk: behind + text for chunk, text in zip(g.chunks, g.texts, strict=True)}
+        for one in (after[r["chunk_id"]] for r in bridged):
+            assert one["role"] == "bridge" and any(names[ref] in one["snippet"].lower() for ref in one["via"])
+        rest = [r for r in after.values() if r["role"] != "bridge" and "omega" not in texts[r["chunk_id"]]]
+        assert bridged and rest and all(r["snippet"] == texts[r["chunk_id"]][:200] for r in rest)
 
 
 # Inside a scope.

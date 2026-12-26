@@ -645,9 +645,9 @@ question already uses.
 
    A node or an entity is cited for what the tools say of it: a count, a share, a description. What the text says
    is cited by its chunk or its document, which must have been read. So a statement of how much, or of nothing
-   found, has something valid to cite. A listing with snippets gives the first 200 characters of a chunk, and that is
-   its text (section 5): a statement may rest on them alone, and does for one citation of a chunk in seven
-   ([report](../reports/agent-service.md#results-on-test-2026-12-26)).
+   found, has something valid to cite. A listing with snippets gives 200 characters of a chunk, and that is its text
+   (section 5): a statement may rest on them alone, and did for one citation of a chunk in seven when they were the
+   first of the chunk ([report](../reports/agent-service.md#results-on-test-2026-12-26)).
 
 3. A mark that fails takes one repair: the model is told which marks and why each fails (its text was not read, no tool
    gave it, it is no reference, there is no such note to include), in 1,200 characters at the most, and answers again
@@ -836,7 +836,7 @@ Whether the answers are good is judged on the reference flows against a baseline
 | A hosted agent loop | [Reference] The chat provider offers to run the loop and the tools' sandbox on its side. Not taken: the gateway is the only path to a model ([ADR 0008](../ssd/adr/0008-llm-gateway.md)), the tools read this deployment's database, and the turn's state belongs in PostgreSQL. The graph library's hosted platform is not taken for the same reasons. |
 | Simplest first version | One profile a window, no stored history of the model's messages, no workers, no library of notes. Of the graph library: the graph, its state and its stream; no saver, no pause, no fan-out. |
 | Risk | The model reads too much and notes too little, and a long turn ends on its token budget. Seen in steps per answer and notes per turn; answered by the prompt, then by lower `limits`. |
-| Risk | A list question spends its budget on reading a chunk to learn one line of it. Not seen at A5's gate, where no turn met its end; seen was the reverse, a chunk passed by for the line that its snippet did not show. Answered by a snippet cut around the match (TQ-11 of the [Toolset](01-toolset-ssd.md#12-open-questions)), then by workers (AG-8). |
+| Risk | A list question spends its budget on reading a chunk to learn one line of it. Not seen at A5's gate, where no turn met its end; seen was the reverse, a chunk passed by for the line that its snippet did not show, which the snippet cut around the match answers (PL-179). What is left is answered by workers (AG-8). |
 | Risk | On a small window a turn is spent on hand-offs. [Measured] Two hand-offs in 12 turns at 32,000 tokens and three at 64,000: what the smallest window loses, it loses by its fewer tools and smaller steps, which changed together ([report](../reports/agent-service.md#results-on-test-2026-12-26)). Answered by a profile with fewer tools, which shortens the prefix, then by a larger window. The rules of section 3.2 make a turn fit; they do not make it efficient. |
 | Risk | A model that has a small window may also drive nine tools badly: wrong tools, arguments that fail their schema, notes not written. Of the two models measured neither does, 6 calls refused of 772 and 7 of 453 ([report](../reports/agent-service.md#results-on-test-2026-12-26)), but their windows are a million tokens. A model whose own window is small was not run. |
 | Risk | Entities split by spelling make a profile incomplete without a sign of it. The system text asks for the check; OQ-2 of the [Overview](00-agent-overview.md#11-open-questions) is the real answer. |

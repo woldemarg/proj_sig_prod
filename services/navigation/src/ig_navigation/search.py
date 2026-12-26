@@ -71,9 +71,8 @@ JOIN ingestion_api.chunk_vectors_v1 v ON (v.corpus_id, v.chunk_id, v.embedding_p
     %(profile)s)
 WHERE c.batch_seq IS NOT NULL AND c.retired_batch_seq IS NULL
 """
-SNIPPETS = f"""
-SELECT chunk_id, left(text, 200) AS snippet,
-       (SELECT {BRIEF} FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
+PASSAGES = f"""
+SELECT chunk_id, text, (SELECT {BRIEF} FROM {DOCUMENTS} d WHERE document_id = c.document_id) AS document
 FROM ingestion_api.chunks_v1 c WHERE corpus_id = %(corpus)s AND chunk_id = ANY(%(chunks)s::bigint[])
 """
 
