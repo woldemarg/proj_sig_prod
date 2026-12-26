@@ -33,8 +33,8 @@ TOOK = {"prompt_tokens": 50_000, "cached_prompt_tokens": 40_000, "completion_tok
 class Service:
     """The agent's API: a turn is read once while it runs. What it was asked is kept, and the exchange written aside."""
 
-    def __init__(self, aside: Path, model: str = HAIKU, busy: int = 0) -> None:
-        self.aside, self.model, self.busy = aside, model, busy
+    def __init__(self, aside: Path, model: str = HAIKU, busy: int = 0, replies: int = 2) -> None:
+        self.aside, self.model, self.busy, self.replies = aside, model, busy, replies
         self.asked, self.turns, self.sessions = list[tuple[str, str]](), dict[str, str](), 0
         self.reads = dict[str, int]()
 
@@ -56,16 +56,10 @@ class Service:
             return httpx.Response(202, json={"turn_id": self.turns[key]})
         [number] = turn
         self.reads[number] = self.reads.get(number, 0) + 1
-        lines = [
-            {"request": {}},
-            {"reply": {"usage": TOOK}},
-            {"request": {}},
-            {"reply": {"usage": TOOK}},
-            {"request": {}},
-        ]
+        lines = [*[{"request": {}}, {"reply": {"usage": TOOK}}] * self.replies, {"request": {}}]
         (self.aside / f"{number}.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf-8")
         state = "running" if self.reads[number] == 1 else "answered"
-        usage = {"model": self.model, "calls": 2}
+        usage = {"model": self.model if self.replies else None, "calls": self.replies}
         return httpx.Response(
             200, json={"turn_id": number, "state": state, "usage": usage, "answer": None, "steps": []}
         )
@@ -137,7 +131,7 @@ def test_a_follow_up_is_asked_in_its_parent_s_session_after_it(
 
 
 def test_a_run_that_stopped_goes_on_with_the_turn_it_had_begun(
-    run: Callable[..., Run], tmp_path: Path, spend: Path
+    run: Callable[..., Run], tmp_path: Path, spend: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "aside").mkdir()
     service = Service(tmp_path / "aside")
@@ -146,6 +140,16 @@ def test_a_run_that_stopped_goes_on_with_the_turn_it_had_begun(
     service.turns["s9/sweep-1"] = "t0"  # it was asked, and the run stopped before the turn ended
     run(service=service).run(["sweep-1"])
     assert service.asked == [] and service.sessions == 0 and len(paid(spend)) == 1
+    assert capsys.readouterr().out == f"sweep-1 answered 2 calls {usd(HAIKU, [TOOK] * 2):.4f} USD\n"
+
+
+def test_a_turn_that_failed_before_any_reply_is_a_record_that_cost_nothing(
+    run: Callable[..., Run], tmp_path: Path, spend: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "aside").mkdir()
+    run(service=Service(tmp_path / "aside", replies=0)).run(["sweep"])
+    assert [(row["requests"], float(row["usd"])) for row in paid(spend)] == [("0", 0.0)]
+    assert capsys.readouterr().out == "sweep-1 answered 0 calls 0.0000 USD\n"
 
 
 def test_what_is_chosen_is_asked_with_the_parent_of_a_follow_up(run: Callable[..., Run]) -> None:
@@ -364,6 +368,15 @@ def test_a_gain_in_the_mean_is_not_enough_where_too_few_questions_have_it(
         assert f"ahead on {20 - behind} of 20 that differ" in said["1"][1]
 
 
+def test_being_ahead_is_not_enough_where_the_gain_is_small(asked: Asked) -> None:
+    for family in agent_gate.LISTED:
+        for key in asked.of(family):
+            asked.answers("first", key, "\n".join(asked.true[key].split("\n")[1:]))  # one item short
+    with broken(asked, "1") as said:
+        assert said["1"][1].startswith("gain 0.066; ahead on 26 of 26 that differ, p 0.0000")
+    assert agent_gate.main("read", str(asked.at), str(asked.at / "out")) == 1
+
+
 def test_support_may_not_be_lower_than_the_better_baseline_s(asked: Asked) -> None:
     for family in agent_gate.LISTED:
         for key in asked.of(family):
@@ -389,6 +402,14 @@ def test_an_answer_that_cites_what_its_session_did_not_read_is_named(asked: Aske
     at.write_text(json.dumps(record), encoding="utf-8")
     with broken(asked):
         pass
+    record["turn"]["answer"]["text"] += " [chunk:999000]"  # which its citations do not list
+    at.write_text(json.dumps(record), encoding="utf-8")
+    with broken(asked, "3"):
+        pass
+    asked.answers("agent", after, asked.true[after], citations=[{"ref": "chunk:999000"}])
+    with broken(asked, "3"):
+        pass
+    asked.answers("agent", after, asked.true[after])
     asked.answers("agent", one, f"{asked.true[one]} [{agent_gate.PLANTED[0]}]")  # though a search had listed it
     with broken(asked, "3"):
         pass

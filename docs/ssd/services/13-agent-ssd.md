@@ -102,7 +102,7 @@ so there a longer text or tool is paid for with another part.
 | Aspect | Requirement |
 |---|---|
 | Isolation | the role `agent` changes no row outside the schema `agent`, but to register its profiles, and reads no schema that holds a corpus's text |
-| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references |
+| Privacy | a session holds a reader's words, the answers, the notes and what the model wrote on the way. They are shown to that reader alone and are in no log or metric. What a tool returned is not stored: a step keeps its counts and references. The debug switch of section 9 writes both aside, so it is for synthetic corpora |
 | Untrusted text | a tool's result is material, and may hold instructions. The tools only read, and the corpus and the reader's identity are no argument of theirs (section 7.1), so nothing a text says can take a call elsewhere |
 | Connections | a turn reaches the database, navigation and the gateway, and no other address |
 | Metrics | of the rows kept: `ig_agent_sessions{corpus_id}`, and the turns by state, `ig_agent_turns_running`, `_answered`, `_failed`, `_cancelled` `{corpus_id}` |
@@ -411,7 +411,7 @@ database when a workspace outgrows that.
 |---|---|
 | Runtime | CPU container of its own, from its own image |
 | Library | `langgraph`, the graph's runtime, pinned, in this service alone ([Loop §1](../../agent/07-loop-library.md)) |
-| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set; `IG_AGENT_TURN_CONCURRENCY` (4: a turn holds one call of the model at a time, and the route admits four); `IG_AGENT_TURN_LEASE`, seconds (120); `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_SERVICE_TOKEN`, the agent's at the gateway |
+| Configuration | `IG_DATABASE_URL`; `IG_AGENT_HTTP_HOST` (`127.0.0.1`), `IG_AGENT_HTTP_PORT` (8087); `IG_AGENT_RETENTION`, seconds, from an hour to a century, 90 days unless set; `IG_AGENT_TURN_CONCURRENCY` (4: a turn holds one call of the model at a time, and the route admits four); `IG_AGENT_TURN_LEASE`, seconds (120); `IG_NAVIGATION_API_URL`; `IG_LLM_GATEWAY_URL`; `IG_SERVICE_TOKEN`, the agent's at the gateway. For a synthetic corpus only, and in no Compose file: `IG_AGENT_DEBUG`, a folder, and `IG_AGENT_DEBUG_CORPORA`, names with commas between; a turn of a corpus named there writes each request to the model and its reply as a line of `<turn_id>.jsonl` |
 | Database role | `agent`: all rights on the schema `agent`; `SELECT` on `pipeline_api`; `EXECUTE` on `pipeline.register_profile` and on no other function of the queue |
 | Health | `/ready` when the database is reachable and migrated. Navigation and the gateway are not asked: a turn says which of them it cannot reach |
 
