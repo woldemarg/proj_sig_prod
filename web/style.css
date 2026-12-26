@@ -244,7 +244,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 4px; padding: 4px; }
 /* a drawer hangs from the bar, over the canvas; where the browser anchors nothing, in the middle of the page */
 .drawer {
   width: min(520px, calc(100vw - 32px)); max-height: 60vh; margin: auto; padding: 8px 16px 16px; overflow-y: auto;
-  scrollbar-width: thin; scrollbar-color: var(--control) transparent; color: var(--text-secondary);
+  scrollbar-width: thin; scrollbar-color: var(--control) transparent; color: var(--text-secondary); overflow-wrap: anywhere;
   background: var(--surface-raised); border: 1px solid var(--line-strong); border-radius: var(--radius-m);
 }
 @supports (top: anchor(bottom)) {

@@ -5,14 +5,14 @@ import { box, el } from "./panels.mjs";
 
 const REF = "(?:(?:chunk|entity|concept|community):[1-9]\\d*|document:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})";
 const CODE = "`[^`\\n]+`";
-const BOLD = "\\*\\*(?=\\S).+?(?<=\\S)\\*\\*";
-const ITALIC = "(?<![\\w*])\\*[^\\s*](?:[^*\\n]*[^\\s*])?\\*(?![\\w*])";
-const INLINE = new RegExp(`(${CODE}|${BOLD}|${ITALIC}|\\[${REF}(?:, ${REF})*\\])`);
+const BOLD = "\\*\\*(?=\\S)(?:(?!\\*\\*(?!\\*)).)+(?<=\\S)\\*\\*"; // to the next sign, the last two of three
+const ITALIC = "(?<![\\p{L}\\p{N}_*])\\*[^\\s*](?:[^*\\n]*[^\\s*])?\\*(?![\\p{L}\\p{N}_*])";
+const INLINE = new RegExp(`(${CODE}|${BOLD}|${ITALIC}|\\[${REF}(?:, ${REF})*\\])`, "u");
 
-const FENCE = /^\s*```/;
-const HEADING = /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/;
+const FENCE = /^\s*```[^`]*$/;
+const HEADING = /^(#{1,6})\s+(\S.*)$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(\S.*)$/;
-const RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const RULE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/; // of a line without the spaces around it
 const PLACE = /^\s*\[\[([^\]]+)\]\]\s*$/;
 
 const indent = (line) => line.length - line.trimStart().length;
@@ -33,7 +33,7 @@ function inline(text, cite) {
   });
 }
 
-const tabled = (lines, at) => lines[at].includes("|") && lines[at + 1]?.includes("|") && RULE.test(lines[at + 1]);
+const tabled = (lines, at) => lines[at].includes("|") && lines[at + 1]?.includes("|") && RULE.test(lines[at + 1].trim());
 
 // Whether a block of its own begins at a line that follows a paragraph's; a sentence may begin with a number.
 function begins(lines, at) {
@@ -62,7 +62,7 @@ function blocks(lines, cite, placed) {
       at += 1;
     } else if (HEADING.test(line)) {
       const [, signs, said] = HEADING.exec(line);
-      nodes.push(box(`h${Math.min(6, signs.length + 2)}`, inline(said, cite))); // under the page's own
+      nodes.push(box(`h${Math.min(6, signs.length + 2)}`, inline(said.trimEnd().replace(/(?<=\s)#+$/, "").trimEnd(), cite))); // under the page's own
       at += 1;
     } else if (tabled(lines, at)) {
       at += 2;
@@ -83,7 +83,8 @@ function blocks(lines, cite, placed) {
 function table(head, rows, cite) {
   const cells = (line) => line.trim().replace(/^\||(?<!\\)\|$/g, "").split(/(?<!\\)\|/).map((one) => one.trim().replaceAll("\\|", "|"));
   const names = cells(head);
-  const row = (tag, held) => box("tr", names.map((_, n) => box(tag, inline(held[n] ?? "", cite))));
+  const last = names.length - 1; // holds what a row has beyond the head's cells
+  const row = (tag, held) => box("tr", names.map((_, n) => box(tag, inline((n < last ? held[n] : held.slice(n).join(" | ")) ?? "", cite))));
   const body = box("tbody", rows.map((line) => row("td", cells(line))));
   return box("div", [box("table", [box("thead", [row("th", names)]), body])], { className: "wide" });
 }

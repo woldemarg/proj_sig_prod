@@ -233,7 +233,7 @@ test("a description's marks open its sources, its line says how much of the node
   assert.equal(page.children.map((c) => c.textContent ?? c).join(""), "What it is.\n\nOne [1]. Both [1]x1x[2], and [3].");
   const marks = page.children.filter((c) => c.tag === "button"); // `[3]` names no source, `x1x` is no mark
   assert.deepEqual(marks.map((m) => [m.textContent, m.title]), [["[1]", "First"], ["[1]", "First"], ["[2]", "Second"]]);
-  assert.equal(marks[2].ariaLabel, "Source [2]: Second");
+  assert.equal(marks[2].ariaLabel, "Source 2: Second");
   marks[2].onclick();
   assert.deepEqual(opened, ["concept:2"]);
   assert.equal(again.textContent, "Write it again from its parts' descriptions");

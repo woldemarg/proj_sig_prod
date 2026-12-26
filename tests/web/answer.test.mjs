@@ -66,6 +66,8 @@ test("an answer is its text, its sources and what it took", () => {
   ]);
   buttons(shown).at(-1).onclick();
   assert.deepEqual(opened, [["chunk", "12"]]);
+  buttons(answered({ ...TURN, answer: { ...TURN.answer, citations: CITED } }, go)).at(-2).onclick();
+  assert.deepEqual(opened[1], ["document", 7]);
 });
 
 test("an answer is shown before its turn has ended, and one without sources or an epoch says neither", () => {
@@ -73,12 +75,14 @@ test("an answer is shown before its turn has ended, and one without sources or a
   assert.deepEqual(texts(answered({ ...bare, finished_at: null }, {})), [["answer md", "No."]]);
   assert.deepEqual(texts(answered(bare, {})).at(-1), ["meta", "9 steps · 32 s · 231k tokens, 200k of them from the cache"]);
   assert.equal(answered(bare, {}).length, 2);
+  const short = { ...bare, basis: { epoch: null, run_id: null }, usage: { ...TURN.usage, calls: 1 } }; // a corpus without an epoch
+  assert.match(texts(answered(short, {})).at(-1)[1], /^1 step · .* from the cache$/);
 });
 
 test("an answer cut by its budget, or with sources taken out, says so", () => {
   const said = (rest) => texts(answered({ ...TURN, answer: { ...TURN.answer, ...rest } }, {}))[1];
   assert.deepEqual(said({ partial: true }), ["warned", "Its budget ended: it is written from what was found by then."]);
-  assert.deepEqual(said({ grounded: false, removed: 2 }), ["warned", "2 of its marks named no source that it had read, and were taken out."]);
+  assert.deepEqual(said({ grounded: false, removed: 2 }), ["warned", "Marks that did not hold were taken out of it: 2."]);
   assert.equal(said({ partial: true, grounded: false, removed: 1 })[1].match(/\./g).length, 2);
 });
 
@@ -112,4 +116,7 @@ test("a note is its title with its kind, opened its text with its own sources nu
   ]);
   assert.deepEqual(buttons([node]).map((one) => one.textContent), ["[1]", "1. Alpha · chunk:12"]);
   assert.equal(noted({ ...note, sources: [], body: "None." }, {}).children.length, 3);
+  const twice = noted({ ...note, sources: [note.sources[0], { ...note.sources[0], id: "s2" }, note.sources[1]] }, {});
+  assert.equal(twice.children[2].textContent, "One [1]. Two [2]."); // one source under two footnotes
+  assert.match(twice.children[3].textContent, /^Sources: 2/);
 });

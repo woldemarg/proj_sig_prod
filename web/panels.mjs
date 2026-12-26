@@ -77,6 +77,10 @@ const MARKS = {
   failed: "an earlier text: writing it again failed",
 };
 
+// A mark that cites source `n`, called `name`: a button, or text where nothing is there to `open`.
+export const mark = (n, name, open) =>
+  Object.assign(open ? button(`[${n}]`, open) : el("span", `[${n}]`), { className: "mark", title: name, ariaLabel: `Source ${n}: ${name}` });
+
 // A description's text, each mark `[n]` in it a button that opens the n-th of its sources (06 §7.5), a document at its
 // heaviest chunk in the node or a part's own panel; a mark that names no source, or a document without its chunk, stays
 // text. A summary of an earlier version of the prompt has no sources, and its text is shown as it is.
@@ -86,11 +90,7 @@ function written({ text, sources }, go) {
   for (const piece of text.split(/(\[\d+\])/)) {
     const source = /^\[\d+\]$/.test(piece) && sources[piece.slice(1, -1) - 1];
     if (!source || (source.ref.startsWith("document:") && !source.chunk_id)) page.append(piece);
-    else {
-      const mark = { className: "mark", title: source.title, ariaLabel: `Source ${piece}: ${source.title}` };
-      const open = () => (source.chunk_id ? go.document(source.chunk_id) : go.node(source.ref));
-      page.append(Object.assign(button(piece, open), mark));
-    }
+    else page.append(mark(piece.slice(1, -1), source.title, () => (source.chunk_id ? go.document(source.chunk_id) : go.node(source.ref))));
   }
   return page;
 }

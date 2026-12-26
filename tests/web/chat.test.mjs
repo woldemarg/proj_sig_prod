@@ -153,7 +153,7 @@ test("a draft is shown under the rows as a row of its kind, above how far the tu
   const part = canvas("q");
   const shown = (...events) => {
     paint(part, after(...events));
-    return part.box.children[2].children.map((n) => [n.className, n.textContent, n.ariaBusy]);
+    return part.box.children.slice(2).flatMap((place) => place.children).map((n) => [n.className, n.textContent, n.ariaBusy]);
   };
   const busy = ["row busy", "working", undefined];
   assert.deepEqual(shown(piece(1, "think", "Wh")), [["row think", "Wh", "true"], busy]);
@@ -182,7 +182,7 @@ test("a call's row holds its input whole and its references, a document's button
 
 test("a row that has not changed keeps its node, one that has is replaced in its place and stays open", () => {
   const part = canvas("What is alpha?");
-  const [question, rows, end] = part.box.children;
+  const [question, rows, draft, end] = part.box.children;
   assert.equal(question.textContent, "What is alpha?");
   let turn = stepped(asked("What is alpha?"), "turn", TURN);
   paint(part, turn);
@@ -200,6 +200,8 @@ test("a row that has not changed keeps its node, one that has is replaced in its
   const before = [...rows.children];
   paint(part, JSON.parse(JSON.stringify(turn))); // read again: the same rows, other objects
   assert.deepEqual(rows.children.map((node, n) => node === before[n]), [true, true, true]);
+  for (const text of ["Alpha ", "is"]) paint(part, (turn = stepped(turn, "delta", { call: 2, kind: "say", text })));
+  assert.equal(draft.textContent, "Alpha is");
   assert.equal(end.children[0], shown); // the line that says how far it is, unchanged, is not announced again
 });
 
@@ -207,7 +209,7 @@ test("a turn ends in its answer, in why it has none, or stopped", () => {
   const ends = (turn) => {
     const part = canvas("q");
     paint(part, turn);
-    return part.box.children[2].children.map((n) => [n.className, n.textContent]);
+    return part.box.children[3].children.map((n) => [n.className, n.textContent]);
   };
   const turn = stored({ ...TURN, ...END });
   assert.deepEqual(ends({ ...turn, answer: ANSWER })[0], ["answer md", "Alpha is a letter [1]."]);

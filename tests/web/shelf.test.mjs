@@ -16,14 +16,16 @@ const note = (path, title) => ({ path, title, type: "finding", description: "", 
 function drawers(api, { on = "s1", sure = true } = {}) {
   const done = [];
   const held = { on };
-  const parts = Object.fromEntries(["sessions", "notes"].map((name) => [name, element("div", { hidePopover: () => done.push(`${name} closed`) })]));
+  const part = (name) => element("div", { hidePopover: () => done.push(`${name} closed`), focus: () => done.push(`${name} in focus`) });
+  const parts = Object.fromEntries(["sessions", "notes"].map((name) => [name, part(name)]));
   const calls = Object.fromEntries(
     Object.entries(api).map(([name, answer]) => [name, async (...given) => (done.push([name, ...given]), answer(...given))]),
   );
   const chat = { session: () => held.on, open: (id) => done.push(["open", id]), fresh: () => done.push(["fresh"]) };
-  const one = shelf(parts, { api: calls, chat, go: {}, failed: (error) => done.push(error.status), sure: () => sure });
+  const both = shelf(parts, { go: {}, failed: (error) => done.push(error.status), sure: () => sure });
+  const one = Object.fromEntries(Object.entries(both).map(([name, fill]) => [name, () => fill({ api: calls, chat })]));
   const buttons = () => all(parts.sessions, (node) => node.tag === "button");
-  return { ...parts, one, done, held, buttons, lines: (name) => parts[name].children.map((node) => node.textContent) };
+  return { ...parts, one, both, chat, done, held, buttons, lines: (name) => parts[name].children.map((node) => node.textContent) };
 }
 
 test("the conversations are listed as they come, the one shown marked, one without a question named", async () => {
@@ -58,10 +60,23 @@ test("a conversation is deleted once the reader is sure, and the one shown makes
   const it = drawers(api);
   await it.one.sessions();
   await it.buttons()[3].onclick(); // another than the one shown
-  assert.deepEqual(it.done.slice(1), [["forget", "s2"], ["sessions"]]);
+  assert.deepEqual(it.done.slice(1), [["forget", "s2"], ["sessions"], "sessions in focus"]); // the button pressed is gone
   await it.buttons()[1].onclick();
-  assert.deepEqual(it.done.slice(3), [["forget", "s1"], ["fresh"], ["sessions"]]);
+  assert.deepEqual(it.done.slice(4), [["forget", "s1"], ["fresh"], ["sessions"], "sessions in focus"]);
   assert.deepEqual(it.lines("sessions").at(-1), "No conversation yet.");
+});
+
+test("a conversation that someone else has deleted goes as one deleted here", async () => {
+  const items = [session("s1", "Alpha?"), session("s2", "Beta?")];
+  const errors = [new ApiError(404, "not_found", "no such session"), new ApiError(503, "dependency_unavailable", "later")];
+  const forget = async () => { throw items.shift() && errors.shift(); };
+  const it = drawers({ sessions: async () => ({ items: [...items], next_cursor: null }), forget });
+  await it.one.sessions();
+  await it.buttons()[1].onclick();
+  assert.deepEqual(it.done.slice(1, 4), [["forget", "s1"], ["fresh"], ["sessions"]]);
+  assert.equal(it.buttons()[0].textContent, "Beta?");
+  await it.buttons()[1].onclick(); // any other failure is told
+  assert.match(it.lines("sessions")[0], /later/);
 });
 
 test("more conversations than one answer holds are said to be more", async () => {
@@ -105,4 +120,9 @@ test("an answer that comes after a later asking is not shown", async () => {
   await first;
   assert.equal(it.notes.children.length, 1);
   assert.match(it.notes.textContent, /^The later/);
+  const late = it.one.notes();
+  await it.both.notes({ api: { notes: async () => ({ notes: [note("c.md", "Another corpus's")] }) }, chat: it.chat });
+  slow[2]({ notes: [note("d.md", "The earlier")] });
+  await late;
+  assert.match(it.notes.textContent, /^Another corpus's/); // the drawers are the page's, whatever map is open
 });

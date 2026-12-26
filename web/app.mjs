@@ -307,7 +307,6 @@ function openMap(token, corpus, front) {
   $("tab-chat").hidden = true; // until the corpus's record names an agent, or its chat is asked for
   $("ask").reset();
   chat = Object.assign(talk({ log: $("turns"), form: $("ask") }, { api, go, kept: kept(corpus, sessionStorage), told, failed }), { corpus });
-  chat.shelf = shelf(drawers, { api, chat, go, failed, sure: (question) => confirm(question) });
   for (const drawer of Object.values(drawers)) drawer.hidePopover(); // one that was open is another corpus's
   header(token, corpus, "tab-map");
   $("status").textContent = "";
@@ -377,8 +376,9 @@ $("ask").addEventListener("submit", (event) => {
 });
 $("ask").stop.addEventListener("click", () => chat?.stop());
 $("fresh").addEventListener("click", () => chat?.fresh());
+const filled = shelf(drawers, { go, failed, sure: (question) => confirm(question) });
 for (const [name, drawer] of Object.entries(drawers)) {
-  drawer.addEventListener("toggle", ({ newState }) => newState === "open" && chat?.shelf[name]());
+  drawer.addEventListener("toggle", ({ newState }) => newState === "open" && chat && filled[name]({ api, chat }));
 }
 $("ask").question.addEventListener("keydown", (event) => {
   if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;

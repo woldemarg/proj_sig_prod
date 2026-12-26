@@ -142,26 +142,26 @@ function drafted(draft, go) {
   return parts.map(([kind, text]) => Object.assign(wrote(kind, text, go), { ariaBusy: "true" }));
 }
 
-// What stands under a turn's rows: its answer, why it has none, or how far it is.
+// What stands under a turn's rows and its draft: its answer, why it has none, or how far it is.
 function ending(turn, go) {
   if (turn.answer) return answered(turn, go);
   if (turn.state === "failed") return [el("p", `No answer: ${turn.error.message} (${turn.error.code})`, { className: "row failed" })];
   if (turn.state === "cancelled") return [el("p", "stopped", { className: "row did" })];
   const step = Math.max(0, ...turn.rows.map((row) => row.call));
-  return [...drafted(turn.draft, go), el("p", turn.budget && step ? `working · step ${step} of ${turn.budget.steps}` : "working", { className: "row busy" })];
+  return [el("p", turn.budget && step ? `working · step ${step} of ${turn.budget.steps}` : "working", { className: "row busy" })];
 }
 
 // A turn's part of the canvas, empty; `paint` fills it.
 export function canvas(question) {
   const box = el("article", null, { className: "turn" });
-  box.append(el("p", question, { className: "asked" }), el("div"), el("div"));
-  return { box, kept: new Map(), last: null };
+  box.append(el("p", question, { className: "asked" }), el("div"), el("div"), el("div"));
+  return { box, kept: new Map(), said: new Map() };
 }
 
 // Draws `turn`. A row is written once, a call's when it starts and when it ends: until its outcome is another it keeps
 // its node, so that what the reader opened, chose or reads stays. A row the turn no longer has goes.
 export function paint(part, turn, go) {
-  const [, rows, end] = part.box.children;
+  const [, rows, draft, end] = part.box.children;
   const now = new Set(turn.rows.map((row) => row.seq));
   for (const [seq, { node }] of part.kept) {
     if (now.has(seq)) continue;
@@ -179,8 +179,9 @@ export function paint(part, turn, go) {
     }
     part.kept.set(row.seq, { outcome: row.outcome, node });
   }
-  const shown = ending(turn, go);
-  const said = shown.map((one) => one.textContent).join();
-  if (said !== part.last) end.replaceChildren(...shown);
-  part.last = said;
+  for (const [place, shown] of [[draft, drafted(turn.draft, go)], [end, ending(turn, go)]]) {
+    const said = shown.map((one) => one.textContent).join();
+    if (said !== part.said.get(place)) place.replaceChildren(...shown); // what is unchanged is not announced again
+    part.said.set(place, said);
+  }
 }

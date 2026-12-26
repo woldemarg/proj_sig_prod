@@ -407,15 +407,17 @@ turn runs the tab says so.
   whole and the references it gave. A thought shows its first four lines until it is opened.
 - **A draft** stands under the rows while a reply is written, and leaves as the contract says: a repair or a repeat
   takes it off, the reply's own row or the answer takes its place.
-- **The text of the model** is drawn as Markdown: headings, lists one in another, tables, bold, italic, code. Anything
-  else, a link and a tag among them, is shown as it is written, and every string is set as text ([11
-  §6](../infrastructure/11-deployment-operations-ssd.md)).
-- **A reference** is a button wherever it stands: it opens its node, entity or chunk in the details, and a document at
-  the chunk that the citation names. In an answer it is a number, titled by its source; the numbered sources are listed
-  under the text. A note that the answer includes stands in the place of its mark, its references numbered with the
-  answer's.
+- **The text of the model**, but for a thought, is drawn as Markdown: headings, lists one in another, tables, bold,
+  italic, code. Anything else, a link and a tag among them, is shown as it is written, and every string is set as text
+  ([11 §6](../infrastructure/11-deployment-operations-ssd.md)). What a table's row holds beyond its head's cells stands
+  in the last of them.
+- **A reference** in a mark is a button that opens its node, entity or chunk in the details. A document opens at a chunk
+  of its own that was read, which an answer's citation and a tool's row name; in a note and beside the calls nothing
+  names one, so there a document is its title. In an answer a mark is a number, titled by its source; the numbered
+  sources are listed under the text. A note that the answer includes stands in the place of its mark, its references
+  numbered with the answer's.
 - **Under an answer** the page says what it took (calls of the model, seconds, tokens and those from the cache) and the
-  epoch it read, whether a budget ended it, and how many of its marks were taken out.
+  epoch it read, whether a budget ended it, and how many of its marks did not hold and were taken out.
 - **Two drawers** hang over the canvas. Conversations lists the reader's sessions, the latest hundred, each to open or
   to delete, and says that everyone with the same token shares the list, since a role's token is one user (O-5). Notes
   shows the session's notes, to read.

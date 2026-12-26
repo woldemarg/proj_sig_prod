@@ -21,11 +21,13 @@ test("a paragraph keeps its line breaks, and a blank line begins another", () =>
 test("a heading is a level or two under the page's own", () => {
   assert.deepEqual(drawn("# One\n### Three ##\n###### Six\ntext"), [["h3", "One"], ["h5", "Three"], ["h6", "Six"], ["p", "text"]]);
   assert.deepEqual(drawn("#nothing"), [["p", "#nothing"]]);
+  assert.deepEqual(drawn("Here it is:\n# One ## \n# #\nC #"), [["p", "Here it is:"], ["h3", "One"], ["h3", "#"], ["p", "C #"]]);
 });
 
 test("bold, italic and code stand in a line, one in another, and a lone sign is text", () => {
   assert.deepEqual(drawn("a **b *c* d** `e **f**` *g*"), [["p", "a ", ["strong", "b ", ["em", "c"], " d"], " ", ["code", "e **f**"], " ", ["em", "g"]]]);
-  assert.deepEqual(drawn("2 * 3 * 4, a*b*c, ** c **, `d"), [["p", "2 * 3 * 4, a*b*c, ** c **, `d"]]);
+  for (const text of ["2 * 3 * 4, a*b*c, ** c **, `d", "*a*b", "5 м*с, 3 К*с"]) assert.deepEqual(drawn(text), [["p", text]]);
+  assert.deepEqual(drawn("***a*** **b *c***"), [["p", ["strong", ["em", "a"]], " ", ["strong", "b ", ["em", "c"]]]]);
 });
 
 test("a list holds its items, their further lines, and a list inside one", () => {
@@ -34,6 +36,9 @@ test("a list holds its items, their further lines, and a list inside one", () =>
     ["p", "after"],
   ]);
   assert.deepEqual(drawn("Before:\n* a\n+ b"), [["p", "Before:"], ["ul", ["li", "a"], ["li", "b"]]]);
+  assert.deepEqual(drawn("- a\n  - b\n    - c\n- d\n\n  of its own"), [
+    ["ul", ["li", ["p", "a"], ["ul", ["li", ["p", "b"], ["ul", ["li", "c"]]]]], ["li", ["p", "d"], ["p", "of its own"]]],
+  ]);
 });
 
 test("an ordered list keeps the number it begins with, and is another list than a plain one", () => {
@@ -52,11 +57,15 @@ test("a table has its head and its rows, a bar in a cell escaped, a short row fi
     ["p", "after"],
   ]);
   assert.deepEqual(drawn("a | b\nc | d"), [["p", "a | b\nc | d"]]); // no rule under a head: no table
+  const cells = (row) => drawn(`| a | b |\n|---|---|\n${row}`)[0][1][2][1].slice(1).map(([, ...said]) => said);
+  assert.deepEqual(cells("| 1 | 2 | [chunk:7] |"), [["1"], ["2 | ", "<chunk:7>"]]); // more than its head has: none is lost
 });
 
 test("a block of code is as it is written, to its end or the text's", () => {
   assert.deepEqual(drawn("```py\n# a\n\n**b**\n```\nc"), [["pre", ["code", "# a\n\n**b**"]], ["p", "c"]]);
   assert.deepEqual(drawn("```\na"), [["pre", ["code", "a"]]]);
+  assert.deepEqual(drawn("Here it is:\n```\na\n```"), [["p", "Here it is:"], ["pre", ["code", "a"]]]);
+  assert.deepEqual(drawn("```a``` is\none line"), [["p", "``", ["code", "a"], "`` is\none line"]]); // no fence
 });
 
 test("a bracket of references gives each its own mark, and any other bracket is text", () => {
@@ -72,6 +81,14 @@ test("a line that names what stands in its place is replaced by it, and one that
   assert.deepEqual(drawn("Before\n[[a/b.md]]\nafter [[a/b.md]]\n\n[[c.md]]", String, placed), [
     ["p", "Before"], ["section"], ["p", "after [[a/b.md]]"], ["p", "[[c.md]]"],
   ]);
+});
+
+test("a text that repeats itself is drawn in the time of any other", () => {
+  const long = 20000;
+  const texts = [`# a${" ".repeat(long)}b`, "**a ".repeat(long / 4), `|--|--${" ".repeat(long)}x|`, `# a${" #".repeat(long / 2)} b`, "*a ".repeat(long / 3)];
+  const from = performance.now();
+  for (const text of texts) drawn(`a | b\n${text}`);
+  assert.ok(performance.now() - from < 500, `${performance.now() - from} ms`);
 });
 
 test("markup of a corpus or a model is text", () => {
