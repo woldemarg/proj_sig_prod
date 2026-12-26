@@ -501,8 +501,9 @@ a later value a revision", it would not.
 | USD an answer | 0.0107 | 0.0064 | 0.0035 |
 
 All 24 were answered. The 64,000 profile loses nothing here and costs three fifths as much. The 32,000 one has four
-tools in place of nine, a search of it shows six passages and a step returns 6,000 characters. It answers the rosters
-and the focused questions about as the others do, and loses the sweeps, the chain and the profiles: `profile-5` states
+tools in place of nine, and a step returns 6,000 characters, which its calls share: a search shows one to seven
+passages, and its 20 readings returned 41, two at the mean and six at the most. It answers the rosters and the focused
+questions about as the others do, and loses the sweeps, the chain and the profiles: `profile-5` states
 one of the 12 planted items after reading three of the 39 passages that name its subject, where the others list them by
 `facet` and read them all.
 

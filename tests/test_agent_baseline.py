@@ -34,7 +34,12 @@ def topic(number: int) -> dict[str, Any]:
 
 
 def turned(
-    model: Model, entities: list[dict[str, Any]] | None = None, hits: int = 2, room: int = 100, **asked: Any
+    model: Model,
+    entities: list[dict[str, Any]] | None = None,
+    hits: int = 2,
+    room: int = 100,
+    topics: int = 1,
+    **asked: Any,
 ) -> tuple[dict[str, Any], list[tuple[str, Any]]]:
     """The baseline's turn, and what navigation was asked: it reads at most `room` chunks at once."""
     sent = list[tuple[str, Any]]()
@@ -47,7 +52,7 @@ def turned(
         if path == "entities:search":
             return listed | {"items": entities or []}
         if path == "nodes:search":
-            return listed | {"items": [topic(4)], "mode_used": "semantic"}
+            return listed | {"items": [topic(4)][:topics], "mode_used": "semantic"}
         texts = [extract(f"Text {ref}.", int(ref.split(":")[1])) for ref in body["refs"][:room]]
         extracts = [one for text in texts for one in text["extracts"]]
         return texts[0] | {"extracts": extracts, "chars": sum(text["chars"] for text in texts)}
@@ -111,6 +116,12 @@ def test_the_second_searches_the_nearest_topic_where_no_name_leads(name: str | N
     assert sent[-3][1] == {"query": "Who keeps A?", "level": 0, "limit": 1}
     assert sent[-2][1]["scope"] == {"all": [{"in": ["concept:4"]}]}
     assert given["state"] == "answered"
+
+
+def test_the_second_searches_the_whole_corpus_where_neither_a_name_nor_a_topic_leads() -> None:
+    given, sent = turned(Model(says("B.")), second=True, name="Nobody", topics=0)
+    assert [path for path, _ in sent] == ["entities:search", "nodes:search", "search", "chunks:read"]
+    assert sent[2][1] == {"query": "Who keeps A?", "mode": "bridge", "k": 20} and given["state"] == "answered"
 
 
 def test_a_search_that_finds_nothing_is_told_to_the_model() -> None:
